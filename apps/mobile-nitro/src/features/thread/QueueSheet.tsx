@@ -265,15 +265,20 @@ function ThreadQueue(props: QueueSheetProps) {
           editBlockedReason === null;
         const presentation = message ? resolveUserMessagePresentation(message) : null;
         const attribution = presentation?.attribution ?? null;
+        const recordings = queuedVoiceRecordings(attachments);
         const displayText = queuedDisplayText(
-          withoutVoiceReferences(presentation?.text ?? text, context, attachments),
+          withoutVoiceReferences(
+            presentation?.text ?? text,
+            context,
+            recordings.map(({ file }) => file),
+          ),
         );
         const title =
           displayText ||
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
         return (
           <View key={run.id}>
-            {queuedVoiceRecordings(attachments).map(({ file, duration }) => (
+            {recordings.map(({ file, duration }) => (
               <Pressable
                 key={file.id}
                 layout={{ alignSelf: "flex-start" }}

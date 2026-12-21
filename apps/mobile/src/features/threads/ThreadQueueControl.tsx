@@ -324,6 +324,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         </Text>
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+        const recordings = queuedVoiceRecordings(attachments);
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
           canPromoteToSteer:
@@ -336,9 +337,12 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           isEditing: editing?.runId === run.id,
           isSavingEdit,
           isGuestMessage: context?.guest !== undefined,
-          text: withoutVoiceReferences(text, context, attachments),
+          text: withoutVoiceReferences(
+            text,
+            context,
+            recordings.map(({ file }) => file),
+          ),
         });
-        const recordings = queuedVoiceRecordings(attachments);
         const title =
           controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
         return (
