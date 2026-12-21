@@ -360,6 +360,14 @@
       "types": "./src/botBubbleColors.ts",
       "default": "./src/botBubbleColors.ts"
     },
+    "./bot-message-timestamp": {
+      "types": "./src/botMessageTimestamp.ts",
+      "default": "./src/botMessageTimestamp.ts"
+    },
+    "./state/bot-agents": {
+      "types": "./src/state/botAgents.ts",
+      "default": "./src/state/botAgents.ts"
+    },
     "./state/bot-work": {
       "types": "./src/state/botWork.ts",
       "default": "./src/state/botWork.ts"

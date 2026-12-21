@@ -553,3 +553,175 @@ export function botTokenUsageFromPeerSnapshot(
     pricing: snapshot.pricing,
   };
 }
+
+export interface BotTokenUsageMachineOption {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly offline: boolean;
+  readonly snapshotAt: string | null;
+}
+
+export interface BotTokenUsageMachineFailure {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly error: string;
+}
+
+export interface BotPeerTokenUsageEntry<E = unknown> {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly connected: boolean;
+  readonly supported: boolean;
+  readonly active: boolean;
+  readonly waiting: boolean;
+  readonly data: BotTokenUsage | null;
+  readonly failure: { readonly _tag: "some"; readonly error: E } | null;
+}
+
+export interface AssembledPairedBotTokenUsage {
+  readonly supported: boolean;
+  readonly active: boolean;
+  readonly isPending: boolean;
+  readonly effectiveNowIso: string;
+  readonly sources: ReadonlyArray<BotMachineTokenUsageInput>;
+  readonly machines: ReadonlyArray<BotTokenUsageMachineOption>;
+  readonly failures: ReadonlyArray<BotTokenUsageMachineFailure>;
+}
+
+/**
+ * Combines live per-machine token usage reads with synced offline peer snapshots so connected
+ * hosts use live counts, disconnected or failing hosts fall back to cached finished-turn buckets,
+ * and every machine shares one live-anchored rolling window.
+ */
+export function assemblePairedBotTokenUsage<E>(input: {
+  readonly entries: ReadonlyArray<BotPeerTokenUsageEntry<E>>;
+  readonly peerWorkSnapshots: ReadonlyArray<BotPeerWorkSnapshot>;
+  readonly usageWindow: BotTokenUsageWindow;
+  readonly fallbackNowIso: string;
+  readonly formatError: (error: E) => string;
+}): AssembledPairedBotTokenUsage {
+  const cachedByEnv = new Map(
+    input.peerWorkSnapshots.map((snapshot) => [snapshot.sourceEnvironmentId, snapshot]),
+  );
+  const supported =
+    input.entries.some((entry) => entry.supported) || input.peerWorkSnapshots.length > 0;
+  const active = input.entries.some((entry) => entry.active);
+  const isPending = input.entries.some((entry) => entry.connected && entry.waiting);
+
+  // Anchor offline rolling-window slicing to the latest live read when available so all machines share one window.
+  let latestLiveReadAt: string | null = null;
+  for (const entry of input.entries) {
+    if (!entry.connected || !entry.supported || entry.data === null) continue;
+    if (latestLiveReadAt === null || Date.parse(entry.data.readAt) > Date.parse(latestLiveReadAt)) {
+      latestLiveReadAt = entry.data.readAt;
+    }
+  }
+  const effectiveNowIso = latestLiveReadAt ?? input.fallbackNowIso;
+
+  const sources: BotMachineTokenUsageInput[] = [];
+  const machines: BotTokenUsageMachineOption[] = [];
+  const failures: BotTokenUsageMachineFailure[] = [];
+  const coveredEnvs = new Set<EnvironmentId>();
+
+  for (const entry of input.entries) {
+    const cached = cachedByEnv.get(entry.environmentId);
+    const data = entry.data;
+    if (entry.connected && entry.supported) {
+      coveredEnvs.add(entry.environmentId);
+      machines.push({
+        environmentId: entry.environmentId,
+        label: entry.label,
+        offline: false,
+        snapshotAt: null,
+      });
+      if (data !== null) {
+        sources.push({
+          environmentId: entry.environmentId,
+          label: entry.label,
+          usage: data,
+          offline: false,
+          snapshotAt: null,
+        });
+      } else if (cached !== undefined) {
+        sources.push({
+          environmentId: entry.environmentId,
+          label: entry.label,
+          usage: botTokenUsageFromPeerSnapshot(cached, input.usageWindow, effectiveNowIso),
+          offline: true,
+          snapshotAt: cached.capturedAt,
+        });
+      } else if (entry.failure !== null) {
+        failures.push({
+          environmentId: entry.environmentId,
+          label: entry.label,
+          error: input.formatError(entry.failure.error),
+        });
+      }
+      continue;
+    }
+
+    if (cached !== undefined) {
+      coveredEnvs.add(entry.environmentId);
+      const label = entry.label || cached.sourceMachineLabel || entry.environmentId;
+      machines.push({
+        environmentId: entry.environmentId,
+        label,
+        offline: true,
+        snapshotAt: cached.capturedAt,
+      });
+      sources.push({
+        environmentId: entry.environmentId,
+        label,
+        usage: botTokenUsageFromPeerSnapshot(cached, input.usageWindow, effectiveNowIso),
+        offline: true,
+        snapshotAt: cached.capturedAt,
+      });
+    } else if (entry.supported && data !== null) {
+      coveredEnvs.add(entry.environmentId);
+      machines.push({
+        environmentId: entry.environmentId,
+        label: entry.label,
+        offline: true,
+        snapshotAt: data.readAt,
+      });
+      sources.push({
+        environmentId: entry.environmentId,
+        label: entry.label,
+        usage: {
+          ...data,
+          items: data.items.map((item) => ({ ...item, running: [] })),
+        },
+        offline: true,
+        snapshotAt: data.readAt,
+      });
+    }
+  }
+
+  for (const cached of input.peerWorkSnapshots) {
+    if (coveredEnvs.has(cached.sourceEnvironmentId)) continue;
+    const label = cached.sourceMachineLabel ?? cached.sourceEnvironmentId;
+    machines.push({
+      environmentId: cached.sourceEnvironmentId,
+      label,
+      offline: true,
+      snapshotAt: cached.capturedAt,
+    });
+    sources.push({
+      environmentId: cached.sourceEnvironmentId,
+      label,
+      usage: botTokenUsageFromPeerSnapshot(cached, input.usageWindow, effectiveNowIso),
+      offline: true,
+      snapshotAt: cached.capturedAt,
+    });
+  }
+
+  return {
+    supported,
+    active,
+    isPending,
+    effectiveNowIso,
+    sources,
+    machines,
+    failures,
+  };
+}

@@ -5,16 +5,15 @@ import {
   BOT_TOKEN_USAGE_POLL_MS,
   BOT_TOKEN_USAGE_SOURCES,
   BOT_TOKEN_USAGE_WINDOWS,
+  assemblePairedBotTokenUsage,
   botTokenUsageActivity,
   botTokenUsageBars,
-  botTokenUsageFromPeerSnapshot,
   DEFAULT_BOT_TOKEN_USAGE_WINDOW,
   itemTokenTotal,
   mergeBotTokenUsages,
   otherRequestTokens,
   tokenTotal,
   type BotMachineTokenUsageGroup,
-  type BotMachineTokenUsageInput,
   type BotMachineTokenUsageItem,
   type BotMachineTokenUsageRunningEntry,
   type BotMachineTokenUsageSourceGroup,
@@ -215,19 +214,6 @@ const pairedBotTokenUsageActiveFamily = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`mobile-paired-bot-token-usage-active:${environmentId}`));
 });
 
-interface MachineOption {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly offline: boolean;
-  readonly snapshotAt: string | null;
-}
-
-interface MachineFailure {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly error: string;
-}
-
 /** Re-reads per machine when runs start or end, and merges cached snapshots for offline paired bots. */
 function useBotTokenUsage(
   environmentId: EnvironmentId,
@@ -247,119 +233,23 @@ function useBotTokenUsage(
   );
   const snapshots = useAtomValue(snapshotsAtom);
   const peerWorkSnapshots = useAtomValue(pairedBotPeerWorkSnapshotsAtom(target));
-  const cachedByEnv = new Map(
-    peerWorkSnapshots.map((snapshot) => [snapshot.sourceEnvironmentId, snapshot]),
-  );
-
-  let latestLiveReadAt: string | null = null;
-  for (const entry of snapshots) {
-    if (!entry.connected || !entry.supported || entry.result === null) continue;
-    const data = AsyncResult.getOrElse(entry.result, () => null);
-    if (
-      data !== null &&
-      (latestLiveReadAt === null || Date.parse(data.readAt) > Date.parse(latestLiveReadAt))
-    ) {
-      latestLiveReadAt = data.readAt;
-    }
-  }
-  const effectiveNowIso = latestLiveReadAt ?? DateTime.formatIso(DateTime.makeUnsafe(nowMinuteMs));
-
-  const sources: BotMachineTokenUsageInput[] = [];
-  const machines: MachineOption[] = [];
-  const failures: MachineFailure[] = [];
-  const coveredEnvs = new Set<EnvironmentId>();
-
-  for (const entry of snapshots) {
-    const cached = cachedByEnv.get(entry.environmentId);
-    const data = entry.result === null ? null : AsyncResult.getOrElse(entry.result, () => null);
-    if (entry.connected && entry.supported) {
-      coveredEnvs.add(entry.environmentId);
-      machines.push({
-        environmentId: entry.environmentId,
-        label: entry.label,
-        offline: false,
-        snapshotAt: null,
-      });
-      if (data !== null) {
-        sources.push({
-          environmentId: entry.environmentId,
-          label: entry.label,
-          usage: data,
-          offline: false,
-          snapshotAt: null,
-        });
-      } else if (cached !== undefined) {
-        sources.push({
-          environmentId: entry.environmentId,
-          label: entry.label,
-          usage: botTokenUsageFromPeerSnapshot(cached, usageWindow, effectiveNowIso),
-          offline: true,
-          snapshotAt: cached.capturedAt,
-        });
-      } else if (entry.result?._tag === "Failure") {
-        failures.push({
-          environmentId: entry.environmentId,
-          label: entry.label,
-          error: formatEnvironmentQueryError(entry.result.cause, resolve),
-        });
-      }
-      continue;
-    }
-
-    if (cached !== undefined) {
-      coveredEnvs.add(entry.environmentId);
-      const label = entry.label || cached.sourceMachineLabel || entry.environmentId;
-      machines.push({
-        environmentId: entry.environmentId,
-        label,
-        offline: true,
-        snapshotAt: cached.capturedAt,
-      });
-      sources.push({
-        environmentId: entry.environmentId,
-        label,
-        usage: botTokenUsageFromPeerSnapshot(cached, usageWindow, effectiveNowIso),
-        offline: true,
-        snapshotAt: cached.capturedAt,
-      });
-    } else if (entry.supported && data !== null) {
-      coveredEnvs.add(entry.environmentId);
-      machines.push({
-        environmentId: entry.environmentId,
-        label: entry.label,
-        offline: true,
-        snapshotAt: data.readAt,
-      });
-      sources.push({
-        environmentId: entry.environmentId,
-        label: entry.label,
-        usage: {
-          ...data,
-          items: data.items.map((item) => ({ ...item, running: [] })),
-        },
-        offline: true,
-        snapshotAt: data.readAt,
-      });
-    }
-  }
-
-  for (const cached of peerWorkSnapshots) {
-    if (coveredEnvs.has(cached.sourceEnvironmentId)) continue;
-    const label = cached.sourceMachineLabel ?? cached.sourceEnvironmentId;
-    machines.push({
-      environmentId: cached.sourceEnvironmentId,
-      label,
-      offline: true,
-      snapshotAt: cached.capturedAt,
-    });
-    sources.push({
-      environmentId: cached.sourceEnvironmentId,
-      label,
-      usage: botTokenUsageFromPeerSnapshot(cached, usageWindow, effectiveNowIso),
-      offline: true,
-      snapshotAt: cached.capturedAt,
-    });
-  }
+  const { sources, machines, failures } = assemblePairedBotTokenUsage({
+    entries: snapshots.map((entry) => ({
+      environmentId: entry.environmentId,
+      label: entry.label,
+      connected: entry.connected,
+      supported: entry.supported,
+      active: entry.active,
+      waiting: entry.queryAtom !== null && entry.result?.waiting === true,
+      data: entry.result === null ? null : AsyncResult.getOrElse(entry.result, () => null),
+      failure:
+        entry.result?._tag === "Failure" ? { _tag: "some", error: entry.result.cause } : null,
+    })),
+    peerWorkSnapshots,
+    usageWindow,
+    fallbackNowIso: DateTime.formatIso(DateTime.makeUnsafe(nowMinuteMs)),
+    formatError: (cause) => formatEnvironmentQueryError(cause, resolve),
+  });
 
   const refresh = () => {
     for (const entry of appAtomRegistry.get(snapshotsAtom)) {

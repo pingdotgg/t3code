@@ -1,8 +1,10 @@
-export interface BotSwipeTimestampParts {
-  readonly date: string | null;
-  readonly time: string;
-  readonly label: string;
-}
+import {
+  formatBotMessageTimestamp,
+  resolveBotLocale,
+  type BotMessageTimestampParts,
+} from "@t3tools/client-runtime/bot-message-timestamp";
+
+export type BotSwipeTimestampParts = BotMessageTimestampParts;
 
 export interface BotTimestampEdgeGuardInput {
   readonly x: number;
@@ -90,101 +92,10 @@ export function computeBotTimestampOpacity(dragOffset: number): number {
   return (reveal - 8) / 36;
 }
 
-interface BotSwipeFormatters {
-  readonly timeZone: string;
-  readonly time: Intl.DateTimeFormat;
-  readonly date: Intl.DateTimeFormat;
-  readonly dateWithYear: Intl.DateTimeFormat;
-  readonly year: Intl.DateTimeFormat;
-}
-
-const ZONE_RECHECK_MS = 1_000;
-const formatterCache = new Map<string, BotSwipeFormatters>();
-let cachedTimeZone: string | null = null;
-let zoneCheckedAt = 0;
-
-function currentTimeZone(): string {
-  const now = Date.now();
-  if (cachedTimeZone !== null && Math.abs(now - zoneCheckedAt) < ZONE_RECHECK_MS) {
-    return cachedTimeZone;
-  }
-  zoneCheckedAt = now;
-  cachedTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return cachedTimeZone;
-}
-
-export function resolveBotDeviceLocale(rawLocale: string | null | undefined): string | undefined {
-  const tag = rawLocale?.trim().replaceAll("_", "-");
-  if (!tag) return undefined;
-  try {
-    Intl.DateTimeFormat.supportedLocalesOf([tag]);
-    return tag;
-  } catch {
-    return undefined;
-  }
-}
-
-function getFormatters(
-  timeZone: string,
-  locale: string | undefined,
-  is24Hour: boolean | undefined,
-): BotSwipeFormatters {
-  const key = `${timeZone}\u0000${locale ?? ""}\u0000${is24Hour === undefined ? "auto" : is24Hour ? "24" : "12"}`;
-  const existing = formatterCache.get(key);
-  if (existing !== undefined) return existing;
-  const built: BotSwipeFormatters = {
-    timeZone,
-    time: new Intl.DateTimeFormat(locale, {
-      hour: "numeric",
-      minute: "2-digit",
-      timeZone,
-      ...(is24Hour === undefined ? {} : { hourCycle: is24Hour ? "h23" : "h12" }),
-    }),
-    date: new Intl.DateTimeFormat(locale, {
-      month: "numeric",
-      day: "numeric",
-      timeZone,
-    }),
-    dateWithYear: new Intl.DateTimeFormat(locale, {
-      month: "numeric",
-      day: "numeric",
-      year: "numeric",
-      timeZone,
-    }),
-    year: new Intl.DateTimeFormat(locale, {
-      year: "numeric",
-      timeZone,
-    }),
-  };
-  formatterCache.set(key, built);
-  return built;
-}
+export const resolveBotDeviceLocale = resolveBotLocale;
 
 /**
  * Formats a message's swipe-revealed timestamp: hours and minutes for today, leading with the
  * date for any other calendar day, honoring the device's locale and 12h/24h preference.
  */
-export function formatBotSwipeTimestampParts(
-  input: string,
-  options?: {
-    readonly nowMs?: number | undefined;
-    readonly timeZone?: string | undefined;
-    readonly locale?: string | undefined;
-    readonly is24Hour?: boolean | undefined;
-  },
-): BotSwipeTimestampParts | null {
-  const timestamp = Date.parse(input);
-  if (Number.isNaN(timestamp)) return null;
-  const nowMs = options?.nowMs ?? Date.now();
-  const timeZone = options?.timeZone ?? currentTimeZone();
-  const formatters = getFormatters(timeZone, options?.locale, options?.is24Hour);
-
-  const time = formatters.time.format(timestamp);
-  const dateWithYear = formatters.dateWithYear.format(timestamp);
-  if (dateWithYear === formatters.dateWithYear.format(nowMs)) {
-    return { date: null, time, label: time };
-  }
-  const sameYear = formatters.year.format(timestamp) === formatters.year.format(nowMs);
-  const date = sameYear ? formatters.date.format(timestamp) : dateWithYear;
-  return { date, time, label: `${date} ${time}` };
-}
+export const formatBotSwipeTimestampParts = formatBotMessageTimestamp;

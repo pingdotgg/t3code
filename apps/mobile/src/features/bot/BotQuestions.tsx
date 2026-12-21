@@ -1,6 +1,7 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { orderBotQuestionsForTimeline } from "@t3tools/client-runtime/state/bot-agents";
 import {
   BOT_QUESTIONS_FILE,
   botAnswersTurnInput,
@@ -55,7 +56,6 @@ import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useTimelineVisibleTurnItems } from "../../state/use-thread-detail";
-import { orderBotQuestionsForTimeline } from "./botQuestions.logic";
 import { BotQuestionsUnderRowContext } from "./BotQuestionsUnderRow";
 
 const NO_QUESTIONS: ReadonlyArray<BotQuestion> = [];

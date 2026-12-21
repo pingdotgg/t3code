@@ -1,6 +1,7 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { orderBotQuestionsForTimeline } from "@t3tools/client-runtime/state/bot-agents";
 import {
   BOT_QUESTIONS_FILE,
   botAnswersTurnInput,
@@ -73,11 +74,19 @@ const NO_QUESTIONS_BY_MESSAGE: ReadonlyMap<string, ReadonlyArray<BotQuestion>> =
 
 /** The bot is the only writer of its folder's files, so they are read again when one of its runs ends. */
 export function useBotFileRevision(botShell: EnvironmentThreadShell | null) {
-  // A run that starts has no end yet, and keeps the last one.
+  // A run that starts has no end yet, and keeps the last one. Reset when switching machines.
+  const environmentId = botShell?.environmentId ?? null;
   const runEndedAt = botShell?.latestRun?.completedAt ?? null;
-  const [revision, setRevision] = useState(runEndedAt);
-  if (runEndedAt !== null && runEndedAt !== revision) setRevision(runEndedAt);
-  return revision;
+  const [revisionState, setRevisionState] = useState<{
+    readonly environmentId: EnvironmentId | null;
+    readonly revision: string | null;
+  }>({ environmentId, revision: runEndedAt });
+  if (revisionState.environmentId !== environmentId) {
+    setRevisionState({ environmentId, revision: runEndedAt });
+  } else if (runEndedAt !== null && runEndedAt !== revisionState.revision) {
+    setRevisionState({ environmentId, revision: runEndedAt });
+  }
+  return revisionState.environmentId === environmentId ? revisionState.revision : runEndedAt;
 }
 
 /** A file in the bot folder of `environmentId`; nothing is read without one. */
@@ -124,9 +133,7 @@ export function useBotQuestionsByMessage(
   const history = useThreadHistory(botRef);
   if (groups === null) return NO_QUESTIONS_BY_MESSAGE;
   return botQuestionsByMessage({
-    questions: [...groups.pending, ...groups.closed].toSorted(
-      (left, right) => Date.parse(left.askedAt) - Date.parse(right.askedAt),
-    ),
+    questions: orderBotQuestionsForTimeline(groups),
     rows,
     history,
   });

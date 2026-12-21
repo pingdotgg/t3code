@@ -2,10 +2,13 @@ import {
   botThreadId,
   isCompactionCommandMessage,
   type BotEmotionLabel,
+  type BotPeerWorkSnapshot,
   type BotSyncStatus,
   type EnvironmentId,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   type RunId,
+  type ScopedThreadRef,
   type ServerConfig,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -15,6 +18,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { resolveComposerDispatchMode, type ComposerDispatchMode } from "./composerDispatch.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
+import { arrayElementsEqual } from "./entities.ts";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -366,6 +370,238 @@ export function createPairedBotPeersAtom(input: {
   });
 
   return (target: BotTarget) => family(`${target.environmentId}\u0000${target.threadId}`);
+}
+
+export interface PairedBotPeerDelegations {
+  readonly peer: PairedBotPeer;
+  readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
+}
+
+export interface PairedBotWorkSources {
+  readonly peers: ReadonlyArray<PairedBotPeer>;
+  readonly botGroupIds: ReadonlySet<string>;
+  readonly peerDelegations: ReadonlyArray<PairedBotPeerDelegations>;
+  readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly peerWorkSnapshots: ReadonlyArray<BotPeerWorkSnapshot>;
+}
+
+function sameStringSet<T extends string>(left: ReadonlySet<T>, right: ReadonlySet<T>): boolean {
+  if (left.size !== right.size) return false;
+  for (const value of left) {
+    if (!right.has(value)) return false;
+  }
+  return true;
+}
+
+function samePeerWorkSnapshots(
+  left: ReadonlyArray<BotPeerWorkSnapshot>,
+  right: ReadonlyArray<BotPeerWorkSnapshot>,
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every(
+      (snapshot, index) =>
+        snapshot.sourceEnvironmentId === right[index]?.sourceEnvironmentId &&
+        snapshot.contentHash === right[index]?.contentHash &&
+        snapshot.capturedAt === right[index]?.capturedAt,
+    )
+  );
+}
+
+/** Connected environment IDs across the enabled catalog, preserving set identity when unchanged. */
+export function createConnectedEnvironmentIdsAtom(input: {
+  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+  readonly connectionStateAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<{ readonly phase: string }, unknown>>;
+  readonly label?: string;
+}) {
+  return Atom.make((get): ReadonlySet<EnvironmentId> => {
+    const catalog = get(input.catalogValueAtom);
+    const connected = new Set<EnvironmentId>();
+    for (const environmentId of enabledEnvironmentIds(catalog)) {
+      const phase = AsyncResult.getOrElse(
+        get(input.connectionStateAtom(environmentId)),
+        () => null,
+      )?.phase;
+      if (phase === "connected") connected.add(environmentId);
+    }
+    const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
+    return previous !== null && sameStringSet(previous, connected) ? previous : connected;
+  }).pipe(Atom.withLabel(input.label ?? "environment-connected-ids"));
+}
+
+/** Synced coding/token metadata snapshots stored by any paired bot peer. */
+export function createPairedBotPeerWorkSnapshotsAtom(input: {
+  readonly pairedBotPeersAtom: (target: BotTarget) => Atom.Atom<ReadonlyArray<PairedBotPeer>>;
+  readonly peerWorkValueAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<ReadonlyArray<BotPeerWorkSnapshot>>;
+  readonly labelPrefix?: string;
+}) {
+  const prefix = input.labelPrefix ?? "environment";
+  const family = Atom.family((key: string) => {
+    const separator = key.indexOf("\u0000");
+    const target: BotTarget = {
+      environmentId: key.slice(0, separator) as EnvironmentId,
+      threadId: key.slice(separator + 1) as ThreadId,
+    };
+    return Atom.make((get): ReadonlyArray<BotPeerWorkSnapshot> => {
+      const peers = get(input.pairedBotPeersAtom(target));
+      const newestBySource = new Map<EnvironmentId, BotPeerWorkSnapshot>();
+      for (const peer of peers) {
+        const snapshots = get(input.peerWorkValueAtom(peer.environmentId));
+        for (const snapshot of snapshots) {
+          const existing = newestBySource.get(snapshot.sourceEnvironmentId);
+          if (existing === undefined || snapshot.capturedAt > existing.capturedAt) {
+            newestBySource.set(snapshot.sourceEnvironmentId, snapshot);
+          }
+        }
+      }
+      const next = [...newestBySource.values()].sort((left, right) =>
+        left.sourceEnvironmentId.localeCompare(right.sourceEnvironmentId),
+      );
+      const previous = Option.getOrNull(get.self<ReadonlyArray<BotPeerWorkSnapshot>>());
+      return previous !== null && samePeerWorkSnapshots(previous, next) ? previous : next;
+    }).pipe(Atom.withLabel(`${prefix}-paired-bot-peer-work:${target.environmentId}`));
+  });
+  return (target: BotTarget) => family(`${target.environmentId}\u0000${target.threadId}`);
+}
+
+function samePairedBotWorkSources(
+  left: PairedBotWorkSources,
+  right: PairedBotWorkSources,
+): boolean {
+  if (
+    left.peers !== right.peers ||
+    !sameStringSet(left.botGroupIds, right.botGroupIds) ||
+    !sameStringSet(left.connectedEnvironmentIds, right.connectedEnvironmentIds) ||
+    !samePeerWorkSnapshots(left.peerWorkSnapshots, right.peerWorkSnapshots) ||
+    left.peerDelegations.length !== right.peerDelegations.length
+  ) {
+    return false;
+  }
+  return left.peerDelegations.every(
+    (entry, index) =>
+      entry.peer.environmentId === right.peerDelegations[index]?.peer.environmentId &&
+      entry.peer.threadId === right.peerDelegations[index]?.peer.threadId &&
+      arrayElementsEqual(entry.shells, right.peerDelegations[index]!.shells),
+  );
+}
+
+/** Group IDs and peer local delegated shells across the shown bot and its paired peers. */
+export function createPairedBotWorkSourcesAtom(input: {
+  readonly pairedBotPeersAtom: (target: BotTarget) => Atom.Atom<ReadonlyArray<PairedBotPeer>>;
+  readonly connectedEnvironmentIdsAtom: Atom.Atom<ReadonlySet<EnvironmentId>>;
+  readonly pairedBotPeerWorkSnapshotsAtom: (
+    target: BotTarget,
+  ) => Atom.Atom<ReadonlyArray<BotPeerWorkSnapshot>>;
+  readonly quietThreadShellAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<Pick<EnvironmentThreadShell, "group"> | null>;
+  readonly descendantSubagentsAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<ReadonlyArray<OrchestrationV2ThreadShell>>;
+  readonly labelPrefix?: string;
+}) {
+  const prefix = input.labelPrefix ?? "environment";
+  const family = Atom.family((key: string) => {
+    const separator = key.indexOf("\u0000");
+    const target: BotTarget = {
+      environmentId: key.slice(0, separator) as EnvironmentId,
+      threadId: key.slice(separator + 1) as ThreadId,
+    };
+    return Atom.make((get): PairedBotWorkSources => {
+      const peers = get(input.pairedBotPeersAtom(target));
+      const connectedEnvironmentIds = get(input.connectedEnvironmentIdsAtom);
+      const peerWorkSnapshots = get(input.pairedBotPeerWorkSnapshotsAtom(target));
+      const botGroupIds = new Set<string>();
+      const peerDelegations: PairedBotPeerDelegations[] = [];
+      for (const peer of peers) {
+        const ref = { environmentId: peer.environmentId, threadId: peer.threadId };
+        const groupId = get(input.quietThreadShellAtom(ref))?.group?.id;
+        if (groupId !== undefined) botGroupIds.add(groupId);
+        if (peer.environmentId !== target.environmentId || peer.threadId !== target.threadId) {
+          peerDelegations.push({
+            peer,
+            shells: get(input.descendantSubagentsAtom(ref)),
+          });
+        }
+      }
+      const next: PairedBotWorkSources = {
+        peers,
+        botGroupIds,
+        peerDelegations,
+        connectedEnvironmentIds,
+        peerWorkSnapshots,
+      };
+      const previous = Option.getOrNull(get.self<PairedBotWorkSources>());
+      return previous !== null && samePairedBotWorkSources(previous, next) ? previous : next;
+    }).pipe(Atom.withLabel(`${prefix}-paired-bot-work-sources:${target.environmentId}`));
+  });
+  return (target: BotTarget) => family(`${target.environmentId}\u0000${target.threadId}`);
+}
+
+/** True when the shown bot or any paired peer advertises token usage support or cached snapshots. */
+export function createPairedBotTokensSupportedAtom(input: {
+  readonly pairedBotPeersAtom: (target: BotTarget) => Atom.Atom<ReadonlyArray<PairedBotPeer>>;
+  readonly pairedBotPeerWorkSnapshotsAtom: (
+    target: BotTarget,
+  ) => Atom.Atom<ReadonlyArray<BotPeerWorkSnapshot>>;
+  readonly serverConfigValueAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<Pick<ServerConfig, "environment"> | null>;
+  readonly labelPrefix?: string;
+}) {
+  const prefix = input.labelPrefix ?? "environment";
+  const family = Atom.family((key: string) => {
+    const separator = key.indexOf("\u0000");
+    const target: BotTarget = {
+      environmentId: key.slice(0, separator) as EnvironmentId,
+      threadId: key.slice(separator + 1) as ThreadId,
+    };
+    return Atom.make(
+      (get) =>
+        get(input.pairedBotPeersAtom(target)).some(
+          (peer) =>
+            get(input.serverConfigValueAtom(peer.environmentId))?.environment.capabilities
+              .botTokenUsage === true,
+        ) || get(input.pairedBotPeerWorkSnapshotsAtom(target)).length > 0,
+    ).pipe(Atom.withLabel(`${prefix}-paired-bot-tokens-supported:${target.environmentId}`));
+  });
+  return (target: BotTarget) => family(`${target.environmentId}\u0000${target.threadId}`);
+}
+
+/** The folder a machine's bot works in, or null while it offers no bot. */
+export function createBotWorkspaceRootAtom(input: {
+  readonly serverConfigValueAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<Pick<ServerConfig, "bot"> | null>;
+  readonly labelPrefix?: string;
+}) {
+  const prefix = input.labelPrefix ?? "environment";
+  return Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) => get(input.serverConfigValueAtom(environmentId))?.bot?.workspaceRoot ?? null,
+    ).pipe(Atom.withLabel(`${prefix}-bot-workspace-root:${environmentId}`)),
+  );
+}
+
+/** Every machine that offers a bot, preserving array identity when unchanged. */
+export function createBotEnvironmentIdsAtom(input: {
+  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+  readonly serverConfigValueAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<Pick<ServerConfig, "bot"> | null>;
+  readonly label?: string;
+}) {
+  return Atom.make((get): ReadonlyArray<EnvironmentId> => {
+    const next = [...enabledEnvironmentIds(get(input.catalogValueAtom))].filter(
+      (environmentId) => get(input.serverConfigValueAtom(environmentId))?.bot !== undefined,
+    );
+    const previous = Option.getOrNull(get.self<ReadonlyArray<EnvironmentId>>());
+    return previous !== null && arrayElementsEqual(previous, next) ? previous : next;
+  }).pipe(Atom.withLabel(input.label ?? "environment-bot-ids"));
 }
 
 function isBotResponseBoundary(item: BotTurnItemRow["item"]): boolean {

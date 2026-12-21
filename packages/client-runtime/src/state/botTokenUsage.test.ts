@@ -8,6 +8,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  assemblePairedBotTokenUsage,
   botTokenUsageBars,
   botTokenUsageFromPeerSnapshot,
   mergeBotTokenUsages,
@@ -428,6 +429,146 @@ describe("botTokenUsageFromPeerSnapshot", () => {
     ).toEqual([
       { label: "MBP4", offline: true, snapshotAt: snapshot.capturedAt, tokens: 1815 },
       { label: "MBP3", offline: false, snapshotAt: null, tokens: 100 },
+    ]);
+  });
+});
+
+describe("assemblePairedBotTokenUsage", () => {
+  const mbp4 = EnvironmentId.make("environment-mbp4");
+  const mbp3 = EnvironmentId.make("environment-mbp3");
+  const macMini = EnvironmentId.make("environment-mini");
+
+  const makeSnapshot = (
+    sourceEnvironmentId: EnvironmentId,
+    label: string,
+    capturedAt: string,
+  ): BotPeerWorkSnapshot => ({
+    version: 1,
+    sourceEnvironmentId,
+    sourceMachineLabel: label,
+    capturedAt,
+    contentHash: "a".repeat(64),
+    agents: [],
+    tokenItems: [],
+    tokenBuckets: [
+      {
+        hourStart: "2026-12-20T14:00:00.000Z",
+        itemKey: "main",
+        source: "main",
+        runs: 1,
+        totals: totals(10, 20, 0, 30),
+        cacheWriteReported: false,
+        costUsd: 0.4,
+        unpricedTurns: 0,
+        unmeasuredTurns: 0,
+        otherTokens: null,
+      },
+    ],
+    pricing: "fresh",
+  });
+
+  it("anchors offline snapshots to the latest live read, falls back on failure, strips stale running turns, and includes snapshot-only peers", () => {
+    const liveReadAt = "2026-12-20T18:00:00.000Z";
+    const liveMbp4 = usage({
+      window: "24h",
+      readAt: liveReadAt,
+      items: [item({ key: "main", source: "main", totals: totals(5, 0, 0, 5), costUsd: 0.1 })],
+    });
+    const staleDisconnectedMbp3 = usage({
+      window: "24h",
+      readAt: "2026-12-20T16:00:00.000Z",
+      items: [
+        item({
+          key: "main",
+          source: "main",
+          totals: totals(1, 0, 0, 1),
+          running: [
+            {
+              threadId: ThreadId.make("thread-stale"),
+              startedAt: "2026-12-20T15:55:00.000Z",
+              totals: totals(1, 0, 0, 1),
+              costUsd: 0.05,
+              contextTokens: 500,
+            },
+          ],
+        }),
+      ],
+    });
+    const miniSnapshot = makeSnapshot(macMini, "Mac mini", "2026-12-20T15:00:00.000Z");
+
+    const assembled = assemblePairedBotTokenUsage({
+      entries: [
+        {
+          environmentId: mbp4,
+          label: "MBP4",
+          connected: true,
+          supported: true,
+          active: true,
+          waiting: false,
+          data: liveMbp4,
+          failure: null,
+        },
+        {
+          environmentId: mbp3,
+          label: "MBP3",
+          connected: false,
+          supported: true,
+          active: false,
+          waiting: false,
+          data: staleDisconnectedMbp3,
+          failure: null,
+        },
+      ],
+      peerWorkSnapshots: [miniSnapshot],
+      usageWindow: "24h",
+      fallbackNowIso: "2026-12-20T17:00:00.000Z",
+      formatError: (err) => String(err),
+    });
+
+    expect(assembled.supported).toBe(true);
+    expect(assembled.active).toBe(true);
+    expect(assembled.isPending).toBe(false);
+    expect(assembled.effectiveNowIso).toBe(liveReadAt);
+    expect(assembled.failures).toEqual([]);
+    expect(assembled.machines).toEqual([
+      { environmentId: mbp4, label: "MBP4", offline: false, snapshotAt: null },
+      { environmentId: mbp3, label: "MBP3", offline: true, snapshotAt: "2026-12-20T16:00:00.000Z" },
+      {
+        environmentId: macMini,
+        label: "Mac mini",
+        offline: true,
+        snapshotAt: "2026-12-20T15:00:00.000Z",
+      },
+    ]);
+    // Disconnected supported peer drops stale in-flight running turns.
+    expect(assembled.sources[1]?.usage.items[0]?.running).toEqual([]);
+    // Snapshot-only peer is anchored to the latest live read.
+    expect(assembled.sources[2]?.usage.readAt).toBe(liveReadAt);
+  });
+
+  it("reports failures only when a connected machine fails with no cached snapshot fallback", () => {
+    const assembled = assemblePairedBotTokenUsage({
+      entries: [
+        {
+          environmentId: mbp4,
+          label: "MBP4",
+          connected: true,
+          supported: true,
+          active: false,
+          waiting: false,
+          data: null,
+          failure: { _tag: "some", error: "timeout" },
+        },
+      ],
+      peerWorkSnapshots: [],
+      usageWindow: "24h",
+      fallbackNowIso: "2026-12-20T17:00:00.000Z",
+      formatError: (err) => `failed: ${err}`,
+    });
+
+    expect(assembled.sources).toEqual([]);
+    expect(assembled.failures).toEqual([
+      { environmentId: mbp4, label: "MBP4", error: "failed: timeout" },
     ]);
   });
 });

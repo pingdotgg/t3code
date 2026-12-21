@@ -9,13 +9,25 @@ import {
   ProviderThreadId,
   RunId,
   TurnItemId,
+  type BotPeerWorkSnapshot,
   type BotSyncStatus,
   type OrchestrationV2ProviderCapabilities,
+  type OrchestrationV2ThreadShell,
+  type ScopedThreadRef,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  createBotEnvironmentIdsAtom,
+  createBotWorkspaceRootAtom,
+  createConnectedEnvironmentIdsAtom,
+  createPairedBotPeersAtom,
+  createPairedBotPeerWorkSnapshotsAtom,
+  createPairedBotTokensSupportedAtom,
+  createPairedBotWorkSourcesAtom,
   findLatestActiveBotAssistantItemId,
   formatBotAgentTextSnippet,
   resolveBotAgentText,
@@ -24,6 +36,7 @@ import {
   resolvePairedBotPeers,
   type BotTurnItemRow,
 } from "./bot.ts";
+import type { EnvironmentCatalogState } from "./connections.ts";
 import {
   BOT_SYNC_INELIGIBLE_NO_BOT,
   botSyncAgeSeconds,
@@ -1018,5 +1031,162 @@ describe("resolveBotComposerSendState", () => {
         }),
       }),
     ).toMatchObject({ running: true, canSteer: true, dispatchMode: "steer" });
+  });
+});
+
+describe("shared paired bot state atom factories", () => {
+  const mbp4 = EnvironmentId.make("environment-mbp4");
+  const mbp3 = EnvironmentId.make("environment-mbp3");
+  const extra = EnvironmentId.make("environment-extra");
+
+  it("derives connected IDs, newest peer snapshots, work sources, token support, workspace root, and bot IDs with identity stability", () => {
+    const registry = AtomRegistry.make();
+    const catalogAtom = Atom.make<EnvironmentCatalogState>({
+      entries: new Map([
+        [
+          mbp4,
+          {
+            enabled: true,
+            target: { _tag: "PrimaryConnectionTarget", label: "MBP4" },
+          },
+        ],
+        [
+          mbp3,
+          {
+            enabled: true,
+            target: { _tag: "RemoteConnectionTarget", label: "MBP3" },
+          },
+        ],
+        [
+          extra,
+          {
+            enabled: false,
+            target: { _tag: "RemoteConnectionTarget", label: "Extra" },
+          },
+        ],
+      ]),
+    } as unknown as EnvironmentCatalogState);
+
+    const connByEnv = new Map([
+      [mbp4, Atom.make(AsyncResult.success({ phase: "connected" }))],
+      [mbp3, Atom.make(AsyncResult.success({ phase: "disconnected" }))],
+      [extra, Atom.make(AsyncResult.success({ phase: "connected" }))],
+    ]);
+
+    const configByEnv = new Map([
+      [
+        mbp4,
+        Atom.make<Pick<ServerConfig, "bot" | "environment"> | null>({
+          bot: { threadId: botThreadId(mbp4), workspaceRoot: "/bot-mbp4" },
+          environment: { capabilities: { botTokenUsage: false } },
+        } as unknown as Pick<ServerConfig, "bot" | "environment">),
+      ],
+      [
+        mbp3,
+        Atom.make<Pick<ServerConfig, "bot" | "environment"> | null>({
+          bot: { threadId: botThreadId(mbp3), workspaceRoot: "/bot-mbp3" },
+          environment: { capabilities: { botTokenUsage: false } },
+        } as unknown as Pick<ServerConfig, "bot" | "environment">),
+      ],
+    ]);
+
+    const statusByEnv = new Map([
+      [
+        mbp4,
+        Atom.make<BotSyncStatus | null>({
+          enabled: true,
+          environmentId: mbp4,
+          peerEnvironmentId: mbp3,
+          peerLabel: "MBP3",
+          role: "primary",
+        } as unknown as BotSyncStatus),
+      ],
+      [mbp3, Atom.make<BotSyncStatus | null>(null)],
+    ]);
+
+    const olderSnapshot: BotPeerWorkSnapshot = {
+      version: 1,
+      sourceEnvironmentId: mbp3,
+      sourceMachineLabel: "MBP3",
+      capturedAt: "2026-12-21T01:00:00.000Z",
+      contentHash: "a".repeat(64),
+      agents: [],
+      tokenItems: [],
+      tokenBuckets: [],
+      pricing: "fresh",
+    };
+    const newerSnapshot: BotPeerWorkSnapshot = {
+      ...olderSnapshot,
+      capturedAt: "2026-12-21T02:00:00.000Z",
+      contentHash: "b".repeat(64),
+    };
+    const peerWorkByEnv = new Map([
+      [mbp4, Atom.make<ReadonlyArray<BotPeerWorkSnapshot>>([newerSnapshot])],
+      [mbp3, Atom.make<ReadonlyArray<BotPeerWorkSnapshot>>([olderSnapshot])],
+    ]);
+
+    const shellGroupByEnv = new Map([
+      [mbp4, Atom.make({ group: { id: "group-mbp4", name: "Bot" } })],
+      [mbp3, Atom.make({ group: { id: "group-mbp3", name: "Bot" } })],
+    ]);
+    const peerDelegationShell = { id: "child-on-mbp3" } as unknown as OrchestrationV2ThreadShell;
+    const subagentsByEnv = new Map([
+      [mbp4, Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([])],
+      [mbp3, Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([peerDelegationShell])],
+    ]);
+
+    const connectedAtom = createConnectedEnvironmentIdsAtom({
+      catalogValueAtom: catalogAtom,
+      connectionStateAtom: (id) => connByEnv.get(id)!,
+    });
+    const peersAtom = createPairedBotPeersAtom({
+      catalogValueAtom: catalogAtom,
+      serverConfigValueAtom: (id) => configByEnv.get(id) ?? Atom.make(null),
+      botSyncStatusValueAtom: (id) => statusByEnv.get(id) ?? Atom.make(null),
+    });
+    const snapshotsAtom = createPairedBotPeerWorkSnapshotsAtom({
+      pairedBotPeersAtom: peersAtom,
+      peerWorkValueAtom: (id) => peerWorkByEnv.get(id) ?? Atom.make([]),
+    });
+    const workSourcesAtom = createPairedBotWorkSourcesAtom({
+      pairedBotPeersAtom: peersAtom,
+      connectedEnvironmentIdsAtom: connectedAtom,
+      pairedBotPeerWorkSnapshotsAtom: snapshotsAtom,
+      quietThreadShellAtom: (ref: ScopedThreadRef) =>
+        shellGroupByEnv.get(ref.environmentId) ?? Atom.make(null),
+      descendantSubagentsAtom: (ref: ScopedThreadRef) =>
+        subagentsByEnv.get(ref.environmentId) ?? Atom.make([]),
+    });
+    const tokensSupportedAtom = createPairedBotTokensSupportedAtom({
+      pairedBotPeersAtom: peersAtom,
+      pairedBotPeerWorkSnapshotsAtom: snapshotsAtom,
+      serverConfigValueAtom: (id) => configByEnv.get(id) ?? Atom.make(null),
+    });
+    const workspaceRootAtom = createBotWorkspaceRootAtom({
+      serverConfigValueAtom: (id) => configByEnv.get(id) ?? Atom.make(null),
+    });
+    const botIdsAtom = createBotEnvironmentIdsAtom({
+      catalogValueAtom: catalogAtom,
+      serverConfigValueAtom: (id) => configByEnv.get(id) ?? Atom.make(null),
+    });
+
+    const target = { environmentId: mbp4, threadId: botThreadId(mbp4) };
+
+    const connectedFirst = registry.get(connectedAtom);
+    expect([...connectedFirst]).toEqual([mbp4]);
+    const snapshotsFirst = registry.get(snapshotsAtom(target));
+    expect(snapshotsFirst).toEqual([newerSnapshot]);
+    const workFirst = registry.get(workSourcesAtom(target));
+    expect([...workFirst.botGroupIds].sort()).toEqual(["group-mbp3", "group-mbp4"]);
+    expect(workFirst.peerDelegations).toHaveLength(1);
+    expect(workFirst.peerDelegations[0]?.shells).toEqual([peerDelegationShell]);
+    expect(registry.get(tokensSupportedAtom(target))).toBe(true);
+    expect(registry.get(workspaceRootAtom(mbp4))).toBe("/bot-mbp4");
+    expect(registry.get(botIdsAtom)).toEqual([mbp4, mbp3]);
+
+    // Triggering an equivalent update preserves set/object references.
+    registry.set(connByEnv.get(mbp4)!, AsyncResult.success({ phase: "connected" }));
+    expect(registry.get(connectedAtom)).toBe(connectedFirst);
+    expect(registry.get(workSourcesAtom(target))).toBe(workFirst);
   });
 });
