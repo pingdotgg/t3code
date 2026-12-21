@@ -245,8 +245,8 @@ const BASH_SPACED_SCRIPT_PATTERN =
 // Lua does not quote a script path with spaces in an error, after the program, or in a traceback,
 // e.g. `lua: my dir/t.lua:2: boom` and `\tmy dir/t.lua:2: in main chunk`.
 const LUA_SPACED_LOCATION_PATTERN = new RegExp(
-  String.raw`(?:(?<=^luac?(?:5\.\d)?: )|(?<=^\s+)(?=[^:]*\.lua:\d+: in ))(?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+\.lua:\d+(?=: )`,
-  "u",
+  String.raw`^(?:luac?(?:5\.\d)?: |\s+(?=\S)(?=[^:]*\.lua:\d+: in ))((?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+\.lua:\d+)(?=: )`,
+  "du",
 );
 // Icarus Verilog does not quote paths with spaces either, e.g. `my dir/bad.v:3: syntax error`.
 const IVERILOG_SPACED_LOCATION_PATTERN = new RegExp(
@@ -944,6 +944,9 @@ function extractUnframedLinks(
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
   const compilerLocation = TSC_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1];
+  const luaLocation = line.includes(".lua:")
+    ? LUA_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1]
+    : undefined;
   const spaced =
     (compilerLocation
       ? { 0: line.slice(...compilerLocation), index: compilerLocation[0] }
@@ -952,7 +955,7 @@ function extractUnframedLinks(
       ? TSC_SUMMARY_LOCATION_PATTERN.exec(line)
       : null) ??
     (line.includes(": line ") ? BASH_SPACED_SCRIPT_PATTERN.exec(line) : null) ??
-    (line.includes(".lua:") ? LUA_SPACED_LOCATION_PATTERN.exec(line) : null) ??
+    (luaLocation ? { 0: line.slice(...luaLocation), index: luaLocation[0] } : null) ??
     IVERILOG_SPACED_LOCATION_PATTERN.exec(line) ??
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
