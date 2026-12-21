@@ -1118,12 +1118,7 @@ export function terminalInputReaders(
   processTable: string,
   terminalPid: number,
 ):
-  | {
-      /** The shell edits its own command line, so it reads raw while it waits for a command. */
-      readonly lineEditor: boolean;
-      readonly sharesShellGroup: boolean;
-      readonly readers: ReadonlyArray<TerminalReader>;
-    }
+  | { readonly sharesShellGroup: boolean; readonly readers: ReadonlyArray<TerminalReader> }
   | undefined {
   const rows = processTable.split("\n").flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(-?\d+)\s+(.*)$/.exec(line);
@@ -1145,15 +1140,24 @@ export function terminalInputReaders(
   // Only a job's leader holds the terminal for it; the rest are its helpers.
   const leader = members.find((row) => row.pid === shell.foreground);
   return {
-    lineEditor:
-      /^-?(bash|zsh|fish|nu)$/.test(commandBasename(shell.args)) &&
-      !/\s--noediting\b/.test(shell.args),
     sharesShellGroup,
     readers: (sharesShellGroup || !leader ? members : [leader]).map(({ pid, args }) => ({
       pid,
       shellCommand: runsShellCommand(args),
     })),
   };
+}
+
+/**
+ * How the terminal's reader takes input, from `stty -a`. A line editor turns echo off and remaps
+ * Enter (readline, fish and nu clear `icrnl`; zsh and tcsh set `inlcr`). A single-key read such
+ * as `read -n 1` or zsh's `read -k` leaves Enter alone, so `key` is a startup question.
+ */
+export function terminalInputMode(stty: string): "line" | "editor" | "key" | undefined {
+  const flags = new Set(stty.split(/[\s;]+/));
+  if (flags.has("icanon")) return "line";
+  if (!flags.has("-icanon")) return undefined;
+  return flags.has("-echo") && (flags.has("-icrnl") || flags.has("inlcr")) ? "editor" : "key";
 }
 
 interface TerminalReader {
@@ -2502,31 +2506,27 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }),
               Effect.orElseSucceed(() => null),
             ));
+  const inputMode = (process: PtyAdapter.PtyProcess) =>
+    process.device === undefined
+      ? Effect.undefined
+      : processRunner
+          .run({
+            command: "stty",
+            args: [platform === "linux" ? "-F" : "-f", process.device, "-a"],
+            timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+            timeoutBehavior: "timedOutResult",
+          })
+          .pipe(
+            Effect.map((result) =>
+              result.code === 0 && !result.timedOut ? terminalInputMode(result.stdout) : undefined,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          );
   // Whether the kernel still line-buffers the terminal's input, which no PTY library reports.
   const canonicalInput =
     options.canonicalInput ??
     ((process: PtyAdapter.PtyProcess) =>
-      process.device === undefined
-        ? Effect.undefined
-        : processRunner
-            .run({
-              command: "stty",
-              args: [platform === "linux" ? "-F" : "-f", process.device, "-a"],
-              timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
-              timeoutBehavior: "timedOutResult",
-            })
-            .pipe(
-              Effect.map((result) => {
-                const flags =
-                  result.code === 0 && !result.timedOut ? result.stdout.split(/[\s;]+/) : [];
-                return flags.includes("-icanon")
-                  ? false
-                  : flags.includes("icanon")
-                    ? true
-                    : undefined;
-              }),
-              Effect.orElseSucceed(() => undefined),
-            ));
+      Effect.map(inputMode(process), (mode) => (mode === undefined ? undefined : mode === "line")));
   // The path each process has on stdin; one that cannot be told is left out.
   const processStdins = (processIds: ReadonlyArray<number>) =>
     platform === "linux"
@@ -2583,16 +2583,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             return stdin === undefined || terminal === undefined || stdin === terminal;
           });
         }
-        // A line editor that is not reading raw is still in its startup files, where a builtin
-        // such as bash's `read` would take the script as its answer.
+        const mode = yield* inputMode(process);
+        // The shell holds the terminal. Its line editor reads commands, and so does a shell
+        // without one once it is quiet; a single-key read is a startup file's own question.
         if (readers.length === 0) {
-          return !quiet || !found.lineEditor || (yield* canonicalInput(process)) !== true;
+          return mode === undefined || mode === "editor" || (quiet && mode === "line");
         }
         // Something the startup files left in front for good, such as tmux, ssh or a nested
         // shell, takes the terminal raw and passes input on. A program reading whole lines is
         // asking a question, and so is a shell that runs a command.
-        if (!quiet || readers.some((reader) => reader.shellCommand)) return false;
-        return (yield* canonicalInput(process)) !== true;
+        return quiet && mode !== "line" && !readers.some((reader) => reader.shellCommand);
       }).pipe(Effect.orElseSucceed(() => true)));
   const customSubprocessInspector = options.subprocessInspector;
   const acquireSubprocessInspector = (

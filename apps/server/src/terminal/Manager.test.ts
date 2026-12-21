@@ -1076,7 +1076,6 @@ it.layer(
     expect(
       readers([" 100 100 200 -bash", " 200 200 200 bash -c read -e -p Install? x", " 7 7 7 vim"]),
     ).toEqual({
-      lineEditor: true,
       sharesShellGroup: false,
       readers: [{ pid: 200, shellCommand: true }],
     });
@@ -1084,7 +1083,6 @@ it.layer(
     expect(
       readers([" 100 100 100 /bin/bash", " 200 100 100 bash -c read x", " 201 100 100 sleep 9"]),
     ).toEqual({
-      lineEditor: true,
       sharesShellGroup: true,
       readers: [
         { pid: 200, shellCommand: true },
@@ -1093,10 +1091,21 @@ it.layer(
     });
     // A background job has its own group, and the shell holds the terminal.
     expect(readers([" 100 100 100 dash", " 200 200 100 sleep 300"])).toEqual({
-      lineEditor: false,
       sharesShellGroup: true,
       readers: [],
     });
+  });
+
+  it.each([
+    // Linux stty at a dash prompt, a bash prompt, a zsh prompt, bash `read -n 1`, zsh `read -sk 1`.
+    ["-inlcr icrnl; isig icanon iexten echo echoe", "line"],
+    ["-inlcr -icrnl; isig -icanon iexten -echo echoe", "editor"],
+    ["inlcr icrnl; isig -icanon iexten -echo echoe", "editor"],
+    ["-inlcr icrnl; isig -icanon iexten echo echoe", "key"],
+    ["-inlcr icrnl; isig -icanon iexten -echo echoe", "key"],
+    ["", undefined],
+  ] as const)("tells a line editor from a startup file's single-key read (%s)", (stty, mode) => {
+    expect(TerminalManager.terminalInputMode(stty)).toBe(mode);
   });
 
   it.effect.each(["raw", "close", "deadline"] as const)(
