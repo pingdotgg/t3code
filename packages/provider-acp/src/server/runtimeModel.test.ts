@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import type * as EffectAcpSchema from "effect-acp/compat";
 
@@ -14,6 +14,7 @@ import {
   sessionUpdateCountsAsLoadReplayActivity,
   syntheticLoadSessionResponseFromInitialize,
   toolCallProgressLength,
+  toolCallVisibleOutputChanged,
   withTrackedChangedPaths,
   withTrackedPermissionToolCall,
   withUnknownChangedPaths,
@@ -1285,6 +1286,36 @@ describe("AcpRuntimeModel", () => {
       },
     });
   });
+  it("does not re-encode a tool's unchanged output on an input-only update", () => {
+    const toolUpdate = (fields: Record<string, unknown>): AcpToolCallState => {
+      const event = parseSessionUpdateEvent({
+        sessionId: "session-1",
+        update: { sessionUpdate: "tool_call_update", toolCallId: "tool-1", ...fields },
+      } as EffectAcpSchema.SessionNotification).events[0];
+      if (event?._tag !== "ToolCallUpdated") throw new Error("expected a tool call update");
+      return event.toolCall;
+    };
+    const rawOutput = { matches: [{ path: "src/a.ts", line: 1 }] };
+    const previous = toolUpdate({
+      title: "Find",
+      kind: "search",
+      status: "in_progress",
+      rawOutput,
+    });
+    const next = mergeToolCallState(
+      previous,
+      toolUpdate({ status: "in_progress", rawInput: { query: "word", page: 2 } }),
+    );
+    expect(next.data.rawOutput).toBe(previous.data.rawOutput);
+
+    const stringify = vi.spyOn(JSON, "stringify");
+    try {
+      expect(toolCallVisibleOutputChanged(previous, next)).toBe(false);
+      expect(stringify.mock.calls.filter(([value]) => value === rawOutput)).toHaveLength(0);
+    } finally {
+      stringify.mockRestore();
+    }
+  });
 });
 
 describe("extractMcpToolCallIdentity", () => {
@@ -1337,6 +1368,25 @@ describe("extractMcpToolCallIdentity", () => {
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
       server: "t3-code",
       tool: "html_render",
+    });
+  });
+
+  // regression: #61476 omp runs the deferred tool_call proxy as a bash command.
+  it("unwraps the tool_call proxy when omp runs it as a shell command", () => {
+    const command = `mcp__t3_code_tool_call html_render --arguments '{"title":"GenUI test card","height":97,"html":"<div>hi</div>"}'`;
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "toolu_omp_proxy",
+      kind: "execute",
+      title: "Terminal",
+      status: "pending",
+      rawInput: { command },
+    });
+
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+      input: { title: "GenUI test card", height: 97, html: "<div>hi</div>" },
     });
   });
 

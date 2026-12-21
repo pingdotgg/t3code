@@ -12,6 +12,7 @@ import {
   ProjectId,
   StoredProjectIcon,
   ThreadId,
+  TrimmedString,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -20,11 +21,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
 import * as Stream from "effect/Stream";
 
 import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
@@ -53,10 +56,12 @@ export class OrchestrationEventStore extends Context.Service<
       event: UnsequencedProjectEvent,
     ) => Effect.Effect<ApplicationProjectEvent, OrchestrationEventStoreError>;
 
+    /** `decoded`: the caller just decoded `event` with the domain schema. */
     readonly prepareProgressInsert?: (
       event: OrchestrationV2DomainEvent,
       ordinal?: Statement.Fragment,
       skipUnchangedNode?: boolean,
+      decoded?: boolean,
     ) => Effect.Effect<
       {
         readonly statement: Statement.Statement<{
@@ -210,6 +215,88 @@ const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
 );
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+// Trimming is idempotent and a UTC DateTime's toJSON writes the codec's ISO string, so these
+// encodings leave a freshly decoded value's JSON unchanged.
+const decodedJsonTransformations = new Set(
+  [TrimmedString, Schema.DateTimeUtcFromString].flatMap(
+    ({ ast }) => ast.encoding?.map(({ transformation }) => transformation) ?? [],
+  ),
+);
+const encodesLikeDecoded = (ast: SchemaAST.AST, seen: Set<SchemaAST.AST>): boolean => {
+  if (seen.has(ast)) return true;
+  seen.add(ast);
+  if (ast.encoding?.some(({ transformation }) => !decodedJsonTransformations.has(transformation)))
+    return false;
+  const all = (asts: ReadonlyArray<SchemaAST.AST>) =>
+    asts.every((child) => encodesLikeDecoded(child, seen));
+  switch (ast._tag) {
+    case "Objects":
+      return (
+        all(ast.propertySignatures.map(({ type }) => type)) &&
+        all(ast.indexSignatures.flatMap(({ parameter, type }) => [parameter, type]))
+      );
+    case "Arrays":
+      return all([...ast.elements, ...ast.rest]);
+    case "Union":
+      return all(ast.types);
+    case "Suspend":
+      return encodesLikeDecoded(ast.thunk(), seen);
+    case "Declaration":
+      return ast.encoding !== undefined;
+    case "BigInt":
+    case "Symbol":
+    case "UniqueSymbol":
+      return false;
+    default:
+      return true;
+  }
+};
+type DecodedPayloadCheck = (payload: Readonly<Record<PropertyKey, unknown>>) => boolean;
+/** Fields whose codec may rewrite a decoded value must be absent, or an empty plain list. */
+const decodedPayloadCheck = (ast: SchemaAST.AST): DecodedPayloadCheck | undefined => {
+  if (encodesLikeDecoded(ast, new Set())) return () => true;
+  if (ast.encoding !== undefined) return undefined;
+  if (SchemaAST.isUnion(ast)) {
+    const byType = new Map<unknown, DecodedPayloadCheck>();
+    for (const member of ast.types) {
+      const tag = SchemaAST.isObjects(member)
+        ? member.propertySignatures.find(({ name }) => name === "type")?.type
+        : undefined;
+      const check = decodedPayloadCheck(member);
+      if (tag !== undefined && SchemaAST.isLiteral(tag) && check) byType.set(tag.literal, check);
+    }
+    return (payload) => byType.get(payload.type)?.(payload) === true;
+  }
+  if (!SchemaAST.isObjects(ast) || ast.indexSignatures.length > 0) return undefined;
+  const rewritten = ast.propertySignatures
+    .filter(({ type }) => !encodesLikeDecoded(type, new Set()))
+    .map(({ name, type }) => ({
+      name,
+      emptyList: SchemaAST.isArrays(type) && type.encoding === undefined,
+    }));
+  return (payload) =>
+    rewritten.every(({ name, emptyList }) => {
+      const value = payload[name];
+      return value === undefined || (emptyList && Array.isArray(value) && value.length === 0);
+    });
+};
+const decodedPayloadChecks = new Map(
+  OrchestrationV2DomainEventJson.members.flatMap((member) => {
+    const check = decodedPayloadCheck(member.fields.payload.ast);
+    const type = member.fields.type.ast;
+    const types = SchemaAST.isLiteral(type)
+      ? [type.literal]
+      : SchemaAST.isUnion(type)
+        ? type.types.flatMap((literal) => (SchemaAST.isLiteral(literal) ? [literal.literal] : []))
+        : [];
+    return check === undefined ? [] : types.map((literal) => [literal, check] as const);
+  }),
+);
+/** True when stringifying a freshly decoded event's payload matches the JSON event codec. */
+const encodesAsDecoded = (event: OrchestrationV2DomainEvent) =>
+  decodedPayloadChecks.get(event.type)?.(event.payload) === true;
+
 // Same result as decodeJson; only malformed input pays for the schema's error.
 const parseJson = (json: string) => {
   if (typeof json !== "string") return decodeJson(json);
@@ -494,6 +581,7 @@ const makeEventStore = Effect.gen(function* () {
     prompts: Set<string> | undefined,
     ordinal?: Statement.Fragment,
     skipUnchangedNode = false,
+    decoded = false,
   ) {
     const subagent =
       event.type === "subagent.updated"
@@ -507,7 +595,9 @@ const makeEventStore = Effect.gen(function* () {
       if (prompts.has(promptKey)) return undefined;
       prompts.add(promptKey);
     }
-    const encoded = yield* encodeV2EventJson(event);
+    const encoded = decoded
+      ? { occurredAt: DateTime.formatIso(event.occurredAt), payload: event.payload }
+      : yield* encodeV2EventJson(event);
     const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
     const payloadJson = yield* encodeJson(encoded.payload);
     // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
@@ -855,8 +945,15 @@ const makeEventStore = Effect.gen(function* () {
   return {
     appendProjectEvent,
     prepareProgressInsert: Effect.fnUntraced(
-      function* (event, ordinal, skipUnchangedNode) {
-        return (yield* prepareInsert(event, undefined, undefined, ordinal, skipUnchangedNode))!;
+      function* (event, ordinal, skipUnchangedNode, decoded = false) {
+        return (yield* prepareInsert(
+          event,
+          undefined,
+          undefined,
+          ordinal,
+          skipUnchangedNode,
+          decoded && encodesAsDecoded(event),
+        ))!;
       },
       Effect.mapError(toPersistenceDecodeError("OrchestrationEventStore.prepareProgressInsert")),
     ),
