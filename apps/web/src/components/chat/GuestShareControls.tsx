@@ -137,6 +137,7 @@ function GuestShareDialog({
           {state.status === "created" ? (
             <div className="flex items-center gap-2">
               <Input
+                data-broadcast-field
                 readOnly
                 aria-label={t("Guest link")}
                 value={state.url}

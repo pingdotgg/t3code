@@ -1769,6 +1769,10 @@ export const ServerConfig = Schema.Struct({
   secretReferences: Schema.optionalKey(Schema.Boolean),
   /** A secret request card may be answered with a secret provider reference. */
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
+  /** `secrets.storePasted` keeps a key pasted into the composer out of chat. */
+  pastedSecretFiles: Schema.optionalKey(Schema.Boolean),
+  /** `secrets.storePasted` may read the key through a secret provider reference. */
+  pastedSecretReferences: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**

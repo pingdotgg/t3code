@@ -143,6 +143,7 @@ export function buildComposerSlashCommandItems(
     /** T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live. */
     readonly offersFreshSession?: boolean;
     readonly offersSideChat?: boolean;
+    readonly offersSecret?: boolean;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
   },
   resolve: MessageResolver = mSource,
@@ -159,6 +160,16 @@ export function buildComposerSlashCommandItems(
         },
       ]
     : [];
+
+  if (input.offersSecret && "secret".includes(query)) {
+    items.push({
+      id: "cmd:secret",
+      type: "slash-command",
+      command: "secret",
+      label: "/secret",
+      description: resolve(msg("Add a key or password, kept out of chat")),
+    });
+  }
 
   // Providers expand commands only at the start of a message. T3 commands
   // change local state and do not have this restriction, except `/clear`.
@@ -303,6 +314,7 @@ export function useComposerCommandMenu({
   modelProviders,
   onFreshSession,
   offersSideChat = false,
+  onAddSecret,
   bot = null,
 }: {
   readonly draftMessage: string;
@@ -333,6 +345,8 @@ export function useComposerCommandMenu({
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
+  /** `/secret` opens the add-secret sheet, which inserts where the command was typed. */
+  readonly onAddSecret?: (target: ComposerDraftInsertion) => void;
   readonly bot?: {
     readonly threadId: ThreadId | null;
     readonly name: string;
@@ -446,6 +460,7 @@ export function useComposerCommandMenu({
           offersUsageLimits,
           offersFreshSession: onFreshSession !== undefined,
           offersSideChat,
+          offersSecret: onAddSecret !== undefined,
           selectedProviderStatus: selectedProviderStatus
             ? {
                 ...selectedProviderStatus,
@@ -676,7 +691,9 @@ export function useComposerCommandMenu({
       active = mapped;
       if (
         (item.type === "provider-slash-command" ||
-          (item.type === "slash-command" && item.command !== "model")) &&
+          (item.type === "slash-command" &&
+            item.command !== "model" &&
+            item.command !== "secret")) &&
         !isTriggerAtPromptStart(text, active)
       )
         return;
@@ -823,6 +840,13 @@ export function useComposerCommandMenu({
     };
     if (item.type === "slash-command" && item.command === "model") {
       clearTriggerThen(onOpenModelPicker);
+      return;
+    }
+    if (item.type === "slash-command" && item.command === "secret" && onAddSecret) {
+      const cleared = replaceTextRange(text, active.rangeStart, active.rangeEnd, "");
+      setSelection({ start: cleared.cursor, end: cleared.cursor });
+      onChangeDraftMessage(cleared.text);
+      onAddSecret({ text: cleared.text, start: cleared.cursor, end: cleared.cursor });
       return;
     }
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {

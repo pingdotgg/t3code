@@ -585,6 +585,7 @@ export function AddEnvironmentDialog({
             {t("Pairing code")}
           </span>
           <Input
+            data-broadcast-field
             value={savedBackendPairingCode}
             onChange={(event) =>
               /^t3noise:/i.test(event.target.value.trim())

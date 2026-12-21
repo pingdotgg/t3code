@@ -12133,5 +12133,29 @@
   "6e8a03b314b28718": "Settle group",
   "945d51eefb352167": "A guest sent this thread a message. Review it before snoozing the thread.",
   "dabce79473702a2b": "Wake group",
-  "4c8a1ee83d5e3939": "Could not snooze group"
+  "4c8a1ee83d5e3939": "Could not snooze group",
+  "bb79a7ca8beeecaf": "Add Secret",
+  "d081e3732b61a373": "Add a key or password, kept out of chat",
+  "cc40fa7b1a0a2f5b": "Save this key privately?",
+  "2cb9e12025a5b275": "Save these keys privately?",
+  "be73d131bed13c80": [
+    ["names"],
+    " looks like an API key. Save it to a private file and the chat shows only its name. The agent's commands can read it for 24 hours."
+  ],
+  "fc14e544fd463669": [
+    ["names"],
+    " look like API keys. Save them to private files and the chat shows only their names. The agent's commands can read them for 24 hours."
+  ],
+  "701a74d85479226f": "Add a secret",
+  "2006d0a0a9f8ebcb": "Name",
+  "8952c7b5414527c2": "Add to message",
+  "6ea1dcffff0db492": "This message already has a key with that name.",
+  "f5a4f5ff72463432": "Use letters, digits and underscores, starting with a letter or underscore.",
+  "045c9363e47784ef": "Could not save the secret. Try again.",
+  "3e18133e696d7e8c": "Paste as text",
+  "f68ff0d3f701cb10": "Save privately",
+  "be8d454af1a073e6": "The key was taken out of your draft. Paste it again to retry.",
+  "8d152cc8a5489b5d": "Value",
+  "3dc0cbed875782b8": "Value",
+  "69b9a667f6add019": ["Reference in ", ["source"]]
 }

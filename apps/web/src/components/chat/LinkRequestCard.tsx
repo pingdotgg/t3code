@@ -557,6 +557,7 @@ function LinkRequestDialog(props: {
                           {t("Pairing code")}
                         </span>
                         <Input
+                          data-broadcast-field
                           value={pairingCode}
                           onChange={(event) =>
                             setPasted({ key: targetKey, code: event.target.value })
