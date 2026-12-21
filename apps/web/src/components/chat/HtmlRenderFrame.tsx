@@ -203,12 +203,16 @@ export function HtmlRenderFrame(props: {
                     threadRef={props.threadRef}
                     className="block size-full outline-none"
                     containScroll
-                    onContentHeight={(reported) => {
-                      // The inline row keeps its height under full screen, so the timeline does not jump.
-                      if (expanded) return;
-                      rememberContentHeight(attachmentId, reported);
-                      setContentHeight(reported);
-                    }}
+                    // Full screen heights skip the inline row, so the timeline does not jump, and
+                    // skip its loop detection, which would otherwise hold a full screen height.
+                    {...(expanded
+                      ? {}
+                      : {
+                          onContentHeight: (reported: number) => {
+                            rememberContentHeight(attachmentId, reported);
+                            setContentHeight(reported);
+                          },
+                        })}
                     {...(expanded ? { onUnhandledEscape: () => setExpanded(false) } : {})}
                     // Closing the page's image viewer must not release the pin full screen still holds.
                     onFullscreenChange={(fullscreen) =>
