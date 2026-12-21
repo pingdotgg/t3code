@@ -129,6 +129,9 @@ const MIN_FILES_FOR_TRACKED_LOOKUP = 100;
 
 /** A branch HEAD is `ref: refs/heads/<name>`; a longer file is not one to trust. */
 const HEAD_READ_LIMIT = 512;
+const ASCII_LOWER = Uint8Array.from({ length: 256 }, (_, byte) =>
+  byte >= 0x41 && byte <= 0x5a ? byte + 0x20 : byte,
+);
 // Workspaces searched in one server lifetime are few; this only bounds a pathological run.
 const MAX_REMEMBERED_WORKTREE_LISTINGS = 64;
 
@@ -194,11 +197,11 @@ export const make = Effect.gen(function* () {
   };
   const vcsProcess = yield* VcsProcess.VcsProcess;
 
-  // Stamps what `git worktree list` reads in a plain main checkout: "" with no registration
-  // under `.git/worktrees` (so no nested worktree), else a value that changes when one is added,
-  // removed or moved. Anything unusual is undefined and asks Git, whose call has a timeout;
-  // so nothing here follows a symlink, which may lead to a hung mount.
-  const stampWorktreeRegistrations = async (cwd: string) => {
+  // Git uses `cwd/.git` once it holds HEAD, objects and refs. `worktree list` then lists cwd
+  // itself plus registrations under `.git/worktrees`, so with neither that nor a `commondir`
+  // redirect there is no nested worktree. Anything unusual is undefined and asks Git, whose
+  // call has a timeout; so nothing here follows a symlink, which may lead to a hung mount.
+  const hasWorktreeRegistrations = async (cwd: string) => {
     const gitDir = path.join(cwd, ".git");
     const isMissing = (name: string) =>
       NodeFSP.lstat(path.join(gitDir, name)).then(
@@ -211,16 +214,6 @@ export const make = Effect.gen(function* () {
       await NodeFSP.access(directory, NodeFSP.constants.X_OK);
       return true;
     };
-    const stamp = async (target: string, kind: "isFile" | "isDirectory") => {
-      const stats = await NodeFSP.lstat(target, { bigint: true });
-      if (!stats[kind]()) throw new Error(`Unexpected file type at ${target}`);
-      return `${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
-    };
-    const stampOptionalFile = (target: string) =>
-      stamp(target, "isFile").catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return "";
-        throw error;
-      });
     try {
       if (
         !(await NodeFSP.lstat(gitDir)).isDirectory() ||
@@ -248,33 +241,54 @@ export const make = Effect.gen(function* () {
       } finally {
         await head.close();
       }
-      if (await isMissing("worktrees")) return "";
-      const worktreesDir = path.join(gitDir, "worktrees");
+      return !(await isMissing("worktrees"));
+    } catch {
+      return undefined;
+    }
+  };
+  // Changes when a worktree is added, removed or moved. Undefined is a layout to ask Git about.
+  const stampWorktreeRegistrations = async (cwd: string) => {
+    const stamp = async (target: string, kind: "isFile" | "isDirectory") => {
+      const stats = await NodeFSP.lstat(target, { bigint: true });
+      if (!stats[kind]()) throw new Error(`Unexpected file type at ${target}`);
+      return `${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
+    };
+    try {
+      const worktreesDir = path.join(cwd, ".git", "worktrees");
       const worktreesStamp = await stamp(worktreesDir, "isDirectory");
       const registrations = await NodeFSP.readdir(worktreesDir, { withFileTypes: true });
       if (registrations.some((registration) => !registration.isDirectory())) return undefined;
-      const stamps = await Promise.all([
-        stampOptionalFile(path.join(gitDir, "config")),
-        stampOptionalFile(path.join(gitDir, "config.worktree")),
-        ...registrations.map(async (registration) => {
+      const stamps = await Promise.all(
+        registrations.map(async (registration) => {
           const gitdirFile = path.join(worktreesDir, registration.name, "gitdir");
           return `${registration.name}:${await stamp(gitdirFile, "isFile")}`;
         }),
-      ]);
+      );
       return [worktreesStamp, ...stamps].join("\0");
     } catch {
       return undefined;
     }
   };
   // Git's last answer per workspace, reused only while the stamp it was read under still holds.
+  // "ask" marks a listing that state outside the stamp can change, so Git is asked every time.
   const worktreeListings = new Map<
     string,
-    {
-      readonly stamp: string;
-      readonly realCwd: string;
-      readonly nested: ReadonlyArray<{ readonly root: string; readonly prunable: boolean }>;
-    }
+    "ask" | { readonly stamp: string; readonly realCwd: string; readonly roots: Array<string> }
   >();
+  const hasWorktreeGitFile = (realCwd: string, root: string) =>
+    Effect.promise(() =>
+      NodeFSP.lstat(path.join(realCwd, root, ".git")).then(
+        () => true,
+        () => false,
+      ),
+    );
+  // Git sorts worktrees by path, ignoring case when `core.ignoreCase` says so, and that can come
+  // from any config file. The order is only fixed when both comparisons agree on it.
+  const hasCaseDependentOrder = (roots: ReadonlyArray<string>) => {
+    const bytes = roots.map((root) => Buffer.from(root)).toSorted(Buffer.compare);
+    const folded = bytes.map((root) => Buffer.from(root.map((byte) => ASCII_LOWER[byte]!)));
+    return folded.some((root, index) => index > 0 && Buffer.compare(folded[index - 1]!, root) >= 0);
+  };
 
   const normalizeWorkspaceRoot = Effect.fn("WorkspaceEntries.normalizeWorkspaceRoot")(function* (
     cwd: string,
@@ -510,38 +524,46 @@ export const make = Effect.gen(function* () {
     ) {
       return [];
     }
-    const stamp = yield* Effect.promise(() => stampWorktreeRegistrations(cwd));
-    if (stamp === "") return [];
+    const registered = yield* Effect.promise(() => hasWorktreeRegistrations(cwd));
+    if (registered === false) return [];
     const realCwd = yield* Effect.promise(() => NodeFSP.realpath(cwd).catch(() => cwd));
-    const remembered = worktreeListings.get(cwd);
-    // The stamp cannot see a checkout deleted by hand or put back. Git calls a record prunable
-    // exactly when the checkout's `.git` is missing, so each one must still be as Git saw it.
+    const remembered = registered ? worktreeListings.get(cwd) : "ask";
+    const stamp =
+      remembered === "ask"
+        ? undefined
+        : yield* Effect.promise(() => stampWorktreeRegistrations(cwd));
+    // The stamp cannot see a checkout deleted by hand, which Git stops listing: each needs `.git`.
     const stillHolds =
       remembered !== undefined &&
+      remembered !== "ask" &&
       remembered.stamp === stamp &&
       remembered.realCwd === realCwd &&
-      (yield* Effect.forEach(
-        remembered.nested,
-        ({ root, prunable }) =>
-          Effect.promise(() =>
-            NodeFSP.lstat(path.join(realCwd, root, ".git")).then(
-              () => !prunable,
-              (error: NodeJS.ErrnoException) => prunable && error.code === "ENOENT",
-            ),
-          ),
-        { concurrency: "unbounded" },
-      )).every(Boolean);
-    const nested = stillHolds ? remembered.nested : yield* listNestedWorktrees(cwd, realCwd);
-    if (nested === undefined) return [];
-    if (!stillHolds && stamp !== undefined) {
+      (yield* Effect.forEach(remembered.roots, (root) => hasWorktreeGitFile(realCwd, root), {
+        concurrency: "unbounded",
+      })).every(Boolean);
+    const nested = stillHolds ? undefined : yield* listNestedWorktrees(cwd, realCwd);
+    if (!stillHolds && nested === undefined) return [];
+    const worktreeRoots = stillHolds
+      ? remembered.roots
+      : (nested ?? []).flatMap(({ root, prunable }) => (prunable ? [] : [root]));
+    if (!stillHolds && registered) {
+      // A lock un-prunes a record and a missing `.git` prunes one; neither moves the stamp.
+      const fixed =
+        worktreeRoots.length === nested?.length &&
+        !hasCaseDependentOrder(worktreeRoots) &&
+        (yield* Effect.forEach(worktreeRoots, (root) => hasWorktreeGitFile(realCwd, root), {
+          concurrency: "unbounded",
+        })).every(Boolean);
       worktreeListings.delete(cwd);
-      worktreeListings.set(cwd, { stamp, realCwd, nested });
+      // A listing after "ask" has no stamp from before it; forgetting it makes the next one take one.
+      if (!fixed) worktreeListings.set(cwd, "ask");
+      else if (stamp !== undefined)
+        worktreeListings.set(cwd, { stamp, realCwd, roots: worktreeRoots });
       const oldest = worktreeListings.keys().next();
       if (worktreeListings.size > MAX_REMEMBERED_WORKTREE_LISTINGS && !oldest.done) {
         worktreeListings.delete(oldest.value);
       }
     }
-    const worktreeRoots = nested.flatMap(({ root, prunable }) => (prunable ? [] : [root]));
     const isFile = (candidate: string) =>
       Effect.promise(async () => {
         const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);

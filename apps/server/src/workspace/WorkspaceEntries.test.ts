@@ -619,12 +619,28 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           expect(listings).toBe(3);
 
           // Deleted by hand, Git reports `x` as prunable: a plain folder in its place is no
-          // worktree, so its files are not offered.
+          // worktree until a lock tells Git to keep listing it. Neither is remembered.
           yield* fileSystem.remove(path.join(cwd, ".worktrees/x"), { recursive: true });
           yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
           expect(yield* search).toEqual([".worktrees/z/src/only.ts"]);
-          expect(yield* search).toEqual([".worktrees/z/src/only.ts"]);
-          expect(listings).toBe(4);
+          yield* git(cwd, ["worktree", "lock", ".worktrees/x"]);
+          expect(yield* search).toEqual([".worktrees/x/src/only.ts", ".worktrees/z/src/only.ts"]);
+          expect(listings).toBe(5);
+
+          // `Zeta` sorts before `z` only by case, so Git's order follows `core.ignoreCase`,
+          // here from an included file, and has to be asked for each time.
+          yield* git(cwd, ["worktree", "unlock", ".worktrees/x"]);
+          yield* git(cwd, ["worktree", "prune"]);
+          yield* git(cwd, ["worktree", "add", ".worktrees/Zeta"]);
+          yield* writeTextFile(cwd, ".worktrees/Zeta/src/only.ts");
+          yield* git(cwd, ["config", "include.path", "../switch.conf"]);
+          for (const [ignoreCase, expected] of [
+            ["false", [".worktrees/Zeta/src/only.ts", ".worktrees/z/src/only.ts"]],
+            ["true", [".worktrees/z/src/only.ts", ".worktrees/Zeta/src/only.ts"]],
+          ] as const) {
+            yield* git(cwd, ["config", "-f", "switch.conf", "core.ignoreCase", ignoreCase]);
+            expect(yield* search).toEqual(expected);
+          }
         }).pipe(Effect.provide(workspaceEntriesLayer));
       }),
     );
