@@ -991,6 +991,61 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "retires the shared app-server and keeps recovery guidance when a retry watchdog finalizes after revocation",
+    () =>
+      Effect.gen(function* () {
+        const revokedError = {
+          message: "Fatal error: application network permission was revoked",
+          codexErrorInfo: "other" as const,
+        };
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: "network-permission-revoked-retry-watchdog",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              controller
+                .emitError({
+                  threadId,
+                  turnId,
+                  willRetry: true,
+                  message: revokedError.message,
+                  codexErrorInfo: revokedError.codexErrorInfo,
+                })
+                .pipe(
+                  Effect.andThen(
+                    controller.emitError({
+                      threadId,
+                      turnId,
+                      willRetry: false,
+                      message: revokedError.message,
+                      codexErrorInfo: revokedError.codexErrorInfo,
+                    }),
+                  ),
+                ),
+          },
+        });
+        yield* thread.startTurn("Hello");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) => event.turnItem.type === "error",
+        );
+        // Advance past PROVIDER_RETRY_BUDGET_MS (10m) so local finalization settles the turn before turn/completed.
+        yield* TestClock.adjust("10 minutes");
+
+        const terminal = yield* harness.awaitEventOf("turn.terminal");
+        assert.equal(terminal.status, "failed");
+        assert.include(terminal.failure?.message ?? "", "recycled");
+
+        const streamExit = yield* harness.awaitStreamExit();
+        const streamError = Exit.isFailure(streamExit) ? Cause.squash(streamExit.cause) : undefined;
+        assert.isTrue(isProviderAdapterEventStreamError(streamError));
+        assert.isTrue(
+          Predicate.hasProperty(streamError, "cause") &&
+            Predicate.isTagged(streamError.cause, "CodexAppServerNetworkPermissionRevokedError"),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps the shared app-server alive on unrelated other terminal failures", () =>
     Effect.gen(function* () {
       const otherError = {
