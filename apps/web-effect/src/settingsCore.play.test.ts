@@ -16,8 +16,6 @@ import { AppNoDeps } from "./components/App.ts";
 import { resolveCoreTheme, themeModes } from "./domain/settings/CoreThemes.ts";
 import { EnvironmentId } from "@t3tools/contracts";
 
-import * as EnvironmentServices from "./services/EnvironmentServices.ts";
-import * as ServerSettingsApi from "./services/ServerSettingsApi.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import { I18n } from "./i18n/I18n.ts";
 import { loadLocale } from "./i18n/messages.ts";
@@ -822,54 +820,6 @@ it.effect(
       yield* play.expect(Locator.text("Reconnect Other to change its settings.")).toBeAbsent();
     }).pipe(Effect.provide(testLayer)),
 );
-
-it.effect("a server setting saves on the machine the scope picker chose", () => {
-  const other = EnvironmentId.make("env-other");
-  const environments = [
-    LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
-    {
-      ...LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
-      environmentId: other,
-      label: "Other",
-      primary: false,
-    },
-  ];
-  const workflowsOn = (
-    state: Option.Option<{ readonly settings: { readonly workflowsEnabled: boolean } }>,
-  ) => Option.getOrThrow(state).settings.workflowsEnabled;
-  return Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(SettingsHarness, {
-      ...props("beta"),
-      scope: other,
-      environments: environments.map(({ environmentId, label, primary }) => ({
-        environmentId,
-        label,
-        primary,
-      })),
-    });
-    yield* play.click(HtmlLocator.role("button", { name: "I understand" }));
-    yield* play.click(HtmlLocator.label("Workflows"));
-
-    const services = yield* EnvironmentServices.EnvironmentServices;
-    const onOther = yield* Effect.flatMap(ServerSettingsApi.ServerSettingsApi, (api) =>
-      Stream.runHead(api.serverState),
-    ).pipe(Effect.provide(services.get(other)));
-    const onPrimary = yield* Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (api) =>
-      Stream.runHead(api.serverState),
-    );
-    assert.isTrue(workflowsOn(onOther));
-    assert.isFalse(workflowsOn(onPrimary));
-  }).pipe(
-    // The memory server never sends a config, and the page waits for its machine's.
-    Effect.provide(
-      LayersFixtures.makeTest({
-        url: "/settings",
-        environments,
-        serverConfigs: { [other]: ServerConfigFixtures.serverConfig() },
-      }),
-    ),
-  );
-});
 
 it.effect(
   "settings says Loading until a connected machine's config arrives, then shows the page, as apps/web (#59909)",

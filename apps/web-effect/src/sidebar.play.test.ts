@@ -77,44 +77,6 @@ const row = (title: string) => HtmlLocator.role("button", { name: new RegExp(`^$
 const result = (title: string) => HtmlLocator.role("option", { name: new RegExp(`^${title}`) });
 const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
 
-it.effect("renames from the context menu, settles with undo, and bulk-settles a selection", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    const router = yield* Router.Router;
-
-    yield* play.fire(row("Port the sidebar"), "contextmenu", pointer);
-    yield* play.click(HtmlLocator.role("menuitem", { name: "Rename…" }));
-    yield* play.type(HtmlLocator.label("Thread title"), "Port the Effect sidebar");
-    yield* play.keydown(HtmlLocator.label("Thread title"), "Enter");
-    yield* play.expect(row("Port the Effect sidebar")).toExist();
-
-    // Settling the open thread advances to the next row, and Undo brings it back.
-    yield* play.click(
-      Locator.inside(row("Try Effect UI"), HtmlLocator.role("button", { name: "Settle thread" })),
-    );
-    yield* play.expect(row("Try Effect UI")).toBeAbsent();
-    assert.strictEqual(router.location().url, "/local/thread-2");
-    yield* play.click(HtmlLocator.role("button", { name: "Undo" }));
-    yield* play.expect(row("Try Effect UI")).toExist();
-
-    // Cmd/Ctrl-click builds a selection; its context menu acts on every row.
-    yield* play.fire(row("Port the Effect sidebar"), "click", {
-      ...pointer,
-      button: 0,
-      ctrl: true,
-    });
-    yield* play.fire(row("Wire keybindings"), "click", { ...pointer, button: 0, ctrl: true });
-    yield* play.fire(row("Wire keybindings"), "contextmenu", pointer);
-    yield* play.click(HtmlLocator.role("menuitem", { name: "Settle (2)" }));
-    yield* play.expect(row("Wire keybindings")).toBeAbsent();
-    yield* play.expect(row("Port the Effect sidebar")).toBeAbsent();
-    yield* play.expect(Locator.text("Settled 2,")).toExist();
-    // The notice leaves after five seconds, as in apps/web.
-    yield* TestClock.adjust("5 seconds");
-    yield* play.expect(Locator.text("Settled 2,")).toBeAbsent();
-  }).pipe(Effect.provide(testLayer)),
-);
-
 it.effect("Shift-click does not reselect a thread Cmd-click deselected, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

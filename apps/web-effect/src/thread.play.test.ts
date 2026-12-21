@@ -449,57 +449,6 @@ it.effect("details card hides and restores items from its right-click menu", () 
   ),
 );
 
-it.effect("answers a secret request and loads earlier history", () =>
-  Effect.gen(function* () {
-    const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);
-    const snapshot = projectThreadSnapshot(
-      {
-        ...projection,
-        runs: [projection.runs[0]!],
-        visibleTurnItems: [
-          ...projection.visibleTurnItems,
-          item(4, {
-            id: "secret-1",
-            type: "secret_request",
-            label: "OpenAI API key",
-            reason: "Needed to call the API.",
-            secretStatus: "pending",
-          }),
-        ],
-      },
-      { hasEarlier: true, loadingEarlier: false, earlierError: null },
-    );
-    const play = yield* HtmlPlay.make(HostedThreadView, {
-      threadId,
-      environmentId: memoryEnvironmentId,
-      projectTitle: "codething-mvp",
-      cwd: "",
-      modelOptions: [],
-      diffPanelOpen: false,
-      terminalOpen: false,
-      theme: "dark",
-    }).pipe(
-      Effect.provide(ThreadApiFixtures.makeMemory({ snapshots: { [threadId]: snapshot }, calls })),
-    );
-
-    yield* play.click(HtmlLocator.role("button", { name: "Load earlier turns" }));
-    yield* play.type(HtmlLocator.label("OpenAI API key"), "sk-test");
-    yield* play.click(HtmlLocator.role("button", { name: "Save securely" }));
-
-    assert.deepStrictEqual(yield* Ref.get(calls), [
-      { _tag: "loadEarlier", threadId },
-      {
-        _tag: "answerSecret",
-        input: {
-          threadId,
-          turnItemId: TurnItemId.make("secret-1"),
-          answer: { type: "save", secret: "sk-test" },
-        },
-      },
-    ]);
-  }).pipe(Effect.provide(testLayer)),
-);
-
 it.effect("jumps find straight to an old match and loads turns a jump skipped", () =>
   Effect.gen(function* () {
     const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);

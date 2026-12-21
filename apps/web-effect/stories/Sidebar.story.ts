@@ -1,0 +1,98 @@
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute } from "../src/routes.ts";
+import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
+import { thread } from "../testkit/FakeServer.ts";
+import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+
+const threeThreads = [
+  thread({
+    id: "thread-1",
+    projectId: "proj-1",
+    title: "Try Effect UI",
+    updatedAt: DateTime.makeUnsafe("2026-01-01T03:00:00.000Z"),
+  }),
+  thread({
+    id: "thread-2",
+    projectId: "proj-1",
+    title: "Port the sidebar",
+    updatedAt: DateTime.makeUnsafe("2026-01-01T02:00:00.000Z"),
+  }),
+  thread({
+    id: "thread-3",
+    projectId: "proj-1",
+    title: "Wire keybindings",
+    updatedAt: DateTime.makeUnsafe("2026-01-01T01:00:00.000Z"),
+  }),
+];
+
+/** The whole app on thread-1, with the server's three threads in the sidebar. */
+const sidebarApp = Layer.mergeAll(
+  makePlayApp({ url: "/threads/thread-1", primary: { shell: { threads: threeThreads } } }),
+  ImageLightbox.layer,
+  TestGlobalEvents.layer,
+);
+
+const row = (title: string) => HtmlLocator.role("button", { name: new RegExp(`^${title}`) });
+const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
+
+/** What the server now holds for a thread: its title and whether it is settled. */
+const held = (id: string) =>
+  Effect.map(PlayServers, (servers) => {
+    const shellThread = servers.primary.shell.thread(id);
+    return { title: shellThread?.title, settled: shellThread?.settledOverride === "settled" };
+  });
+
+it.effect("renames from the context menu, settles with undo, and bulk-settles a selection", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* play.fire(row("Port the sidebar"), "contextmenu", pointer);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Rename…" }));
+    yield* play.type(HtmlLocator.label("Thread title"), "Port the Effect sidebar");
+    yield* play.keydown(HtmlLocator.label("Thread title"), "Enter");
+    yield* play.expect(row("Port the Effect sidebar")).toExist();
+    assert.deepStrictEqual(yield* held("thread-2"), {
+      title: "Port the Effect sidebar",
+      settled: false,
+    });
+
+    // Settling the open thread advances to the next row, and Undo brings it back.
+    yield* play.click(
+      Locator.inside(row("Try Effect UI"), HtmlLocator.role("button", { name: "Settle thread" })),
+    );
+    yield* play.expect(row("Try Effect UI")).toBeAbsent();
+    assert.isTrue((yield* held("thread-1")).settled);
+    assert.strictEqual(router.location().url, "/local/thread-2");
+    yield* play.click(HtmlLocator.role("button", { name: "Undo" }));
+    yield* play.expect(row("Try Effect UI")).toExist();
+    assert.isFalse((yield* held("thread-1")).settled);
+
+    // Cmd/Ctrl-click builds a selection; its context menu acts on every row.
+    yield* play.fire(row("Port the Effect sidebar"), "click", {
+      ...pointer,
+      button: 0,
+      ctrl: true,
+    });
+    yield* play.fire(row("Wire keybindings"), "click", { ...pointer, button: 0, ctrl: true });
+    yield* play.fire(row("Wire keybindings"), "contextmenu", pointer);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Settle (2)" }));
+    yield* play.expect(row("Wire keybindings")).toBeAbsent();
+    yield* play.expect(row("Port the Effect sidebar")).toBeAbsent();
+    assert.isTrue((yield* held("thread-2")).settled);
+    assert.isTrue((yield* held("thread-3")).settled);
+    yield* play.expect(Locator.text("Settled 2,")).toExist();
+    // The notice leaves after five seconds, as in apps/web.
+    yield* TestClock.adjust("5 seconds");
+    yield* play.expect(Locator.text("Settled 2,")).toBeAbsent();
+  }).pipe(Effect.provide(sidebarApp)),
+);
