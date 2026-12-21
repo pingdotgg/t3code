@@ -423,7 +423,7 @@ export function UsagePage() {
   const days = enumerateDays(
     shownWindow.sinceDay,
     shownIsCustom && shownWindow.resolution === "boundedDay" && shownWindow.untilTime !== undefined
-      ? lastCustomChartDay(shownWindow.untilTime)
+      ? lastCustomChartDay(shownWindow.untilTime, shownWindow.timeZone)
       : shownWindow.untilDay,
   );
   const hours =

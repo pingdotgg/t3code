@@ -31,9 +31,15 @@ export function localUsageInstant(day: Date, time: string): Date | null {
   return localDay(instant) === date && localUsageTime(instant) === time ? instant : null;
 }
 
-/** Last local day with usage in [since, until): an end at midnight excludes that day. */
-export function lastCustomChartDay(untilTime: string): UsageDay {
-  return UsageDay.make(localDay(new Date(Date.parse(untilTime) - 1)));
+/** Last day in `timeZone` with usage in [since, until): an end at midnight excludes that day. */
+export function lastCustomChartDay(untilTime: string, timeZone: string): UsageDay {
+  const dayFormat = cachedFormatter("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  return UsageDay.make(dayFormat.format(new Date(Date.parse(untilTime) - 1)));
 }
 
 export function customUsageBoundsError(bounds: CustomUsageBounds, now: number) {

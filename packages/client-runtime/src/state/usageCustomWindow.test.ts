@@ -61,8 +61,8 @@ describe("usageCustomWindow", () => {
     ).toBeNull();
   });
 
-  it("plots the last local day before an end at midnight", () => {
-    expect(lastCustomChartDay(new Date(2026, 10, 6).toISOString())).toBe("2026-11-05");
-    expect(lastCustomChartDay(new Date(2026, 10, 6, 0, 1).toISOString())).toBe("2026-11-06");
+  it("plots the last day before an end at midnight in the window's zone", () => {
+    expect(lastCustomChartDay("2026-11-05T15:00:00.000Z", "Asia/Tokyo")).toBe("2026-11-05");
+    expect(lastCustomChartDay("2026-11-05T15:01:00.000Z", "Asia/Tokyo")).toBe("2026-11-06");
   });
 });
