@@ -40,6 +40,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
@@ -897,9 +898,7 @@ export const layer: Layer.Layer<
               )
             : Effect.succeed([]);
         const buildRestoredInitialSteerEvents = () =>
-          input.terminal.promptDropped === true &&
-          input.restoredInitialSteers !== undefined &&
-          input.restoredInitialSteers.length > 0
+          input.restoredInitialSteers !== undefined && input.restoredInitialSteers.length > 0
             ? Effect.forEach(input.restoredInitialSteers, (item) =>
                 Effect.map(allocateEventId(), (id) => ({
                   id,
@@ -923,7 +922,6 @@ export const layer: Layer.Layer<
           input.shouldFinalizeRun === undefined ? true : yield* input.shouldFinalizeRun();
         if (!shouldFinalizeRun) {
           const restoredHandoffEvents = yield* buildRestoredHandoffEvents();
-          const restoredInitialSteerEvents = yield* buildRestoredInitialSteerEvents();
           const unpairedInterruptEvents =
             input.terminal.status === "interrupted" &&
             (input.hasUnpairedRunInterruptRequest === undefined
@@ -952,11 +950,7 @@ export const layer: Layer.Layer<
                   },
                 ]
               : [];
-          const earlyEvents = [
-            ...unpairedInterruptEvents,
-            ...restoredHandoffEvents,
-            ...restoredInitialSteerEvents,
-          ];
+          const earlyEvents = [...unpairedInterruptEvents, ...restoredHandoffEvents];
           if (earlyEvents.length > 0) {
             yield* eventSink.writeWithEffects({
               effects: [],
@@ -1227,11 +1221,10 @@ export const layer: Layer.Layer<
             keepStoredContextUsage: true,
           });
           if (!result.committed) {
-            const restoredEvents = [...restoredHandoffEvents, ...restoredInitialSteerEvents];
-            if (restoredEvents.length > 0) {
+            if (restoredHandoffEvents.length > 0) {
               yield* eventSink.writeWithEffects({
                 effects: [],
-                events: restoredEvents,
+                events: restoredHandoffEvents,
               });
               yield* input.refreshAfterTurn;
             }
@@ -1471,9 +1464,18 @@ export const layer: Layer.Layer<
         // continuation. Unlike the root's, these must hold the stream past owner loss.
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
+        // Adapters can emit an optimistic running snapshot before startTurn resolves; wait for both.
+        const initialSteerLock = yield* Semaphore.make(1);
+        let startTurnAccepted = false;
+        let acceptedRootProviderTurnId: ProviderTurnId | undefined;
         let initialSteersCompleted = false;
-        const completeInitialSteers = Effect.fnUntraced(function* (providerTurnId: ProviderTurnId) {
-          if (initialSteersCompleted || !input.initialSteers?.length) return;
+        let initialSteerFinalizing = false;
+        const completeInitialSteersUnlocked = Effect.fnUntraced(function* (
+          providerTurnId: ProviderTurnId,
+        ) {
+          if (initialSteersCompleted || initialSteerFinalizing || !input.initialSteers?.length) {
+            return;
+          }
           const completedAt = yield* DateTime.now;
           const events = yield* Effect.forEach(input.initialSteers, (item) =>
             Effect.map(
@@ -1505,6 +1507,62 @@ export const layer: Layer.Layer<
           });
           if (written.committed) initialSteersCompleted = true;
         });
+        const noteDeliveredRootTurn = Effect.fnUntraced(function* (providerTurnId: ProviderTurnId) {
+          if (!input.initialSteers?.length) return;
+          yield* initialSteerLock.withPermits(1)(
+            Effect.gen(function* () {
+              acceptedRootProviderTurnId = providerTurnId;
+              if (startTurnAccepted) {
+                yield* completeInitialSteersUnlocked(providerTurnId);
+              }
+            }),
+          );
+        });
+        const completeInitialSteersOnTerminal = Effect.fnUntraced(function* (
+          providerTurnId: ProviderTurnId,
+        ) {
+          if (!input.initialSteers?.length) return;
+          yield* initialSteerLock.withPermits(1)(completeInitialSteersUnlocked(providerTurnId));
+        });
+        const beginInitialSteerFinalization = Effect.fnUntraced(function* () {
+          if (!input.initialSteers?.length) return false;
+          return yield* initialSteerLock.withPermits(1)(
+            Effect.sync(() => {
+              initialSteerFinalizing = true;
+              return initialSteersCompleted;
+            }),
+          );
+        });
+        const markStartTurnAccepted = Effect.fnUntraced(function* () {
+          if (!input.initialSteers?.length) return;
+          const completeIfDelivered = initialSteerLock.withPermits(1)(
+            Effect.gen(function* () {
+              startTurnAccepted = true;
+              if (acceptedRootProviderTurnId === undefined) return;
+              if (input.shouldStartProviderTurn !== undefined) {
+                const owned = yield* input
+                  .shouldStartProviderTurn()
+                  .pipe(Effect.orElseSucceed(() => true));
+                if (!owned) return;
+              }
+              yield* completeInitialSteersUnlocked(acceptedRootProviderTurnId);
+            }),
+          );
+          yield* (
+            input.shouldStartProviderTurn !== undefined
+              ? threadCommands.withLock(input.run.threadId, completeIfDelivered)
+              : completeIfDelivered
+          ).pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) =>
+                Effect.logWarning(
+                  "orchestration V2 failed to complete folded initial steers on turn acceptance",
+                  { runId: input.run.id, cause },
+                ),
+            ),
+          );
+        });
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
         let compactionTrigger: string | undefined;
@@ -1524,6 +1582,7 @@ export const layer: Layer.Layer<
           if (yield* Ref.get(rootRunFinalized)) {
             return;
           }
+          const wasInitialSteersCompleted = yield* beginInitialSteerFinalization();
           const providerThread = yield* Ref.get(latestProviderThread);
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
           const writeTerminal = Effect.fnUntraced(
@@ -1534,7 +1593,7 @@ export const layer: Layer.Layer<
                   ? yield* input.loadDroppedInlineHandoffs()
                   : undefined;
               const restoredInitialSteers =
-                settledTerminal.promptDropped === true && initialSteersCompleted
+                settledTerminal.promptDropped === true && wasInitialSteersCompleted
                   ? input.initialSteers
                   : undefined;
               return yield* writeFinalRunEvents({
@@ -2307,7 +2366,7 @@ export const layer: Layer.Layer<
                   Effect.orElseSucceed(() => true),
                 );
                 if (owned && isDeliveredProviderTurn(startedRootTurn)) {
-                  yield* completeInitialSteers(startedRootTurn.id);
+                  yield* noteDeliveredRootTurn(startedRootTurn.id);
                 }
                 return [stored, owned] as const;
               }),
@@ -2345,7 +2404,7 @@ export const layer: Layer.Layer<
             storedEventCount = yield* ingestDelivered(event, deliveredEvent);
             if (startedRootTurn !== undefined && isDeliveredProviderTurn(startedRootTurn)) {
               rootTurnOwnershipChecked = true;
-              yield* completeInitialSteers(startedRootTurn.id);
+              yield* noteDeliveredRootTurn(startedRootTurn.id);
             }
           } else if (
             event.type === "turn_item.updated" &&
@@ -2386,7 +2445,7 @@ export const layer: Layer.Layer<
             yield* Ref.set(rootTerminalSeen, true);
             yield* launches.finish(input.attempt.id, event.status === "completed");
             if (event.status === "completed" && !event.promptDropped) {
-              yield* completeInitialSteers(event.providerTurnId);
+              yield* completeInitialSteersOnTerminal(event.providerTurnId);
             }
             yield* finalizeRootRun(event);
           }
@@ -2597,8 +2656,9 @@ export const layer: Layer.Layer<
                     droppedPrompt && input.loadDroppedInlineHandoffs !== undefined
                       ? yield* input.loadDroppedInlineHandoffs()
                       : undefined;
+                  const wasInitialSteersCompleted = yield* beginInitialSteerFinalization();
                   const recoveredInitialSteers =
-                    droppedPrompt && initialSteersCompleted ? input.initialSteers : undefined;
+                    droppedPrompt && wasInitialSteersCompleted ? input.initialSteers : undefined;
                   const lostToolCalls = runtimeLost
                     ? yield* loadLostRootToolCalls.pipe(
                         Effect.catchCauseIf(
@@ -2791,25 +2851,30 @@ export const layer: Layer.Layer<
                     }),
                   }),
                 ))
-              : input.session
-                  .startTurn(turnInput)
-                  .pipe(
-                    Effect.catch((error) =>
-                      input.recoverLostNativeSession === undefined
-                        ? Effect.fail(error)
-                        : input
-                            .recoverLostNativeSession(turnInput, error)
-                            .pipe(
-                              Effect.flatMap((recovered) =>
-                                recovered === undefined
-                                  ? Effect.fail(error)
-                                  : Ref.set(latestProviderThread, recovered),
-                              ),
+              : input.session.startTurn(turnInput).pipe(
+                  Effect.catch((error) =>
+                    input.recoverLostNativeSession === undefined
+                      ? Effect.fail(error)
+                      : initialSteerLock
+                          .withPermits(1)(
+                            Effect.sync(() => {
+                              acceptedRootProviderTurnId = undefined;
+                              rootTurnOwnershipChecked = false;
+                            }),
+                          )
+                          .pipe(
+                            Effect.andThen(input.recoverLostNativeSession(turnInput, error)),
+                            Effect.flatMap((recovered) =>
+                              recovered === undefined
+                                ? Effect.fail(error)
+                                : Ref.set(latestProviderThread, recovered),
                             ),
-                    ),
-                  );
+                          ),
+                  ),
+                );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
           Effect.tap(() => launches.accepted(input.attempt.id)),
+          Effect.tap(markStartTurnAccepted),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>
@@ -2825,33 +2890,40 @@ export const layer: Layer.Layer<
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
-              Effect.andThen(Ref.get(latestProviderThread)),
-              Effect.flatMap((providerThread) =>
-                Ref.get(latestTurnItemOrdinal).pipe(
-                  Effect.flatMap((latestItemOrdinal) =>
-                    Ref.get(openRunOwnedSubagents).pipe(
-                      Effect.flatMap((openSubagents) =>
-                        writeFinalRunEvents({
-                          run: input.run,
-                          rootNode: input.rootNode,
-                          checkpointScope: input.checkpointScope,
-                          providerThread,
-                          attempt: input.attempt,
-                          writeIfRunCurrent: {
-                            activeAttemptId: input.attempt.id,
-                            expectedStatus: "running",
-                          },
-                          openRunOwnedSubagents: openSubagents,
-                          terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+              Effect.andThen(beginInitialSteerFinalization()),
+              Effect.flatMap((wasInitialSteersCompleted) =>
+                Ref.get(latestProviderThread).pipe(
+                  Effect.flatMap((providerThread) =>
+                    Ref.get(latestTurnItemOrdinal).pipe(
+                      Effect.flatMap((latestItemOrdinal) =>
+                        Ref.get(openRunOwnedSubagents).pipe(
+                          Effect.flatMap((openSubagents) =>
+                            writeFinalRunEvents({
+                              run: input.run,
+                              rootNode: input.rootNode,
+                              checkpointScope: input.checkpointScope,
+                              providerThread,
+                              attempt: input.attempt,
+                              writeIfRunCurrent: {
+                                activeAttemptId: input.attempt.id,
+                                expectedStatus: "running",
+                              },
+                              openRunOwnedSubagents: openSubagents,
+                              ...(wasInitialSteersCompleted && input.initialSteers !== undefined
+                                ? { restoredInitialSteers: input.initialSteers }
+                                : {}),
+                              terminal: makeFailedTerminalEvent(
+                                makeProviderFailure({
+                                  cause: Cause.squash(cause),
+                                  class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                                }),
+                                latestItemOrdinal + 1,
+                              ),
+                              failureItemPersisted: false,
+                              refreshAfterTurn,
                             }),
-                            latestItemOrdinal + 1,
                           ),
-                          failureItemPersisted: false,
-                          refreshAfterTurn,
-                        }),
+                        ),
                       ),
                     ),
                   ),
