@@ -186,6 +186,10 @@ const ev = {
     type: "session.status",
     properties: { sessionID, status: { type } },
   }),
+  retry: (status: { attempt: number; message: string; next: number; action?: object }) => ({
+    type: "session.status",
+    properties: { sessionID: "root", status: { type: "retry", ...status } },
+  }),
   idle: (sessionID = "root") => ({ type: "session.idle", properties: { sessionID } }),
   compacted: (sessionID = "root") => ({ type: "session.compacted", properties: { sessionID } }),
   error: (name: string, data: Record<string, unknown>, sessionID = "root") => ({
@@ -728,6 +732,17 @@ const openWakeFixture = Effect.fn("openWakeFixture")(function* (
   };
 });
 
+const FREE_MESSAGES_SPENT =
+  "You've used today's free messages. They reset at Dec 19, 2026, 10:21 PM.";
+const GO_LIMIT_REACHED = "Go usage limit reached. It will reset in 1 hour.";
+const GO_LIMIT_ACTION = {
+  reason: "account_rate_limit",
+  provider: "opencode-go",
+  title: "Go limit reached",
+  message: GO_LIMIT_REACHED,
+  label: "open settings",
+};
+
 it.layer(testLayer)("OpenCodeAdapter", (it) => {
   it.effect.each([
     ["empty", "prompt"],
@@ -838,6 +853,100 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         );
         assert.strictEqual(terminal.failure?.message, expected);
         if (failureClass !== undefined) assert.equal(terminal.failure?.class, failureClass);
+      }),
+  );
+
+  it.effect("shows a usage-limit retry with its reset and settles it on the next output", () =>
+    Effect.gen(function* () {
+      const { harness, thread, push, promptIds } = yield* openHarness({ suffix: "retry-recovers" });
+      const retryRows = () =>
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap((event) => (event.turnItem.type === "error" ? [event.turnItem] : []));
+      const turn = yield* thread.startTurn("hello");
+      const next = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
+      yield* push(
+        ev.user(promptIds[0]!),
+        ev.status("busy"),
+        ev.retry({ attempt: 2, message: FREE_MESSAGES_SPENT, next }),
+        ev.text("part-recovered", "msg-assistant", "Recovered"),
+        ev.status("idle"),
+      );
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const [running, recovered, ...rest] = retryRows();
+      assert.deepStrictEqual(rest, []);
+      assert.equal(running?.status, "running");
+      assert.deepStrictEqual(running?.failure, {
+        class: "usage_limit",
+        message: FREE_MESSAGES_SPENT,
+        code: null,
+        retryable: true,
+        resetAt: DateTime.formatIso(DateTime.makeUnsafe(next)),
+      });
+      assert.equal(running?.retry?.attempt, 2);
+      assert.isAtMost(running?.retry?.retryDelayMs ?? 0, 3_600_000);
+      assert.isAbove(running?.retry?.retryDelayMs ?? 0, 3_500_000);
+      assert.equal(recovered?.status, "completed");
+      assert.equal(recovered?.id, running?.id);
+    }),
+  );
+
+  it.effect.each([
+    [
+      "a free-tier wait ending in HTTP 429",
+      { attempt: 2, message: FREE_MESSAGES_SPENT },
+      3_600_000,
+      ["APIError", { message: "Provider rejected request", statusCode: 429 }],
+      { class: "usage_limit", reset: true },
+    ],
+    [
+      "an account limit repeated without a status",
+      { attempt: 1, message: GO_LIMIT_REACHED, action: GO_LIMIT_ACTION },
+      3_600_000,
+      ["UnknownError", { message: GO_LIMIT_REACHED }],
+      { class: "usage_limit", reset: true },
+    ],
+    [
+      "a rate limit on ordinary backoff",
+      { attempt: 1, message: "Too Many Requests" },
+      2_000,
+      ["APIError", { message: "Provider rejected request", statusCode: 429 }],
+      { class: "usage_limit", reset: false },
+    ],
+    [
+      "a usage-limit wait ending in an unrelated error",
+      { attempt: 1, message: GO_LIMIT_REACHED, action: GO_LIMIT_ACTION },
+      3_600_000,
+      ["UnknownError", { message: "socket hang up" }],
+      { class: "provider_error", reset: false },
+    ],
+  ] as const)(
+    "classifies a failure after a retry and keeps only a pending reset (%s)",
+    ([, status, delayMs, [name, data], expected]) =>
+      Effect.gen(function* () {
+        const { harness, thread, push, promptIds } = yield* openHarness({ suffix: "retry-fails" });
+        const turn = yield* thread.startTurn("hello");
+        const next = DateTime.toEpochMillis(yield* DateTime.now) + delayMs;
+        yield* push(
+          ev.user(promptIds[0]!),
+          ev.status("busy"),
+          ev.retry({ ...status, next }),
+          ev.error(name, data),
+        );
+        const terminal = yield* turn.awaitTerminal();
+        if (terminal.status !== "failed") return assert.fail("expected a failed turn");
+        assert.equal(terminal.failure.class, expected.class);
+        assert.strictEqual(
+          terminal.failure.resetAt,
+          expected.reset ? DateTime.formatIso(DateTime.makeUnsafe(next)) : undefined,
+        );
+        assert.equal(terminal.retry?.attempt, status.attempt);
+        const row = harness
+          .eventsOf("turn_item.updated")
+          .flatMap((event) => (event.turnItem.type === "error" ? [event.turnItem] : []))
+          .at(-1);
+        assert.equal(row?.status, "failed");
+        assert.deepStrictEqual(row?.failure, terminal.failure);
       }),
   );
 
