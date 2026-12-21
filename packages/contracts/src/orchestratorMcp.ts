@@ -737,6 +737,11 @@ export type OrchestratorMcpThreadForceStopInput = typeof OrchestratorMcpThreadFo
 
 export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
+  projectId: Schema.optional(
+    ProjectId.annotate({
+      description: "Report availability in this project. Defaults to the calling thread's.",
+    }),
+  ),
   search: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
       description: "Match model ids and labels. Replaces the short list.",

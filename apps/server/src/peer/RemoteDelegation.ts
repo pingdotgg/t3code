@@ -249,10 +249,12 @@ const make = Effect.gen(function* () {
       readonly providerInstanceId: ProviderInstanceId | undefined;
       readonly model: string | undefined;
       readonly inherited: { readonly instanceId: ProviderInstanceId; readonly model: string };
+      readonly projectId: ProjectId;
     },
   ) {
     const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {
       search: requested.model ?? requested.inherited.model,
+      projectId: requested.projectId,
     });
     if (requested.providerInstanceId !== undefined) {
       const named = providers.find(
@@ -264,21 +266,27 @@ const make = Effect.gen(function* () {
           message: `Provider instance ${named.providerInstanceId} there uses driver ${named.driverKind}, not ${requested.driverKind}.`,
         });
       }
-      return requested.providerInstanceId;
+      return {
+        instanceId: requested.providerInstanceId,
+        model:
+          requested.model ??
+          (requested.providerInstanceId === requested.inherited.instanceId
+            ? requested.inherited.model
+            : undefined),
+      };
     }
     const candidates = providers.filter(
       (provider) => provider.driverKind === requested.driverKind && provider.canRunChildTask,
     );
-    // As a task here: first an instance offering the model it would run with quota left, then a
-    // spent one, then one without it; the inherited instance wins a tie.
+    // As a task here: first an instance offering the model with quota left, then a spent one,
+    // then one without it; the inherited instance wins a tie. Any instance there that lists
+    // this thread's model can run it.
+    const model = requested.model ?? requested.inherited.model;
+    const listed = (provider: (typeof candidates)[number]) =>
+      provider.models.find((candidate) => candidate.id === model);
     const rank = (provider: (typeof candidates)[number]) => {
-      const model =
-        requested.model ??
-        (provider.providerInstanceId === requested.inherited.instanceId
-          ? requested.inherited.model
-          : undefined);
-      const listed = provider.models.find((candidate) => candidate.id === model);
-      return listed === undefined ? 2 : listed.usageLimited === true ? 1 : 0;
+      const offered = listed(provider);
+      return offered === undefined ? 2 : offered.usageLimited === true ? 1 : 0;
     };
     const chosen = [
       ...candidates.filter(
@@ -294,7 +302,15 @@ const make = Effect.gen(function* () {
         message: `No instance of driver ${requested.driverKind} there can run a child task. orchestrator_capabilities with this environmentId lists its providers.`,
       });
     }
-    return chosen.providerInstanceId;
+    return {
+      instanceId: chosen.providerInstanceId,
+      model:
+        requested.model ??
+        (chosen.providerInstanceId === requested.inherited.instanceId ||
+        listed(chosen) !== undefined
+          ? requested.inherited.model
+          : undefined),
+    };
   });
 
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
@@ -327,17 +343,29 @@ const make = Effect.gen(function* () {
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
       const inherited = parent.thread.modelSelection;
-      const instanceId =
+      const projectId = yield* resolveRemoteProject(
+        scope,
+        target.environmentId,
+        parent.thread.projectId,
+        target.projectId,
+      );
+      const { instanceId, model } =
         target.driverKind === undefined
-          ? (target.providerInstanceId ?? inherited.instanceId)
+          ? {
+              instanceId: target.providerInstanceId ?? inherited.instanceId,
+              model:
+                target.model ??
+                ((target.providerInstanceId ?? inherited.instanceId) === inherited.instanceId
+                  ? inherited.model
+                  : undefined),
+            }
           : yield* resolveRemoteInstance(scope, target.environmentId, {
               driverKind: target.driverKind,
               providerInstanceId: target.providerInstanceId,
               model: target.model,
               inherited,
+              projectId,
             });
-      const model =
-        target.model ?? (instanceId === inherited.instanceId ? inherited.model : undefined);
       if (model === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "target_required",
@@ -378,12 +406,6 @@ const make = Effect.gen(function* () {
         input.interactionMode === undefined || input.interactionMode === "inherit"
           ? undefined
           : yield* resolveInteractionMode(parent.thread.interactionMode, input.interactionMode);
-      const projectId = yield* resolveRemoteProject(
-        scope,
-        target.environmentId,
-        parent.thread.projectId,
-        target.projectId,
-      );
       // One key for the launch there and the record here, so a retry finds both.
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.

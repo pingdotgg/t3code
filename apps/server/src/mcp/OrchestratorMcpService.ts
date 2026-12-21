@@ -75,7 +75,6 @@ import {
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -3200,13 +3199,10 @@ const make = Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
+      const callerProjectId = parent?.thread.projectId ?? input.projectId;
       const enabledForCaller = (provider: ServerProvider) =>
-        parent === undefined ||
-        resolveProjectProviderInstanceEnabled(
-          settings,
-          parent.thread.projectId,
-          provider.instanceId,
-        );
+        callerProjectId === undefined ||
+        resolveProjectProviderInstanceEnabled(settings, callerProjectId, provider.instanceId);
       const providerInstances = yield* Effect.serviceOption(
         ProviderInstanceRegistry.ProviderInstanceRegistry,
       );
@@ -3421,18 +3417,9 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      // A retry keeps the instance its accepted delegation runs on, regardless of quota changes.
-      const committedChild = isRetryOfAcceptedDelegation
-        ? yield* threadManagement
-            .getThreadShell(IdAllocator.derive.delegatedTaskThread({ commandId }))
-            .pipe(Effect.orElseSucceed(() => null))
-        : null;
       const target = yield* resolveTargetRechecking({
         parent,
-        target:
-          committedChild === null
-            ? input.target
-            : { ...input.target, providerInstanceId: committedChild.modelSelection.instanceId },
+        target: input.target,
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,

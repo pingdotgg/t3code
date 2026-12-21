@@ -3591,17 +3591,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             spent: ["inherited"],
             peerWithoutCatalog: true,
           },
-          // A retry of an accepted delegation stays on the instance it was accepted on.
-          {
-            name: "retry-keeps-committed-instance",
-            inheritedEnabled: true,
-            peerEnabled: true,
-            explicit: false,
-            selectedInstanceId: codexAltInstanceId,
-            candidateDriver: driver,
-            spent: ["peer"],
-            retryCommittedOn: codexAltInstanceId,
-          },
         ] as const;
         const spentLimits: ServerProvider["usageLimits"] = {
           checkedAt: "2026-09-13T00:00:00.000Z",
@@ -3760,18 +3749,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 wrapThreads: (real) =>
                   ThreadManagementService.ThreadManagementService.of({
                     ...real,
-                    hasReceipt: () => Effect.succeed("retryCommittedOn" in testCase),
-                    getThreadShell: () =>
-                      Effect.succeed(
-                        "retryCommittedOn" in testCase
-                          ? ({
-                              modelSelection: {
-                                instanceId: testCase.retryCommittedOn,
-                                model: "codex-alt-model",
-                              },
-                            } as never)
-                          : null,
-                      ),
+                    hasReceipt: () => Effect.succeed(false),
                     assertProviderInstanceEnabled: () => Effect.void,
                     isProviderInstanceEnabledForProject: () => Effect.succeed(true),
                     getThreadRecords: (threadId) =>
@@ -4490,7 +4468,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   ThreadManagementService.ThreadManagementService.of({
                     ...real,
                     hasReceipt: () => Effect.succeed("retry" in testCase),
-                    getThreadShell: () => Effect.succeed(null),
                     assertProviderInstanceEnabled: () => Effect.void,
                     getThreadRecords: (threadId) =>
                       Effect.succeed(
