@@ -1,8 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  canSaveReviewComment,
-  reviewCommentDetailTarget,
-} from "@t3tools/client-runtime/pull-request-review-drafts";
+import { canSaveReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -40,9 +37,7 @@ export function PullRequestInlineCommentScreen() {
   const [commentId] = useState(() => params.draftId ?? randomUUID());
   const [editedBody, setBody] = useState<string | null>(null);
   const body = editedBody ?? saved?.body ?? "";
-  const detailResult = useAtomValue(
-    pullRequests.detail(reviewCommentDetailTarget(pullRequestTarget(params))),
-  );
+  const detailResult = useAtomValue(pullRequests.detail(pullRequestTarget(params)));
   const pr = AsyncResult.getOrElse(detailResult, () => null);
   const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
   const permissions = usePullRequestPermissions(params.environmentId, pr);

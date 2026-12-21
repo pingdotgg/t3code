@@ -3,7 +3,6 @@ import {
   canSaveReviewComment,
   clearSubmittedReview,
   decodeReviewDrafts,
-  reviewCommentDetailTarget,
   reviewDraftReplacement,
   type ReviewDraft,
 } from "./pullRequestReviewDrafts.ts";
@@ -47,12 +46,7 @@ describe("mobile review draft recovery", () => {
     });
   });
 
-  it("saves a line comment only against a head the host has just confirmed", () => {
-    const target = { environmentId: "environment", input: { repository: "owner/repo", number: 1 } };
-    expect(reviewCommentDetailTarget(target).input).toStrictEqual({
-      ...target.input,
-      allowStale: false,
-    });
+  it("saves a line comment only against the head of a settled read", () => {
     const settled = {
       draftsReady: true,
       body: "Rename this",

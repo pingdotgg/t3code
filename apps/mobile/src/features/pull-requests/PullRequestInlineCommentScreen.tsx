@@ -1,7 +1,4 @@
-import {
-  canSaveReviewComment,
-  reviewCommentDetailTarget,
-} from "@t3tools/client-runtime/pull-request-review-drafts";
+import { canSaveReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
@@ -42,9 +39,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
   const [commentId] = useState(() => params.draftId ?? uuidv4());
   const [editedBody, setBody] = useState<string | null>(null);
   const body = editedBody ?? saved?.body ?? "";
-  const detail = useEnvironmentQuery(
-    composerPullRequests.detail(reviewCommentDetailTarget(pullRequestTarget(params))),
-  );
+  const detail = useEnvironmentQuery(composerPullRequests.detail(pullRequestTarget(params)));
   const { refresh: refreshDetail } = detail;
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,

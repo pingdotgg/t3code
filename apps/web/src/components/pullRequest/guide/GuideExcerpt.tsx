@@ -50,7 +50,6 @@ export interface ExcerptNoteMarker {
 
 export interface ExcerptCommenting {
   readonly canComment: boolean;
-  readonly headPinned: boolean;
   /** The host anchors a comment to a range of lines rather than to its last one. */
   readonly rangeComments: boolean;
   readonly completionScope: PullRequestCompletionScope | null;
@@ -389,7 +388,6 @@ export function GuideCommentDraft({
         commenting.canComment ? gt`Add a comment…` : gt`Ask the agent about these lines…`
       }
       submitLabel={commenting.canComment ? gt`Add to review` : gt`Ask agent`}
-      commentDisabled={commenting.canComment && !commenting.headPinned}
       {...(commenting.canComment && onAskAgent !== null
         ? {
             secondaryAction: {

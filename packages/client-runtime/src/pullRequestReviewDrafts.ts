@@ -14,17 +14,6 @@ export type ReviewDraft = {
 };
 export const EMPTY_REVIEW_DRAFT: ReviewDraft = { summary: "", comment: "", comments: [] };
 
-/**
- * The detail read a line comment's editor checks its head against. The default read answers with
- * the server's held copy while the host is asked again, and keeps answering with it when that
- * fails, so only the strict read can say the head has not moved.
- */
-export function reviewCommentDetailTarget<Target extends { readonly input: object }>(
-  target: Target,
-) {
-  return { ...target, input: { ...target.input, allowStale: false } };
-}
-
 /** Whether a line comment can be saved to the draft review: its head has to be the one read. */
 export function canSaveReviewComment(input: {
   readonly draftsReady: boolean;

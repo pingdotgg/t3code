@@ -845,9 +845,6 @@ export function PullRequestDetailPanel({
     detailQuery.isPending ? undefined : detail?.headSha,
   );
   if (seenHead !== storedSeenHead) setSeenHead(seenHead);
-  // Later refreshes keep the pin. A host that sends no head has nothing to wait for.
-  const headPinned =
-    !detailQuery.isPending || seenHead.sha !== undefined || detail?.headSha === undefined;
   const shownHeadSha = seenHead.sha ?? detail?.headSha;
   const unseenHeadSha =
     detail?.state === "open" && detail.headSha !== shownHeadSha ? detail.headSha : undefined;
@@ -2457,7 +2454,6 @@ export function PullRequestDetailPanel({
                   canComment={
                     detail.capabilities.review.inlineComment && detail.viewerPermissions.comment
                   }
-                  headPinned={headPinned}
                   rangeComments={detail.capabilities.review.rangeComment === true}
                   completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
                   onAskAboutLines={(comment, request) =>
@@ -2531,7 +2527,6 @@ export function PullRequestDetailPanel({
                     threadRef={threadRef}
                     reference={reference}
                     detail={detail}
-                    headPinned={headPinned}
                     selectedCommitOid={selectedCodeCommitOid}
                     onSelectedCommitChange={selectCodeCommit}
                     pendingFinding={handoff}

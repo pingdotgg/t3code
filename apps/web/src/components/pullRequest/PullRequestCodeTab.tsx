@@ -445,7 +445,6 @@ function PullRequestCodeTab({
   threadRef = null,
   reference,
   detail,
-  headPinned = true,
   selectedCommitOid,
   onSelectedCommitChange,
   pendingFinding,
@@ -465,8 +464,6 @@ function PullRequestCodeTab({
   threadRef?: ScopedThreadRef | null;
   reference: PullRequestRef;
   detail: PullRequestDetailView;
-  /** False while a stored pull request shows and no read has settled which head is reviewed. */
-  headPinned?: boolean;
   selectedCommitOid: string | null;
   onSelectedCommitChange: (oid: string | null) => void;
   pendingFinding?: string | null;
@@ -1446,7 +1443,6 @@ function PullRequestCodeTab({
           rangeLabel={`${draft.path}:${getReviewPositionAnchor(draft.position).line}`}
           completionScope={canCommentOnLines ? completionScope : null}
           submitLabel={canCommentOnLines ? gt`Add to review` : gt`Add to agent`}
-          commentDisabled={canCommentOnLines && !headPinned}
           {...(canCommentOnLines && onAddToAgentSelection
             ? {
                 secondaryAction: {

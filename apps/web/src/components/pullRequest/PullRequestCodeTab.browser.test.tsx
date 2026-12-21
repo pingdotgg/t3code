@@ -396,7 +396,7 @@ it("keeps an unfinished inline comment when a background refresh changes another
     },
     viewerPermissions: { ...detail.viewerPermissions, comment: true },
   };
-  const reviewTab = (backgroundRefreshToken: number, headPinned = true) => (
+  const reviewTab = (backgroundRefreshToken: number) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
       environmentId={environmentId}
@@ -405,8 +405,6 @@ it("keeps an unfinished inline comment when a background refresh changes another
       selectedCommitOid={null}
       onSelectedCommitChange={() => {}}
       onRefresh={() => {}}
-      onAddToAgentSelection={() => {}}
-      headPinned={headPinned}
       backgroundRefreshToken={backgroundRefreshToken}
     />
   );
@@ -425,17 +423,6 @@ it("keeps an unfinished inline comment when a background refresh changes another
 
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
   await expect.element(input()).toHaveValue("Unsent review note");
-
-  // A stored diff can show before the first read settles which head is under review.
-  const addToReview = screen.getByRole("button", { name: "Add to review" });
-  await screen.rerender(reviewTab(1, false));
-  await expect.element(addToReview).toBeDisabled();
-  await expect.element(screen.getByRole("button", { name: "Add to agent" })).toBeEnabled();
-  await input().click();
-  await userEvent.keyboard("{Control>}{Enter}{/Control}");
-  await expect.element(input()).toHaveValue("Unsent review note");
-  await screen.rerender(reviewTab(1));
-  await expect.element(addToReview).toBeEnabled();
 });
 
 // An agent's push re-keys every file, which remounts the conversations drawn on their lines.
