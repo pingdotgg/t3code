@@ -5344,6 +5344,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   autoMergeAllowed: true,
                   viewerPermission: "READ",
                   pullRequest: {
+                    headRefOid: "a".repeat(40),
                     viewerCanUpdate: true,
                     viewerDidAuthor: true,
                     headRepository: null,

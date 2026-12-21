@@ -498,12 +498,14 @@ query PullRequestSubject($owner: String!, $name: String!, $number: Int!, $subjec
   }
 }
 
-# The lightweight permission check does not resolve merge methods.
+# The lightweight permission check does not resolve merge methods. It carries the head, so a write
+# pinned to a commit needs no second read.
 query ViewerPermissions($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     autoMergeAllowed
     viewerPermission
     pullRequest(number: $number) {
+      headRefOid
       viewerCanUpdate
       viewerDidAuthor
       headRepository {

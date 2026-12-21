@@ -353,7 +353,7 @@ describe("merge request reads", () => {
 
   const countingProvider = Effect.gen(function* () {
     const calls = { detail: 0, mergeCapabilities: 0 };
-    const host = { viewerCanMerge: true };
+    const host = { viewerCanMerge: true, headSha: "a".repeat(40) };
     const provider = yield* make.pipe(
       Effect.provide(
         Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
@@ -362,7 +362,12 @@ describe("merge request reads", () => {
           getMergeRequestDetail: (input) =>
             Effect.sync(() => {
               calls.detail += 1;
-              return { ...detail, number: input.number, viewerCanMerge: host.viewerCanMerge };
+              return {
+                ...detail,
+                number: input.number,
+                viewerCanMerge: host.viewerCanMerge,
+                headSha: host.headSha,
+              };
             }),
           getProjectMergeCapabilities: () =>
             Effect.sync(() => {
@@ -460,7 +465,7 @@ describe("merge request reads", () => {
     }),
   );
 
-  it.effect("answers viewer permissions from the host, not the page's read", () =>
+  it.effect("answers viewer permissions and the head from the host, not the page's read", () =>
     Effect.gen(function* () {
       const { provider, host } = yield* countingProvider;
 
@@ -469,10 +474,12 @@ describe("merge request reads", () => {
       host.viewerCanMerge = true;
       const granted = yield* provider.getViewerPermissions(reference);
       host.viewerCanMerge = false;
+      host.headSha = "b".repeat(40);
       const revoked = yield* provider.getViewerPermissions(reference);
 
       expect(granted.actions).toContain("merge");
       expect(revoked.actions).not.toContain("merge");
+      expect(revoked.headSha).toBe(host.headSha);
     }),
   );
 
