@@ -23,16 +23,47 @@ describe("add project shared logic", () => {
     );
   });
 
+  it("recognizes schemeless repository and page URLs", () => {
+    for (const remote of [
+      "github.com/pingdotgg/t3code",
+      "github.com/pingdotgg/t3code.git",
+      "gitlab.com/group/subgroup/project",
+      "bitbucket.org/ws/repo",
+      "codeberg.org/owner/repo",
+      "source.tanstack.com/@TanStack/router",
+    ]) {
+      expect(normalizePastedCloneUrl(remote)).toBe("https://" + remote);
+    }
+    expect(normalizePastedCloneUrl("github.com/pingdotgg/t3code/tree/main")).toBe(
+      "https://github.com/pingdotgg/t3code",
+    );
+  });
+
   it("keeps explicit clone URLs and local paths unchanged", () => {
-    expect(normalizePastedCloneUrl("https://gitlab.com/group/project.git")).toBe(
+    for (const input of [
       "https://gitlab.com/group/project.git",
-    );
-    expect(normalizePastedCloneUrl("git@github.com:owner/repo.git")).toBe(
+      "http://github.com/owner/repo",
+      "ssh://git@github.com/owner/repo.git",
+      "git+ssh://github.com/owner/repo.git",
+      "file:///srv/git/repo.git",
+      "demo::github.com/owner/repo",
       "git@github.com:owner/repo.git",
-    );
-    expect(normalizePastedCloneUrl("group/subgroup/project")).toBe("group/subgroup/project");
-    expect(normalizePastedCloneUrl("/srv/git/repo.git")).toBe("/srv/git/repo.git");
-    for (const gitlabProject of [
+      "github.com:owner/repo.git",
+      "group/subgroup/project",
+      "/srv/git/repo.git",
+      "~/repo",
+      "./foo/bar",
+      "../foo/bar",
+      ".github/foo/bar",
+      ".github.com/foo/bar",
+      "github.com/owner",
+      "github.com//repo",
+      "github.com/owner/my repo",
+      "github.123/owner/repo",
+      "github.com/owner\\repo/path",
+      "C:\\src\\repo.git",
+      "C:/src/repo.git",
+      "\\\\server\\share\\repo",
       "https://gitlab.com/groups/gitlab-org/-/epics/7023",
       "https://gitlab.com/acme/tools/src/branch/worker.git",
       "https://scm.example.test/acme/tools/src/branch/worker.git",
@@ -40,7 +71,7 @@ describe("add project shared logic", () => {
       "https://scm.example.test/team/repo/src/branch/main/-/README.md",
       "https://forgejo.example.test/a/b/src/branch/mount/team/repo.git",
     ]) {
-      expect(normalizePastedCloneUrl(gitlabProject)).toBe(gitlabProject);
+      expect(normalizePastedCloneUrl(input)).toBe(input);
     }
   });
 
