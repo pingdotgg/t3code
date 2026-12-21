@@ -1,4 +1,6 @@
 import {
+  EventId,
+  type OrchestrationV2DomainEvent,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ConversationMessage,
   OrchestrationV2GetThreadProjectionError,
@@ -9,6 +11,7 @@ import {
   type OrchestrationV2ThreadStreamItem,
   RunId,
 } from "@t3tools/contracts";
+import { applyOrchestrationV2ProjectionEvent } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration";
 import { threadPullRequestsOf } from "@t3tools/client-runtime/thread-pull-requests";
 import { threadShellFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
@@ -17,6 +20,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { ServerContext } from "./Context.ts";
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 import type { FakeShell } from "./Shell.ts";
 
 /** One page of older history, as the server returns it. */
@@ -61,16 +66,21 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
   const held = new Map<string, OrchestrationV2ThreadProjection>();
   const sequences = new Map<string, number>();
   const sequenceOf = (threadId: string) => sequences.get(threadId) ?? FIRST_SEQUENCE;
-  // A thread's projection starts from its row and timeline; the server's changes go to it, and
-  // its row follows, derived as ProjectionStore derives it.
+  // A thread's projection starts from its row and timeline; the server's events fold into it with
+  // the client's own reducer, and its row follows, derived as ProjectionStore derives it.
   const projectionOf = (threadId: string): OrchestrationV2ThreadProjection | undefined => {
     const current = held.get(threadId);
     if (current !== undefined) return current;
     const row = shell.thread(threadId);
-    return row === undefined
-      ? undefined
-      : { ...threadProjection(row), ...timelines[threadId]?.projection };
+    if (row === undefined) return undefined;
+    const timeline = timelines[threadId]?.projection;
+    const projection = { ...threadProjection(row), ...timeline };
+    // A timeline written as its visible rows holds those items, so later events land on them.
+    return timeline?.turnItems === undefined
+      ? { ...projection, turnItems: projection.visibleTurnItems.map((row) => row.item) }
+      : projection;
   };
+  let eventCount = 0;
 
   // Where the thread's older history starts, as every snapshot of it tells the page.
   const historyOf = (threadId: string) => {
@@ -173,34 +183,34 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
     /** A thread's projection as the server holds it now. */
     projection: projectionOf,
     /**
-     * Changes a thread's projection, streams it to the thread's open subscriptions, and streams its
-     * row as the projection now presents it.
+     * The server's events for a thread, as its decider emits them: each folds into the thread's
+     * projection, streams to the thread's open subscriptions, and its row follows.
      */
-    updateProjection: (
+    emit: (
       threadId: string,
-      update: (projection: OrchestrationV2ThreadProjection) => OrchestrationV2ThreadProjection,
+      events: ReadonlyArray<DistributiveOmit<OrchestrationV2DomainEvent, "id">>,
     ) => {
-      const current = projectionOf(threadId);
-      if (current === undefined) {
-        ctx.miss(`a change to unknown thread ${threadId}`);
+      let projection = projectionOf(threadId);
+      if (projection === undefined) {
+        ctx.miss(`events for unknown thread ${threadId}`);
         return;
       }
-      const next = update(current);
-      const sequence = sequenceOf(threadId) + 1;
-      held.set(threadId, next);
-      sequences.set(threadId, sequence);
-      streams.push(
-        [
-          {
-            kind: "snapshot",
-            snapshotSequence: sequence,
-            projection: next,
-            ...historyOf(threadId),
-          },
-        ],
-        (opened) => opened.threadId === threadId,
-      );
-      shell.setRow(threadShellFromProjection(next, threadPullRequestsOf));
+      for (const pending of events) {
+        eventCount += 1;
+        const event = {
+          ...pending,
+          id: EventId.make(`event-${ctx.idPrefix}-${eventCount}`),
+        } as OrchestrationV2DomainEvent;
+        projection = applyOrchestrationV2ProjectionEvent(projection, event) ?? projection;
+        const sequence = sequenceOf(threadId) + 1;
+        sequences.set(threadId, sequence);
+        streams.push(
+          [{ kind: "event", sequence, event }],
+          (opened) => opened.threadId === threadId,
+        );
+      }
+      held.set(threadId, projection);
+      shell.setRow(threadShellFromProjection(projection, threadPullRequestsOf));
     },
     /** Deletes a thread: its projection and its row. */
     removeThread: (threadId: string) => {

@@ -1,5 +1,8 @@
 import {
   CommandId,
+  type OrchestrationV2DomainEvent,
+  RunId,
+  type ThreadId,
   ModelSelection,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
@@ -59,6 +62,11 @@ export const refusal = (command: OrchestrationV2Command, message: string) =>
     cause: new CommandRejected({ commandId: command.commandId, commandType: command.type }),
   });
 
+type ThreadRecordEvent = Extract<
+  OrchestrationV2DomainEvent,
+  { readonly payload: OrchestrationV2ThreadProjection["thread"] }
+>["type"];
+
 const encodeModelSelection = Schema.encodeSync(Schema.toCodecJson(ModelSelection)) as (
   selection: ModelSelection,
 ) => (typeof OrchestrationV2ThreadShell.Encoded)["modelSelection"];
@@ -73,20 +81,32 @@ export const install = (
   { shell, threads }: { readonly shell: FakeShell; readonly threads: FakeThreads },
   options: CommandsOptions = {},
 ) => {
-  // A command changes the thread's record in its projection; its row follows from it.
+  // apps/server Orchestrator: a thread command emits the thread's new record under its event type.
   const changeThread = (
-    threadId: string,
+    command: Extract<OrchestrationV2Command, { readonly threadId: ThreadId }>,
+    type: ThreadRecordEvent,
+    now: DateTime.Utc,
     change: (
       current: OrchestrationV2ThreadProjection["thread"],
     ) => OrchestrationV2ThreadProjection["thread"],
-  ) =>
-    threads.updateProjection(threadId, (projection) => ({
-      ...projection,
-      thread: change(projection.thread),
-    }));
+  ) => {
+    const current = threads.projection(command.threadId);
+    if (current === undefined)
+      return ctx.miss(`${command.type} for unknown thread ${command.threadId}`);
+    const payload = change(current.thread);
+    threads.emit(command.threadId, [
+      {
+        type,
+        threadId: command.threadId,
+        providerInstanceId: payload.providerInstanceId,
+        occurredAt: now,
+        payload,
+      },
+    ]);
+  };
 
   // apps/server Orchestrator.dispatchMessage: an idle thread starts the message's run at once;
-  // a busy one queues it behind the active run.
+  // a busy one queues it behind the active run, its prompt pending.
   const takeMessage = (
     command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
     now: DateTime.Utc,
@@ -98,56 +118,55 @@ export const install = (
     }
     const queued = projection.runs.some(isActivityRunForShell);
     const ordinal = projection.runs.length + 1;
-    const runId = `${command.threadId}-run-${ordinal}`;
-    const itemOrdinal =
-      Math.max(-1, ...projection.visibleTurnItems.map((row) => row.item.ordinal)) + 1;
-    threads.updateProjection(command.threadId, (current) => ({
-      ...current,
-      runs: [
-        ...current.runs,
-        Timeline.run(
-          command.threadId,
-          runId,
-          ordinal,
-          queued ? "queued" : "starting",
-          command.messageId,
-          {
-            queuePosition: queued
-              ? current.runs.filter((run) => run.status === "queued").length + 1
-              : null,
-            requestedAt: now,
-            startedAt: null,
-            completedAt: null,
-          },
-        ),
-      ],
-      messages: [
-        ...current.messages,
-        {
-          ...Timeline.userMessage(command.threadId, command.messageId, runId, command.text),
-          createdAt: now,
-          updatedAt: now,
-        },
-      ],
-      visibleTurnItems: [
-        ...current.visibleTurnItems,
-        Timeline.item(command.threadId, itemOrdinal, {
-          id: `user-${command.messageId}`,
-          type: "user_message",
-          runId,
-          messageId: command.messageId,
-          inputIntent: queued ? "queued_turn" : "turn_start",
-          text: command.text,
-          attachments: command.attachments,
-          createdBy: command.createdBy,
-          creationSource: command.creationSource,
-          status: queued ? "pending" : "completed",
-          startedAt: queued ? null : now,
-          completedAt: queued ? null : now,
-          updatedAt: now,
-        }),
-      ],
-    }));
+    const runId = RunId.make(`${command.threadId}-run-${ordinal}`);
+    const itemOrdinal = Math.max(-1, ...projection.turnItems.map((item) => item.ordinal)) + 1;
+    const run = Timeline.run(
+      command.threadId,
+      runId,
+      ordinal,
+      queued ? "queued" : "starting",
+      command.messageId,
+      {
+        queuePosition: queued
+          ? projection.runs.filter((other) => other.status === "queued").length + 1
+          : null,
+        requestedAt: now,
+        startedAt: null,
+        completedAt: null,
+      },
+    );
+    const message = {
+      ...Timeline.userMessage(command.threadId, command.messageId, runId, command.text),
+      attachments: command.attachments,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const { item } = Timeline.item(command.threadId, itemOrdinal, {
+      id: `user-${command.messageId}`,
+      type: "user_message",
+      runId,
+      messageId: command.messageId,
+      inputIntent: queued ? "queued_turn" : "turn_start",
+      text: command.text,
+      attachments: command.attachments,
+      createdBy: command.createdBy,
+      creationSource: command.creationSource,
+      status: queued ? "pending" : "completed",
+      startedAt: queued ? null : now,
+      completedAt: queued ? null : now,
+      updatedAt: now,
+    });
+    const base = {
+      threadId: command.threadId,
+      runId,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+    };
+    threads.emit(command.threadId, [
+      { ...base, type: "run.created", payload: run },
+      { ...base, type: "message.updated", payload: message },
+      { ...base, type: "turn-item.updated", payload: item },
+    ]);
   };
 
   const apply = (command: OrchestrationV2Command) =>
@@ -173,7 +192,7 @@ export const install = (
             command.limitRecovery !== undefined
           )
             break;
-          return changeThread(command.threadId, (current) => ({
+          return changeThread(command, "thread.metadata-updated", now, (current) => ({
             ...current,
             ...(command.title === undefined ? {} : { title: command.title }),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
@@ -181,7 +200,7 @@ export const install = (
             updatedAt: now,
           }));
         case "thread.settle":
-          return changeThread(command.threadId, (current) => ({
+          return changeThread(command, "thread.settled", now, (current) => ({
             ...current,
             settledOverride: "settled",
             settledAt: command.settledAt ?? now,
@@ -191,7 +210,7 @@ export const install = (
             updatedAt: now,
           }));
         case "thread.unsettle":
-          return changeThread(command.threadId, (current) => ({
+          return changeThread(command, "thread.unsettled", now, (current) => ({
             ...current,
             settledOverride: "active",
             settledAt: null,
@@ -199,18 +218,18 @@ export const install = (
             updatedAt: now,
           }));
         case "thread.visit":
-          return changeThread(command.threadId, (current) => ({
+          return changeThread(command, "thread.visited", now, (current) => ({
             ...current,
             lastVisitedAt: DateTime.makeUnsafe(command.visitedAt),
           }));
         case "thread.runtime-mode.set":
-          return changeThread(command.threadId, (current) => ({
+          return changeThread(command, "thread.runtime-mode-updated", now, (current) => ({
             ...current,
             runtimeMode: command.runtimeMode,
             updatedAt: now,
           }));
         case "thread.interaction-mode.set":
-          return changeThread(command.threadId, (current) => ({
+          return changeThread(command, "thread.interaction-mode-updated", now, (current) => ({
             ...current,
             interactionMode: command.interactionMode,
             updatedAt: now,

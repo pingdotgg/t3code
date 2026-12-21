@@ -16,14 +16,23 @@ export const install = (ctx: ServerContext, threads: FakeThreads) => {
   });
   const answered = answer(ctx.host, WS_METHODS.secretsAnswerRequest, (input) => {
     const secretStatus = input.answer.type === "decline" ? "declined" : "saved";
-    threads.updateProjection(input.threadId, (projection) => ({
-      ...projection,
-      visibleTurnItems: projection.visibleTurnItems.map((row) =>
-        row.item.id === input.turnItemId && row.item.type === "secret_request"
-          ? { ...row, item: { ...row.item, secretStatus } }
-          : row,
-      ),
-    }));
+    const item = threads
+      .projection(input.threadId)
+      ?.turnItems.find((candidate) => candidate.id === input.turnItemId);
+    if (item?.type !== "secret_request") {
+      ctx.miss(`an answer to unknown secret request ${input.turnItemId}`);
+      return;
+    }
+    // The server settles the request's card in the timeline.
+    threads.emit(input.threadId, [
+      {
+        type: "turn-item.updated",
+        threadId: input.threadId,
+        ...(item.runId === null ? {} : { runId: item.runId }),
+        occurredAt: item.updatedAt,
+        payload: { ...item, secretStatus },
+      },
+    ]);
   });
   return { stored, answered };
 };
