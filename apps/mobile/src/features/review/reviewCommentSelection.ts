@@ -1,5 +1,9 @@
 import { useSyncExternalStore } from "react";
-import type { OrchestrationMessageContext, ReviewCommentContextRecord } from "@t3tools/contracts";
+import {
+  COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
+  type OrchestrationMessageContext,
+  type ReviewCommentContextRecord,
+} from "@t3tools/contracts";
 import {
   legacyReviewCommentSpans,
   parseLegacyReviewCommentBody,
@@ -8,6 +12,7 @@ import {
   collectComposerContextReferences,
   formatComposerContextReference,
   replaceComposerContextReferences,
+  sanitizeComposerContextLabel,
 } from "@t3tools/shared/composerContextReferences";
 import { findDiffExcerptInRows } from "@t3tools/shared/diffCutLines";
 
@@ -478,6 +483,8 @@ export function relocateDraftReviewComments(
     };
     const diff = formatReviewSelectedDiff(target);
     if (diff === record.diff && found.startIndex === record.startIndex) return record;
+    // Longer line numbers can push a full-size quote over the limit, and such a record is dropped.
+    if (diff.length > COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS) return record;
     const rangeLabel = formatReviewSelectedRangeLabel(target);
     const suffix = ` ${record.rangeLabel}`;
     const relocated: ReviewCommentContextRecord = {
@@ -486,7 +493,12 @@ export function relocateDraftReviewComments(
       rangeLabel,
       diff,
       ...(record.label?.endsWith(suffix)
-        ? { label: `${record.label.slice(0, -suffix.length)} ${rangeLabel}` }
+        ? {
+            label: sanitizeComposerContextLabel(
+              `${record.label.slice(0, -suffix.length)} ${rangeLabel}`,
+              "review-comment",
+            ),
+          }
         : {}),
     };
     moved.set(record.contextId, relocated);

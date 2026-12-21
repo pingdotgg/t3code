@@ -2,7 +2,15 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { diffWordsWithSpace } from "diff";
 import { AsyncResult } from "effect/reactivity";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { EnvironmentId, ProjectId, type PullRequestDiffResult } from "@t3tools/contracts";
+import {
+  COMPOSER_CONTEXT_LABEL_MAX_CHARS,
+  COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
+  EnvironmentId,
+  ProjectId,
+  ReviewCommentContextRecord,
+  type PullRequestDiffResult,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 
 import { combinePullRequestDiffPages } from "../pull-requests/pullRequestDiffPages";
@@ -398,6 +406,61 @@ describe("getCachedNativeReviewDiffData", () => {
     expect(parseReviewInlineComments(moved!.text, moved!.context)).toMatchObject([
       { startIndex: 3, endIndex: 3, rangeLabel: "+4", diff: "@@ -0,0 +4,1 @@\n+THREE" },
     ]);
+  });
+});
+
+describe("relocateDraftReviewComments limits", () => {
+  const isReviewCommentRecord = Schema.is(ReviewCommentContextRecord);
+  const fileAt = (path: string, lineNumber: number, content: string) => {
+    const parsed = buildReviewParsedDiff(
+      [
+        `diff --git a/${path} b/${path}`,
+        `--- a/${path}`,
+        `+++ b/${path}`,
+        `@@ -${lineNumber - 1},0 +${lineNumber},1 @@`,
+        `+${content}`,
+      ].join("\n"),
+      `relocate-${lineNumber}`,
+    );
+    if (parsed.kind !== "files") throw new Error("Expected a parsed file");
+    return parsed.files[0]!;
+  };
+  const relocate = (path: string, content: string) => {
+    const draft = upgradeLegacyContextMessage(
+      formatReviewCommentContext(
+        {
+          sectionId: "git:working-tree",
+          sectionTitle: "Dirty worktree",
+          filePath: path,
+          lines: fileAt(path, 1, content).rows.filter((row) => row.kind === "line"),
+          startIndex: 0,
+          endIndex: 0,
+        },
+        "note",
+      ),
+    );
+    expect(isReviewCommentRecord(draft.records[0])).toBe(true);
+    return relocateDraftReviewComments(
+      draft.text,
+      { version: 1, records: draft.records },
+      "git:working-tree",
+      [fileAt(path, 1000, content)],
+    )?.context.records[0];
+  };
+
+  it("keeps a moved comment's label within its limit when line numbers grow", () => {
+    const moved = relocate(`${"a".repeat(COMPOSER_CONTEXT_LABEL_MAX_CHARS - 6)}.ts`, "x");
+
+    expect(moved).toMatchObject({ rangeLabel: "+1000" });
+    expect(isReviewCommentRecord(moved)).toBe(true);
+  });
+
+  it("leaves a comment in place when its moved quote would no longer fit", () => {
+    const content = "x".repeat(
+      COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS - "@@ -0,0 +1,1 @@\n+".length,
+    );
+
+    expect(relocate("a.ts", content)).toBeUndefined();
   });
 });
 
