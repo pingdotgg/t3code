@@ -585,6 +585,118 @@ describe("OpenCodeAdapterV2", () => {
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
+  it.effect("publishes a streaming part's running text once per window, not once per delta", () =>
+    Effect.gen(function* () {
+      const nativeEvents = asyncEventStream();
+      const promptIds: string[] = [];
+      const harness = yield* makeOpenCodeRuntimeHarness("delta-window", "root", {
+        event: {
+          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+            options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+            return { stream: nativeEvents.stream };
+          },
+        },
+        session: {
+          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+          promptAsync: async (input: { messageID: string }) => {
+            promptIds.push(input.messageID);
+            return { data: undefined };
+          },
+        },
+      });
+      yield* harness.startTurn("hello");
+      const prompt = promptIds[0]!;
+      const push = (...events: ReadonlyArray<object>) =>
+        Effect.promise(async () => {
+          for (const event of events) await nativeEvents.push(event);
+        });
+      const root = (type: string, properties: object) => ({
+        type,
+        properties: { sessionID: "root", ...properties },
+      });
+      const message = (id: string, info: object) =>
+        root("message.updated", { info: { id, sessionID: "root", time: { created: 1 }, ...info } });
+      const delta = (text: string) =>
+        root("message.part.delta", { messageID: "msg_a", partID: "t", field: "text", delta: text });
+      // A build touching watched files interleaves notifications that emit nothing.
+      const watcher = {
+        type: "file.watcher.updated",
+        properties: { file: "/repo/src/index.ts", event: "change" },
+      };
+      const burst = (count: number) =>
+        push(...Array.from({ length: count }, () => [delta("chunk "), watcher]).flat());
+      const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      const collectUntil = (done: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+        harness.events.pipe(
+          Stream.takeUntil(done),
+          Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+        );
+      const running = (text: string) =>
+        collectUntil(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text === text,
+        );
+      yield* push(
+        message(prompt, { role: "user" }),
+        root("session.status", { status: { type: "busy" } }),
+        message("msg_a", { role: "assistant", parentID: prompt }),
+        root("message.part.updated", {
+          part: {
+            id: "t",
+            sessionID: "root",
+            messageID: "msg_a",
+            type: "text",
+            text: "a",
+            time: { start: 3 },
+          },
+        }),
+      );
+      yield* burst(200);
+      yield* TestClock.adjust("50 millis");
+      yield* running(`a${"chunk ".repeat(200)}`);
+      // A quiet window lets the flusher exit; the next burst starts another.
+      yield* TestClock.adjust("50 millis");
+      yield* burst(200);
+      yield* TestClock.adjust("50 millis");
+      yield* running(`a${"chunk ".repeat(400)}`);
+      yield* burst(100);
+      yield* push(root("session.status", { status: { type: "idle" } }));
+      yield* TestClock.adjust("200 millis");
+      yield* collectUntil(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+
+      const items = events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+          ? [event.turnItem]
+          : [],
+      );
+      const messages = events.flatMap((event) =>
+        event.type === "message.updated" ? [event.message] : [],
+      );
+      const full = `a${"chunk ".repeat(500)}`;
+      assert.deepEqual(
+        items.map((item) => [item.status, item.text.length]),
+        [
+          ["running", 1],
+          ["running", 1 + 6 * 200],
+          ["running", 1 + 6 * 400],
+          ["running", full.length],
+          ["completed", full.length],
+        ],
+        "coalesced running text snapshots",
+      );
+      assert.deepEqual(
+        messages.map((entry) => [entry.streaming, entry.text]),
+        items.map((item) => [item.status === "running", item.text]),
+      );
+      assert.equal(items.at(-1)?.text, full);
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
   it.effect("reuses successful model variants for the session and retries failed inventories", () =>
     Effect.gen(function* () {
       const sessionId = "variant-cache";
