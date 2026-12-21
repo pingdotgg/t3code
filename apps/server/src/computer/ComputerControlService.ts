@@ -854,6 +854,7 @@ export interface ComputerSnapshotOutput {
   readonly treeMarkdown?: string | undefined;
   readonly captureDiagnostic: ComputerCaptureDiagnostic;
   readonly diagnosticHint?: string | undefined;
+  readonly hint?: string | undefined;
   readonly mimeType?: string | undefined;
   readonly imageBase64?: string | undefined;
   readonly capturedAt: string;
@@ -1099,6 +1100,11 @@ const isUnverifiedToolResult = (result: object): boolean => {
     return false;
   }
 };
+
+// GTK 3 runs a dialog opened by an accessibility action inside that call: the app then
+// answers no read, and a key event deadlocks it.
+const UNRESPONSIVE_TREE_HINT =
+  "The app isn't answering accessibility reads, so this window's controls are missing. A dialog opened by clicking an element does this: don't type or press keys in it, that can freeze the app. Close it with a click on its Cancel button (dispatch:\"foreground\" if refused), then open it with the app's keyboard shortcut.";
 
 export class ComputerControlService extends Context.Service<
   ComputerControlService,
@@ -2842,6 +2848,9 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         ...(treeMarkdown !== undefined ? { treeMarkdown } : {}),
         captureDiagnostic,
         ...(diagnosticHint !== undefined ? { diagnosticHint } : {}),
+        ...(includeTree && state.degradedReason?.startsWith("atspi_app_unresponsive") === true
+          ? { hint: UNRESPONSIVE_TREE_HINT }
+          : {}),
         ...(img?.mimeType ? { mimeType: img.mimeType } : {}),
         ...(img?.dataBase64 ? { imageBase64: img.dataBase64 } : {}),
         capturedAt: yield* nowIso,
@@ -3243,7 +3252,15 @@ const make = Effect.fn("ComputerControlService.make")(function* (
                   delivery_mode: deliveryMode,
                 });
               case "type": {
-                if (resolvedRefPayload !== undefined) {
+                // Linux writes into the element by token over AT-SPI: GTK text fields have no
+                // click action, and a background select-all needs a uinput keyboard.
+                const linuxToken =
+                  platform === "linux" &&
+                  resolvedRefPayload !== undefined &&
+                  "element_token" in resolvedRefPayload
+                    ? resolvedRefPayload
+                    : undefined;
+                if (resolvedRefPayload !== undefined && linuxToken === undefined) {
                   const focusClick = await client.callTool("click", {
                     ...noWait,
                     target: targetPayload,
@@ -3256,7 +3273,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
                     return { isError: true, text: afterFocusErr, images: [] };
                   }
                 }
-                if (action.clear === true) {
+                if (action.clear === true && linuxToken === undefined) {
                   const selectAll = await client.callTool("hotkey", {
                     ...noWait,
                     target: targetPayload,
@@ -3265,12 +3282,16 @@ const make = Effect.fn("ComputerControlService.make")(function* (
                   });
                   if (selectAll.isError) return selectAll;
                 }
-                const typed = await client.callTool("type_text", {
-                  ...(action.submit === true ? noWait : settle),
-                  target: targetPayload,
-                  text: action.text,
-                  delivery_mode: deliveryMode,
-                });
+                const typed =
+                  linuxToken !== undefined && action.clear === true
+                    ? await client.callTool("set_value", { ...linuxToken, value: action.text })
+                    : await client.callTool("type_text", {
+                        ...(action.submit === true ? noWait : settle),
+                        target: targetPayload,
+                        ...linuxToken,
+                        text: action.text,
+                        delivery_mode: deliveryMode,
+                      });
                 if (!typed.isError && action.submit) {
                   const afterTypeErr = await verifyLiveWithinClient(client, signal);
                   if (afterTypeErr !== null) {

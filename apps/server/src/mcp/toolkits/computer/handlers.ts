@@ -253,17 +253,18 @@ const snapshotHandler = McpToolAccess.operatesComputer(
     Effect.gen(function* () {
       const computer = yield* ComputerControlService.ComputerControlService;
       const caller = yield* resolveCallerContext();
-      const [result, hint] = yield* Effect.all([
+      const [result, routingHint] = yield* Effect.all([
         computer.takeSnapshot(caller, params),
         browserRoutingHint(caller.provenance, params.app),
       ]);
+      const hint = [routingHint, result.hint].filter((part) => part !== undefined).join(" ");
       return {
         target: result.target,
         ...(result.appName !== undefined ? { appName: result.appName } : {}),
         ...snapshotFields(result),
         ...(result.treeMarkdown !== undefined ? { treeMarkdown: result.treeMarkdown } : {}),
         ...screenshotOf(result),
-        ...(hint !== undefined ? { hint } : {}),
+        ...(hint.length > 0 ? { hint } : {}),
       };
     }),
 );
