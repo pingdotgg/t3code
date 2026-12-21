@@ -47,7 +47,7 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
-import { dedupeRemoteBranchesWithLocalMatches, refSearchMatches } from "@t3tools/shared/git";
+import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t3tools/shared/git";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -480,27 +480,60 @@ function parsePorcelainPath(record: string): string | null {
   return filePath.length > 0 ? filePath : null;
 }
 
-function filterBranchesForListQuery(
-  refs: ReadonlyArray<VcsRef>,
-  query?: string,
-): ReadonlyArray<VcsRef> {
-  if (!query) {
-    return refs;
-  }
+type RemoteRefsView = "all" | "mixed" | "remote";
 
-  // An ASCII name and query are unchanged by NFD and have no final sigma.
-  const ascii = /^[\x00-\x7f]+$/;
-  if (ascii.test(query)) {
-    const folded = query.toLowerCase();
-    return refs.filter(({ name }) =>
-      ascii.test(name) ? name.toLowerCase().includes(folded) : refSearchMatches(name, query),
-    );
-  }
-  return refs.filter((refName) => refSearchMatches(refName.name, query));
+interface RemoteRefsByPriority {
+  readonly defaults: ReadonlyArray<VcsRef>;
+  readonly rest: ReadonlyArray<VcsRef>;
 }
 
-function paginateBranches(input: {
-  refs: ReadonlyArray<VcsRef>;
+interface SnapshotRefViews {
+  readonly localNames: ReadonlySet<string>;
+  readonly remotes: Map<RemoteRefsView, RemoteRefsByPriority>;
+}
+
+// Derived from a snapshot's own names only, so each entry is collected with its snapshot.
+const refViewsBySnapshot = new WeakMap<GitRefsSnapshot, SnapshotRefViews>();
+
+function snapshotRefViews(snapshot: GitRefsSnapshot): SnapshotRefViews {
+  let views = refViewsBySnapshot.get(snapshot);
+  if (views === undefined) {
+    views = {
+      localNames: new Set(snapshot.localBranches.map((ref) => ref.name)),
+      remotes: new Map(),
+    };
+    refViewsBySnapshot.set(snapshot, views);
+  }
+  return views;
+}
+
+// A mixed list follows checkout's precedence for ambiguous short names and hides exact local
+// name collisions; a remote-only list hides just the origin short-name matches.
+function partitionRemoteRefs(
+  remoteBranches: ReadonlyArray<VcsRef>,
+  view: RemoteRefsView,
+  localNames: ReadonlySet<string>,
+): RemoteRefsByPriority {
+  const defaults: Array<VcsRef> = [];
+  const rest: Array<VcsRef> = [];
+  for (const ref of remoteBranches) {
+    if (
+      view !== "all" &&
+      ((view === "mixed" && localNames.has(ref.name)) ||
+        isOriginRefShadowedByLocal(ref, localNames))
+    ) {
+      continue;
+    }
+    (ref.isDefault ? defaults : rest).push(ref);
+  }
+  return { defaults, rest };
+}
+
+// Pages the concatenated segments after the optional query filter, counting every match but
+// collecting only the requested window.
+function pageRefSegments(input: {
+  segments: ReadonlyArray<ReadonlyArray<VcsRef>>;
+  query?: string | undefined;
   cursor?: number | undefined;
   limit?: number | undefined;
 }): {
@@ -509,16 +542,26 @@ function paginateBranches(input: {
   totalCount: number;
 } {
   const cursor = input.cursor ?? 0;
-  const limit = input.limit ?? GIT_LIST_BRANCHES_DEFAULT_LIMIT;
-  const totalCount = input.refs.length;
-  const refs = input.refs.slice(cursor, cursor + limit);
+  const end = cursor + (input.limit ?? GIT_LIST_BRANCHES_DEFAULT_LIMIT);
+  const matches = input.query ? refSearchMatcher(input.query) : null;
+  const refs: Array<VcsRef> = [];
+  let totalCount = 0;
+  for (const segment of input.segments) {
+    if (matches === null) {
+      if (totalCount + segment.length > cursor && totalCount < end) {
+        refs.push(...segment.slice(Math.max(cursor - totalCount, 0), end - totalCount));
+      }
+      totalCount += segment.length;
+      continue;
+    }
+    for (const ref of segment) {
+      if (!matches(ref.name)) continue;
+      if (totalCount >= cursor && totalCount < end) refs.push(ref);
+      totalCount += 1;
+    }
+  }
   const nextCursor = cursor + refs.length < totalCount ? cursor + refs.length : null;
-
-  return {
-    refs,
-    nextCursor,
-    totalCount,
-  };
+  return { refs, nextCursor, totalCount };
 }
 
 function parseWorktreeBranchPaths(stdout: string) {
@@ -9807,10 +9850,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { concurrency: 2 },
       );
       const { worktreeRoot } = repositoryPaths;
+      const views = snapshotRefViews(snapshot);
       // The snapshot misses a branch created outside T3 Code until it refreshes. An unborn HEAD
       // names a branch with no ref yet, so the ref must exist before it is listed.
-      const currentBranchUnlisted =
-        currentBranch !== null && !snapshot.localBranches.some((ref) => ref.name === currentBranch);
+      const currentBranchUnlisted = currentBranch !== null && !views.localNames.has(currentBranch);
       const unlistedCurrentBranch: ReadonlyArray<VcsRef> =
         currentBranchUnlisted &&
         (yield* branchExists(input.cwd, currentBranch).pipe(Effect.orElseSucceed(() => false)))
@@ -9830,7 +9873,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const unlistedQueriedBranch: ReadonlyArray<VcsRef> =
         queriedName !== undefined &&
         queriedName !== currentBranch &&
-        !snapshot.localBranches.some((ref) => ref.name === queriedName) &&
+        !views.localNames.has(queriedName) &&
         (yield* branchExists(input.cwd, queriedName).pipe(Effect.orElseSucceed(() => false)))
           ? [
               {
@@ -9847,9 +9890,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         currentBranch === null && worktreeRoot !== null
           ? yield* readOperationBranch(worktreeRoot)
           : null;
-      const listedBranches = snapshot.localBranches.map((ref) => {
+      const currentLocals: Array<VcsRef> = [];
+      const defaultLocals: Array<VcsRef> = [];
+      const otherLocals: Array<VcsRef> = [];
+      const addLocal = (ref: VcsRef) =>
+        (ref.current ? currentLocals : ref.isDefault ? defaultLocals : otherLocals).push(ref);
+      unlistedCurrentBranch.forEach(addLocal);
+      unlistedQueriedBranch.forEach(addLocal);
+      for (const ref of snapshot.localBranches) {
         const current = ref.name === currentBranch;
-        return {
+        addLocal({
           ...ref,
           worktreePath:
             worktreeRoot === null
@@ -9860,32 +9910,39 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ? null
                   : ref.worktreePath,
           current,
-        };
-      });
-      const localBranches = [...unlistedCurrentBranch, ...unlistedQueriedBranch, ...listedBranches];
-      const localNames = new Set(localBranches.map((ref) => ref.name));
-      // A mixed list follows checkout's precedence for ambiguous short names.
-      const remoteBranches =
-        input.refKind === "local"
-          ? []
-          : input.includeMatchingRemoteRefs || input.refKind === "remote"
-            ? snapshot.remoteBranches
-            : snapshot.remoteBranches.filter((ref) => !localNames.has(ref.name));
-      const combinedBranches =
-        remoteBranches.length === 0
-          ? localBranches
-          : input.includeMatchingRemoteRefs
-            ? [...localBranches, ...remoteBranches]
-            : dedupeRemoteBranchesWithLocalMatches([...localBranches, ...remoteBranches]);
-      const allBranches = combinedBranches.toSorted((left, right) => {
-        const leftPriority = left.current ? 0 : left.isDefault ? 1 : 2;
-        const rightPriority = right.current ? 0 : right.isDefault ? 1 : 2;
-        return leftPriority - rightPriority;
-      });
-      const branchesForKind =
-        input.refKind === "remote" ? allBranches.filter((ref) => ref.isRemote) : allBranches;
-      const refs = paginateBranches({
-        refs: filterBranchesForListQuery(branchesForKind, input.query),
+        });
+      }
+      const remoteView: RemoteRefsView = input.includeMatchingRemoteRefs
+        ? "all"
+        : input.refKind === "remote"
+          ? "remote"
+          : "mixed";
+      const extraLocals = [...unlistedCurrentBranch, ...unlistedQueriedBranch];
+      let remotes: RemoteRefsByPriority | null = null;
+      if (input.refKind !== "local") {
+        if (extraLocals.length > 0 && remoteView !== "all") {
+          // Visibility against names the snapshot does not hold is not worth keeping.
+          const localNames = new Set(views.localNames);
+          for (const ref of extraLocals) localNames.add(ref.name);
+          remotes = partitionRemoteRefs(snapshot.remoteBranches, remoteView, localNames);
+        } else {
+          remotes = views.remotes.get(remoteView) ?? null;
+          if (remotes === null) {
+            remotes = partitionRemoteRefs(snapshot.remoteBranches, remoteView, views.localNames);
+            views.remotes.set(remoteView, remotes);
+          }
+        }
+      }
+      // Current first, then defaults, then the rest, with locals ahead of remotes in each tier.
+      const segments =
+        remotes === null
+          ? [currentLocals, defaultLocals, otherLocals]
+          : input.refKind === "remote"
+            ? [remotes.defaults, remotes.rest]
+            : [currentLocals, defaultLocals, remotes.defaults, otherLocals, remotes.rest];
+      const refs = pageRefSegments({
+        segments,
+        query: input.query,
         cursor: input.cursor,
         limit: input.limit,
       });
