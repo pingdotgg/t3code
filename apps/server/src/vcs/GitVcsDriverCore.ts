@@ -4958,9 +4958,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const [configResult, uncachedPaths] = yield* Effect.all(
       [
         readStatusConfigResult,
-        reuseCachedPaths && cachedPaths !== undefined
-          ? Effect.succeed(null)
-          : readUncachedPaths(),
+        reuseCachedPaths && cachedPaths !== undefined ? Effect.succeed(null) : readUncachedPaths(),
       ],
       { concurrency: "unbounded" },
     );
