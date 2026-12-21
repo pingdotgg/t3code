@@ -1,8 +1,10 @@
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import {
   AuthProvidersManageScope,
   type ChatAttachment,
+  type CommandId,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -255,10 +257,18 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       }
     }
   }
-  const claimed = yield* AttachmentClaims.claimPendingAttachments({
+  const claim = yield* AttachmentClaims.claimPendingAttachments({
     threadId: command.threadId,
     attachments: command.attachments ?? [],
-  });
+  }).pipe(Effect.result);
+  if (claim._tag === "Failure") {
+    // A retry can lose access to the upload after the first send committed its own copy.
+    if (command.type === "message.dispatch" && (yield* threads.hasReceipt(command.commandId))) {
+      return yield* threads.dispatch(command);
+    }
+    return yield* claim.failure;
+  }
+  const claimed = claim.success;
   return yield* threads
     .dispatch({
       ...command,
@@ -290,7 +300,16 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     );
 });
 
-export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
+class AttachmentSendConflictError extends Schema.TaggedError<AttachmentSendConflictError>()(
+  "AttachmentSendConflictError",
+  {},
+) {
+  override get message(): string {
+    return "This clientRequestId was already used for another send. Use a new key for a new message.";
+  }
+}
+
+const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
   input: ThreadManagement.ThreadManagementSendInput,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -303,6 +322,31 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
         : Effect.void,
     ),
   );
+});
+
+export const makeAttachmentSender = Effect.gen(function* () {
+  const sends = yield* KeyedLock.make<CommandId>();
+  return Effect.fn("ThreadMessageIntake.sendAttachments")(function* ({
+    retryable,
+    ...input
+  }: ThreadManagement.ThreadManagementSendInput & { readonly retryable: boolean }) {
+    if (!retryable) return yield* sendToThread(input);
+    // Claims happen before dispatch takes the thread lock. Only the first call needs the pending files.
+    return yield* sends.withLock(
+      input.commandId,
+      Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        if (!(yield* threads.hasAcceptedReceipt(input.commandId)))
+          return yield* sendToThread(input);
+        const { runs } = yield* threads.getProjectThreadRecords(input, ["runs"], {
+          runForMessageId: input.messageId,
+        });
+        const run = runs[0];
+        if (run === undefined) return yield* new AttachmentSendConflictError();
+        return { run };
+      }),
+    );
+  });
 });
 
 export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
