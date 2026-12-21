@@ -252,3 +252,46 @@ it("waits for the pointer to move before opening on a trigger that appears under
   });
   await expect.element(page.getByText("Save to composer")).toBeVisible();
 });
+
+it("unmounts shared tooltips synchronously on scroll inside a persistent portal host and restores hover after idle", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <TooltipScrollDismissArea data-testid="scroller" className="h-32 overflow-y-auto">
+        <div className="flex flex-col gap-2">
+          <SharedTooltipTrigger label="First row details" render={<button type="button" />}>
+            Row 1
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger label="Second row details" render={<button type="button" />}>
+            Row 2
+          </SharedTooltipTrigger>
+        </div>
+        <div className="h-96" />
+      </TooltipScrollDismissArea>
+    </SharedTooltipProvider>,
+  );
+
+  const row1 = screen.getByRole("button", { name: "Row 1" });
+  const row2 = screen.getByRole("button", { name: "Row 2" });
+  await userEvent.hover(row1);
+  await expect.element(page.getByText("First row details")).toBeVisible();
+
+  const portalHost = document.body.querySelector(":scope > [data-tooltip-portal-root]");
+  expect(portalHost).not.toBeNull();
+  expect(portalHost?.contains(document.querySelector('[data-slot="tooltip-popup"]'))).toBe(true);
+
+  const bodyChildCountBefore = document.body.children.length;
+  const scroller = screen.getByTestId("scroller").element();
+  scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+
+  // Synchronous unmount keeps Floating UI from measuring mid-scroll and preserves document.body child count.
+  expect(document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
+  expect(document.body.children.length).toBe(bodyChildCountBefore);
+
+  // Hovering another row during the scroll window defers mounting until scroll settles.
+  await userEvent.hover(row2);
+  expect(document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
+
+  // Once scroll goes idle and the hover delay elapses, the resting trigger opens cleanly.
+  await expect.element(page.getByText("Second row details")).toBeVisible();
+  expect(document.body.children.length).toBe(bodyChildCountBefore);
+});

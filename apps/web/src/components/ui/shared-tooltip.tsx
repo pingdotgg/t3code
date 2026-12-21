@@ -16,6 +16,7 @@ import {
 import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
+import { PortalContainerContext, usePortalContainer } from "./portal-container";
 import {
   trackSafePolygon,
   type SafePolygonLeaveEvent,
@@ -77,7 +78,7 @@ interface SharedTooltipApi {
   hide(anchor: HTMLElement): void;
   blur(anchor: HTMLElement, next: EventTarget | null): void;
   /** A press closes it at once, as Base UI's closeOnClick does. */
-  dismiss(anchor: HTMLElement): void;
+  dismiss(anchor: HTMLElement, immediateUnmount?: boolean): void;
   /** An unmounting trigger drops its own pending open and closes the popup only if it is its. */
   release(anchor: HTMLElement): void;
   holdOpen(): void;
@@ -134,8 +135,23 @@ const SharedTooltipContext = createContext<SharedTooltipApi | null>(null);
  * link and file chip, and almost none of them are ever hovered.
  */
 export function SharedTooltipProvider({ children }: { children: ReactNode }) {
+  const inheritedPortalContainer = usePortalContainer();
+  const [ownPortalHost] = useState<HTMLDivElement | undefined>(() => {
+    if (typeof document === "undefined") return undefined;
+    const host = document.createElement("div");
+    host.setAttribute("data-tooltip-portal-root", "");
+    return host;
+  });
   const popupId = useId();
   const [state, setState] = useState<SharedTooltipState | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts a persistent sibling portal host so opening/closing shared tooltips never toggles :last-child / :only-child on #root
+  useEffect(() => {
+    if (inheritedPortalContainer || !ownPortalHost || !document.body) return;
+    document.body.appendChild(ownPortalHost);
+    return () => {
+      ownPortalHost.remove();
+    };
+  }, [inheritedPortalContainer, ownPortalHost]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<SharedTooltipState | null>(null);
   const lastClosedAt = useRef(0);
@@ -191,19 +207,22 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         open: true,
         instant: active !== null && active.anchor !== anchor && !isLikePlacement(active, content),
       };
-      // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
-      if (!current.current) flushSync(() => commit({ ...next, open: false }));
+      const openAndMount = (target: SharedTooltipState) => {
+        // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
+        if (!current.current) flushSync(() => commit({ ...target, open: false }));
+        commit(target);
+      };
       const open = current.current?.open === true;
       const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
       if (immediate || open || reopen) {
-        commit(next);
+        openAndMount(next);
         return;
       }
       pending.current = next;
       timer.current = setTimeout(() => {
-        const next = pending.current;
+        const queued = pending.current;
         pending.current = null;
-        if (next) commit(next);
+        if (queued) openAndMount(queued);
       }, OPEN_DELAY_MS);
     };
     const hover: SharedTooltipApi["hover"] = (anchor, content, onHover) => {
@@ -341,21 +360,33 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         }
         hide(anchor);
       },
-      dismiss(anchor) {
+      dismiss(anchor, immediateUnmount = false) {
         clearTimer();
+        lastClosedAt.current = 0;
+        const closeNow = () => {
+          if (immediateUnmount) {
+            // Scroll dismissal runs from a passive native wheel/scroll handler; flush the
+            // unmount synchronously so Floating UI's autoUpdate tears down before scrolling.
+            flushSync(() => commit(null));
+          } else if (current.current) {
+            commit({ ...current.current, open: false });
+          }
+        };
         if (safePolygon.current) {
           stopSafePolygon();
           if (current.current?.open) {
-            lastClosedAt.current = 0;
             current.current.positionAnchor?.freeze();
-            commit({ ...current.current, open: false });
+            closeNow();
           }
           return;
         }
         if (current.current?.anchor !== anchor) return;
-        if (current.current.open) lastClosedAt.current = 0;
+        if (!current.current.open) {
+          if (immediateUnmount) flushSync(() => commit(null));
+          return;
+        }
         current.current.positionAnchor?.freeze();
-        commit({ ...current.current, open: false });
+        closeNow();
       },
       release(anchor) {
         hovered.current.delete(anchor);
@@ -386,37 +417,40 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     };
   }, [activeAnchor, api, popupId]);
 
+  const resolvedPortalContainer = inheritedPortalContainer ?? ownPortalHost;
   return (
     <SharedTooltipContext value={api}>
       {children}
       {state ? (
-        <Tooltip
-          open={state.open}
-          onOpenChange={(open) => {
-            if (!open) api.hide(state.anchor);
-          }}
-        >
-          <TooltipPopup
-            ref={popupRef}
-            id={popupId}
-            anchor={state.positionAnchor ?? state.anchor}
-            side={state.side ?? "top"}
-            align={state.align ?? "center"}
-            sideOffset={state.sideOffset ?? 4}
-            collisionAvoidance={state.collisionAvoidance}
-            variant={state.variant ?? "default"}
-            instantPosition={state.instant}
-            className={cn("pointer-events-auto", state.className)}
-            onMouseEnter={() => api.holdOpen()}
-            onMouseLeave={(event) => {
-              const next = event.relatedTarget;
-              if (next instanceof Node && state.anchor.contains(next)) return;
-              api.hide(state.anchor);
+        <PortalContainerContext value={resolvedPortalContainer}>
+          <Tooltip
+            open={state.open}
+            onOpenChange={(open) => {
+              if (!open) api.hide(state.anchor);
             }}
           >
-            {state.render()}
-          </TooltipPopup>
-        </Tooltip>
+            <TooltipPopup
+              ref={popupRef}
+              id={popupId}
+              anchor={state.positionAnchor ?? state.anchor}
+              side={state.side ?? "top"}
+              align={state.align ?? "center"}
+              sideOffset={state.sideOffset ?? 4}
+              collisionAvoidance={state.collisionAvoidance}
+              variant={state.variant ?? "default"}
+              instantPosition={state.instant}
+              className={cn("pointer-events-auto", state.className)}
+              onMouseEnter={() => api.holdOpen()}
+              onMouseLeave={(event) => {
+                const next = event.relatedTarget;
+                if (next instanceof Node && state.anchor.contains(next)) return;
+                api.hide(state.anchor);
+              }}
+            >
+              {state.render()}
+            </TooltipPopup>
+          </Tooltip>
+        </PortalContainerContext>
       ) : null}
     </SharedTooltipContext>
   );
@@ -463,8 +497,16 @@ export function useSharedTooltip(
     }
     if (hoveredWhileDisabled.current && anchor.matches(":hover")) {
       hoveredWhileDisabled.current = false;
+      if (scrollTracker?.isScrolling()) {
+        scrollTracker.deferHover(anchor, () => {
+          api.hover(anchor, content, () =>
+            scrollTracker.hover(anchor, api, () => api.dismiss(anchor, true)),
+          );
+        });
+        return;
+      }
       api.hover(anchor, content, () =>
-        scrollTracker?.hover(anchor, api, () => api.dismiss(anchor)),
+        scrollTracker?.hover(anchor, api, () => api.dismiss(anchor, true)),
       );
       return;
     }
@@ -474,9 +516,12 @@ export function useSharedTooltip(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a removed trigger fires no pointerleave, so it must close the popup anchored to it
   useEffect(
     () => () => {
-      if (api && anchorRef.current) api.release(anchorRef.current);
+      if (anchorRef.current) {
+        scrollTracker?.clearDeferred(anchorRef.current);
+        if (api) api.release(anchorRef.current);
+      }
     },
-    [api],
+    [api, scrollTracker],
   );
   if (!api) return null;
   return {
@@ -494,14 +539,24 @@ export function useSharedTooltip(
       anchorRef.current = trigger;
       hoveredWhileDisabled.current = !enabled;
       if (!enabled) return;
+      if (scrollTracker?.isScrolling()) {
+        scrollTracker.deferHover(trigger, () => {
+          api.hover(trigger, content, () =>
+            scrollTracker.hover(trigger, api, () => api.dismiss(trigger, true)),
+          );
+        });
+        return;
+      }
       // Scrolling the timeline closes it, as it does a TooltipTrigger's.
       api.hover(trigger, content, () =>
-        scrollTracker?.hover(trigger, api, () => api.dismiss(trigger)),
+        scrollTracker?.hover(trigger, api, () => api.dismiss(trigger, true)),
       );
     },
     onPointerLeave: (event) => {
       awaitingPointerMove.current = false;
       hoveredWhileDisabled.current = false;
+      scrollTracker?.clearDeferred(event.currentTarget);
+      if (scrollTracker?.isScrolling() && anchorRef.current !== event.currentTarget) return;
       api.leave(event.currentTarget, {
         type: event.type,
         clientX: event.clientX,

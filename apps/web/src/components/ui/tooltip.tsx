@@ -22,15 +22,68 @@ export type TooltipVariant = "default" | "glass" | "code" | "path";
 
 type TooltipActionsRef = RefObject<TooltipPrimitive.Root.Actions | null>;
 
+const TOOLTIP_SCROLL_IDLE_MS = 140;
+
 // The compiler freezes context values; update hovered tooltips through calls instead of shared ref writes.
 function createTooltipHoverTracker() {
   let hovered: { trigger: HTMLElement; owner: object; close: () => void } | null = null;
+  let deferred: { trigger: HTMLElement; resume: () => void } | null = null;
+  let scrolling = false;
+  let lastScrollAt = 0;
+  let scrollIdleTimer: ReturnType<typeof setTimeout> | undefined;
+  const onScrollIdle = () => {
+    scrollIdleTimer = undefined;
+    if (!scrolling) return;
+    const remaining = TOOLTIP_SCROLL_IDLE_MS - (performance.now() - lastScrollAt);
+    if (remaining > 4) {
+      scrollIdleTimer = setTimeout(onScrollIdle, Math.max(32, remaining));
+      return;
+    }
+    scrolling = false;
+    const pending = deferred;
+    deferred = null;
+    if (pending && pending.trigger.isConnected && pending.trigger.matches(":hover")) {
+      pending.resume();
+    }
+  };
   return {
     hover(trigger: HTMLElement, owner: object, close: () => void) {
+      deferred = null;
       hovered = { trigger, owner, close };
+    },
+    deferHover(trigger: HTMLElement, resume: () => void) {
+      deferred = { trigger, resume };
+    },
+    clearDeferred(trigger: HTMLElement) {
+      if (deferred?.trigger === trigger) deferred = null;
     },
     release(owner: object) {
       if (hovered?.owner === owner) hovered = null;
+    },
+    isScrolling() {
+      return scrolling;
+    },
+    markScrolling() {
+      lastScrollAt = performance.now();
+      if (!scrolling) {
+        scrolling = true;
+        this.dismissUnfocused();
+      } else if (hovered) {
+        this.dismissUnfocused();
+      }
+      if (scrollIdleTimer === undefined) {
+        scrollIdleTimer = setTimeout(onScrollIdle, TOOLTIP_SCROLL_IDLE_MS);
+      }
+    },
+    dispose() {
+      if (scrollIdleTimer !== undefined) {
+        clearTimeout(scrollIdleTimer);
+        scrollIdleTimer = undefined;
+      }
+      scrolling = false;
+      lastScrollAt = 0;
+      hovered = null;
+      deferred = null;
     },
     dismissUnfocused() {
       const tooltip = hovered;
@@ -55,17 +108,43 @@ const TooltipScrollContext = createContext<{
 function TooltipScrollDismissArea({
   holdPositionOnExit = false,
   onScrollCapture,
+  onWheelCapture,
+  ref,
   ...props
 }: ComponentProps<"div"> & { holdPositionOnExit?: boolean }) {
   const [tracker] = useState(createTooltipHoverTracker);
+  const areaRef = useRef<HTMLDivElement | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- wires passive native scroll/wheel dismissal and clears the scroll-suppression timer on unmount
+  useEffect(() => {
+    const node = areaRef.current;
+    if (!node) return () => tracker.dispose();
+    const onScroll = () => {
+      tracker.markScrolling();
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY !== 0 || event.deltaX !== 0) {
+        tracker.markScrolling();
+      }
+    };
+    node.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    node.addEventListener("wheel", onWheel, { capture: true, passive: true });
+    return () => {
+      node.removeEventListener("scroll", onScroll, { capture: true });
+      node.removeEventListener("wheel", onWheel, { capture: true });
+      tracker.dispose();
+    };
+  }, [tracker]);
   return (
     <TooltipScrollContext value={{ tracker, holdPositionOnExit }}>
       <div
         {...props}
-        onScrollCapture={(event) => {
-          onScrollCapture?.(event);
-          tracker.dismissUnfocused();
+        ref={(node) => {
+          areaRef.current = node;
+          if (typeof ref === "function") ref(node);
+          else if (ref) ref.current = node;
         }}
+        onScrollCapture={onScrollCapture}
+        onWheelCapture={onWheelCapture}
       />
     </TooltipScrollContext>
   );
