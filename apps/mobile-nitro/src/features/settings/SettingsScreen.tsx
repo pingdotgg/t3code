@@ -292,7 +292,6 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`card`,
             msg({ context: "settings search keyword" })`branch`,
             msg({ context: "settings search keyword" })`worktree`,
-            msg("Default base branch"),
             msg({ context: "settings search keyword" })`project name`,
             msg({ context: "settings search keyword" })`environment`,
             msg({ context: "settings search keyword" })`machine`,
@@ -491,6 +490,7 @@ function settingsSections(input: {
           title: m(msg("Worktrees")),
           disabled: noServer,
           terms: [
+            msg("Default base branch"),
             msg({ context: "settings search keyword" })`worktree`,
             msg({ context: "settings search keyword" })`branch naming`,
             msg({ context: "settings search keyword" })`branch prefix`,
