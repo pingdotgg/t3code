@@ -25615,5 +25615,17 @@
   "c92bbabf1eecd3d7": "Prośby o dołączenie do T3 Connect",
   "af82430ae1f4707a": "Wyświetl powiadomienie, gdy maszyna poprosi o dołączenie. Zamknięcie powiadomienia lub odrzucenie prośby wycisza nowe powiadomienia na 24 godziny.",
   "01a419e11bbdf6df": "Dodaj maszynę",
-  "db97f5806fa2df30": "Zgłoszona nazwa"
+  "db97f5806fa2df30": "Zgłoszona nazwa",
+  "9410d335c2702f0a": "Dostępne na skills.sh",
+  "703a04310e961aff": ["Install", " ", {"t": "code", "i": 1, "c": {"i": 2, "v": "v"}}, "?"],
+  "c71ae7f7074887f9": ["Od ", {"i": 1, "v": "v"}, " na skills.sh, liczba instalacji:", " ", {"i": 2, "v": "v"}, ". Skille to instrukcje, których przestrzega twój agent, więc instaluj tylko te, którym ufasz."],
+  "867ddb13b88243dc": "Zobacz na skills.sh",
+  "294a64da18f11c1c": "Instalowanie...",
+  "5624016c1907b478": "Zainstaluj globalnie",
+  "44e43c44ea81c03f": "Zainstaluj w projekcie",
+  "cd24913577529094": [["source"], " · ", ["installs"], " instalacji"],
+  "5c9ff56ae98f9a53": ["Nie udało się zainstalować ", ["name"], "."],
+  "558f3f297f08986b": ["Zainstalowano: ", ["name"]],
+  "9197ce3551635052": "Dostępne w każdym projekcie. Uruchom ponownie sesję agenta, jeśli się nie pojawi.",
+  "0bb30bf4944cc017": "Zainstalowano w tym projekcie. Uruchom ponownie sesję agenta, jeśli się nie pojawi."
 }

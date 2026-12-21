@@ -23919,5 +23919,17 @@
   "c92bbabf1eecd3d7": "Solicitações de entrada no T3 Connect",
   "af82430ae1f4707a": "Mostrar uma notificação quando uma máquina solicitar acesso. Dispensar a notificação ou rejeitar a solicitação silencia novas notificações por 24 horas.",
   "01a419e11bbdf6df": "Adicionar máquina",
-  "db97f5806fa2df30": "Nome informado"
+  "db97f5806fa2df30": "Nome informado",
+  "9410d335c2702f0a": "Disponível no skills.sh",
+  "703a04310e961aff": ["Install", " ", {"t": "code", "i": 1, "c": {"i": 2, "v": "v"}}, "?"],
+  "c71ae7f7074887f9": ["De ", {"i": 1, "v": "v"}, " no skills.sh, com", " ", {"i": 2, "v": "v"}, " instalações. Skills são instruções que seu agente segue, então instale apenas as que você confia."],
+  "867ddb13b88243dc": "Ver no skills.sh",
+  "294a64da18f11c1c": "Instalando...",
+  "5624016c1907b478": "Instalar globalmente",
+  "44e43c44ea81c03f": "Instalar no projeto",
+  "cd24913577529094": [["source"], " · ", ["installs"], " instalações"],
+  "5c9ff56ae98f9a53": ["Não foi possível instalar ", ["name"], "."],
+  "558f3f297f08986b": ["Instalada: ", ["name"]],
+  "9197ce3551635052": "Disponível em todos os projetos. Reinicie a sessão do agente se ela não aparecer.",
+  "0bb30bf4944cc017": "Instalada neste projeto. Reinicie a sessão do agente se ela não aparecer."
 }
