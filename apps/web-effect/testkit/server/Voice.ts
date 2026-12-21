@@ -4,6 +4,8 @@ import {
   EnvironmentSpeechPostProcessingRequest,
   EnvironmentSpeechPostProcessingResult,
   EnvironmentSpeechTranscriptionResult,
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  SpeechSynthesisCatalog,
 } from "@t3tools/contracts";
 import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
@@ -33,10 +35,15 @@ export interface VoiceOptions {
   readonly model?: "ready" | "missing";
   /** Models the catalog offers to download beside the base one; none unless set. */
   readonly moreModels?: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  /** Read-aloud's models by synthesis provider; none unless set. */
+  readonly synthesis?: Readonly<Record<string, SpeechSynthesisCatalog>>;
+  /** Read-aloud model changes are refused as the engine is busy with another. */
+  readonly synthesisBusy?: boolean;
   /** Each model download, which installs the model once it succeeds; at once unless set. */
   readonly download?: () => Effect.Effect<void, FakeUnavailable>;
 }
 
+const encodeSynthesisCatalog = Schema.encodeSync(Schema.toCodecJson(SpeechSynthesisCatalog));
 const decodeModelRequest = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ modelId: Schema.String })),
 );
@@ -153,6 +160,45 @@ export const install = (ctx: ServerContext, options: VoiceOptions = {}) => {
       return Effect.succeed(new Response(null, { status: 204 }));
     }),
   };
+  let synthesis = options.synthesis ?? {};
+  const catalogOf = (provider: string) => synthesis[provider] ?? EMPTY_SPEECH_SYNTHESIS_CATALOG;
+  ctx.route("/api/voice/synthesis/:provider/models", ({ params }) =>
+    Effect.succeed(Response.json(encodeSynthesisCatalog(catalogOf(params.provider ?? "")))),
+  );
+  const synthesisDownloads = ctx.route("/api/voice/synthesis/local/models/download", ({ body }) => {
+    if (options.synthesisBusy === true) {
+      return Effect.succeed(
+        Response.json(
+          {
+            _tag: "EnvironmentRequestInvalidError",
+            code: "invalid_request",
+            reason: "speech_busy",
+            traceId: "trace-busy",
+          },
+          { status: 400 },
+        ),
+      );
+    }
+    const modelId = modelIdOf(body);
+    const local = catalogOf("local");
+    synthesis = {
+      ...synthesis,
+      local: {
+        ...local,
+        models: local.models.map((model) => {
+          const install = model.install;
+          return model.id === modelId && install !== undefined
+            ? { ...model, install: { ...install, state: "installed" as const } }
+            : model;
+        }),
+      },
+    };
+    return Effect.succeed(Response.json(encodeSynthesisCatalog(synthesis.local!)));
+  });
+  // OpenRouter's transcription models, which its picker lists.
+  ctx.route("/api/voice/cloud/openrouter/models", () =>
+    Effect.succeed(Response.json({ models: [{ id: "openai/whisper-1", name: "Whisper" }] })),
+  );
   ctx.route("/api/voice/transcribe", ({ bytes }) => {
     transcriptions.push({ cloudProvider: null, model: null, samples: heard(bytes) });
     return transcribed(transcribe({ cloudProvider: null }));
@@ -175,7 +221,7 @@ export const install = (ctx: ServerContext, options: VoiceOptions = {}) => {
       Response.json(encodeCleanUp({ text })),
     );
   });
-  return voice;
+  return { ...voice, synthesisDownloads };
 };
 
 export type FakeVoice = ReturnType<typeof install>;
