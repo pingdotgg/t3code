@@ -1,7 +1,13 @@
 import type { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
 import type { EnvironmentId, IssueDetail, IssueRef } from "@t3tools/contracts";
 import { T, Var } from "gt-react";
-import { useRef, useState, type ComponentPropsWithoutRef, type ReactElement } from "react";
+import {
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { issueEnvironment } from "~/state/issues";
@@ -22,10 +28,12 @@ export function IssueLinkPreview({
   link,
   originalUrl,
   target,
+  renderBody,
 }: {
   link: ReactElement<ComponentPropsWithoutRef<"a">>;
   originalUrl: string;
   target: IssueLinkPreviewTarget;
+  renderBody?: (detail: IssueDetail) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const previewActionsRef = useRef<PreviewCardPrimitive.Root.Actions | null>(null);
@@ -51,7 +59,7 @@ export function IssueLinkPreview({
       {detail === null ? null : (
         <PreviewCardPopup align="center" className="w-80 max-w-[calc(100vw-2rem)]">
           <div className="p-3">
-            <IssuePreviewCardBody detail={detail} />
+            {renderBody ? renderBody(detail) : <IssuePreviewCardBody detail={detail} />}
           </div>
         </PreviewCardPopup>
       )}

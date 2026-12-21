@@ -10050,6 +10050,15 @@
   "39aaa5d9fd739713": "Radieren",
   "ad422c0ee1a91555": "Strichfarbe",
   "e1f48e1e3fde408a": "Die Zeichnung konnte nicht gespeichert werden. Versuche es erneut oder brich ab.",
+  "d27f13e1e62caffb": "Nicht zugewiesen",
+  "23a8bc6d282c6b72": [
+    "aktualisiert",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "a6acbdd310cb0a6e": "Einen Rechner mit dieser Umgebung verknüpfen",
   "3b9e74970ae903b3": [["target"], " mit dieser Umgebung verknüpfen"],
   "6f9afd26b0a99540": "Rechner wählen…",

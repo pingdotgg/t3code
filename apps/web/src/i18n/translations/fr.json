@@ -10029,6 +10029,15 @@
   "39aaa5d9fd739713": "Effacer",
   "ad422c0ee1a91555": "Couleur du trait",
   "e1f48e1e3fde408a": "Le dessin n'a pas pu être enregistré. Réessayez ou annulez.",
+  "d27f13e1e62caffb": "Non attribué",
+  "23a8bc6d282c6b72": [
+    "mis à jour",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "a6acbdd310cb0a6e": "Associer une machine à cet environnement",
   "3b9e74970ae903b3": ["Associer ", ["target"], " à cet environnement"],
   "6f9afd26b0a99540": "Choisir une machine…",

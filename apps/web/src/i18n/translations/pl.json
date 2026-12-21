@@ -10969,6 +10969,15 @@
   "39aaa5d9fd739713": "Gumka",
   "ad422c0ee1a91555": "Kolor linii",
   "e1f48e1e3fde408a": "Nie udało się zapisać rysunku. Spróbuj ponownie lub anuluj.",
+  "d27f13e1e62caffb": "Nieprzypisany",
+  "23a8bc6d282c6b72": [
+    "zaktualizowano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "a6acbdd310cb0a6e": "Powiąż komputer z tym środowiskiem",
   "3b9e74970ae903b3": ["Powiąż ", ["target"], " z tym środowiskiem"],
   "6f9afd26b0a99540": "Wybierz komputer…",

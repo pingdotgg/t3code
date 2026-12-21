@@ -9959,6 +9959,15 @@
   "39aaa5d9fd739713": "Borrar",
   "ad422c0ee1a91555": "Color del trazo",
   "e1f48e1e3fde408a": "No se pudo guardar el dibujo. Inténtalo de nuevo o cancela.",
+  "d27f13e1e62caffb": "Sin asignar",
+  "23a8bc6d282c6b72": [
+    "actualizado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "a6acbdd310cb0a6e": "Vincular una máquina a este entorno",
   "3b9e74970ae903b3": ["Vincular ", ["target"], " a este entorno"],
   "6f9afd26b0a99540": "Elegir máquina…",

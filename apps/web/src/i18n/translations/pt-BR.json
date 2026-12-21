@@ -9999,6 +9999,15 @@
   "39aaa5d9fd739713": "Apagar",
   "ad422c0ee1a91555": "Cor do traço",
   "e1f48e1e3fde408a": "Não foi possível salvar o desenho. Tente novamente ou cancele.",
+  "d27f13e1e62caffb": "Não atribuído",
+  "23a8bc6d282c6b72": [
+    "atualizado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "a6acbdd310cb0a6e": "Vincular uma máquina a este ambiente",
   "3b9e74970ae903b3": ["Vincular ", ["target"], " a este ambiente"],
   "6f9afd26b0a99540": "Escolher máquina…",
