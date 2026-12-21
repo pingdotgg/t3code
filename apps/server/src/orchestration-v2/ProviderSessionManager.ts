@@ -711,6 +711,8 @@ export const layerWithOptions = (
           }),
       );
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
+      /** Agents that an idle release closed, until they are gone. The next message waits for its own. */
+      const exiting = new Map<string, Effect.Effect<void>>();
       // Retry per released entry; reusing ids must not lose cleanup for earlier threads.
       const releaseRecordRetries = yield* FiberSet.make();
       const releaseCleanups = yield* FiberSet.make();
@@ -2112,8 +2114,12 @@ export const layerWithOptions = (
                 cause,
               }),
             ),
-            // A message that waits for this resumes the transcript the old process can still write.
-            Effect.andThen(Effect.timeoutOption(probedRuntime.exited ?? Effect.void, "10 seconds")),
+            Effect.andThen(() => {
+              const { exited } = probedRuntime;
+              if (exited === undefined) return Effect.void;
+              exiting.set(key, exited);
+              return Effect.forkDetach(Effect.map(exited, () => exiting.delete(key)));
+            }),
             // The session has left the live map, so a Stop here would leave its process running.
             Effect.uninterruptible,
           );
@@ -3840,6 +3846,8 @@ export const layerWithOptions = (
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
+              // The old process can still write the transcript that the new one resumes.
+              yield* Effect.timeoutOption(exiting.get(key) ?? Effect.void, "10 seconds");
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
