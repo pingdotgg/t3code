@@ -14,8 +14,10 @@ import {
   FilesIcon,
   FileTextIcon,
   GaugeIcon,
+  GitBranchIcon,
   GitPullRequestIcon,
   Globe2Icon,
+  LayersIcon,
   Link2Icon,
   Loader2Icon,
   Maximize2Icon,
@@ -37,10 +39,19 @@ import {
   dispatchCloseWorkspacePopovers,
 } from "./WorkspaceStatusBar";
 import {
+  moveActivePanelToSubWorkspace,
+  useWorkspaceDockTransferStore,
+} from "./workspaceDockTransfer";
+import {
+  useWorkspaceRegistryStore,
+  type PersistedSubWorkspace,
+} from "./workspaceRegistryStore";
+import {
   ensureWorkspaceDraftSession,
   getDiffLineStat,
   isElectron,
   loadSingleFileDiffContents,
+  openWorkspacePreviewTab,
   parseDiffFromFile,
   PREFERRED_HIGHLIGHTER,
   runTerminalCommandInTab,
@@ -64,6 +75,7 @@ import {
   useQuietThreadShell,
   useRenderedAppearance,
   useThreadContextWindow,
+  useThreadPreviewState,
   type DraftId,
   type EnvironmentId,
   type ProjectId,
@@ -101,6 +113,8 @@ export interface DockPaneParams {
   readonly draftId?: DraftId;
   /** Unique terminal ID per terminal tab */
   readonly terminalId?: string;
+  /** Unique server/desktop preview tab ID per browser tab */
+  readonly previewTabId?: string;
   /** Optional command to execute once when the terminal tab mounts (e.g. project script) */
   readonly initialCommand?: string;
   /** For file tabs */
@@ -261,6 +275,15 @@ export function TerminalDockPane({
   );
   const terminalId = params.terminalId ?? `term-${api.id}`;
   const ranInitialRef = useRef(false);
+  const [isVisible, setIsVisible] = useState(() => api.isVisible);
+
+  useEffect(() => {
+    setIsVisible(api.isVisible);
+    const disposable = api.onDidVisibilityChange((event) => {
+      setIsVisible(event.isVisible);
+    });
+    return () => disposable.dispose();
+  }, [api]);
 
   useEffect(() => {
     if (!params.initialCommand || ranInitialRef.current) return;
@@ -296,7 +319,7 @@ export function TerminalDockPane({
           // Keep the tab open so output remains visible; user can close via tab X.
         }}
         autoFocus={true}
-        visible={true}
+        visible={isVisible}
         keybindings={keybindings}
       />
     </div>
@@ -607,20 +630,94 @@ export function FileDockPane({ params }: IDockviewPanelProps<DockPaneParams>) {
   );
 }
 
-export function PreviewDockPane({ params }: IDockviewPanelProps<DockPaneParams>) {
+const pendingPreviewTabByPanelId = new Map<string, Promise<string | null>>();
+
+export function PreviewDockPane({
+  api,
+  params,
+}: IDockviewPanelProps<DockPaneParams>) {
   const promoted = usePromotedDraftRef(params.draftId ?? null);
   const threadRef = useMemo(
     () => promoted ?? scopeThreadRef(params.environmentId, params.threadId),
     [promoted, params.environmentId, params.threadId],
   );
+  const previewState = useThreadPreviewState(threadRef);
+  const [previewTabId, setPreviewTabId] = useState<string | null>(
+    params.previewTabId ?? null,
+  );
+  const [isVisible, setIsVisible] = useState(() => api.isVisible);
+  const [failedToCreate, setFailedToCreate] = useState(false);
+
+  useEffect(() => {
+    setIsVisible(api.isVisible);
+    const disposable = api.onDidVisibilityChange((event) => {
+      setIsVisible(event.isVisible);
+    });
+    return () => disposable.dispose();
+  }, [api]);
+
+  useEffect(() => {
+    if (promoted && params.draftId) {
+      api.updateParameters({
+        threadId: promoted.threadId,
+        draftId: undefined,
+      });
+    }
+  }, [api, promoted, params.draftId]);
+
+  const isStalePersistedTab =
+    previewTabId !== null &&
+    previewState.listLoaded &&
+    !(previewTabId in previewState.sessions);
+  const needsSession =
+    (previewTabId === null || isStalePersistedTab) && !failedToCreate;
+
+  useEffect(() => {
+    if (!needsSession) return;
+    let cancelled = false;
+    const inflightKey = `${api.id}:${threadRef.environmentId}:${threadRef.threadId}`;
+    let promise = pendingPreviewTabByPanelId.get(inflightKey);
+    if (!promise) {
+      promise = openWorkspacePreviewTab(threadRef).finally(() => {
+        pendingPreviewTabByPanelId.delete(inflightKey);
+      });
+      pendingPreviewTabByPanelId.set(inflightKey, promise);
+    }
+    void promise.then((nextTabId) => {
+      if (cancelled) return;
+      if (nextTabId) {
+        setPreviewTabId(nextTabId);
+        api.updateParameters({ previewTabId: nextTabId });
+      } else {
+        setFailedToCreate(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, needsSession, threadRef]);
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background">
-      <T3PreviewPanel
-        mode="embedded"
-        threadRef={threadRef}
-        visible={true}
-      />
+      {previewTabId ? (
+        <T3PreviewPanel
+          mode="embedded"
+          threadRef={threadRef}
+          tabId={previewTabId}
+          visible={isVisible}
+        />
+      ) : failedToCreate ? (
+        <T3PreviewPanel
+          mode="embedded"
+          threadRef={threadRef}
+          visible={isVisible}
+        />
+      ) : (
+        <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
+          <Loader2Icon className="size-4 animate-spin" />
+          <span>Opening browser tab...</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -754,10 +851,19 @@ function PaneKindIcon({ kind }: { kind: DockPaneKind }) {
   }
 }
 
+const EMPTY_SUB_WORKSPACES: ReadonlyArray<PersistedSubWorkspace> = [];
+
 export function WorkspaceDockTab({
   api,
   params,
 }: IDockviewPanelHeaderProps<DockPaneParams>) {
+  const activeContext = useWorkspaceDockTransferStore((s) => s.activeContext);
+  const subWorkspaces = useWorkspaceRegistryStore((s) =>
+    activeContext
+      ? (s.subWorkspacesByWorktreeKey?.[activeContext.worktreeKey] ??
+        EMPTY_SUB_WORKSPACES)
+      : EMPTY_SUB_WORKSPACES,
+  );
   const [title, setTitle] = useState(api.title ?? "");
   const [isRenaming, setIsRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
@@ -835,6 +941,32 @@ export function WorkspaceDockTab({
     }
   };
 
+  const moveTargets = useMemo(() => {
+    if (!activeContext) return [];
+    const targets: Array<{
+      readonly id: string | null;
+      readonly label: string;
+      readonly isRoot: boolean;
+    }> = [];
+    if (activeContext.activeSubId !== null) {
+      targets.push({
+        id: null,
+        label: activeContext.worktreeLabel,
+        isRoot: true,
+      });
+    }
+    for (const sub of subWorkspaces) {
+      if (sub.id !== activeContext.activeSubId) {
+        targets.push({
+          id: sub.id,
+          label: sub.name,
+          isRoot: false,
+        });
+      }
+    }
+    return targets;
+  }, [activeContext, subWorkspaces]);
+
   return (
     <>
       <div
@@ -856,7 +988,7 @@ export function WorkspaceDockTab({
           dispatchCloseWorkspacePopovers(`tab-menu-${api.id}`);
           setMenuPos({ x: e.clientX, y: e.clientY });
         }}
-        className="group/tab flex h-6 max-w-44 items-center gap-1.5 rounded-md px-2 text-xs select-none"
+        className="t3-dock-tab-pill group/tab flex h-[26px] max-w-44 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs select-none"
       >
         {/* Classic UI behavior: X replaces the tab icon on hover so there's no trailing empty space */}
         <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
@@ -880,9 +1012,14 @@ export function WorkspaceDockTab({
           <input
             ref={inputRef}
             type="text"
+            draggable={false}
             value={draftTitle}
             onChange={(e) => setDraftTitle(e.target.value)}
             onMouseDown={(e) => e.stopPropagation()}
+            onDragStart={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
             onClick={(e) => e.stopPropagation()}
             onBlur={commitRename}
             onKeyDown={(e) => {
@@ -916,10 +1053,14 @@ export function WorkspaceDockTab({
             />
             <div
               style={{
-                left: Math.min(menuPos.x, window.innerWidth - 168),
-                top: Math.min(menuPos.y, window.innerHeight - 140),
+                left: Math.min(menuPos.x, window.innerWidth - 196),
+                top: Math.min(
+                  menuPos.y,
+                  window.innerHeight -
+                    (148 + (moveTargets.length > 0 ? 34 + moveTargets.length * 28 : 0)),
+                ),
               }}
-              className="fixed z-50 w-40 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-xl"
+              className="fixed z-50 w-46 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-xl"
             >
               <button
                 type="button"
@@ -929,6 +1070,32 @@ export function WorkspaceDockTab({
                 <PencilIcon className="size-3.5 text-muted-foreground" />
                 <span>Rename</span>
               </button>
+              {moveTargets.length > 0 && (
+                <>
+                  <div className="my-1 h-px bg-border/60" />
+                  <div className="px-2 py-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+                    Move to
+                  </div>
+                  {moveTargets.map((target) => (
+                    <button
+                      key={target.id ?? "__root__"}
+                      type="button"
+                      onClick={() => {
+                        setMenuPos(null);
+                        moveActivePanelToSubWorkspace(api.id, target.id);
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition hover:bg-accent hover:text-accent-foreground"
+                    >
+                      {target.isRoot ? (
+                        <GitBranchIcon className="size-3.5 shrink-0 text-emerald-500" />
+                      ) : (
+                        <LayersIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      )}
+                      <span className="truncate">{target.label}</span>
+                    </button>
+                  ))}
+                </>
+              )}
               <div className="my-1 h-px bg-border/60" />
               <button
                 type="button"

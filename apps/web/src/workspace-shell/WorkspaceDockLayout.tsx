@@ -31,6 +31,13 @@ import {
 } from "./t3Adapter";
 import { useWorkspaceRegistryStore } from "./workspaceRegistryStore";
 import {
+  buildWorkspaceLayoutKey,
+  consumePendingTransferredPanels,
+  queueTransferredPanel,
+  registerActiveDockMoveHandler,
+  useWorkspaceDockTransferStore,
+} from "./workspaceDockTransfer";
+import {
   createGroupRightHeaderActions,
   createWorkspaceWatermark,
   DOCK_COMPONENTS,
@@ -55,13 +62,14 @@ function loadSavedLayout(workspaceKey: string): SerializedDockview | null {
 function saveLayout(workspaceKey: string, api: DockviewApi): void {
   try {
     const json = api.toJSON();
-    // Strip non-serializable callback functions from panel params before persisting.
+    // Strip non-serializable callback functions and one-shot commands before persisting.
     for (const panel of Object.values(json.panels)) {
       if (panel.params && typeof panel.params === "object") {
         const {
           onOpenFile: _f,
           onOpenDiff: _d,
           onOpenTerminal: _t,
+          initialCommand: _ic,
           ...serializable
         } = panel.params as Record<string, unknown>;
         panel.params = serializable;
@@ -122,9 +130,7 @@ export function WorkspaceDockProvider({
       : null,
   );
   const layoutKey = workspace
-    ? activeSubId
-      ? `${workspace.key}::sub::${activeSubId}`
-      : workspace.key
+    ? buildWorkspaceLayoutKey(workspace.key, activeSubId)
     : null;
 
   const apiRef = useRef<DockviewApi | null>(null);
@@ -155,6 +161,18 @@ export function WorkspaceDockProvider({
       }
       disposables.push(api.onDidAddPanel(watchPanelTitle));
       disposables.push(api.onDidLayoutChange(persistNow));
+      disposables.push(
+        api.onWillDragPanel((event) => {
+          const ws = workspaceRef.current;
+          if (!ws) return;
+          useWorkspaceDockTransferStore.getState().setDraggingTab({
+            worktreeKey: ws.key,
+            sourceSubId: activeSubIdRef.current,
+            panelId: event.panel.id,
+            title: event.panel.title ?? event.panel.id,
+          });
+        }),
+      );
       layoutDisposableRef.current = {
         dispose: () => {
           for (const d of disposables) d.dispose();
@@ -461,6 +479,41 @@ export function WorkspaceDockProvider({
     [attachCallbacks, openFileTab, openTab],
   );
 
+  const movePanelToSubWorkspace = useCallback(
+    (panelId: string, targetSubId: string | null): boolean => {
+      const api = apiRef.current;
+      const ws = workspaceRef.current;
+      if (!api || !ws) return false;
+      if (activeSubIdRef.current === targetSubId) return false;
+
+      const panel = api.getPanel(panelId);
+      if (!panel) return false;
+
+      const rawParams = panel.params as Partial<DockPaneParams> | undefined;
+      if (!rawParams?.kind) return false;
+
+      const {
+        onOpenFile: _f,
+        onOpenDiff: _d,
+        onOpenTerminal: _t,
+        initialCommand: _ic,
+        ...serializableParams
+      } = rawParams as DockPaneParams;
+
+      const targetLayoutKey = buildWorkspaceLayoutKey(ws.key, targetSubId);
+      queueTransferredPanel(targetLayoutKey, {
+        id: panel.id,
+        component: rawParams.kind,
+        title: panel.title ?? panel.id,
+        params: serializableParams,
+      });
+
+      panel.api.close();
+      return true;
+    },
+    [],
+  );
+
   const controller = useMemo<WorkspaceDockController>(
     () => ({ openTab, openFileTab, openFileDiffTab, focusAgentThread }),
     [openTab, openFileTab, openFileDiffTab, focusAgentThread],
@@ -530,7 +583,9 @@ export function WorkspaceDockProvider({
         }
       }
 
-      if (!restored) {
+      const pendingPanels = consumePendingTransferredPanels(key);
+
+      if (!restored && pendingPanels.length === 0) {
         if (!activeSubIdRef.current && ws.threads.length > 0) {
           for (const thread of ws.threads.slice(0, 4)) {
             api.addPanel<DockPaneParams>({
@@ -564,6 +619,52 @@ export function WorkspaceDockProvider({
             : null;
           openTab("agent", { api, initialPrompt });
         }
+      }
+
+      if (pendingPanels.length > 0) {
+        for (const transferred of pendingPanels) {
+          const existing = api.getPanel(transferred.id);
+          if (existing) {
+            existing.api.setActive();
+            continue;
+          }
+          const p = transferred.params;
+          let healed: { threadId: ThreadId; draftId?: DraftId } = {
+            threadId: p.threadId,
+            ...(p.draftId ? { draftId: p.draftId } : {}),
+          };
+          if (p.environmentId && p.projectId && p.threadId) {
+            const ensured = ensureWorkspaceDraftSession({
+              environmentId: p.environmentId,
+              projectId: p.projectId,
+              worktreePath: p.worktreePath ?? ws.worktreePath,
+              branch: p.branch ?? ws.branch,
+              workspaceKind: p.workspaceKind ?? ws.kind,
+              threadId: p.threadId,
+              ...(p.draftId ? { draftId: p.draftId } : {}),
+            });
+            healed = {
+              threadId: ensured.threadId,
+              ...(ensured.draftId ? { draftId: ensured.draftId } : {}),
+            };
+          }
+          const { draftId: _oldDraftId, ...restParams } = p;
+          api.addPanel<DockPaneParams>({
+            id: transferred.id,
+            component: transferred.component,
+            title: transferred.title,
+            params: attachCallbacks(
+              {
+                ...restParams,
+                threadId: healed.threadId,
+                ...(healed.draftId ? { draftId: healed.draftId } : {}),
+              },
+              (fp) => openFileTab(fp),
+              (k) => openTab(k),
+            ),
+          });
+        }
+        saveLayout(key, api);
       }
     },
     [attachCallbacks, openFileTab, openTab, registerLiveApi],
@@ -601,6 +702,35 @@ export function WorkspaceDockProvider({
 
     return useRightPanelStore.subscribe(checkAndRedirect);
   }, [openFileDiffTab]);
+
+  // Sync active dock context and move handler for sidebar drops and tab context menus.
+  useEffect(() => {
+    if (!workspace) {
+      useWorkspaceDockTransferStore.getState().setActiveContext(null);
+      return;
+    }
+    useWorkspaceDockTransferStore.getState().setActiveContext({
+      worktreeKey: workspace.key,
+      worktreeLabel: workspace.label,
+      activeSubId,
+    });
+    const unregister = registerActiveDockMoveHandler(
+      workspace.key,
+      activeSubId,
+      movePanelToSubWorkspace,
+    );
+    const clearDrag = () => {
+      if (useWorkspaceDockTransferStore.getState().draggingTab !== null) {
+        useWorkspaceDockTransferStore.getState().setDraggingTab(null);
+      }
+    };
+    window.addEventListener("dragend", clearDrag);
+    return () => {
+      unregister();
+      window.removeEventListener("dragend", clearDrag);
+      clearDrag();
+    };
+  }, [workspace, activeSubId, movePanelToSubWorkspace]);
 
   // Dispose layout listener only when WorkspaceDockProvider itself unmounts.
   useEffect(() => {

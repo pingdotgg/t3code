@@ -35,6 +35,7 @@ interface WorkspaceRegistryState {
   readonly removedKeys: Record<string, true>;
   readonly selectedWorkspaceKey: string | null;
   readonly projectOrder: ReadonlyArray<string>;
+  readonly collapsedProjectKeys: Record<string, true>;
   readonly subWorkspacesByWorktreeKey: Record<
     string,
     ReadonlyArray<PersistedSubWorkspace>
@@ -47,6 +48,7 @@ interface WorkspaceRegistryState {
   removeWorktreeEntry: (key: string) => void;
   setSelectedWorkspaceKey: (key: string | null) => void;
   reorderProjects: (orderedKeys: ReadonlyArray<string>) => void;
+  toggleProjectCollapsed: (projectKey: string) => void;
   addSubWorkspace: (worktreeKey: string, name: string) => string;
   renameSubWorkspace: (worktreeKey: string, subId: string, name: string) => void;
   removeSubWorkspace: (worktreeKey: string, subId: string) => void;
@@ -72,6 +74,7 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
       removedKeys: {},
       selectedWorkspaceKey: null,
       projectOrder: [],
+      collapsedProjectKeys: {},
       subWorkspacesByWorktreeKey: {},
       activeSubWorkspaceByWorktreeKey: {},
       registerWorktree: (entry) => {
@@ -143,6 +146,16 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
         }),
       setSelectedWorkspaceKey: (key) => set({ selectedWorkspaceKey: key }),
       reorderProjects: (orderedKeys) => set({ projectOrder: [...orderedKeys] }),
+      toggleProjectCollapsed: (projectKey) =>
+        set((state) => {
+          const next = { ...(state.collapsedProjectKeys ?? {}) };
+          if (next[projectKey]) {
+            delete next[projectKey];
+          } else {
+            next[projectKey] = true;
+          }
+          return { collapsedProjectKeys: next };
+        }),
       addSubWorkspace: (worktreeKey, name) => {
         const id = shortSubId();
         const trimmed = name.trim() || "Sub-workspace";

@@ -28,6 +28,12 @@ import {
   type WorktreeWorkspace,
 } from "./t3Adapter";
 import { setShellUiMode } from "./uiModeStore";
+import {
+  buildWorkspaceLayoutKey,
+  clearPendingTransferredPanels,
+  dropDraggedTabOnSubWorkspace,
+  useWorkspaceDockTransferStore,
+} from "./workspaceDockTransfer";
 import { useWorkspaceRegistryStore } from "./workspaceRegistryStore";
 
 export function WorkspaceSidebar() {
@@ -44,6 +50,12 @@ export function WorkspaceSidebar() {
   } = useWorkspaceActions();
 
   const reorderProjects = useWorkspaceRegistryStore((s) => s.reorderProjects);
+  const collapsedProjectKeys = useWorkspaceRegistryStore(
+    (s) => s.collapsedProjectKeys,
+  );
+  const toggleProjectCollapsed = useWorkspaceRegistryStore(
+    (s) => s.toggleProjectCollapsed,
+  );
 
   const subWorkspacesByWorktreeKey = useWorkspaceRegistryStore(
     (s) => s.subWorkspacesByWorktreeKey,
@@ -61,11 +73,9 @@ export function WorkspaceSidebar() {
   const setActiveSubWorkspace = useWorkspaceRegistryStore(
     (s) => s.setActiveSubWorkspace,
   );
+  const draggingDockTab = useWorkspaceDockTransferStore((s) => s.draggingTab);
 
   const [query, setQuery] = useState("");
-  const [collapsedProjects, setCollapsedProjects] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
   const [createDialogProject, setCreateDialogProject] =
     useState<ProjectWorkspaceGroup | null>(null);
   const [addingSubForKey, setAddingSubForKey] = useState<string | null>(null);
@@ -78,9 +88,14 @@ export function WorkspaceSidebar() {
   const [draggedProjectKey, setDraggedProjectKey] = useState<string | null>(
     null,
   );
-  const [dropTargetProjectKey, setDropTargetProjectKey] = useState<
-    string | null
-  >(null);
+  const [projectDropTarget, setProjectDropTarget] = useState<{
+    key: string;
+    edge: "before" | "after";
+  } | null>(null);
+  const [tabDropTarget, setTabDropTarget] = useState<{
+    worktreeKey: string;
+    subId: string | null;
+  } | null>(null);
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -114,15 +129,6 @@ export function WorkspaceSidebar() {
     return result;
   }, [groups, normalizedQuery, subWorkspacesByWorktreeKey]);
 
-  const toggleProject = (key: string) => {
-    setCollapsedProjects((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
-
   const selectWorkspace = (ws: WorktreeWorkspace, subId: string | null = null) => {
     setActiveSubWorkspace(ws.key, subId);
     const firstThread = ws.threads[0];
@@ -154,10 +160,25 @@ export function WorkspaceSidebar() {
     setRenameSubDraft("");
   };
 
-  const handleProjectDrop = (targetKey: string) => {
-    if (!draggedProjectKey || draggedProjectKey === targetKey) {
+  const isProjectDropNoOp = (
+    sourceKey: string,
+    targetKey: string,
+    edge: "before" | "after",
+  ): boolean => {
+    if (sourceKey === targetKey) return true;
+    const fromIdx = groups.findIndex((g) => g.key === sourceKey);
+    const toIdx = groups.findIndex((g) => g.key === targetKey);
+    if (fromIdx === -1 || toIdx === -1) return true;
+    return (
+      (edge === "after" && toIdx === fromIdx - 1) ||
+      (edge === "before" && toIdx === fromIdx + 1)
+    );
+  };
+
+  const handleProjectDrop = (targetKey: string, edge: "before" | "after") => {
+    if (!draggedProjectKey || isProjectDropNoOp(draggedProjectKey, targetKey, edge)) {
       setDraggedProjectKey(null);
-      setDropTargetProjectKey(null);
+      setProjectDropTarget(null);
       return;
     }
     const keys = groups.map((g) => g.key);
@@ -167,13 +188,22 @@ export function WorkspaceSidebar() {
       const next = [...keys];
       const [moved] = next.splice(fromIdx, 1);
       if (moved) {
-        next.splice(toIdx, 0, moved);
+        let insertIdx = edge === "before" ? toIdx : toIdx + 1;
+        if (fromIdx < insertIdx) {
+          insertIdx -= 1;
+        }
+        next.splice(insertIdx, 0, moved);
         reorderProjects(next);
       }
     }
     setDraggedProjectKey(null);
-    setDropTargetProjectKey(null);
+    setProjectDropTarget(null);
   };
+
+  const canAcceptTabDrop = (worktreeKey: string, subId: string | null): boolean =>
+    draggingDockTab !== null &&
+    draggingDockTab.worktreeKey === worktreeKey &&
+    draggingDockTab.sourceSubId !== subId;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground select-none">
@@ -221,36 +251,71 @@ export function WorkspaceSidebar() {
               : "No matching worktrees."}
           </div>
         ) : (
-          <div className="flex flex-col gap-3">
+          <div
+            className="flex flex-col gap-3"
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setProjectDropTarget(null);
+                setTabDropTarget(null);
+              }
+            }}
+          >
             {filteredGroups.map((group) => {
-              const isCollapsed = collapsedProjects.has(group.key);
+              const isCollapsed = Boolean(collapsedProjectKeys?.[group.key]);
               const isCreating = creatingProjectKey === group.key;
               const canDragReorder = normalizedQuery.length === 0;
-              const isDropTarget =
-                dropTargetProjectKey === group.key &&
-                draggedProjectKey !== null &&
-                draggedProjectKey !== group.key;
+              const dropEdge =
+                projectDropTarget?.key === group.key
+                  ? projectDropTarget.edge
+                  : null;
               return (
                 <div
                   key={group.key}
                   onDragOver={(e) => {
                     if (!canDragReorder || !draggedProjectKey) return;
                     e.preventDefault();
-                    if (dropTargetProjectKey !== group.key) {
-                      setDropTargetProjectKey(group.key);
+                    e.dataTransfer.dropEffect = "move";
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const edge: "before" | "after" =
+                      e.clientY < rect.top + rect.height / 2
+                        ? "before"
+                        : "after";
+                    if (isProjectDropNoOp(draggedProjectKey, group.key, edge)) {
+                      if (projectDropTarget !== null) {
+                        setProjectDropTarget(null);
+                      }
+                      return;
+                    }
+                    if (
+                      projectDropTarget?.key !== group.key ||
+                      projectDropTarget.edge !== edge
+                    ) {
+                      setProjectDropTarget({ key: group.key, edge });
                     }
                   }}
                   onDrop={(e) => {
-                    if (!canDragReorder) return;
+                    if (!canDragReorder || !draggedProjectKey) return;
                     e.preventDefault();
-                    handleProjectDrop(group.key);
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const edge: "before" | "after" =
+                      e.clientY < rect.top + rect.height / 2
+                        ? "before"
+                        : "after";
+                    handleProjectDrop(group.key, edge);
                   }}
                   className={cn(
-                    "flex flex-col gap-0.5 rounded-md transition",
-                    isDropTarget && "border-t-2 border-primary pt-0.5",
-                    draggedProjectKey === group.key && "opacity-50",
+                    "relative flex flex-col gap-0.5 rounded-md transition-opacity",
+                    draggedProjectKey === group.key && "opacity-45",
                   )}
                 >
+                  {dropEdge !== null && (
+                    <div
+                      className={cn(
+                        "pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-primary",
+                        dropEdge === "before" ? "-top-1.5" : "-bottom-1.5",
+                      )}
+                    />
+                  )}
                   {/* Project / Repo header (drag to reorder) */}
                   <div
                     draggable={canDragReorder}
@@ -262,13 +327,16 @@ export function WorkspaceSidebar() {
                     }}
                     onDragEnd={() => {
                       setDraggedProjectKey(null);
-                      setDropTargetProjectKey(null);
+                      setProjectDropTarget(null);
                     }}
-                    className="group flex items-center justify-between gap-1 rounded-md px-1.5 py-1 hover:bg-accent/50"
+                    className={cn(
+                      "group flex items-center justify-between gap-1 rounded-md px-1.5 py-1 hover:bg-accent/50",
+                      canDragReorder && "cursor-grab active:cursor-grabbing",
+                    )}
                   >
                     <button
                       type="button"
-                      onClick={() => toggleProject(group.key)}
+                      onClick={() => toggleProjectCollapsed(group.key)}
                       className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
                     >
                       {isCollapsed ? (
@@ -312,15 +380,57 @@ export function WorkspaceSidebar() {
                           Boolean(ws.branch) && ws.branch !== ws.label;
                         const subs = subWorkspacesByWorktreeKey?.[ws.key] ?? [];
                         const isAddingSub = addingSubForKey === ws.key;
+                        const canDropTabOnRoot = canAcceptTabDrop(ws.key, null);
+                        const isRootTabDropHovered =
+                          canDropTabOnRoot &&
+                          tabDropTarget?.worktreeKey === ws.key &&
+                          tabDropTarget.subId === null;
 
                         return (
                           <div key={ws.key} className="flex flex-col">
                             <div
+                              onDragOver={(e) => {
+                                if (!canDropTabOnRoot) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                e.dataTransfer.dropEffect = "move";
+                                if (
+                                  tabDropTarget?.worktreeKey !== ws.key ||
+                                  tabDropTarget.subId !== null
+                                ) {
+                                  setTabDropTarget({
+                                    worktreeKey: ws.key,
+                                    subId: null,
+                                  });
+                                }
+                              }}
+                              onDragLeave={(e) => {
+                                if (
+                                  !e.currentTarget.contains(
+                                    e.relatedTarget as Node | null,
+                                  ) &&
+                                  tabDropTarget?.worktreeKey === ws.key &&
+                                  tabDropTarget.subId === null
+                                ) {
+                                  setTabDropTarget(null);
+                                }
+                              }}
+                              onDrop={(e) => {
+                                if (!canDropTabOnRoot) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setTabDropTarget(null);
+                                dropDraggedTabOnSubWorkspace(ws.key, null);
+                              }}
                               className={cn(
                                 "group/ws flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs transition",
                                 isRootSelected
                                   ? "bg-accent font-medium text-accent-foreground"
                                   : "text-foreground/80 hover:bg-accent/50",
+                                isRootTabDropHovered
+                                  ? "bg-primary/15 text-foreground ring-1 ring-primary"
+                                  : canDropTabOnRoot &&
+                                    "ring-1 ring-primary/35",
                               )}
                             >
                               <button
@@ -424,15 +534,65 @@ export function WorkspaceSidebar() {
                                   const isEditing =
                                     renamingSub?.worktreeKey === ws.key &&
                                     renamingSub.subId === sub.id;
+                                  const canDropTabOnSub = canAcceptTabDrop(
+                                    ws.key,
+                                    sub.id,
+                                  );
+                                  const isSubTabDropHovered =
+                                    canDropTabOnSub &&
+                                    tabDropTarget?.worktreeKey === ws.key &&
+                                    tabDropTarget.subId === sub.id;
 
                                   return (
                                     <div
                                       key={sub.id}
+                                      onDragOver={(e) => {
+                                        if (!canDropTabOnSub) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        e.dataTransfer.dropEffect = "move";
+                                        if (
+                                          tabDropTarget?.worktreeKey !==
+                                            ws.key ||
+                                          tabDropTarget.subId !== sub.id
+                                        ) {
+                                          setTabDropTarget({
+                                            worktreeKey: ws.key,
+                                            subId: sub.id,
+                                          });
+                                        }
+                                      }}
+                                      onDragLeave={(e) => {
+                                        if (
+                                          !e.currentTarget.contains(
+                                            e.relatedTarget as Node | null,
+                                          ) &&
+                                          tabDropTarget?.worktreeKey ===
+                                            ws.key &&
+                                          tabDropTarget.subId === sub.id
+                                        ) {
+                                          setTabDropTarget(null);
+                                        }
+                                      }}
+                                      onDrop={(e) => {
+                                        if (!canDropTabOnSub) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        setTabDropTarget(null);
+                                        dropDraggedTabOnSubWorkspace(
+                                          ws.key,
+                                          sub.id,
+                                        );
+                                      }}
                                       className={cn(
                                         "group/sub flex items-center gap-1.5 rounded px-1.5 py-1 text-[11px] transition",
                                         isSubSelected
                                           ? "bg-accent font-medium text-accent-foreground"
                                           : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                                        isSubTabDropHovered
+                                          ? "bg-primary/15 text-foreground ring-1 ring-primary"
+                                          : canDropTabOnSub &&
+                                            "ring-1 ring-primary/35",
                                       )}
                                     >
                                       {isEditing ? (
@@ -490,6 +650,12 @@ export function WorkspaceSidebar() {
                                             type="button"
                                             onClick={(e) => {
                                               e.stopPropagation();
+                                              clearPendingTransferredPanels(
+                                                buildWorkspaceLayoutKey(
+                                                  ws.key,
+                                                  sub.id,
+                                                ),
+                                              );
                                               removeSubWorkspace(
                                                 ws.key,
                                                 sub.id,

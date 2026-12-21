@@ -48,6 +48,7 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import { BranchPicker, BranchPickerRefItem } from "../components/BranchPicker";
@@ -70,6 +71,7 @@ import { StyledDiffCodeView } from "../components/diffs/StyledDiffCodeView";
 import FileBrowserPanel from "../components/files/FileBrowserPanel";
 import FilePreviewPanel from "../components/files/FilePreviewPanel";
 import { PreviewPanel } from "../components/preview/PreviewPanel";
+import { openPreviewSession } from "../components/preview/openPreviewSession";
 import { PullRequestDetailPanel } from "../components/pullRequest/PullRequestDetailPanel";
 import { ThreadPullRequestsPanel } from "../components/pullRequest/ThreadPullRequestsPanel";
 import {
@@ -117,6 +119,7 @@ import { getDiffLineStat, useDiffThemeName } from "../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
 import { readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { newDraftId, newThreadId } from "../lib/utils";
+import { useThreadPreviewState } from "../previewStateStore";
 import {
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
@@ -137,6 +140,7 @@ import {
 import { environmentHostPressureAtom } from "../state/presentation";
 import { useIssueList } from "../state/issues";
 import { useDebouncedValue, usePaginatedBranches } from "../state/queries";
+import { previewEnvironment } from "../state/preview";
 import { reviewEnvironment } from "../state/review";
 import {
   EMPTY_SERVER_PROVIDERS,
@@ -221,6 +225,7 @@ export {
   useQuietThreadShell,
   useRenderedAppearance,
   useRightPanelStore,
+  useThreadPreviewState,
 };
 
 export type {
@@ -243,6 +248,19 @@ export type {
   T3ProjectFileScript,
   VcsRef,
 };
+
+export async function openWorkspacePreviewTab(
+  threadRef: ScopedThreadRef,
+): Promise<string | null> {
+  const result = await openPreviewSession({
+    openPreview: (args) =>
+      runAtomCommand(appAtomRegistry, previewEnvironment.open, args, {
+        reportFailure: false,
+      }),
+    threadRef,
+  });
+  return result._tag === "Success" ? result.value.tabId : null;
+}
 
 export function useProjectIssues(
   environmentId: EnvironmentId | null,
@@ -513,8 +531,8 @@ export function useWorkspaceScripts(workspace: WorktreeWorkspace | null): {
   }, [workspace]);
 
   const projectScripts = useMemo(
-    () => project?.scripts ?? [],
-    [project?.scripts],
+    () => (project ? resolveProjectScripts(settings, project) : []),
+    [settings, project],
   );
 
   const scripts = useMemo(() => {
@@ -1400,7 +1418,14 @@ async function runWorktreeCreationScripts(input: {
 }): Promise<boolean> {
   const setupCommands: Array<{ name: string; command: string }> = [];
 
-  for (const script of input.project.scripts) {
+  const envSettings = appAtomRegistry.get(
+    serverEnvironment.settingsValueAtom(input.environmentId),
+  );
+  const resolvedScripts = envSettings
+    ? resolveProjectScripts(envSettings, input.project)
+    : input.project.scripts;
+
+  for (const script of resolvedScripts) {
     if (script.runOnWorktreeCreate) {
       setupCommands.push({ name: script.name, command: script.command });
     }

@@ -6,6 +6,7 @@
   --dv-tabs-and-actions-container-height: var(--workspace-topbar-height, 36px);
   --dv-drag-over-background-color: color-mix(in oklab, var(--primary) 16%, transparent);
   --dv-drag-over-border-color: var(--primary);
+  --dv-drag-over-border: 1px solid color-mix(in oklab, var(--primary) 70%, transparent);
   --dv-tabs-container-scrollbar-color: var(--border);
   --dv-icon-hover-background-color: var(--accent);
   --dv-floating-box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
@@ -36,11 +37,12 @@
   padding-inline: 8px;
 }
 
-/* Place the + button immediately after the tabs, leaving empty drag space on the right */
+/* Place the + button immediately after the tabs, leaving empty drag space on the right.
+   Keep gap: 0 on .dv-tabs-container so adjacent .dv-tab drop targets meet seamlessly with no dead gaps. */
 .t3-dockview-theme .dv-tabs-container {
   display: flex;
-  align-items: center;
-  gap: 4px;
+  align-items: stretch;
+  gap: 0;
   flex-grow: 0 !important;
   flex-shrink: 1 !important;
   order: 1;
@@ -57,35 +59,59 @@
   flex-grow: 1 !important;
 }
 
-/* Classic T3 Code pill tab styling */
+/* Full-height hit & drop target for tabs; visual pill lives on .t3-dock-tab-pill */
 .t3-dockview-theme .dv-tab {
-  height: 26px !important;
+  display: flex;
+  align-items: center;
+  height: 100% !important;
   min-width: 0 !important;
-  padding: 0 !important;
-  margin-block: auto;
-  border-radius: 6px;
+  padding: 0 2px !important;
+  margin: 0;
   background: transparent !important;
+}
+
+.t3-dockview-theme .dv-tab > .dv-react-part {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+
+.t3-dockview-theme .dv-tab .t3-dock-tab-pill {
+  background: transparent;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.t3-dockview-theme .dv-tab:hover {
-  background: color-mix(in oklab, var(--accent) 60%, transparent) !important;
-  color: var(--foreground) !important;
+.t3-dockview-theme .dv-tab:hover .t3-dock-tab-pill {
+  background: color-mix(in oklab, var(--accent) 60%, transparent);
+  color: var(--foreground);
 }
 
-.t3-dockview-theme .dv-tab.dv-active-tab {
-  background: var(--accent) !important;
-  color: var(--foreground) !important;
+.t3-dockview-theme .dv-tab.dv-active-tab .t3-dock-tab-pill {
+  background: var(--accent);
+  color: var(--foreground);
 }
 
-.t3-dockview-theme .dv-active-group .dv-tab.dv-active-tab {
-  background: color-mix(in oklab, var(--primary) 24%, var(--accent)) !important;
-  color: var(--foreground) !important;
+.t3-dockview-theme .dv-active-group .dv-tab.dv-active-tab .t3-dock-tab-pill {
+  background: color-mix(in oklab, var(--primary) 24%, var(--accent));
+  color: var(--foreground);
 }
 
 .t3-dockview-theme .dv-tab::before,
 .t3-dockview-theme .dv-tab::after {
   display: none !important;
+}
+
+/* Crisp insertion indicator when reordering tabs within a tab strip */
+.t3-dockview-theme .dv-tab > .dv-drop-target-dropzone > .dv-drop-target-selection.dv-drop-target-left {
+  background-color: transparent;
+  border: none;
+  border-left: 2px solid var(--dv-drag-over-border-color);
+}
+
+.t3-dockview-theme .dv-tab > .dv-drop-target-dropzone > .dv-drop-target-selection.dv-drop-target-right {
+  background-color: transparent;
+  border: none;
+  border-right: 2px solid var(--dv-drag-over-border-color);
 }
 
 /* Electron frameless titlebar: empty tab strip area drags the window; tabs and buttons stay interactive */
@@ -94,6 +120,7 @@
   -webkit-app-region: drag;
 }
 
+.t3-dockview-electron .dv-tabs-and-actions-container .dv-tabs-container,
 .t3-dockview-electron .dv-tabs-and-actions-container .dv-tab,
 .t3-dockview-electron .dv-tabs-and-actions-container button,
 .t3-dockview-electron .dv-tabs-and-actions-container .dv-right-actions-container {
