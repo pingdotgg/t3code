@@ -97,6 +97,7 @@ export interface ConnectionConnectOptions {
 export class ConnectionDriver extends Context.Service<
   ConnectionDriver,
   {
+    readonly routeOrder: RouteOrder;
     readonly connect: (
       entry: ConnectionCatalogEntry,
       reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
@@ -658,7 +659,7 @@ export const make = Effect.gen(function* () {
       resolver.prepare(routeEntry(entry, route)),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
-  return ConnectionDriver.of({ connect, preflight, checkHost });
+  return ConnectionDriver.of({ routeOrder, connect, preflight, checkHost });
 });
 
 export const layer = Layer.effect(ConnectionDriver, make);

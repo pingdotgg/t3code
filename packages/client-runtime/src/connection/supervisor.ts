@@ -389,7 +389,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const connectivity = yield* Connectivity.Connectivity;
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
-  const routeOrder = yield* ConnectionDriver.ConnectionRouteOrder;
+  const { routeOrder } = driver;
   // The primary environment served this client or runs beside it on loopback,
   // so the device reporting offline (often wrongly) never parks it. The report
   // still probes its live session, like any other network change.
@@ -1841,15 +1841,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         for (;;) {
           const next = yield* Queue.take(signals);
           switch (next._tag) {
-            case "Wakeup":
+            case "Wakeup": {
+              // In saved order a dead LAN can hold up cellular fallback for a full cold check.
+              const previous = lastLive;
               if (
                 next.reason === "network-changed" &&
-                lastLive &&
-                target._tag !== "PrimaryConnectionTarget"
+                routeOrder === "saved" &&
+                previous?.target._tag === "BearerConnectionTarget" &&
+                usableRoutes(yield* Ref.get(currentEntry)).length > 1
               ) {
-                yield* startReplacement(lastLive, Effect.never);
+                yield* startReplacement(previous, Effect.never);
               }
               return ConnectionWakeups.resetsRetryBackoff(next.reason);
+            }
             case "ConnectRequested":
             case "DisconnectRequested":
             case "RetryRequested":
