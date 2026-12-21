@@ -7,6 +7,7 @@ import {
   type UsageLimitSourceConfig,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -291,9 +292,12 @@ const CODEX_HUB: HubProvider = {
       : {}),
   }),
   read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
-    const [usage, available] = yield* Effect.all(
+    const [[usage, receivedAtMs], available] = yield* Effect.all(
       [
-        call(`${CODEX_BASE}/usage`).pipe(Effect.flatMap(decodeCodexUsage)),
+        call(`${CODEX_BASE}/usage`).pipe(
+          Effect.flatMap(decodeCodexUsage),
+          Effect.zip(Clock.currentTimeMillis),
+        ),
         credits(call).pipe(
           Effect.timeoutOption(OPTIONAL_HUB_CALL_TIMEOUT),
           Effect.map(Option.getOrUndefined),
@@ -309,8 +313,7 @@ const CODEX_HUB: HubProvider = {
             resetsAt:
               window.reset_at ??
               (isResetDelay(window.reset_after_seconds)
-                ? DateTime.toEpochMillis(DateTime.makeUnsafe(checkedAt)) / 1000 +
-                  window.reset_after_seconds
+                ? receivedAtMs / 1000 + window.reset_after_seconds
                 : null),
             ...(window.limit_window_seconds === undefined
               ? {}
