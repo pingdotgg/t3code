@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   detectComposerTrigger,
+  isSideCommandAtPromptStart,
   isTriggerAtPromptStart,
   parseSideChatCommand,
   serializeComposerFileLink,
@@ -237,10 +238,16 @@ describe("parseSideChatCommand", () => {
     const prefix = `  ${first} \n${second} `;
     const question = `compare with ${first}`;
     const text = `${prefix}/btw ${question}`;
-    expect(isTriggerAtPromptStart(text, { rangeStart: prefix.length })).toBe(true);
+    expect(isTriggerAtPromptStart(text, { rangeStart: prefix.length })).toBe(false);
+    expect(isSideCommandAtPromptStart(text, { rangeStart: prefix.length })).toBe(true);
+    expect(isTriggerAtPromptStart("  /clear", { rangeStart: 2 })).toBe(true);
+    expect(isSideCommandAtPromptStart("  /side", { rangeStart: 2 })).toBe(true);
     expect(parseSideChatCommand(text)).toEqual({ prompt: question });
     for (const before of [`${first} look `, `${file} `, `look ${first} `]) {
       expect(isTriggerAtPromptStart(`${before}/clear`, { rangeStart: before.length })).toBe(false);
+      expect(isSideCommandAtPromptStart(`${before}/side`, { rangeStart: before.length })).toBe(
+        false,
+      );
       expect(parseSideChatCommand(`${before}/side`)).toBeNull();
     }
   });

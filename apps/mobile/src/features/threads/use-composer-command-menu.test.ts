@@ -85,6 +85,23 @@ describe("mobile slash commands", () => {
     expect(build(false)).toEqual(["pcmd:clear"]);
     expect(build(true, false)).toEqual([]);
   });
+
+  it("offers /side and /btw after leading image chips without offering /clear, /fork, or provider commands", () => {
+    const items = buildComposerSlashCommandItems({
+      query: "",
+      atMessageStart: false,
+      atSideCommandStart: true,
+      hasThread: true,
+      offersSideChat: true,
+      offersFork: true,
+      offersFreshSession: true,
+      selectedProviderStatus: {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        slashCommands: [{ name: "plan", description: "Plan" }],
+      },
+    }).map((item) => item.id);
+    expect(items).toEqual(["cmd:model", "cmd:side", "cmd:btw"]);
+  });
 });
 
 describe("mobile model mentions", () => {

@@ -127,6 +127,7 @@ export function useComposerAttachmentIntake(input: {
       readonly originTargetKey: string;
       readonly selection?: { start: number; end: number };
       readonly focus?: boolean;
+      readonly canRestoreFocus?: () => boolean;
     },
   ) => Promise<{
     readonly insertedCount: number;
@@ -195,7 +196,7 @@ export function useComposerAttachmentIntake(input: {
     // to the thread the paste happened in.
     const threadId = activeThreadId;
     const imageAttachmentsGetChips = !options?.skipImageInlineChip;
-    const canRestoreFocus = captureFocusRestoreGuard?.() ?? (() => true);
+    const canRestoreFocus = captureFocusRestoreGuard?.();
 
     // Validation happens synchronously so concurrent pastes see each other:
     // accepted files reserve their attachment slots (as preparing images)
@@ -342,7 +343,7 @@ export function useComposerAttachmentIntake(input: {
             storedFiles.map(fileContextReference),
             selection,
             undefined,
-            options?.focus !== false && canRestoreFocus(),
+            options?.focus !== false && (canRestoreFocus?.() ?? true),
           ) || insertedAny;
       }
       return storedFiles;
@@ -417,6 +418,7 @@ export function useComposerAttachmentIntake(input: {
           originTargetKey: attachmentTargetKey,
           ...(selection === undefined ? {} : { selection }),
           ...(options?.focus === undefined ? {} : { focus: options.focus }),
+          ...(canRestoreFocus === undefined ? {} : { canRestoreFocus }),
         }).catch(() => ({ insertedCount: 0, failedEntries: localPathFallbacks, draftLeft: false }));
         if (fallbackResult.insertedCount > 0) {
           insertedAny = true;
@@ -580,7 +582,7 @@ export function useComposerAttachmentIntake(input: {
             storedImages.map(imageContextReference),
             undefined,
             pendingInsertion,
-            options?.focus !== false && canRestoreFocus(),
+            options?.focus !== false && (canRestoreFocus?.() ?? true),
           ),
         ) || insertedAny;
     }

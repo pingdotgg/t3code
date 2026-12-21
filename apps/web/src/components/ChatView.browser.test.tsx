@@ -670,6 +670,8 @@ it("/side sends the draft's attachments and context, and keeps them when it does
     await userEvent.keyboard("/");
     await expect.element(page.getByText("/btw", { exact: true })).toBeVisible();
     await expect.element(page.getByText("/side", { exact: true })).toBeVisible();
+    expect(page.getByText("/clear", { exact: true }).query()).toBeNull();
+    expect(page.getByText("/fork", { exact: true }).query()).toBeNull();
     await insertText("side what is this?");
     await userEvent.keyboard("{Enter}");
     await expect.element(image).not.toBeInTheDocument();
@@ -1109,10 +1111,17 @@ it("pastes oversized local files as path chips in full access and keeps the limi
     useComposerDraftStore.getState().clearComposerContent(threadRef);
   });
 
-  // On a WSL local backend, Windows paths convert before insertion.
+  // On a WSL local backend, Windows paths convert before insertion without stealing moved focus.
   {
-    const toLocalBackendPath = vi.fn(async (_backendId: string, windowsPath: string) =>
-      windowsPath.replace(/^C:\\Users\\test\\/, "/mnt/c/Users/test/").replaceAll("\\", "/"),
+    let resolvePath!: (value: string) => void;
+    const toLocalBackendPath = vi.fn(
+      (_backendId: string, windowsPath: string) =>
+        new Promise<string>((resolve) => {
+          resolvePath = () =>
+            resolve(
+              windowsPath.replace(/^C:\\Users\\test\\/, "/mnt/c/Users/test/").replaceAll("\\", "/"),
+            );
+        }),
     );
     using _bridge = stubGlobal("desktopBridge", {
       getLocalEnvironmentEnabled: () => true,
@@ -1121,20 +1130,38 @@ it("pastes oversized local files as path chips in full access and keeps the limi
       toLocalBackendPath,
       getWindowZoomFactor: () => 1,
     });
-    await act(() => {
-      dispatchFilePaste([archive]);
-    });
-    expect(toLocalBackendPath).toHaveBeenCalledWith(
-      "primary",
-      "C:\\Users\\test\\Fight Night Round 3 (USA).7z",
-    );
-    await expect
-      .element(
-        page.getByRole("button", {
-          name: "Preview /mnt/c/Users/test/Fight Night Round 3 (USA).7z",
-        }),
-      )
-      .toBeVisible();
+    const otherInput = document.createElement("input");
+    otherInput.setAttribute("aria-label", "Moved focus target");
+    document.body.appendChild(otherInput);
+    try {
+      await act(() => {
+        dispatchFilePaste([archive]);
+      });
+      await vi.waitFor(() =>
+        expect(toLocalBackendPath).toHaveBeenCalledWith(
+          "primary",
+          "C:\\Users\\test\\Fight Night Round 3 (USA).7z",
+        ),
+      );
+      otherInput.focus();
+      expect(document.activeElement).toBe(otherInput);
+      await act(async () => {
+        resolvePath("");
+        await Promise.resolve();
+      });
+      await expect
+        .element(
+          page.getByRole("button", {
+            name: "Preview /mnt/c/Users/test/Fight Night Round 3 (USA).7z",
+          }),
+        )
+        .toBeVisible();
+      await userEvent.keyboard("still here");
+      expect(otherInput.value).toBe("still here");
+      expect(document.activeElement).toBe(otherInput);
+    } finally {
+      otherInput.remove();
+    }
   }
 
   // Outside full access, the same local file still hits the attachment size limit error.

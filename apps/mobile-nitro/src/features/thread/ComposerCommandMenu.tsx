@@ -268,6 +268,7 @@ const PULL_REQUEST_STATE_LABELS = {
 function slashItems(input: {
   readonly trigger: ComposerTrigger;
   readonly atPromptStart: boolean;
+  readonly atSideCommandStart?: boolean;
   readonly provider: ServerProvider | null;
   readonly cwd: string | null;
   readonly hasThread: boolean;
@@ -306,8 +307,11 @@ function slashItems(input: {
   };
   // Like /model, /secret works anywhere in a message.
   if (input.offersSecret) local("secret", resolve(msg("Add a key or password, kept out of chat")));
-  // Providers expand commands only at the start of a message, and T3's own run only there too.
-  if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
+  // Providers expand commands only at the start of a message, and T3's own run only there too; /side and /btw also follow leading image chips.
+  if (
+    (input.atSideCommandStart ?? input.atPromptStart) &&
+    input.local.sideChatUnavailableReason === null
+  ) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));
   }
@@ -722,6 +726,7 @@ function MenuPopover(props: {
   readonly draftKey: string;
   readonly trigger: ComposerTrigger;
   readonly atPromptStart: boolean;
+  readonly atSideCommandStart?: boolean;
   readonly provider: ServerProvider | null;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly options: ReadonlyArray<ModelOption>;
@@ -797,6 +802,9 @@ function MenuPopover(props: {
       ? slashItems({
           trigger,
           atPromptStart: props.atPromptStart,
+          ...(props.atSideCommandStart === undefined
+            ? {}
+            : { atSideCommandStart: props.atSideCommandStart }),
           provider: props.provider,
           cwd: props.cwd,
           hasThread: props.hasThread,
@@ -1030,6 +1038,8 @@ export const ComposerCommandMenu = memo(
     readonly trigger: ComposerTrigger | null;
     /** Whether only whitespace comes before the trigger in the draft. */
     readonly atPromptStart: boolean;
+    /** Whether only whitespace or leading image chips come before the trigger in the draft. */
+    readonly atSideCommandStart?: boolean;
     /** Whether the trigger is `:skill-name`, which inserts a skill's text instead of invoking it. */
     readonly expandsSkillText: boolean;
     /** Whether the composer is an existing thread's rather than a new-thread draft's. */
@@ -1079,6 +1089,7 @@ export const ComposerCommandMenu = memo(
         draftKey={props.draftKey}
         trigger={props.trigger}
         atPromptStart={props.atPromptStart}
+        atSideCommandStart={props.atSideCommandStart ?? props.atPromptStart}
         provider={provider}
         providers={providers}
         options={picks.options}
@@ -1107,6 +1118,7 @@ export const ComposerCommandMenu = memo(
     return (
       previous.trigger === next.trigger &&
       previous.atPromptStart === next.atPromptStart &&
+      previous.atSideCommandStart === next.atSideCommandStart &&
       previous.expandsSkillText === next.expandsSkillText &&
       previous.hasThread === next.hasThread &&
       previous.onEdit === next.onEdit &&

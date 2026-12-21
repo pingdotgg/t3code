@@ -214,8 +214,16 @@ export function detectComposerTrigger(
   return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
-/** Initial image attachments can precede the first word of the message. */
+/** Sending trims the message, so a trigger after only whitespace still starts it. */
 export function isTriggerAtPromptStart(
+  text: string,
+  trigger: Pick<ComposerTrigger, "rangeStart">,
+): boolean {
+  return text.slice(0, trigger.rangeStart).trim() === "";
+}
+
+/** `/side` and `/btw` also start a command when preceded only by leading image chips. */
+export function isSideCommandAtPromptStart(
   text: string,
   trigger: Pick<ComposerTrigger, "rangeStart">,
 ): boolean {

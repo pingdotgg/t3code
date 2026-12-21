@@ -89,7 +89,11 @@ import {
   type PastedSecretSource,
 } from "@t3tools/client-runtime/secret-request";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { isTriggerAtPromptStart, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import {
+  isSideCommandAtPromptStart,
+  isTriggerAtPromptStart,
+  serializeComposerFileLink,
+} from "@t3tools/shared/composerTrigger";
 import {
   canFallbackLocalFileToPath,
   type FolderDropTarget,
@@ -1544,12 +1548,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerEnvironmentContexts.length,
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
+  const slashCommandPromptText = activePendingProgress
+    ? activePendingProgress.customAnswer
+    : prompt;
   const slashCommandAtPromptStart =
     composerTrigger?.kind === "slash-command" &&
-    isTriggerAtPromptStart(
-      activePendingProgress ? activePendingProgress.customAnswer : prompt,
-      composerTrigger,
-    );
+    isTriggerAtPromptStart(slashCommandPromptText, composerTrigger);
+  const slashCommandAllowsSideChat =
+    composerTrigger?.kind === "slash-command" &&
+    isSideCommandAtPromptStart(slashCommandPromptText, composerTrigger);
   const compactSlashCommandAvailable =
     composerTrigger?.kind === "slash-command" &&
     !compactThreadUnavailable &&
@@ -1580,6 +1587,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     freshSessionAvailable: props.onFreshSession !== undefined,
     compactSlashCommandAvailable,
     slashCommandAtPromptStart,
+    slashCommandAllowsSideChat,
     selectedProvider,
     selectedProviderSkills:
       composerTrigger &&
@@ -3737,6 +3745,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly originTargetKey: string;
       readonly selection?: { start: number; end: number };
       readonly focus?: boolean;
+      readonly canRestoreFocus?: () => boolean;
     },
     verifiedTarget?: FolderDropTarget,
   ): boolean => {
@@ -3753,13 +3762,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       .join(" ")} `;
     const prompt = promptRef.current;
     const selection = options.selection ?? readLiveComposerSelection();
+    const shouldFocus = options.focus !== false && options.canRestoreFocus?.() !== false;
     const inserted = applyPromptReplacementStable(
       selection.start,
       extendReplacementRangeForTrailingSpace(prompt, selection.end, text),
       `${leadingBoundary(prompt, selection.start)}${text}`,
-      options.focus === false ? { focusEditorAfterReplace: false } : undefined,
+      shouldFocus ? undefined : { focusEditorAfterReplace: false },
     );
-    if (inserted && isComposerCollapsedMobile) expandMobileComposer();
+    if (inserted && shouldFocus && isComposerCollapsedMobile) expandMobileComposer();
     return inserted;
   };
   const commitLocalFileFallbackPathsStable = useStableCallback(commitLocalFileFallbackPaths);
@@ -3770,6 +3780,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly originTargetKey: string;
       readonly selection?: { start: number; end: number };
       readonly focus?: boolean;
+      readonly canRestoreFocus?: () => boolean;
     },
   ) => {
     // The editor now shows another draft, so no path goes in. A file that can upload still
@@ -3796,6 +3807,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           originTargetKey: options.originTargetKey,
           selection: initialSelection,
           ...(options.focus === undefined ? {} : { focus: options.focus }),
+          ...(options.canRestoreFocus === undefined
+            ? {}
+            : { canRestoreFocus: options.canRestoreFocus }),
         },
         target,
       );
@@ -3818,6 +3832,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       originTargetKey: options.originTargetKey,
       ...(selection === undefined ? {} : { selection }),
       ...(options.focus === undefined ? {} : { focus: options.focus }),
+      ...(options.canRestoreFocus === undefined
+        ? {}
+        : { canRestoreFocus: options.canRestoreFocus }),
     });
     return inserted
       ? { insertedCount: paths.length, failedEntries }
@@ -4623,9 +4640,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         // The caller can upload instead, so the backend must be known to share this disk.
         if (resolveFolderTarget(false) === "remote") return Promise.resolve(false);
         const draftKey = attachmentTargetKeyRef.current;
+        const canRestoreFocus = captureFocusRestoreGuardStable();
         return pendingDraftWork.stageAttachment(draftKey, async () => {
           const result = await insertLocalFileFallbackPathsStable([{ path, fallbackError: "" }], {
             originTargetKey: draftKey,
+            canRestoreFocus,
           });
           return result.insertedCount > 0;
         });
