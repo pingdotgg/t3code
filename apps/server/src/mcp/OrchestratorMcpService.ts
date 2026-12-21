@@ -6,6 +6,7 @@ import {
   type RunId,
   idleCompactionOf,
   isProviderAvailable,
+  isProviderNativeSubagentThread,
   isReservedProjectCoordinatorId,
   MessageId,
   type ModelSelection,
@@ -1154,6 +1155,7 @@ function listItemFromShell(
     createdBy: shell.createdBy,
     creationSource: shell.creationSource,
     status: threadStatus(shell),
+    ...(shell.workActivity === undefined ? {} : { workActivity: shell.workActivity }),
     latestRunId: shell.latestRunId,
     providerInstanceId: shell.modelSelection.instanceId,
     model: shell.modelSelection.model,
@@ -1226,6 +1228,7 @@ function threadDetail(
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
     status: threadStatus(shell),
+    ...(shell.workActivity === undefined ? {} : { workActivity: shell.workActivity }),
     latestRunId: shell.latestRunId,
     activeRunId: detailActiveRunId(shell, projection),
     providerInstanceId: projection.thread.modelSelection.instanceId,
@@ -1713,6 +1716,7 @@ const make = Effect.gen(function* () {
           (shell) =>
             shell.lineage.parentThreadId === caller &&
             shell.lineage.relationshipToParent === "subagent" &&
+            !isProviderNativeSubagentThread(shell) &&
             LIVE_LISTED_THREAD_STATUSES.has(threadStatus(shell)),
         )
         .map((shell) => shell.id),

@@ -1537,16 +1537,59 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
     }),
   );
 
-  it.effect("keeps pages and timelines readable when optional child progress is unavailable", () =>
+  it.effect("keeps thread activity readable when optional delegate progress is unavailable", () =>
     Effect.gen(function* () {
-      const parent = makeShell({ threadId: parentThreadId, title: "Parent" });
-      const child = makeShell({
-        threadId: childThreadId,
-        title: "Worker",
-        activeRunId,
-        lineage: { parentThreadId, relationshipToParent: "subagent", rootThreadId: parentThreadId },
-      });
+      const at = DateTime.formatIso(now);
+      const live = { activityRunStatus: "running", activityRunStartedAt: now } as const;
+      const quiet = {
+        startedAt: at,
+        state: "quiet",
+        since: at,
+        lastProgressAt: at,
+      } as const;
+      const parent: OrchestrationV2ThreadShell = {
+        ...makeShell({ threadId: parentThreadId, title: "Parent", activeRunId }),
+        ...live,
+        workActivity: {
+          ...quiet,
+          runId: activeRunId,
+          reason: "command",
+          evidence: { kind: "command_process", firstSeenAt: at, sampledAt: at },
+        },
+      };
+      const lineage = {
+        parentThreadId,
+        relationshipToParent: "subagent",
+        rootThreadId: parentThreadId,
+      } as const;
+      const childRunId = RunId.make("run-child");
+      const child: OrchestrationV2ThreadShell = {
+        ...makeShell({
+          threadId: childThreadId,
+          title: "Worker",
+          activeRunId: childRunId,
+          lineage,
+        }),
+        ...live,
+        workActivity: { ...quiet, runId: childRunId, evidence: { kind: "unknown" } },
+      };
+      const native: OrchestrationV2ThreadShell = {
+        ...makeShell({
+          threadId: ThreadId.make("provider-child"),
+          title: "Native",
+          creationSource: "provider",
+          lineage,
+        }),
+        ...live,
+        workActivity: {
+          ...quiet,
+          runId: null,
+          reason: "command",
+          evidence: { kind: "command_record" },
+        },
+      };
       const other = makeShell({ threadId: ThreadId.make("another-thread"), title: "Next page" });
+      const threads = [parent, child, native, other];
       const caller = makeProjection(parent);
       const worker = makeProjection(child);
       const row = makeTimelineRow({
@@ -1554,7 +1597,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         visibility: "local",
         sourceThreadId: childThreadId,
         sourceItemId: TurnItemId.make("worker-item"),
-        runId: activeRunId,
+        runId: childRunId,
         title: null,
         content: "Work log",
       });
@@ -1568,27 +1611,51 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
                 }),
               )
             : Effect.succeed(id === parentThreadId ? caller : worker),
-        getProjectThreadRecords: () => Effect.succeed(worker),
-        getThreadShell: () => Effect.succeed(child),
+        getProjectThreadRecords: ({ threadId }) =>
+          Effect.succeed(threadId === native.id ? makeProjection(native) : worker),
+        getThreadShell: (id) => Effect.succeed(id === native.id ? native : child),
         getRunCount: () => Effect.succeed(0),
-        getTimelinePage: () =>
-          Effect.succeed({ items: [row], totalItems: 1, hasMore: false, hasEarlier: false }),
-        listProjectThreads: () => Effect.succeed([parent, child, other]),
-        getShellSnapshot: () => Effect.succeed(makeShellSnapshot([parent, child, other])),
+        getTimelinePage: (id) => {
+          const items = id === childThreadId ? [row] : [];
+          return Effect.succeed({
+            items,
+            totalItems: items.length,
+            hasMore: false,
+            hasEarlier: false,
+          });
+        },
+        listProjectThreads: () => Effect.succeed(threads),
+        getShellSnapshot: () => Effect.succeed(makeShellSnapshot(threads)),
       });
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const listed = yield* service.listThreads(makeScope(), { limit: 2 });
+        const listed = yield* service.listThreads(makeScope(), { limit: 3 });
         const page = yield* encodeThreadList(listed);
-        expect(page.nextCursor).toBe(2);
+        expect(page.nextCursor).toBe(3);
+        expect(page.threads.map((thread) => thread.workActivity)).toEqual([
+          parent.workActivity,
+          child.workActivity,
+          native.workActivity,
+        ]);
         expect(page.threads[0]).not.toHaveProperty("delegatedTask");
         expect(page.threads[1]?.delegatedTask).toEqual({ unavailable: true });
+        expect(page.threads[2]).not.toHaveProperty("delegatedTask");
+        const provider = yield* encodeThreadRead(
+          yield* service.readThread(makeScope(), { threadId: native.id }),
+        );
+        expect(provider.thread).toMatchObject({
+          readOnly: true,
+          activeRunId: null,
+          workActivity: native.workActivity,
+        });
+        expect(provider.thread).not.toHaveProperty("delegatedTask");
         const detail = yield* service.readThread(makeScope(), {
           threadId: childThreadId,
           view: "activity",
         });
         const read = yield* encodeThreadRead(detail);
         expect(read.thread.delegatedTask).toEqual({ unavailable: true });
+        expect(read.thread.workActivity).toEqual(child.workActivity);
         expect(read.items[0]?.text).toContain("Work log");
       }).pipe(Effect.provide(layer));
     }),

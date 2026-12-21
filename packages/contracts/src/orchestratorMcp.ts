@@ -45,6 +45,7 @@ import {
   OrchestrationV2DelegatedFrom,
   OrchestrationV2FileOperation,
   OrchestrationV2RunStatus,
+  OrchestrationV2ThreadWorkActivity,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2DelegatedTaskActivityReason,
   OrchestrationV2DelegatedTaskEvidence,
@@ -498,6 +499,7 @@ export const OrchestratorMcpThreadBackgroundTask = Schema.Struct({
 export type OrchestratorMcpThreadBackgroundTask = typeof OrchestratorMcpThreadBackgroundTask.Type;
 
 export const OrchestratorMcpThreadListItem = Schema.Struct({
+  workActivity: Schema.optional(OrchestrationV2ThreadWorkActivity),
   delegatedTask: ThreadDelegatedTask,
   threadId: ThreadId,
   projectId: ProjectId,
@@ -569,6 +571,7 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
 export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInput.Type;
 
 export const OrchestratorMcpThreadDetail = Schema.Struct({
+  workActivity: Schema.optional(OrchestrationV2ThreadWorkActivity),
   delegatedTask: ThreadDelegatedTask,
   threadId: ThreadId,
   projectId: ProjectId,

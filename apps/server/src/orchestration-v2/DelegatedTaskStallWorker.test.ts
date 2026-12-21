@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2Subagent,
   type OrchestrationV2ConversationMessage,
@@ -8,6 +9,7 @@ import {
   NodeId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -18,6 +20,8 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSettings from "../serverSettings.ts";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
+import * as DelegatedTaskProcessEvidence from "./DelegatedTaskProcessEvidence.ts";
 import * as DelegatedTaskActivity from "./DelegatedTaskActivity.ts";
 import * as DelegatedTaskStallWorker from "./DelegatedTaskStallWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -60,7 +64,14 @@ const makeHarness = (initial: OrchestrationV2Subagent) =>
     const wakes = () => commands.filter((command) => command.type === "message.dispatch");
     const layer = Layer.mergeAll(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
-        listOpenDelegatedTasks: () => Effect.succeed([{ task: row, childUpdatedAtMs: T0 }]),
+        listOpenDelegatedTasks: () => Effect.succeed([row]),
+        getShellSnapshot: () => Effect.succeed({ threads: [], archivedThreads: [] } as never),
+        getThreadShell: () =>
+          Effect.succeed({
+            id: row.childThreadId,
+            activeRunId: childRunId,
+            activityRunStatus: "running",
+          } as never),
         findThread: () => Effect.succeed({ archivedAt: null, deletedAt: null } as never),
         getMessagesById: (_thread, ids) =>
           Effect.succeed(
@@ -228,4 +239,105 @@ it.effect("a live process is evidence of a command, not of forward progress", ()
     const record = h.commands.find((command) => command.type === "subagent.activity.record");
     assert.equal(record?.activity.evidence?.kind, "command_process");
   }),
+);
+
+it.effect(
+  "samples regular and runless native threads once without waking either or sharing arguments",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(T0 + 30 * MIN);
+      const startedAt = DateTime.makeUnsafe(T0);
+      const regular = {
+        id: parentId,
+        activeRunId: RunId.make("regular"),
+        activityRunStatus: "running",
+        activityRunStartedAt: startedAt,
+        updatedAt: startedAt,
+        pendingRuntimeRequest: null,
+        creationSource: "user",
+        lineage: { relationshipToParent: null },
+      } as unknown as OrchestrationV2ThreadShell;
+      const native = {
+        ...regular,
+        id: task.childThreadId!,
+        activeRunId: null,
+        creationSource: "provider",
+        lineage: { relationshipToParent: "subagent", parentThreadId: parentId },
+      } as OrchestrationV2ThreadShell;
+      const item = {
+        id: TurnItemId.make("native-command"),
+        type: "command_execution",
+        status: "running",
+        startedAt,
+        updatedAt: startedAt,
+        input: "build --private",
+        runId: null,
+      };
+      const commands: Array<OrchestrationV2ServerCommand> = [];
+      const observed: string[] = [];
+      const services = Layer.mergeAll(
+        ServerSettings.layerTest(),
+        Layer.mock(CommandOutputHub.CommandOutputHub)({ latestOutput: () => Effect.undefined }),
+        Layer.mock(DelegatedTaskProcessEvidence.DelegatedTaskProcessEvidence)({
+          observe: (id, atMs) =>
+            Effect.sync(() => {
+              observed.push(id);
+              return id === regular.id
+                ? {
+                    atMs,
+                    progressAtMs: undefined,
+                    command: { label: "run --private", sinceMs: T0 },
+                  }
+                : undefined;
+            }),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          listOpenDelegatedTasks: () =>
+            Effect.succeed([{ ...task, origin: "provider_native" as const }]),
+          getShellSnapshot: () =>
+            Effect.succeed({
+              threads: [
+                regular,
+                native,
+                { ...regular, id: ThreadId.make("queued"), activityRunStatus: null },
+              ],
+              archivedThreads: [],
+            } as never),
+          getThreadRecords: (id) =>
+            Effect.succeed({ subagents: [], turnItems: id === native.id ? [item] : [] } as never),
+        }),
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.never,
+          dispatch: (command) =>
+            Effect.sync(() => {
+              commands.push(command);
+              return { sequence: 0 } as never;
+            }),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const sweep = yield* DelegatedTaskStallWorker.makeSweep;
+        yield* sweep();
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(DelegatedTaskActivity.layer.pipe(Layer.provideMerge(services))),
+      );
+      assert.sameMembers(observed, [regular.id, native.id]);
+      const records = commands.filter((command) => command.type === "thread.activity.record");
+      assert.equal(records.length, 2);
+      const parent = records.find((record) => record.threadId === parentId)?.workActivity;
+      assert.equal(parent?.state, "quiet");
+      assert.equal(parent?.evidence.kind, "command_process");
+      assert.equal(parent?.lastProgressAt, DateTime.formatIso(startedAt));
+      const child = records.find((record) => record.threadId === native.id)?.workActivity;
+      assert.equal(child?.runId, null);
+      assert.equal(child?.evidence.kind, "command_record");
+      assert.equal(
+        commands.find((command) => command.type === "subagent.activity.record")?.activity.evidence
+          ?.kind,
+        "command_record",
+      );
+      assert.notInclude(JSON.stringify(commands), "--private");
+      assert.isFalse(commands.some((command) => command.type === "message.dispatch"));
+    }),
 );

@@ -1384,6 +1384,177 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("thread observations stay with their live run and never advance its clock", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const { parentThreadId: threadId, parentRun } = yield* startDelegatedTask;
+    const before = (yield* store.getThreadShell(threadId))!;
+    const at = DateTime.formatIso(before.updatedAt);
+    const workActivity = {
+      runId: parentRun.id,
+      startedAt:
+        before.activityRunStartedAt == null
+          ? null
+          : DateTime.formatIso(before.activityRunStartedAt),
+      state: "waiting",
+      reason: "command",
+      evidence: { kind: "command_record" },
+      since: at,
+      lastProgressAt: at,
+    } as const;
+    const record = {
+      type: "thread.activity.record",
+      commandId: CommandId.make("observe-thread"),
+      threadId,
+      workActivity,
+    } as const;
+    yield* TestClock.adjust("1 minute");
+    const stale = yield* orchestrator.dispatch({
+      ...record,
+      commandId: CommandId.make("observe-wrong-run"),
+      workActivity: { ...workActivity, runId: RunId.make("another-run") },
+    });
+    assert.isEmpty(stale.storedEvents);
+    const observed = yield* orchestrator.dispatch(record);
+    const current = (yield* store.getThreadShell(threadId))!;
+    assert.deepEqual(current, { ...before, workActivity });
+    const projection = yield* store.getThreadProjection(threadId);
+    assert.deepEqual(
+      ProjectionStore.threadShellFromProjection(projection).workActivity,
+      workActivity,
+    );
+    assert.deepEqual(projection.runs, [parentRun]);
+    assert.lengthOf(projection.messages, 1);
+
+    const now = yield* DateTime.now;
+    const sink = yield* EventSink.EventSinkV2;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("end-observed-run"),
+          type: "run.updated",
+          threadId,
+          runId: parentRun.id,
+          occurredAt: now,
+          payload: { ...parentRun, status: "completed", completedAt: now },
+        },
+      ],
+    });
+    const raced = yield* sink.commitCommand({
+      commandId: CommandId.make("observe-during-settlement"),
+      commandType: record.type,
+      threadId,
+      acceptedAt: now,
+      expectedActivitySequence: observed.sequence,
+      events: [{ ...observed.storedEvents[0]!.event, id: EventId.make("late-observation") }],
+      effects: [],
+    });
+    assert.isEmpty(raced.storedEvents);
+    assert.deepEqual((yield* store.getThreadShell(threadId))?.updatedAt, now);
+    const late = yield* orchestrator.dispatch({
+      ...record,
+      commandId: CommandId.make("observe-settled"),
+    });
+    assert.isEmpty(late.storedEvents);
+    assert.isUndefined((yield* store.getThreadShell(threadId))?.workActivity);
+    const ended = yield* store.getThreadProjection(threadId);
+    assert.isUndefined(ProjectionStore.threadShellFromProjection(ended).workActivity);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("provider-native observations follow the runless root turn", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const { parentThreadId, task } = yield* startDelegatedTask;
+    const threadId = ThreadId.make("thread:native-worker");
+    const nodeId = NodeId.make("node:native-root");
+    const nativeId = NodeId.make("node:native-worker");
+    const now = yield* DateTime.now;
+    yield* store.apply({
+      id: EventId.make("native-worker"),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: {
+        ...(yield* store.getThread(task.childThreadId!)),
+        id: threadId,
+        creationSource: "provider",
+        forkedFrom: { type: "node", nodeId: nativeId },
+      },
+    });
+    yield* store.apply({
+      id: EventId.make("native-subagent"),
+      type: "subagent.updated",
+      threadId: parentThreadId,
+      occurredAt: now,
+      payload: {
+        ...task,
+        id: nativeId,
+        origin: "provider_native",
+        childThreadId: threadId,
+        status: "running",
+      },
+    });
+    const open = yield* store.listOpenDelegatedTasks();
+    assert.sameMembers(
+      open.map((row) => row.id),
+      [task.id, nativeId],
+    );
+    const startRoot = (startedAt: DateTime.Utc) =>
+      store.apply({
+        id: EventId.make(`root:${DateTime.formatIso(startedAt)}`),
+        type: "node.updated",
+        threadId,
+        occurredAt: startedAt,
+        payload: {
+          id: nodeId,
+          threadId,
+          runId: null,
+          parentNodeId: null,
+          rootNodeId: nodeId,
+          kind: "root_turn",
+          status: "running",
+          countsForRun: false,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt,
+          completedAt: null,
+        },
+      });
+    yield* startRoot(now);
+    const at = DateTime.formatIso(now);
+    const record = {
+      type: "thread.activity.record",
+      commandId: CommandId.make("observe-native"),
+      threadId,
+      workActivity: {
+        runId: null,
+        startedAt: at,
+        state: "waiting",
+        reason: "command",
+        evidence: { kind: "command_record" },
+        since: at,
+        lastProgressAt: at,
+      },
+    } as const;
+    yield* orchestrator.dispatch(record);
+    assert.deepEqual((yield* store.getThreadShell(threadId))?.workActivity, record.workActivity);
+    yield* TestClock.adjust("1 minute");
+    yield* startRoot(yield* DateTime.now);
+    const late = yield* orchestrator.dispatch({
+      ...record,
+      commandId: CommandId.make("late-native"),
+    });
+    assert.isEmpty(late.storedEvents);
+    assert.isUndefined((yield* store.getThreadShell(threadId))?.workActivity);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("wakes the parent once when its delegated task asks a question", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

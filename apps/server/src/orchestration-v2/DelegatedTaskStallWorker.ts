@@ -3,6 +3,7 @@ import {
   MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
 import { reportLabel } from "@t3tools/provider-core/server/notification";
@@ -82,7 +83,7 @@ function stallWakeText(
 }
 
 const sameActivity = (
-  previous: OrchestrationV2Subagent["activity"],
+  previous: OrchestrationV2Subagent["activity"] | OrchestrationV2ThreadShell["workActivity"],
   next: DelegatedTaskActivity.DelegatedTaskActivityResult,
 ) =>
   previous?.state === next.state &&
@@ -95,8 +96,7 @@ const sameActivity = (
   (next.evidence.kind !== "stop_unresponsive" ||
     (previous.evidence.kind === "stop_unresponsive" &&
       previous.evidence.detectedAt === next.evidence.detectedAt)) &&
-  previous.reason === next.reason &&
-  previous.label === next.label;
+  previous.reason === next.reason;
 
 export const makeSweep = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -123,9 +123,24 @@ export const makeSweep = Effect.gen(function* () {
 
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event: OrchestrationV2DomainEvent) => {
-      if (event.type !== "subagent.updated" || event.payload.origin !== "app_owned") {
+      if (event.cleanup === true) return Effect.void;
+      if (event.type !== "subagent.updated") {
+        if (
+          event.type === "run.created" ||
+          event.type === "run.updated" ||
+          event.type === "runtime-request.updated" ||
+          (event.type === "node.updated" &&
+            event.payload.kind === "root_turn" &&
+            event.payload.runId === null) ||
+          (event.type === "turn-item.updated" &&
+            (event.payload.type === "command_execution" ||
+              event.payload.type === "run_interrupt_request" ||
+              event.payload.type === "run_interrupt_result"))
+        )
+          return due.invalidate;
         return Effect.void;
       }
+      if (event.payload.origin !== "app_owned") return due.invalidate;
       const task = event.payload;
       // A settled task cannot be nudged, so a wake still queued for it is stale.
       const settled = ["completed", "failed", "cancelled", "interrupted"].includes(task.status);
@@ -145,20 +160,68 @@ export const makeSweep = Effect.gen(function* () {
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
 
-  const sweepTask = Effect.fnUntraced(function* (
-    task: OrchestrationV2Subagent,
-    childUpdatedAtMs: number,
+  const recordThread = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    evaluation: DelegatedTaskActivity.DelegatedTaskEvaluation,
     nowMs: number,
   ) {
+    const previous = thread.workActivity;
+    if (
+      thread.activityRunStatus == null ||
+      (previous !== undefined &&
+        sameActivity(previous, evaluation) &&
+        evaluation.lastProgressAtMs - Date.parse(previous.lastProgressAt) < ACTIVITY_REFRESH_MS)
+    )
+      return;
+    yield* orchestrator.dispatch({
+      type: "thread.activity.record",
+      commandId: CommandId.make(`server:thread-activity:${thread.id}:${nowMs}`),
+      threadId: thread.id,
+      workActivity: {
+        runId: thread.activeRunId,
+        startedAt:
+          thread.activityRunStartedAt == null
+            ? null
+            : DateTime.formatIso(thread.activityRunStartedAt),
+        state: evaluation.state,
+        reason: evaluation.reason,
+        evidence: evaluation.evidence,
+        progressSource: evaluation.progressSource,
+        since: DateTime.formatIso(DateTime.makeUnsafe(evaluation.sinceMs)),
+        lastProgressAt: DateTime.formatIso(DateTime.makeUnsafe(evaluation.lastProgressAtMs)),
+      },
+    });
+  });
+
+  const sweepThread = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    shell: OrchestrationV2ThreadShell | undefined,
+    nowMs: number,
+    task?: OrchestrationV2Subagent,
+  ) {
+    // A delegate may still have background work after its foreground run ends.
+    const thread = shell ?? (yield* projections.getThreadShell(threadId));
+    if (thread === null) return { acted: false, dueAtMs: Infinity };
+    const evaluation = yield* activity.evaluate(thread, task);
+    if (evaluation === undefined) return { acted: false, dueAtMs: Infinity };
+    yield* recordThread(thread, evaluation, nowMs).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("recording thread activity failed", { threadId, cause }),
+      ),
+    );
+    const nextBoundary =
+      evaluation.thresholdMs === null ||
+      evaluation.state === "quiet" ||
+      evaluation.reason === "approval" ||
+      evaluation.reason === "question"
+        ? Infinity
+        : evaluation.lastProgressAtMs + evaluation.thresholdMs;
+    if (task === undefined) return { acted: false, dueAtMs: nextBoundary };
     const rowProgressMs =
       task.lastProgressAt === undefined ? undefined : DateTime.toEpochMillis(task.lastProgressAt);
-    // After a restart the in-memory output clock is empty; the durable child update stands in.
-    const floorMs = Math.max(rowProgressMs ?? 0, childUpdatedAtMs);
-    const evaluation = yield* activity.evaluate(task, floorMs);
-    if (evaluation === undefined) return { acted: false, dueAtMs: Infinity };
     let acted = false;
-
-    const changed = !sameActivity(task.activity, evaluation);
+    const taskLabel = task.origin === "app_owned" ? evaluation.label : undefined;
+    const changed = !sameActivity(task.activity, evaluation) || task.activity?.label !== taskLabel;
     const moved = evaluation.lastProgressAtMs - (rowProgressMs ?? 0) >= ACTIVITY_REFRESH_MS;
     if (changed || moved) {
       acted = true;
@@ -173,11 +236,14 @@ export const makeSweep = Effect.gen(function* () {
           evidence: evaluation.evidence,
           progressSource: evaluation.progressSource,
           ...(evaluation.reason === undefined ? {} : { reason: evaluation.reason }),
-          ...(evaluation.label === undefined ? {} : { label: evaluation.label }),
+          ...(taskLabel === undefined ? {} : { label: taskLabel }),
           since: DateTime.makeUnsafe(evaluation.sinceMs),
         },
       });
     }
+
+    // Provider-native agents are controlled by their provider, never by a T3 wake.
+    if (task.origin !== "app_owned") return { acted, dueAtMs: nextBoundary };
 
     if (task.activity?.state === "quiet" && evaluation.state !== "quiet") {
       acted = true;
@@ -187,7 +253,7 @@ export const makeSweep = Effect.gen(function* () {
     const threshold = evaluation.thresholdMs;
     if (threshold === null) return { acted, dueAtMs: Infinity };
     // The next possible change is the quiet boundary; quiet tasks wait for their next wake.
-    let dueAtMs = evaluation.lastProgressAtMs + threshold;
+    let dueAtMs = nextBoundary;
     if (evaluation.state !== "quiet" || !evaluation.open || evaluation.childRunId === null) {
       return { acted, dueAtMs };
     }
@@ -242,26 +308,50 @@ export const makeSweep = Effect.gen(function* () {
     const nowMs = yield* Effect.map(DateTime.now, DateTime.toEpochMillis);
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
-    const open = yield* projections.listOpenDelegatedTasks();
-    let acted = false;
-    let dueAtMs = Infinity;
-    for (const { task, childUpdatedAtMs } of open) {
-      const result = yield* sweepTask(task, childUpdatedAtMs, nowMs).pipe(
+    const open = yield* projections
+      .listOpenDelegatedTasks()
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("listing active subagents failed", { error }).pipe(
+            Effect.as(undefined),
+          ),
+        ),
+      );
+    const snapshot = yield* projections
+      .getShellSnapshot({ activityCandidatesOnly: true })
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("listing active threads failed", { cause }).pipe(Effect.as(undefined)),
+        ),
+      );
+    const live = new Map<ThreadId, OrchestrationV2ThreadShell>();
+    if (snapshot !== undefined) {
+      for (const thread of [...snapshot.threads, ...snapshot.archivedThreads]) {
+        if (thread.activityRunStatus != null) live.set(thread.id, thread);
+      }
+    }
+    let acted = snapshot === undefined || open === undefined;
+    let dueAtMs = open?.length === 0 && live.size === 0 ? Infinity : nowMs + ACTIVITY_REFRESH_MS;
+    const inspect = Effect.fnUntraced(function* (id: ThreadId, task?: OrchestrationV2Subagent) {
+      const result = yield* sweepThread(id, live.get(id), nowMs, task).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning("sweeping a delegated task for stalls failed", {
-            taskId: task.id,
-            cause,
-          }).pipe(Effect.as({ acted: true, dueAtMs: Infinity })),
+          Effect.logWarning("checking thread activity failed", { threadId: id, cause }).pipe(
+            Effect.as({ acted: true, dueAtMs: Infinity }),
+          ),
         ),
       );
       acted ||= result.acted;
       dueAtMs = Math.min(dueAtMs, result.dueAtMs);
+    });
+    for (const task of open ?? []) {
+      if (task.childThreadId === null) continue;
+      yield* inspect(task.childThreadId, task);
+      live.delete(task.childThreadId);
     }
+    for (const id of live.keys()) yield* inspect(id);
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
-    // Open tasks still refresh their recorded progress once a minute.
-    const refreshAtMs = open.length === 0 ? Infinity : nowMs + ACTIVITY_REFRESH_MS;
-    yield* due.record(readVersion, Math.min(dueAtMs, refreshAtMs), nowMs);
+    yield* due.record(readVersion, dueAtMs, nowMs);
   });
 });
 

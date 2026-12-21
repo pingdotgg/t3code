@@ -1,13 +1,16 @@
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
-import type {
-  OrchestrationV2DelegatedTaskActivityReason,
-  OrchestrationV2DelegatedTaskActivityState,
-  OrchestrationV2Subagent,
+import {
+  matchesActivityRun,
+  type OrchestrationV2DelegatedTaskActivityReason,
+  type OrchestrationV2DelegatedTaskActivityState,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import type { ThreadSubagentOverviewRow } from "./threadSubagents.ts";
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
 
 type EvidenceRow = Pick<OrchestrationV2Subagent, "status" | "activity" | "lastProgressAt"> & {
@@ -54,6 +57,39 @@ export function delegatedTaskEvidence(row: EvidenceRow | undefined): DelegatedTa
     lastProgressAtMs:
       row.lastProgressAt === undefined ? null : DateTime.toEpochMillis(row.lastProgressAt),
   };
+}
+
+/** A native child can reuse the same thread with no run ID. Its start time scopes the sample. */
+export function threadWorkEvidence(
+  shell: OrchestrationV2ThreadShell | null | undefined,
+): DelegatedTaskEvidence | null {
+  if (!shell?.workActivity || !matchesActivityRun(shell, shell.workActivity)) return null;
+  const activity = shell.workActivity;
+  return {
+    state: activity.state,
+    observation: activity.evidence,
+    reason: activity.reason,
+    label: undefined,
+    sinceMs: Date.parse(activity.since),
+    lastProgressAtMs: Date.parse(activity.lastProgressAt),
+  };
+}
+
+export function subagentWorkEvidence(
+  row: Pick<ThreadSubagentOverviewRow, "active" | "childShell" | "subagent">,
+): DelegatedTaskEvidence | null {
+  if (!row.active) return null;
+  return row.childShell === null
+    ? delegatedTaskEvidence(row.subagent ?? undefined)
+    : threadWorkEvidence(row.childShell);
+}
+
+export function threadWorkText(
+  evidence: DelegatedTaskEvidence,
+  nowMs: number,
+  resolve: M = mSource,
+): string {
+  return `${delegatedTaskStateText(evidence, resolve)} · ${delegatedTaskRecencyText(evidence, nowMs, resolve)}`;
 }
 
 /** The evidence a summary line should show: a quiet task first, else the most recent progress. */

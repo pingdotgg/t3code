@@ -1,6 +1,7 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
+  matchesActivityRun,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
@@ -882,12 +883,9 @@ export interface ProjectionStoreV2Shape {
   readonly getShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, ProjectionStoreV2Error>;
-  /** App-owned tasks still running, each with its child thread's durable last update. */
+  /** Open app-owned and provider-native tasks with a local child thread. */
   readonly listOpenDelegatedTasks: () => Effect.Effect<
-    ReadonlyArray<{
-      readonly task: OrchestrationV2Subagent;
-      readonly childUpdatedAtMs: number;
-    }>,
+    ReadonlyArray<OrchestrationV2Subagent>,
     ProjectionStoreV2Error
   >;
   readonly getPendingHandoffSnapshot: () => Effect.Effect<
@@ -2321,6 +2319,15 @@ const runlessWorkActivityStatus = (
 ): NonNullable<OrchestrationV2ThreadShell["activityRunStatus"]> | null =>
   status === "pending" ? "starting" : status === "running" || status === "waiting" ? status : null;
 
+function withWorkActivity(
+  shell: OrchestrationV2ThreadShell,
+  workActivity: OrchestrationV2ThreadShell["workActivity"],
+): OrchestrationV2ThreadShell {
+  return workActivity !== undefined && matchesActivityRun(shell, workActivity)
+    ? { ...shell, workActivity }
+    : shell;
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -2424,7 +2431,7 @@ export function threadShellFromProjection(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
   });
-  return {
+  const shell: OrchestrationV2ThreadShell = {
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
     id: projection.thread.id,
@@ -2553,6 +2560,7 @@ export function threadShellFromProjection(
     limitRecovery: projection.thread.limitRecovery ?? null,
     deletedAt: projection.thread.deletedAt,
   };
+  return withWorkActivity(shell, projection.thread.workActivity);
 }
 
 function providerInstanceHistoryForShell(input: {
@@ -2739,7 +2747,7 @@ function shellFromState(input: {
   readonly state: ShellThreadState;
   readonly visibleItemCount: number;
 }): OrchestrationV2ThreadShell {
-  return {
+  const shell: OrchestrationV2ThreadShell = {
     createdBy: input.state.thread.createdBy,
     creationSource: input.state.thread.creationSource,
     id: input.state.thread.id,
@@ -2841,6 +2849,7 @@ function shellFromState(input: {
     limitRecovery: input.state.thread.limitRecovery ?? null,
     deletedAt: input.state.thread.deletedAt,
   };
+  return withWorkActivity(shell, input.state.thread.workActivity);
 }
 
 // Dynamic tool output the client renders inline (HTML, MCP apps, viewed images, delegated
@@ -13664,24 +13673,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       function* () {
         const rows = yield* sql<{
           readonly payload_json: string;
-          readonly child_updated_at: string;
         }>`
-          SELECT task.payload_json, child.updated_at AS child_updated_at
+          SELECT task.payload_json
           FROM orchestration_v2_projection_subagents AS task
           INNER JOIN orchestration_v2_projection_threads AS child
             ON child.thread_id = task.child_thread_id
-          WHERE task.origin = 'app_owned'
+          WHERE task.origin IN ('app_owned', 'provider_native')
             AND task.status IN ('pending', 'running', 'waiting')
             AND child.deleted_at IS NULL
         `;
-        return yield* Effect.forEach(rows, (row) =>
-          decodeSubagentPayload(row.payload_json).pipe(
-            Effect.map((task) => ({
-              task,
-              childUpdatedAtMs: Date.parse(row.child_updated_at),
-            })),
-          ),
-        );
+        return yield* Effect.forEach(rows, (row) => decodeSubagentPayload(row.payload_json));
       },
       Effect.mapError(shellSnapshotReadError),
     );

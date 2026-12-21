@@ -1,3 +1,6 @@
+import { threadWorkEvidence } from "@t3tools/client-runtime/state/delegated-task-evidence";
+import { useQuietThreadShell } from "~/state/entities";
+import { ThreadWorkActivityLine } from "./ThreadWorkActivityLine";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import {
   type WorkEntryIconName,
@@ -395,7 +398,8 @@ export function WorkDisclosure({
 }
 
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
-  const { onToggleWorkGroup } = use(TimelineRowCtx);
+  const { onToggleWorkGroup, threadRef, activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const evidence = threadWorkEvidence(useQuietThreadShell(threadRef)?.source);
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
@@ -440,6 +444,11 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
           <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
         ) : null}
       </div>
+      {!shimmer && evidence ? (
+        <span className="block px-1">
+          <ThreadWorkActivityLine evidence={evidence} environmentId={activeThreadEnvironmentId} />
+        </span>
+      ) : null}
     </div>
   );
 }

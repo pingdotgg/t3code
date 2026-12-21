@@ -629,7 +629,59 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+export const OrchestrationV2DelegatedTaskActivityState = Schema.Literals([
+  "active",
+  "waiting",
+  "quiet",
+]);
+export type OrchestrationV2DelegatedTaskActivityState =
+  typeof OrchestrationV2DelegatedTaskActivityState.Type;
+
+export const OrchestrationV2DelegatedTaskActivityReason = Schema.Literals([
+  "command",
+  "background_task",
+  "child_task",
+  "question",
+  "approval",
+]);
+export type OrchestrationV2DelegatedTaskActivityReason =
+  typeof OrchestrationV2DelegatedTaskActivityReason.Type;
+
+export const OrchestrationV2DelegatedTaskProgressSource = Schema.Literals([
+  "thread_update",
+  "command_output",
+  "command_update",
+  "background_task",
+  "child_task",
+  "process_cpu",
+]);
+
+/** Evidence is independent of the quiet timer. A command record alone cannot prove liveness. */
+export const OrchestrationV2DelegatedTaskEvidence = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("command_process"),
+    firstSeenAt: IsoDateTime,
+    sampledAt: IsoDateTime,
+  }),
+  Schema.Struct({ kind: Schema.Literal("stop_unresponsive"), detectedAt: IsoDateTime }),
+  Schema.Struct({ kind: Schema.Literals(["command_record", "dependency", "progress", "unknown"]) }),
+]);
+
+/** Run-scoped observations travel on thread shells without command arguments or output. */
+export const OrchestrationV2ThreadWorkActivity = Schema.Struct({
+  runId: Schema.NullOr(RunId),
+  startedAt: Schema.NullOr(IsoDateTime),
+  state: OrchestrationV2DelegatedTaskActivityState,
+  reason: Schema.optional(OrchestrationV2DelegatedTaskActivityReason),
+  evidence: OrchestrationV2DelegatedTaskEvidence,
+  progressSource: Schema.optional(OrchestrationV2DelegatedTaskProgressSource),
+  since: IsoDateTime,
+  lastProgressAt: IsoDateTime,
+});
+export type OrchestrationV2ThreadWorkActivity = typeof OrchestrationV2ThreadWorkActivity.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
+  workActivity: Schema.optional(OrchestrationV2ThreadWorkActivity),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -1202,44 +1254,6 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
   stopCount: Schema.optional(NonNegativeInt),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
-
-export const OrchestrationV2DelegatedTaskActivityState = Schema.Literals([
-  "active",
-  "waiting",
-  "quiet",
-]);
-export type OrchestrationV2DelegatedTaskActivityState =
-  typeof OrchestrationV2DelegatedTaskActivityState.Type;
-
-export const OrchestrationV2DelegatedTaskActivityReason = Schema.Literals([
-  "command",
-  "background_task",
-  "child_task",
-  "question",
-  "approval",
-]);
-export type OrchestrationV2DelegatedTaskActivityReason =
-  typeof OrchestrationV2DelegatedTaskActivityReason.Type;
-
-export const OrchestrationV2DelegatedTaskProgressSource = Schema.Literals([
-  "thread_update",
-  "command_output",
-  "command_update",
-  "background_task",
-  "child_task",
-  "process_cpu",
-]);
-
-/** Evidence is independent of the quiet timer. A command record alone cannot prove liveness. */
-export const OrchestrationV2DelegatedTaskEvidence = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("command_process"),
-    firstSeenAt: IsoDateTime,
-    sampledAt: IsoDateTime,
-  }),
-  Schema.Struct({ kind: Schema.Literal("stop_unresponsive"), detectedAt: IsoDateTime }),
-  Schema.Struct({ kind: Schema.Literals(["command_record", "dependency", "progress", "unknown"]) }),
-]);
 
 /** What a delegated child is doing now. Clients tick "quiet for N" locally from `since`. */
 export const OrchestrationV2DelegatedTaskActivity = Schema.Struct({
@@ -2807,6 +2821,7 @@ export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
 export const OrchestrationV2ThreadShell = Schema.Struct({
+  workActivity: Schema.optional(OrchestrationV2ThreadWorkActivity),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -2907,7 +2922,21 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
 });
 export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
 
+// A provider-native child may have no run ID. Its root turn's start still scopes the sample.
+export function matchesActivityRun(
+  shell: OrchestrationV2ThreadShell,
+  activity: OrchestrationV2ThreadWorkActivity,
+) {
+  return (
+    shell.activityRunStatus != null &&
+    shell.activeRunId === activity.runId &&
+    (shell.activityRunStartedAt == null ? null : DateTime.formatIso(shell.activityRunStartedAt)) ===
+      activity.startedAt
+  );
+}
+
 export const OrchestrationV2ThreadShellPatch = Schema.Struct({
+  workActivity: OrchestrationV2ThreadShell.fields.workActivity,
   createdBy: Schema.optionalKey(OrchestrationV2ThreadShell.fields.createdBy),
   creationSource: Schema.optionalKey(OrchestrationV2ThreadShell.fields.creationSource),
   projectId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.projectId),
@@ -4453,6 +4482,12 @@ const OrchestrationV2InternalCommand = Schema.Union([
         }),
       }),
     ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.activity.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    workActivity: OrchestrationV2ThreadWorkActivity,
   }),
   /**
    * Records a delegated task's derived activity on its parent's row. Internal so only the

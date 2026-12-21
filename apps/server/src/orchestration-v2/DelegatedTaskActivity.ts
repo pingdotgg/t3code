@@ -1,5 +1,7 @@
 import {
   isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2DelegatedTaskActivity,
   type OrchestrationV2Subagent,
   type RunId,
@@ -145,13 +147,9 @@ const truncate = (text: string) =>
 export class DelegatedTaskActivity extends Context.Service<
   DelegatedTaskActivity,
   {
-    /**
-     * `floorMs` is the progress already recorded on the parent row, so progress never moves
-     * backwards after a restart empties the in-memory output clock.
-     */
     readonly evaluate: (
-      task: OrchestrationV2Subagent,
-      floorMs?: number,
+      thread: OrchestrationV2ThreadShell,
+      task?: OrchestrationV2Subagent,
     ) => Effect.Effect<DelegatedTaskEvaluation | undefined>;
   }
 >()("t3/orchestration-v2/DelegatedTaskActivity") {}
@@ -162,10 +160,17 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const processes = yield* DelegatedTaskProcessEvidence.DelegatedTaskProcessEvidence;
 
-  const read = Effect.fnUntraced(function* (task: OrchestrationV2Subagent, floorMs?: number) {
-    if (task.childThreadId === null) return undefined;
-    const child = yield* projections.getThreadShell(task.childThreadId);
-    if (child === null) return undefined;
+  const read = Effect.fnUntraced(function* (
+    child: OrchestrationV2ThreadShell,
+    task?: OrchestrationV2Subagent,
+  ) {
+    // A live shell carries only the observation for its current run. The parent's
+    // durable task row can outlive a run while background work is still open.
+    const previous = child.workActivity;
+    const previousMs = previous === undefined ? undefined : Date.parse(previous.lastProgressAt);
+    const taskMs =
+      task?.lastProgressAt === undefined ? undefined : DateTime.toEpochMillis(task.lastProgressAt);
+    const floorMs = Math.max(previousMs ?? 0, taskMs ?? 0);
     const nowMs = yield* Effect.map(DateTime.now, DateTime.toEpochMillis);
     const preferences = yield* settings.getSettings;
     const configured = Duration.toMillis(preferences.delegatedTaskStallThreshold);
@@ -187,18 +192,36 @@ const make = Effect.gen(function* () {
 
     const work: Array<DelegatedTaskWork> = [];
     let outputTail: string | undefined;
-    if (child.activeRunId !== null) {
+    const runless =
+      child.activeRunId === null &&
+      child.activityRunStatus != null &&
+      isProviderNativeSubagentThread(child);
+    const commandRunId =
+      child.activeRunId ??
+      (child.activityRunStatus === "waiting" && !runless ? child.latestRunId : null);
+    if (commandRunId !== null || runless) {
       const { turnItems } = yield* projections.getThreadRecords(child.id, ["turnItems"], {
-        turnItemRunId: child.activeRunId,
+        ...(commandRunId === null ? {} : { turnItemRunId: commandRunId }),
         turnItemTypes: ["command_execution"],
         turnItemStatuses: ["pending", "running", "waiting"],
       });
       for (const item of turnItems) {
-        if (item.type !== "command_execution" || item.monitor === true) continue;
+        if (
+          item.type !== "command_execution" ||
+          item.monitor === true ||
+          item.runId !== commandRunId
+        )
+          continue;
         if (item.status !== "running" && item.status !== "waiting" && item.status !== "pending") {
           continue;
         }
         const startedMs = DateTime.toEpochMillis(item.startedAt ?? item.updatedAt);
+        if (
+          runless &&
+          child.activityRunStartedAt != null &&
+          startedMs < DateTime.toEpochMillis(child.activityRunStartedAt)
+        )
+          continue;
         const label = truncate(item.input.trim());
         work.push({ reason: "command", label, sinceMs: startedMs });
         // The hub also retains finished commands. Never attach an earlier command's
@@ -210,7 +233,7 @@ const make = Effect.gen(function* () {
       }
     }
 
-    let holdsWork = child.activeRunId !== null;
+    let holdsWork = child.activeRunId !== null || child.activityRunStatus != null;
     let needsUserActionSinceMs: number | undefined;
     for (const background of child.pendingBackgroundTasks ?? []) {
       if (background.needsUserAction === true) {
@@ -237,10 +260,11 @@ const make = Effect.gen(function* () {
     }
 
     const nested: Array<number> = [];
-    const { subagents } = yield* projections.getThreadRecords(child.id, ["subagents"]);
+    const { subagents } = yield* projections.getThreadRecords(child.id, ["subagents"], {
+      subagentStatuses: ["pending", "running", "waiting"],
+    });
     for (const grandchildTask of subagents) {
       if (
-        grandchildTask.origin !== "app_owned" ||
         grandchildTask.childThreadId === null ||
         !isOrchestrationV2WorkActive(grandchildTask.status)
       ) {
@@ -296,14 +320,15 @@ const make = Effect.gen(function* () {
     const derived = deriveDelegatedTaskActivity({
       nowMs,
       thresholdMs,
-      lastProgressAtMs: Math.max(progressAtMs, floorMs ?? 0),
-      previousProgressAtMs:
-        task.lastProgressAt === undefined ? undefined : DateTime.toEpochMillis(task.lastProgressAt),
+      lastProgressAtMs: Math.max(progressAtMs, floorMs),
+      previousProgressAtMs: taskMs === undefined && previousMs === undefined ? undefined : floorMs,
       blocked,
       stop,
       progressSource:
-        floorMs !== undefined && floorMs > progressAtMs
-          ? task.activity?.progressSource
+        floorMs > progressAtMs
+          ? previousMs === floorMs
+            ? previous?.progressSource
+            : task?.activity?.progressSource
           : progressSource,
       work,
       nestedProgressAtMs: nested,
@@ -331,11 +356,11 @@ const make = Effect.gen(function* () {
 
   const evaluate: DelegatedTaskActivity["Service"]["evaluate"] = Effect.fn(
     "DelegatedTaskActivity.evaluate",
-  )(function* (task, floorMs) {
-    return yield* read(task, floorMs).pipe(
+  )(function* (thread, task) {
+    return yield* read(thread, task).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("evaluating delegated task activity failed", {
-          taskId: task.id,
+        Effect.logWarning("evaluating thread activity failed", {
+          threadId: thread.id,
           cause,
         }).pipe(Effect.as(undefined)),
       ),
