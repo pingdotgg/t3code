@@ -1154,7 +1154,7 @@ const maxThoughtPrefix = 1024;
 
 function firstSentence(text: string): string | undefined {
   // CJK sentences end in full-width marks with no space after them.
-  const end = /[.?!؟۔।॥]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
+  const end = /(?<!(?:^|\s)["'“‘])[.?!؟۔।॥]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
   return end ? text.slice(0, end.index + end[0].length) : undefined;
 }
 
