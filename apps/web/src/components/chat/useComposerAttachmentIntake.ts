@@ -37,11 +37,12 @@ import {
   rememberComposerImageSource,
 } from "./composerAttachmentFiles";
 import {
-  fileAttachmentTooLargeMessage,
   formatAttachmentSize,
+  uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform, randomUUID } from "~/lib/utils";
+import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
 import {
   nextPastedTextFileName,
   pastedTextDisposition,
@@ -83,6 +84,7 @@ export function useComposerAttachmentIntake(input: {
   readonly attachmentTargetKey: string;
   readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly fileStagingLimit: number | null;
+  readonly indirectUploadRoute: IndirectUploadRoute | null;
   /** Attachments the message keeps outside the draft, such as a queued message's while it is edited. */
   readonly existingAttachmentNames?: ReadonlyArray<string> | undefined;
   readonly promptRef: ChatComposerProps["promptRef"];
@@ -117,6 +119,7 @@ export function useComposerAttachmentIntake(input: {
     attachmentTargetKey,
     attachmentDraftTarget,
     fileStagingLimit,
+    indirectUploadRoute,
     existingAttachmentNames,
     promptRef,
     composerImagesRef,
@@ -233,7 +236,12 @@ export function useComposerAttachmentIntake(input: {
           continue;
         }
         if (file.size > fileStagingLimit) {
-          error = fileAttachmentTooLargeMessage(file.name, fileStagingLimit, m);
+          error = uploadTooLargeMessage(
+            { name: file.name, sizeBytes: file.size },
+            fileStagingLimit,
+            indirectUploadRoute,
+            m,
+          );
           continue;
         }
         const attachmentFile =
