@@ -1015,14 +1015,15 @@ it.layer(
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(["line editor", "quiet", "slow startup", "interrupt", "close"] as const)(
+  it.effect.each(["editor", "quiet", "slow startup", "interrupt", "close"] as const)(
     "holds a script until the shell reads commands, while keys still reach a startup prompt (%s)",
     (outcome) =>
       Effect.gen(function* () {
-        // Whether the shell, and not a program its startup files run, would read input now.
-        let shellReads = false;
+        // How the shell reads once its startup files are done; `null` while they run.
+        let shellReads: "editor" | "line" | null = null;
         const { manager, ptyAdapter } = yield* createManager(5, {
-          shellReadsInput: () => Effect.sync(() => shellReads),
+          shellReadsInput: (_, quiet) =>
+            Effect.sync(() => shellReads === "editor" || (quiet && shellReads === "line")),
         });
         yield* manager.open(openInput());
         const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
@@ -1046,19 +1047,21 @@ it.layer(
         }
         // A waiting script keeps an otherwise idle terminal open.
         yield* manager.closeIdle(target);
-        if (outcome === "line editor") {
-          // The startup program's own prompt turns bracketed paste on; the shell's does later.
-          shell.emitData("Install? \x1b[?20");
-          shell.emitData("04h");
+        if (outcome === "editor") {
+          // Output that never pauses must not put off the look at a line editor.
+          shell.emitData("Install? ");
           yield* TestClock.adjust("10 seconds");
           expect(shell.writes).toEqual(["y\r"]);
-          shellReads = true;
-          shell.emitData("\x1b[?2004l$ \x1b[?2004h");
+          shellReads = "editor";
+          for (let tick = 0; tick < 4; tick++) {
+            shell.emitData("tick\n");
+            yield* TestClock.adjust("200 millis");
+          }
         } else {
           // Longer than any deadline: the terminal's own buffer kept the script before.
           if (outcome === "slow startup") yield* TestClock.adjust("5 minutes");
           expect(shell.writes).toEqual(["y\r"]);
-          shellReads = true;
+          shellReads = "line";
           shell.emitData("$ ");
           yield* TestClock.adjust("2 seconds");
           expect(shell.writes).toEqual(["y\r"]);

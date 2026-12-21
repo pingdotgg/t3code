@@ -1091,15 +1091,8 @@ function deriveSubprocessInspectResult(
   };
 }
 
-// Line editors (zsh, fish, nu, bash 5.1+) turn bracketed paste on while they read a command.
-const BRACKETED_PASTE_ON = "\x1b[?2004h";
-const BRACKETED_PASTE_OFF = "\x1b[?2004l";
-
 /** One shell process until it first reads commands. */
 interface ShellStartup {
-  lineEditor: boolean;
-  /** The end of the last output, where a bracketed paste toggle may be split. */
-  carry: string;
   /** Output and typed input so far, and a signal done by the next of either or by exit. */
   activity: number;
   changed: Deferred.Deferred<void>;
@@ -2590,9 +2583,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           return mode === undefined || mode === "editor" || (quiet && mode === "line");
         }
         // Something the startup files left in front for good, such as tmux, ssh or a nested
-        // shell, takes the terminal raw and passes input on. A program reading whole lines is
-        // asking a question, and so is a shell that runs a command.
-        return quiet && mode !== "line" && !readers.some((reader) => reader.shellCommand);
+        // shell, takes the terminal raw and passes input on. A program reading lines or single
+        // keys is asking a question, and so is a shell that runs a command.
+        return (
+          quiet &&
+          (mode === undefined || mode === "editor") &&
+          !readers.some((reader) => reader.shellCommand)
+        );
       }).pipe(Effect.orElseSucceed(() => true)));
   const customSubprocessInspector = options.subprocessInspector;
   const acquireSubprocessInspector = (
@@ -2822,14 +2819,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return startup !== undefined && startup !== true && startup.waiting > 0;
   };
 
-  const trackShellStartup = (process: PtyAdapter.PtyProcess, data: string) => {
+  const trackShellStartup = (process: PtyAdapter.PtyProcess) => {
     const startup = shellStartups.get(process);
     if (startup === undefined || startup === true) return;
-    const text = startup.carry + data;
-    startup.carry = text.slice(-(BRACKETED_PASTE_ON.length - 1));
-    const on = text.lastIndexOf(BRACKETED_PASTE_ON);
-    const off = text.lastIndexOf(BRACKETED_PASTE_OFF);
-    if (on !== off) startup.lineEditor = on > off;
     startup.activity += 1;
     Deferred.doneUnsafe(startup.changed, Effect.void);
   };
@@ -2845,9 +2837,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const ready = Deferred.makeUnsafe<"ready" | "cancelled" | "exited">();
     startup.ready = ready;
     let exited = false;
+    const gone = Deferred.makeUnsafe<void>();
     const live = () => !exited && session.process === process && session.status === "running";
     const stopExit = process.onExit(() => {
       exited = true;
+      Deferred.doneUnsafe(gone, Effect.void);
       Deferred.doneUnsafe(startup.changed, Effect.void);
     });
     startup.watch = yield* Effect.gen(function* () {
@@ -2855,13 +2849,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         const changed = Deferred.makeUnsafe<void>();
         startup.changed = changed;
         const mark = startup.activity;
-        // The toggle can be a startup program's own, so it only says when to look.
-        if (startup.lineEditor) {
-          if ((yield* shellReadsInput(process, false)) && startup.lineEditor) return;
-          yield* Effect.sleep(rawInputProbeSpacing);
-        }
+        if (yield* shellReadsInput(process, false)) return;
         const woken = yield* Deferred.await(changed).pipe(Effect.timeoutOption(shellQuietWait));
-        if (Option.isSome(woken) || startup.activity !== mark) continue;
+        // A prompt arrives as output, so look again then; steady output cannot put that off.
+        if (Option.isSome(woken) || startup.activity !== mark) {
+          yield* Deferred.await(gone).pipe(Effect.timeoutOption(rawInputProbeSpacing));
+          continue;
+        }
         if ((yield* shellReadsInput(process, true)) && startup.activity === mark) return;
       }
     }).pipe(
@@ -3941,8 +3935,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               // onExit may replay an exit immediately; accept it before subscribing.
               if (platform !== "win32") {
                 shellStartups.set(spawnResult.process, {
-                  lineEditor: false,
-                  carry: "",
                   activity: 0,
                   changed: Deferred.makeUnsafe<void>(),
                   ready: null,
@@ -3951,7 +3943,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 });
               }
               session.unsubscribeData = spawnResult.process.onData((data) => {
-                trackShellStartup(spawnResult.process, data);
+                trackShellStartup(spawnResult.process);
                 if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {
                   return;
                 }
