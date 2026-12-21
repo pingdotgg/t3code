@@ -15,6 +15,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useClientSettings } from "~/hooks/useSettings";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
 import {
   LARGE_TEXT_MAX_BYTES,
@@ -95,6 +96,7 @@ export default function LargeTextViewer(props: {
   readonly wordWrap?: boolean;
 }) {
   const gt = useGT();
+  const view = useOwnerWindow();
   const locale = useFormattingLocale();
   const countFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
@@ -327,12 +329,12 @@ export default function LargeTextViewer(props: {
     session.writing = true;
     try {
       const text = readContents(true);
-      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+      if (view.navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
         // Start the write within the copy gesture while the worker reads the full file.
         const data = text.then((value) => new Blob([value], { type: "text/plain" }));
         void data.catch(() => undefined);
         try {
-          await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
+          await view.navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
           session.writing = false;
           return;
         } catch {
