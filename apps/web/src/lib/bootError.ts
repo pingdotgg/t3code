@@ -225,7 +225,7 @@ function mountUpdateButton(
       : state.errorContext === "download"
         ? UPDATE_DOWNLOAD_FAILED
         : state.errorContext === "install"
-          ? UPDATE_INSTALL_FAILED
+          ? (state.message ?? UPDATE_INSTALL_FAILED)
           : "";
     if (failure === note.textContent) return;
     note.textContent = failure;
