@@ -976,10 +976,8 @@ it("does not paste at the end of a disabled code block", async () => {
     <Composer value={value} richTextEnabled skills={[]} disabled editorRef={editorRef} />,
   );
   const editor = editorIn(screen.container);
-  const clipboard = new DataTransfer();
-  clipboard.setData("text/plain", " should not appear");
   await act(async () => {
-    expect(editorRef.current?.pasteAtCodeBlockEnd(clipboard)).toBe(false);
+    expect(editorRef.current?.pasteAtCodeBlockEnd(" should not appear")).toBe(false);
   });
   expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
 });

@@ -22,6 +22,16 @@ interface ThreadNowDisclosureState {
 
 const ThreadNowDisclosureContext = createContext<ThreadNowDisclosureState | null>(null);
 
+export function ThreadNowDisclosureProvider({ children }: { readonly children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  return (
+    <ThreadNowDisclosureContext value={{ open, setOpen, panelId }}>
+      {children}
+    </ThreadNowDisclosureContext>
+  );
+}
+
 export function useThreadNowDisclosure(): ThreadNowDisclosureState {
   const ctx = use(ThreadNowDisclosureContext);
   const [fallbackOpen, setFallbackOpen] = useState(false);
