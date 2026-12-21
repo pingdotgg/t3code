@@ -282,6 +282,9 @@ function validateIndexExtensions(
   let offset = cursor.offset;
   while (offset < bodyEnd) {
     if (offset + 8 > bodyEnd) return false;
+    const firstByte = bytes[offset];
+    // Git treats any extension not starting with ASCII 'A'-'Z' as required.
+    if (firstByte === undefined || firstByte < 0x41 || firstByte > 0x5a) return false;
     if (unsafeExtensions.has(decoder.decode(bytes.subarray(offset, offset + 4)))) return false;
     offset += 8 + view.getUint32(offset + 4);
   }
