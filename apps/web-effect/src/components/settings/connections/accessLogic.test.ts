@@ -28,6 +28,16 @@ describe("Sharing & access parity with apps/web", () => {
       }).url;
     // A loopback page would make the other device dial itself; the code is shared instead.
     assert.isNull(share("http://localhost:6788/settings/access", true));
+    // Loopback and wildcard IPs in any spelling name this machine too.
+    for (const href of [
+      "http://127.0.0.2:3773/settings",
+      "http://[::ffff:127.0.0.1]:3773/settings",
+      "http://0.0.0.0:3773/settings",
+      "http://[::]:3773/settings",
+      "http://[::ffff:0.0.0.0]:3773/settings",
+    ]) {
+      assert.isNull(share(href, true), href);
+    }
     assert.isNull(share("http://192.168.1.20:3773/settings/access", false));
     assert.strictEqual(
       share("http://192.168.1.20:3773/settings/access", true),

@@ -1,6 +1,6 @@
 import type { AdvertisedEndpoint } from "@t3tools/contracts";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import { isLocalLoopbackHost, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 
 import { readUiState, UpdateUiState } from "../../../lib/appsWebUiState.ts";
@@ -36,9 +36,12 @@ export const isHostedAppPairingUrl = (value: string) => {
 export const currentOriginPairingUrl = (credential: string, href: string): string | null => {
   const url = new URL("/pair", href);
   // Every `.localhost` name resolves to loopback (RFC 6761), so it names the scanning device.
+  // WHATWG URL serializes IPv4-mapped IPv6 loopback (127.0.0.0/8) and wildcard (0.0.0.0) in hex.
   return (url.protocol !== "http:" && url.protocol !== "https:") ||
     isLocalLoopbackHost(url.hostname) ||
-    /(?:^|\.)localhost\.?$/u.test(url.hostname)
+    isWildcardHost(url.hostname) ||
+    /(?:^|\.)localhost\.?$/u.test(url.hostname) ||
+    /^\[::ffff:(?:7f[\da-f]{2}:|0:0\]$)/u.test(url.hostname)
     ? null
     : setPairingTokenOnUrl(url, credential).toString();
 };
