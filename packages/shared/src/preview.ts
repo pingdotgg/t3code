@@ -84,6 +84,9 @@ const ADDRESS_HOST_PATTERN = new RegExp(
   String.raw`^(?:${LOCALHOST_NAME}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$`,
   "i",
 );
+// user@domain and nothing else: no password, port, path or backslash, and a last label that starts
+// with a letter, so an IPv4 form such as alice@127.1 stays an address.
+const BARE_EMAIL_PATTERN = /^[^\s@:/?#\\]+@((?:[^\s@:/?#\\.]+\.)+\p{L}[^\s@:/?#\\.]*\.?)$/u;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
 const PROTOCOL_RELATIVE_AUTHORITY_PATTERN = /^\/\/[^/?#\\\s]/;
@@ -189,6 +192,10 @@ export function resolveAddressBarInput(
         });
       }
       // An unknown prefix such as "std::vector" or "re:invent" is text, not a scheme.
+      return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+    }
+    const emailDomain = protocolRelative ? undefined : BARE_EMAIL_PATTERN.exec(address)?.[1];
+    if (emailDomain !== undefined && !LOCALHOST_NAME_PATTERN.test(emailDomain)) {
       return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
     const authority = address.split(/[/?#]/, 1)[0] ?? "";
