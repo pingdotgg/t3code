@@ -4565,6 +4565,13 @@ const voiceDestinationChanges = Stream.unwrap(
   ),
 );
 
+/** apps/web's capture onError: the running recording failing on its own. */
+const voiceInterruptions = Stream.unwrap(
+  Effect.map(ComposerApi.ComposerApi, (api) =>
+    api.voice.interruptions.pipe(Stream.map((code) => ComposerMessage.InterruptedVoice({ code }))),
+  ),
+);
+
 const voiceRawChoiceChanges = Stream.unwrap(
   Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
     core.devicePreferences.pipe(
@@ -10792,6 +10799,23 @@ export const ComposerNoDeps = ComposerDef.make({
         ...(key === null ? [] : [DropVoiceJob.make({ key })]),
       );
     },
+    // apps/web's interruptRecording: the take is dropped and the pill names why.
+    InterruptedVoice: ($, { code }) =>
+      $.model.voice !== "recording"
+        ? $.model
+        : cancelVoice($).evolve({
+            voice: "failed",
+            voiceTarget: $.model.voiceTarget,
+            voiceQuestion: $.model.voiceQuestion,
+            voiceError: {
+              message:
+                code === "microphone-disconnected"
+                  ? msg("The microphone disconnected.")
+                  : msg("Microphone processing failed."),
+              code,
+              recording: null,
+            },
+          }),
     // A failure after Cancel has nothing to report.
     FailedVoice: ($, { error }) =>
       dictating($.model)
@@ -11772,6 +11796,7 @@ export const ComposerNoDeps = ComposerDef.make({
         ),
       model.voiceSetup?.step === "microphone" &&
         Subscription.make("voice-microphone-changes", microphoneChanges),
+      model.voice === "recording" && Subscription.make("voice-interruptions", voiceInterruptions),
       onScreen && Subscription.make("voice-destination", voiceDestinationChanges),
       onScreen && Subscription.make("voice-raw-choice", voiceRawChoiceChanges),
       model.attachments.some((attachment) => attachment.type === "image") &&

@@ -51,3 +51,18 @@ it("a plain click on a #heading link scrolls to the heading and leaves the URL a
   expect(location.hash).toBe(hash);
   root.remove();
 });
+
+it("an #id link reaches the raw anchor of that id before a heading of the same slug, as apps/web", () => {
+  const root = draw(`[Jump](#foo)\n\n# Foo\n\n${"filler\n\n".repeat(50)}<a id="foo">raw</a>\n`);
+  expect(root.querySelector("h1")?.id).toBe("user-content-foo-1");
+  const raw = root.querySelector<HTMLElement>("a#foo");
+  const heading = root.querySelector("h1");
+  let reached: Element | null = null;
+  if (raw) raw.scrollIntoView = () => void (reached = raw);
+  if (heading) heading.scrollIntoView = () => void (reached = heading);
+  root
+    .querySelector('a[href="#foo"]')
+    ?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+  expect(reached).toBe(raw);
+  root.remove();
+});

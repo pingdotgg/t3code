@@ -421,6 +421,18 @@ describe("Sidebar", () => {
     );
   });
 
+  it("asks before unpinning while the confirm-unpin setting is on, as apps/web", () => {
+    const pinned = { ...first!, pinned: true };
+    const s = story({ ...props, threads: [pinned, second!], confirmThreadUnpin: true })
+      .send(SidebarMessage.PressedTogglePinThread({ thread: pinned.ref, pinned: false }))
+      .expectNone();
+    assert.strictEqual(s.model.confirm?.kind, "unpin-threads");
+    s.send(SidebarMessage.ConfirmedDialog()).emitted(
+      SidebarEvents.RequestedTogglePinThread({ thread: pinned.ref, pinned: false }),
+    );
+    assert.strictEqual(s.model.undo?.action, "Unpinned");
+  });
+
   it("moves through the project filter with the arrow keys", () => {
     const s = story()
       .send(SidebarMessage.ToggledProjectFilter())

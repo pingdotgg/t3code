@@ -58,13 +58,18 @@ const Host = Html.component({
     ),
 });
 
-const isAnswer = Schema.is(Schema.Struct({ answered: Schema.Unknown }));
+const Answer = Schema.Struct({
+  answered: Schema.Struct({
+    error: Schema.optional(Schema.Struct({ message: Schema.optional(Schema.String) })),
+  }),
+});
+const isAnswer = Schema.is(Answer);
 
 const answeredBy = (frame: HTMLIFrameElement) =>
   Effect.gen(function* () {
-    const answered = Effect.callback<void>((resume) => {
+    const answered = Effect.callback<typeof Answer.Type>((resume) => {
       const onMessage = (event: MessageEvent) => {
-        if (isAnswer(event.data)) resume(Effect.void);
+        if (isAnswer(event.data)) resume(Effect.succeed(event.data));
       };
       addEventListener("message", onMessage);
       return Effect.sync(() => removeEventListener("message", onMessage));
@@ -81,7 +86,7 @@ const answeredBy = (frame: HTMLIFrameElement) =>
       () => Effect.sync(() => Reflect.deleteProperty(navigator, "userActivation")),
     );
     frame.contentWindow?.postMessage("tap", "*");
-    yield* answered;
+    return yield* answered;
   });
 
 const appLayer = (target: string) =>
@@ -121,8 +126,8 @@ const openApp = (target: string) =>
     );
     const element = frame.element();
     if (!(element instanceof HTMLIFrameElement)) throw new Error("The app frame did not render.");
-    yield* answeredBy(element);
-    return open;
+    const answer = yield* answeredBy(element);
+    return Object.assign(open, { answer: answer.answered });
   });
 
 it.live("opens a same-environment thread link in T3 instead of a browser tab, as apps/web", () =>
@@ -141,6 +146,22 @@ it.live("opens a thread link on another environment in a browser tab", () =>
     const open = yield* openApp(target);
     expect(open).toHaveBeenCalledWith(target, "_blank", "noopener,noreferrer");
     expect(location.pathname).toBe(startPath);
+  }),
+);
+
+it.live("refuses a loopback link it cannot reach, naming the port, as apps/web (#60520)", () =>
+  Effect.gen(function* () {
+    const open = yield* openApp("http://127.0.0.1:4978/#/f/123");
+    expect(open).not.toHaveBeenCalled();
+    expect(open.answer.error?.message).toContain("localhost:4978");
+  }),
+);
+
+it.live("reports a link the browser blocked instead of answering that it opened", () =>
+  Effect.gen(function* () {
+    const open = yield* openApp("https://example.com/docs");
+    expect(open).toHaveBeenCalledWith("https://example.com/docs", "_blank", "noopener,noreferrer");
+    expect(open.answer.error?.message).toBe("Unable to open link.");
   }),
 );
 

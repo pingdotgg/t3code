@@ -423,6 +423,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ReceivedSettingsWriteAccess: { granted: Schema.Boolean },
   ChangedShortcutContext: { values: Schema.Record(Schema.String, Schema.Boolean) },
   ConfirmedArchiveThread: {},
+  ConfirmedUnpinThread: {},
+  CancelledUnpinThread: {},
   CancelledArchiveThread: {},
   /** The composer's "Restore branch", and the confirmation it asks over uncommitted changes. */
   PressedRestoreBranch: {},

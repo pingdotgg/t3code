@@ -50,6 +50,8 @@ import {
 } from "../model.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
+import * as ComposerApi from "../services/ComposerApi.ts";
+import { draftSessionProject } from "./sidebar/draftSessions.ts";
 import * as Environments from "../services/Environments.ts";
 import * as OnboardingApi from "../services/OnboardingApi.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
@@ -261,6 +263,36 @@ const documentTitle = (model: AppState) => {
     }),
     desktop: isElectron,
   });
+};
+
+/**
+ * apps/web's subscribeMovedComposerDrafts: a thread that moved to another machine takes its
+ * unsent draft along, whether or not it is on screen, unless that machine is switched off.
+ */
+const movedThreadDrafts = (model: AppState) => {
+  const turnedOff = new Set(
+    model.environments.flatMap((env) => (env.enabled === false ? [env.environmentId] : [])),
+  );
+  const moves = model.threads.flatMap((thread) => {
+    const handoff = thread.handoff;
+    if (handoff?.state !== "departed" || turnedOff.has(handoff.environmentId)) return [];
+    return [
+      {
+        from: threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+        to: threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
+      },
+    ];
+  });
+  return (
+    moves.length > 0 &&
+    Subscription.make("moved-thread-drafts", JSON.stringify(moves), () =>
+      Stream.fromEffect(
+        Effect.flatMap(ComposerApi.ComposerApi, (api) =>
+          Effect.forEach(moves, ({ from, to }) => api.moveDraft(from, to), { discard: true }),
+        ),
+      ).pipe(Stream.drain),
+    )
+  );
 };
 
 /** The open thread's own load, while the shells do not list it and the tag filter shows it. */
@@ -1944,6 +1976,27 @@ export const AppNoDeps = Html.component({
         $.model.request?.seq === seq ? $.evolve({ request: null }) : $,
       PressedStartWithoutProject: ($) =>
         $.run(startWithoutProject(stateOf($.model, $.queries).scratchEnvironmentId)),
+      // apps/web's brand links to `/`, which then replaces itself with the draft, so Back
+      // returns to the page left. On the draft home would open, it does nothing.
+      PressedBrandHome: ($) => {
+        const route = $.model.route;
+        const landing = mostRecentProject(stateOf($.model, $.queries));
+        const draftProject =
+          route._tag === "Draft"
+            ? draftSessionProject(route.params.draftId)
+            : route._tag === "NewThread"
+              ? { environmentId: route.search.env, projectId: route.search.project }
+              : null;
+        if (
+          route._tag === "Home" ||
+          (landing !== null &&
+            draftProject?.environmentId === landing.environmentId &&
+            draftProject.projectId === landing.id)
+        ) {
+          return $;
+        }
+        return $.run(Router.push(AppRoute, AppRoute.Home()).pipe(Command.asNoop));
+      },
       // apps/web's "Go home" replaces, so Back does not return to the page that failed.
       RequestedGoHome: ($) =>
         $.run(
@@ -2122,6 +2175,7 @@ export const AppNoDeps = Html.component({
         visitTracker(model),
         unlistedThread(model),
         tagHiddenThread(model),
+        movedThreadDrafts(model),
         Subscription.make(
           "desktop-menu",
           Stream.unwrap(

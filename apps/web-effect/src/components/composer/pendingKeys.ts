@@ -56,6 +56,17 @@ export const pendingKeyOwnersAtom = Atom.map(pendingKeysAtom, (byOwner) => Objec
 export const clearPendingKeys = (registry: AtomRegistry.AtomRegistry, owner: string) =>
   registry.set(ownerKeysAtom(owner), NONE);
 
+/** A moved thread's keys go to the draft it continues as, unless that draft holds its own. */
+export const movePendingKeys = (registry: AtomRegistry.AtomRegistry, from: string, to: string) => {
+  const keys = registry.get(ownerKeysAtom(from));
+  if (keys.length === 0 || registry.get(ownerKeysAtom(to)).length > 0) return;
+  registry.set(ownerKeysAtom(to), keys);
+  registry.set(ownerKeysAtom(from), NONE);
+};
+
+export const hasPendingKeys = (registry: AtomRegistry.AtomRegistry, owner: string) =>
+  registry.get(ownerKeysAtom(owner)).length > 0;
+
 /** apps/web's clearPendingKeysWhere: every matching draft's keys go, as its machine is removed. */
 export const clearPendingKeysWhere = (
   registry: AtomRegistry.AtomRegistry,

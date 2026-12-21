@@ -933,7 +933,7 @@ export function AppView(
                       targetId: "snooze-options",
                     });
                   case "RequestedGoHome":
-                    return AppMessage.RequestedGoHome();
+                    return AppMessage.PressedBrandHome();
                   case "RequestedNavigate":
                     return AppMessage.RequestedNavigateWorkspace({ target: event.target });
                   case "RequestedAddProject":

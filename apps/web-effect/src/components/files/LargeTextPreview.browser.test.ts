@@ -116,3 +116,129 @@ it.live("draws only the lines in view of a large file, and all of it once downlo
     expect(scroller?.scrollTop).toBe(top);
   }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
 );
+
+const csv = "name,count\n" + Array.from({ length: 500 }, (_, i) => `item,${i}`).join("\n");
+
+const CsvHost = Html.component({
+  name: "LargeTextPreviewCsvHost",
+  props: Schema.Struct({ url: Schema.String, text: Schema.optional(Schema.String) }),
+  model: Schema.Null,
+  message: Schema.Never,
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              h.div.class("flex h-[400px] w-[600px] flex-col").children(
+                LargeTextPreview(h, {
+                  props: {
+                    url: h.props.url,
+                    name: "items.csv",
+                    preview: csv,
+                    sizeBytes: csv.length,
+                    theme: "dark",
+                    wrap: false,
+                    delimiter: ",",
+                    markdownCwd: null,
+                    ...(h.props.text === undefined ? {} : { text: h.props.text }),
+                  },
+                }),
+              ),
+            ],
+          }),
+      }),
+  })
+  .pipe(Component.provide(ImageLightbox.layer));
+
+const mountCsv = (props: { readonly url: string; readonly text?: string }) =>
+  Effect.gen(function* () {
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    yield* Layer.build(BrowserHost.mount(CsvHost, props, container));
+    const table = yield* Effect.promise(() =>
+      expectElement
+        .poll(() => container.querySelector<HTMLElement>('[role="table"] [role="row"]'), {
+          timeout: 20_000,
+        })
+        .not.toBeNull()
+        .then(() => container.querySelector<HTMLElement>('[role="table"]')!),
+    );
+    return { container, table };
+  });
+
+const selectAllKey = (key: string) => {
+  const mac = /mac/i.test(navigator.platform);
+  return new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    code: "KeyA",
+    key,
+    ...(mac ? { metaKey: true } : { ctrlKey: true }),
+  });
+};
+
+const copyEvent = () => {
+  const clipboardData = new DataTransfer();
+  return {
+    clipboardData,
+    event: new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
+  };
+};
+
+it.live("copies offscreen CSV rows with Select All on a non-Latin layout, as apps/web", () =>
+  Effect.gen(function* () {
+    const { table } = yield* mountCsv({ url: "", text: csv });
+    // On AZERTY this physical key types Q and must not select the file.
+    expect(table.dispatchEvent(selectAllKey("q"))).toBe(true);
+    expect(table.dispatchEvent(selectAllKey("ф"))).toBe(false);
+    const { clipboardData, event } = copyEvent();
+    expect(table.dispatchEvent(event)).toBe(false);
+    expect(clipboardData.getData("text/plain")).toBe(csv);
+  }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+);
+
+it.live("Select All then Copy reads every row of a downloaded CSV through the worker", () =>
+  Effect.gen(function* () {
+    const url = yield* Effect.acquireRelease(
+      Effect.sync(() => URL.createObjectURL(new Blob([csv]))),
+      (url) => Effect.sync(() => URL.revokeObjectURL(url)),
+    );
+    // Without the async clipboard the file is staged for the next native copy, as apps/web.
+    const descriptor = Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard");
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }),
+      ),
+      () =>
+        Effect.sync(() => descriptor && Object.defineProperty(navigator, "clipboard", descriptor)),
+    );
+    const { container, table } = yield* mountCsv({ url });
+    yield* Effect.promise(() =>
+      expectElement
+        .poll(() => container.textContent?.includes("500 rows"), { timeout: 20_000 })
+        .toBe(true),
+    );
+    table.dispatchEvent(selectAllKey("a"));
+    expect(table.ownerDocument.getSelection()?.toString()).not.toContain("item\t499");
+    const first = copyEvent();
+    expect(table.dispatchEvent(first.event)).toBe(false);
+    expect(first.clipboardData.getData("text/plain")).toBe("");
+    yield* Effect.promise(() =>
+      expectElement
+        .poll(() => document.body.textContent?.includes("File ready to copy. Press Copy again."), {
+          timeout: 20_000,
+        })
+        .toBe(true),
+    );
+    const second = copyEvent();
+    expect(table.dispatchEvent(second.event)).toBe(false);
+    expect(second.clipboardData.getData("text/plain")).toBe(csv);
+  }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+);

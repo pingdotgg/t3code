@@ -595,6 +595,32 @@ it.effect("dictation over a selected draft adds after it, as apps/web (#60867)",
   ),
 );
 
+it.effect(
+  "a mic that disconnects mid-recording fails the dictation instead of recording silence, as apps/web (#60513)",
+  () => {
+    const disconnected = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+      yield* Deferred.succeed(disconnected, undefined);
+      yield* play.expect(Locator.text("Mic disconnected")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        composerLayers({
+          voice: {
+            interruptions: Stream.fromEffect(
+              Effect.as(Deferred.await(disconnected), "microphone-disconnected" as const),
+            ),
+          },
+        }),
+      ),
+    );
+  },
+);
+
 // Two threads' composers on one page, as App keeps them, with the indicator App shows.
 const TwoThreadComposers = Html.component({
   name: "TwoThreadComposers",

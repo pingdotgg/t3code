@@ -70,6 +70,8 @@ export const SidebarProps = Schema.Struct({
   confirmThreadDelete: Schema.optional(Schema.Boolean),
   /** Asks before archiving threads; follows client settings when absent. */
   confirmThreadArchive: Schema.optional(Schema.Boolean),
+  /** Asks before unpinning threads; follows client settings when absent. */
+  confirmThreadUnpin: Schema.optional(Schema.Boolean),
   /**
    * Labs pop-out windows, on and available: thread menus offer them, and `poppedOut` names the
    * threads (`threadKey`) that are in their own window.
@@ -152,6 +154,7 @@ export const SidebarSettings = Schema.Struct({
   projectFolders: Schema.Boolean,
   confirmThreadDelete: Schema.Boolean,
   confirmThreadArchive: Schema.Boolean,
+  confirmThreadUnpin: Schema.Boolean,
   identificationMode: EnvironmentIdentificationMode,
   /** The `sidebarRowLayout` client setting, as stored: what thread cards show, and where. */
   rowLayout: Schema.Record(Schema.String, Schema.Array(Schema.String)),
@@ -281,7 +284,7 @@ export const SidebarModel = Schema.Struct({
   selectionAnchor: Schema.NullOr(ScopedThreadRef),
   confirm: Schema.NullOr(
     Schema.Struct({
-      kind: Schema.Literals(["delete-threads", "archive-thread"]),
+      kind: Schema.Literals(["delete-threads", "archive-thread", "unpin-threads"]),
       threads: Schema.Array(ScopedThreadRef),
       title: Schema.String,
     }),

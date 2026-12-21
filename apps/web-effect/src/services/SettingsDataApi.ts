@@ -403,6 +403,8 @@ export interface DataBranch {
 export interface DataBranchPage {
   readonly refs: ReadonlyArray<DataBranch>;
   readonly totalCount: number;
+  /** Where the next page starts; null once every ref is listed. */
+  readonly nextCursor: number | null;
 }
 
 export const DataModelOption = Schema.Struct({
@@ -657,6 +659,7 @@ export class SettingsDataApi extends Context.Service<
       readonly listBranches: (input: {
         readonly cwd: string;
         readonly query: string;
+        readonly cursor?: number;
       }) => Effect.Effect<DataBranchPage, DataError>;
       readonly searchImages: (input: {
         readonly cwd: string;
@@ -1197,6 +1200,7 @@ const make = Effect.gen(function* () {
   const listBranches = Effect.fn("SettingsDataApi.listBranches")(function* (input: {
     readonly cwd: string;
     readonly query: string;
+    readonly cursor?: number;
   }) {
     const client = yield* getClient;
     const query = input.query.trim();
@@ -1204,6 +1208,7 @@ const make = Effect.gen(function* () {
       cwd: input.cwd,
       limit: BRANCH_PAGE_SIZE,
       ...(query ? { query } : {}),
+      ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -1219,6 +1224,7 @@ const make = Effect.gen(function* () {
         worktreePath: ref.worktreePath,
       })),
       totalCount: result.totalCount,
+      nextCursor: result.nextCursor,
     } satisfies DataBranchPage;
   });
 

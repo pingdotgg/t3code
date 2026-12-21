@@ -450,6 +450,42 @@ it.effect("archiving the open thread opens a draft in its own project", () => {
   );
 });
 
+it.effect("the T3 Code brand goes home as a new Back stop, as apps/web", () => {
+  const history = Router.memoryHistory("/local/thread-1");
+  const steps: Array<string> = [];
+  const recording = {
+    ...history,
+    push: (url: string, state: unknown) => {
+      steps.push(`push ${url}`);
+      history.push(url, state);
+    },
+    replace: (url: string, state: unknown) => {
+      steps.push(`replace ${url}`);
+      history.replace(url, state);
+    },
+  };
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const brand = HtmlLocator.role("link", { name: "T3 Code home" });
+    yield* play.expect(row("Try Effect UI")).toExist();
+    steps.length = 0;
+    yield* play.click(brand);
+    yield* play.expect(brand).toExist();
+    // The thread's entry stays, so Back returns to it.
+    assert.deepStrictEqual(
+      steps.filter((step) => !step.startsWith("replace /draft/")),
+      ["replace /local/thread-1", "push /", "replace /new?env=local&project=proj-2"],
+    );
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { server: { shell: twoProjectShell }, history: recording },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
+
 it.effect("lists recent thread searches in place of threads while search is focused (#58774)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

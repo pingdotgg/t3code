@@ -32,6 +32,7 @@ import {
   MoreHorizontal,
   Plus,
   Unlink2,
+  CircleDot,
 } from "lucide";
 import { msg, plural, part } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
@@ -549,6 +550,11 @@ export const LinkedItemsPanelNoDeps = Html.component({
                       }),
                     )
                     .children(
+                      // apps/web ThreadDetailsIssueRows' glyph, before the issue's state loads.
+                      LucideIcon(h, CircleDot, { size: 16 }).attr(
+                        "class",
+                        "size-4 shrink-0 text-muted-foreground",
+                      ),
                       h.span
                         .class("shrink-0 font-mono text-xs text-muted-foreground")
                         .children(issue.displayKey),
