@@ -12,6 +12,7 @@ import {
   changeThreadSwipe,
   DEFAULT_THREAD_SWIPES,
   partitionThreadList,
+  resolveThreadGroupHeadingAction,
   resolveThreadSwipeButtons,
   threadGroupHeadingsEqual,
   threadTitleActions,
@@ -226,6 +227,73 @@ describe("buildThreadListItems", () => {
       "group:snoozed:group-b:true:true",
       `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
     ]);
+  });
+});
+
+it("runs a group heading's Pin and Snooze on the group's current threads", () => {
+  const group = { id: "group-a", name: "Alpha" };
+  const pinnedAt = "2026-06-01T00:00:00.000Z";
+  const threads = [
+    { ...pinned!, pinnedAt, group },
+    { ...active!, group },
+    // Pinned on a machine the list filters out: it would keep the group in Pinned.
+    { ...settledOther!, environmentId: EnvironmentId.make("hidden"), pinnedAt, group },
+  ];
+  const headingIn = (environmentId: EnvironmentId | null, list = threads) =>
+    buildThreadListItems({ threads: list, environmentId, searchQuery: "", now: NOW })
+      .groupHeadings![0]!.heading;
+  const ids = (plan: ReturnType<typeof resolveThreadGroupHeadingAction>) =>
+    "threads" in plan ? [plan.kind, plan.threads.map((thread) => thread.id)] : [plan.kind];
+
+  const pinnedHeading = headingIn(active!.environmentId);
+  expect(pinnedHeading.section).toBe("pinned");
+  expect(
+    ids(
+      resolveThreadGroupHeadingAction({ heading: pinnedHeading, action: "pin", threads, now: NOW }),
+    ),
+  ).toEqual(["unpin", [pinned!.id, settledOther!.id]]);
+
+  const unpinned = threads.slice(0, 2).map((thread) => ({ ...thread, pinnedAt: null }));
+  const activeHeading = headingIn(null, unpinned);
+  expect(
+    ids(
+      resolveThreadGroupHeadingAction({
+        heading: activeHeading,
+        action: "pin",
+        threads: unpinned,
+        now: NOW,
+      }),
+    ),
+  ).toEqual(["pin", activeHeading.threadKeys.map((key) => key.split(":")[1])]);
+  // A thread that left the group since the heading rendered is not changed.
+  expect(
+    ids(
+      resolveThreadGroupHeadingAction({
+        heading: activeHeading,
+        action: "settle",
+        threads: [unpinned[0]!, { ...unpinned[1]!, group: null }],
+        now: NOW,
+      }),
+    ),
+  ).toEqual(["settle", [unpinned[0]!.id]]);
+  expect(
+    resolveThreadGroupHeadingAction({
+      heading: activeHeading,
+      action: "snooze",
+      threads: [unpinned[0]!, { ...unpinned[1]!, hasPendingApprovals: true }],
+      now: NOW,
+    }),
+  ).toMatchObject({ kind: "cannot-snooze", thread: { id: active!.id } });
+  expect(
+    resolveThreadGroupHeadingAction({
+      heading: activeHeading,
+      action: "snooze",
+      threads: [unpinned[0]!, { ...unpinned[1]!, pendingGuestMessageCount: 1 }],
+      now: NOW,
+    }),
+  ).toMatchObject({
+    kind: "cannot-snooze",
+    reason: "A guest sent this thread a message. Review it before snoozing the thread.",
   });
 });
 

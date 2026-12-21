@@ -1,16 +1,23 @@
+import {
+  extractInlineCodeSpans,
+  extractMarkdownLinkHrefs,
+  INLINE_CODE_FILE_LINK_REGEX,
+  isInlineCodeFileLink,
+} from "@t3tools/shared/markdownLinks";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   extractInlineMarkdownImageUrls,
   inlineVideoLinks,
   markdownLinksJson,
+  markdownLinkUrls,
   markdownParts,
   markdownCitationRange,
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
   markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
-  nativeMarkdownSource,
+  preparedMarkdown,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
 
@@ -350,14 +357,70 @@ describe("markdownLinksJson", () => {
   });
 });
 
-describe("nativeMarkdownSource", () => {
+describe("preparedMarkdown wide list items", () => {
   it.each([true, false])("gives wide-indented list items as their text (md4c %s)", (md4c) => {
     expect(
-      nativeMarkdownSource(
+      preparedMarkdown(
         "-         **first**\n\n          [second](https://example.com)\n\n              nested",
-        false,
         md4c,
+        false,
       ),
     ).toBe("- **first**\n\n  [second](https://example.com)\n\n      nested");
+  });
+});
+
+describe("a streaming reply", () => {
+  const replies = {
+    "file links, a fence and a path split across lines": [
+      "See `src/index.ts` for details and [the implementation](/tmp/app.ts:12).",
+      "```ts\nconst m = new Map<string, number>();\n\nconst path = `src/a.ts`;\n```",
+      "Open `/Users/me/Mobile\nDocuments/spec.md` or https://example.com/a_b, then `src/index.ts`.",
+    ].join("\n\n"),
+    "a backtick an earlier block leaves open": [
+      "A stray ` here.",
+      "Open `/Users/me/Mobile\nDocuments/spec.md` and `src/a.ts`.",
+      "Then `src/b.ts`.",
+    ].join("\n\n"),
+    "a URL in a tag an earlier block leaves open": [
+      "Look at <a title=x",
+      'href="https://example.com/a">this</a> and https://example.com/b.',
+    ].join("\n\n"),
+    "an HTML image": 'See <img src="/tmp/shot.png"> and `src/c.ts`.\n\nDone https://example.com/b.',
+  };
+  const cases = Object.entries(replies).flatMap(([name, reply]) =>
+    [true, false].map((nativeAutolinks) => ({ name, reply, nativeAutolinks })),
+  );
+
+  it.each(cases)(
+    "is prepared as it would be whole: $name (autolinks $nativeAutolinks)",
+    ({ reply, nativeAutolinks }) => {
+      for (let end = 0; end <= reply.length; end += 1) {
+        const text = reply.slice(0, end);
+        const images = markdownWithHtmlImages(text);
+        const whole = markdownWithMultilineFileLinks(
+          nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
+        );
+        expect(preparedMarkdown(text, nativeAutolinks)).toBe(whole);
+        expect([...markdownLinkUrls(whole)]).toEqual([
+          ...new Set([
+            ...extractMarkdownLinkHrefs(whole),
+            ...extractInlineCodeSpans(whole).filter((span) =>
+              isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX),
+            ),
+          ]),
+        ]);
+      }
+    },
+  );
+
+  it("keeps the URLs of its finished blocks until the open block adds one", () => {
+    const finished = "See `src/index.ts` and [the implementation](/tmp/app.ts:12).\n\n";
+    const urls = markdownLinkUrls(`${finished}Next`);
+    expect(markdownLinkUrls(`${finished}Next comes \`src/index.ts\``)).toBe(urls);
+    expect([...markdownLinkUrls(`${finished}Next comes \`src/other.ts\``)]).toEqual([
+      "/tmp/app.ts:12",
+      "src/index.ts",
+      "src/other.ts",
+    ]);
   });
 });
