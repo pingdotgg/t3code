@@ -46,6 +46,8 @@ import {
   atomCommandFailureMessage,
   createAtomCommandScheduler,
   createEnvironmentQueryAtomFamily,
+  environmentConnectionAtom,
+  environmentSessionGenerationAtom,
   selectEnvironmentQueryData,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
@@ -2116,20 +2118,40 @@ describe("environment query lifecycle", () => {
     }),
   );
 
-  it.effect("does not refetch when the live socket answers a resume probe", () =>
+  it.effect("refetches once per seamless replacement and never for a confirmed resume", () =>
     Effect.gen(function* () {
       let executions = 0;
       const harness = yield* makeEnvironmentQueryHarness(Effect.sync(() => (executions += 1)));
       const registry = yield* mountEnvironmentQuery(harness.atom);
-      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
+      const connection = environmentConnectionAtom(
+        harness.runtime,
+        QUERY_ENVIRONMENT.environmentId,
+      );
+      const generation = environmentSessionGenerationAtom(
+        harness.runtime,
+        QUERY_ENVIRONMENT.environmentId,
+      );
+      const unmount = registry.mount(generation);
+      yield* Effect.addFinalizer(() => Effect.sync(unmount));
+      const read = readEnvironmentQuery(registry, harness.atom);
+      expect(yield* read).toBe(1);
+      expect(registry.get(generation)).toBe(1);
+
+      yield* SubscriptionRef.set(harness.supervisorSession, Option.some({ ...QUERY_RPC_SESSION }));
+      yield* Effect.yieldNow;
+      yield* SubscriptionRef.set(harness.supervisorState, queryConnectionState({ generation: 2 }));
+      yield* Effect.yieldNow;
+      expect(yield* read).toBe(2);
+      expect(registry.get(generation)).toBe(2);
+      expect(AsyncResult.getOrElse(registry.get(connection), () => null)?.[0].generation).toBe(2);
 
       yield* SubscriptionRef.set(
         harness.supervisorState,
-        queryConnectionState({ confirmedResumes: 1 }),
+        queryConnectionState({ generation: 2, confirmedResumes: 1 }),
       );
       yield* Effect.yieldNow;
-      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
-      expect(executions).toBe(1);
+      expect(yield* read).toBe(2);
+      expect(executions).toBe(2);
     }),
   );
 

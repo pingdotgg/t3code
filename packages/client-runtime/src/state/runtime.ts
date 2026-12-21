@@ -707,20 +707,9 @@ function environmentConnectionAtoms<R, ER>(
 ) {
   const existing = connectionAtomsByRuntime.get(runtime);
   if (existing !== undefined) return existing;
-  const family = Atom.family((environmentId: EnvironmentIdType) => {
-    // A seamless replacement publishes the new session, then its generation. Refresh queries
-    // once for that session, while still refreshing on a confirmed resume of the same socket.
-    const changes = connectionChanges(environmentId).pipe(
-      Stream.changesWith(
-        ([before, previous], [after, current]) =>
-          before.phase === "connected" &&
-          after.phase === "connected" &&
-          previous === current &&
-          before.confirmedResumes === after.confirmedResumes,
-      ),
-    );
-    return runtime.atom(changes, { initialValue: null });
-  }) as (
+  const family = Atom.family((environmentId: EnvironmentIdType) =>
+    runtime.atom(connectionChanges(environmentId), { initialValue: null }),
+  ) as (
     environmentId: EnvironmentIdType,
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentConnection | null>>;
   connectionAtomsByRuntime.set(runtime, family);
@@ -746,15 +735,12 @@ function queryConnectionAtoms<R, ER>(
     Atom.make((get): EnvironmentConnection | null => {
       const next = AsyncResult.getOrElse(get(connectionAtom(environmentId)), () => null);
       const previous = Option.getOrNull(get.self<EnvironmentConnection | null>());
-      if (previous === null || next === null) return next;
-      const [{ confirmedResumes: _previous, ...previousState }, previousSession] = previous;
-      const [{ confirmedResumes: _next, ...nextState }, nextSession] = next;
-      const same =
-        Option.getOrUndefined(previousSession) === Option.getOrUndefined(nextSession) &&
-        (Object.keys(nextState) as Array<keyof typeof nextState>).every((key) =>
-          Object.is(previousState[key], nextState[key]),
-        );
-      return same ? previous : next;
+      // A seamless replacement publishes the session before its generation. While connected,
+      // only a new session changes where the query runs. Keep the public state unfiltered.
+      if (previous?.[0].phase !== "connected" || next?.[0].phase !== "connected") return next;
+      return Option.getOrUndefined(previous[1]) === Option.getOrUndefined(next[1])
+        ? previous
+        : next;
     }),
   );
   queryConnectionAtomsByRuntime.set(runtime, family);
