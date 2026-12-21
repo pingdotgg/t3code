@@ -100,6 +100,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
       for (const { path } of undo(1001).system) expect(NodeFS.existsSync(path)).toBe(false);
       expect(NodeFS.existsSync(NodePath.join(systemUnitDir, "user.slice.d"))).toBe(false);
       expect(NodeFS.readFileSync(unrelated, "utf8")).toBe("[Service]\nNice=1\n");
+
+      // Undo only sees drop-ins that still exist, so the shared ones can already be gone.
+      const userOnly = {
+        ...theo,
+        system: theo.system.filter((dropIn) => dropIn.shared !== true),
+      };
+      runScript(userOnly, "apply");
+      const callsBefore = NodeFS.readFileSync(calls, "utf8").length;
+      runScript(userOnly, "undo");
+      expect(["user-1000.slice", "user@1000.service"].some(exists)).toBe(false);
+      expect(NodeFS.readFileSync(calls, "utf8").slice(callsBefore).split("\n")[0]).toBe(
+        "daemon-reload",
+      );
     } finally {
       target.kill();
       NodeFS.rmSync(root, { recursive: true, force: true });
