@@ -264,6 +264,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly providerSessionId: ProviderSessionId;
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly initialTurnAllowsPromptSuggestions?: boolean;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly requireExistingSession?: boolean;
@@ -3742,6 +3743,8 @@ export const layerWithOptions = (
                     providerSessionId: input.providerSessionId,
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
+                    initialTurnAllowsPromptSuggestions:
+                      input.initialTurnAllowsPromptSuggestions === true,
                     promptSuggestions: promptSuggestionsEnabled,
                     ...(input.resumeFromSession === undefined
                       ? {}

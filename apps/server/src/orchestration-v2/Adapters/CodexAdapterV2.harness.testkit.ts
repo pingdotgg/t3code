@@ -39,6 +39,7 @@ export const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(
     readonly client?: FakeCodexClientOptions;
     readonly models?: CodexAdapter.CodexAdapterV2Options["models"];
     readonly attachmentsDir?: string;
+    readonly promptSuggestions?: Effect.Effect<boolean>;
   }) {
     const { scenario } = options;
     const baseServerConfig = yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
@@ -74,7 +75,7 @@ export const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(
       providerSessionId: ProviderSessionId.make(`provider-session-${scenario}`),
       modelSelection: CODEX_TEST_MODEL_SELECTION,
       runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-      promptSuggestions: Effect.succeed(false),
+      promptSuggestions: options.promptSuggestions ?? Effect.succeed(false),
     });
     const thread = yield* harness.ensureThread({
       threadId: harness.defaultThreadId,

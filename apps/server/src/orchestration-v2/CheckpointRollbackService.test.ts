@@ -317,6 +317,7 @@ it.effect.each([
             open: (input) =>
               Effect.gen(function* () {
                 assert.equal(input.runtimePolicy.cwd, worktreePath);
+                assert.isTrue(input.initialTurnAllowsPromptSuggestions);
                 if (!(yield* fileSystem.exists(worktreePath).pipe(Effect.orDie))) {
                   return yield* new ProviderWorkspaceMissingError({
                     threadId,

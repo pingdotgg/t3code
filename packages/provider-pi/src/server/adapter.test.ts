@@ -665,6 +665,12 @@ const startTurn = Effect.fnUntraced(function* (
   threadId = THREAD_ID,
   continuation = false,
   policy = runtimePolicy,
+  source: Pick<
+    ProviderAdapter.ProviderAdapterV2TurnMessage,
+    "createdBy" | "creationSource"
+  > = continuation
+    ? { createdBy: "agent", creationSource: "provider" }
+    : { createdBy: "user", creationSource: "web" },
 ) {
   const appThread = yield* makeAppThread(model, threadId);
   const runId = RunId.make(`run:${threadId}:${runOrdinal}`);
@@ -681,8 +687,7 @@ const startTurn = Effect.fnUntraced(function* (
       messageId: `message:${threadId}:${runOrdinal}` as never,
       text,
       attachments,
-      createdBy: continuation ? "agent" : "user",
-      creationSource: continuation ? "provider" : "web",
+      ...source,
     },
     modelSelection: selection ?? modelSelection(model),
     runtimePolicy: policy,
@@ -8658,7 +8663,37 @@ describe("PiAdapterV2", () => {
           modelSelection: modelSelection("openai/model-a"),
           runtimePolicy,
         });
-        yield* startTurn(runtime, thread, "openai/model-a", [], "Add a subtract function.");
+        yield* startTurn(
+          runtime,
+          thread,
+          "openai/model-a",
+          [],
+          "Review this change.",
+          undefined,
+          1,
+          THREAD_ID,
+          false,
+          runtimePolicy,
+          { createdBy: "agent", creationSource: "mcp" },
+        );
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({ type: "agent_start" });
+        const running = yield* takeEvent((event) => event.type === "provider_turn.updated");
+        assert.isTrue(running.type === "provider_turn.updated");
+        if (running.type !== "provider_turn.updated") return;
+        yield* runtime.steerTurn({
+          threadId: THREAD_ID,
+          runId: RunId.make(`run:${THREAD_ID}:1`),
+          providerThread: thread,
+          providerTurnId: running.providerTurn.id,
+          message: {
+            messageId: "message:suggestion-steer" as never,
+            text: "Add a subtract function.",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
         yield* fake.takeRequest("prompt");
         yield* fake.emit({ type: "agent_settled" });
         const terminal = yield* takeEvent((event) => event.type === "turn.terminal");

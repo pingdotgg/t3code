@@ -134,6 +134,7 @@ import {
   layerAdapterTest,
   makeClaudeHarness,
   NATIVE_SESSION,
+  wakeTaskStarted as backgroundTaskStarted,
 } from "./ClaudeAdapterV2.harness.testkit.ts";
 import { ClaudeOrchestratorReplayHarness } from "./ClaudeAdapterV2.testkit.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
@@ -12570,6 +12571,29 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("only changes Claude prompt suggestions when the query can safely resume", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ promptSuggestions: Effect.succeed(true) });
+      const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+      yield* h.startTurn("Review this change.", agent);
+      yield* h.finishTurn();
+      assert.isFalse(h.claude.latestOptions()?.promptSuggestions);
+
+      yield* h.startTurn("Run the tests.");
+      const resumed = h.claude.latestOptions();
+      assert.isTrue(resumed?.promptSuggestions);
+      assert.equal(resumed?.resume, NATIVE_SESSION);
+      yield* h.claude.emitAndWait(backgroundTaskStarted);
+      yield* h.finishTurn();
+
+      yield* h.startTurn("Check the build.", agent);
+      assert.strictEqual(h.claude.latestOptions(), resumed);
+      yield* h.finishTurn();
+      yield* h.claude.emitAndWait(F.promptSuggestion("Check the logs"));
+      assert.isEmpty(h.harness.eventsOf("prompt_suggestion.updated"));
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["root", "mcp", "subagent", "remote"] as const)(
     "asks Claude for suggestions only on threads a person drives (%s)",
     (lineage) =>
@@ -21518,6 +21542,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const settingsPath = NodePath.join(directory, "settings.json");
       yield* fileSystem.writeFileString(settingsPath, "{}");
       const harness = yield* makeWakeHarnessWithOptions({
+        promptSuggestions: true,
         settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: `--settings "${settingsPath}"` },
       });
       const now = yield* DateTime.now;

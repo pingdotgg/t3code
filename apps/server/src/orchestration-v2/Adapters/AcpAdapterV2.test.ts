@@ -16013,12 +16013,29 @@ describe("AcpAdapterV2", () => {
         cwd: process.cwd(),
       });
       const modelSelection = { instanceId, model: "default" } as const;
-      const runtime = yield* adapter.openSession({
+      const sessionInput = {
         threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-acp-prompt-suggestions"),
         modelSelection,
         runtimePolicy,
         promptSuggestions: Ref.get(enabled),
+      };
+      yield* adapter.openSession({
+        ...sessionInput,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-automated-turn"),
+        initialTurnAllowsPromptSuggestions: false,
+      });
+      const promptSuggestionsCapability = () =>
+        (
+          initializeCapabilities as
+            | { readonly session?: { readonly promptSuggestions?: unknown } }
+            | undefined
+        )?.session?.promptSuggestions;
+      assert.isDefined(initializeCapabilities);
+      assert.isUndefined(promptSuggestionsCapability());
+      const runtime = yield* adapter.openSession({
+        ...sessionInput,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-prompt-suggestions"),
+        initialTurnAllowsPromptSuggestions: true,
       });
       const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
       yield* runtime.events.pipe(
@@ -16081,8 +16098,6 @@ describe("AcpAdapterV2", () => {
         runId: turn1.runId,
         text: "",
       });
-      yield* Ref.set(enabled, false);
-      yield* suggest([{ type: "text", text: "run the tests" }]);
       yield* runtime.startTurn(
         makeTurnInput({
           threadId,
@@ -16091,16 +16106,39 @@ describe("AcpAdapterV2", () => {
           runtimePolicy,
           now: yield* DateTime.now,
           ordinal: 2,
-          messageText: "Run the tests.",
+          messageText: "Check the logs.",
+          messageCreatedBy: "agent",
+          messageCreationSource: "mcp",
         }),
       );
-      const collected: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
-      while (true) {
-        const event = yield* Queue.take(events);
-        collected.push(event);
-        if (event.type === "turn.terminal") break;
-      }
-      assert.isEmpty(collected.filter((event) => event.type === "prompt_suggestion.updated"));
+      yield* takeEvent((event) => event.type === "turn.terminal");
+      const suggestionsUntilTurnEnds = Effect.fnUntraced(function* (
+        ordinal: number,
+        messageText: string,
+      ) {
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal,
+            messageText,
+          }),
+        );
+        const suggested: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "prompt_suggestion.updated") suggested.push(event);
+          if (event.type === "turn.terminal") return suggested;
+        }
+      });
+      yield* suggest([{ type: "text", text: "show the logs" }]);
+      assert.isEmpty(yield* suggestionsUntilTurnEnds(3, "What's next?"));
+      yield* Ref.set(enabled, false);
+      yield* suggest([{ type: "text", text: "run the tests" }]);
+      assert.isEmpty(yield* suggestionsUntilTurnEnds(4, "Run the tests."));
     }).pipe(Effect.provide(layerTest)),
   );
 });

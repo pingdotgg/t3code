@@ -48,7 +48,14 @@ export const turnMessage = (
 });
 
 export interface OpenHarnessOptions extends Partial<
-  Pick<OpenSessionInput, "threadId" | "providerSessionId" | "modelSelection" | "promptSuggestions">
+  Pick<
+    OpenSessionInput,
+    | "threadId"
+    | "providerSessionId"
+    | "modelSelection"
+    | "initialTurnAllowsPromptSuggestions"
+    | "promptSuggestions"
+  >
 > {
   readonly runtimePolicy?: Partial<RuntimePolicy>;
 }
@@ -98,6 +105,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
     providerSessionId,
     modelSelection: defaultModelSelection,
     runtimePolicy: defaultRuntimePolicy,
+    initialTurnAllowsPromptSuggestions: options.initialTurnAllowsPromptSuggestions === true,
     ...(options.promptSuggestions === undefined
       ? {}
       : { promptSuggestions: options.promptSuggestions }),

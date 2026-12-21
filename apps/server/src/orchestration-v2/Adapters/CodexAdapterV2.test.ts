@@ -3044,16 +3044,49 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 },
               },
             },
+            ...(scenario.recorded
+              ? ([
+                  {
+                    type: "expect_outbound",
+                    label: "thread/sample",
+                    frame: {
+                      id: 5,
+                      method: "thread/sample",
+                      params: {
+                        threadId: nativeThreadId,
+                        expectedTurnId: nativeTurnId,
+                        turnTrigger: "automation",
+                        prompt: PROMPT_SUGGESTION_INSTRUCTION,
+                        effort: "low",
+                      },
+                    },
+                  },
+                  {
+                    type: "emit_inbound",
+                    label: "thread/sample",
+                    frame: { id: 5, result: { text: "Run tests" } },
+                  },
+                ] satisfies ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>)
+              : []),
           ],
         }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        Effect.succeed(true),
       );
-      const turnInput = makeCodexTestTurnInput({
+      const base = makeCodexTestTurnInput({
         threadId: harness.threadId,
         providerThread: harness.providerThread,
         now: yield* DateTime.now,
         attemptId: RunAttemptId.make(`steer-delivery-${scenario.end}-${scenario.recorded}`),
         text: "Work.",
       });
+      const turnInput: typeof base = {
+        ...base,
+        message: { ...base.message, createdBy: "agent", creationSource: "mcp" },
+      };
       yield* harness.runtime.startTurn(turnInput);
       yield* harness.until(() =>
         harness.events.some(
@@ -3073,7 +3106,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           providerTurnId,
           ...("requeuedIfUnread" in scenario ? { requeuedIfUnread: true } : {}),
           message: {
-            ...turnInput.message,
+            ...base.message,
             messageId: steerMessageId,
             text: "Use the smaller change.",
           },
@@ -3082,6 +3115,17 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.equal(Exit.isFailure(steered), scenario.rejected);
       yield* harness.firstTerminal;
       assert.equal(harness.terminalEvents()[0]?.status, scenario.end);
+      if (scenario.recorded) {
+        yield* harness.until(() =>
+          harness.events.some((event) => event.type === "prompt_suggestion.updated"),
+        );
+        assert.deepEqual(
+          harness.events.flatMap((event) =>
+            event.type === "prompt_suggestion.updated" ? [[event.runId, event.text]] : [],
+          ),
+          [[turnInput.runId, "Run tests"]],
+        );
+      }
       assert.deepEqual(
         harness.events.flatMap((event) =>
           event.type === "steer.updated"
@@ -4191,6 +4235,36 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("samples a next-prompt suggestion only after a person's message", () =>
+    Effect.gen(function* () {
+      const enabled = yield* Ref.make(true);
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "prompt-suggestion-human-only",
+        promptSuggestions: Ref.get(enabled),
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/sample"
+              ? Effect.succeed({ text: "add tests for subtract" })
+              : fallback(),
+        },
+      });
+      yield* thread.turn("Review this change.", { createdBy: "agent", creationSource: "mcp" });
+      const { turn: human } = yield* thread.turn("Add a subtract function.", {
+        creationSource: "mobile",
+      });
+      const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
+      assert.equal(suggestion.runId, human.runId);
+      yield* thread.turn("Check CI.", { scheduledTaskId: ScheduledTaskId.make("check-ci") });
+      yield* thread.turn("/compact");
+      yield* Ref.set(enabled, false);
+      yield* thread.turn("Continue the task.");
+      assert.lengthOf(
+        controller.requests().filter((request) => request.method === "thread/sample"),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("does not suggest a sample that imitates a delegated task wake", () =>
