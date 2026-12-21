@@ -1,3 +1,4 @@
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ProjectEntry } from "@t3tools/contracts";
 import { isWindowsAbsolutePath, isHostPath } from "@t3tools/shared/path";
 
@@ -9,16 +10,6 @@ export interface FileBreadcrumb {
 
 export interface FileBreadcrumbChild extends ProjectEntry {
   label: string;
-}
-
-// A tree entry is always workspace-relative, even when the server would expand its prefix as home.
-export function projectPanelPath(path: string): string {
-  return path.startsWith("~/") || path.startsWith("~\\") ? `./${path}` : path;
-}
-
-// The tree and directory listings use the unprefixed entry name.
-export function projectEntryPath(path: string): string {
-  return path.startsWith("./~/") || path.startsWith("./~\\") ? path.slice(2) : path;
 }
 
 export function fileBreadcrumbs(projectName: string, relativePath: string): FileBreadcrumb[] {
