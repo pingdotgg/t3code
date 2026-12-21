@@ -170,8 +170,6 @@ export function freshDeviceSessions(
   });
 }
 
-const baselines = new Map<EnvironmentId, ReadonlySet<string>>();
-
 // apps/web's RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY: the panel is a sheet over the chat.
 const sheetLayout = () =>
   typeof window !== "undefined" &&
@@ -231,6 +229,8 @@ export const agentOpenedDevices: Stream.Stream<
     const environments = yield* Environments.Environments;
     const settings = yield* SettingsCoreApi.SettingsCoreApi;
     const registry = yield* AtomRegistry.AtomRegistry;
+    // For the life of the page's stream, so they outlive a disconnect but not the page.
+    const baselines = new Map<EnvironmentId, ReadonlySet<string>>();
     const context = yield* Effect.context<
       DeviceApi.DeviceApi | EnvironmentServices.EnvironmentServices
     >();

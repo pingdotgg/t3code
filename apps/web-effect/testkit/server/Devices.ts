@@ -1,5 +1,8 @@
 import {
   DeviceHostUnavailableError,
+  DeviceId,
+  type DeviceSession,
+  type DeviceSummary,
   type DevicePlatformAvailability,
   type DeviceServiceState,
   LOCAL_DEVICE_HOST_ID,
@@ -20,6 +23,10 @@ export interface DevicesOptions {
       { readonly local?: boolean; readonly platforms: ReadonlyArray<DevicePlatformAvailability> }
     >
   >;
+  /** This machine's simulators and emulators; none unless set. */
+  readonly devices?: ReadonlyArray<Omit<DeviceSummary, "hostId">>;
+  /** Whether the device setup was walked through; it was unless set. */
+  readonly onboardingCompleted?: boolean;
 }
 
 /** iOS simulators here, and no Android SDK. */
@@ -36,6 +43,12 @@ export const IOS_ONLY: ReadonlyArray<DevicePlatformAvailability> = [
 export const install = (ctx: ServerContext, options: DevicesOptions = {}) => {
   const enabled = () => ctx.host.serverConfig.settings.enableDeviceSupport;
   let revision = 0;
+  let onboardingCompleted = options.onboardingCompleted ?? true;
+  let devices: ReadonlyArray<DeviceSummary> = (options.devices ?? []).map((device) => ({
+    ...device,
+    hostId: LOCAL_DEVICE_HOST_ID,
+  }));
+  let sessions: ReadonlyArray<DeviceSession> = [];
   const stateOf = (): DeviceServiceState => ({
     supportsEasHosts: true,
     supportsSimlockHosts: true,
@@ -51,9 +64,9 @@ export const install = (ctx: ServerContext, options: DevicesOptions = {}) => {
         agentDeviceInstalled: enabled(),
       },
     ],
-    devices: [],
-    sessions: [],
-    onboardingCompleted: true,
+    devices,
+    sessions,
+    onboardingCompleted,
     agentAccessEnabled: ctx.host.serverConfig.settings.enableAgentDeviceAccess,
     hubBasePath: "/api/devices/hub",
     revision,
@@ -73,10 +86,50 @@ export const install = (ctx: ServerContext, options: DevicesOptions = {}) => {
       ctx.host.serverConfig = { ...ctx.host.serverConfig, settings };
       ctx.host.pushServerConfig({ version: 1, type: "settingsUpdated", payload: { settings } });
     }
+    if (input.onboardingCompleted !== undefined) onboardingCompleted = input.onboardingCompleted;
+    return change();
+  });
+  const change = () => {
     revision += 1;
     states.push([stateOf()]);
     return stateOf();
+  };
+  const boot = (deviceId: string, booted: boolean) => {
+    devices = devices.map((device) => (device.id === deviceId ? { ...device, booted } : device));
+  };
+  // Opening a device boots it and gives the thread a session on it, as the hub does.
+  const open = (input: Omit<DeviceSession, "openedAt">) => {
+    const session: DeviceSession = { ...input, openedAt: "2026-11-27T00:00:00.000Z" };
+    sessions = [...sessions, session];
+    boot(input.deviceId, true);
+    change();
+    return session;
+  };
+  const opens = answer(
+    ctx.host,
+    WS_METHODS.deviceOpen,
+    ({ threadId, hostId, deviceId, platform }) =>
+      open({ threadId, hostId: hostId ?? LOCAL_DEVICE_HOST_ID, deviceId, platform }),
+  );
+  answer(ctx.host, WS_METHODS.deviceClose, ({ threadId, hostId, deviceId, shutdown }) => {
+    sessions = sessions.filter(
+      (session) =>
+        !(
+          session.threadId === threadId &&
+          session.hostId === hostId &&
+          session.deviceId === deviceId
+        ),
+    );
+    if (shutdown === true && deviceId !== undefined) boot(deviceId, false);
+    change();
   });
+  answer(ctx.host, WS_METHODS.deviceDetail, ({ hostId, deviceId }) => ({
+    hostId: hostId ?? LOCAL_DEVICE_HOST_ID,
+    deviceId,
+    settings: { appearance: "light" as const, textSize: "default" as const, reduceMotion: false },
+    foregroundApp: null,
+    readAt: "2026-11-27T00:00:00.000Z",
+  }));
   const hostTests = answer(ctx.host, WS_METHODS.deviceTestHost, (host) => {
     const target = options.sshTargets?.[host.target];
     return target === undefined
@@ -106,7 +159,22 @@ export const install = (ctx: ServerContext, options: DevicesOptions = {}) => {
     signedInAs: "agent",
     tokenSource: input.agentToken === undefined ? ("env" as const) : ("entered" as const),
   }));
-  return { configures, hostTests };
+  return {
+    configures,
+    hostTests,
+    opens,
+    /** An agent opens `deviceId` for `threadId`, as its device tool does. */
+    agentOpens: (threadId: DeviceSession["threadId"], deviceId: string) => {
+      const device = devices.find((entry) => entry.id === deviceId);
+      if (device === undefined) throw new Error(`no device ${deviceId}`);
+      open({
+        threadId,
+        hostId: device.hostId,
+        deviceId: DeviceId.make(deviceId),
+        platform: device.platform,
+      });
+    },
+  };
 };
 
 export type FakeDevices = ReturnType<typeof install>;

@@ -1,0 +1,101 @@
+import { DEFAULT_SERVER_SETTINGS, DeviceId, ThreadId } from "@t3tools/contracts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute } from "../src/routes.ts";
+import { thread } from "../testkit/FakeServer.ts";
+import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+
+const THREAD = ThreadId.make("thread-1");
+const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
+
+const devicesApp = (onboardingCompleted: boolean) =>
+  Layer.mergeAll(
+    makePlayApp({
+      url: "/local/thread-1",
+      // An agent's device opens as a panel tab, not floating over the chat.
+      storage: {
+        local: { "t3code:client-settings:v1": `{"browserAutoShowFloatingPreview":false}` },
+      },
+      primary: {
+        shell: { threads: [thread({ id: THREAD, projectId: "proj-1", title: "Try Effect UI" })] },
+        serverConfig: { settings: { ...DEFAULT_SERVER_SETTINGS, enableDeviceSupport: true } },
+        devices: {
+          onboardingCompleted,
+          devices: [
+            {
+              id: DeviceId.make("ios-17-pro"),
+              platform: "ios",
+              name: "iPhone 17 Pro",
+              version: "iOS 26.1",
+              booted: true,
+              physical: false,
+            },
+            {
+              id: DeviceId.make("ios-se"),
+              platform: "ios",
+              name: "iPhone SE",
+              version: "iOS 26.1",
+              booted: false,
+              physical: false,
+            },
+          ],
+        },
+      },
+    }),
+    TestGlobalEvents.layer,
+  );
+
+const togglePanel = { ...mod(), alt: true };
+
+it.effect(
+  "the device tab walks setup before the first device, then a picked device becomes its own tab with its tools",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.press("b", togglePanel);
+      yield* play.click(HtmlLocator.role("button", { name: /^Device/ }));
+
+      yield* play.expect(Locator.text("Set up devices")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Continue" }));
+      yield* play.expect(Locator.text("Check simulator support")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Continue" }));
+      yield* play.expect(Locator.text("Allow agent control")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Done" }));
+
+      yield* play.expect(Locator.text("iOS Simulators")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Start iPhone SE" })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Open iPhone 17 Pro" }));
+      // The picking tab becomes the device's.
+      yield* play.expect(HtmlLocator.role("tab", { name: "iPhone 17 Pro" })).toExist();
+      yield* play.expect(HtmlLocator.role("tab", { name: "Device" })).toBeAbsent();
+      yield* play
+        .expect(HtmlLocator.role("application", { name: "iOS Simulator screen" }))
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Device tools" }));
+      yield* play.expect(Locator.text("Overlay element frames")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Close tools" }));
+      yield* play.expect(Locator.text("Overlay element frames")).toBeAbsent();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Close iPhone 17 Pro" }));
+      yield* play.expect(HtmlLocator.role("tab", { name: "iPhone 17 Pro" })).toBeAbsent();
+    }).pipe(Effect.provide(devicesApp(false))),
+);
+
+it.effect("a device the agent opens comes up in front in its thread's panel", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const server = (yield* PlayServers).primary;
+    yield* play.expect(HtmlLocator.role("complementary", { name: "Sidebar" })).toExist();
+    server.devices.agentOpens(THREAD, "ios-17-pro");
+    yield* play
+      .expect(HtmlLocator.role("tab", { name: "iPhone 17 Pro" }))
+      .toHaveAttribute("aria-selected", "true");
+  }).pipe(Effect.provide(devicesApp(true))),
+);
