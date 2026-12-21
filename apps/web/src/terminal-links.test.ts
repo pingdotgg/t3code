@@ -2659,6 +2659,20 @@ describe("extractTerminalLinks", () => {
       "src/bad.js",
     ]);
   });
+  it("links spaced Ruby backtrace frame paths", () => {
+    expect(extractTerminalLinks("\tfrom my dir/app.rb:3:in 'foo'")[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/app.rb:3",
+      start: 6,
+      end: 21,
+    });
+    expect(extractTerminalLinks("\tfrom my dir/app.rb:3:in `foo'")[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/app.rb:3",
+      start: 6,
+      end: 21,
+    });
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
