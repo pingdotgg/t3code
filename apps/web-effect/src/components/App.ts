@@ -1551,15 +1551,19 @@ export const AppNoDeps = Html.component({
         return route._tag !== "SettingsSection"
           ? step
           : step.run(
-              Router.push(
+              // A patch, so a scope notice's own project change in the same round lands too.
+              Router.patchSearch(
                 AppRoute,
-                AppRoute.SettingsSection({
-                  params: route.params,
-                  search: {
-                    project: route.search.project,
-                    machine: environmentId ?? undefined,
-                  },
-                }),
+                route,
+                {
+                  machine: environmentId ?? undefined,
+                  connect: undefined,
+                  label: undefined,
+                  host: undefined,
+                  environmentId: undefined,
+                  instanceId: undefined,
+                },
+                { history: "push" },
               ).pipe(Command.asNoop),
             );
       },
