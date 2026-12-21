@@ -4705,6 +4705,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* closeTextStreams(context);
           if (hasText) {
             yield* markAssistantSegmentFinal(context, segment);
+            context.assistant.closedNamedSegments.clear();
           }
         });
 
@@ -4884,14 +4885,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const stream = textStreamFor(context, kind);
           const closed =
             sourceMessageId === null ? undefined : stream.closedNamedSegments.get(sourceMessageId);
+          const namedItemId =
+            sourceMessageId === null
+              ? null
+              : `${context.nativeTurnId}:${kind}:message:${sourceMessageId}`;
           // A new object, so a flush scheduled before the close stays a no-op.
           const segment: ActiveTextSegment =
             closed === undefined
               ? {
+                  // A steer clears the cache, but the previous reply still owns its item id.
                   nativeItemId:
-                    sourceMessageId === null
+                    namedItemId === null || context.itemOrdinals.has(namedItemId)
                       ? `${context.nativeTurnId}:${kind}:${stream.nextSegment}`
-                      : `${context.nativeTurnId}:${kind}:message:${sourceMessageId}`,
+                      : namedItemId,
                   startedAt: yield* DateTime.now,
                   sourceMessageId,
                   text: "",

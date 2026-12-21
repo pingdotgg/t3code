@@ -139,8 +139,9 @@ const agyStartResult = (
 });
 
 const u = {
-  msg: (text: string): EffectAcpSchema.SessionUpdate => ({
+  msg: (text: string, messageId?: string): EffectAcpSchema.SessionUpdate => ({
     sessionUpdate: "agent_message_chunk",
+    ...(messageId === undefined ? {} : { messageId }),
     content: { type: "text", text },
   }),
   thought: (text: string): EffectAcpSchema.SessionUpdate => ({
@@ -2391,6 +2392,45 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           assert.isBelow(firstReplyItem!.ordinal, persistedSteer!.ordinal);
           assert.isBelow(persistedSteer!.ordinal, secondReplyItem!.ordinal);
         }).pipe(Effect.provide(layerIngest)),
+    );
+
+    it.effect("keeps replies separate when agy reuses a message id across steers", () =>
+      Effect.gen(function* () {
+        const agy = yield* openSteerHarness();
+        const turn = yield* agy.thread.startTurn("Which host?");
+        yield* agy.send(u.msg("localhost", "reply"));
+        yield* agy.send(AGY_USAGE);
+
+        yield* turn.steer("Which port?");
+        yield* agy.send(u.msg("8080", "reply"));
+        yield* agy.send(AGY_USAGE);
+
+        yield* turn.steer("Which protocol?");
+        yield* agy.send({
+          sessionUpdate: "agent_message",
+          messageId: "reply",
+          content: [{ type: "text", text: "HTTP" }],
+        });
+        yield* agy.send(AGY_USAGE);
+
+        yield* turn.steer("Which path?");
+        yield* agy.send(u.msg("/status", "reply:1"));
+        yield* agy.send(AGY_USAGE);
+        yield* agy.releaseSteer;
+        yield* turn.awaitTerminal();
+
+        const replies = agy.harness.turnItems(turn).filter((i) => i.type === "assistant_message");
+        const texts = ["localhost", "8080", "HTTP", "/status"];
+        assert.deepEqual(finalAssistantTexts(agy.harness.events()), texts);
+        assert.deepEqual(
+          replies.map((i) => i.text),
+          texts,
+        );
+        assert.equal(new Set(replies.map((i) => i.messageId)).size, 4);
+        const prefix = `${SESSION_ID}:turn:${turn.providerTurnOrdinal}:assistant:message:`;
+        assert.equal(replies[0]?.nativeItemRef?.nativeId, `${prefix}reply`);
+        assert.equal(replies[3]?.nativeItemRef?.nativeId, `${prefix}reply:1`);
+      }).pipe(Effect.provide(layerSession)),
     );
 
     it.effect("keeps the answer to a steer final when the wakeup runs a tool before replying", () =>
