@@ -75,6 +75,7 @@ const COMMENT_LINE = new RegExp(
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 const DIRECTORY_SPECIFIER = /(?:^|\/)(?:\.{1,2})?$/;
+const TYPESCRIPT_MODULE = /\.(?:[cm]?ts|tsx)$/;
 
 function importedPaths(
   path: string,
@@ -85,8 +86,14 @@ function importedPaths(
 ): ReadonlySet<string> {
   const imported = new Set<string>();
   const exactPath = (candidate: string) => (exactPaths.has(candidate) ? candidate : undefined);
+  const isTypeScript = TYPESCRIPT_MODULE.test(path);
+  // The diff cannot show whether an unchanged .js file shadows a JSON candidate.
   const commonJsPath = (stem: string) =>
-    exactPath(`${stem}.js`) ?? exactPath(`${stem}.json`) ?? exactPath(`${stem}.node`);
+    exactPath(`${stem}.js`) ??
+    // A TypeScript diff may contain the source of the emitted .js file rather than the file Node loads.
+    (isTypeScript ? (exactPath(`${stem}.ts`) ?? exactPath(`${stem}.tsx`)) : undefined) ??
+    exactPath(`${stem}.json`) ??
+    exactPath(`${stem}.node`);
   const resolveLocalRequire = (resolvedPath: string, directoryOnly: boolean) => {
     if (resolvedPath === "") return commonJsPath("index");
     const file = directoryOnly
