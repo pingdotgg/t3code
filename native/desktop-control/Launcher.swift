@@ -644,6 +644,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private(set) var listening = false
   private var endpointer = VoiceEndpointer(careful: false)
   private var endpointTimer: Timer?
+  private var toldStillTalking: TimeInterval = 0
   /// The server's "Wait for finished sentences" setting; it applies from the next time listening starts.
   var carefulVoice = false
   private var heardText = ""
@@ -1218,6 +1219,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
         onLevel: { [weak self] level in
           DispatchQueue.main.async {
             self?.endpointer.level(Double(level), at: ProcessInfo.processInfo.systemUptime)
+            if Double(level) >= VoiceEndpointer.speakingLevel { self?.stillTalking() }
             self?.meter.level(level)
             self?.blossom.setState(voice: true, thinking: self?.working ?? false, speech: Float(level))
           }
@@ -1247,9 +1249,18 @@ final class Launcher: NSObject, NSTextViewDelegate {
     if !working && !composing { agentFinished(status) } else { layout() }
   }
 
+  /// Tells the server the user is mid-request, so an agent waiting for the rest doesn't ask yet.
+  private func stillTalking() {
+    let now = ProcessInfo.processInfo.systemUptime
+    guard endpointer.careful, now - toldStillTalking >= 1 else { return }
+    toldStillTalking = now
+    reply(["event": "heard"])
+  }
+
   private func heard(_ text: String, final: Bool) {
     guard listening else { return }
     endpointer.heard(text, final: final, at: ProcessInfo.processInfo.systemUptime)
+    stillTalking()
     let shown = endpointer.shown
     if !shown.isEmpty {
       heardText = String(shown.suffix(48))

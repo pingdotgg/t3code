@@ -62,6 +62,7 @@ const setup = (options: {
   const shell = { run: RunId.make("run-1"), running: true };
   const sentTo: Array<{ threadId: string; text: string; revises?: boolean }> = [];
   const voices: Array<boolean> = [];
+  const nudged: Array<string> = [];
   const launched: Array<{ text: string; like: string | undefined }> = [];
   const statuses: Array<{ working: boolean; text: string }> = [];
   const replies: Array<string> = [];
@@ -89,6 +90,7 @@ const setup = (options: {
   const turns = DesktopControl.Turns.of({
     current: () => Effect.sync(() => ({ run: shell.run, running: shell.running })),
     interrupt: (threadId, reason) => Effect.sync(() => void interrupted.push({ threadId, reason })),
+    nudge: (threadId) => Effect.sync(() => void nudged.push(threadId)),
     send: (threadId, text, revises) =>
       Effect.sync(
         () => void sentTo.push(revises ? { threadId, text, revises } : { threadId, text }),
@@ -129,6 +131,7 @@ const setup = (options: {
     statuses,
     replies,
     voices,
+    nudged,
     layer,
   };
 };
@@ -177,6 +180,56 @@ describe("DesktopControl", () => {
         expect(statuses.at(-1)).toEqual({ working: false, text: "Done" });
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect(
+    "an agent still waiting after a few quiet seconds is asked to clarify, unless the user talks",
+    () =>
+      Effect.gen(function* () {
+        const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+        const runs = yield* Queue.unbounded<{
+          readonly threadId: ThreadId;
+          readonly status: OrchestrationV2RunStatus;
+        }>();
+        const answers = yield* Queue.unbounded<{
+          readonly threadId: ThreadId;
+          readonly text: string;
+        }>();
+        const { nudged, layer } = setup({ prompts, runs, answers, carefulVoice: true });
+        const session = ThreadId.make("thread-new");
+        const waited = Effect.gen(function* () {
+          yield* Queue.offer(answers, { threadId: session, text: "…" });
+          yield* Effect.yieldNow;
+          yield* Queue.offer(runs, { threadId: session, status: "completed" });
+          yield* Effect.yieldNow;
+        });
+        yield* Effect.gen(function* () {
+          yield* DesktopControl.DesktopControl;
+          yield* Queue.offer(prompts, { kind: "prompt", text: "Open the" });
+          yield* Effect.yieldNow;
+          yield* waited;
+
+          // Still talking: each sound from the pill puts the question off.
+          yield* TestClock.adjust("3 seconds");
+          yield* Queue.offer(prompts, { kind: "heard" });
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("3 seconds");
+          expect(nudged).toEqual([]);
+
+          yield* TestClock.adjust("1 second");
+          expect(nudged).toEqual(["thread-new"]);
+
+          // The rest of the request arriving in time means no question at all.
+          yield* Queue.offer(prompts, { kind: "prompt", text: "the rollout" });
+          yield* Effect.yieldNow;
+          yield* waited;
+          yield* TestClock.adjust("2 seconds");
+          yield* Queue.offer(prompts, { kind: "prompt", text: "thread." });
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("10 seconds");
+          expect(nudged).toEqual(["thread-new"]);
+        }).pipe(Effect.provide(layer));
+      }),
   );
 
   it.effect("sends a request the pill resent whole as a revision of the session's last one", () =>

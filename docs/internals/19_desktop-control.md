@@ -93,9 +93,10 @@ later keeps its notice in the file that holds it.
   `finalize` when volatile text outlives a pause. A request is resent whole, as a `prompt` with
   `revises`, when speech starts again after at most 4 s of quiet, or within 8 s of a request that
   ended unfinished; the server restarts the session's running turn with it. Orchestration cannot
-  retract a message, so the cut-off one stays in the thread, and the new one says it replaces it. The same setting tells the agent to act only once it has the
-  whole request and to answer an unfinished piece with only "…", which the pill never shows; that
-  turn ends with no status word instead of "Done".
+  retract a message, so the cut-off one stays in the thread, and the new one says it replaces it. The same setting tells the agent to start on its best guess and let later
+  pieces steer it, and to answer a piece it can't guess from with only "…", which the pill never
+  shows; that turn ends with no status word. The pill reports `heard` at most once a second while
+  the user talks, and the server asks a waiting agent to clarify after 4 s without one.
   `native/desktop-control/tests/run.sh` replays recorded sessions through both rules.
 - **Keys go to the app, not the pill.** While the user types in the pill it holds the keyboard, so
   the agent's typing is posted to the front app's process instead of the HID tap.
