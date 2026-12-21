@@ -1208,10 +1208,10 @@ describe("VcsStatusBroadcaster", () => {
       const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
       yield* broadcaster.getStatus({ cwd: "/repo" });
       const subscribed = yield* Deferred.make<void>();
-      const shown: Array<number | undefined> = [];
+      const shown = yield* Queue.unbounded<number | undefined>();
       yield* broadcaster.streamStatus({ cwd: "/repo" }).pipe(
         Stream.runForEach((event) => {
-          if (event._tag === "remoteUpdated") shown.push(event.remote?.behindCount);
+          if (event._tag === "remoteUpdated") return Queue.offer(shown, event.remote?.behindCount);
           return event._tag === "snapshot" ? Deferred.succeed(subscribed, undefined) : Effect.void;
         }),
         Effect.forkScoped,
@@ -1247,50 +1247,57 @@ describe("VcsStatusBroadcaster", () => {
           return Deferred.succeed(landed, undefined);
         });
       });
-      const settle = TestClock.adjust("1 millis");
       const landFirst = yield* lateFetch();
       assert.deepStrictEqual(yield* pollsOverTicks(5), [true, false, false, false, true]);
       state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 1 };
       state.divergenceReads = 0;
-      shown.length = 0;
+      yield* Queue.clear(shown);
       yield* landFirst;
-      yield* settle;
-      assert.deepStrictEqual([shown, state.divergenceReads], [[1], 1]);
+      assert.equal(yield* Queue.take(shown), 1);
       const quiet = Array(7).fill(false);
       assert.deepStrictEqual(yield* pollsOverTicks(10), [...quiet, true, true, false]);
+      assert.equal(state.divergenceReads, 1);
 
       // A poll overtakes the count read of a late fetch. It finds more, and the read does not undo it.
       const landSecond = yield* lateFetch();
       assert.deepStrictEqual(yield* pollsOverTicks(1), [true]);
+      const reading = yield* Deferred.make<void>();
       const readDone = yield* Deferred.make<void>();
-      state.finishDivergenceRead = Deferred.await(readDone);
+      state.finishDivergenceRead = Deferred.succeed(reading, undefined).pipe(
+        Effect.andThen(Deferred.await(readDone)),
+      );
       state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 2 };
       yield* landSecond;
-      yield* settle;
+      yield* Deferred.await(reading);
       state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 3 };
       assert.deepStrictEqual(yield* pollsOverTicks(4), [false, false, false, true]);
       yield* Deferred.succeed(readDone, undefined);
       assert.deepStrictEqual(yield* pollsOverTicks(3), [true, false, true]);
-      assert.deepStrictEqual(shown, [1, 1, 3]);
+      assert.deepStrictEqual(yield* Queue.clear(shown), [1, 3]);
 
       // A pull takes the early count back at once, and is no reason to poll sooner.
       const landThird = yield* lateFetch();
       assert.deepStrictEqual(yield* pollsOverTicks(4), [false, false, false, true]);
       state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 4 };
       yield* landThird;
-      yield* settle;
+      assert.equal(yield* Queue.take(shown), 4);
       state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 3 };
       yield* broadcaster.refreshLocalStatus("/repo");
+      assert.equal(yield* Queue.take(shown), 3);
       assert.deepStrictEqual(yield* pollsOverTicks(8), [...quiet, true]);
 
-      // The end of a turn has yet to write the older counts that it read, and would take these back.
+      // The end of a turn has yet to write the older counts that it read, and would take newer ones
+      // back. So only the next poll shows them.
       const landFourth = yield* lateFetch();
       assert.deepStrictEqual(yield* pollsOverTicks(10), [...quiet, false, false, true]);
       yield* broadcaster.refreshLocalStatus("/repo");
+      const read = yield* Deferred.make<void>();
+      state.finishDivergenceRead = Deferred.succeed(read, undefined);
       state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 5 };
       yield* landFourth;
-      yield* settle;
-      assert.deepStrictEqual(shown, [1, 1, 3, 4, 3]);
+      yield* Deferred.await(read);
+      assert.deepStrictEqual(yield* pollsOverTicks(10), [...quiet, false, false, true]);
+      assert.deepStrictEqual(yield* Queue.clear(shown), [5]);
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });
 
