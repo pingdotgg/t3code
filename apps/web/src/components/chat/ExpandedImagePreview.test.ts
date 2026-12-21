@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { AssetSourceControlMediaUrlValidationError, SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
-import { buildExpandedImagePreview, resolveMarkdownMediaPreview } from "./ExpandedImagePreview";
+import {
+  buildExpandedImagePreview,
+  renewExpandedImageSrc,
+  resolveMarkdownMediaPreview,
+} from "./ExpandedImagePreview";
 
 describe("resolveMarkdownMediaPreview", () => {
   afterEach(() => {
@@ -44,6 +49,31 @@ describe("resolveMarkdownMediaPreview", () => {
     },
   );
 
+  it("opens PR media directly only when the server cannot fetch its host", async () => {
+    const source =
+      "https://dev.azure.com/org/project/_apis/git/repositories/repo/pullRequests/42/attachments/demo.png";
+    const input = {
+      source,
+      cwd: "/repo",
+      environmentId: EnvironmentId.make("remote"),
+      sourceControlMedia: true,
+      httpBaseUrl: "https://remote.example",
+    };
+    const preview = await resolveMarkdownMediaPreview({
+      ...input,
+      createAssetUrl: async () =>
+        AsyncResult.failure(Cause.fail(new AssetSourceControlMediaUrlValidationError({}))),
+    });
+    expect(preview?.images[0]?.src).toBe(source);
+    expect(preview?.images[0]?.actionsSource?.asset).toBeUndefined();
+    await expect(
+      resolveMarkdownMediaPreview({
+        ...input,
+        createAssetUrl: async () => AsyncResult.failure(Cause.fail(new Error("Permission denied"))),
+      }),
+    ).rejects.toThrow("Permission denied");
+  });
+
   it("does not open private PR media directly when its environment is disconnected", async () => {
     await expect(
       resolveMarkdownMediaPreview({
@@ -83,6 +113,28 @@ describe("resolveMarkdownMediaPreview", () => {
       });
     },
   );
+});
+
+describe("renewExpandedImageSrc", () => {
+  it("signs a failed image again only when that gives a different URL", async () => {
+    const asset = {
+      environmentId: EnvironmentId.make("remote"),
+      resource: { _tag: SOURCE_CONTROL_MEDIA_ASSET, url: "https://host/a.png", cwd: "/repo" },
+    } as const;
+    const src = "https://remote.example/expired#t=2";
+    const actionsSource = { kind: "image", name: "a.png", src } as const;
+    const item = { src, name: "a.png", srcFragment: "#t=2" };
+    const signed = { ...item, actionsSource: { ...actionsSource, asset } };
+    const renewed = async () => "https://remote.example/renewed";
+    expect(await renewExpandedImageSrc(signed, renewed)).toBe("https://remote.example/renewed#t=2");
+    expect(await renewExpandedImageSrc({ ...item, actionsSource }, renewed)).toBeNull();
+    expect(
+      await renewExpandedImageSrc(signed, async () => "https://remote.example/expired"),
+    ).toBeNull();
+    expect(
+      await renewExpandedImageSrc(signed, () => Promise.reject(new Error("Disconnected"))),
+    ).toBeNull();
+  });
 });
 
 describe("buildExpandedImagePreview", () => {

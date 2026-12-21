@@ -3,6 +3,9 @@ import * as NodeFS from "node:fs";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it, vi } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as FileSystem from "effect/FileSystem";
+import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ChildProcessSpawner } from "effect/process";
@@ -58,6 +61,22 @@ it.effect("serves byte ranges of one attachment from a single az download", () =
       body: "0123456789",
     });
     expect((yield* fetchMedia({ url, headers: { range: "bytes=10-" } }))?.status).toBe(416);
+    const started = yield* Deferred.make<void>();
+    const closed = yield* Deferred.make<void>();
+    const fileSystem = yield* FileSystem.FileSystem;
+    using _stream = vi.spyOn(fileSystem, "stream").mockReturnValue(
+      Stream.fromEffect(Deferred.succeed(started, undefined)).pipe(
+        Stream.flatMap(() => Stream.never),
+        Stream.ensuring(Deferred.succeed(closed, undefined)),
+      ),
+    );
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* fetchMedia({ url, headers: {} });
+        yield* Deferred.await(started);
+      }),
+    );
+    expect(yield* Deferred.isDone(closed)).toBe(true);
     expect(execute).toHaveBeenCalledTimes(1);
     expect(execute.mock.calls[0]![0].args).toEqual(
       expect.arrayContaining([
@@ -70,6 +89,42 @@ it.effect("serves byte ranges of one attachment from a single az download", () =
     expect(
       yield* fetchMedia({ url: url.replace("demo.mp4", "notes.txt"), headers: {} }),
     ).toBeNull();
+    _stream.mockRestore();
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        for (let index = 0; index < 31; index++) {
+          const response = (yield* fetchMedia({
+            url: url.replace("demo.mp4", `held-${index}.mp4`),
+            headers: {},
+          }))!;
+          yield* response.text;
+        }
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const response = (yield* fetchMedia({
+              url: url.replace("demo.mp4", "overflow.mp4"),
+              headers: {},
+            }))!;
+            yield* response.text;
+          }),
+        );
+        const paths = execute.mock.calls.map(
+          ([input]) => input.args[input.args.indexOf("--out-file") + 1]!,
+        );
+        expect(NodeFS.existsSync(paths.at(-1)!)).toBe(false);
+        expect(paths.filter((path) => NodeFS.existsSync(path))).toHaveLength(32);
+      }),
+    );
+    const response = (yield* fetchMedia({
+      url: url.replace("demo.mp4", "reclaim.mp4"),
+      headers: {},
+    }))!;
+    yield* response.text;
+    const paths = execute.mock.calls.map(
+      ([input]) => input.args[input.args.indexOf("--out-file") + 1]!,
+    );
+    expect(paths.filter((path) => NodeFS.existsSync(path))).toHaveLength(32);
+    expect(NodeFS.existsSync(paths.at(-1)!)).toBe(true);
   }).pipe(
     Effect.scoped,
     Effect.provide(Layer.mergeAll(AzureDevOpsCli.layer.pipe(Layer.provide(support)), support)),

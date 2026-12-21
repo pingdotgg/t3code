@@ -37,6 +37,12 @@ describe("Azure DevOps media endpoints", () => {
   });
 
   it.each([
+    ...["project", "/repo/", "demo.gif"].flatMap((part) =>
+      ["@-", "%40local-file"].map(
+        (value) =>
+          `https://dev.azure.com/org${attachment.replace(part, part === "/repo/" ? `/${value}/` : value)}`,
+      ),
+    ),
     `http://dev.azure.com/org${attachment}`,
     `https://dev.azure.com.evil.test/org${attachment}`,
     `https://user:secret@dev.azure.com/org${attachment}`,
