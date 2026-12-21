@@ -3,6 +3,7 @@ import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import { useMessages, msg } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -38,11 +39,18 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     stale.current.delete(directoryPath);
     const atom = projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } });
     const detached = detachedRequests.current.get(directoryPath);
+    let joined = false;
     const request = (async () => {
       // A shared query still waiting would join the removed folder's read.
       if (detached) await detached;
       if (running.current >= 4) await new Promise<void>((resolve) => waiting.current.push(resolve));
       else running.current++;
+      // `refresh: true` joins a read already in flight (e.g. one a closed explorer left behind),
+      // which may predate the latest workspace mutation, so a fresh read follows it.
+      joined = Option.match(appAtomRegistry.getNodes().get(atom)?.valueOption() ?? Option.none(), {
+        onNone: () => false,
+        onSome: (current) => current.waiting,
+      });
       const result = active.current
         ? await executeAtomQuery(appAtomRegistry, atom, {
             refresh: true,
@@ -137,6 +145,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
             next.delete(directoryPath);
             return next;
           });
+        if (joined && current) void load(directoryPath, true);
       });
     requests.current.set(directoryPath, request);
     return request;
