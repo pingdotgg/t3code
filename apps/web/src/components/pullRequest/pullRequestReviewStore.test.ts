@@ -119,6 +119,10 @@ describe("pull request review drafts", () => {
     },
     version: 0,
   });
+  const malformedCollection = JSON.stringify({
+    state: { drafts: null, summaries: { "review-a": "Summary A" }, commentBodies: {} },
+    version: 0,
+  });
   const otherVersion = JSON.stringify({ state: { reviews: [] }, version: 2 });
 
   it.each([
@@ -126,6 +130,7 @@ describe("pull request review drafts", () => {
       name: "writes back a comment it could not restore",
       stored: partlyRestorable,
       room: 1000,
+      restored: { "review-a": "Summary A" },
       saved: {
         state: {
           drafts: { "review-a": [comment("kept"), unknownComment] },
@@ -136,9 +141,25 @@ describe("pull request review drafts", () => {
       },
     },
     {
+      name: "keeps the drafts beside a collection it could not restore",
+      stored: malformedCollection,
+      room: 1000,
+      restored: { "review-a": "Summary A" },
+      saved: {
+        state: {
+          drafts: {},
+          summaries: { "review-a": "Summary A", "review-b": "Summary B" },
+          commentBodies: {},
+          unrestored: { drafts: null },
+        },
+        version: 0,
+      },
+    },
+    {
       name: "writes back a value of another version",
       stored: otherVersion,
       room: 1000,
+      restored: {},
       saved: {
         unrestored: otherVersion,
         state: { drafts: {}, summaries: { "review-b": "Summary B" }, commentBodies: {} },
@@ -149,9 +170,10 @@ describe("pull request review drafts", () => {
       name: "leaves the stored value alone when storage has no room for both",
       stored: partlyRestorable,
       room: 10,
+      restored: { "review-a": "Summary A" },
       saved: JSON.parse(partlyRestorable) as unknown,
     },
-  ])("saving a draft $name", async ({ stored, room, saved }) => {
+  ])("saving a draft $name", async ({ stored, room, restored, saved }) => {
     const values = new Map([[storageKey, stored]]);
     const quota = stored.length + room;
     vi.stubGlobal("localStorage", {
@@ -165,11 +187,17 @@ describe("pull request review drafts", () => {
     vi.resetModules();
     try {
       const { usePullRequestReviewStore: store } = await import("./pullRequestReviewStore");
+      expect(store.getState().summaries).toEqual(restored);
       store.getState().setSummary("review-b", "Summary B");
 
       expect(store.getState().summaries["review-b"]).toBe("Summary B");
       expect([...values.keys()]).toEqual([storageKey]);
       expect(JSON.parse(String(values.get(storageKey)))).toEqual(saved);
+
+      vi.resetModules();
+      const reloaded = await import("./pullRequestReviewStore");
+      const kept = room > 100 ? { ...restored, "review-b": "Summary B" } : restored;
+      expect(reloaded.usePullRequestReviewStore.getState().summaries).toEqual(kept);
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();

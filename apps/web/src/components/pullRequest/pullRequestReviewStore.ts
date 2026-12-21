@@ -55,9 +55,13 @@ type Unrestored = Record<keyof PersistedReviewDrafts, Record<string, unknown>>;
 
 function restoreReviewDrafts(persisted: unknown) {
   const candidate = isRecord(persisted) ? persisted : {};
+  const collection = (field: keyof PersistedReviewDrafts) => {
+    const value = candidate[field];
+    return isRecord(value) ? value : {};
+  };
   const unrestored: Unrestored = { drafts: {}, summaries: {}, commentBodies: {} };
   const drafts: Record<string, ReadonlyArray<PendingReviewComment>> = {};
-  for (const [key, comments] of Object.entries(candidate.drafts ?? {})) {
+  for (const [key, comments] of Object.entries(collection("drafts"))) {
     if (!Array.isArray(comments)) {
       unrestored.drafts[key] = comments;
       continue;
@@ -70,7 +74,7 @@ function restoreReviewDrafts(persisted: unknown) {
   }
   const strings = (field: "summaries" | "commentBodies") => {
     const bodies: Record<string, string> = {};
-    for (const [key, body] of Object.entries(candidate[field] ?? {})) {
+    for (const [key, body] of Object.entries(collection(field))) {
       if (typeof body === "string") bodies[key] = body;
       else unrestored[field][key] = body;
     }
@@ -110,18 +114,22 @@ function readReviewDrafts(raw: string | null) {
     value = JSON.parse(raw);
   } catch {}
   const state = isRecord(value) && value.version === 0 ? value.state : undefined;
-  if (
-    !isRecord(value) ||
-    !isRecord(state) ||
-    [state.drafts, state.summaries, state.commentBodies].some(
-      (field) => field !== undefined && !isRecord(field),
-    )
-  ) {
+  if (!isRecord(value) || !isRecord(state)) {
     carried = { envelope: { unrestored: raw }, state: {} };
     return null;
   }
   const { restored, unrestored } = restoreReviewDrafts(state);
-  carried = { envelope: value, state: { ...state, ...unrestored } };
+  // A collection of the wrong shape is set aside by itself; its siblings restore as usual.
+  const malformed = Object.fromEntries(
+    Object.keys(unrestored)
+      .filter((field) => state[field] !== undefined && !isRecord(state[field]))
+      .map((field) => [field, state[field]]),
+  );
+  const setAside =
+    Object.keys(malformed).length > 0
+      ? { unrestored: { ...(isRecord(state.unrestored) ? state.unrestored : {}), ...malformed } }
+      : {};
+  carried = { envelope: value, state: { ...state, ...unrestored, ...setAside } };
   return { state: restored, version: 0 };
 }
 
