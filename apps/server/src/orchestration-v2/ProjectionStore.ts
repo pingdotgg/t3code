@@ -139,7 +139,6 @@ import {
 } from "./deferredCommandMessage.ts";
 import { cjkSearchPairs, readableSearchText } from "./messageSearchIndex.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
-import { userChoseLimitRecovery } from "./usageLimitRecovery.ts";
 import {
   OPEN_REMOTE_DELEGATED_TASK,
   REMOTE_DELEGATED_TASK_CONDITION,
@@ -7003,6 +7002,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL
     )`;
 
+    const workerArmOfRecoveryRoot = sql`('limit-arm:' || t.thread_id || ':' || CASE WHEN ${refusedContinuation}
+      THEN COALESCE(
+        json_extract(c2.payload_json, '$.usageLimitContinuationOfRunId'),
+        json_extract(c1.payload_json, '$.usageLimitContinuationOfRunId'),
+        json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
+      )
+      ELSE r.run_id END || ':')`;
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -7012,12 +7019,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly requested_at: string;
           readonly failure_payload_json: string;
           readonly continuation_of_run_id: string | null;
-          readonly user_message_id: string;
-          readonly c1_source: string | null;
-          readonly c1_message: string | null;
-          readonly c2_run_id: string | null;
-          readonly c2_source: string | null;
-          readonly c2_message: string | null;
+          readonly worker_armed: number;
           readonly refusals: number;
           readonly run_model: string;
           readonly last_error: string | null;
@@ -7026,12 +7028,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
-            json_extract(r.payload_json, '$.userMessageId') AS user_message_id,
-            json_extract(c1.payload_json, '$.usageLimitContinuationOfRunId') AS c1_source,
-            json_extract(c1.payload_json, '$.userMessageId') AS c1_message,
-            c2.run_id AS c2_run_id,
-            json_extract(c2.payload_json, '$.usageLimitContinuationOfRunId') AS c2_source,
-            json_extract(c2.payload_json, '$.userMessageId') AS c2_message,
+            -- Only the worker's arm or a client turns a resume on, and receipts outlive the event
+            -- log: no arm of the run the refused continuations started from leaves the client.
+            CASE WHEN ${delegatedThread} THEN EXISTS (
+              SELECT 1 FROM orchestration_command_receipts receipt
+              WHERE receipt.status = 'accepted'
+                AND receipt.command_id >= ${workerArmOfRecoveryRoot}
+                AND receipt.command_id < ${workerArmOfRecoveryRoot} || char(1114111)
+            ) ELSE 0 END AS worker_armed,
             CASE WHEN ${refusedContinuation}
               THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
               ELSE 0
@@ -7178,16 +7182,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             !options.activeLimitsOnly && row.refusals > 0 ? row.continuation_of_run_id : null;
           const delegated = isDelegatedAppThread(thread);
           const recovery = thread.limitRecovery ?? null;
-          const chainRun = (runId: string | null, source: string | null, message: string | null) =>
-            runId === null || message === null
-              ? []
-              : [
-                  {
-                    runId: RunId.make(runId),
-                    ...(source === null ? {} : { refusedContinuationOfRunId: RunId.make(source) }),
-                    userMessageId: message,
-                  },
-                ];
           candidates.push({
             id: thread.id,
             providerInstanceId: thread.providerInstanceId,
@@ -7216,18 +7210,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             pendingRuntimeRequest: null,
             limitRecovery:
               delegated && recovery !== null
-                ? {
-                    ...recovery,
-                    explicit: userChoseLimitRecovery(thread.id, recovery, [
-                      ...chainRun(
-                        row.run_id,
-                        row.refusals > 0 ? row.continuation_of_run_id : null,
-                        row.user_message_id,
-                      ),
-                      ...chainRun(row.continuation_of_run_id, row.c1_source, row.c1_message),
-                      ...chainRun(row.c2_run_id, row.c2_source, row.c2_message),
-                    ]),
-                  }
+                ? { ...recovery, explicit: recovery.explicit ?? row.worker_armed === 0 }
                 : recovery,
             snoozedUntil: thread.snoozedUntil ?? null,
             ...(delegated ? { delegated: true as const } : {}),
