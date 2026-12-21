@@ -181,32 +181,76 @@ const SELECT_MENU_LABEL_LIMIT = 150;
 /**
  * Guards the dropdown select at a viewport point so the trusted press that follows runs page
  * handlers, then is cancelled after them; `pressed` records whether the page cancelled it first.
- * Returns null where the native popup should open, including selects in frames.
+ * Follows same-origin frames; returns null where the native popup should open, including selects
+ * in cross-origin, sandboxed, or rotated and skewed frames.
  */
 const GUARD_SELECT_AT_POINT_SCRIPT = `(x, y, optionLimit) => {
-  let element = document.elementFromPoint(x, y);
-  while (element && element.shadowRoot) {
-    const inner = element.shadowRoot.elementFromPoint(x, y);
-    if (!inner || inner === element) break;
-    element = inner;
+  const px = (s, k) =>
+    (parseFloat(s[\`border\${k}Width\`]) || 0) + (parseFloat(s[\`padding\${k}\`]) || 0);
+  const frameBox = (el, view) => {
+    if (!view) return null;
+    const s = view.getComputedStyle(el);
+    if (s.visibility === "hidden" || s.visibility === "collapse") return null;
+    for (let n = el; n; n = n.assignedSlot || n.parentElement || n.getRootNode().host) {
+      const ns = n === el ? s : view.getComputedStyle(n);
+      if (ns.rotate && ns.rotate !== "none" && ns.rotate !== "0deg") return null;
+      if (ns.scale !== "none" && ns.scale?.split(/\\s+/).some((v) => !(+v > 0))) return null;
+      if (ns.transform && ns.transform !== "none") {
+        const m = new view.DOMMatrix(ns.transform);
+        if (!m.is2D || m.a <= 0 || m.d <= 0 || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6)
+          return null;
+      }
+    }
+    const r = el.getBoundingClientRect();
+    const [sx, sy] = [r.width / el.offsetWidth, r.height / el.offsetHeight];
+    if (!(sx > 0 && sy > 0 && Number.isFinite(sx) && Number.isFinite(sy))) return null;
+    const [l, t, ri, b] = [
+      r.left + px(s, "Left") * sx,
+      r.top + px(s, "Top") * sy,
+      r.right - px(s, "Right") * sx,
+      r.bottom - px(s, "Bottom") * sy,
+    ];
+    return l < ri && t < b ? [l, t, ri, b, sx, sy] : null;
+  };
+  let [doc, fx, fy, element] = [document, x, y];
+  try {
+    while (true) {
+      element = doc.elementFromPoint(fx, fy);
+      while (element && element.shadowRoot) {
+        const inner = element.shadowRoot.elementFromPoint(fx, fy);
+        if (!inner || inner === element) break;
+        element = inner;
+      }
+      if (!element || (element.tagName !== "IFRAME" && element.tagName !== "FRAME")) break;
+      const [l, t, r, b, sx, sy] = frameBox(element, element.ownerDocument.defaultView) || [];
+      if (!(fx >= l && fx < r && fy >= t && fy < b)) return null;
+      // Cross-origin and opaque-origin sandboxed frames fail closed so the native picker works.
+      doc = element.contentDocument;
+      if (!doc || typeof doc.elementFromPoint !== "function") return null;
+      [fx, fy] = [(fx - l) / sx, (fy - t) / sy];
+    }
+  } catch {
+    return null;
   }
   if (element && element.tagName === "OPTION") element = element.closest("select");
   if (!element || element.tagName !== "SELECT") return null;
-  if (element.multiple || element.size > 1 || element.matches(":disabled")) return null;
+  const view = element.ownerDocument.defaultView;
+  if (!view || element.multiple || element.size > 1 || element.matches(":disabled")) return null;
   // A customizable select draws its picker in the page, where the stream already shows it.
   if (
-    getComputedStyle(element).appearance === "base-select" &&
-    getComputedStyle(element, "::picker(select)").appearance === "base-select"
+    view.getComputedStyle(element).appearance === "base-select" &&
+    view.getComputedStyle(element, "::picker(select)").appearance === "base-select"
   )
     return null;
   if (element.options.length > optionLimit) return null;
-  const state = { select: element, pressed: false, cancelled: false };
+  const preventDefault = view.Event.prototype.preventDefault;
+  const state = { select: element, pressed: false, cancelled: false, frameBox };
   let settled = false;
   const settle = (event) => {
     if (settled || !event.composedPath().includes(element)) return;
     settled = true;
     state.pressed = !event.defaultPrevented;
-    Event.prototype.preventDefault.call(event);
+    preventDefault.call(event);
     if (state.pressed) element.focus({ preventScroll: true });
   };
   // A page that stops the press keeps it from the bubbling guard, so stopping it settles it;
@@ -214,7 +258,7 @@ const GUARD_SELECT_AT_POINT_SCRIPT = `(x, y, optionLimit) => {
   const watch = (event) => {
     event.preventDefault = function () {
       if (this.composedPath().includes(element)) state.cancelled = true;
-      return Event.prototype.preventDefault.call(this);
+      return preventDefault.call(this);
     };
     for (const name of ["stopPropagation", "stopImmediatePropagation"]) {
       const stop = event[name];
@@ -224,11 +268,11 @@ const GUARD_SELECT_AT_POINT_SCRIPT = `(x, y, optionLimit) => {
       };
     }
   };
-  addEventListener("mousedown", watch, true);
-  addEventListener("mousedown", settle);
+  view.addEventListener("mousedown", watch, true);
+  view.addEventListener("mousedown", settle);
   state.stop = () => {
-    removeEventListener("mousedown", watch, true);
-    removeEventListener("mousedown", settle);
+    view.removeEventListener("mousedown", watch, true);
+    view.removeEventListener("mousedown", settle);
   };
   return state;
 }`;
@@ -238,8 +282,21 @@ const OFFER_SELECT_MENU_SCRIPT = `function (labelLimit, optionLimit) {
   // Page handlers ran in between: they may have added options or removed the select.
   if (!this.pressed || this.cancelled || !select.isConnected || !select.ownerDocument.defaultView) return null;
   if (select.options.length > optionLimit) return null;
-  const { left, top, width, height } = select.getBoundingClientRect();
+  let { left, top, width, height } = select.getBoundingClientRect();
   const view = select.ownerDocument.defaultView;
+  try {
+    for (let v = view; v !== window;) {
+      const frame = v.frameElement;
+      const pv = frame && frame.isConnected ? frame.ownerDocument.defaultView : null;
+      const box = this.frameBox(frame, pv);
+      if (!box) return null;
+      const [l, t, , , sx, sy] = box;
+      [left, top, width, height] = [l + left * sx, t + top * sy, width * sx, height * sy];
+      v = pv;
+    }
+  } catch {
+    return null;
+  }
   const shown = (element) => !element.hidden && view.getComputedStyle(element).display !== "none";
   this.offered = Array.from(select.options).filter(
     (option) => shown(option) && (option.parentElement.tagName !== "OPTGROUP" || shown(option.parentElement)),
@@ -262,6 +319,8 @@ const CHOOSE_SELECT_OPTION_SCRIPT = `function (index) {
   if (!option || !option.isConnected || !select.ownerDocument.defaultView || option.closest("select") !== select) return;
   if (option.matches(":disabled") || select.matches(":disabled") || option.selected) return;
   option.selected = true;
+  // A select in a frame gets events from its own realm, as the page's instanceof checks expect.
+  const { Event } = select.ownerDocument.defaultView;
   select.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
   select.dispatchEvent(new Event("change", { bubbles: true }));
 }`;

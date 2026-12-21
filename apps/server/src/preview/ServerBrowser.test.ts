@@ -4394,6 +4394,33 @@ it.live("a click on a native select offers its options to the viewer and takes i
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("a select in a same-origin frame is offered where the viewer sees it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const frame = `<body style='margin: 0'><select style='position: absolute; left: 10px; top: 20px; width: 100px; height: 20px'><option>One</option><option selected>Two</option></select>`;
+      const { viewer, click, output, evaluate } = yield* realSelectPage(
+        `<iframe style="position: absolute; left: 20px; top: 30px; width: 300px; height: 200px; border: 5px solid; padding: 0; transform: scale(2); transform-origin: 0 0" srcdoc="${frame}"></iframe>
+        <iframe sandbox style="position: absolute; left: 20px; top: 500px; width: 300px; height: 200px; border: 0" srcdoc="${frame}"></iframe>`,
+      );
+      yield* click(100, 100);
+      const offers = yield* output("selectMenu");
+      expect(offers, "the frame's select is mapped into the streamed viewport").toEqual([
+        expect.objectContaining({ selectedIndex: 1, x: 50, y: 80, width: 200, height: 40 }),
+      ]);
+      yield* viewer.input({ type: "selectMenu", id: offers[0]!.id, index: 0 });
+      expect(
+        yield* evaluate(
+          `document.querySelector("iframe").contentDocument.querySelector("select").value`,
+        ),
+      ).toBe("One");
+      yield* click(80, 535);
+      expect(yield* output("selectMenu"), "an opaque-origin frame keeps the native press").toEqual(
+        [],
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("a relayed select press reaches page handlers, and a page can keep its own press", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -4433,7 +4460,7 @@ it.live("a relayed select press reaches page handlers, and a page can keep its o
           onmousedown="event.stopImmediatePropagation(); event.preventDefault()">
           <option>One</option>
         </select>
-        <iframe srcdoc="<select style='position: absolute; left: 0; top: 0; width: 200px; height: 30px'><option>One</option></select>"></iframe>
+        <iframe sandbox srcdoc="<select style='position: absolute; left: 0; top: 0; width: 200px; height: 30px'><option>One</option></select>"></iframe>
         <script>
           for (const select of document.querySelectorAll("select"))
             for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"])
@@ -4515,7 +4542,10 @@ it.live("a relayed select press reaches page handlers, and a page can keep its o
       );
 
       yield* click(340, 35);
-      expect(yield* output("selectMenu"), "a select in a frame keeps the real press").toEqual([]);
+      expect(
+        yield* output("selectMenu"),
+        "a select in a sandboxed frame keeps the real press",
+      ).toEqual([]);
 
       // A loaded page is activated by the server's title read, which Playwright evaluates with a
       // gesture; about:blank skips that read, and content written without a gesture keeps it so.
