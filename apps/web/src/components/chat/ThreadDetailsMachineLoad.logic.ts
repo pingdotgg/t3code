@@ -36,6 +36,8 @@ export interface HostStorageSummary {
   readonly primarySource: "t3" | "disks";
   /** All mounted local disks reported by the server, sorted with T3 storage first. */
   readonly disks: ReadonlyArray<HostDiskEntry>;
+  /** Disks behind the totals below; one stored inside another reported disk is not counted twice. */
+  readonly independentDiskCount: number;
   readonly totalAllBytes: number;
   readonly freeAllBytes: number;
   readonly usedAllBytes: number;
@@ -48,12 +50,21 @@ export function summarizeHostStorage(
   const disks: Array<HostDiskEntry> = [];
   let totalAllBytes = 0;
   let freeAllBytes = 0;
-  for (const entry of snapshot.disks ?? []) {
-    if (entry.totalBytes <= 0) continue;
+  let independentDiskCount = 0;
+  const reported = (snapshot.disks ?? []).filter((entry) => entry.totalBytes > 0);
+  const mounts = new Set(reported.map((entry) => entry.mount));
+  for (const entry of reported) {
     const freeBytes = Math.min(entry.totalBytes, Math.max(0, entry.freeBytes));
     const usedBytes = entry.totalBytes - freeBytes;
-    totalAllBytes += entry.totalBytes;
-    freeAllBytes += freeBytes;
+    const insideReportedDisk =
+      entry.containedIn !== undefined &&
+      entry.containedIn !== entry.mount &&
+      mounts.has(entry.containedIn);
+    if (!insideReportedDisk) {
+      independentDiskCount += 1;
+      totalAllBytes += entry.totalBytes;
+      freeAllBytes += freeBytes;
+    }
     disks.push({
       mount: entry.mount,
       displayName: formatHostDiskName(entry),
@@ -81,6 +92,7 @@ export function summarizeHostStorage(
       },
       primarySource: "t3",
       disks,
+      independentDiskCount,
       totalAllBytes,
       freeAllBytes,
       usedAllBytes,
@@ -98,6 +110,7 @@ export function summarizeHostStorage(
       },
       primarySource: "disks",
       disks,
+      independentDiskCount,
       totalAllBytes,
       freeAllBytes,
       usedAllBytes,

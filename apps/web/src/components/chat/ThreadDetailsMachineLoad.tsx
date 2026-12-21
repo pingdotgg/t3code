@@ -68,12 +68,13 @@ function DiskTooltip({
 
   let summaryHeadline: string;
   let summaryDetail: string;
-  if (diskCount > 1) {
+  const independentDiskCount = storage.independentDiskCount;
+  if (independentDiskCount > 1) {
     summaryHeadline = gt`${{ free: totalFree }} free across ${plural(
-      { count: diskCount },
+      { count: independentDiskCount },
       {
-        one: part`${{ count: diskCount }} disk`,
-        other: part`${{ count: diskCount }} disks`,
+        one: part`${{ count: independentDiskCount }} disk`,
+        other: part`${{ count: independentDiskCount }} disks`,
       },
     )}`;
     summaryDetail = gt`${{ used: totalUsed }} / ${{ total: totalCapacity }} used (${{ percent: storage.allUsedPercent }}%)`;

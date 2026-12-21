@@ -10,6 +10,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
@@ -134,6 +135,8 @@ const unlimitedCgroup = {
 const linuxHost = (
   files: Record<string, ReadonlyArray<string>>,
   probes: ReturnType<typeof makeHostProbes> = makeHostProbes(),
+  // A WSL session: `reg.exe` prints this, or cannot be started when null.
+  wslRegistry?: string | null,
 ) => {
   const reads = new Map<string, number>();
   return HostResources.layer.pipe(
@@ -162,13 +165,68 @@ const linuxHost = (
         NativeTelemetryClient.layerTest(),
         layerConfig,
         Layer.succeed(
+          HostProcess.Environment,
+          wslRegistry === undefined ? {} : { WSL_DISTRO_NAME: "Ubuntu" },
+        ),
+        Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.die("HostResources spawned on linux")),
+          ChildProcessSpawner.make((command) => {
+            if (
+              wslRegistry === undefined ||
+              command._tag !== "StandardCommand" ||
+              command.command !== "reg.exe"
+            ) {
+              return Effect.die("HostResources spawned on linux");
+            }
+            if (wslRegistry === null) {
+              return Effect.fail(
+                PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "ChildProcess",
+                  method: "spawn",
+                }),
+              );
+            }
+            const exitCode = ChildProcessSpawner.ExitCode(0);
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(1),
+                exitCode: Effect.succeed(exitCode),
+                exitStatus: Effect.succeed({ _tag: "Exited", code: exitCode }),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.make(new TextEncoder().encode(wslRegistry)),
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              }),
+            );
+          }),
         ),
       ),
     ),
   );
 };
+
+const WSL_LXSS_KEY = String.raw`HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Lxss`;
+const wslRegistry = (distros: Readonly<Record<string, string>>) =>
+  [
+    "",
+    WSL_LXSS_KEY,
+    "    DefaultDistribution    REG_SZ    {0}",
+    ...Object.entries(distros).flatMap(([name, basePath], index) => [
+      "",
+      `${WSL_LXSS_KEY}\\{${index}}`,
+      "    State    REG_DWORD    0x1",
+      `    DistributionName    REG_SZ    ${name}`,
+      `    BasePath    REG_SZ    ${basePath}`,
+      "    VhdFileName    REG_SZ    ext4.vhdx",
+    ]),
+    "",
+  ].join("\r\n");
 
 const read = Effect.gen(function* () {
   const host = yield* HostResources.HostResources;
@@ -290,6 +348,82 @@ describe("HostResources.layer", () => {
         { mount: "/", freeBytes: 20 * GiB, totalBytes: 100 * GiB },
       ]);
     }).pipe(Effect.provide(layerConfig)),
+  );
+
+  const wslRoot = "85 69 8:48 / / rw,relatime - ext4 /dev/sdd rw,discard";
+  const wslDrive = (letter: string) =>
+    `134 85 0:${letter.charCodeAt(0)} / /mnt/${letter.toLowerCase()} rw,noatime - 9p ${letter}:\\134 rw,aname=drvfs;path=${letter}:\\;uid=0;gid=0;symlinkroot=/mnt/,cache=0x5`;
+  const wslDisk = (gib: number) => ({ bavail: (gib / 2) * 1024, blocks: gib * 1024, bsize: MiB });
+  const distroOnC = wslRegistry({
+    Debian: String.raw`D:\wsl\Debian`,
+    Ubuntu: String.raw`\\?\C:\wsl\Ubuntu`,
+  });
+  it.effect.each([
+    {
+      name: "marks the WSL root as stored on the sampled drive that holds its virtual disk",
+      drives: { C: 127, D: 500 },
+      registry: distroOnC,
+      rootContainedIn: "/mnt/c",
+    },
+    {
+      name: "keeps the WSL root independent when only an unrelated drive is mounted",
+      drives: { D: 500 },
+      registry: distroOnC,
+      rootContainedIn: undefined,
+    },
+    {
+      name: "keeps the WSL root independent when the drive holding it cannot be sampled",
+      drives: { C: 0, D: 500 },
+      registry: distroOnC,
+      rootContainedIn: undefined,
+    },
+    {
+      name: "keeps the WSL root independent when the distro is not stored on a drive letter",
+      drives: { C: 127, D: 500 },
+      registry: wslRegistry({ Ubuntu: String.raw`\\nas\wsl\Ubuntu` }),
+      rootContainedIn: undefined,
+    },
+    {
+      name: "keeps the WSL root independent when the Windows registry cannot be read",
+      drives: { C: 127, D: 500 },
+      registry: null,
+      rootContainedIn: undefined,
+    },
+  ])("$name", ({ drives, registry, rootContainedIn }) =>
+    Effect.gen(function* () {
+      const letters = Object.keys(drives) as Array<keyof typeof drives>;
+      const probes = makeHostProbes({
+        disk: wslDisk(1007),
+        disksByPath: Object.fromEntries(
+          letters.map((letter) => [`/mnt/${letter.toLowerCase()}`, wslDisk(drives[letter]!)]),
+        ),
+      });
+      const mountInfo = [wslRoot, ...letters.map(wslDrive)].join("\n");
+
+      const snapshot = yield* read.pipe(
+        Effect.provide(
+          linuxHost({ ...unlimitedCgroup, "/proc/self/mountinfo": [mountInfo] }, probes, registry),
+        ),
+      );
+
+      const sampled = letters.filter((letter) => drives[letter]! > 0);
+      expect(snapshot.disks).toEqual([
+        {
+          mount: "/",
+          freeBytes: 503.5 * GiB,
+          totalBytes: 1007 * GiB,
+          isT3Storage: true,
+          ...(rootContainedIn === undefined ? {} : { containedIn: rootContainedIn }),
+        },
+        ...sampled
+          .toSorted((left, right) => drives[right]! - drives[left]!)
+          .map((letter) => ({
+            mount: `/mnt/${letter.toLowerCase()}`,
+            freeBytes: (drives[letter]! / 2) * GiB,
+            totalBytes: drives[letter]! * GiB,
+          })),
+      ]);
+    }),
   );
 
   it.effect("bounds total in-flight native FS probes when realpath and statfs stall", () => {
@@ -580,7 +714,7 @@ describe("host mount parsers", () => {
       { mount: "/work", isT3Storage: true },
       { mount: "/run/media/theo/My Drive", isT3Storage: false },
       { mount: "/mnt/btrfs", isT3Storage: false },
-      { mount: "/mnt/c", isT3Storage: false },
+      { mount: "/mnt/c", isT3Storage: false, wslDrive: "C" },
     ]);
   });
 

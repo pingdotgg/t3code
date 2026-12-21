@@ -377,6 +377,8 @@ export interface DiscoveredMount {
   readonly mount: string;
   readonly label?: string;
   readonly isT3Storage: boolean;
+  /** Letter of the Windows drive a WSL drvfs mount exposes. */
+  readonly wslDrive?: string;
 }
 
 const LINUX_STORAGE_FS_TYPES = new Set([
@@ -472,6 +474,7 @@ export function parseLinuxMounts(
     readonly options: ReadonlyArray<string>;
     readonly superOptions: ReadonlyArray<string>;
     readonly key: string;
+    readonly wslDrive?: string;
   }
 
   const visibleByMount = new Map<string, RawLinuxMount>();
@@ -512,11 +515,14 @@ export function parseLinuxMounts(
 
   const kept = new Map<string, RawLinuxMount>();
   for (const entry of visible) {
-    const isWslDrive =
-      entry.fsType === "9p" &&
-      entry.superOptions.includes("aname=drvfs") &&
-      entry.superOptions.some((option) => /^path=[A-Za-z]:\\?$/.test(option));
-    if (!LINUX_STORAGE_FS_TYPES.has(entry.fsType) && !isWslDrive) continue;
+    const wslDrive =
+      entry.fsType === "9p" && entry.superOptions.includes("aname=drvfs")
+        ? entry.superOptions
+            .map((option) => /^path=([A-Za-z]):\\?$/.exec(option)?.[1])
+            .find((letter) => letter !== undefined)
+            ?.toUpperCase()
+        : undefined;
+    if (!LINUX_STORAGE_FS_TYPES.has(entry.fsType) && wslDrive === undefined) continue;
     if (/^\/dev\/(?:loop|zram|ram|sr)\d*/.test(entry.source)) continue;
     if (entry.options.includes("ro") && entry.mount !== "/") continue;
     const isT3 = t3Keys.has(entry.key);
@@ -529,14 +535,42 @@ export function parseLinuxMounts(
     }
     const existing = kept.get(entry.key);
     if (existing === undefined || prefersMountCandidate(entry, existing)) {
-      kept.set(entry.key, entry);
+      kept.set(entry.key, wslDrive === undefined ? entry : { ...entry, wslDrive });
     }
   }
 
   return [...kept.values()].map((entry) => ({
     mount: entry.mount,
     isT3Storage: t3Keys.has(entry.key),
+    ...(entry.wslDrive === undefined ? {} : { wslDrive: entry.wslDrive }),
   }));
+}
+
+const WSL_DISTROS_REGISTRY_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`;
+
+/**
+ * Letter of the Windows drive that stores a WSL distro's virtual disk, from the output of
+ * `reg.exe query <WSL_DISTROS_REGISTRY_KEY> /s`. Null when the distro is unlisted or not on a drive.
+ */
+function parseWslDistroDrive(registryOutput: string, distro: string): string | null {
+  let name: string | undefined;
+  let basePath: string | undefined;
+  // A trailing blank line closes the last key's block.
+  for (const line of [...registryOutput.split(/\r?\n/), ""]) {
+    const value = /^\s+(DistributionName|BasePath)\s+REG_SZ\s+(.*)$/.exec(line);
+    if (value) {
+      if (value[1] === "DistributionName") name = value[2]!.trim();
+      else basePath = value[2]!.trim();
+      continue;
+    }
+    if (/^\s/.test(line)) continue;
+    if (name?.toLowerCase() === distro.toLowerCase() && basePath !== undefined) {
+      return /^(?:\\\\\?\\)?([A-Za-z]):(?:\\|$)/.exec(basePath)?.[1]?.toUpperCase() ?? null;
+    }
+    name = undefined;
+    basePath = undefined;
+  }
+  return null;
 }
 
 const darwinMountDedupKey = (device: string, fsType: string) => {
@@ -973,6 +1007,30 @@ const make = Effect.fn("makeHostResources")(function* () {
     return yield* Fiber.join(lookup);
   });
 
+  // WSL 2 keeps the distro's root filesystem in a virtual disk file on a Windows drive; only the
+  // Windows registry says which. Null without interop or outside a WSL session.
+  const wslDistro = platform === "linux" ? hostEnv.WSL_DISTRO_NAME?.trim() : undefined;
+  const wslDistroDriveCache = yield* Cache.makeWith(
+    (distro: string) =>
+      spawner
+        .string(
+          ChildProcess.make("reg.exe", ["query", WSL_DISTROS_REGISTRY_KEY, "/s"], {
+            stdin: "ignore",
+            stderr: "ignore",
+          }),
+        )
+        .pipe(
+          Effect.timeout("5 seconds"),
+          Effect.orElseSucceed(() => ""),
+          Effect.map((output) => parseWslDistroDrive(output, distro)),
+        ),
+    {
+      capacity: 1,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && exit.value !== null ? Duration.infinity : Duration.minutes(5),
+    },
+  );
+
   const sampleDisks = Effect.gen(function* () {
     const previous = (yield* Ref.get(levels)).disk;
     const primaryStats = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
@@ -981,6 +1039,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     const disk = pickWorstDiskSpace(previous, primaryStats);
     const statsByPath = new Map(t3DiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
     let mounts: ReadonlyArray<DiscoveredMount> = [];
+    let wslDistroDrive: string | null = null;
     // Reserve primary slots strictly for `t3DiskDirs`; run all optional discovery and mount probes
     // (T3-first) under one shared deadline so slow drives never starve pressure checks or the 5 s RPC.
     yield* Effect.gen(function* () {
@@ -1004,7 +1063,20 @@ const make = Effect.fn("makeHostResources")(function* () {
           ),
         { concurrency: MAX_IN_FLIGHT_OPTIONAL_PROBES, discard: true },
       );
+      if (wslDistro && mounts.some((entry) => entry.wslDrive !== undefined)) {
+        // Scope-owned like the mount lookup, so a slow first registry read is still cached.
+        const lookup = yield* Cache.get(wslDistroDriveCache, wslDistro).pipe(Effect.forkIn(scope));
+        wslDistroDrive = yield* Fiber.join(lookup);
+      }
     }).pipe(Effect.timeoutOption(platform === "win32" ? "2 seconds" : "1500 millis"));
+    // Only a drive that was itself sampled can account for the distro's root filesystem.
+    const wslRootHost =
+      wslDistroDrive === null
+        ? undefined
+        : mounts.find(
+            (entry) =>
+              entry.wslDrive === wslDistroDrive && (statsByPath.get(entry.mount)?.total ?? 0) > 0,
+          )?.mount;
     const disks: Array<HostDiskSnapshot> = [];
     for (const entry of mounts) {
       const stats = statsByPath.get(entry.mount) ?? null;
@@ -1015,6 +1087,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         freeBytes: stats.free,
         totalBytes: stats.total,
         ...(entry.isT3Storage ? { isT3Storage: true } : {}),
+        ...(entry.mount === "/" && wslRootHost !== undefined ? { containedIn: wslRootHost } : {}),
       });
     }
     disks.sort((left, right) => {

@@ -129,6 +129,11 @@ export const HostDiskSnapshot = Schema.Struct({
   totalBytes: NonNegativeInt,
   /** True when T3 Code keeps its data or worktrees on this volume. */
   isT3Storage: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Mount of another reported disk whose space this one occupies, such as the Windows drive that
+   * holds a WSL 2 distro's virtual disk. Absent from older servers and when the host is unknown.
+   */
+  containedIn: Schema.optionalKey(NonBlankString),
 });
 export type HostDiskSnapshot = typeof HostDiskSnapshot.Type;
 
