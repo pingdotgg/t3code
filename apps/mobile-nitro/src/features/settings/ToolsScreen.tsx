@@ -616,7 +616,9 @@ function ToolRow(props: {
           {notes.join("\n")}
         </Text>
       )}
-      {props.startup}
+      {props.startup == null ? null : (
+        <View layout={{ marginLeft: -18, marginRight: -18 }}>{props.startup}</View>
+      )}
       {props.actions === undefined || props.actions.length === 0 ? null : (
         <View
           layout={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 4 }}
