@@ -88,6 +88,18 @@ describe("liveThoughtLine", () => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
 
+  it.each([
+    ['Split on "؟" only. Next', 'Split on "؟" only.'],
+    ["Check `هل؟ نعم` in the fixture. Next", "Check هل؟ نعم in the fixture."],
+    ["**Check `हाँ। नहीं` in the fixture. Next", "Check हाँ। नहीं in the fixture."],
+    [
+      `Check \`हाँ। नहीं\n\nआगे\` in the fixture. Next\n\n${"More. ".repeat(20)}`,
+      "Check हाँ। नहीं आगे in the fixture.",
+    ],
+  ])("does not stop at a quoted or code Arabic, Urdu or Hindi mark in %j", (thought, expected) => {
+    expect(liveThoughtLine(thought)).toBe(expected);
+  });
+
   it("strips bold still open around a code span when the next sentence starts", () => {
     expect(liveThoughtLine("**`parser.ts` needs a fix. Next")).toBe("parser.ts needs a fix.");
   });
