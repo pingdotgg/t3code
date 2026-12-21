@@ -93,9 +93,5 @@ it.effect(
       yield* play.expect(vorlesen).toExist();
       yield* play.click(vorlesen);
       yield* play.expect(Locator.text("1,25×", { exact: true })).toExist();
-    }).pipe(
-      // The catalog's locale is global, so the next story starts in English again.
-      Effect.ensuring(Effect.ignore(loadLocale("en"))),
-      Effect.provide(appWith()),
-    ),
+    }).pipe(Effect.provide(appWith())),
 );

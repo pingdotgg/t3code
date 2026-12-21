@@ -44,6 +44,7 @@ import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerI
 import { ThreadShortcutContext } from "../src/components/threadShortcutContext.ts";
 import { AppRoute } from "../src/routes.ts";
 import { HoverGroup } from "../src/ui/HoverGroup.ts";
+import { DEFAULT_LOCALE, loadLocale } from "../src/i18n/messages.ts";
 import { analyticsDevice, PageLocation } from "../src/services/connection/platform.ts";
 import * as Environments from "../src/services/Environments.ts";
 import * as Layers from "../src/services/layers.ts";
@@ -185,6 +186,9 @@ const servers = (options: PlayAppOptions) =>
     const saved = yield* Effect.forEach(options.saved ?? [], (host) => makeServer(host));
     const all = [primary, ...saved];
     yield* failOnUnaccounted(all);
+    // A story's language switch loads a catalog, whose locale is global: the next story starts
+    // in English again.
+    yield* Effect.addFinalizer(() => Effect.ignore(loadLocale(DEFAULT_LOCALE)));
     const byOrigin = new Map<string, FakeHost>();
     for (const { host } of all) for (const origin of host.origins) byOrigin.set(origin, host);
     const relay = yield* makeFakeRelay(TEST_RELAY_URL);
