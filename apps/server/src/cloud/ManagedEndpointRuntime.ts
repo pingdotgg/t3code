@@ -105,6 +105,7 @@ interface ActiveConnector {
   readonly protocol: Ref.Ref<string | null>;
   /** `--protocol http2` came from the automatic fallback, so it rolls back if it never registers. */
   readonly automaticHttp2: boolean;
+  readonly readinessRestarted: Ref.Ref<boolean>;
   readonly superseded: Ref.Ref<ActiveConnector | null>;
 }
 
@@ -119,10 +120,13 @@ const TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY = 4;
 // Unknown rejection wording can leave a dead tunnel unconnected; periodically request recovery.
 const CONNECTOR_REGISTRATION_TIMEOUT = Duration.minutes(3);
 // cloudflared resolves edges only at startup and can keep dialing stale addresses after a network change.
-const CONNECTOR_READINESS_INTERVAL = Duration.seconds(30);
+const CONNECTOR_READINESS_INTERVAL = Duration.seconds(10);
 const CONNECTOR_READINESS_REQUEST_TIMEOUT = Duration.seconds(5);
-const CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART = 6;
-const CONNECTOR_NOT_READY_CHECKS_MAX = 60;
+// Previously healthy connectors restart quickly after dropping to 503.
+const CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART = 3;
+// Keep the 180s startup grace until a connector has reported ready (HTTP 200).
+const CONNECTOR_STARTUP_NOT_READY_CHECKS_BEFORE_RESTART = 18;
+const CONNECTOR_NOT_READY_CHECKS_MAX = 180;
 // cloudflared stuck on a dead HTTP/2 socket can ignore SIGTERM for minutes.
 const RELAY_CLIENT_FORCE_KILL_AFTER = Duration.seconds(5);
 const RELAY_CLIENT_METRICS_LINE = /\bStarting metrics server on (127\.0\.0\.1:\d+)\/metrics\b/u;
@@ -280,7 +284,9 @@ export const make = Effect.gen(function* () {
   const lastInstallFailureAtRef = yield* Ref.make<number | null>(null);
   const prunedRef = yield* Ref.make(false);
   const retryLoopRunningRef = yield* Ref.make(false);
-  const notReadyChecksBeforeRestartRef = yield* Ref.make(CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART);
+  const notReadyChecksBeforeRestartRef = yield* Ref.make(
+    CONNECTOR_STARTUP_NOT_READY_CHECKS_BEFORE_RESTART,
+  );
   // The relay client shares the server's process group, so it exits on these signals before the finalizer runs.
   let shutdownSignalReceived = false;
   const onShutdownSignal = () => {
@@ -569,15 +575,23 @@ export const make = Effect.gen(function* () {
             return;
           }
 
-          yield* Effect.logWarning("Relay client exited; restarting", {
-            pid: Number(connector.child.pid),
-            ...(Result.isSuccess(result)
-              ? { exitCode: Number(result.success) }
-              : { cause: result.failure }),
-            tunnelId: connector.config.tunnelId,
-            tunnelName: connector.config.tunnelName,
-          });
-          yield* Queue.offer(recoveryRequests, connector.config);
+          const readinessRestarted = yield* Ref.get(connector.readinessRestarted);
+          yield* Effect.logWarning(
+            readinessRestarted
+              ? "Relay client exited after readiness restart; restarting"
+              : "Relay client exited; restarting",
+            {
+              pid: Number(connector.child.pid),
+              ...(Result.isSuccess(result)
+                ? { exitCode: Number(result.success) }
+                : { cause: result.failure }),
+              tunnelId: connector.config.tunnelId,
+              tunnelName: connector.config.tunnelName,
+            },
+          );
+          if (!readinessRestarted) {
+            yield* Queue.offer(recoveryRequests, connector.config);
+          }
           yield* reconcileConfig(desiredConfig);
         }),
       );
@@ -754,6 +768,7 @@ export const make = Effect.gen(function* () {
         tunnelId: connector.config.tunnelId,
         tunnelName: connector.config.tunnelName,
       });
+      yield* Ref.set(connector.readinessRestarted, true);
       yield* connector.child
         .kill({ forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER })
         .pipe(Effect.ignore);
@@ -1135,6 +1150,7 @@ export const make = Effect.gen(function* () {
                   metricsAddress: yield* Deferred.make<string>(),
                   protocol: yield* Ref.make<string | null>(null),
                   automaticHttp2: http2,
+                  readinessRestarted: yield* Ref.make(false),
                   superseded: yield* Ref.make<ActiveConnector | null>(superseded),
                 } satisfies ActiveConnector;
                 yield* Ref.set(activeRef, connector);
@@ -1198,6 +1214,10 @@ export const make = Effect.gen(function* () {
             runtimeConfigKey(desired) === runtimeConfigKey(config);
           if (!unchanged) {
             yield* Ref.set(restartDelayRef, 0);
+            yield* Ref.set(
+              notReadyChecksBeforeRestartRef,
+              CONNECTOR_STARTUP_NOT_READY_CHECKS_BEFORE_RESTART,
+            );
           }
           yield* Ref.set(desiredConfigRef, config);
           yield* SubscriptionRef.set(tunnelWanted, config !== null);

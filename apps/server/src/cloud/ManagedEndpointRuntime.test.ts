@@ -425,6 +425,175 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
+  it.effect(
+    "keeps the 180s startup grace before restarting a never-ready connector and resets on config change",
+    () =>
+      Effect.gen(function* () {
+        let readyStatus = 503;
+        const polls = yield* Queue.unbounded<number>();
+        const recoveries = yield* Queue.unbounded<RelayManagedEndpointRuntimeConfig>();
+        const httpClient = HttpClient.make((request) =>
+          Queue.offer(polls, readyStatus).pipe(
+            Effect.as(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json(
+                  { readyConnections: readyStatus === 200 ? 4 : 0 },
+                  { status: readyStatus },
+                ),
+              ),
+            ),
+          ),
+        );
+        const fixture = yield* makeTransportSpawner();
+        const runtime = yield* buildCloudManagedEndpointRuntime(
+          fixture.spawner,
+          layerRelayClientAvailable,
+          httpClient,
+        );
+        yield* runtime.recoveryRequests.pipe(
+          Stream.runForEach((config) => Queue.offer(recoveries, config)),
+          Effect.forkScoped,
+        );
+        const metricsLine =
+          "2026-10-06T00:00:00Z INF Starting metrics server on 127.0.0.1:20241/metrics\n";
+        const startConnector = Effect.fnUntraced(function* (index: number) {
+          expect(yield* Queue.take(fixture.started)).toBe(index);
+          yield* fixture.observe(runtime, index, metricsLine);
+          yield* TestClock.adjust(Duration.zero);
+        });
+        const pollOnce = Effect.gen(function* () {
+          yield* TestClock.adjust(Duration.seconds(10));
+          return yield* Queue.take(polls);
+        });
+
+        yield* runtime.applyConfig(tunnelConfig);
+        yield* startConnector(0);
+
+        // Must not restart at 30s (3 checks) or anytime before 180s (18 checks).
+        for (let check = 0; check < 17; check++) {
+          expect(yield* pollOnce).toBe(503);
+        }
+        expect(fixture.killed).toEqual([]);
+        expect(yield* pollOnce).toBe(503);
+        yield* startConnector(1);
+        expect(new Set(fixture.killed)).toEqual(new Set([800]));
+        // Local readiness restart does not enqueue a remote tunnel recovery request.
+        expect(yield* Queue.size(recoveries)).toBe(0);
+
+        // Observe healthy 200 (lowers threshold to 30s), then switch tunnel configs and confirm
+        // the new tunnel gets the full 180s startup grace again.
+        readyStatus = 200;
+        expect(yield* pollOnce).toBe(200);
+        yield* runtime.applyConfig({
+          ...tunnelConfig,
+          tunnelId: "tunnel-2",
+          connectorToken: "token-2",
+        });
+        yield* startConnector(2);
+        readyStatus = 503;
+        for (let check = 0; check < 17; check++) {
+          expect(yield* pollOnce).toBe(503);
+        }
+        expect(new Set(fixture.killed)).toEqual(new Set([800, 801]));
+        expect(yield* pollOnce).toBe(503);
+        expect(yield* Queue.take(fixture.started)).toBe(3);
+        expect(new Set(fixture.killed)).toEqual(new Set([800, 801, 802]));
+        expect(yield* Queue.size(recoveries)).toBe(0);
+      }),
+  );
+
+  it.effect(
+    "restarts a previously healthy connector after 30s with backoff up to 30m, resets on 200, and skips remote recovery",
+    () =>
+      Effect.gen(function* () {
+        let readyStatus = 200;
+        const polls = yield* Queue.unbounded<number>();
+        const recoveries = yield* Queue.unbounded<RelayManagedEndpointRuntimeConfig>();
+        const httpClient = HttpClient.make((request) =>
+          Queue.offer(polls, readyStatus).pipe(
+            Effect.as(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json(
+                  { readyConnections: readyStatus === 200 ? 4 : 0 },
+                  { status: readyStatus },
+                ),
+              ),
+            ),
+          ),
+        );
+        const fixture = yield* makeTransportSpawner();
+        const runtime = yield* buildCloudManagedEndpointRuntime(
+          fixture.spawner,
+          layerRelayClientAvailable,
+          httpClient,
+        );
+        yield* runtime.recoveryRequests.pipe(
+          Stream.runForEach((config) => Queue.offer(recoveries, config)),
+          Effect.forkScoped,
+        );
+        const metricsLine =
+          "2026-10-06T00:00:00Z INF Starting metrics server on 127.0.0.1:20241/metrics\n";
+        const startReadyConnector = Effect.fnUntraced(function* (index: number) {
+          expect(yield* Queue.take(fixture.started)).toBe(index);
+          yield* fixture.observe(runtime, index, metricsLine);
+          yield* TestClock.adjust(Duration.zero);
+        });
+        const pollOnce = Effect.gen(function* () {
+          yield* TestClock.adjust(Duration.seconds(10));
+          return yield* Queue.take(polls);
+        });
+
+        yield* runtime.applyConfig(tunnelConfig);
+        yield* startReadyConnector(0);
+        expect(yield* pollOnce).toBe(200);
+
+        // First drop to 503 after a 200 restarts after 3 checks (30s).
+        readyStatus = 503;
+        expect(yield* pollOnce).toBe(503);
+        expect(yield* pollOnce).toBe(503);
+        expect(fixture.killed).toEqual([]);
+        expect(yield* pollOnce).toBe(503);
+        yield* startReadyConnector(1);
+        expect(new Set(fixture.killed)).toEqual(new Set([800]));
+        expect(yield* Queue.size(recoveries)).toBe(0);
+
+        // Consecutive restarts without a 200 double up to the 30m (180-check) cap.
+        let expectedPidCount = 1;
+        for (const threshold of [6, 12, 24, 48, 96, 180, 180]) {
+          for (let check = 0; check < threshold - 1; check++) {
+            expect(yield* pollOnce).toBe(503);
+          }
+          expect(new Set(fixture.killed).size).toBe(expectedPidCount);
+          expect(yield* pollOnce).toBe(503);
+          yield* startReadyConnector(expectedPidCount + 1);
+          expectedPidCount += 1;
+          expect(new Set(fixture.killed).size).toBe(expectedPidCount);
+        }
+        expect(yield* Queue.size(recoveries)).toBe(0);
+
+        // A single 200 response resets the threshold back to 3 checks (30s).
+        readyStatus = 200;
+        expect(yield* pollOnce).toBe(200);
+        readyStatus = 503;
+        expect(yield* pollOnce).toBe(503);
+        expect(yield* pollOnce).toBe(503);
+        expect(new Set(fixture.killed).size).toBe(expectedPidCount);
+        expect(yield* pollOnce).toBe(503);
+        const nextIndex = expectedPidCount + 1;
+        expect(yield* Queue.take(fixture.started)).toBe(nextIndex);
+        expect(new Set(fixture.killed).size).toBe(nextIndex);
+        expect(yield* Queue.size(recoveries)).toBe(0);
+
+        // An unexpected crash exit (not readiness-triggered) still requests remote recovery.
+        yield* fixture.observe(runtime, nextIndex, metricsLine);
+        yield* Deferred.succeed(fixture.exits[nextIndex]!, ChildProcessSpawner.ExitCode(1));
+        yield* TestClock.adjust(Duration.seconds(1));
+        expect(yield* Queue.take(recoveries)).toEqual(tunnelConfig);
+      }),
+  );
+
   it.effect("restarts a relay client that ignores SIGTERM within a bounded time", () => {
     // cloudflared on a half-open HTTP/2 socket keeps running after SIGTERM; only SIGKILL stops it.
     const exits: Array<Deferred.Deferred<ChildProcessSpawner.ExitCode>> = [];
