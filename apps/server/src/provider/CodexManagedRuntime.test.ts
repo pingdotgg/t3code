@@ -192,14 +192,14 @@ it.live.each([
         }).pipe(
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make((command) =>
+            ChildProcessSpawner.make(() =>
               hostSpawner.spawn(
-                rejectCatalog
-                  ? ChildProcess.make(process.execPath, [
-                      "-e",
-                      "console.error('failed to parse model_catalog_json');process.exit(1)",
-                    ])
-                  : command,
+                ChildProcess.make(process.execPath, [
+                  "-e",
+                  rejectCatalog
+                    ? "console.error('failed to parse model_catalog_json');process.exit(1)"
+                    : "",
+                ]),
               ),
             ),
           ),

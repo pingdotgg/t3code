@@ -87,7 +87,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
   );
   const homePath = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
   // Codex refuses to start on a static catalog it cannot parse, so it vets each new one first.
-  const codexRejectsCatalog = Effect.fn("CodexManagedRuntime.codexRejectsCatalog")(
+  const checkCatalog = Effect.fn("CodexManagedRuntime.checkCatalog")(
     function* (executablePath: string, environment: NodeJS.ProcessEnv, catalogPath: string) {
       const resolved = yield* resolveSpawnCommand(
         executablePath,
@@ -111,14 +111,16 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         ],
         { concurrency: "unbounded" },
       );
-      return Number(exitCode) !== 0 && stderr.includes("model_catalog_json");
+      return Number(exitCode) !== 0 && stderr.includes("model_catalog_json")
+        ? ("rejected" as const)
+        : ("accepted" as const);
     },
     Effect.scoped,
     (effect) =>
       effect.pipe(
         Effect.timeoutOption(MODEL_CATALOG_CHECK_TIMEOUT_MS),
-        Effect.map(Option.getOrElse(() => false)),
-        Effect.orElseSucceed(() => false),
+        Effect.map(Option.getOrElse(() => "unknown" as const)),
+        Effect.orElseSucceed(() => "unknown" as const),
       ),
   );
   const prepareModelCatalog = Effect.fn("CodexManagedRuntime.prepareModelCatalog")(
@@ -151,12 +153,15 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
       const promote = Effect.fnUntraced(function* (contents: string) {
         const directory = path.dirname(catalogPath);
         yield* fs.makeDirectory(directory, { recursive: true });
-        const candidatePath = path.join(
-          yield* fs.makeTempDirectoryScoped({ directory, prefix: ".model-catalog-" }),
-          "catalog.json",
+        const candidateDirectory = yield* Effect.acquireRelease(
+          fs.makeTempDirectory({ directory, prefix: ".model-catalog-" }),
+          (candidate) => fs.remove(candidate, { recursive: true }).pipe(Effect.ignore),
         );
+        const candidatePath = path.join(candidateDirectory, "catalog.json");
         yield* fs.writeFileString(candidatePath, contents);
-        if (yield* codexRejectsCatalog(executable.executablePath, environment, candidatePath)) {
+        const verdict = yield* checkCatalog(executable.executablePath, environment, candidatePath);
+        // A check that could not finish never replaces a catalog Codex already loaded.
+        if (verdict === "rejected" || (verdict === "unknown" && checkedAt !== undefined)) {
           return false;
         }
         yield* writeFileStringAtomically({ filePath: catalogPath, contents });
@@ -177,7 +182,8 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
       if (!(yield* fs.exists(catalogPath).pipe(Effect.orElseSucceed(() => false)))) {
         return undefined;
       }
-      yield* fs.utimes(catalogPath, now / 1000, now / 1000).pipe(Effect.ignore);
+      const retriedAt = (yield* Clock.currentTimeMillis) / 1000;
+      yield* fs.utimes(catalogPath, retriedAt, retriedAt).pipe(Effect.ignore);
       return catalogPath;
     },
     (effect) =>
