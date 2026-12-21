@@ -469,12 +469,15 @@ export function UsageProviderChart({
   );
   const format = (value: number) =>
     metric === "tokens" ? formatTokens(value, locale) : formatUsd(value, locale);
+  const showYear =
+    shownPeriods.length > 0 &&
+    shownPeriods[0]!.slice(0, 4) !== shownPeriods[shownPeriods.length - 1]!.slice(0, 4);
   const formatPeriod = (period: string) => {
     if (resolution === "hour") return formatHourShort(period, timeZone, hour12, locale);
     const end = endDayByPeriod.get(period);
     return end
-      ? `${formatDayShort(period, locale)} – ${formatDayShort(end, locale)}`
-      : formatDayShort(period, locale);
+      ? `${formatDayShort(period, locale, { includeYear: showYear })} – ${formatDayShort(end, locale, { includeYear: showYear })}`
+      : formatDayShort(period, locale, { includeYear: showYear });
   };
   const formatTooltipPeriod = (period: string) => {
     if (resolution === "hour" && referenceTime !== undefined) {

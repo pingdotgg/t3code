@@ -17,6 +17,8 @@ import {
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
 import {
+  ALL_TIME_DAYS,
+  ALL_TIME_SINCE_DAY,
   enumerateDays,
   enumerateHourStarts,
   formatCount,
@@ -100,6 +102,11 @@ const WINDOW_OPTIONS = [
     value: 90,
     label: msg({ context: "short label for the past 90 days" })`90d`,
     accessibilityLabel: msg("Past 90 days"),
+  },
+  {
+    value: ALL_TIME_DAYS,
+    label: msg({ context: "short label for all-time usage" })`All`,
+    accessibilityLabel: msg("All time"),
   },
 ] as const;
 
@@ -192,7 +199,20 @@ function UsageScreen(props: {
     })),
   );
 
-  const days = enumerateDays(window.sinceDay, window.untilDay);
+  const isAllTimeWindow = window.sinceDay === ALL_TIME_SINCE_DAY;
+  const earliestDataDay = isAllTimeWindow
+    ? [...merged.daily.map((entry) => entry.day), ...merged.hourly.map((entry) => entry.day)].reduce<string | null>(
+        (earliest, day) => (earliest === null || day < earliest ? day : earliest),
+        null,
+      )
+    : null;
+  const sinceDay =
+    isAllTimeWindow && earliestDataDay !== null && earliestDataDay < window.untilDay
+      ? earliestDataDay
+      : isAllTimeWindow
+        ? window.untilDay
+        : window.sinceDay;
+  const days = enumerateDays(sinceDay, window.untilDay);
   const chartDays =
     isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
       ? enumerateHourStarts(window.sinceTime, window.untilTime)

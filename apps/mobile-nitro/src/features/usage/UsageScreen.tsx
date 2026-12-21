@@ -3,6 +3,8 @@ import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
 import { type EnvironmentId, type UsageProviderKind } from "@t3tools/contracts";
 import {
+  ALL_TIME_DAYS,
+  ALL_TIME_SINCE_DAY,
   enumerateDays,
   enumerateHourStarts,
   formatCount,
@@ -69,6 +71,7 @@ const WINDOW_OPTIONS = [
   { value: 7, label: msg({ context: "short label for the past 7 days" })`7d` },
   { value: 30, label: msg({ context: "short label for the past 30 days" })`30d` },
   { value: 90, label: msg({ context: "short label for the past 90 days" })`90d` },
+  { value: ALL_TIME_DAYS, label: msg({ context: "short label for all-time usage" })`All` },
 ] as const;
 
 const CHART_HEIGHT = 156;
@@ -181,12 +184,25 @@ export function UsageScreen() {
     });
   };
 
+  const isAllTimeWindow = window?.sinceDay === ALL_TIME_SINCE_DAY;
+  const earliestDataDay = isAllTimeWindow
+    ? [...merged.daily.map((entry) => entry.day), ...merged.hourly.map((entry) => entry.day)].reduce<string | null>(
+        (earliest, day) => (earliest === null || day < earliest ? day : earliest),
+        null,
+      )
+    : null;
+  const sinceDay =
+    window !== null && isAllTimeWindow && earliestDataDay !== null && earliestDataDay < window.untilDay
+      ? earliestDataDay
+      : window !== null && isAllTimeWindow
+        ? window.untilDay
+        : window?.sinceDay;
   const chartDays =
-    window === null
+    window === null || sinceDay === undefined
       ? []
       : isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
         ? enumerateHourStarts(window.sinceTime, window.untilTime)
-        : enumerateDays(window.sinceDay, window.untilDay);
+        : enumerateDays(sinceDay, window.untilDay);
   const chartTotals: readonly DailyTotals[] = isPast24Hours
     ? merged.hourly.map((hour) => ({
         day: hour.hourStart,
