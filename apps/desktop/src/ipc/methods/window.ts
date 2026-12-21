@@ -3,6 +3,7 @@ import {
   ContextMenuSource,
   DesktopAppBrandingSchema,
   DatabaseMigrationProgress,
+  DesktopClipboardGifSchema,
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
   DesktopThemeSchema,
@@ -49,6 +50,7 @@ import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as WslImagePaste from "../../window/WslImagePaste.ts";
+import { copySourceGif } from "../../window/ContextMenuImage.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
@@ -552,6 +554,23 @@ export const writeClipboardPng = DesktopIpc.makeIpcMethod({
           "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
         }),
       ]),
+    );
+  }),
+});
+
+export const writeClipboardGif = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.WRITE_CLIPBOARD_GIF_CHANNEL,
+  payload: DesktopClipboardGifSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.writeClipboardGif")(function* (input) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    yield* Effect.promise(() =>
+      copySourceGif({
+        gif: Buffer.from(input.gif),
+        png: Buffer.from(input.png),
+        platform: environment.platform,
+        ...(input.fileName === undefined ? {} : { fileName: input.fileName }),
+      }),
     );
   }),
 });

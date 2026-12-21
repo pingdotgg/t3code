@@ -107,8 +107,7 @@ export async function downloadMedia(src: string, name: string): Promise<void> {
   }
 }
 
-export async function readMediaPng(src: string): Promise<Blob> {
-  const blob = await readMediaBlob(src);
+export async function mediaBlobToPng(blob: Blob): Promise<Blob> {
   if (blob.type.split(";", 1)[0] === "image/png") return blob;
 
   const url = URL.createObjectURL(blob);
@@ -150,4 +149,8 @@ export async function readMediaPng(src: string): Promise<Blob> {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+export async function readMediaPng(src: string): Promise<Blob> {
+  return mediaBlobToPng(await readMediaBlob(src));
 }

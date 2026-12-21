@@ -1,6 +1,10 @@
-import { beforeEach, expect, it, vi } from "vite-plus/test";
+// oxlint-disable effecttsgo/node-builtin-import -- Inspects and cleans up the temporary GIF file referenced by the OS clipboard.
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type * as Electron from "electron";
-import { copyContextMenuImage } from "./ContextMenuImage.ts";
+import { copyContextMenuImage, copySourceGif } from "./ContextMenuImage.ts";
 
 const native = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -39,11 +43,28 @@ const sourcePng = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAFklEQVR4nGP4TyFgGDVg1IBRA4aLAQBdePwur/3haQAAAABJRU5ErkJggg==",
   "base64",
 );
+const animatedGif = Buffer.from(
+  "R0lGODlhAgACAIAAAP8AAAAA/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQECgAAACwAAAAAAgACAAACAwQIFAAh+QQECgAAACwAAAAAAgACAAACA0yYFAA7",
+  "base64",
+);
+const rawFormat = (name: string) => `electron application/osclipboard;format="${name}"`;
+const writtenBlobs = (callIndex = 0) =>
+  native.write.mock.calls[callIndex]?.[0][0].blobs as Record<string, Blob>;
+const blobBytes = async (blob: Blob | undefined) =>
+  Buffer.from(new Uint8Array((await blob?.arrayBuffer()) ?? new ArrayBuffer(0)));
 
-const copyImage = (overrides: Partial<typeof params> = {}) =>
+const tempDirsToCleanup = new Set<string>();
+
+function trackTempFilePath(filePath: string): string {
+  tempDirsToCleanup.add(NodePath.dirname(filePath));
+  return filePath;
+}
+
+const copyImage = (overrides: Partial<typeof params> = {}, platform: NodeJS.Platform = "linux") =>
   copyContextMenuImage(
     contents as unknown as Electron.WebContents,
     { ...params, ...overrides } as unknown as Electron.ContextMenuParams,
+    platform,
   );
 
 beforeEach(() => {
@@ -57,6 +78,13 @@ beforeEach(() => {
   contents.executeJavaScriptInIsolatedWorld.mockRejectedValue(
     new Error("Image could not be decoded"),
   );
+});
+
+afterEach(async () => {
+  for (const dir of tempDirsToCleanup) {
+    await NodeFSP.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+  tempDirsToCleanup.clear();
 });
 
 it.each(["https://example.com/image.png", `data:image/png;base64,${sourcePng.toString("base64")}`])(
@@ -74,9 +102,9 @@ it.each(["https://example.com/image.png", `data:image/png;base64,${sourcePng.toS
     }
     expect(contents.copyImageAt).not.toHaveBeenCalled();
     expect(native.createFromBuffer).toHaveBeenCalledWith(sourcePng);
-    const blob = native.write.mock.calls[0]?.[0][0].blobs["image/png"] as Blob;
-    expect(blob.type).toBe("image/png");
-    expect(Buffer.from(await blob.arrayBuffer())).toEqual(Buffer.from("png"));
+    const blob = writtenBlobs()["image/png"];
+    expect(blob?.type).toBe("image/png");
+    expect(await blobBytes(blob)).toEqual(Buffer.from("png"));
   },
 );
 
@@ -87,11 +115,133 @@ it.each([["WebP", "UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAUAmJaQAA3AA/vz0AAA="
     native.image.isEmpty.mockReturnValue(true);
     contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
     await copyImage();
-    const blob = native.write.mock.calls[0]?.[0][0].blobs["image/png"] as Blob;
-    expect(Buffer.from(await blob.arrayBuffer())).toEqual(sourcePng);
+    expect(await blobBytes(writtenBlobs()["image/png"])).toEqual(sourcePng);
     expect(native.image.toPNG).not.toHaveBeenCalled();
   },
 );
+
+it.each(["darwin", "linux", "win32"] as const)(
+  "writes raw GIF bytes, a temporary .gif file reference, and a PNG fallback on %s",
+  async (platform) => {
+    await copySourceGif({
+      gif: animatedGif,
+      png: sourcePng,
+      platform,
+      fileName: "../../party parrot.GIF",
+    });
+
+    const blobs = writtenBlobs();
+    let tempFilePath: string;
+    if (platform === "darwin") {
+      expect(Object.keys(blobs)).toEqual([
+        rawFormat("com.compuserve.gif"),
+        rawFormat("public.file-url"),
+        rawFormat("public.png"),
+      ]);
+      expect(await blobBytes(blobs[rawFormat("com.compuserve.gif")])).toEqual(animatedGif);
+      expect(await blobBytes(blobs[rawFormat("public.png")])).toEqual(sourcePng);
+      const fileUrl = (await blobBytes(blobs[rawFormat("public.file-url")])).toString("utf8");
+      tempFilePath = trackTempFilePath(NodeURL.fileURLToPath(fileUrl));
+    } else if (platform === "win32") {
+      expect(Object.keys(blobs)).toEqual([rawFormat("#15"), rawFormat("image/gif"), "image/png"]);
+      expect(await blobBytes(blobs[rawFormat("image/gif")])).toEqual(animatedGif);
+      expect(await blobBytes(blobs["image/png"])).toEqual(sourcePng);
+      const hdrop = await blobBytes(blobs[rawFormat("#15")]);
+      expect([hdrop.readUInt32LE(0), hdrop.readUInt32LE(16)]).toEqual([20, 1]);
+      expect(hdrop.subarray(hdrop.byteLength - 4)).toEqual(Buffer.from([0, 0, 0, 0]));
+      tempFilePath = trackTempFilePath(
+        hdrop.subarray(20, hdrop.byteLength - 4).toString("utf16le"),
+      );
+    } else {
+      expect(Object.keys(blobs)).toEqual([
+        rawFormat("image/gif"),
+        rawFormat("text/uri-list"),
+        rawFormat("image/png"),
+      ]);
+      expect(await blobBytes(blobs[rawFormat("image/gif")])).toEqual(animatedGif);
+      expect(await blobBytes(blobs[rawFormat("image/png")])).toEqual(sourcePng);
+      const uriList = (await blobBytes(blobs[rawFormat("text/uri-list")])).toString("utf8");
+      expect(uriList.endsWith("\r\n")).toBe(true);
+      tempFilePath = trackTempFilePath(NodeURL.fileURLToPath(uriList.trim()));
+    }
+
+    expect(NodePath.basename(tempFilePath)).toBe("party-parrot.gif");
+    expect(await NodeFSP.readFile(tempFilePath)).toEqual(animatedGif);
+  },
+);
+
+it("removes the previous temporary GIF directory once a newer GIF copy succeeds", async () => {
+  await copySourceGif({
+    gif: animatedGif,
+    png: sourcePng,
+    platform: "darwin",
+    fileName: "one.gif",
+  });
+  const firstUrl = (await blobBytes(writtenBlobs(0)[rawFormat("public.file-url")])).toString(
+    "utf8",
+  );
+  const firstDir = NodePath.dirname(trackTempFilePath(NodeURL.fileURLToPath(firstUrl)));
+
+  await copySourceGif({
+    gif: animatedGif,
+    png: sourcePng,
+    platform: "darwin",
+    fileName: "two.gif",
+  });
+  const secondUrl = (await blobBytes(writtenBlobs(1)[rawFormat("public.file-url")])).toString(
+    "utf8",
+  );
+  const secondPath = trackTempFilePath(NodeURL.fileURLToPath(secondUrl));
+
+  await vi.waitFor(async () => {
+    await expect(NodeFSP.access(firstDir)).rejects.toThrow();
+  });
+  expect(await NodeFSP.readFile(secondPath)).toEqual(animatedGif);
+});
+
+it.each([
+  ["main-frame", mainFrame],
+  ["iframe", frame],
+] as const)(
+  "preserves animated GIF bytes on %s context-menu Copy Image",
+  async (_, targetFrame) => {
+    native.fetch.mockResolvedValue(new Response(Uint8Array.from(animatedGif)));
+    contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
+
+    await copyImage({ frame: targetFrame, srcURL: "https://example.com/party.gif" }, "darwin");
+
+    expect(contents.copyImageAt).not.toHaveBeenCalled();
+    const blobs = writtenBlobs();
+    expect(await blobBytes(blobs[rawFormat("com.compuserve.gif")])).toEqual(animatedGif);
+    expect(await blobBytes(blobs[rawFormat("public.png")])).toEqual(sourcePng);
+    const fileUrl = (await blobBytes(blobs[rawFormat("public.file-url")])).toString("utf8");
+    const tempPath = trackTempFilePath(NodeURL.fileURLToPath(fileUrl));
+    expect(NodePath.basename(tempPath)).toBe("party.gif");
+  },
+);
+
+it("falls back to copyImageAt and cancels non-GIF main-frame fetches after the header", async () => {
+  const cancel = vi.fn();
+  let pulled = 0;
+  native.fetch.mockResolvedValue(
+    new Response(
+      new ReadableStream({
+        pull(controller) {
+          pulled += 1;
+          controller.enqueue(Uint8Array.from(sourcePng));
+        },
+        cancel,
+      }),
+    ),
+  );
+
+  await copyImage({ frame: mainFrame, srcURL: "https://example.com/photo.png" }, "darwin");
+
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(pulled).toBeLessThanOrEqual(2);
+  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+  expect(native.write).not.toHaveBeenCalled();
+});
 
 it.each(["file:///private/image.png", "https://user:pass@example.com/image.png"])(
   "rejects unsupported or credential-bearing URLs: %s",

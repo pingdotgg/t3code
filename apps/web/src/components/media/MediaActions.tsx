@@ -20,6 +20,7 @@ import {
   type SessionGrantInput,
   type ContextMenuSource,
 } from "@t3tools/contracts";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AsyncResult } from "effect/reactivity";
 import { useMessages, msg } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
@@ -34,7 +35,7 @@ import { environmentSession, readPreparedConnection } from "../../state/session"
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
+import { downloadMedia, mediaBlobToPng, readMediaBlob, readMediaPng } from "./mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";
 
 export interface MediaActionSource {
@@ -110,7 +111,24 @@ export function useMediaActions(source: MediaActionSource) {
     assertCanReadMedia();
     const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
     if (desktop) {
-      const png = await readMediaPng(source.copyImageSrc ?? (await actionUrl()));
+      const src = source.copyImageSrc ?? (await actionUrl());
+      if (desktop.writeClipboardGif) {
+        const blob = await readMediaBlob(src);
+        const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+        if (imageMimeTypeFromBytes(head) === "image/gif") {
+          const [gifBuffer, png] = await Promise.all([blob.arrayBuffer(), mediaBlobToPng(blob)]);
+          await desktop.writeClipboardGif({
+            gif: new Uint8Array(gifBuffer),
+            png: new Uint8Array(await png.arrayBuffer()),
+            fileName: mediaFileName(source),
+          });
+          return;
+        }
+        const png = await mediaBlobToPng(blob);
+        await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
+        return;
+      }
+      const png = await readMediaPng(src);
       await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
       return;
     }

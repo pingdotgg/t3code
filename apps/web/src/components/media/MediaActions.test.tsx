@@ -7,6 +7,8 @@ const state = vi.hoisted(() => ({
   sessions: new Map<string, Pick<AuthSessionState, "authenticated" | "scopes">>(),
   mint: vi.fn(),
   download: vi.fn(),
+  blob: vi.fn(),
+  blobToPng: vi.fn(),
   png: vi.fn(),
   showMenu: vi.fn(),
   openFile: vi.fn(),
@@ -49,7 +51,12 @@ vi.mock("../../rpc/atomRegistry", () => ({
     },
   },
 }));
-vi.mock("./mediaContent", () => ({ downloadMedia: state.download, readMediaPng: state.png }));
+vi.mock("./mediaContent", () => ({
+  downloadMedia: state.download,
+  mediaBlobToPng: state.blobToPng,
+  readMediaBlob: state.blob,
+  readMediaPng: state.png,
+}));
 vi.mock("../ui/tooltip", () => ({
   Tooltip: "Tooltip",
   TooltipTrigger: "TooltipTrigger",
@@ -114,6 +121,8 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue(AsyncResult.success({ relativeUrl: "/api/assets/image.png", expiresAt: 1 }));
   state.download.mockReset().mockResolvedValue(undefined);
+  state.blob.mockReset().mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+  state.blobToPng.mockReset().mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   state.png.mockReset().mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   state.showMenu.mockReset().mockResolvedValue(null);
   state.openFile.mockReset();
@@ -159,6 +168,30 @@ it("copies through the desktop main process, which works while the window is unf
 
   expect(state.png).toHaveBeenCalledWith("https://host.test/image.png");
   expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"));
+  expect(state.clipboard).not.toHaveBeenCalled();
+});
+
+it("sends original GIF bytes with a PNG fallback to the desktop clipboard", async () => {
+  const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00]);
+  state.blob.mockResolvedValue(new Blob([gifBytes], { type: "application/octet-stream" }));
+  const writeClipboardGif = vi.fn().mockResolvedValue(undefined);
+  const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("window", { desktopBridge: { writeClipboardGif, writeClipboardPng } });
+  const { copyImage } = useMediaActions({
+    kind: "image",
+    name: "party.gif",
+    src: "https://host.test/party.gif",
+  });
+
+  await copyImage();
+
+  expect(state.blob).toHaveBeenCalledWith("https://host.test/party.gif");
+  expect(writeClipboardGif).toHaveBeenCalledWith({
+    gif: gifBytes,
+    png: new TextEncoder().encode("png"),
+    fileName: "party.gif",
+  });
+  expect(writeClipboardPng).not.toHaveBeenCalled();
   expect(state.clipboard).not.toHaveBeenCalled();
 });
 
