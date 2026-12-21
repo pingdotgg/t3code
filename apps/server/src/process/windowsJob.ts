@@ -115,7 +115,23 @@ const isProcessInJob = (process: bigint, job: bigint) => {
   return ok !== 0 && member.readUInt32LE(0) !== 0;
 };
 
-const terminate = (job: bigint, pid: number) => {
+/**
+ * Waits on a threadpool thread so the server thread stays free while a terminated process exits.
+ * The kernel timeout still bounds the wait.
+ */
+const waitForExit = (process: bigint) => {
+  const { DataType, load } = loadFfi();
+  return load({
+    library: KERNEL32,
+    funcName: "WaitForSingleObject",
+    retType: DataType.I32,
+    paramsType: [DataType.BigInt, DataType.U32],
+    paramsValue: [process, TERMINATE_WAIT_MS],
+    runInNewThread: true,
+  }) as Promise<number>;
+};
+
+const terminate = async (job: bigint, pid: number) => {
   const process = openProcess(pid);
   if (process === 0n) return;
   try {
@@ -123,7 +139,7 @@ const terminate = (job: bigint, pid: number) => {
     if (!isProcessInJob(process, job)) return;
     call("TerminateProcess", [process, 1], false);
     // A terminated process stays listed in its job until it has exited.
-    call("WaitForSingleObject", [process, TERMINATE_WAIT_MS], false);
+    await waitForExit(process);
   } finally {
     call("CloseHandle", [process], false);
   }
@@ -210,8 +226,11 @@ const assignDescendants = (job: bigint, rootPid: number, rootCreated: bigint) =>
  */
 export interface WindowsKillJob {
   readonly add: (pid: number) => boolean;
-  /** Ends every process in the job, except those whose executable path `spare` accepts. */
-  readonly stop: (spare?: (executable: string) => boolean) => void;
+  /**
+   * Ends every process in the job, except those whose executable path `spare` accepts.
+   * Resolves once the job is closed; exit waits run off the caller's thread.
+   */
+  readonly stop: (spare?: (executable: string) => boolean) => Promise<void>;
   /** Processes in the job now, or none once it has been stopped. */
   readonly pids: () => ReadonlyArray<number>;
 }
@@ -244,7 +263,7 @@ export function windowsKillJob(pid: number): WindowsKillJob | undefined {
     }
     // A process cannot leave its job, so the others are ended one by one and the job is closed
     // around the spared ones. Work that keeps starting processes still gets the whole job ended.
-    const endSparing = (spare: (executable: string) => boolean) => {
+    const endSparing = async (spare: (executable: string) => boolean) => {
       const nonSparedPids = () =>
         jobPids(job).filter((member) => {
           const executable = imagePath(member);
@@ -253,17 +272,17 @@ export function windowsKillJob(pid: number): WindowsKillJob | undefined {
       for (let pass = 0; pass < SPARING_PASSES; pass++) {
         const others = nonSparedPids();
         if (others.length === 0) return;
-        for (const member of others) terminate(job, member);
+        for (const member of others) await terminate(job, member);
       }
       // The last pass may have ended the final non-spared process while waiting on it.
       if (nonSparedPids().length > 0) call("TerminateJobObject", [job, 1], false);
     };
-    const stop = (spare?: (executable: string) => boolean) => {
+    const stop = async (spare?: (executable: string) => boolean) => {
       if (ended) return;
       ended = true;
       try {
         if (spare === undefined) call("TerminateJobObject", [job, 1], false);
-        else endSparing(spare);
+        else await endSparing(spare);
       } catch {}
       try {
         call("CloseHandle", [job], false);

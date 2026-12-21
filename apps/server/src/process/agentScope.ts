@@ -130,12 +130,15 @@ function makeWindows(): AgentScopeShape {
         if (job !== undefined) jobs.set(unit, job);
       }),
     windowsJobPids: (unit) => jobs.get(unit)?.pids() ?? [],
+    // Uninterruptible as the synchronous stop was: the job is closed before this returns.
     stop: (unit) =>
-      Effect.sync(() => {
-        const job = jobs.get(unit);
-        jobs.delete(unit);
-        job?.stop((executable) => GNUPG_USER_DAEMON.test(executable));
-      }),
+      Effect.uninterruptible(
+        Effect.promise(() => {
+          const job = jobs.get(unit);
+          jobs.delete(unit);
+          return job?.stop((executable) => GNUPG_USER_DAEMON.test(executable)) ?? Promise.resolve();
+        }),
+      ),
   };
 }
 
