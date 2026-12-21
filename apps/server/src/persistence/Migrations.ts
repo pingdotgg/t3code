@@ -504,6 +504,7 @@ const migrationEntries = [
     "PullRequestWatchCandidateIndex",
     () => import("./Migrations/172_PullRequestWatchCandidateIndex.ts"),
   ],
+  [173, "RemoteResultIndex", () => import("./Migrations/173_RemoteResultIndex.ts")],
 ] as const;
 
 const legacyForkMigrationEntries = [

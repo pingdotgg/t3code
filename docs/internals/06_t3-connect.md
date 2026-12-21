@@ -60,3 +60,26 @@ OpenConnect splits control-plane and environment origins:
   background service.
 - Unlink commits authorization revocation before tearing down the edge uplink so a delayed shutdown
   never leaves a revoked environment reachable.
+- Normal CLI shutdown releases its paid tunnel while keeping the hostname reservation and allocation
+  record (so the environment shows offline rather than unauthorized). Client-installed links and
+  update handoffs retain the tunnel across shutdown so updates do not pay DNS/routing propagation
+  delay.
+- Idle tunnel reclamation deletes only tunnels whose host has registered recovery (and never
+  unallocated orphans) so hosts that cannot self-heal are left alone.
+
+## Host requests
+
+`t3 connect --for <email>` lets a host wait for approval after the CLI exits. The usual device
+grant expires too soon for unattended setup and would sign the host into the account.
+
+The relay matches a verified account address and binds approval to the host key the user saw.
+The displayed code helps the user identify the machine. It grants no access. The relay consumes
+the approval once, before the normal link operation. If that attempt fails, the user must approve
+a new request. This keeps a past approval from restoring a link after the user removes it.
+
+A rejection, cancellation or early expiry must not refund the network’s daily budget. The relay
+uses a recipient-specific HMAC of the IPv4 address or IPv6 /64 so it can count repeat requests
+without storing the IP or identifying the same network across accounts. At capacity, a new
+request displaces the oldest pending request from the largest group, counting the arrival and
+breaking ties against its own group. This keeps one network from reserving every slot. Many
+distinct networks can still displace each other.

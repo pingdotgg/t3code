@@ -126,7 +126,7 @@ const makeSweep = Effect.gen(function* () {
   let settingsRevision = 0;
 
   yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+    Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) => {
       if (!affectsLimitRecovery(event)) return Effect.void;
       if (
         event.type === "thread.unsnoozed" ||

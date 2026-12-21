@@ -65,6 +65,7 @@ const models: readonly EnvironmentSpeechModel[] = [
 it("combines text, all selected languages, and completed downloads without retaining the active model", () => {
   const options = {
     search: "  LOCAL  ",
+    locale: "en",
     languages: ["en", "fr"],
     downloadedOnly: true,
     sort: "size",
@@ -87,6 +88,7 @@ it("matches ASCII and Turkish capital I queries under a Turkish locale", () => {
   });
   const models = [{ ...model, description: "Fast Italian recognition" }];
   const options = {
+    locale: "en",
     languages: [],
     downloadedOnly: false,
     sort: "size",
@@ -97,4 +99,22 @@ it("matches ASCII and Turkish capital I queries under a Turkish locale", () => {
   for (const search of ["ITALIAN", "İtalian"]) {
     expect(filterSpeechModels(models, { ...options, search })).toEqual(models);
   }
+});
+
+it("matches a supported language by its localized name", () => {
+  const options = {
+    languages: [],
+    downloadedOnly: false,
+    sort: "size",
+    accuracyLanguage: "en",
+    benchmarkTier: "accelerated",
+  } as const;
+  const english = [{ ...model, languages: ["en"] }];
+  expect(filterSpeechModels(models, { ...options, search: "French", locale: "en" })).toHaveLength(
+    3,
+  );
+  expect(filterSpeechModels(models, { ...options, search: "français", locale: "fr" })).toHaveLength(
+    3,
+  );
+  expect(filterSpeechModels(english, { ...options, search: "French", locale: "en" })).toEqual([]);
 });

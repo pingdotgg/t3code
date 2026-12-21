@@ -88,6 +88,7 @@ function redactWebhookQuery(query: string): string {
 
 export function preferences(settings: ServerSettings) {
   const {
+    environmentName,
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
@@ -96,6 +97,7 @@ export function preferences(settings: ServerSettings) {
   } = settings;
   const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
   return {
+    environmentName,
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,

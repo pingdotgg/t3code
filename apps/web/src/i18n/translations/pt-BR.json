@@ -476,6 +476,135 @@
   "fdd298e5952bda51": "Responda à pergunta para editar as mensagens na fila",
   "efe351f7ec99eea8": "Não foi possível ler esta resposta.",
   "15dd6ee655517763": "Não foi possível retomar a leitura.",
+  "e91952ce5869d80c": "agora",
+  "a97d902d2ae15d65": [["count"], "min"],
+  "0cb3ef0a31d378bd": [["count"], "h"],
+  "1c5bbc27975de5fd": [["count"], "d"],
+  "b14f3ea04823081f": "agora mesmo",
+  "e8218ab1e3f848fe": ["há ", ["count"], "min"],
+  "2ca22ce96f00d9a1": ["há ", ["count"], "h"],
+  "fa500368c74b6c98": ["há ", ["count"], "d"],
+  "72cd46bcad05b934": "atrás",
+  "9f42ea1a264a99bd": [
+    "Aberta ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Fechada ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Atualizado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Solicitado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "perguntou ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "respondido ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "por você, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "por ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · iniciado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
   "84207cfdd492fd97": "Contexto, sem código",
   "79ffc779b271fe0b": [
     [
@@ -494,6 +623,15 @@
   "a49146194dd37d55": "Espera o turno atual terminar e então inicia um novo turno.",
   "db00c929f2ff47c0": "Direcionar ou iniciar",
   "8f978068b714399f": "Direciona o turno atual quando ele pode receber novas instruções. Caso contrário, funciona como “Enfileirar”, que inicia um novo turno quando a thread está ociosa.",
+  "e28153207f21dbf5": "Diariamente às 02:00",
+  "c7ad0565a997b609": "Verificação noturna de dependências",
+  "a9578aef80c2bf95": "Atualiza as dependências desatualizadas e abre um PR se os testes passarem.",
+  "e8026bc1ecebaeb9": "Dias úteis às 09:30",
+  "6e3e60deba762662": "Triar novas issues",
+  "4d9fd9a664938601": "Adiciona rótulos e resume as issues abertas desde ontem.",
+  "3a213909e52af774": "A cada 6 horas",
+  "6cb54d08789d796f": "Monitorar testes instáveis",
+  "0b56144cfba079e9": "Executa de novo a suíte instável e informa os testes que falharam duas vezes.",
   "e72bf3694ce42fdd": "é igual a",
   "128f0ff976464016": "é diferente de",
   "5b87f053a6eade85": "é um de",
@@ -2818,6 +2956,31 @@
   "b069ded57ef01684": "Revisar os textos de boas-vindas",
   "01f591cca48d38b4": "Atualizar o editor para a nova API",
   "10205cfa484b5416": "Descobrir por que a barra lateral pula ao redimensionar a janela na tela dividida",
+  "cbf47c59b0ae22c4": "Conectado",
+  "a41f942a5d5544d7": "Precisa de login",
+  "c7b3ae5f93e6f973": "Outros servidores",
+  "e68dd637d9cfef4e": "O Gateway MCP está desativado, então você não pode fazer login aqui.",
+  "ebdbdde697bb064d": "O Gateway MCP está desativado, então os agentes não usam estes logins.",
+  "8fe865d8891b046f": "O Gateway MCP está desativado. Ative-o em Labs para usar logins aqui.",
+  "62f675cebd956a18": "Desativado",
+  "58cb7cae496df02c": "Desativado nas configurações. O mncode ainda mantém o login.",
+  "0462bb0803bc46c8": "Local",
+  "ae59ceecbda39dcf": "Roda nesta máquina. O mncode ainda mantém o login.",
+  "4fb23f60717d69d3": "HTTP simples",
+  "e22c515869f944a5": "HTTP sem criptografia para outra máquina; o mncode não envia login para ele. O mncode ainda mantém o login.",
+  "500ee9f256ddaf2f": "Certificado não confiável",
+  "c338f3135ff88517": "O mncode não conseguiu verificar o certificado TLS do servidor MCP ao consultar as opções de login. Se você usa uma autoridade certificadora privada, defina NODE_EXTRA_CA_CERTS com o caminho do arquivo PEM dessa autoridade e reinicie o servidor do mncode.",
+  "eb18941d08cbd941": "Inacessível",
+  "56f2dbd498ad43c7": "Não foi possível acessá-lo para verificar se pede login.",
+  "6e26e63dc5feafca": "Usa cabeçalhos",
+  "2c61b7165fa9c4bb": "Usa os cabeçalhos definidos aqui. Todo agente deste projeto o recebe.",
+  "f32721eb9465ffc3": "Usa os cabeçalhos definidos aqui. Todo agente o recebe.",
+  "599789f783e8fee1": "Sem login",
+  "c81395b5770debd2": "Não precisa de login. Todo agente deste projeto o recebe.",
+  "9eac33b5dfe37339": "Não precisa de login. Todo agente o recebe.",
+  "df44fd2648fe2216": "Roda nesta máquina; os agentes o iniciam por conta própria.",
+  "326a66d0955b5d05": "HTTP sem criptografia para outra máquina; o mncode não envia login para ele.",
+  "87f474254f5564fe": "Desativado nas configurações.",
   "d6064ab3de2ceb9b": "Esquecer esta tentativa de envio?",
   "95f6e6eb39eb739a": "A entrega não foi confirmada. A mensagem original ainda pode chegar.",
   "5862b59a59f2ffb3": "Seu rascunho ficará aqui. Se você esquecer esta tentativa, o próximo envio iniciará outro chat lateral.",
@@ -4034,13 +4197,12 @@
   "b194c0c461e28712": ["Feedback enviado para a OpenAI.\n\nID da thread: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Não foi possível enviar o feedback para a OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Ocorreu um erro.",
-  "7c3356f5c9b20257": "<1min",
-  "be0b1613de92e6ea": [["count"], "min"],
-  "2623428ac6566efa": [["count"], "h"],
-  "0494da6b334ce1dc": [["count"], "d"],
   "41c31c6ea26aba37": "Organizar",
   "cdba86ce40c29852": "Transferir",
   "99176868269d7231": "Mais",
+  "57496b93966ad0f7": "Esta thread está aguardando você. Responda à solicitação pendente antes de adiá-la.",
+  "945d51eefb352167": "Um convidado enviou uma mensagem para esta thread. Revise-a antes de adiar a thread.",
+  "1e7db752035af50b": "Esta thread ainda está iniciando um turno. Tente novamente quando ela estiver em execução.",
   "768276567a03861e": "Concluir",
   "9d8419ae066f8832": "Reordenar",
   "a0e3354bdf2fe7d5": "Fixar",
@@ -4313,6 +4475,42 @@
   "9993eae2878cea04": "Compactando o contexto",
   "652d49a870f94e28": ["Contexto compactado de ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Contexto compactado",
+  "499d4cb718be8538": "Limite de uso atingido",
+  "257edec5a125ff6e": "Erro do provedor",
+  "8d7d4c2cb1e435e6": ["Tentando o provedor novamente (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Provedor recuperado (", ["progress"], " tentativa)"],
+        "other": ["Provedor recuperado (", ["progress"], " tentativas)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Limite de uso atingido após ", ["progress"], " tentativa"],
+        "other": ["Limite de uso atingido após ", ["progress"], " tentativas"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Erro do provedor após ", ["progress"], " tentativa"],
+        "other": ["Erro do provedor após ", ["progress"], " tentativas"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Novas tentativas no provedor interrompidas (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Tentando novamente em ", ["delay"], "ms."],
+  "6a566abbb26c0730": ["Tentando novamente em ", ["delay"], "s."],
   "5ef0f0c490befdec": ["Recusado · ", ["label"]],
   "dd7a0e610bf902ea": ["Interrompido · ", ["label"]],
   "9853fc48123a72bc": ["Falha · ", ["label"]],
@@ -6058,8 +6256,6 @@
   "8ddb4a77c3d05bb4": "Checkpoint capturado",
   "e2927f34730718d0": "Interrupção solicitada",
   "bd4f319919f61b8c": "Execução interrompida",
-  "499d4cb718be8538": "Limite de uso atingido",
-  "257edec5a125ff6e": "Erro do provedor",
   "dd4c9171aa1932db": "Contexto transferido",
   "93518930036bf744": "Thread ramificada",
   "680804065f42e3a9": "Thread criada",
@@ -6569,40 +6765,6 @@
   "c1301f048c3acc87": "O ambiente de destino não está disponível neste dispositivo.",
   "6e4e458bf87aab2f": "Volte ao provedor e tente novamente.",
   "6201064c845571c1": "Reconecte-se ao ambiente e tente novamente.",
-  "8d7d4c2cb1e435e6": ["Tentando o provedor novamente (", ["progress"], ")"],
-  "bbcaa620cee86923": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Provedor recuperado (", ["progress"], " tentativas)"],
-        "other": ["Provedor recuperado (", ["progress"], " tentativas)"]
-      }
-    ]
-  ],
-  "4eabca0c205a03e4": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Limite de uso atingido após ", ["progress"], " tentativas"],
-        "other": ["Limite de uso atingido após ", ["progress"], " tentativas"]
-      }
-    ]
-  ],
-  "16c4ec04bb4ced1f": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Erro do provedor após ", ["progress"], " tentativas"],
-        "other": ["Erro do provedor após ", ["progress"], " tentativas"]
-      }
-    ]
-  ],
-  "aa136a6a72e0aa8b": ["Novas tentativas no provedor interrompidas (", ["progress"], ")"],
-  "e30ed48a0b98a0ca": ["Tentando novamente em ", ["delay"], "ms."],
-  "6a566abbb26c0730": ["Tentando novamente em ", ["delay"], "s."],
   "47f95f4de9ad6ad4": "Thread criada",
   "087a8b438583ce99": "Pensando",
   "506b8c7398c3eba8": "Comando",
@@ -6637,14 +6799,6 @@
   "c93553a31cf568c7": ["ontem às ", ["time"]],
   "268dae0b09025f0b": ["amanhã às ", ["time"]],
   "8f8ba5038bf094fa": [["count"], "s"],
-  "a97d902d2ae15d65": [["count"], "min"],
-  "0cb3ef0a31d378bd": [["count"], "h"],
-  "1c5bbc27975de5fd": [["count"], "d"],
-  "b14f3ea04823081f": "agora mesmo",
-  "e8218ab1e3f848fe": ["há ", ["count"], "min"],
-  "2ca22ce96f00d9a1": ["há ", ["count"], "h"],
-  "fa500368c74b6c98": ["há ", ["count"], "d"],
-  "72cd46bcad05b934": "atrás",
   "3b920b9d4a91546f": "Expirado",
   "8cdd7f00d12998d9": "Expira em instantes",
   "6d29eb163aa86dc7": ["Expira em ", ["duration"]],
@@ -9554,7 +9708,6 @@
   "bc7f37aa902e403d": "Não é possível arquivar enquanto o provedor está ativo.",
   "00fd39155f15d018": "O servidor deste ambiente ainda não permite concluir threads. Atualize o servidor para usar Concluir.",
   "2fe165f267edbf80": "O servidor deste ambiente ainda não permite adiar threads. Atualize o servidor para usar Adiar.",
-  "57496b93966ad0f7": "Esta thread está aguardando você. Responda à solicitação pendente antes de adiá-la.",
   "c773f8ffc9995bd7": "O servidor deste ambiente ainda não permite desativar a conclusão automática por thread. Atualize o servidor para usar este recurso.",
   "9ade536105186bfc": "O servidor deste ambiente ainda não permite fixar threads. Atualize o servidor para usar Fixar.",
   "9f6d295cdaf7958b": "O servidor deste ambiente ainda não permite reordenar threads fixadas. Atualize o servidor para reordená-las.",
@@ -13032,7 +13185,9 @@
   "f86e7e678621647e": "Não foi possível adicionar a máquina",
   "8b883c038d6b98a6": "Não foi possível rejeitar a máquina",
   "d87189f4efe88d9a": "Tente novamente em instantes.",
-  "cd54512f1e4f9f95": "Máquinas aguardando entrada",
+  "4dd2e14113febd65": "Adicionar máquina ao OpenConnect?",
+  "e346a4c01d2c304f": "Revisar",
+  "db97f5806fa2df30": "Nome informado",
   "1c8ddb91615b77d6": [
     "Informado: ",
     {
@@ -13057,6 +13212,11 @@
       "v": "v"
     }
   ],
+  "53d86c6c1d6bd54c": "Adicione-a apenas se a máquina mostrar este código.",
+  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
+  "b8cdfff5c128f754": "Rejeitar",
+  "826346d0d6895dd7": "Adicionar máquina",
+  "cd54512f1e4f9f95": "Máquinas aguardando entrada",
   "b8993e80e33c44b6": [
     "Solicitado ",
     {
@@ -13064,10 +13224,6 @@
       "v": "v"
     }
   ],
-  "b8cdfff5c128f754": "Rejeitar",
-  "826346d0d6895dd7": "Adicionar máquina",
-  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
-  "53d86c6c1d6bd54c": "Adicione-a apenas se a máquina mostrar este código.",
   "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
   "1a8f76b3aee18b3c": "Verificando a instalação atual",
   "eff1b91c43c2b398": "Aguardando o instalador",
@@ -14614,7 +14770,6 @@
       }
     ]
   ],
-  "e91952ce5869d80c": "agora",
   "3ea437f214bc0c1d": "Voltar",
   "216ab7514aea1d61": "Começar sem agente",
   "b0064bbdc1efc05f": [
@@ -20787,15 +20942,6 @@
   "0f484a0f0e6fd385": ["Carregando tarefas agendadas em ", ["environments"]],
   "b8a4f85c2d1fe38e": ["Não foi possível carregar as tarefas agendadas: ", ["environments"]],
   "8e9ec7138b378b59": ["Nenhuma tarefa em ", ["environments"]],
-  "e28153207f21dbf5": "Diariamente às 02:00",
-  "c7ad0565a997b609": "Verificação noturna de dependências",
-  "a9578aef80c2bf95": "Atualiza as dependências desatualizadas e abre um PR se os testes passarem.",
-  "e8026bc1ecebaeb9": "Dias úteis às 09:30",
-  "6e3e60deba762662": "Triar novas issues",
-  "4d9fd9a664938601": "Adiciona rótulos e resume as issues abertas desde ontem.",
-  "3a213909e52af774": "A cada 6 horas",
-  "6cb54d08789d796f": "Monitorar testes instáveis",
-  "0b56144cfba079e9": "Executa de novo a suíte instável e informa os testes que falharam duas vezes.",
   "c234d189cb320d47": "Nunca executada",
   "fc52382a95ac165d": "Em execução",
   "5ff891d376a6312e": "Concluída com sucesso",
@@ -21204,6 +21350,8 @@
   "4289aa2fe13992f5": "Idioma",
   "c3a48b9bbe9004ae": "Mostrar uso consumido",
   "3ac964c639e5b2de": "Formato de horário",
+  "652e3e4292197762": "Só quando uma thread precisar de você",
+  "c739a8c9ee5e8855": "Solicitações de entrada no OpenConnect",
   "6a994710fa6038b8": "Notificações no app",
   "34e6a30e96e3a25c": "Agrupamento de projetos",
   "c1ad7ceaf68ebad5": "Ordem dos projetos",
@@ -21429,7 +21577,9 @@
   "7c0512387c3a42ea": "Estável",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Mais recente",
+  "80a5a5cada75eaa6": "Aprovações, perguntas e falhas. Turnos concluídos ficam em silêncio.",
   "cbf6a6bbc17e75e1": "Mostra um aviso quando outra thread termina, falha ou precisa de uma resposta ou aprovação enquanto o app está em foco.",
+  "af82430ae1f4707a": "Mostrar uma notificação quando uma máquina solicitar acesso. Dispensar a notificação ou rejeitar a solicitação silencia novas notificações por 24 horas.",
   "83ca942c7163904f": "Combina repositórios correspondentes entre ambientes.",
   "609da998ca13521e": "Ordem dos projetos no seletor da barra lateral e na paleta de comandos.",
   "b4c541137a76b351": "Agrupa as threads em andamento e em monitoramento em uma seção Trabalhando. Elas voltam ao topo da caixa de entrada quando precisam de você. A barra lateral sem graça do Labs não tem seção Trabalhando.",
@@ -22897,23 +23047,6 @@
   "ac0e43322ffe0fa7": "Mostrar servidores de",
   "69102d5924dc1601": "Já está no mncode.",
   "d77ad2bcb791bb48": "Usa SSE, que o mncode não suporta.",
-  "62f675cebd956a18": "Desativado",
-  "58cb7cae496df02c": "Desativado nas configurações. O mncode ainda mantém o login.",
-  "0462bb0803bc46c8": "Local",
-  "ae59ceecbda39dcf": "Roda nesta máquina. O mncode ainda mantém o login.",
-  "4fb23f60717d69d3": "HTTP simples",
-  "e22c515869f944a5": "HTTP sem criptografia para outra máquina; o mncode não envia login para ele. O mncode ainda mantém o login.",
-  "eb18941d08cbd941": "Inacessível",
-  "56f2dbd498ad43c7": "Não foi possível acessá-lo para verificar se pede login.",
-  "6e26e63dc5feafca": "Usa cabeçalhos",
-  "2c61b7165fa9c4bb": "Usa os cabeçalhos definidos aqui. Todo agente deste projeto o recebe.",
-  "f32721eb9465ffc3": "Usa os cabeçalhos definidos aqui. Todo agente o recebe.",
-  "599789f783e8fee1": "Sem login",
-  "c81395b5770debd2": "Não precisa de login. Todo agente deste projeto o recebe.",
-  "9eac33b5dfe37339": "Não precisa de login. Todo agente o recebe.",
-  "df44fd2648fe2216": "Roda nesta máquina; os agentes o iniciam por conta própria.",
-  "326a66d0955b5d05": "HTTP sem criptografia para outra máquina; o mncode não envia login para ele.",
-  "87f474254f5564fe": "Desativado nas configurações.",
   "c05d6d0dace18dc4": "Só os agentes que trabalham neste projeto os recebem.",
   "d7bf7c4fdd617190": "Verificando seus servidores MCP…",
   "0b5843cf39b250c2": "Não foi possível verificar seus servidores MCP",
@@ -22922,13 +23055,7 @@
   "dd2e77252c30ab9d": "Nenhum servidor MCP configurado neste ambiente.",
   "d2186474e9a34805": "Servidor",
   "e0f1789c4964d62c": "Endereço ou comando",
-  "27e7ad8e58037a82": "O Gateway MCP está desativado, então você não pode fazer login aqui.",
-  "19eb5d33bba23381": "O Gateway MCP está desativado, então os agentes não usam estes logins.",
-  "412211be51fc42c1": "O Gateway MCP está desativado. Ative-o em Labs para usar logins aqui.",
   "96a93da2b0cbb58c": "Abrir Labs",
-  "1513719fec2eab1c": "Conectado",
-  "09699211838572a5": "Precisa de login",
-  "4cfc9c05b5b568d7": "Outros servidores",
   "21dd6fd96deac892": "Os agentes no mncode deixarão de carregar este servidor. A configuração original será mantida. Você pode reativá-lo em “Encontrados nos seus agentes”.",
   "8333a5ba8b2c40dd": "O mncode encerra a sessão, a menos que outra configuração a utilize.",
   "24bb5b94557dc12c": "Os agentes deixam de recebê-lo do mncode.",
@@ -24091,6 +24218,8 @@
   "6481013eafb34fdb": "pull request inatividade conclusão automática merge fechar barra lateral",
   "f1c5283ef348ebb4": "thread tempo limite atividade barra lateral",
   "06fc34ffaa476b64": "notificação som alerta conclusão resposta aprovação desktop",
+  "0aa70bdc67e51816": "notificação som silêncio conclusão concluído aprovação resposta falha",
+  "01a419e11bbdf6df": "Adicionar máquina",
   "e53926e46882fb86": "notificação aviso pop-up conclusão resposta aprovação falha",
   "5ac8ffe5a0115823": "idioma localidade tradução inglês english deutsch alemão español espanhol français francês português portuguese brasil brasileiro chinês 中文 japonês 日本語 coreano 한국어 russo русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c63e9a5eafa16acb": "uso limites barras direção usado restante cota porcentagem",
@@ -25218,14 +25347,28 @@
   "d1d1a52cef61e4ec": "Padrão",
   "713e62905a105d79": "Rápido",
   "b451c62a2d45932a": "Ultrarrápido",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " mapeia este modelo. Remova-o de \"Aplicar a\" ou limpe o mapeamento dele primeiro."
-  ],
   "bb2db27d3ed868e3": "Mapeie para outro modelo.",
-  "71d97f138542bbf4": [["field"], " é obrigatório em ", ["target"], "."],
   "e54f751c41b4342b": "Use números não negativos para os preços.",
+  "479fd7841e2bcf7c": [["field"], " é obrigatória."],
+  "71d97f138542bbf4": [["field"], " é obrigatória em ", ["target"], "."],
+  "49a7a4ee4cebf518": "Os mapeamentos de modelos não podem formar um ciclo.",
   "ffcc98184d347eb2": ["Os mapeamentos de modelos não podem formar um ciclo em ", ["target"], "."],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " mapeia este modelo. Remova-o de \"Aplicar a\" ou limpe o mapeamento dele primeiro."
+        ],
+        "other": [
+          ["target"],
+          " mapeiam este modelo. Remova-os de \"Aplicar a\" ou limpe os mapeamentos deles primeiro."
+        ]
+      }
+    ]
+  ],
   "bb73dd0d9c91a45a": "Atualize o servidor para mapear modelos",
   "00933e00ea3ba26b": "Não foi possível salvar. Tente novamente.",
   "99a4c3e88fad5453": "Limites",

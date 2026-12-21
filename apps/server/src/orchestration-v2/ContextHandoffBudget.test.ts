@@ -174,6 +174,98 @@ describe("handoff budget", () => {
     assert.equal(historyResponseItems([command!], "Activity")[1]?.type, "message");
   });
 
+  it("keeps dynamic tool calls such as Read and MCP calls in the handoff history", () => {
+    const read = historicalMessage({
+      id: TurnItemId.make("item:read"),
+      threadId,
+      runId: RunId.make("run:source"),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "completed",
+      title: "Read",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "dynamic_tool",
+      toolName: "Read",
+      input: { file_path: "src/a.ts" },
+      output: "export const a = 1;",
+    });
+    assert.isNotNull(read);
+    assert.equal(read?.itemId, "item:read");
+    assert.include(read!.text, "Read");
+
+    const selected = selectHistory({
+      messages: [messages[0]!, read!, messages[1]!],
+      coverage: "thread:handoff runs 1-2",
+      budget: 300,
+    });
+    assert.equal(
+      selected.messages.length + selected.omittedItems,
+      3,
+      "a dynamic tool call is either replayed or listed as omitted",
+    );
+  });
+
+  it("keeps Claude WebFetch calls, stored as web searches, in the handoff history", () => {
+    const fetch = historicalMessage({
+      id: TurnItemId.make("item:fetch"),
+      threadId,
+      runId: RunId.make("run:source"),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "completed",
+      title: "WebFetch",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "web_search",
+      results: [{ url: "https://example.com/docs", snippet: "page body ".repeat(800) }],
+    });
+    assert.equal(fetch?.itemId, "item:fetch");
+    assert.equal(fetch?.text, "Web search: https://example.com/docs (results not included)");
+
+    const selected = selectHistory({
+      messages: [messages[0]!, fetch!, messages[1]!],
+      coverage: "thread:handoff runs 1-2",
+      budget: 300,
+    });
+    assert.include(
+      [...selected.messages.map((entry) => entry.itemId), ...selected.omittedItemIds],
+      TurnItemId.make("item:fetch"),
+    );
+  });
+
+  it("keeps the newest command result ahead of a later tool call reference", () => {
+    const at = (id: string, kind: OrchestrationV2HistoricalMessage["kind"], text: string) => ({
+      ...message(id, "assistant", text),
+      kind,
+    });
+    const selected = selectHistory({
+      messages: [
+        message("item:u1", "user", "Run the tests."),
+        message("item:a0", "assistant", "a".repeat(3_200)),
+        at("item:c1", "command_execution", `Command: vp test\nExit code: 0\n${"ok\n".repeat(330)}`),
+        at("item:d1", "dynamic_tool", "Tool call: Read (arguments and result not included)"),
+        message("item:a1", "assistant", "Tests pass."),
+      ],
+      coverage: "thread:handoff runs 1-2",
+      budget: 5_000,
+    });
+    assert.include(
+      selected.messages.map((entry) => entry.itemId),
+      TurnItemId.make("item:c1"),
+    );
+  });
+
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {
     const candidates = [
       messages[0]!,
