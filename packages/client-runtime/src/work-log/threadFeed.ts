@@ -355,12 +355,9 @@ export function workEntryRowLabel(
 ): string {
   if (entry.itemType === "fork") return entry.label;
   // A retry's message outlives its outcome, so the collapsed row shows its lifecycle instead.
-  if (
-    !expanded &&
-    entry.structuredPayload?.type === "error" &&
-    entry.structuredPayload.retry !== undefined
-  )
-    return entry.label;
+  if (entry.structuredPayload?.type === "error" && entry.structuredPayload.retry !== undefined) {
+    return expanded ? entry.detail || entry.label : entry.label;
+  }
   if (entry.questionAnswer) {
     const heading = getQuestionTextPreview(entry.questionAnswer);
     if (heading) return compactWorkEntryText(heading);
@@ -1177,15 +1174,13 @@ function toFeedActivity(
     item.type === "dynamic_tool" && toolGroupAction(workEntry) === "read"
       ? collectToolFilePaths(item)
       : null;
-  const getFullDetail = memoizeValue(() =>
-    item.type === "proposed_plan"
-      ? item.markdown
-      : readPaths
-        ? readPaths.join("\n") || null
-        : item.type === "notification"
-          ? item.detail?.trim() || null
-          : formatItemFullDetail(row, item, resolve),
-  );
+  const getFullDetail = memoizeValue(() => {
+    if (item.type === "proposed_plan") return item.markdown;
+    if (readPaths) return readPaths.join("\n") || null;
+    if (item.type === "notification") return item.detail?.trim() || null;
+    if (item.type === "error" && item.retry !== undefined) return null;
+    return formatItemFullDetail(row, item, resolve);
+  });
   const getCopyText = memoizeValue(() => {
     if (item.type === "proposed_plan") return `${item.markdown.trimEnd()}\n`;
     if (workEntry.questionAnswer) return getFullDetail() ?? "";
