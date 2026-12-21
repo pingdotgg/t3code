@@ -120,10 +120,11 @@ const VALGRIND_FRAME_LOCATION_PATTERN = new RegExp(
   String.raw`^==\d+== +(?:at|by) 0x[\dA-F]+: .+ \((?! )((?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+)\)$`,
   "du",
 );
-// rustc points at a Rust source as given after an arrow, e.g. ` --> src/main.rs:2:18`.
+// rustc points at a Rust source as given after an arrow, e.g. ` --> src/main.rs:2:18`, and Ruff
+// at a Python one the same way, e.g. ` --> my dir/a.py:1:8`.
 // The path runs to the line and column that end the row, spaces included.
 const RUSTC_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^ *--> )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+$`,
+  String.raw`(?<=^ *--> )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.(?:rs|pyi?):\d+:\d+$`,
   "u",
 );
 // Crystal names each stack frame's source after `from` and before the method, e.g.
