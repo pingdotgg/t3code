@@ -1,5 +1,12 @@
 import type { RuntimeMode } from "@t3tools/contracts";
-import { LockIcon, LockOpenIcon, PaperclipIcon } from "lucide-react";
+import {
+  FileIcon,
+  FolderIcon,
+  KeyRoundIcon,
+  LockIcon,
+  LockOpenIcon,
+  PaperclipIcon,
+} from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { T, useGT } from "gt-react";
 
@@ -9,6 +16,7 @@ import { useComposerMenuProps } from "../components/chat/composerEventScope";
 import type { RuntimeModeOption } from "../components/chat/ComposerFooterControls";
 import { useComposerMenuState } from "../components/chat/useComposerMenuState";
 import { resolveRestingComposerControlsLayout } from "../components/composerFooterLayout";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { Select, SelectItem, SelectPopup } from "../components/ui/select";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { observeResize } from "../lib/observeResize";
@@ -22,9 +30,16 @@ import {
   COMPOSER_FOOTER_PADDING_CLASS,
 } from "./composerLookStyles";
 
+export interface CueComposerFooterAttach {
+  readonly input: ReactNode;
+  readonly open: () => void;
+  readonly onPickFolder?: (() => void) | undefined;
+  readonly onAddSecret?: (() => void) | undefined;
+}
+
 export interface CueComposerFooterProps {
-  /** Upstream's hidden file input and the click that opens it, or null without attachments. */
-  attach: { input: ReactNode; open: () => void } | null;
+  /** Upstream's hidden file input and attach actions, or null without attachments. */
+  attach: CueComposerFooterAttach | null;
   /**
    * Upstream's model picker, labelled "Provider · Model" by `ComposerFooterModelPicker`. It also
    * carries effort and context, after the model name and in its popup.
@@ -53,29 +68,86 @@ function FooterSeparator() {
   );
 }
 
-/** V1's paperclip: opens upstream's file input and keeps the prompt focused. */
-function AttachControl(props: { open: () => void }) {
+/** V1's paperclip: opens the file picker directly, or a menu when folder/secret attach is available. */
+function AttachControl(props: {
+  open: () => void;
+  onPickFolder?: (() => void) | undefined;
+  onAddSecret?: (() => void) | undefined;
+}) {
   const gt = useGT();
+  const floatingLayerProps = useComposerMenuProps();
+  if (props.onPickFolder === undefined && props.onAddSecret === undefined) {
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              data-composer-footer-attach=""
+              aria-label={gt`Attach files`}
+              className={COMPOSER_CONTROL_ICON_TRIGGER_CLASS}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={props.open}
+            />
+          }
+        >
+          <PaperclipIcon aria-hidden="true" className="size-4" />
+        </TooltipTrigger>
+        <TooltipPopup side="top">
+          <T>Attach files</T>
+        </TooltipPopup>
+      </Tooltip>
+    );
+  }
+  const label =
+    props.onAddSecret === undefined
+      ? gt`Attach files or a folder`
+      : props.onPickFolder === undefined
+        ? gt`Attach files or a secret`
+        : gt`Attach`;
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            type="button"
-            data-composer-footer-attach=""
-            aria-label={gt`Attach files`}
-            className={COMPOSER_CONTROL_ICON_TRIGGER_CLASS}
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={props.open}
-          />
-        }
-      >
-        <PaperclipIcon aria-hidden="true" className="size-4" />
-      </TooltipTrigger>
-      <TooltipPopup side="top">
-        <T>Attach files</T>
-      </TooltipPopup>
-    </Tooltip>
+    <Menu>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <MenuTrigger
+              render={
+                <button
+                  type="button"
+                  data-composer-footer-attach=""
+                  aria-label={label}
+                  className={COMPOSER_CONTROL_ICON_TRIGGER_CLASS}
+                  onPointerDown={(event) => event.preventDefault()}
+                />
+              }
+            />
+          }
+        >
+          <PaperclipIcon aria-hidden="true" className="size-4" />
+        </TooltipTrigger>
+        <TooltipPopup side="top">{label}</TooltipPopup>
+      </Tooltip>
+      <MenuPopup align="start" side="top" {...floatingLayerProps}>
+        <MenuItem onClick={props.open}>
+          <FileIcon />
+          <T context="attach menu item, opens a file picker">Files…</T>
+        </MenuItem>
+        {props.onPickFolder ? (
+          <MenuItem onClick={props.onPickFolder}>
+            <FolderIcon />
+            <T context="attach menu item, opens a folder picker">Folder…</T>
+          </MenuItem>
+        ) : null}
+        {props.onAddSecret ? (
+          <MenuItem onClick={props.onAddSecret}>
+            <KeyRoundIcon />
+            <T context="attach menu item, opens a dialog to add an API key or password to the message">
+              Secret…
+            </T>
+          </MenuItem>
+        ) : null}
+      </MenuPopup>
+    </Menu>
   );
 }
 
@@ -288,7 +360,11 @@ export function CueComposerFooter(props: CueComposerFooterProps) {
             {props.attach ? (
               <>
                 {props.attach.input}
-                <AttachControl open={props.attach.open} />
+                <AttachControl
+                  open={props.attach.open}
+                  onPickFolder={props.attach.onPickFolder}
+                  onAddSecret={props.attach.onAddSecret}
+                />
                 <FooterSeparator />
               </>
             ) : null}

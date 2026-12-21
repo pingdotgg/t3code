@@ -5679,6 +5679,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       ? {
                           input: composerAttachmentInput,
                           open: openComposerAttachmentInput,
+                          onPickFolder: canPickLocalFolder ? pickComposerFolderStable : undefined,
+                          onAddSecret:
+                            canStorePastedSecrets && !requiresSelections
+                              ? () => openAddSecret()
+                              : undefined,
                         }
                       : null,
                     primaryActions: composerPrimaryActions,
