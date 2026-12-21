@@ -525,6 +525,109 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }),
   );
 
+  it.effect("skips ignored packages and reads each .gitmodules once per discovery", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const root = path.join(tmp, "project");
+      const gitDir = path.join(tmp, "metadata");
+      for (const folder of [
+        ".git",
+        "apps/web/.git",
+        "packages/big/.git",
+        "packages/small/.git",
+        "vendor/a/.git",
+        "vendor/b",
+        "vendor/c",
+      ]) {
+        yield* fs.makeDirectory(path.join(root, folder), { recursive: true });
+      }
+      for (const entry of ["objects", "refs"]) {
+        yield* fs.makeDirectory(path.join(gitDir, entry), { recursive: true });
+      }
+      yield* fs.writeFileString(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+      const submodules = ["libs/one", "libs/two", "libs/three"];
+      for (const submodule of submodules) {
+        const checkout = path.join(root, submodule);
+        yield* fs.makeDirectory(checkout, { recursive: true });
+        yield* fs.writeFileString(path.join(checkout, ".git"), `gitdir: ${gitDir}\n`);
+      }
+      const gitmodules = path.join(root, ".gitmodules");
+      yield* fs.writeFileString(
+        gitmodules,
+        submodules
+          .map((submodule) => `[submodule "${submodule}"]\n\tpath = ${submodule}\n`)
+          .join(""),
+      );
+      yield* fs.writeFileString(
+        path.join(root, "t3.json"),
+        JSON.stringify({ ignoreRepositories: ["vendor", "packages/big"] }),
+      );
+      const vendor = path.join(root, "vendor");
+      const big = path.join(root, "packages", "big");
+      let ignoredProbes = 0;
+      let gitmodulesReads = 0;
+      const found = yield* WorkspaceFolders.discoverFolders(root).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          stat: (target) => {
+            if (
+              (isWithin(path, vendor, target) && target !== path.join(vendor, ".git")) ||
+              isWithin(path, big, target)
+            ) {
+              ignoredProbes += 1;
+            }
+            return fs.stat(target);
+          },
+          readFileString: (target, encoding) => {
+            if (target === gitmodules) gitmodulesReads += 1;
+            return fs.readFileString(target, encoding);
+          },
+        }),
+      );
+      assert.deepEqual(
+        found.map((folder) => folder.path),
+        [path.join(root, "apps", "web"), path.join(root, "packages", "small")],
+      );
+      assert.deepEqual(
+        { ignoredProbes, gitmodulesReads },
+        { ignoredProbes: 0, gitmodulesReads: 1 },
+        "discovery probed ignored packages or reread .gitmodules",
+      );
+    }),
+  );
+
+  it.effect("keeps which spelling of an ignored folder's alias wins", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* makeTempDir;
+      for (const folder of ["work/app/.git", "work/lib/.git", "vendor/pkg/.git", "zz"]) {
+        yield* fs.makeDirectory(path.join(root, folder), { recursive: true });
+      }
+      // A link in an ignored folder sorted first takes the real folder's place, then is dropped;
+      // one sorted after it gives way to the real folder.
+      yield* fs.symlink(path.join(root, "work", "app"), path.join(root, "vendor", "app"));
+      yield* fs.symlink(path.join(root, "work", "lib"), path.join(root, "zz", "lib"));
+      yield* fs.writeFileString(
+        path.join(root, "t3.json"),
+        JSON.stringify({ ignoreRepositories: ["vendor", "zz"] }),
+      );
+      const discovered = Effect.map(WorkspaceFolders.discoverFolders(root), (found) =>
+        found.map((folder) => folder.path),
+      );
+      assert.deepEqual(yield* discovered, [path.join(root, "work", "lib")]);
+      // Declaring one a submodule takes effect on the next discovery.
+      yield* fs.makeDirectory(path.join(root, ".git"));
+      yield* fs.writeFileString(
+        path.join(root, ".gitmodules"),
+        '[submodule "lib"]\n\tpath = work/lib\n',
+      );
+      assert.deepEqual(yield* discovered, []);
+    }),
+  );
+
   it.effect("reports each tracked folder's state and grants a thread the ones outside", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
