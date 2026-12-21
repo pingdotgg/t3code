@@ -2096,13 +2096,16 @@ function xml(
             : "○";
       odtControls.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
     }
-    // A list box shows its selected options and a combo box or text field its current text; a cleared field shows nothing.
+    // A list box shows its selected options and a combo box, text or date field its current value; a cleared field shows nothing.
     if (
       extension === ".odt" &&
       (node.name === "option" ||
         node.name === "listbox" ||
         node.name === "combobox" ||
-        node.name === "text") &&
+        node.name === "text" ||
+        node.name === "textarea" ||
+        node.name === "formatted-text" ||
+        node.name === "date") &&
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
       if (node.name === "option" && parent.name === "listbox") {
