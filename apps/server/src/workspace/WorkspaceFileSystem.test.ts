@@ -17,7 +17,6 @@ import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
-import { vi } from "vite-plus/test";
 
 const whitespaceFilePaths =
   HostProcess.Platform.defaultValue() === "win32"
@@ -575,29 +574,70 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* save(`${large}y`, large);
         expect(yield* fileSystem.readFileString(file)).toBe(`${large}y`);
 
-        // A client that disconnects during its save lets the next one in only when the disk is done.
-        // The service writes through node:fs/promises, whose ESM exports follow this object.
-        const fsPromises: { writeFile: (...args: Array<unknown>) => Promise<void> } =
-          NodeModule.createRequire(import.meta.url)("node:fs/promises");
-        const { writeFile } = fsPromises;
-        const started = Promise.withResolvers<void>();
-        let written = false;
-        using _write = vi.spyOn(fsPromises, "writeFile").mockImplementationOnce(async (...args) => {
-          started.resolve();
-          await writeFile(...args);
-          written = true;
-        });
-        NodeModule.syncBuiltinESMExports();
-        const leaving = yield* Effect.forkChild(save("four\n", `${large}y`));
-        yield* Effect.promise(() => started.promise);
-        yield* Fiber.interrupt(leaving);
-        expect(written).toBe(true);
-
         // A deleted file reads as empty, which is not the same as an empty file.
         yield* fileSystem.remove(file);
         const deleted = yield* Effect.flip(save("three\n", ""));
         expect(deleted._tag).toBe("WorkspaceFileChangedError");
         expect(yield* fileSystem.exists(file)).toBe(false);
+      }),
+    );
+
+    it.effect("lets a client leave while the disk hangs, and keeps the next save waiting", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "notes.md", "one\n");
+        yield* writeTextFile(cwd, "other.md", "one\n");
+        const save = (relativePath: string, contents: string) =>
+          workspaceFileSystem.writeFile({
+            cwd,
+            relativePath,
+            contents,
+            ifRevisions: [fileContentRevision("one\n")],
+          });
+
+        // The service writes through node:fs/promises, whose ESM exports follow this object.
+        const fsPromises: {
+          writeFile: (target: string, contents: string, ...rest: Array<never>) => Promise<void>;
+        } = NodeModule.createRequire(import.meta.url)("node:fs/promises");
+        const { writeFile } = fsPromises;
+        const writes: string[] = [];
+        const started = Promise.withResolvers<void>();
+        const disk = Promise.withResolvers<void>();
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            fsPromises.writeFile = async (target, contents, ...rest) => {
+              writes.push(contents);
+              if (contents === "first\n") {
+                started.resolve();
+                await disk.promise;
+              }
+              await writeFile(target, contents, ...rest);
+            };
+            NodeModule.syncBuiltinESMExports();
+          }),
+          () =>
+            Effect.sync(() => {
+              disk.resolve();
+              fsPromises.writeFile = writeFile;
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+
+        const first = yield* Effect.forkChild(save("notes.md", "first\n"));
+        yield* Effect.promise(() => started.promise);
+        yield* Fiber.interrupt(first);
+        const next = yield* Effect.forkChild(Effect.flip(save("notes.md", "next\n")));
+        // Two whole saves of another file take longer than the way to the disk that `next` has.
+        yield* save("other.md", "two\n");
+        yield* save("other.md", "two\n");
+        expect(writes).toEqual(["first\n", "two\n", "two\n"]);
+
+        disk.resolve();
+        expect((yield* Fiber.join(next))._tag).toBe("WorkspaceFileChangedError");
+        expect(yield* fileSystem.readFileString(path.join(cwd, "notes.md"))).toBe("first\n");
       }),
     );
 
