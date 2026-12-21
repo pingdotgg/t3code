@@ -264,6 +264,7 @@ it("omits the trailing space only before paired closing emphasis or strike delim
     ["(**bold**)", 7],
     ["**bold** next", 6],
     ["**bold**😀", 6],
+    ["**bold**`code`", 6],
   ] as const) {
     expect(trailingBoundary(prompt, end), JSON.stringify([prompt, end])).toBe("");
   }
@@ -274,6 +275,7 @@ it("omits the trailing space only before paired closing emphasis or strike delim
     ["**bold**x", 6],
     ["**bold**\uFFFC", 6],
     ["```md\n**bold**\n```", 12],
+    ["`**bold**\nrest`", 7],
   ] as const) {
     expect(trailingBoundary(prompt, end), JSON.stringify([prompt, end])).toBe(" ");
   }
