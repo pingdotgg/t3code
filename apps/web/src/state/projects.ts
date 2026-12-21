@@ -6,6 +6,7 @@ import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/sta
 import {
   buildProjectGroups,
   memberIconFallbacks,
+  sameProjects,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { WS_METHODS } from "@t3tools/contracts";
@@ -25,13 +26,6 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   snapshotAtom: environmentSnapshotAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
-
-function sameIconFallbacks(
-  previous: ReadonlyArray<EnvironmentProject>,
-  next: ReadonlyArray<EnvironmentProject>,
-) {
-  return previous.length === next.length && previous.every((entry, index) => entry === next[index]);
-}
 
 // Share one lookup across sidebar rows, thread chips and headers without rebuilding it on thread updates.
 export const projectIconFallbacksByKeyAtom = Atom.family((settings: ProjectGroupingSettings) =>
@@ -54,7 +48,7 @@ export const projectIconFallbacksByKeyAtom = Atom.family((settings: ProjectGroup
         const key = `${member.environmentId}:${member.id}`;
         const next = memberIconFallbacks(members, group.representative, member);
         const prior = previous?.get(key);
-        const fallbacks = prior !== undefined && sameIconFallbacks(prior, next) ? prior : next;
+        const fallbacks = prior !== undefined && sameProjects(prior, next) ? prior : next;
         if (fallbacks !== prior) unchanged = false;
         byKey.set(key, fallbacks);
       }
