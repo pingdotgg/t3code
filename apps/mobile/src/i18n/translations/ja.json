@@ -2411,7 +2411,7 @@
   "eaa192350a5a77de": "高速ワークツリーチェックアウト",
   "852caba091be79ab": "Mac では、すべてのファイルを書き込む代わりに、T3 ホームフォルダーにキャッシュしたチェックアウトから新しいワークツリーを複製します。できない場合は Git の通常のチェックアウトを使います。オフにするとキャッシュは削除されます。",
   "c873e51e3965beb2": "Desktop control",
-  "095c4015d3514e26": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description in Settings on web or desktop.",
+  "9692f3ee02de4e1c": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description and the actor and planner models in Settings on web or desktop.",
   "3f0f5349ac4aa1ed": "Tandem: wait for finished sentences",
   "7cfdcded1b9a021b": "When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after \"um\", \"and\" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you're still talking and adjusts as the rest arrives. If it can't guess yet, it waits quietly, and asks a short question once you've been quiet for a few seconds.",
   "bfe8496c33b2169d": "バックグラウンド圧縮",

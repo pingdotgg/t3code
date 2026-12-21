@@ -98,6 +98,75 @@ export const DesktopActResult = Schema.Struct({
 });
 export type DesktopActResult = typeof DesktopActResult.Type;
 
+/** What the planner asks the actor to do (docs/internals/20_tandem-planner-actor.md). */
+export const DesktopStepAction = Schema.Literals([
+  "click",
+  "double-click",
+  "right-click",
+  "type",
+  "press",
+  "scroll",
+  "open",
+]);
+export type DesktopStepAction = typeof DesktopStepAction.Type;
+
+export const DesktopStep = Schema.Struct({
+  action: DesktopStepAction,
+  target: Schema.optional(
+    Schema.String.annotate({
+      description:
+        'What to act on, in words a person would use: "Sam Rivera in the Slack sidebar". Required for clicks. For type and scroll, the actor clicks it first; leave it out to type where focus is or scroll under the pointer.',
+    }),
+  ),
+  text: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "type: the text (\n presses Return). press: keys such as cmd+t. open: the app name. scroll: up, down, left or right, with an optional count such as down 5.",
+    }),
+  ),
+  expect: Schema.optional(
+    Schema.String.annotate({
+      description:
+        'What the screen should show after this step, such as "the DM with Sam Rivera is open". The actor checks it and hands back when it does not match.',
+    }),
+  ),
+});
+export type DesktopStep = typeof DesktopStep.Type;
+
+export const DesktopStepInput = Schema.Struct({
+  display: Schema.optional(DisplayIndex),
+  steps: Schema.Array(DesktopStep).check(Schema.isMinLength(1)),
+});
+export type DesktopStepInput = typeof DesktopStepInput.Type;
+
+/** Why the actor handed a step back to the planner. */
+export const DesktopEscalationReason = Schema.Literals(["not-found", "ambiguous", "unexpected"]);
+export type DesktopEscalationReason = typeof DesktopEscalationReason.Type;
+
+export const DesktopStepOutcome = Schema.Struct({
+  step: Schema.Int,
+  status: Schema.Literals(["done", "escalated", "failed", "skipped"]),
+  /** The desktop_act line the step ran as. */
+  line: Schema.optional(Schema.String),
+  detail: Schema.optional(Schema.String),
+  /** Where the target was found, in the pixels of a desktop_observe screenshot of this display. */
+  found: Schema.optional(Schema.Struct({ x: Schema.Int, y: Schema.Int })),
+  /** What the actor saw when it checked `expect`. */
+  observed: Schema.optional(Schema.String),
+  seconds: Schema.optional(Schema.Number),
+});
+export type DesktopStepOutcome = typeof DesktopStepOutcome.Type;
+
+export const DesktopStepResult = Schema.Struct({
+  steps: Schema.Array(DesktopStepOutcome),
+  escalation: Schema.optional(
+    Schema.Struct({ step: Schema.Int, reason: DesktopEscalationReason, detail: Schema.String }),
+  ),
+  /** Why the batch ended early: the user stopped, steered or took the mouse. */
+  stopped: Schema.optional(Schema.String),
+});
+export type DesktopStepResult = typeof DesktopStepResult.Type;
+
 export class DesktopControlUnavailableError extends Schema.TaggedError<DesktopControlUnavailableError>()(
   "DesktopControlUnavailableError",
   { reason: Schema.String },

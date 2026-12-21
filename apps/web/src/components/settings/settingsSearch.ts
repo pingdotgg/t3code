@@ -749,6 +749,24 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "tandem-actor-model",
+    title: msg("Actor model"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [
+      msg("tandem actor model vision click type screenshot fast model api desktop control"),
+    ],
+  },
+  {
+    id: "tandem-planner-model",
+    title: msg("Planner model"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem planner model pill requests default model desktop control")],
+  },
+  {
     id: "voice-transcription-destination",
     title: msg("Transcribe with"),
     to: "/settings/voice",
