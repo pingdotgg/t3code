@@ -627,7 +627,7 @@ const blankNonMarkup = (html: string) => {
     }
 
     const tag = nameMatch[0].toLowerCase();
-    const afterName = nameStart + tag.length;
+    const afterName = nameStart + nameMatch[0].length;
 
     if (!closing && tag === "plaintext") {
       if (templateDepth === 0) blank(lt, html.length);
@@ -647,9 +647,9 @@ const blankNonMarkup = (html: string) => {
     }
 
     const mode =
-      templateDepth > 0 || closing || tag === "template"
+      templateDepth > 0 || tag === "template"
         ? "skip"
-        : tag === "meta"
+        : tag === "meta" && !closing
           ? "meta"
           : "blank-quotes";
     const tagEnd = scanTag(afterName, mode);

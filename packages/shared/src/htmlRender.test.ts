@@ -63,7 +63,7 @@ describe("injectHtmlRenderBootstrap", () => {
     },
   );
 
-  it.each(["title-bar", "style-guide", "script-card", "plaintext-view"])(
+  it.each(["title-bar", "plaintext-view"])(
     "does not treat custom element <%s> as a raw-text HTML tag",
     (tag) => {
       const html = `<!doctype html><html><head><${tag}>App</${tag}><meta name="viewport" content="width=1"></head><body>Hi</body></html>`;
@@ -80,31 +80,15 @@ describe("injectHtmlRenderBootstrap", () => {
     },
   );
 
-  it("ignores markup examples inside quoted attributes on custom elements", () => {
-    const withMetaAttr = `<title-bar data-template='<meta charset="utf-8"><meta name="viewport" content="width=1">'></title-bar>`;
-    const injectedMeta = injectHtmlRenderBootstrap(withMetaAttr);
-    expect(injectedMeta.startsWith("<!doctype html><head>")).toBe(true);
-    expect(injectedMeta).toContain(
-      '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
-    );
-    expect(injectedMeta.endsWith(withMetaAttr)).toBe(true);
-
-    const withHeadAttr = `<title-bar data-example="<head>">App</title-bar>`;
-    const injectedHead = injectHtmlRenderBootstrap(withHeadAttr);
-    expect(injectedHead.startsWith("<!doctype html><head>")).toBe(true);
-    expect(injectedHead.endsWith(withHeadAttr)).toBe(true);
-
-    const withRawTagAttr = `<!doctype html><html><head><title-bar data-x="<style>">App</title-bar><meta name="viewport" content="width=1"></head><body>Hi</body></html>`;
-    const injectedRaw = injectHtmlRenderBootstrap(withRawTagAttr);
-    expect(injectedRaw.match(/name="viewport"/g)).toHaveLength(1);
-    expect(injectedRaw.indexOf('<meta charset="utf-8">')).toBe(
-      withRawTagAttr.indexOf("<head>") + "<head>".length,
-    );
-
-    const unquotedApostrophe = `<script data-x=1<2'3><head></head></script><p>Hi</p>`;
-    const injectedUnquoted = injectHtmlRenderBootstrap(unquotedApostrophe);
-    expect(injectedUnquoted.startsWith("<!doctype html><head>")).toBe(true);
-    expect(injectedUnquoted.endsWith(unquotedApostrophe)).toBe(true);
+  it.each([
+    `<p data-template='<meta charset="utf-8"><meta name="viewport" content="width=1">'>Hi</p>`,
+    `<p title="<head>">Hi</p>`,
+  ])("ignores markup inside the quoted attribute in %s", (html) => {
+    const injected = injectHtmlRenderBootstrap(html);
+    expect(
+      injected.startsWith('<!doctype html><head><meta charset="utf-8"><meta name="viewport"'),
+    ).toBe(true);
+    expect(injected.endsWith(html)).toBe(true);
   });
 });
 

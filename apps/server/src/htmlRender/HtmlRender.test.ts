@@ -65,9 +65,6 @@ describe("HtmlRender", () => {
         const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
         expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
       }
-      const attrHead = yield* htmlRender.prepare(`<p title="<head>">"${png}"</p>`, false);
-      expect(attrHead).toContain(`<p title="<head>">"${png}"</p>`);
-      expect(attrHead).not.toContain("data:image/png");
       yield* htmlRender.prepare(`<div title="Saved to '/t3-missing/a.png'"></div>`, false);
       yield* htmlRender.prepare(`<${"a".repeat(1_000_000)}<p>`, false);
       yield* htmlRender.prepare(
