@@ -71,6 +71,12 @@ const BotTodoRecord = Schema.Struct({
   closedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** Last status-change timestamp when the export provides `statusAt` instead of `closedAt`. */
   statusAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Whether the assistant automatically closed this to-do after confirmation in conversation. */
+  autoClosed: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  /** Short explanation recorded when `autoClosed` is true. */
+  autoCloseReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Whether this parent summarizes similar review to-dos behind one collapsed group row. */
+  reviewGroup: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
 });
 type BotTodoRecord = typeof BotTodoRecord.Type;
 
@@ -87,6 +93,12 @@ export interface BotTodo {
   readonly dueAt: string | null;
   /** When a closed to-do was marked done or cancelled, or null when open or unrecorded. */
   readonly closedAt: string | null;
+  /** True when a closed to-do was automatically closed by the assistant. */
+  readonly autoClosed: boolean;
+  /** Trimmed reason recorded when `autoClosed` is true, or null. */
+  readonly autoCloseReason: string | null;
+  /** True when this parent groups similar review to-dos behind a collapsed summary row. */
+  readonly reviewGroup: boolean;
   /** Parent title when detached into another section (such as a review sub-to-do under an open parent). */
   readonly detachedParentTitle?: string | null;
   /** In the bot's order. */
@@ -111,7 +123,7 @@ const isBotTodoOpen = (status: BotTodoStatus) =>
   !isBotTodoClosed(status) && !isBotTodoReview(status);
 
 const todoHeading = ({ title, text }: BotTodoRecord): Pick<BotTodo, "title" | "content"> =>
-  title === undefined
+  title === undefined || title.trim().length === 0
     ? { title: text, content: null }
     : { title, content: text === title ? null : text };
 
@@ -122,6 +134,15 @@ const todoClosedAt = (record: BotTodoRecord): string | null =>
   isBotTodoClosed(record.status)
     ? (validTimestamp(record.closedAt) ?? validTimestamp(record.statusAt))
     : null;
+
+const todoAutoClosed = (record: BotTodoRecord): boolean =>
+  isBotTodoClosed(record.status) && record.autoClosed === true;
+
+const todoAutoCloseReason = (record: BotTodoRecord): string | null => {
+  if (!todoAutoClosed(record)) return null;
+  const trimmed = record.autoCloseReason?.trim() ?? "";
+  return trimmed.length > 0 ? trimmed : null;
+};
 
 const allBotTodosClosed = (todo: BotTodo): boolean =>
   isBotTodoClosed(todo.status) && todo.children.every(allBotTodosClosed);
@@ -233,6 +254,9 @@ export function parseBotTodoTree(contents: string): BotTodoTree | null {
         status: record.status,
         dueAt: record.dueAt,
         closedAt: todoClosedAt(record),
+        autoClosed: todoAutoClosed(record),
+        autoCloseReason: todoAutoCloseReason(record),
+        reviewGroup: record.reviewGroup === true,
         children: (childrenOf.get(record.id) ?? []).flatMap(place),
       },
     ];
@@ -263,14 +287,20 @@ export function canCloseBotTodo(todo: BotTodo): boolean {
   return isBotTodoReview(todo.status);
 }
 
-/** Review to-do ids closed when closing `todo` (itself plus any review descendants, depth first). */
+/**
+ * Review to-do ids sent when closing `todo`. For a `reviewGroup` parent, only the parent id is
+ * sent because the assistant closes its children alongside it.
+ */
 export function collectBotTodosToClose(todo: BotTodo): ReadonlyArray<string> {
   const ids: string[] = [];
   const seen = new Set<string>();
   const visit = (node: BotTodo) => {
-    if (isBotTodoReview(node.status) && !seen.has(node.id)) {
-      seen.add(node.id);
-      ids.push(node.id);
+    if (isBotTodoReview(node.status)) {
+      if (!seen.has(node.id)) {
+        seen.add(node.id);
+        ids.push(node.id);
+      }
+      if (node.reviewGroup) return;
     }
     for (const child of node.children) visit(child);
   };
@@ -278,14 +308,20 @@ export function collectBotTodosToClose(todo: BotTodo): ReadonlyArray<string> {
   return ids;
 }
 
-/** Every review to-do id in the Waiting for review section, depth first, deduplicated. */
+/**
+ * Every review to-do id to send when closing the Waiting for review section, depth first,
+ * deduplicated. Sends only the parent id for each `reviewGroup` parent.
+ */
 export function collectReviewSectionBotTodoIds(tree: BotTodoTree): ReadonlyArray<string> {
   const ids: string[] = [];
   const seen = new Set<string>();
   const visit = (node: BotTodo) => {
-    if (isBotTodoReview(node.status) && !seen.has(node.id)) {
-      seen.add(node.id);
-      ids.push(node.id);
+    if (isBotTodoReview(node.status)) {
+      if (!seen.has(node.id)) {
+        seen.add(node.id);
+        ids.push(node.id);
+      }
+      if (node.reviewGroup) return;
     }
     for (const child of node.children) visit(child);
   };
@@ -373,17 +409,22 @@ export function applyPendingBotTodoDeletes(
   };
 }
 
-/** Marks pending-closed review to-dos as done so they move to Closed to-dos before refresh. */
+/**
+ * Marks pending-closed review to-dos as done so they move to Closed to-dos before refresh.
+ * Closing a `reviewGroup` parent cascades optimistically to its review descendants.
+ */
 export function applyPendingBotTodoCloses(
   tree: BotTodoTree,
   closedIds: ReadonlySet<string>,
 ): BotTodoTree {
   if (closedIds.size === 0) return tree;
   let changed = false;
-  const mark = (todo: BotTodo): BotTodo => {
-    const nextChildren = todo.children.map(mark);
+  const mark = (todo: BotTodo, cascadeReviewGroup: boolean): BotTodo => {
+    const closeSelf =
+      isBotTodoReview(todo.status) && (cascadeReviewGroup || closedIds.has(todo.id));
+    const cascade = cascadeReviewGroup || (closeSelf && todo.reviewGroup);
+    const nextChildren = todo.children.map((child) => mark(child, cascade));
     const childChanged = nextChildren.some((child, index) => child !== todo.children[index]);
-    const closeSelf = isBotTodoReview(todo.status) && closedIds.has(todo.id);
     if (!closeSelf && !childChanged) return todo;
     changed = true;
     return {
@@ -392,8 +433,8 @@ export function applyPendingBotTodoCloses(
       children: nextChildren,
     };
   };
-  const updatedOpen = tree.open.map(mark);
-  const updatedReview = tree.review.map(mark);
+  const updatedOpen = tree.open.map((root) => mark(root, false));
+  const updatedReview = tree.review.map((root) => mark(root, false));
   if (!changed) return tree;
   const fromOpen = partitionBotTodoRoots(updatedOpen);
   const fromReview = partitionBotTodoRoots(updatedReview);
@@ -437,12 +478,58 @@ export const reviewBotTodoCount = (counts: BotTodoCounts) => counts.review;
 export const totalBotTodoCount = (counts: BotTodoCounts) =>
   openBotTodoCount(counts) + counts.review + counts.done + counts.cancelled;
 
+/** Number of review to-dos in `trees`, excluding synthetic `reviewGroup` headers over review children. */
+export function countReviewBotTodosInTrees(trees: ReadonlyArray<BotTodo>): number {
+  let count = 0;
+  const visit = (todo: BotTodo): number => {
+    let childReviews = 0;
+    for (const child of todo.children) childReviews += visit(child);
+    const selfReview =
+      isBotTodoReview(todo.status) && !(todo.reviewGroup && childReviews > 0) ? 1 : 0;
+    count += selfReview;
+    return selfReview + childReviews;
+  };
+  for (const tree of trees) visit(tree);
+  return count;
+}
+
+/** Number of closed to-dos in `trees`, excluding synthetic `reviewGroup` headers with children. */
+export function countClosedBotTodosInTrees(trees: ReadonlyArray<BotTodo>): number {
+  let count = 0;
+  const visit = (todo: BotTodo) => {
+    if (!(todo.reviewGroup && todo.children.length > 0)) count += 1;
+    for (const child of todo.children) visit(child);
+  };
+  for (const tree of trees) visit(tree);
+  return count;
+}
+
 /** Total review to-dos across the tree (both Waiting for review and any review parent with open children). */
 export function countReviewBotTodos(tree: BotTodoTree | null): number {
   if (tree === null) return 0;
-  return (
-    reviewBotTodoCount(countBotTodos(tree.open)) + reviewBotTodoCount(countBotTodos(tree.review))
-  );
+  return countReviewBotTodosInTrees(tree.open) + countReviewBotTodosInTrees(tree.review);
+}
+
+/** Count shown on a `reviewGroup` parent row: review descendants when present, else total descendants. */
+export function reviewGroupItemCount(todo: BotTodo): number {
+  const counts = countBotTodos(todo.children);
+  const review = reviewBotTodoCount(counts);
+  return review > 0 ? review : totalBotTodoCount(counts);
+}
+
+/** Whether `todo`'s children start collapsed until the user expands them. */
+export function isBotTodoCollapsedByDefault(todo: BotTodo): boolean {
+  return todo.reviewGroup && todo.children.length > 0 && !hasOpenBotTodo(todo);
+}
+
+/** Whether `todo`'s children are currently hidden. */
+export function isBotTodoCollapsed(
+  todo: BotTodo,
+  collapsed: ReadonlySet<string>,
+  expandedGroups: ReadonlySet<string> = EMPTY_TODO_IDS,
+): boolean {
+  if (todo.children.length === 0) return false;
+  return isBotTodoCollapsedByDefault(todo) ? !expandedGroups.has(todo.id) : collapsed.has(todo.id);
 }
 
 /** The order a collapsed to-do lists its children's statuses in. */
@@ -504,11 +591,12 @@ export function visibleBotTodoRows(
   trees: ReadonlyArray<BotTodo>,
   collapsed: ReadonlySet<string>,
   expandedClosed: ReadonlySet<string> = EMPTY_TODO_IDS,
+  expandedGroups: ReadonlySet<string> = EMPTY_TODO_IDS,
 ): ReadonlyArray<BotTodoRow> {
   const rows: BotTodoRow[] = [];
   const visit = (todo: BotTodo, depth: number, parent: BotTodo | null) => {
     rows.push({ kind: "todo", todo, depth, parent });
-    if (collapsed.has(todo.id)) return;
+    if (isBotTodoCollapsed(todo, collapsed, expandedGroups)) return;
     const { active, closed, closedCount } = partitionBotTodoChildren(todo);
     for (const child of active) visit(child, depth + 1, todo);
     if (closed.length > 0) {
@@ -865,6 +953,243 @@ export const botTodoPendingClosesAtom = Atom.family((_environmentId: Environment
   Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive),
 );
 
+/**
+ * Review to-do ids staged on this device to close together when the user clicks Send.
+ * Kept for the session so switching tabs or closing the pane preserves the selection.
+ */
+export const botTodoCloseDraftsAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive),
+);
+
+/** A batched review-close send in flight from any view of the to-do list. */
+export const botTodoCloseSendingAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make(false).pipe(Atom.keepAlive),
+);
+
+function collectDescendantReviewIds(todo: BotTodo, target: Set<string>): void {
+  for (const child of todo.children) {
+    if (isBotTodoReview(child.status)) target.add(child.id);
+    collectDescendantReviewIds(child, target);
+  }
+}
+
+function findTodoAncestorChain(
+  roots: ReadonlyArray<BotTodo>,
+  targetId: string,
+): ReadonlyArray<BotTodo> | null {
+  for (const root of roots) {
+    if (root.id === targetId) return [root];
+    const nested = findTodoAncestorChain(root.children, targetId);
+    if (nested !== null) return [root, ...nested];
+  }
+  return null;
+}
+
+/**
+ * Normalizes staged close ids against `tree`: drops ids that are no longer in `review`, deduplicates
+ * children under a staged `reviewGroup` parent, and promotes a `reviewGroup` parent when every one
+ * of its review descendants is individually staged.
+ */
+function normalizeBotTodoCloseDrafts(
+  tree: BotTodoTree | null,
+  drafts: ReadonlySet<string>,
+): ReadonlySet<string> {
+  if (tree === null || drafts.size === 0) return EMPTY_TODO_IDS;
+  const normalized = new Set<string>();
+  const visit = (node: BotTodo): { readonly hasReview: boolean; readonly allStaged: boolean } => {
+    const selfReview = isBotTodoReview(node.status);
+    if (selfReview && node.reviewGroup && drafts.has(node.id)) {
+      normalized.add(node.id);
+      return { hasReview: true, allStaged: true };
+    }
+    let childHasReview = false;
+    let allChildrenStaged = true;
+    for (const child of node.children) {
+      const childState = visit(child);
+      if (childState.hasReview) {
+        childHasReview = true;
+        if (!childState.allStaged) allChildrenStaged = false;
+      }
+    }
+    if (selfReview && node.reviewGroup && childHasReview && allChildrenStaged) {
+      const descendantIds = new Set<string>();
+      collectDescendantReviewIds(node, descendantIds);
+      for (const id of descendantIds) normalized.delete(id);
+      normalized.add(node.id);
+      return { hasReview: true, allStaged: true };
+    }
+    const selfStaged = selfReview && drafts.has(node.id);
+    if (selfStaged) normalized.add(node.id);
+    const hasReview = selfReview || childHasReview;
+    const allStaged = (!selfReview || selfStaged) && (!childHasReview || allChildrenStaged);
+    return { hasReview, allStaged };
+  };
+  for (const root of tree.open) visit(root);
+  for (const root of tree.review) visit(root);
+  return normalized;
+}
+
+/** Removes staged close ids that are no longer in `review`, preserving identity when unchanged. */
+function pruneBotTodoCloseDrafts(
+  drafts: ReadonlySet<string>,
+  reviewIds: ReadonlySet<string>,
+): ReadonlySet<string> {
+  if (drafts.size === 0) return drafts;
+  let changed = false;
+  const next = new Set<string>();
+  for (const id of drafts) {
+    if (reviewIds.has(id)) next.add(id);
+    else changed = true;
+  }
+  return changed ? next : drafts;
+}
+
+/**
+ * Toggles `todo` in the staged close selection. Unchecking a child of a staged `reviewGroup`
+ * splits the group draft into its remaining review siblings so the user can reverse a single item.
+ */
+export function toggleBotTodoCloseDraft(
+  tree: BotTodoTree,
+  drafts: ReadonlySet<string>,
+  todo: BotTodo,
+): ReadonlySet<string> {
+  const current = normalizeBotTodoCloseDrafts(tree, drafts);
+  const next = new Set(current);
+  const chain =
+    findTodoAncestorChain(tree.review, todo.id) ?? findTodoAncestorChain(tree.open, todo.id);
+  const stagedGroupAncestor =
+    chain
+      ?.slice(0, -1)
+      .find(
+        (ancestor) =>
+          ancestor.reviewGroup && isBotTodoReview(ancestor.status) && current.has(ancestor.id),
+      ) ?? null;
+
+  if (stagedGroupAncestor !== null) {
+    next.delete(stagedGroupAncestor.id);
+    const excluded = new Set<string>([todo.id]);
+    collectDescendantReviewIds(todo, excluded);
+    const groupReviewDescendants = new Set<string>();
+    collectDescendantReviewIds(stagedGroupAncestor, groupReviewDescendants);
+    for (const id of groupReviewDescendants) {
+      if (!excluded.has(id)) next.add(id);
+    }
+    return normalizeBotTodoCloseDrafts(tree, next);
+  }
+
+  if (current.has(todo.id)) {
+    next.delete(todo.id);
+    const descendants = new Set<string>();
+    collectDescendantReviewIds(todo, descendants);
+    for (const id of descendants) next.delete(id);
+    return normalizeBotTodoCloseDrafts(tree, next);
+  }
+
+  for (const id of collectBotTodosToClose(todo)) next.add(id);
+  return normalizeBotTodoCloseDrafts(tree, next);
+}
+
+/** Every review to-do id to display as checked (including review descendants of a staged `reviewGroup`). */
+export function stagedBotTodoCloseDisplayIds(
+  tree: BotTodoTree | null,
+  drafts: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const normalized = normalizeBotTodoCloseDrafts(tree, drafts);
+  if (tree === null || normalized.size === 0) return EMPTY_TODO_IDS;
+  const display = new Set<string>();
+  const visit = (node: BotTodo, inheritedReviewGroup: boolean) => {
+    const selfReview = isBotTodoReview(node.status);
+    const staged = selfReview && (inheritedReviewGroup || normalized.has(node.id));
+    if (staged) display.add(node.id);
+    const cascade = inheritedReviewGroup || (staged && node.reviewGroup);
+    for (const child of node.children) visit(child, cascade);
+  };
+  for (const root of tree.open) visit(root, false);
+  for (const root of tree.review) visit(root, false);
+  return display;
+}
+
+/** Deduplicated wire ids sent in `[t3-todos v1]` for the current staged close selection. */
+export function collectStagedBotTodoCloseIds(
+  tree: BotTodoTree | null,
+  drafts: ReadonlySet<string>,
+): ReadonlyArray<string> {
+  const normalized = normalizeBotTodoCloseDrafts(tree, drafts);
+  if (tree === null || normalized.size === 0) return [];
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const visit = (node: BotTodo) => {
+    if (isBotTodoReview(node.status) && normalized.has(node.id)) {
+      if (!seen.has(node.id)) {
+        seen.add(node.id);
+        ids.push(node.id);
+      }
+      if (node.reviewGroup) return;
+    }
+    for (const child of node.children) visit(child);
+  };
+  for (const root of tree.open) visit(root);
+  for (const root of tree.review) visit(root);
+  return ids;
+}
+
+/** Number of review to-dos covered by the current staged close selection (consistent with section counts). */
+export function countStagedBotTodosToClose(
+  tree: BotTodoTree | null,
+  drafts: ReadonlySet<string>,
+): number {
+  const normalized = normalizeBotTodoCloseDrafts(tree, drafts);
+  if (tree === null || normalized.size === 0) return 0;
+  let count = 0;
+  const visit = (node: BotTodo) => {
+    if (isBotTodoReview(node.status) && normalized.has(node.id)) {
+      if (node.reviewGroup) {
+        const childReviews = countReviewBotTodosInTrees(node.children);
+        count += childReviews > 0 ? childReviews : 1;
+        return;
+      }
+      count += 1;
+    }
+    for (const child of node.children) visit(child);
+  };
+  for (const root of tree.open) visit(root);
+  for (const root of tree.review) visit(root);
+  return count;
+}
+
+/** Whether every review item in the Waiting for review section is currently staged to close. */
+export function areAllReviewBotTodosStaged(
+  tree: BotTodoTree | null,
+  drafts: ReadonlySet<string>,
+): boolean {
+  if (tree === null || tree.review.length === 0) return false;
+  const allReviewIds = collectReviewSectionBotTodoIds(tree);
+  if (allReviewIds.length === 0) return false;
+  const displayIds = stagedBotTodoCloseDisplayIds(tree, drafts);
+  return allReviewIds.every((id) => displayIds.has(id));
+}
+
+/** Stages every item in Waiting for review, or clears them all when every one is already staged. */
+function toggleAllReviewBotTodoCloseDrafts(
+  tree: BotTodoTree,
+  drafts: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const current = normalizeBotTodoCloseDrafts(tree, drafts);
+  if (areAllReviewBotTodosStaged(tree, current)) {
+    const next = new Set(current);
+    const reviewSectionIds = new Set<string>();
+    for (const root of tree.review) {
+      if (isBotTodoReview(root.status)) reviewSectionIds.add(root.id);
+      collectDescendantReviewIds(root, reviewSectionIds);
+    }
+    for (const id of reviewSectionIds) next.delete(id);
+    return normalizeBotTodoCloseDrafts(tree, next);
+  }
+  const next = new Set(current);
+  for (const id of collectReviewSectionBotTodoIds(tree)) next.add(id);
+  return normalizeBotTodoCloseDrafts(tree, next);
+}
+
 /** Finds the latest still-queued `[t3-todos v1]` close run that new closes can merge into. */
 function findMergeableBotTodoCloseRun(
   queuedRuns: ReadonlyArray<BotQueuedRunCandidate>,
@@ -1044,18 +1369,69 @@ export function createBotTodoCloser(deps: BotTodoCloserDeps) {
     prune(environmentId: EnvironmentId, reviewIdsInFile: ReadonlySet<string>): void {
       const atom = botTodoPendingClosesAtom(environmentId);
       const current = deps.registry.get(atom);
-      if (current.size === 0) return;
-      const inFlight = inFlightByEnv.get(environmentId);
-      let changed = false;
-      const next = new Set<string>();
-      for (const id of current) {
-        if (reviewIdsInFile.has(id) || inFlight?.has(id) === true) {
-          next.add(id);
-        } else {
-          changed = true;
+      if (current.size > 0) {
+        const inFlight = inFlightByEnv.get(environmentId);
+        let changed = false;
+        const next = new Set<string>();
+        for (const id of current) {
+          if (reviewIdsInFile.has(id) || inFlight?.has(id) === true) {
+            next.add(id);
+          } else {
+            changed = true;
+          }
         }
+        if (changed) deps.registry.set(atom, next);
       }
-      if (changed) deps.registry.set(atom, next);
+      const draftsAtom = botTodoCloseDraftsAtom(environmentId);
+      const currentDrafts = deps.registry.get(draftsAtom);
+      const prunedDrafts = pruneBotTodoCloseDrafts(currentDrafts, reviewIdsInFile);
+      if (prunedDrafts !== currentDrafts) deps.registry.set(draftsAtom, prunedDrafts);
+    },
+    toggleDraft(environmentId: EnvironmentId, tree: BotTodoTree, todo: BotTodo): void {
+      const atom = botTodoCloseDraftsAtom(environmentId);
+      deps.registry.set(atom, toggleBotTodoCloseDraft(tree, deps.registry.get(atom), todo));
+    },
+    toggleAllReviewDrafts(environmentId: EnvironmentId, tree: BotTodoTree): void {
+      const atom = botTodoCloseDraftsAtom(environmentId);
+      deps.registry.set(atom, toggleAllReviewBotTodoCloseDrafts(tree, deps.registry.get(atom)));
+    },
+    discardDrafts(environmentId: EnvironmentId): void {
+      const atom = botTodoCloseDraftsAtom(environmentId);
+      if (deps.registry.get(atom).size > 0) deps.registry.set(atom, new Set<string>());
+    },
+    async sendDrafts(input: {
+      readonly botRef: ScopedThreadRef;
+      readonly tree: BotTodoTree;
+      readonly reviewIdsInFile?: ReadonlySet<string> | undefined;
+    }): Promise<BotTodoCloseResult> {
+      const { environmentId } = input.botRef;
+      const sendingAtom = botTodoCloseSendingAtom(environmentId);
+      if (deps.registry.get(sendingAtom)) return { _tag: "noop" };
+      const draftsAtom = botTodoCloseDraftsAtom(environmentId);
+      const currentDrafts = deps.registry.get(draftsAtom);
+      const batch = collectStagedBotTodoCloseIds(input.tree, currentDrafts);
+      if (batch.length === 0) return { _tag: "noop" };
+      const batchSet = new Set(batch);
+      deps.registry.set(draftsAtom, new Set([...currentDrafts].filter((id) => !batchSet.has(id))));
+      deps.registry.set(sendingAtom, true);
+      let result: BotTodoCloseResult;
+      try {
+        result = await this.close({
+          botRef: input.botRef,
+          todoIds: batch,
+          ...(input.reviewIdsInFile === undefined
+            ? {}
+            : { reviewIdsInFile: input.reviewIdsInFile }),
+        });
+      } finally {
+        deps.registry.set(sendingAtom, false);
+      }
+      if (result._tag === "failure" || result._tag === "interrupted") {
+        const restored = new Set(deps.registry.get(draftsAtom));
+        for (const id of batch) restored.add(id);
+        deps.registry.set(draftsAtom, restored);
+      }
+      return result;
     },
   };
 }

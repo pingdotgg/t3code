@@ -14760,6 +14760,7 @@
   "8edb8cf13dad54c5": "Close agents, questions, and to-dos",
   "10de1d4b8c7547ac": "Open to-dos",
   "8ad448a6ea27f266": "Waiting for review",
+  "80c1f85cb5042ba1": "Undo all",
   "3dc4afcb62030dad": "Close all",
   "26ea1bc60a71e117": "Waiting on you",
   "dedfe7bf8e5fe003": "Running",
@@ -14848,8 +14849,11 @@
   "5d00c8c1b5dcd9e8": ["Open below: ", ["open"], " of ", ["total"]],
   "5ea671b718c8311f": ["Expand ", ["name"]],
   "9af1bc483925f286": ["Collapse ", ["name"]],
+  "58898535f94ef754": ["Keep ", ["title"], " waiting for review"],
   "9198f59bd6ac1462": "Delete",
+  "9401852bed33d578": "Undo",
   "b952fbb801c799b7": "Close",
+  "2e04ef22aa501cb7": "Auto-closed",
   "d46359963e99038c": "Other tasks",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
   "1c921624673c6e99": ["Coding · ", ["count"]],
@@ -14866,7 +14870,39 @@
   ],
   "1834303e11bbbebd": ["Questions · ", ["count"]],
   "4972c994dbd3eaec": ["To-dos · ", ["count"]],
+  "0ec6946cebd6434e": "Don't send",
+  "70078fdb5a2b04e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Send ", ["count"]],
+        "other": ["Send ", ["count"]]
+      }
+    ]
+  ],
   "7bf3de04eeab472b": [["count"], " completed"],
+  "ba3880db8ec0556d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item"],
+        "other": [["count"], " items"]
+      }
+    ]
+  ],
+  "6b763c7fef810aa1": ["Keep group “", ["title"], "” waiting for review"],
+  "5ccde4463937a209": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Close group “", ["title"], "” (", ["count"], " item)"],
+        "other": ["Close group “", ["title"], "” (", ["count"], " items)"]
+      }
+    ]
+  ],
   "3d4f552f2b9dab67": [
     "Open below: ",
     ["open"],

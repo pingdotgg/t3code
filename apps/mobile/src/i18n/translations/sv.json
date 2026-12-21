@@ -14842,6 +14842,7 @@
   "8edb8cf13dad54c5": "Stäng agenter, frågor och uppgifter",
   "10de1d4b8c7547ac": "Öppna uppgifter",
   "8ad448a6ea27f266": "Väntar på granskning",
+  "80c1f85cb5042ba1": "Ångra alla",
   "3dc4afcb62030dad": "Stäng alla",
   "26ea1bc60a71e117": "Väntar på ditt svar",
   "dedfe7bf8e5fe003": "Körs",
@@ -14936,8 +14937,11 @@
   "5d00c8c1b5dcd9e8": ["Öppna under: ", ["open"], " av ", ["total"]],
   "5ea671b718c8311f": ["Fäll ut ", ["name"]],
   "9af1bc483925f286": ["Fäll ihop ", ["name"]],
+  "58898535f94ef754": ["Behåll ”", ["title"], "” för granskning"],
   "9198f59bd6ac1462": "Ta bort",
+  "9401852bed33d578": "Ångra",
   "b952fbb801c799b7": "Stäng",
+  "2e04ef22aa501cb7": "Automatiskt stängd",
   "d46359963e99038c": "Andra uppgifter",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
   "1c921624673c6e99": ["Kodning · ", ["count"]],
@@ -14954,7 +14958,39 @@
   ],
   "1834303e11bbbebd": ["Frågor · ", ["count"]],
   "4972c994dbd3eaec": ["Uppgifter · ", ["count"]],
+  "0ec6946cebd6434e": "Skicka inte",
+  "70078fdb5a2b04e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skicka ", ["count"]],
+        "other": ["Skicka ", ["count"]]
+      }
+    ]
+  ],
   "7bf3de04eeab472b": [["count"], " slutförda"],
+  "ba3880db8ec0556d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " objekt"],
+        "other": [["count"], " objekt"]
+      }
+    ]
+  ],
+  "6b763c7fef810aa1": ["Behåll gruppen ”", ["title"], "” för granskning"],
+  "5ccde4463937a209": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Stäng gruppen ”", ["title"], "” (", ["count"], " objekt)"],
+        "other": ["Stäng gruppen ”", ["title"], "” (", ["count"], " objekt)"]
+      }
+    ]
+  ],
   "3d4f552f2b9dab67": [
     "Öppna nedan: ",
     ["open"],

@@ -16125,6 +16125,7 @@
   "8edb8cf13dad54c5": "Zamknij agentów, pytania i zadania",
   "10de1d4b8c7547ac": "Otwarte zadania",
   "8ad448a6ea27f266": "Oczekuje na sprawdzenie",
+  "80c1f85cb5042ba1": "Cofnij wszystko",
   "3dc4afcb62030dad": "Zamknij wszystko",
   "26ea1bc60a71e117": "Czeka na Twoją odpowiedź",
   "dedfe7bf8e5fe003": "W toku",
@@ -16235,8 +16236,11 @@
   "5d00c8c1b5dcd9e8": ["Otwarte poniżej: ", ["open"], " z ", ["total"]],
   "5ea671b718c8311f": ["Rozwiń ", ["name"]],
   "9af1bc483925f286": ["Zwiń ", ["name"]],
+  "58898535f94ef754": ["Pozostaw „", ["title"], "” do sprawdzenia"],
   "9198f59bd6ac1462": "Usuń",
+  "9401852bed33d578": "Cofnij",
   "b952fbb801c799b7": "Zamknij",
+  "2e04ef22aa501cb7": "Zamknięto automatycznie",
   "d46359963e99038c": "Inne zadania",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
   "1c921624673c6e99": ["Kodowanie · ", ["count"]],
@@ -16255,7 +16259,45 @@
   ],
   "1834303e11bbbebd": ["Pytania · ", ["count"]],
   "4972c994dbd3eaec": ["Zadania · ", ["count"]],
+  "0ec6946cebd6434e": "Nie wysyłaj",
+  "70078fdb5a2b04e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wyślij ", ["count"]],
+        "few": ["Wyślij ", ["count"]],
+        "many": ["Wyślij ", ["count"]],
+        "other": ["Wyślij ", ["count"]]
+      }
+    ]
+  ],
   "7bf3de04eeab472b": ["Ukończono: ", ["count"]],
+  "ba3880db8ec0556d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " element"],
+        "few": [["count"], " elementy"],
+        "many": [["count"], " elementów"],
+        "other": [["count"], " elementu"]
+      }
+    ]
+  ],
+  "6b763c7fef810aa1": ["Pozostaw grupę „", ["title"], "” do sprawdzenia"],
+  "5ccde4463937a209": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zamknij grupę „", ["title"], "” (", ["count"], " element)"],
+        "few": ["Zamknij grupę „", ["title"], "” (", ["count"], " elementy)"],
+        "many": ["Zamknij grupę „", ["title"], "” (", ["count"], " elementów)"],
+        "other": ["Zamknij grupę „", ["title"], "” (", ["count"], " elementu)"]
+      }
+    ]
+  ],
   "3d4f552f2b9dab67": [
     "Otwarte poniżej: ",
     ["open"],

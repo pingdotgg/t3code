@@ -7760,6 +7760,7 @@
   "b89d7e6572690055": "Abrir uma superfície",
   "2793dc72905c1a3f": "Abrir navegador em um perfil",
   "59e0c9a6a91c48b9": ["Fechar ", ["title"]],
+  "2e04ef22aa501cb7": "Fechado automaticamente",
   "6e4a986b9b073dd8": ["Ativar som de ", ["title"]],
   "95a2c55a4faf398d": ["Silenciar ", ["title"]],
   "875970433cb2726c": "Nome da aba do dispositivo",
@@ -16912,6 +16913,30 @@
   "2cf70b56d2730517": "Copiar ID completo do trace",
   "9af1bc483925f286": ["Recolher ", ["name"]],
   "5ea671b718c8311f": ["Expandir ", ["name"]],
+  "ba3880db8ec0556d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item"],
+        "other": [["count"], " itens"]
+      }
+    ]
+  ],
+  "6b763c7fef810aa1": ["Manter grupo “", ["title"], "” aguardando revisão"],
+  "5ccde4463937a209": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Fechar grupo “", ["title"], "” (", ["count"], " item)"],
+        "other": ["Fechar grupo “", ["title"], "” (", ["count"], " itens)"]
+      }
+    ]
+  ],
+  "dfbbe39611569af5": "Manter aguardando revisão",
+  "734762a89fba3f61": "Fechar o grupo inteiro",
+  "9401852bed33d578": "Desfazer",
   "c46e85ad555813b3": "Nenhum processo descendente ativo encontrado.",
   "37ebcf30468d3996": ["Processo raiz ", ["name"]],
   "cbff403bb81f8934": ["Processo filho ", ["name"]],
@@ -24173,6 +24198,7 @@
   "2efe69857fe01cd0": "Não foi possível fechar as tarefas.",
   "7e9a39a24c86c620": "Não foi possível fechar a tarefa.",
   "7bf3de04eeab472b": [["count"], " concluídas"],
+  "58898535f94ef754": ["Manter “", ["title"], "” aguardando revisão"],
   "5058aa377648d306": [["seconds"], "s ago"],
   "8764ad5f9410d0e3": [["minutes"], "m ago"],
   "6c5b2e15fa6344de": [["hours"], "h ago"],
@@ -24252,8 +24278,20 @@
   "dedfe7bf8e5fe003": "Em execução",
   "1477103e6c05821b": "Aguardando o merge",
   "47ef84545231e361": "Agentes concluídos",
+  "0ec6946cebd6434e": "Não enviar",
+  "70078fdb5a2b04e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Enviar ", ["count"]],
+        "other": ["Enviar ", ["count"]]
+      }
+    ]
+  ],
   "10de1d4b8c7547ac": "Tarefas abertas",
   "8ad448a6ea27f266": "Aguardando revisão",
+  "80c1f85cb5042ba1": "Desfazer tudo",
   "3dc4afcb62030dad": "Fechar tudo",
   "87ddfc273b3d53f4": "Tarefas fechadas",
   "114fc31f51e825c1": "Agentes, perguntas, tarefas e uso de tokens",

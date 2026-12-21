@@ -7807,6 +7807,7 @@
   "b89d7e6572690055": "Ouvrir une surface",
   "2793dc72905c1a3f": "Ouvrir le navigateur dans un profil",
   "59e0c9a6a91c48b9": ["Fermer ", ["title"]],
+  "2e04ef22aa501cb7": "Fermé automatiquement",
   "6e4a986b9b073dd8": ["Réactiver le son de ", ["title"]],
   "95a2c55a4faf398d": ["Couper le son de ", ["title"]],
   "875970433cb2726c": "Nom de l’onglet de l’appareil",
@@ -16957,6 +16958,30 @@
   "2cf70b56d2730517": "Copier l’ID de trace complet",
   "9af1bc483925f286": ["Réduire ", ["name"]],
   "5ea671b718c8311f": ["Développer ", ["name"]],
+  "ba3880db8ec0556d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " élément"],
+        "other": [["count"], " éléments"]
+      }
+    ]
+  ],
+  "6b763c7fef810aa1": ["Garder le groupe « ", ["title"], " » en attente de validation"],
+  "5ccde4463937a209": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Fermer le groupe « ", ["title"], " » (", ["count"], " élément)"],
+        "other": ["Fermer le groupe « ", ["title"], " » (", ["count"], " éléments)"]
+      }
+    ]
+  ],
+  "dfbbe39611569af5": "Garder en attente de validation",
+  "734762a89fba3f61": "Fermer tout le groupe",
+  "9401852bed33d578": "Annuler",
   "c46e85ad555813b3": "Aucun processus descendant actif trouvé.",
   "37ebcf30468d3996": ["Processus racine ", ["name"]],
   "cbff403bb81f8934": ["Processus enfant ", ["name"]],
@@ -24276,6 +24301,7 @@
   "2efe69857fe01cd0": "Impossible de fermer les tâches.",
   "7e9a39a24c86c620": "Impossible de fermer la tâche.",
   "7bf3de04eeab472b": [["count"], " terminées"],
+  "58898535f94ef754": ["Garder « ", ["title"], " » en attente de validation"],
   "5058aa377648d306": [["seconds"], "s ago"],
   "8764ad5f9410d0e3": [["minutes"], "m ago"],
   "6c5b2e15fa6344de": [["hours"], "h ago"],
@@ -24355,8 +24381,20 @@
   "dedfe7bf8e5fe003": "En cours",
   "1477103e6c05821b": "En attente de fusion",
   "47ef84545231e361": "Agents terminés",
+  "0ec6946cebd6434e": "Ne pas envoyer",
+  "70078fdb5a2b04e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Envoyer ", ["count"]],
+        "other": ["Envoyer ", ["count"]]
+      }
+    ]
+  ],
   "10de1d4b8c7547ac": "Tâches ouvertes",
   "8ad448a6ea27f266": "En attente de vérification",
+  "80c1f85cb5042ba1": "Tout annuler",
   "3dc4afcb62030dad": "Tout fermer",
   "87ddfc273b3d53f4": "Tâches closes",
   "114fc31f51e825c1": "Agents, questions, tâches et utilisation des tokens",

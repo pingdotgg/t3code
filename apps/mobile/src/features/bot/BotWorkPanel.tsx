@@ -24,17 +24,20 @@ import {
   botThreadAgent,
   canCloseBotTodo,
   canDeleteBotTodo,
-  collectBotTodosToClose,
-  collectReviewSectionBotTodoIds,
   collectReopenedRemoteTaskIds,
   countBotTodos,
+  countClosedBotTodosInTrees,
+  countReviewBotTodosInTrees,
   findBotQuestionMessage,
   groupBotAgentsByRepository,
   isBotTodoClosed,
+  isBotTodoCollapsed,
+  isBotTodoCollapsedByDefault,
   isKnownBotTodoStatus,
   openBotTodoCount,
   partitionBotSettledAgents,
   reviewBotTodoCount,
+  reviewGroupItemCount,
   toggleCollapsedBotTodo,
   totalBotTodoCount,
   visibleBotTodoRows,
@@ -126,6 +129,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { Menu } from "../../components/ui/Menu";
@@ -180,7 +184,14 @@ import {
 } from "./BotQuestions";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { BotTokenUsagePage } from "./BotTokenUsagePage";
-import { closeMobileBotTodos, useBotTodos } from "./botTodoClose";
+import {
+  discardMobileBotTodoCloseDrafts,
+  sendMobileBotTodoCloseDrafts,
+  toggleAllMobileBotTodoCloseDrafts,
+  toggleMobileBotTodoCloseDraft,
+  useBotTodos,
+  useMobileBotTodoCloseDrafts,
+} from "./botTodoClose";
 import { requestMobileBotTodoDelete } from "./botTodoDelete";
 
 const OPEN_MS = 280;
@@ -542,6 +553,17 @@ export function BotWorkContent(props: {
       return next;
     });
   };
+  const [expandedReviewGroupIds, setExpandedReviewGroupIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const toggleExpandedReviewGroup = (id: string) => {
+    setExpandedReviewGroupIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   const [collapsedCodingRepoKeys, setCollapsedCodingRepoKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -598,11 +620,42 @@ export function BotWorkContent(props: {
   };
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const canOperateTodos = canOperate && botShell !== null;
+  const {
+    stagedDisplayIds: stagedCloseDisplayIds,
+    stagedCount: stagedCloseCount,
+    allReviewStaged,
+    sending: sendingTodoCloses,
+  } = useMobileBotTodoCloseDrafts(props.environmentId, todos);
   const [todoCloseFailure, setTodoCloseFailure] = useState<string | null>(null);
-  const handleCloseTodoIds = (todoIds: ReadonlyArray<string>) => {
-    if (!canOperateTodos || todoIds.length === 0) return;
+  const handleToggleCloseTodo = (targetTodo: BotTodo) => {
+    if (!canOperateTodos || todos === null || sendingTodoCloses) return;
     setTodoCloseFailure(null);
-    void closeMobileBotTodos({ botRef, todoIds, rawTodos }).then((failure) => {
+    toggleMobileBotTodoCloseDraft(props.environmentId, todos, targetTodo);
+  };
+  const handleToggleAllReviewCloses = () => {
+    if (!canOperateTodos || todos === null || sendingTodoCloses) return;
+    setTodoCloseFailure(null);
+    toggleAllMobileBotTodoCloseDrafts(props.environmentId, todos);
+  };
+  const handleDiscardStagedCloses = () => {
+    if (sendingTodoCloses) return;
+    setTodoCloseFailure(null);
+    discardMobileBotTodoCloseDrafts(props.environmentId);
+  };
+  const handleSendStagedCloses = () => {
+    if (!canOperateTodos || todos === null || stagedCloseCount === 0 || sendingTodoCloses) return;
+    setTodoCloseFailure(null);
+    setExpandedReviewGroupIds((current) => {
+      if (current.size === 0) return current;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of current) {
+        if (stagedCloseDisplayIds.has(id)) changed = true;
+        else next.add(id);
+      }
+      return changed ? next : current;
+    });
+    void sendMobileBotTodoCloseDrafts({ botRef, todos, rawTodos }).then((failure) => {
       if (failure !== null) setTodoCloseFailure(failure);
     });
   };
@@ -745,7 +798,12 @@ export function BotWorkContent(props: {
       ),
     );
   const addTodoTrees = (trees: ReadonlyArray<BotTodo>) => {
-    for (const row of visibleBotTodoRows(trees, collapsedTodos, expandedClosedTodoIds)) {
+    for (const row of visibleBotTodoRows(
+      trees,
+      collapsedTodos,
+      expandedClosedTodoIds,
+      expandedReviewGroupIds,
+    )) {
       if (row.kind === "closed-group") {
         add(
           todoRows,
@@ -761,6 +819,46 @@ export function BotWorkContent(props: {
         continue;
       }
       const { todo, depth, parent } = row;
+      const under =
+        depth > TODO_INDENT_LEVELS ? (parent?.title ?? null) : (todo.detachedParentTitle ?? null);
+      const isCollapsed =
+        todo.children.length === 0
+          ? null
+          : isBotTodoCollapsed(todo, collapsedTodos, expandedReviewGroupIds);
+      const onToggleRow = () => {
+        if (isBotTodoCollapsedByDefault(todo)) {
+          toggleExpandedReviewGroup(todo.id);
+        } else {
+          toggleTodo(todo.id);
+        }
+      };
+      const closeable = canCloseBotTodo(todo);
+      const stagedClose = closeable && stagedCloseDisplayIds.has(todo.id);
+      const onCloseRow = closeable ? () => handleToggleCloseTodo(todo) : undefined;
+      if (todo.reviewGroup && !isBotTodoClosed(todo.status) && todo.children.length > 0) {
+        add(
+          todoRows,
+          `todo:${todo.id}`,
+          <ReviewGroupTodoRow
+            todo={todo}
+            depth={depth}
+            under={under}
+            count={reviewGroupItemCount(todo)}
+            expanded={isCollapsed === false}
+            onToggle={onToggleRow}
+            canDelete={canOperateTodos}
+            onDelete={
+              canDeleteBotTodo(todo)
+                ? () => requestMobileBotTodoDelete({ botRef, todo, rawTodos })
+                : undefined
+            }
+            canClose={canOperateTodos && !sendingTodoCloses}
+            stagedClose={stagedClose}
+            onClose={onCloseRow}
+          />,
+        );
+        continue;
+      }
       const closedTime =
         isBotTodoClosed(todo.status) && todo.closedAt !== null
           ? (formatTimestamp(todo.closedAt, nowMs)?.label ?? null)
@@ -771,26 +869,19 @@ export function BotWorkContent(props: {
         <TodoRow
           todo={todo}
           depth={depth}
-          under={
-            depth > TODO_INDENT_LEVELS
-              ? (parent?.title ?? null)
-              : (todo.detachedParentTitle ?? null)
-          }
+          under={under}
           closedTime={closedTime}
-          collapsed={todo.children.length === 0 ? null : collapsedTodos.has(todo.id)}
-          onToggle={() => toggleTodo(todo.id)}
+          collapsed={isCollapsed}
+          onToggle={onToggleRow}
           canDelete={canOperateTodos}
           onDelete={
             canDeleteBotTodo(todo)
               ? () => requestMobileBotTodoDelete({ botRef, todo, rawTodos })
               : undefined
           }
-          canClose={canOperateTodos}
-          onClose={
-            canCloseBotTodo(todo)
-              ? () => handleCloseTodoIds(collectBotTodosToClose(todo))
-              : undefined
-          }
+          canClose={canOperateTodos && !sendingTodoCloses}
+          stagedClose={stagedClose}
+          onClose={onCloseRow}
         />,
       );
     }
@@ -833,15 +924,6 @@ export function BotWorkContent(props: {
   const agentsIn = (group: BotAgentGroup) => agents.filter((agent) => agent.group === group);
   const needsYou = agentsIn("needsYou");
 
-  if (todoCloseFailure !== null) {
-    add(
-      todoRows,
-      "todos-close-failure",
-      <Text textRole="label" className="pt-2 text-danger-foreground">
-        {todoCloseFailure}
-      </Text>,
-    );
-  }
   if (todos !== null && todos.open.length > 0) {
     add(
       todoRows,
@@ -861,22 +943,37 @@ export function BotWorkContent(props: {
         title={gt({
           context: "section title, finished to-dos waiting for the user to check and close",
         })`Waiting for review`}
-        count={reviewBotTodoCount(countBotTodos(todos.review))}
+        count={countReviewBotTodosInTrees(todos.review)}
         action={
           <Pressable
             accessibilityRole="button"
-            accessibilityState={{ disabled: !canOperateTodos }}
-            disabled={!canOperateTodos}
+            accessibilityState={{
+              disabled: !canOperateTodos || sendingTodoCloses,
+              selected: allReviewStaged,
+            }}
+            disabled={!canOperateTodos || sendingTodoCloses}
             hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-            onPress={() => handleCloseTodoIds(collectReviewSectionBotTodoIds(todos))}
+            onPress={handleToggleAllReviewCloses}
             className={cn(
-              "-mb-1 shrink-0 flex-row items-center gap-1 rounded-full border border-border bg-grouped-card px-2.5 py-1 active:opacity-70",
-              !canOperateTodos && "opacity-50",
+              "-mb-1 shrink-0 flex-row items-center gap-1 rounded-full border border-border px-2.5 py-1 active:opacity-70",
+              allReviewStaged ? "bg-subtle" : "bg-grouped-card",
+              (!canOperateTodos || sendingTodoCloses) && "opacity-50",
             )}
           >
-            <SymbolView name="checkmark" size={11} tintColorClassName="accent-foreground" />
-            <Text className="font-t3-medium text-xs text-foreground">
-              {gt({ context: "verb, close every to-do waiting for review" })`Close all`}
+            <SymbolView
+              name={allReviewStaged ? "arrow.uturn.backward" : "checkmark"}
+              size={11}
+              tintColorClassName={allReviewStaged ? "accent-foreground-muted" : "accent-foreground"}
+            />
+            <Text
+              className={cn(
+                "font-t3-medium text-xs",
+                allReviewStaged ? "text-foreground-muted" : "text-foreground",
+              )}
+            >
+              {allReviewStaged
+                ? gt({ context: "verb, unstage every review to-do marked to close" })`Undo all`
+                : gt({ context: "verb, close every to-do waiting for review" })`Close all`}
             </Text>
           </Pressable>
         }
@@ -892,7 +989,7 @@ export function BotWorkContent(props: {
     closedShown,
     setClosedShown,
     (tree) => addTodoTrees([tree]),
-    totalBotTodoCount(countBotTodos(todos?.closed ?? [])),
+    countClosedBotTodosInTrees(todos?.closed ?? []),
   );
   if (file === null) {
     if (todoFile.error !== null) {
@@ -1081,7 +1178,54 @@ export function BotWorkContent(props: {
             botShell={botShell}
             questions={questions}
           />
-          <BotWorkPage shown={tab === "todos"} width={width}>
+          <BotWorkPage
+            shown={tab === "todos"}
+            width={width}
+            footer={
+              stagedCloseCount === 0 && todoCloseFailure === null ? null : (
+                <>
+                  {todoCloseFailure === null ? null : (
+                    <Text textRole="label" className="text-danger-foreground">
+                      {todoCloseFailure}
+                    </Text>
+                  )}
+                  {stagedCloseCount > 0 ? (
+                    <View className="flex-row items-center gap-2">
+                      <Button
+                        tone="secondary"
+                        size="compact"
+                        disabled={sendingTodoCloses}
+                        label={gt({
+                          context: "verb, discard staged review to-do closes without sending",
+                        })`Don't send`}
+                        onPress={handleDiscardStagedCloses}
+                      />
+                      <View className="min-w-0 flex-1">
+                        <Button
+                          tone="primary"
+                          size="compact"
+                          fullWidth
+                          loading={sendingTodoCloses}
+                          disabled={!canOperateTodos && !sendingTodoCloses}
+                          label={gt({
+                            context:
+                              "button label, send batched close message for staged review to-dos",
+                          })`${plural(
+                            { count: stagedCloseCount },
+                            {
+                              one: part`Send ${{ count: stagedCloseCount }}`,
+                              other: part`Send ${{ count: stagedCloseCount }}`,
+                            },
+                          )}`}
+                          onPress={handleSendStagedCloses}
+                        />
+                      </View>
+                    </View>
+                  ) : null}
+                </>
+              )
+            }
+          >
             {todoRows}
           </BotWorkPage>
           {servesTokens ? (
@@ -1310,6 +1454,205 @@ function ClosedTodoGroupRow(props: {
   );
 }
 
+function ReviewGroupTodoRow(props: {
+  readonly todo: BotTodo;
+  readonly depth: number;
+  readonly under: string | null;
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly canDelete: boolean;
+  readonly onDelete?: (() => void) | undefined;
+  readonly canClose: boolean;
+  readonly stagedClose: boolean;
+  readonly onClose?: (() => void) | undefined;
+}) {
+  const {
+    todo,
+    under,
+    count,
+    expanded,
+    onToggle,
+    canDelete,
+    onDelete,
+    canClose,
+    stagedClose,
+    onClose,
+  } = props;
+  const gt = useGT();
+  const levels = Math.min(props.depth, TODO_INDENT_LEVELS);
+  const countLabel = gt({
+    context: "item count on a grouped review to-do row, e.g. 3 items",
+  })`${plural(
+    { count },
+    {
+      one: part`${{ count }} item`,
+      other: part`${{ count }} items`,
+    },
+  )}`;
+  const closeGroupLabel = stagedClose
+    ? gt`Keep group “${{ title: todo.title }}” waiting for review`
+    : gt({
+        context: "button label, close every to-do in a review group",
+      })`${plural(
+        { count },
+        {
+          one: part`Close group “${{ title: todo.title }}” (${{ count }} item)`,
+          other: part`Close group “${{ title: todo.title }}” (${{ count }} items)`,
+        },
+      )}`;
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        rotate: withTiming(expanded ? "90deg" : "0deg", {
+          duration: MOBILE_MOTION.enter,
+        }),
+      },
+    ],
+  }));
+  const toggleButton = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      accessibilityLabel={[todo.title, countLabel, expanded ? todo.content : null]
+        .filter((item) => item !== null)
+        .join(", ")}
+      onPress={onToggle}
+      className="flex-1 flex-row items-start gap-2 active:opacity-70"
+    >
+      <View className="h-5 flex-row items-center gap-2">
+        <View className="w-4 items-center">
+          <Animated.View style={chevronStyle}>
+            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+          </Animated.View>
+        </View>
+        <View className="w-4 items-center">
+          <SymbolView
+            name={stagedClose ? "checkmark.circle.fill" : "list.bullet.indent"}
+            size={15}
+            tintColorClassName={
+              stagedClose ? "accent-adaptive-emerald-600-400" : "accent-adaptive-amber-700-300"
+            }
+          />
+        </View>
+      </View>
+      <View className="min-w-0 flex-1 gap-1">
+        <View className={cn("flex-row gap-1.5", expanded ? "items-start" : "items-center")}>
+          <Text
+            numberOfLines={expanded ? undefined : 1}
+            className={cn(
+              "min-w-0 flex-1 font-t3-medium text-sm",
+              stagedClose ? "text-foreground-muted line-through" : "text-foreground",
+            )}
+          >
+            {todo.title}
+          </Text>
+          <View
+            className={cn(
+              "shrink-0 rounded px-1.5 py-0.5",
+              stagedClose ? "bg-subtle" : "bg-warning",
+            )}
+          >
+            <Text
+              className={cn(
+                "font-t3-semibold text-[10px] tabular-nums",
+                stagedClose ? "text-foreground-muted" : "text-warning-foreground",
+              )}
+            >
+              {countLabel}
+            </Text>
+          </View>
+        </View>
+        {expanded && todo.content !== null ? (
+          <Text className="text-xs text-foreground-muted">{todo.content}</Text>
+        ) : null}
+        {expanded && under !== null ? (
+          <View className="min-w-0 max-w-full flex-row items-center gap-1">
+            <SymbolView
+              name="arrow.turn.down.right"
+              size={12}
+              tintColorClassName="accent-icon-subtle"
+            />
+            <Text textRole="label" numberOfLines={1} className="shrink text-foreground-muted">
+              {under}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+  return (
+    <View className="py-1" style={{ paddingLeft: levels * TODO_INDENT }}>
+      {Array.from({ length: levels }, (_, level) => (
+        <View
+          key={level}
+          className="absolute inset-y-0 w-5 items-center"
+          style={{ left: level * TODO_INDENT }}
+        >
+          <View className="h-full w-px bg-border-subtle" />
+        </View>
+      ))}
+      <View className="min-h-12 flex-row items-start rounded-lg bg-grouped-card px-2.5 py-2.5">
+        <View className="min-w-0 flex-1">
+          {onDelete === undefined ? (
+            toggleButton
+          ) : (
+            <Menu
+              shouldOpenOnLongPress
+              actions={[
+                {
+                  id: "delete",
+                  title: gt({ context: "verb, delete the to-do" })`Delete`,
+                  image: "trash",
+                  attributes: { destructive: true, disabled: !canDelete },
+                },
+              ]}
+              onPressAction={({ nativeEvent }) => {
+                if (nativeEvent.event === "delete" && canDelete) onDelete();
+              }}
+            >
+              {toggleButton}
+            </Menu>
+          )}
+        </View>
+        {onClose === undefined ? null : (
+          <View className="shrink-0 pl-2">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={closeGroupLabel}
+              accessibilityState={{ disabled: !canClose, selected: stagedClose }}
+              disabled={!canClose}
+              hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+              onPress={onClose}
+              className={cn(
+                "flex-row items-center gap-1 rounded-full border border-border px-2.5 py-1 active:opacity-70",
+                stagedClose ? "bg-subtle" : "bg-sheet-solid",
+                !canClose && "opacity-50",
+              )}
+            >
+              <SymbolView
+                name={stagedClose ? "arrow.uturn.backward" : "checkmark"}
+                size={11}
+                tintColorClassName={stagedClose ? "accent-foreground-muted" : "accent-foreground"}
+              />
+              <Text
+                className={cn(
+                  "font-t3-medium text-xs",
+                  stagedClose ? "text-foreground-muted" : "text-foreground",
+                )}
+              >
+                {stagedClose
+                  ? gt({ context: "verb, unstage a review to-do marked to close" })`Undo`
+                  : gt({ context: "verb, close a reviewed to-do as done" })`Close`}
+              </Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
 /** One row of the to-do tree. `collapsed` is null for a to-do with nothing under it. */
 function TodoRow(props: {
   readonly todo: BotTodo;
@@ -1322,13 +1665,27 @@ function TodoRow(props: {
   readonly canDelete: boolean;
   readonly onDelete?: (() => void) | undefined;
   readonly canClose: boolean;
+  readonly stagedClose: boolean;
   readonly onClose?: (() => void) | undefined;
 }) {
-  const { todo, under, closedTime, collapsed, canDelete, onDelete, canClose, onClose } = props;
+  const {
+    todo,
+    under,
+    closedTime,
+    collapsed,
+    canDelete,
+    onDelete,
+    canClose,
+    stagedClose,
+    onClose,
+  } = props;
   const gt = useGT();
   const [textOpen, setTextOpen] = useState(false);
-  const [icon, tint] = todoIconOf(todo.status);
+  const [icon, tint] = stagedClose ? TODO_ICON.done : todoIconOf(todo.status);
   const closed = isBotTodoClosed(todo.status);
+  const autoClosedLabel = gt({
+    context: "badge on a closed to-do automatically closed by the assistant",
+  })`Auto-closed`;
   const levels = Math.min(props.depth, TODO_INDENT_LEVELS);
   const summary = collapsed === true ? countBotTodos(todo.children) : null;
   const summaryLabel =
@@ -1382,6 +1739,8 @@ function TodoRow(props: {
       accessibilityState={{ expanded: textOpen }}
       accessibilityLabel={[
         todo.title,
+        closed && todo.autoClosed ? autoClosedLabel : null,
+        closed ? todo.autoCloseReason : null,
         showContent ? todo.content : null,
         showDue ? due : null,
         closed ? closedTime : null,
@@ -1396,7 +1755,7 @@ function TodoRow(props: {
         closed ? "-my-1.5 justify-center gap-0.5 py-1.5" : "-my-2.5 gap-1 py-2.5",
       )}
     >
-      <View className={cn("flex-row gap-2", textOpen ? "items-start" : "items-center")}>
+      <View className={cn("flex-row gap-1.5", textOpen ? "items-start" : "items-center")}>
         <Text
           numberOfLines={textOpen ? undefined : 1}
           className={cn(
@@ -1405,12 +1764,21 @@ function TodoRow(props: {
               ? textOpen
                 ? "text-xs text-foreground"
                 : "text-xs text-foreground-muted"
-              : "font-t3-medium text-sm text-foreground",
+              : stagedClose
+                ? "font-t3-medium text-sm text-foreground-muted line-through"
+                : "font-t3-medium text-sm text-foreground",
             todo.status === "cancelled" && "line-through",
           )}
         >
           {todo.title}
         </Text>
+        {closed && todo.autoClosed ? (
+          <View className="shrink-0 rounded bg-subtle px-1.5 py-0.5">
+            <Text className="font-t3-medium text-[10px] text-adaptive-sky-600-400">
+              {autoClosedLabel}
+            </Text>
+          </View>
+        ) : null}
         {inlineSummary ? <TodoSummary counts={summary} /> : null}
         {closed && closedTime !== null ? (
           <Text
@@ -1422,6 +1790,15 @@ function TodoRow(props: {
           </Text>
         ) : null}
       </View>
+      {closed && todo.autoCloseReason !== null ? (
+        <Text
+          textRole="caption"
+          numberOfLines={textOpen ? undefined : 1}
+          className="text-foreground-muted"
+        >
+          {todo.autoCloseReason}
+        </Text>
+      ) : null}
       {showContent ? (
         <Text numberOfLines={textOpen ? undefined : 2} className="text-xs text-foreground-muted">
           {todo.content}
@@ -1507,19 +1884,35 @@ function TodoRow(props: {
         <View className="shrink-0 pl-2">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt`Close ${{ title: todo.title }}`}
-            accessibilityState={{ disabled: !canClose }}
+            accessibilityLabel={
+              stagedClose
+                ? gt`Keep ${{ title: todo.title }} waiting for review`
+                : gt`Close ${{ title: todo.title }}`
+            }
+            accessibilityState={{ disabled: !canClose, selected: stagedClose }}
             disabled={!canClose}
             hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
             onPress={onClose}
             className={cn(
-              "flex-row items-center gap-1 rounded-full border border-border bg-grouped-card px-2.5 py-1 active:opacity-70",
+              "flex-row items-center gap-1 rounded-full border border-border px-2.5 py-1 active:opacity-70",
+              stagedClose ? "bg-subtle" : "bg-grouped-card",
               !canClose && "opacity-50",
             )}
           >
-            <SymbolView name="checkmark" size={11} tintColorClassName="accent-foreground" />
-            <Text className="font-t3-medium text-xs text-foreground">
-              {gt({ context: "verb, close a reviewed to-do as done" })`Close`}
+            <SymbolView
+              name={stagedClose ? "arrow.uturn.backward" : "checkmark"}
+              size={11}
+              tintColorClassName={stagedClose ? "accent-foreground-muted" : "accent-foreground"}
+            />
+            <Text
+              className={cn(
+                "font-t3-medium text-xs",
+                stagedClose ? "text-foreground-muted" : "text-foreground",
+              )}
+            >
+              {stagedClose
+                ? gt({ context: "verb, unstage a review to-do marked to close" })`Undo`
+                : gt({ context: "verb, close a reviewed to-do as done" })`Close`}
             </Text>
           </Pressable>
         </View>

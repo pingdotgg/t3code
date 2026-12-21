@@ -15052,6 +15052,7 @@
   "8edb8cf13dad54c5": "Fermer les agents, les questions et les tâches",
   "10de1d4b8c7547ac": "Tâches ouvertes",
   "8ad448a6ea27f266": "En attente de vérification",
+  "80c1f85cb5042ba1": "Tout annuler",
   "3dc4afcb62030dad": "Tout fermer",
   "26ea1bc60a71e117": "En attente de votre réponse",
   "dedfe7bf8e5fe003": "En cours",
@@ -15146,8 +15147,11 @@
   "5d00c8c1b5dcd9e8": ["Ouvertes en dessous : ", ["open"], " sur ", ["total"]],
   "5ea671b718c8311f": ["Développer ", ["name"]],
   "9af1bc483925f286": ["Réduire ", ["name"]],
+  "58898535f94ef754": ["Garder « ", ["title"], " » en attente de validation"],
   "9198f59bd6ac1462": "Supprimer",
+  "9401852bed33d578": "Annuler",
   "b952fbb801c799b7": "Fermer",
+  "2e04ef22aa501cb7": "Fermé automatiquement",
   "d46359963e99038c": "Autres tâches",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
   "1c921624673c6e99": ["Code · ", ["count"]],
@@ -15164,7 +15168,39 @@
   ],
   "1834303e11bbbebd": ["Questions · ", ["count"]],
   "4972c994dbd3eaec": ["Tâches · ", ["count"]],
+  "0ec6946cebd6434e": "Ne pas envoyer",
+  "70078fdb5a2b04e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Envoyer ", ["count"]],
+        "other": ["Envoyer ", ["count"]]
+      }
+    ]
+  ],
   "7bf3de04eeab472b": [["count"], " terminées"],
+  "ba3880db8ec0556d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " élément"],
+        "other": [["count"], " éléments"]
+      }
+    ]
+  ],
+  "6b763c7fef810aa1": ["Garder le groupe « ", ["title"], " » en attente de validation"],
+  "5ccde4463937a209": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Fermer le groupe « ", ["title"], " » (", ["count"], " élément)"],
+        "other": ["Fermer le groupe « ", ["title"], " » (", ["count"], " éléments)"]
+      }
+    ]
+  ],
   "3d4f552f2b9dab67": [
     "Ouvertes dessous : ",
     ["open"],

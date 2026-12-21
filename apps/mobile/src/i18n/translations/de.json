@@ -15032,6 +15032,7 @@
   "8edb8cf13dad54c5": "Agenten, Fragen und To-dos schließen",
   "10de1d4b8c7547ac": "Offene To-dos",
   "8ad448a6ea27f266": "Wartet auf Prüfung",
+  "80c1f85cb5042ba1": "Alle zurück",
   "3dc4afcb62030dad": "Alle schließen",
   "26ea1bc60a71e117": "Wartet auf dich",
   "dedfe7bf8e5fe003": "Läuft",
@@ -15126,8 +15127,11 @@
   "5d00c8c1b5dcd9e8": ["Offen darunter: ", ["open"], " von ", ["total"]],
   "5ea671b718c8311f": [["name"], " ausklappen"],
   "9af1bc483925f286": [["name"], " einklappen"],
+  "58898535f94ef754": ["„", ["title"], "“ zur Prüfung behalten"],
   "9198f59bd6ac1462": "Löschen",
+  "9401852bed33d578": "Rückgängig",
   "b952fbb801c799b7": "Schließen",
+  "2e04ef22aa501cb7": "Automatisch geschlossen",
   "d46359963e99038c": "Weitere Aufgaben",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
   "1c921624673c6e99": ["Coding · ", ["count"]],
@@ -15144,7 +15148,39 @@
   ],
   "1834303e11bbbebd": ["Fragen · ", ["count"]],
   "4972c994dbd3eaec": ["Aufgaben · ", ["count"]],
+  "0ec6946cebd6434e": "Nicht senden",
+  "70078fdb5a2b04e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " senden"],
+        "other": [["count"], " senden"]
+      }
+    ]
+  ],
   "7bf3de04eeab472b": [["count"], " erledigt"],
+  "ba3880db8ec0556d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Eintrag"],
+        "other": [["count"], " Einträge"]
+      }
+    ]
+  ],
+  "6b763c7fef810aa1": ["Gruppe „", ["title"], "“ zur Prüfung behalten"],
+  "5ccde4463937a209": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Gruppe „", ["title"], "“ schließen (", ["count"], " Eintrag)"],
+        "other": ["Gruppe „", ["title"], "“ schließen (", ["count"], " Einträge)"]
+      }
+    ]
+  ],
   "3d4f552f2b9dab67": [
     "Offen darunter: ",
     ["open"],

@@ -14987,6 +14987,7 @@
   "8edb8cf13dad54c5": "Fechar agentes, perguntas e tarefas",
   "10de1d4b8c7547ac": "Tarefas abertas",
   "8ad448a6ea27f266": "Aguardando revisão",
+  "80c1f85cb5042ba1": "Desfazer tudo",
   "3dc4afcb62030dad": "Fechar tudo",
   "26ea1bc60a71e117": "Aguardando sua resposta",
   "dedfe7bf8e5fe003": "Em execução",
@@ -15078,8 +15079,11 @@
   "5d00c8c1b5dcd9e8": ["Abertas abaixo: ", ["open"], " de ", ["total"]],
   "5ea671b718c8311f": ["Expandir ", ["name"]],
   "9af1bc483925f286": ["Recolher ", ["name"]],
+  "58898535f94ef754": ["Manter “", ["title"], "” aguardando revisão"],
   "9198f59bd6ac1462": "Excluir",
+  "9401852bed33d578": "Desfazer",
   "b952fbb801c799b7": "Fechar",
+  "2e04ef22aa501cb7": "Fechado automaticamente",
   "d46359963e99038c": "Outras tarefas",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
   "1c921624673c6e99": ["Código · ", ["count"]],
@@ -15096,7 +15100,39 @@
   ],
   "1834303e11bbbebd": ["Perguntas · ", ["count"]],
   "4972c994dbd3eaec": ["Tarefas · ", ["count"]],
+  "0ec6946cebd6434e": "Não enviar",
+  "70078fdb5a2b04e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Enviar ", ["count"]],
+        "other": ["Enviar ", ["count"]]
+      }
+    ]
+  ],
   "7bf3de04eeab472b": [["count"], " concluídas"],
+  "ba3880db8ec0556d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item"],
+        "other": [["count"], " itens"]
+      }
+    ]
+  ],
+  "6b763c7fef810aa1": ["Manter grupo “", ["title"], "” aguardando revisão"],
+  "5ccde4463937a209": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Fechar grupo “", ["title"], "” (", ["count"], " item)"],
+        "other": ["Fechar grupo “", ["title"], "” (", ["count"], " itens)"]
+      }
+    ]
+  ],
   "3d4f552f2b9dab67": [
     "Abertas abaixo: ",
     ["open"],

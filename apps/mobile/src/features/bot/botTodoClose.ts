@@ -4,12 +4,18 @@ import {
   BOT_TODO_FILE,
   applyPendingBotTodoCloses,
   applyPendingBotTodoDeletes,
+  areAllReviewBotTodosStaged,
+  botTodoCloseDraftsAtom,
+  botTodoCloseSendingAtom,
   botTodoPendingClosesAtom,
   botTodoPendingDeletesAtom,
   countReviewBotTodos,
+  countStagedBotTodosToClose,
   createBotTodoCloser,
   parseBotTodoTree,
   reviewBotTodoIds,
+  stagedBotTodoCloseDisplayIds,
+  type BotTodo,
   type BotTodoTree,
 } from "@t3tools/client-runtime/state/bot-work";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -75,24 +81,58 @@ export function useBotTodos(environmentId: EnvironmentId, botShell: EnvironmentT
   };
 }
 
+/** Reads staged review-close selections on mobile, scoped to views that render them. */
+export function useMobileBotTodoCloseDrafts(
+  environmentId: EnvironmentId,
+  todos: BotTodoTree | null,
+) {
+  const drafts = useAtomValue(botTodoCloseDraftsAtom(environmentId));
+  const sending = useAtomValue(botTodoCloseSendingAtom(environmentId));
+  return {
+    stagedDisplayIds: stagedBotTodoCloseDisplayIds(todos, drafts),
+    stagedCount: countStagedBotTodosToClose(todos, drafts),
+    allReviewStaged: areAllReviewBotTodosStaged(todos, drafts),
+    sending,
+  };
+}
+
+export function toggleMobileBotTodoCloseDraft(
+  environmentId: EnvironmentId,
+  todos: BotTodoTree,
+  todo: BotTodo,
+): void {
+  mobileBotTodoCloser.toggleDraft(environmentId, todos, todo);
+}
+
+export function toggleAllMobileBotTodoCloseDrafts(
+  environmentId: EnvironmentId,
+  todos: BotTodoTree,
+): void {
+  mobileBotTodoCloser.toggleAllReviewDrafts(environmentId, todos);
+}
+
+export function discardMobileBotTodoCloseDrafts(environmentId: EnvironmentId): void {
+  mobileBotTodoCloser.discardDrafts(environmentId);
+}
+
 /**
- * Optimistically closes review to-dos as done on mobile and queues a `[t3-todos v1]` message for
- * the bot's hook. Reverts and alerts the user if sending fails, returning the inline error text.
+ * Sends all staged review to-do closes on mobile in one batched `[t3-todos v1]` message.
+ * Reverts optimistic state and restores the staged selection if sending fails, returning the error text.
  */
-export async function closeMobileBotTodos(input: {
+export async function sendMobileBotTodoCloseDrafts(input: {
   readonly botRef: ScopedThreadRef;
-  readonly todoIds: ReadonlyArray<string>;
+  readonly todos: BotTodoTree;
   readonly rawTodos: BotTodoTree | null;
 }): Promise<string | null> {
-  const result = await mobileBotTodoCloser.close({
+  const result = await mobileBotTodoCloser.sendDrafts({
     botRef: input.botRef,
-    todoIds: input.todoIds,
+    tree: input.todos,
     ...(input.rawTodos === null ? {} : { reviewIdsInFile: reviewBotTodoIds(input.rawTodos) }),
   });
   if (result._tag !== "failure") return null;
   const m = await getMessages();
   const title =
-    input.todoIds.length > 1
+    result.closedIds.length > 1
       ? m(msg("Could not close the to-dos."))
       : m(msg("Could not close the to-do."));
   const detail = errorDisplayMessage(result.error, m);
