@@ -12765,11 +12765,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 !(message.subtype === "task_started" && (message.spawn_depth ?? 1) <= 1)
               )
             ) {
+              context.unansweredRequestSince = undefined;
               if (context.unansweredRequestWatch !== undefined) {
-                context.unansweredRequestSince = undefined;
                 yield* clearUnansweredRequestWatch(context);
-              } else {
-                context.unansweredRequestSince = undefined;
               }
               if (reportedStartupPhase !== undefined) yield* reportStartupPhase(undefined);
             }

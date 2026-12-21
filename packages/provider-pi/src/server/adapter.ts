@@ -2672,7 +2672,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               turn.reportedModel = `${reportedProvider}/${reportedModelId}`;
             }
             const stopReason = recordString(message, "stopReason");
-            if (stopReason === "error" || stopReason === "aborted") {
+            if (stopReason !== undefined && stopReason !== "toolUse") {
               for (const [toolCallId, toolName] of turn.streamedToolCalls) {
                 yield* emitToolItem(
                   turn,
