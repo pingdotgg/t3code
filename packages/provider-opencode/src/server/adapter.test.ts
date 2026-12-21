@@ -454,6 +454,137 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
+  it.effect(
+    "sends a streaming part's running node once per change, keeping every text update",
+    () =>
+      Effect.gen(function* () {
+        const nativeEvents = asyncEventStream();
+        const promptIds: string[] = [];
+        const harness = yield* makeOpenCodeRuntimeHarness("delta-nodes", "root", {
+          event: {
+            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+              options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+              return { stream: nativeEvents.stream };
+            },
+          },
+          session: {
+            create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+            promptAsync: async (input: { messageID: string }) => {
+              promptIds.push(input.messageID);
+              return { data: undefined };
+            },
+          },
+        });
+        yield* harness.startTurn("hello");
+        const prompt = promptIds[0]!;
+        const push = (...events: ReadonlyArray<object>) =>
+          Effect.promise(async () => {
+            for (const event of events) await nativeEvents.push(event);
+          });
+        const status = (type: "busy" | "idle") => ({
+          type: "session.status",
+          properties: { sessionID: "root", status: { type } },
+        });
+        const user = {
+          type: "message.updated",
+          properties: {
+            sessionID: "root",
+            info: { id: prompt, sessionID: "root", role: "user", time: { created: 1 } },
+          },
+        };
+        const assistant = (completed?: number) => ({
+          type: "message.updated",
+          properties: {
+            sessionID: "root",
+            info: {
+              id: "msg_a",
+              sessionID: "root",
+              role: "assistant",
+              parentID: prompt,
+              time: { created: 1, ...(completed === undefined ? {} : { completed }) },
+            },
+          },
+        });
+        const part = (id: string, text: string, start: number) => ({
+          type: "message.part.updated",
+          properties: {
+            sessionID: "root",
+            part: {
+              id,
+              sessionID: "root",
+              messageID: "msg_a",
+              type: id === "r" ? "reasoning" : "text",
+              text,
+              time: { start },
+            },
+          },
+        });
+        const delta = (partID: string, text: string) => ({
+          type: "message.part.delta",
+          properties: { sessionID: "root", messageID: "msg_a", partID, field: "text", delta: text },
+        });
+        yield* push(user, status("busy"), assistant());
+        yield* push(part("r", "a", 2), delta("r", "b"), part("r", "ab", 5), part("t", "x", 3));
+        yield* push(delta("r", "c"), delta("t", "y"), delta("t", "z"));
+        yield* push(assistant(9), delta("t", "!"), delta("t", "?"));
+        yield* push(status("idle"));
+        const events = Array.from(
+          yield* harness.events.pipe(
+            Stream.takeUntil(
+              (event) =>
+                event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+            ),
+            Stream.runCollect,
+          ),
+        );
+
+        assert.deepEqual(
+          events
+            .flatMap((event) => (event.type === "node.updated" ? [event.node] : []))
+            .filter((n) => n.kind === "reasoning" || n.kind === "assistant_message")
+            .map(
+              (n) =>
+                `${n.nativeItemRef?.nativeId} ${n.status} ${DateTime.toEpochMillis(n.startedAt!)}`,
+            ),
+          [
+            "r running 2",
+            "r running 5",
+            "t running 3",
+            "r running 5",
+            "t running 3",
+            "r completed 5",
+            "t completed 3",
+            "t running 3",
+            "r completed 5",
+            "t completed 3",
+          ],
+        );
+        assert.deepEqual(
+          events.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            (event.turnItem.type === "reasoning" || event.turnItem.type === "assistant_message")
+              ? [`${event.turnItem.type} ${event.turnItem.text} ${event.turnItem.status}`]
+              : [],
+          ),
+          [
+            "reasoning a running",
+            "reasoning ab running",
+            "reasoning ab running",
+            "assistant_message x running",
+            "reasoning abc running",
+            "assistant_message xy running",
+            "assistant_message xyz running",
+            "reasoning abc completed",
+            "assistant_message xyz completed",
+            "assistant_message xyz! running",
+            "assistant_message xyz!? running",
+            "reasoning abc completed",
+            "assistant_message xyz!? completed",
+          ],
+        );
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
   it.effect("reuses successful model variants for the session and retries failed inventories", () =>
     Effect.gen(function* () {
       const sessionId = "variant-cache";
