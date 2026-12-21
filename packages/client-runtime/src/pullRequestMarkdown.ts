@@ -70,9 +70,10 @@ const MARKDOWN_DESTINATION_TOKEN_PATTERN =
 const VIDEO_EXTENSION_PATTERN = /\.(?:mp4|webm|mov|m4v|ogv)$/iu;
 
 // Consume comments as a unit so a disabled <source> cannot win over a live one.
-// An unclosed comment consumes the rest of the bounded video block in one pass.
+// An unclosed comment consumes the rest of the bounded video block in one pass; `<!-->` and
+// `<!--->` are whole comments.
 const VIDEO_SOURCE_TAG_PATTERN =
-  /<!--.*?(?:-->|$)|<(?:video|source)(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/gisu;
+  /<!--(?:-?>|.*?(?:-->|$))|<(?:video|source)(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/gisu;
 const HTML_ATTRIBUTE_PATTERN = /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/gu;
 const HTML_AMPERSAND_REFERENCE_PATTERN = /&(?:amp|AMP|#0*38|#[xX]0*26);/gu;
 

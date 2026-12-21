@@ -6,7 +6,9 @@ interface RawHtmlAnchorNode {
 }
 
 // Whole tags, attributes, and comments, so closing-anchor text inside them never counts as a tag.
-const RAW_HTML_TAG_PATTERN = /<!--[\s\S]*?(?:-->|$)|<\/?[A-Za-z](?:[^"'<>]|"[^"]*"|'[^']*')*>/g;
+// `<!-->` and `<!--->` are whole comments, as an HTML parser reads them.
+const RAW_HTML_TAG_PATTERN =
+  /<!--(?:-?>|[\s\S]*?(?:-->|$))|<\/?[A-Za-z](?:[^"'<>]|"[^"]*"|'[^']*')*>/g;
 
 /**
  * Follows raw anchors the way the browser will: a bare `<a>` that never closes stays text, and

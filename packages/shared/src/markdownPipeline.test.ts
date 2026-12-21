@@ -710,6 +710,9 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
       "https://example.com",
       "/Users/me/app.ts:42",
     ]);
+    // A short comment ends at once, so the anchor after it opens.
+    expect(links('<!--><a href="x">/tmp/a.ts\n\n/tmp/b.ts')).toEqual([]);
+    expect(links('<!---><a href="x">/tmp/a.ts\n\n/tmp/b.ts')).toEqual([]);
     expect(
       links("Config lives in /Users/me/Library/Application Support/T3 Code/settings.json now."),
     ).toEqual([]);

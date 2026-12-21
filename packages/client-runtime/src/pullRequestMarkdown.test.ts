@@ -149,6 +149,11 @@ describe("pull request body segmentation", () => {
     expect(split(`<video controls><!-- ${hidden} --><source src="${url}"></video>`)).toEqual([
       { id: "attachment:0", kind: "attachment", url, media: "video" },
     ]);
+    for (const comment of ["<!-->", "<!--->"]) {
+      expect(split(`<video controls>${comment}<source src="${url}"></video>`)).toEqual([
+        { id: "attachment:0", kind: "attachment", url, media: "video" },
+      ]);
+    }
     const body = `<video><!--\n${hidden}\n--></video>`;
     expect(split(body)).toEqual([
       { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },

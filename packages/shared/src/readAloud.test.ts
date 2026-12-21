@@ -625,6 +625,10 @@ it("reads a path that is a link's label as written, since the label shows as the
   expect(readAloudText('<a href="https://example.com">/tmp/a.ts</a> and /tmp/b.ts', false)).toBe(
     "/tmp/a.ts and b.ts.",
   );
+  // A short comment ends at once, so the anchor after it opens and holds the next paragraph.
+  for (const comment of ["<!-->", "<!--->"]) {
+    expect(readAloudText(`${comment}<a href="x">/tmp/a.ts\n\n/tmp/b.ts`, false)).toBe("/tmp/b.ts.");
+  }
 });
 
 it("reads a drive path in prose as a file only where the host shows it as one", () => {
