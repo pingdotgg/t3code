@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  canSaveReviewComment,
   clearSubmittedReview,
   decodeReviewDrafts,
+  reviewCommentDetailTarget,
   reviewDraftReplacement,
   type ReviewDraft,
 } from "./pullRequestReviewDrafts.ts";
@@ -43,6 +45,27 @@ describe("mobile review draft recovery", () => {
     expect(reviewDraftReplacement(draft, "abc", "one")).toStrictEqual({
       resetOnReload: { replacingDraftId: undefined },
     });
+  });
+
+  it("saves a line comment only against a head the host has just confirmed", () => {
+    const target = { environmentId: "environment", input: { repository: "owner/repo", number: 1 } };
+    expect(reviewCommentDetailTarget(target).input).toStrictEqual({
+      ...target.input,
+      allowStale: false,
+    });
+    const settled = {
+      draftsReady: true,
+      body: "Rename this",
+      headSha: "abc",
+      detail: { headSha: "abc" },
+      detailPending: false,
+      detailError: null,
+      canInlineComment: true,
+    };
+    expect(canSaveReviewComment(settled)).toBe(true);
+    expect(canSaveReviewComment({ ...settled, detailPending: true })).toBe(false);
+    expect(canSaveReviewComment({ ...settled, detailError: "rate limited" })).toBe(false);
+    expect(canSaveReviewComment({ ...settled, detail: { headSha: "def" } })).toBe(false);
   });
 });
 

@@ -1,3 +1,7 @@
+import {
+  canSaveReviewComment,
+  reviewCommentDetailTarget,
+} from "@t3tools/client-runtime/pull-request-review-drafts";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
@@ -38,7 +42,9 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
   const [commentId] = useState(() => params.draftId ?? uuidv4());
   const [editedBody, setBody] = useState<string | null>(null);
   const body = editedBody ?? saved?.body ?? "";
-  const detail = useEnvironmentQuery(composerPullRequests.detail(pullRequestTarget(params)));
+  const detail = useEnvironmentQuery(
+    composerPullRequests.detail(reviewCommentDetailTarget(pullRequestTarget(params))),
+  );
   const { refresh: refreshDetail } = detail;
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
@@ -50,19 +56,19 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
   useFocusEffect(refreshDetail);
   const permissions = usePullRequestPermissions(params, detail.data);
   const stale = detail.data && detail.data.headSha !== params.headSha;
+  const canSave = canSaveReviewComment({
+    draftsReady: store.ready,
+    body,
+    headSha: params.headSha,
+    detail: detail.data,
+    detailPending: detail.isPending,
+    detailError: detail.error,
+    canInlineComment: permissions.canInlineComment,
+  });
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const save = async () => {
-    if (
-      pending.current ||
-      !store.ready ||
-      !body.trim() ||
-      detail.isPending ||
-      detail.error ||
-      stale ||
-      !permissions.canInlineComment
-    )
-      return;
+    if (pending.current || !canSave) return;
     pending.current = true;
     setBusy(true);
     store.update((draft) => ({
@@ -87,6 +93,24 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
     if (AsyncResult.isSuccess(result) && result.value && navigation.isFocused())
       navigation.goBack();
   };
+  const remove = () => {
+    if (saved === undefined || pending.current) return;
+    Dialog.alert(gt`Delete this draft?`, gt`Your other review comments will be kept.`, [
+      { text: gt`Cancel`, style: "cancel" },
+      {
+        text: gt`Delete`,
+        style: "destructive",
+        onPress: () => {
+          if (pending.current || !navigation.isFocused()) return;
+          store.update((draft) => ({
+            ...draft,
+            comments: draft.comments.filter((comment) => comment.id !== saved.id),
+          }));
+          navigation.goBack();
+        },
+      },
+    ]);
+  };
   return (
     <PullRequestSheetContent
       busy={busy}
@@ -98,14 +122,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
           tone="contrast"
           label={busy ? gt`Saving…` : gt`Save draft`}
           loading={busy}
-          disabled={
-            !store.ready ||
-            !body.trim() ||
-            detail.isPending ||
-            detail.error !== null ||
-            Boolean(stale) ||
-            !permissions.canInlineComment
-          }
+          disabled={!canSave}
           onPress={() => void save()}
         />
       }
@@ -144,27 +161,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
       {store.error || detail.error ? (
         <Text className="text-sm text-danger-foreground">{store.error ?? detail.error}</Text>
       ) : null}
-      {saved ? (
-        <Button
-          label={gt`Delete draft`}
-          onPress={() =>
-            Dialog.alert(gt`Delete this draft?`, gt`Your other review comments will be kept.`, [
-              { text: gt`Cancel`, style: "cancel" },
-              {
-                text: gt`Delete`,
-                style: "destructive",
-                onPress: () => {
-                  store.update((draft) => ({
-                    ...draft,
-                    comments: draft.comments.filter((comment) => comment.id !== saved.id),
-                  }));
-                  navigation.goBack();
-                },
-              },
-            ])
-          }
-        />
-      ) : null}
+      {saved ? <Button label={gt`Delete draft`} onPress={remove} /> : null}
     </PullRequestSheetContent>
   );
 }

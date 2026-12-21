@@ -83,7 +83,7 @@ vi.mock("../../state/query", () => ({
     refresh: () => {},
   }),
 }));
-vi.mock("./usePullRequestDiff", () => ({ pullRequestTarget: () => null }));
+vi.mock("./usePullRequestDiff", () => ({ pullRequestTarget: () => ({ input: {} }) }));
 vi.mock("./usePullRequestPermissions", () => ({
   usePullRequestPermissions: () => ({ canInlineComment: true }),
 }));
