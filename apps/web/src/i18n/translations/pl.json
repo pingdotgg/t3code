@@ -25848,5 +25848,19 @@
   ],
   "cfb8487aff71b6d4": "Codex weekly",
   "455a2f9c01261a0f": "Claude session",
-  "facff231d4d9d4a0": "Claude weekly"
+  "facff231d4d9d4a0": "Claude weekly",
+  "55430006d26c2ca4": "Nie udało się wysłać szkicu",
+  "3eea4e6948951420": "Odrzucony szkic",
+  "7c7850e1ecc368df": ["Odrzucony szkic · ", ["label"]],
+  "8e317cbc49cac659": "Cofnij",
+  "c01ae36f9f3c53f5": "Szkic",
+  "a5537c6f1624081f": "Wysłano",
+  "9de2ed8fdeaab3be": "Edytowano",
+  "ca3fc21a475adade": "Tekst szkicu",
+  "0471fca03b24ed0a": [["sendShortcut"], " – wyślij · Esc – przywróć"],
+  "bf22db33ddc0952e": "Esc – przywróć",
+  "4e87d6dc34d45032": "Odrzuć",
+  "92f004903063d712": "Wyślij",
+  "6e99f22ef270c5b7": "Edytowalne szkice",
+  "df1b86c1ec28832d": "Gdy agent kończy szkicem odpowiedzi w Slacku, komentarza do recenzji lub innej wiadomości, pojawia się on jako karta, którą możesz edytować na miejscu. Naciśnij Wyślij lub ⌘↵ (gdzie indziej Ctrl+Enter), aby agent opublikował go dokładnie w tej postaci, Esc, aby cofnąć zmiany, lub Odrzuć, aby ukryć kartę."
 }

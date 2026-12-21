@@ -24218,5 +24218,19 @@
   ],
   "cfb8487aff71b6d4": "Codex weekly",
   "455a2f9c01261a0f": "Claude session",
-  "facff231d4d9d4a0": "Claude weekly"
+  "facff231d4d9d4a0": "Claude weekly",
+  "55430006d26c2ca4": "Entwurf konnte nicht gesendet werden",
+  "3eea4e6948951420": "Verworfener Entwurf",
+  "7c7850e1ecc368df": ["Verworfener Entwurf · ", ["label"]],
+  "8e317cbc49cac659": "Rückgängig",
+  "c01ae36f9f3c53f5": "Entwurf",
+  "a5537c6f1624081f": "Gesendet",
+  "9de2ed8fdeaab3be": "Bearbeitet",
+  "ca3fc21a475adade": "Entwurfstext",
+  "0471fca03b24ed0a": [["sendShortcut"], " zum Senden · Esc zum Zurücksetzen"],
+  "bf22db33ddc0952e": "Esc zum Zurücksetzen",
+  "4e87d6dc34d45032": "Verwerfen",
+  "92f004903063d712": "Senden",
+  "6e99f22ef270c5b7": "Bearbeitbare Entwürfe",
+  "df1b86c1ec28832d": "Wenn ein Agent mit dem Entwurf einer Slack-Antwort, eines Review-Kommentars oder einer anderen Nachricht endet, erscheint er als Karte, die du direkt bearbeiten kannst. Drücke „Senden“ oder ⌘↵ (sonst Strg+Enter), damit der Agent ihn genau so veröffentlicht, Esc, um deine Änderungen zurückzunehmen, oder „Verwerfen“, um die Karte auszublenden."
 }

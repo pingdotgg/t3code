@@ -193,6 +193,12 @@ const FORK_FEATURES = [
     ),
   },
   {
+    title: msg("Editable drafts"),
+    description: msg(
+      "When an agent ends with a draft of a Slack reply, review comment or other message, it shows as a card you can edit in place. Press Send or ⌘↵ (Ctrl+Enter elsewhere) to have the agent post it exactly as written, Esc to undo your edits, or Discard to hide the card.",
+    ),
+  },
+  {
     title: msg("Fork releases"),
     description: msg(
       "Use the sidebar or the Release row here to download and install fork releases on Mac and Windows. When you update a linked computer running this build or later, it uses the same fork installer and restarts after confirmation.",

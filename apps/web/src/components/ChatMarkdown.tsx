@@ -262,6 +262,8 @@ import {
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
+import { ForkDraftCardFence } from "./chat/ForkDraftCard";
+import { parseDraftFence } from "./chat/forkDraftCard.logic";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
@@ -2305,6 +2307,22 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Suspense>
       </RenderErrorBoundary>
     );
+    const draftFence = parseDraftFence(language, extractPreCodeMeta(node));
+    if (draftFence) {
+      return (
+        <ForkDraftCardFence label={draftFence.label} code={codeBlock.code}>
+          <MarkdownCodeBlock
+            code={codeBlock.code}
+            language={language}
+            fenceTitle={fenceTitle}
+            theme={resolvedTheme}
+            isStreaming={isStreaming}
+          >
+            {highlightedCode}
+          </MarkdownCodeBlock>
+        </ForkDraftCardFence>
+      );
+    }
     if (language === "mermaid") {
       return (
         <MarkdownMermaidCodeBlock

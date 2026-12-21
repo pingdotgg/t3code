@@ -23848,5 +23848,19 @@
   ],
   "cfb8487aff71b6d4": "Codex weekly",
   "455a2f9c01261a0f": "Claude session",
-  "facff231d4d9d4a0": "Claude weekly"
+  "facff231d4d9d4a0": "Claude weekly",
+  "55430006d26c2ca4": "Could not send the draft",
+  "3eea4e6948951420": "Discarded draft",
+  "7c7850e1ecc368df": ["Discarded draft · ", ["label"]],
+  "8e317cbc49cac659": "Undo",
+  "c01ae36f9f3c53f5": "Draft",
+  "a5537c6f1624081f": "Sent",
+  "9de2ed8fdeaab3be": "Edited",
+  "ca3fc21a475adade": "Draft text",
+  "0471fca03b24ed0a": [["sendShortcut"], " to send · Esc to revert"],
+  "bf22db33ddc0952e": "Esc to revert",
+  "4e87d6dc34d45032": "Discard",
+  "92f004903063d712": "Send",
+  "6e99f22ef270c5b7": "Editable drafts",
+  "df1b86c1ec28832d": "When an agent ends with a draft of a Slack reply, review comment or other message, it shows as a card you can edit in place. Press Send or ⌘↵ (Ctrl+Enter elsewhere) to have the agent post it exactly as written, Esc to undo your edits, or Discard to hide the card."
 }
