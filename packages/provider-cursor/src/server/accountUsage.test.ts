@@ -182,6 +182,43 @@ describe("Cursor account history", () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect("keeps readable history when Cursor denies one team's usage to the user", () =>
+    Effect.gen(function* () {
+      const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo" })).toString("base64url")}.signature`;
+      const result = yield* readAccountUsage(
+        { kind: "apiKey", apiKey: accessToken },
+        0,
+        1781000000000,
+        async ({ init }) => {
+          const body = JSON.parse(String(init.body));
+          if (body.teamId === 8) {
+            return Response.json(
+              { code: "unauthenticated", message: "User is not a member of this team" },
+              { status: 401 },
+            );
+          }
+          return Response.json({
+            totalUsageEventsCount: 1,
+            usageEventsDisplay: [
+              {
+                timestamp: "1780000000000",
+                model: "gpt-5",
+                conversationId: `conversation-${body.teamId ?? "account"}`,
+                tokenUsage: { inputTokens: 10 },
+              },
+            ],
+          });
+        },
+        { userId: 42, teamIds: [7, 8] },
+      );
+      assert.isNull(result.error);
+      assert.deepStrictEqual(result.records.map((row) => row.sessionId).toSorted(), [
+        "conversation-7",
+        "conversation-account",
+      ]);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect.each([{ exp: undefined, lifetime: "5 minutes" }] as const)(
     "reuses discovery for $lifetime, invalidates rejected auth, and isolates API keys",
     ({ exp, lifetime }) =>
