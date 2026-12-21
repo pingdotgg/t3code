@@ -83,6 +83,16 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("alice@localhost:3000")).toBe("http://alice@localhost:3000/");
     expect(resolveAddressBarInput("alice@localhost")).toBe("http://alice@localhost/");
     expect(resolveAddressBarInput("alice@example.com/docs")).toBe("https://alice@example.com/docs");
+    expect(resolveAddressBarInput("alice@example.com\\docs")).toBe(
+      "https://alice@example.com/docs",
+    );
+    expect(resolveAddressBarInput("123:pass@example.com")).toBe("https://123:pass@example.com/");
+    expect(resolveAddressBarInput("123:pass@a@example.com")).toBe(
+      "https://123:pass%40a@example.com/",
+    );
+    expect(resolveAddressBarInput("alice@127.1")).toBe("http://alice@127.0.0.1/");
+    expect(resolveAddressBarInput("alice@0x7f.1")).toBe("http://alice@127.0.0.1/");
+    expect(resolveAddressBarInput("alice@0.0")).toBe("http://alice@0.0.0.0/");
   });
 
   it.each([
@@ -128,6 +138,9 @@ describe("resolveAddressBarInput", () => {
     );
     expect(resolveAddressBarInput("user:pass@example.com")).toBe(
       "https://duckduckgo.com/?q=user%3Apass%40example.com",
+    );
+    expect(resolveAddressBarInput("alice@127.1.example.com")).toBe(
+      "https://duckduckgo.com/?q=alice%40127.1.example.com",
     );
   });
 

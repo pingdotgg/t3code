@@ -191,25 +191,39 @@ export function resolveAddressBarInput(
       // An unknown prefix such as "std::vector" or "re:invent" is text, not a scheme.
       return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
-    const authority = address.split(/[/?#]/, 1)[0] ?? "";
-    const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
-    const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
-    if (
+    const authority = address.split(/[/?#\\]/, 1)[0] ?? "";
+    const atIndex = authority.lastIndexOf("@");
+    const userinfo = atIndex === -1 ? "" : authority.slice(0, atIndex);
+    const hostAndPort = atIndex === -1 ? authority : authority.slice(atIndex + 1);
+    const host = hostAndPort.replace(/:\d+$/, "");
+    const hasPort = host.length < hostAndPort.length;
+    const isBareEmailCandidate =
       !protocolRelative &&
-      authority.includes("@") &&
+      atIndex !== -1 &&
+      !userinfo.includes(":") &&
       !hasPort &&
       authority.length === address.length &&
-      !ADDRESS_HOST_PATTERN.test(host)
-    ) {
-      return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
-    }
+      !ADDRESS_HOST_PATTERN.test(host);
     if (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host)) {
       try {
-        return normalizePreviewUrl(trimmed);
+        const normalized = normalizePreviewUrl(trimmed);
+        if (isBareEmailCandidate && !isNormalizedLoopbackHost(new URL(normalized).hostname)) {
+          return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+        }
+        return normalized;
       } catch {}
     }
   }
   return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+}
+
+function isNormalizedLoopbackHost(hostname: string): boolean {
+  // RFC 6761 keeps every *.localhost name on loopback, and Chromium resolves them there.
+  return (
+    isLocalLoopbackHost(hostname) ||
+    isWildcardHost(hostname) ||
+    normalizeHostname(hostname).endsWith(".localhost")
+  );
 }
 
 export function normalizePreviewUrl(rawUrl: string): string {
@@ -249,11 +263,7 @@ export function normalizePreviewUrl(rawUrl: string): string {
       protocol: parsed.protocol,
     });
   }
-  // RFC 6761 keeps every *.localhost name on loopback, and Chromium resolves them there.
-  const loopback =
-    isLocalLoopbackHost(parsed.hostname) ||
-    isWildcardHost(parsed.hostname) ||
-    normalizeHostname(parsed.hostname).endsWith(".localhost");
+  const loopback = isNormalizedLoopbackHost(parsed.hostname);
   // Re-parse rather than swap the protocol so an explicit :443 survives as a non-default HTTP port.
   if (!hasExplicitScheme && !useHttp && loopback) {
     return new URL(`http://${trimmed}`).href;
