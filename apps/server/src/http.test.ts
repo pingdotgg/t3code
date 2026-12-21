@@ -232,9 +232,12 @@ describe("browser API CORS", () => {
           headers: { origin: "https://app.t3.codes" },
         }),
       );
-      expect(getResponse.headers.get("access-control-expose-headers")?.toLowerCase()).toContain(
-        "etag",
-      );
+      const exposedHeaders = getResponse.headers
+        .get("access-control-expose-headers")
+        ?.toLowerCase();
+      expect(exposedHeaders).toContain("etag");
+      expect(exposedHeaders).toContain("content-range");
+      expect(exposedHeaders).toContain("content-encoding");
     } finally {
       await dispose();
     }
