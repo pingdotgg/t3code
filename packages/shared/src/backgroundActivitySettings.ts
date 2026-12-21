@@ -103,7 +103,6 @@ function resolvedSettingsEqual(
   b: ResolvedBackgroundActivitySettings,
 ): boolean {
   return (
-    a.profile === b.profile &&
     durationsEqual(a.automaticGitFetchInterval, b.automaticGitFetchInterval) &&
     durationsEqual(a.providerHealthRefreshInterval, b.providerHealthRefreshInterval) &&
     durationsEqual(a.hostPowerMonitorActiveInterval, b.hostPowerMonitorActiveInterval) &&
