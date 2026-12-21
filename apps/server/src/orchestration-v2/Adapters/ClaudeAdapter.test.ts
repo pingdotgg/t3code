@@ -193,7 +193,7 @@ interface ClaudeHarnessOptions {
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
-  readonly promptSuggestions?: boolean;
+  readonly promptSuggestions?: boolean | Effect.Effect<boolean>;
   readonly backgroundCompaction?: boolean;
 }
 
@@ -287,7 +287,10 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     providerSessionId: ProviderSessionId.make("provider-session-claude-test"),
     modelSelection: baseModelSelection,
     runtimePolicy: baseRuntimePolicy,
-    promptSuggestions: Effect.succeed(options.promptSuggestions === true),
+    promptSuggestions:
+      options.promptSuggestions === undefined || typeof options.promptSuggestions === "boolean"
+        ? Effect.succeed(options.promptSuggestions === true)
+        : options.promptSuggestions,
     backgroundCompaction: Effect.succeed(options.backgroundCompaction === true),
   });
   const thread = yield* harness.ensureThread({
@@ -6503,18 +6506,20 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
   it.effect("only changes Claude prompt suggestions when the query can safely resume", () =>
     Effect.gen(function* () {
       const closing = yield* Deferred.make<void>();
+      const promptSuggestions = yield* Ref.make(false);
       const h = yield* makeClaudeHarness({
-        promptSuggestions: true,
+        promptSuggestions: Ref.get(promptSuggestions),
         query: {
           closeEndsStream: (index) => index !== 0,
           onClose: () => Deferred.succeed(closing, undefined).pipe(Effect.asVoid),
         },
       });
       const agent = { createdBy: "agent", creationSource: "mcp" } as const;
-      yield* h.startTurn("Review this change.", agent);
+      yield* h.startTurn("Review this change.");
       yield* h.finishTurn();
       assert.isFalse(h.claude.latestOptions()?.promptSuggestions);
 
+      yield* Ref.set(promptSuggestions, true);
       const reply = yield* h.startTurn("Run the tests.").pipe(Effect.forkScoped);
       yield* Deferred.await(closing);
       assert.equal(h.claude.processCount(), 1);
@@ -6523,14 +6528,35 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       const resumed = h.claude.latestOptions();
       assert.isTrue(resumed?.promptSuggestions);
       assert.equal(resumed?.resume, NATIVE_SESSION);
-      yield* h.claude.emitAndWait(wakeTaskStarted);
       yield* h.finishTurn();
 
       yield* h.startTurn("Check the build.", agent);
       assert.strictEqual(h.claude.latestOptions(), resumed);
+      assert.equal(h.claude.processCount(), 2);
       yield* h.finishTurn();
       yield* h.claude.emitAndWait(F.promptSuggestion("Check the logs"));
       assert.isEmpty(h.harness.eventsOf("prompt_suggestion.updated"));
+
+      const followUp = yield* h.startTurn("Ship it.");
+      assert.strictEqual(h.claude.latestOptions(), resumed);
+      assert.equal(h.claude.processCount(), 2);
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+      yield* h.claude.emit(F.promptSuggestion("Tag the release"));
+      assert.deepEqual(yield* h.harness.awaitEventOf("prompt_suggestion.updated"), {
+        type: "prompt_suggestion.updated",
+        driver: ClaudeAdapter.CLAUDE_PROVIDER,
+        threadId: h.threadId,
+        runId: followUp.runId,
+        text: "Tag the release",
+      });
+
+      yield* Ref.set(promptSuggestions, false);
+      yield* h.startTurn("Check again.");
+      assert.strictEqual(h.claude.latestOptions(), resumed);
+      yield* h.finishTurn();
+      yield* h.claude.emitAndWait(F.promptSuggestion("Check the logs"));
+      assert.lengthOf(h.harness.eventsOf("prompt_suggestion.updated"), 1);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
