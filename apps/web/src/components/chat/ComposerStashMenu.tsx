@@ -1,4 +1,7 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { useAtomValue } from "@effect/atom-react";
+import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
@@ -13,6 +16,7 @@ import { cn } from "~/lib/utils";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import { type PromptStashEntry } from "../../promptStashStore";
 import { ComposerBanner } from "./ComposerBanner";
+import { modelMentionKey, modelMentionKeysAtom } from "./ModelMentionChip";
 
 const SNIPPET_MAX_CHARS = 90;
 const COMPOSER_TEXTBOX_SELECTOR = 'textarea, [role="textbox"]';
@@ -63,10 +67,20 @@ function missingImageCount(entry: PromptStashEntry): number {
 export function stashEntrySnippet(
   entry: PromptStashEntry,
   resolve: MessageResolver = mSource,
+  modelKeys?: ReadonlySet<string>,
 ): { readonly text: string; readonly direction: TextDirection | undefined } {
   const lines = assistantCitationsToPlainText(
-    composerFileLinksToPlainText(
-      replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
+    // A mentioned model reads as its slug, as in thread titles; other `model:a/b` text stays.
+    composerModelMentionsToPlainText(
+      composerFileLinksToPlainText(
+        replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
+      ),
+      (source) => {
+        const slash = source.indexOf("/");
+        const model = source.slice(slash + 1);
+        const key = modelMentionKey(source.slice("model:".length, slash), model);
+        return modelKeys?.has(key) ? model : undefined;
+      },
     ),
   )
     .trim()
@@ -128,6 +142,7 @@ function stashAttachmentSummary(entry: PromptStashEntry, resolve: MessageResolve
 
 /** Window capture gives the open menu priority over composer key handlers. */
 export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
+  environmentId?: EnvironmentId;
   entries: ReadonlyArray<PromptStashEntry>;
   stashShortcutLabel: string | null;
   composerFormRef: RefObject<HTMLFormElement | null>;
@@ -137,6 +152,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
 }) {
   const { entries, stashShortcutLabel, composerFormRef, onRestore, onDelete, onClose } = props;
   const view = useOwnerWindow();
+  const modelKeys = useAtomValue(modelMentionKeysAtom(props.environmentId ?? ""));
   const gt = useGT();
   const m = useMessages();
   const [highlightedId, setHighlightedId] = useState<string | null>(entries[0]?.id ?? null);
@@ -319,7 +335,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
             </ComposerBanner.Row>
           ) : (
             entries.map((entry) => {
-              const { text: snippet, direction } = stashEntrySnippet(entry, m);
+              const { text: snippet, direction } = stashEntrySnippet(entry, m, modelKeys);
               return (
                 <ComposerBanner.Row
                   render={<li />}
