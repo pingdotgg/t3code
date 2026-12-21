@@ -149,7 +149,7 @@ test(
         const page = [...(viewer?.querySelectorAll("[role=group]") ?? [])].find(
           (element) => element.getBoundingClientRect().bottom > top + 24,
         );
-        return page?.getAttribute("aria-label") ?? "";
+        return `${page?.getAttribute("aria-label")} ${Math.round(viewer?.scrollTop ?? 0)}`;
       });
     const cellInView = () =>
       browser.evaluate(() => {
@@ -166,8 +166,15 @@ test(
 
     const before: Record<string, string> = {};
     const after: Record<string, string> = {};
-    const leaveAndReturn = async (name: string, read: () => Promise<string>) => {
+    const leaveAndReturn = async (
+      name: string,
+      read: () => Promise<string>,
+      move: () => Promise<void>,
+    ) => {
+      const start = await read();
+      await move();
       before[name] = await read();
+      expect(before[name]).not.toBe(start);
       await app.screenshot(`${name}-before-switching`);
       await screen.getByRole("button", "Other work,", { exact: false }).press("Enter");
       await screen.getByRole("button", "Thread actions for Other work").waitFor();
@@ -186,31 +193,31 @@ test(
     await browser
       .locator('[aria-label="Page 20"]')
       .waitFor({ state: "attached", timeout: 120_000 });
-    await wheel("[data-office-pages]", 3000);
-    await leaveAndReturn("word", pageInView);
+    await leaveAndReturn("word", pageInView, () => wheel("[data-office-pages]", 3000));
 
     await open("deck.pptx");
     await screen.getByText("Slide 1 of 12").waitFor({ timeout: 120_000 });
-    await wheel("[data-office-pages]", 700);
-    await leaveAndReturn("powerpoint", pageInView);
+    await leaveAndReturn("powerpoint", pageInView, () => wheel("[data-office-pages]", 700));
 
     await open("budget.xlsx");
     await screen.getByRole("grid", "Overview").waitFor({ timeout: 120_000 });
-    await screen.getByRole("tab", "Forecast").tap();
-    await screen.getByRole("grid", "Forecast").tap();
-    await browser.keyboard.press("Control+ArrowDown");
-    await pause(700);
-    await leaveAndReturn("excel", cellInView);
+    await leaveAndReturn("excel", cellInView, async () => {
+      await screen.getByRole("tab", "Forecast").tap();
+      await screen.getByRole("grid", "Forecast").tap();
+      await browser.keyboard.press("Control+ArrowDown");
+      await pause(700);
+    });
 
     await open("guide.epub");
     const next = screen.getByRole("button", "Next chapter");
     await next.waitFor({ timeout: 120_000 });
-    await next.tap();
-    await next.tap();
-    await screen.getByRole("button", "Increase reading size").tap();
-    await pause(700);
-    await wheel('iframe[title^="guide.epub"]', 900);
-    await leaveAndReturn("epub", chapterInView);
+    await leaveAndReturn("epub", chapterInView, async () => {
+      await next.tap();
+      await next.tap();
+      await screen.getByRole("button", "Increase reading size").tap();
+      await pause(700);
+      await wheel('iframe[title^="guide.epub"]', 900);
+    });
 
     expect(after).toEqual(before);
   },

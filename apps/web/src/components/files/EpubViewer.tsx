@@ -8,7 +8,7 @@ import {
   RotateCcwIcon,
 } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
-import { useContext, useEffect, useRef, useState, type RefObject } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import {
   Select,
   SelectItem,
@@ -75,6 +75,15 @@ function ReadingFrame(props: {
   const scale = fixed
     ? Math.min(size.width / fixed.width, size.height / fixed.height) * props.zoom
     : 1;
+  // A fixed page pans in the container, which can only take its saved position once sized.
+  const restoringPan = useRef(fixed ? props.scroll.current : null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Return an enlarged fixed-layout page to where the reader had panned it.
+  useLayoutEffect(() => {
+    const position = restoringPan.current;
+    if (!position || size.width === 0) return;
+    restoringPan.current = null;
+    container.current?.scrollTo({ ...position, behavior: "instant" });
+  }, [size]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Change the sandboxed document's reading size without reloading or losing position.
   useEffect(() => {
     if (!fixed)
@@ -118,7 +127,17 @@ function ReadingFrame(props: {
         </div>
       ) : null}
       {openMedia ? <EpubMediaDialog media={openMedia} onClose={() => setOpenMedia(null)} /> : null}
-      <div ref={container} className="min-h-0 flex-1 overflow-auto scrollbar-gutter-both">
+      <div
+        ref={container}
+        className="min-h-0 flex-1 overflow-auto scrollbar-gutter-both"
+        onScroll={(event) => {
+          if (fixed && !restoringPan.current)
+            props.onScroll({
+              left: event.currentTarget.scrollLeft,
+              top: event.currentTarget.scrollTop,
+            });
+        }}
+      >
         <div
           className={fixed ? "mx-auto" : "size-full"}
           style={
@@ -155,12 +174,16 @@ function ReadingFrame(props: {
               if (!fixed)
                 doc.documentElement.style.setProperty("zoom", String(props.zoom), "important");
               const position = props.scroll.current;
-              if (position) doc.defaultView?.scrollTo({ ...position, behavior: "instant" });
-              else goToAnchor(doc, props.location.anchor);
-              doc.onscroll = () => {
-                const view = doc.defaultView;
-                if (view) props.onScroll({ left: view.scrollX, top: view.scrollY });
-              };
+              if (fixed) {
+                if (!position) goToAnchor(doc, props.location.anchor);
+              } else {
+                if (position) doc.defaultView?.scrollTo({ ...position, behavior: "instant" });
+                else goToAnchor(doc, props.location.anchor);
+                doc.onscroll = () => {
+                  const view = doc.defaultView;
+                  if (view) props.onScroll({ left: view.scrollX, top: view.scrollY });
+                };
+              }
               doc.onclick = (click) => {
                 const target = click.target;
                 if (!(target instanceof doc.defaultView!.Element)) return;

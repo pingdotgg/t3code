@@ -150,7 +150,8 @@ export function OfficePages(props: {
         const root = scroller.current;
         if (!root) return;
         const top = topPage(root);
-        savePosition(root, top);
+        // Notes below the final slide still belong to it.
+        savePosition(root, Math.min(top, rows.current.size - 1));
         const programmaticTop = programmaticScrollTop.current;
         if (programmaticTop !== undefined) {
           programmaticScrollTop.current = undefined;
