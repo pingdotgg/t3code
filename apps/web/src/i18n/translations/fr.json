@@ -24018,5 +24018,17 @@
   "c92bbabf1eecd3d7": "Demandes d’accès à T3 Connect",
   "af82430ae1f4707a": "Afficher une notification lorsqu’une machine demande à rejoindre T3 Connect. Fermer la notification ou refuser la demande suspend les notifications pendant 24 heures.",
   "01a419e11bbdf6df": "Ajouter une machine",
-  "db97f5806fa2df30": "Nom déclaré"
+  "db97f5806fa2df30": "Nom déclaré",
+  "9410d335c2702f0a": "Disponible sur skills.sh",
+  "703a04310e961aff": ["Install", " ", {"t": "code", "i": 1, "c": {"i": 2, "v": "v"}}, "?"],
+  "c71ae7f7074887f9": ["De ", {"i": 1, "v": "v"}, " sur skills.sh, avec", " ", {"i": 2, "v": "v"}, " installations. Les skills sont des instructions que ton agent suit : n’installe que celles en qui tu as confiance."],
+  "867ddb13b88243dc": "Voir sur skills.sh",
+  "294a64da18f11c1c": "Installation...",
+  "5624016c1907b478": "Installer globalement",
+  "44e43c44ea81c03f": "Installer dans le projet",
+  "cd24913577529094": [["source"], " · ", ["installs"], " installations"],
+  "5c9ff56ae98f9a53": ["Impossible d’installer ", ["name"], "."],
+  "558f3f297f08986b": ["Installé : ", ["name"]],
+  "9197ce3551635052": "Disponible dans tous les projets. Redémarre la session de l’agent s’il n’apparaît pas.",
+  "0bb30bf4944cc017": "Installé dans ce projet. Redémarre la session de l’agent s’il n’apparaît pas."
 }
