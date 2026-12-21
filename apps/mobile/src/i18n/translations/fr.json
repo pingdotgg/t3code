@@ -14786,5 +14786,7 @@
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
   "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
-  "69b9a667f6add019": ["Référence dans ", ["source"]]
+  "69b9a667f6add019": ["Référence dans ", ["source"]],
+  "117a43fce988a601": "Ce type de fichier ne peut pas être affiché sur mobile. Enregistrez-le ou partagez-le pour l’ouvrir dans une autre application.",
+  "194297f5a3784c22": "Préparation du fichier…"
 }

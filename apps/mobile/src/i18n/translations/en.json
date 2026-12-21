@@ -14498,5 +14498,7 @@
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
   "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
-  "69b9a667f6add019": ["Reference in ", ["source"]]
+  "69b9a667f6add019": ["Reference in ", ["source"]],
+  "117a43fce988a601": "This file type can't be shown on mobile. Save or share it to open it in another app.",
+  "194297f5a3784c22": "Preparing file…"
 }

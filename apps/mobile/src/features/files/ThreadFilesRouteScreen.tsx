@@ -68,6 +68,7 @@ import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FileTreeBrowser } from "./FileTreeBrowser";
 import { useFileTreeEntries } from "./useFileTreeEntries";
+import { useWorkspaceFileSave } from "./useWorkspaceFileSave";
 import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 import { buildNativeSourceCommentData } from "./nativeSourceFileAdapter";
 import { prepareSourceFileDocument } from "./source-file-document";
@@ -251,6 +252,9 @@ function FileContent(props: {
   readonly threadId: ThreadId | null;
   readonly initialLine: number | null;
   readonly truncated: boolean;
+  readonly binaryFile: boolean;
+  readonly savingFile: boolean;
+  readonly onSaveFile: () => void;
   /** Renders Markdown in lazily parsed chunks; set for files past the 1 MB preview. */
   readonly selectable: boolean;
   readonly selectedRowIds?: ReadonlyArray<string>;
@@ -326,6 +330,19 @@ function FileContent(props: {
 
   if (props.activeMode === "preview" && isBrowserFile) {
     return <WorkspaceFileWebPreview uri={props.previewUri} />;
+  }
+
+  if (props.binaryFile) {
+    return (
+      <View className="flex-1 items-center justify-center bg-sheet px-6">
+        <EmptyState
+          title={gt`No preview for this file`}
+          detail={gt`This file type can't be shown on mobile. Save or share it to open it in another app.`}
+          actionLabel={props.savingFile ? gt`Preparing file…` : gt`Save or share`}
+          onAction={props.onSaveFile}
+        />
+      </View>
+    );
   }
 
   if (props.fileError && props.fileContents === null) {
@@ -680,6 +697,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const { canReadFiles } = fileAccess;
   const targetPath =
     cwd !== null && relativePath !== null ? resolveWorkspaceFilePath(cwd, relativePath) : null;
+  const { save: saveWorkspaceFile, saving: savingWorkspaceFile } = useWorkspaceFileSave({
+    environmentId,
+    cwd,
+    relativePath,
+    threadId,
+  });
   const metadata = useEnvironmentQuery(
     canReadFiles && environmentId !== null && targetPath !== null
       ? projectEnvironment.fileMetadata({ environmentId, input: { path: targetPath } })
@@ -1026,6 +1049,13 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             }))
         : [
             {
+              id: "save-file",
+              title: savingWorkspaceFile ? gt`Preparing file…` : gt`Save or share`,
+              icon: "tray.and.arrow.down",
+              inline: false,
+              onPress: saveWorkspaceFile,
+            } as const,
+            {
               id: "copy-path",
               title: gt`Copy path`,
               icon: "doc.on.doc",
@@ -1225,6 +1255,9 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           relativePath={relativePath}
           threadId={threadId}
           truncated={fileTruncated}
+          binaryFile={needsDecodedText && !decodedTextPending && fileContents === null}
+          savingFile={savingWorkspaceFile}
+          onSaveFile={saveWorkspaceFile}
           selectable={selectingText}
           selectedRowIds={canQuoteLines ? commentSelection.selectedRowIds : undefined}
           onPressLine={

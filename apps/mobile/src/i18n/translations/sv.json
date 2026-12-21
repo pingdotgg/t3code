@@ -14584,5 +14584,7 @@
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
   "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
-  "69b9a667f6add019": ["Referens i ", ["source"]]
+  "69b9a667f6add019": ["Referens i ", ["source"]],
+  "117a43fce988a601": "Den här filtypen kan inte visas på mobilen. Spara eller dela filen för att öppna den i en annan app.",
+  "194297f5a3784c22": "Förbereder fil…"
 }
