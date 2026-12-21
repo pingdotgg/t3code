@@ -2219,6 +2219,29 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           CLAUDE_CODE_ENABLE_CFC: "1",
         });
         assert.deepStrictEqual(sharedEnv, { PATH: "/usr/bin" });
+
+        const reading = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const stalled = yield* opened().pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fileSystem,
+            readDirectoryEntries: (root) =>
+              root === path.join(home, ".config/google-chrome")
+                ? Deferred.succeed(reading, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                    Effect.as([]),
+                  )
+                : fileSystem.readDirectoryEntries(root),
+          }),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("1 second");
+        const fallback = yield* Fiber.join(stalled).pipe(
+          Effect.ensuring(Deferred.succeed(release, undefined)),
+        );
+        assert.isUndefined(fallback.env?.CLAUDE_CODE_ENABLE_CFC);
+
         assert.isUndefined((yield* opened({ browserAccess: false })).env?.CLAUDE_CODE_ENABLE_CFC);
         const optedOut = yield* opened({ launchArgs: "--no-chrome" });
         assert.isUndefined(optedOut.env?.CLAUDE_CODE_ENABLE_CFC);

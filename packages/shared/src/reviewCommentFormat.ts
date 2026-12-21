@@ -177,9 +177,12 @@ export function relocateReviewComment<
   const { lines, found } = findDiffExcerptInRows(rows, comment.diff, comment.startIndex);
   if (!found) return null;
   const target = { sectionId: "", sectionTitle: "", filePath: "", lines, ...found };
-  const diff = formatDiffExcerpt(getSelectedReviewCommentLines(target));
+  const diff = clampReviewCommentText(
+    formatDiffExcerpt(getSelectedReviewCommentLines(target)),
+    COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
+  );
   if (diff === comment.diff && found.startIndex === comment.startIndex) return null;
-  const rangeLabel = formatReviewSelectedRangeLabel(target);
+  const rangeLabel = clampReviewCommentShortString(formatReviewSelectedRangeLabel(target));
   const suffix = ` ${comment.rangeLabel}`;
   return {
     ...comment,
@@ -187,7 +190,12 @@ export function relocateReviewComment<
     rangeLabel,
     diff,
     ...(comment.label?.endsWith(suffix)
-      ? { label: `${comment.label.slice(0, -suffix.length)} ${rangeLabel}` }
+      ? {
+          label: sanitizeComposerContextLabel(
+            `${comment.label.slice(0, -suffix.length)} ${rangeLabel}`,
+            "review-comment",
+          ),
+        }
       : {}),
   };
 }
