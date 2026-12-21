@@ -641,19 +641,30 @@ export function ProjectScopePopover(
 
 export function ConfirmDialog(h: H, m: M, confirm: NonNullable<SidebarModel["confirm"]>) {
   const archiving = confirm.kind === "archive-thread";
+  const unpinning = confirm.kind === "unpin-threads";
   const count = confirm.threads.length;
-  const heading = archiving
-    ? m(msg`Archive thread "${{ title: confirm.title }}"?`)
-    : count === 1
-      ? m(msg`Delete thread "${{ title: confirm.title }}"?`)
+  const heading = unpinning
+    ? count === 1
+      ? m(msg`Unpin thread "${{ title: confirm.title }}"?`)
       : m(
-          msg`${plural({ count }, { one: part`Delete ${{ count }} thread?`, other: part`Delete ${{ count }} threads?` })}`,
-        );
-  const body = archiving
-    ? m(msg("You can restore it later from Settings, Archived threads."))
-    : count === 1
-      ? m(msg("This permanently clears conversation history for this thread."))
-      : m(msg("This permanently clears conversation history for these threads."));
+          msg`${plural({ count }, { one: part`Unpin ${{ count }} thread?`, other: part`Unpin ${{ count }} threads?` })}`,
+        )
+    : archiving
+      ? m(msg`Archive thread "${{ title: confirm.title }}"?`)
+      : count === 1
+        ? m(msg`Delete thread "${{ title: confirm.title }}"?`)
+        : m(
+            msg`${plural({ count }, { one: part`Delete ${{ count }} thread?`, other: part`Delete ${{ count }} threads?` })}`,
+          );
+  const body = unpinning
+    ? count === 1
+      ? m(msg("This will move the thread out of your pinned section."))
+      : m(msg("This will move these threads out of your pinned section."))
+    : archiving
+      ? m(msg("You can restore it later from Settings, Archived threads."))
+      : count === 1
+        ? m(msg("This permanently clears conversation history for this thread."))
+        : m(msg("This permanently clears conversation history for these threads."));
   return Dialog.AlertRoot(h, {
     key: "confirm",
     props: { open: true },
@@ -673,13 +684,15 @@ export function ConfirmDialog(h: H, m: M, confirm: NonNullable<SidebarModel["con
               onPress: SidebarMessage.CancelledDialog(),
             }).children(m(msg("Cancel"))),
             Button(h, {
-              variant: archiving ? "default" : "destructive",
+              variant: archiving || unpinning ? "default" : "destructive",
               size: "sm",
               onPress: SidebarMessage.ConfirmedDialog(),
             }).children(
-              archiving
-                ? m(msg("Archive"))
-                : m(msg({ context: "verb, delete the thread" })`Delete`),
+              unpinning
+                ? m(msg({ context: "verb, unpin the thread" })`Unpin`)
+                : archiving
+                  ? m(msg("Archive"))
+                  : m(msg({ context: "verb, delete the thread" })`Delete`),
             ),
           ),
         ],

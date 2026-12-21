@@ -518,6 +518,8 @@ export const ThreadViewModel = Schema.Struct({
   customSnoozeOpen: Schema.Boolean,
   confirmingDelete: ConfirmDialog.State(Schema.Null),
   confirmingArchive: ConfirmDialog.State(Schema.Null),
+  /** apps/web's confirmAndUnpinThread, when the confirm-unpin setting is on. */
+  confirmingUnpin: ConfirmDialog.State(Schema.Null),
   /** Whether this session may change threads; null until the host answers. */
   operateGranted: Schema.NullOr(Schema.Boolean),
   /** Whether this session may change the environment's settings, as remembering an approval does. */
@@ -2283,6 +2285,7 @@ const ThreadViewBase = Html.component({
     confirmingDelete: null,
     fileDragActive: false,
     confirmingArchive: null,
+    confirmingUnpin: null,
     confirmingBranchRestore: null,
     pendingRewind: null,
     forkRequest: null,
@@ -2307,6 +2310,7 @@ const ThreadViewBase = Html.component({
         customSnoozeOpen: false,
         confirmingDelete: null,
         confirmingArchive: null,
+        confirmingUnpin: null,
         operateGranted: null,
         settingsWriteGranted: false,
         shortcutContext: {},
@@ -2764,8 +2768,24 @@ const ThreadViewBase = Html.component({
             return startRename(closed, snapshot?.detail.title ?? thread?.title ?? "");
           case "settle":
             return closed.emit(ThreadViewEvents.RequestedSettleThread());
+          case "unpin": {
+            if (!clientSetting($.queries.settings, "confirmThreadUnpin", false)) {
+              return closed.run(RunThreadAction.make({ threadId, action: "unpin" }));
+            }
+            const title = snapshot?.detail.title ?? thread?.title ?? "";
+            const m = messagesFor($.reads.i18n.locale);
+            return closed.evolve({
+              confirmingUnpin: ConfirmDialog.opened(
+                {
+                  title: m(msg`Unpin thread "${{ title }}"?`),
+                  description: m(msg("This will move the thread out of your pinned section.")),
+                  confirmLabel: m(msg({ context: "verb, unpin the thread" })`Unpin`),
+                },
+                null,
+              ),
+            });
+          }
           case "pin":
-          case "unpin":
           case "unsettle":
           case "mark-unread":
             return closed.run(RunThreadAction.make({ threadId, action: value }));
@@ -2846,6 +2866,11 @@ const ThreadViewBase = Html.component({
           RunThreadAction.make({ threadId: $.props.threadId, action: "archive" }),
         ),
       CancelledArchiveThread: ($) => $.evolve({ confirmingArchive: ConfirmDialog.closed }),
+      ConfirmedUnpinThread: ($) =>
+        $.evolve({ confirmingUnpin: ConfirmDialog.closed }).run(
+          RunThreadAction.make({ threadId: $.props.threadId, action: "unpin" }),
+        ),
+      CancelledUnpinThread: ($) => $.evolve({ confirmingUnpin: ConfirmDialog.closed }),
       CancelledCustomSnooze: ($) => $.evolve({ customSnoozeOpen: false }),
       PickedCustomSnooze: ($, { snoozedUntil }) =>
         $.evolve({ customSnoozeOpen: false })
@@ -4513,6 +4538,13 @@ const ThreadViewBase = Html.component({
               state: model.confirmingArchive,
               onConfirm: ThreadViewMessage.ConfirmedArchiveThread(),
               onCancel: ThreadViewMessage.CancelledArchiveThread(),
+            }),
+            ConfirmDialog.Root(h, {
+              m,
+              key: "confirm-unpin",
+              state: model.confirmingUnpin,
+              onConfirm: ThreadViewMessage.ConfirmedUnpinThread(),
+              onCancel: ThreadViewMessage.CancelledUnpinThread(),
             }),
             snapshot !== null &&
               renderMinimap(h, snapshot.rows, m, {
@@ -7054,7 +7086,11 @@ const openAtLastUserMessageOf = (settings: AsyncResult.AsyncResult<ClientSetting
 
 /** A client setting once loaded, else its default. */
 function clientSetting<
-  K extends "confirmThreadArchive" | "confirmThreadDelete" | "openThreadsAtLastUserMessage",
+  K extends
+    | "confirmThreadArchive"
+    | "confirmThreadDelete"
+    | "confirmThreadUnpin"
+    | "openThreadsAtLastUserMessage",
 >(settings: AsyncResult.AsyncResult<ClientSettings, unknown>, key: K, fallback: boolean): boolean {
   return Option.match(AsyncResult.value(settings), {
     onNone: () => fallback,
