@@ -752,6 +752,11 @@ describe("extractTerminalLinks", () => {
     ],
     ["Error 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.", "doc.tex"],
     ["Message 46 in doc.tex line 3: Use \\( ... \\) instead of $ ... $.", "doc.tex"],
+    [
+      "Warning 26 in my dir/doc.tex line 3: You ought to remove spaces in front of punctuation.",
+      "my dir/doc.tex",
+    ],
+    ["Warning 1 in /w/my dir/doc.tex line 4: Command terminated with space.", "/w/my dir/doc.tex"],
   ])("opens the LaTeX file of the ChkTeX message %j at its line", (line, path) => {
     const row = /line (\d+)/u.exec(line)?.[1];
     expect(extractTerminalLinks(line)).toEqual([
@@ -761,21 +766,6 @@ describe("extractTerminalLinks", () => {
         start: line.indexOf(path),
         end: line.indexOf(path) + path.length,
       },
-    ]);
-  });
-
-  it.each([
-    [
-      "Warning 26 in my dir/doc.tex line 3: You ought to remove spaces in front of punctuation.",
-      "my dir/doc.tex",
-    ],
-    ["Warning 1 in /w/my dir/doc.tex line 4: Command terminated with space.", "/w/my dir/doc.tex"],
-  ])("opens the spaced LaTeX file of the ChkTeX message %j at its line", (line, path) => {
-    const row = /line (\d+)/u.exec(line)?.[1];
-    expect(
-      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
-    ).toEqual([
-      { text: `${path}:${row}`, start: line.indexOf(path), end: line.indexOf(path) + path.length },
     ]);
   });
 

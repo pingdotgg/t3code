@@ -161,7 +161,7 @@ const M4_LOCATION_PATTERN = new RegExp(
   "u",
 );
 // ChkTeX names a LaTeX file as given, after the message number, e.g. `Warning 26 in doc.tex line 3: ...`.
-// The path runs to the first ` line N: `, spaces included, e.g. `Warning 26 in my dir/doc.tex line 3: ...`.
+// The path runs to the line, spaces included.
 const CHKTEX_FILE_PATTERN = new RegExp(
   String.raw`(?<=^(?:Warning|Error|Message) \d+ in )(?!\s)(?:${BARE_CHAR}|[ /])+?\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+: )`,
   "u",
