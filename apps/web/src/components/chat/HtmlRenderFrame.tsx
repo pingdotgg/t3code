@@ -7,8 +7,15 @@ import {
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
-import { Maximize2Icon, Minimize2Icon, MinusIcon, PlusIcon } from "lucide-react";
-import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
+import { Maximize2Icon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type MouseEvent,
+  type ToggleEvent,
+} from "react";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { cn } from "~/lib/utils";
@@ -83,6 +90,16 @@ export function HtmlRenderFrame(props: {
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [zoom, setZoom] = useState(1);
+  const [cardWidth, setCardWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
+  const measureCard = (card: HTMLDivElement) => {
+    setCardWidth(card.clientWidth);
+    return observeResize(card, ([entry]) => {
+      if (entry) setCardWidth(Math.round(entry.contentRect.width));
+    });
+  };
+  // The page reports only when its height changes, so full screen starts from its last report.
+  const [pageHeight, setPageHeight] = useState(contentHeight);
+  const expandedHeight = htmlRenderFrameHeight(props.htmlRender, cardWidth / zoom, pageHeight);
   const { onFullscreenChange } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the parent's fullscreen pin while expanded and releases it on collapse or unmount
   useEffect(() => {
@@ -90,14 +107,13 @@ export function HtmlRenderFrame(props: {
     onFullscreenChange?.(true);
     return () => onFullscreenChange?.(false);
   }, [expanded, onFullscreenChange]);
-  // The box is in the top layer exactly while the header is mounted, so every way out closes the popover.
-  const attachFullscreenChrome = (chrome: HTMLDivElement) => {
-    const parent = chrome.parentElement;
-    if (parent === null) return;
-    if (!parent.matches(":popover-open")) parent.showPopover();
+  // The box is in the top layer exactly while the close button is mounted, so every way out closes the popover.
+  const attachFullscreenChrome = () => {
+    if (box === null) return;
+    if (!box.matches(":popover-open")) box.showPopover();
     frameRef.current?.focus();
     return () => {
-      if (parent.matches(":popover-open")) parent.hidePopover();
+      if (box.matches(":popover-open")) box.hidePopover();
     };
   };
   // Light dismiss (Escape) closes the popover without React.
@@ -133,87 +149,117 @@ export function HtmlRenderFrame(props: {
                   "aria-modal": true,
                   "aria-label": gt`Expanded ${{ title }} preview`,
                   tabIndex: -1,
+                  onClick: (event: MouseEvent<HTMLDivElement>) => {
+                    if (event.target === event.currentTarget) setExpanded(false);
+                  },
                 }
               : {})}
             className={cn(
-              "relative size-full overflow-hidden outline-none",
+              "outline-none",
               expanded
-                ? "fixed inset-0 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col border-0 bg-background p-0"
-                : "block! static! m-0 border-0 bg-transparent p-0 text-inherit",
+                ? "fixed inset-0 m-0 grid size-full max-h-none max-w-none place-items-center border-0 bg-black/75 px-4 pb-6 [-webkit-app-region:no-drag]"
+                : "block! static! m-0 size-full border-0 bg-transparent p-0 text-inherit",
             )}
-            // Keep the header clear of the native window controls.
-            style={expanded ? { paddingTop: nativeTitlebarHeight } : undefined}
+            // Keep the close button clear of the native window controls, as media dialogs do.
+            style={
+              expanded ? { paddingTop: `calc(${nativeTitlebarHeight}px + 1.5rem)` } : undefined
+            }
           >
-            {expanded ? (
+            {/* 1144px is the widest the server measures a page; pages are written for the reply column and stretch badly beyond it. */}
+            <div className={expanded ? "relative w-[min(92vw,1176px)]" : "size-full"}>
+              {expanded ? (
+                <Button
+                  ref={attachFullscreenChrome}
+                  aria-label={gt`Close`}
+                  size="icon-xs"
+                  variant="media-close"
+                  className="absolute right-0 -top-10 z-20"
+                  onClick={() => setExpanded(false)}
+                >
+                  <XIcon />
+                </Button>
+              ) : null}
               <div
-                ref={attachFullscreenChrome}
-                className="flex h-10 shrink-0 items-center justify-between gap-3 border-border border-b px-3 text-sm"
+                className={
+                  expanded
+                    ? "rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70"
+                    : "size-full"
+                }
               >
-                <span className="truncate" dir={textDirection(title)}>
-                  {title}
-                </span>
-                <div className="flex shrink-0 items-center gap-1">
-                  <Button
-                    aria-label={gt`Zoom out`}
-                    size="icon-sm"
-                    variant="ghost"
-                    disabled={zoom === 0.5}
-                    onClick={() => setZoom((value) => value - 0.25)}
-                  >
-                    <MinusIcon />
-                  </Button>
-                  <Button
-                    aria-label={gt`Reset zoom`}
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setZoom(1)}
-                  >
-                    {Math.round(zoom * 100)}%
-                  </Button>
-                  <Button
-                    aria-label={gt`Zoom in`}
-                    size="icon-sm"
-                    variant="ghost"
-                    disabled={zoom === 2}
-                    onClick={() => setZoom((value) => value + 0.25)}
-                  >
-                    <PlusIcon />
-                  </Button>
-                  <Button
-                    aria-label={gt`Exit full screen`}
-                    size="icon-sm"
-                    variant="ghost"
-                    onClick={() => setExpanded(false)}
-                  >
-                    <Minimize2Icon className="size-4" />
-                  </Button>
+                {/* Past the card's limit the page scrolls itself, so its own navigation still reaches a section. */}
+                <div
+                  ref={expanded ? measureCard : undefined}
+                  className="size-full"
+                  style={
+                    expanded
+                      ? {
+                          height: `min(${expandedHeight * zoom}px, min(86vh, 100vh - 160px) - 2rem)`,
+                        }
+                      : undefined
+                  }
+                >
+                  {/* Zoom divides the page's layout width, so the page reflows to fill the card at every level. */}
+                  <div className="size-full" style={expanded ? { zoom } : undefined}>
+                    {/* The page's image viewer must open inside the top layer, above full screen. */}
+                    <PortalContainerContext
+                      value={expanded && box !== null ? box : portalContainer}
+                    >
+                      <HtmlRenderDocument
+                        frameRef={frameRef}
+                        src={src}
+                        title={title}
+                        threadRef={props.threadRef}
+                        className="block size-full outline-none"
+                        containScroll
+                        onContentHeight={(reported) => {
+                          setPageHeight(reported);
+                          // The inline row keeps its height under full screen, so the timeline does not jump.
+                          if (expanded) return;
+                          rememberContentHeight(attachmentId, reported);
+                          setContentHeight(reported);
+                        }}
+                        {...(expanded ? { onUnhandledEscape: () => setExpanded(false) } : {})}
+                        onFullscreenChange={onFullscreenChange}
+                      />
+                    </PortalContainerContext>
+                  </div>
                 </div>
               </div>
-            ) : null}
-            {/* 1144px is the widest the server measures a page; pages are written for the reply column and stretch badly beyond it. */}
-            <div className={expanded ? "mx-auto min-h-0 w-[min(92vw,1176px)] flex-1" : "size-full"}>
-              {/* Zoom divides the page's layout size, so the page reflows to fill the view at every level. */}
-              <div className="size-full" style={expanded ? { zoom } : undefined}>
-                {/* The page's image viewer must open inside the top layer, above full screen. */}
-                <PortalContainerContext value={expanded && box !== null ? box : portalContainer}>
-                  <HtmlRenderDocument
-                    frameRef={frameRef}
-                    src={src}
-                    title={title}
-                    threadRef={props.threadRef}
-                    className="block size-full outline-none"
-                    containScroll
-                    onContentHeight={(reported) => {
-                      // The inline row keeps its height under full screen, so the timeline does not jump.
-                      if (expanded) return;
-                      rememberContentHeight(attachmentId, reported);
-                      setContentHeight(reported);
-                    }}
-                    {...(expanded ? { onUnhandledEscape: () => setExpanded(false) } : {})}
-                    onFullscreenChange={onFullscreenChange}
-                  />
-                </PortalContainerContext>
-              </div>
+              {expanded ? (
+                <div className="mt-2 flex min-w-0 items-center justify-center gap-3 text-xs text-white/80">
+                  <span className="truncate" dir={textDirection(title)}>
+                    {title}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      aria-label={gt`Zoom out`}
+                      size="icon-sm"
+                      variant="overlay"
+                      disabled={zoom === 0.5}
+                      onClick={() => setZoom((value) => value - 0.25)}
+                    >
+                      <MinusIcon />
+                    </Button>
+                    <Button
+                      aria-label={gt`Reset zoom`}
+                      size="sm"
+                      variant="overlay"
+                      onClick={() => setZoom(1)}
+                    >
+                      {Math.round(zoom * 100)}%
+                    </Button>
+                    <Button
+                      aria-label={gt`Zoom in`}
+                      size="icon-sm"
+                      variant="overlay"
+                      disabled={zoom === 2}
+                      onClick={() => setZoom((value) => value + 0.25)}
+                    >
+                      <PlusIcon />
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
             </div>
           </div>
           {fullscreenSupported ? (
