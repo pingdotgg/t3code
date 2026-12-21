@@ -143,7 +143,12 @@ function formatCompactPreview(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const cleaned = raw
     .replace(/^Requested model [^;\n]+;\s*the provider reported running [^\n]+?\.(?=\s|$)\s*/i, "")
-    .replace(/\[([^\]]+)\]\([^)\s]*(?:\)|$)/g, "$1")
+    // Brackets that are no link are matched and kept whole, up to the last `](` that the same
+    // whitespace breaks: retrying from each `[` is quadratic.
+    .replace(
+      /\[([^\]]+)(?:$|\](?:(\([^)\s]*(?:\)|$))|\((?:[^)\s]*\]\()?)?)/g,
+      (match, label: string, destination?: string) => (destination === undefined ? match : label),
+    )
     .replace(/[*`#]+/g, "")
     .trim();
   return subagentCardDetail(cleaned.length > 0 ? cleaned : raw);
