@@ -7,7 +7,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { getMessages, msg, onLocaleChange } from "gt-react";
+import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
+import { getMessages, onLocaleChange } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
@@ -33,8 +34,10 @@ import { startSpacetimeTunnels } from "./spacetimeTunnels";
 import {
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
+  subscribeMovedComposerDrafts,
   useComposerDraftStore,
 } from "./composerDraftStore";
+import { environmentCatalog } from "./connection/catalog";
 import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
 import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
@@ -42,6 +45,8 @@ import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLoca
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import {
   getClientSettings,
+  isClientSettingsHydrated,
+  subscribeClientSettingsHydration,
   startModelPreferencesMigration,
   subscribeClientSettings,
 } from "./hooks/useSettings";
@@ -64,7 +69,11 @@ import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
-import { environmentThreadShells, threadEnvironment } from "./state/threads";
+import {
+  environmentThreadShells,
+  installIdleThreadPages,
+  threadEnvironment,
+} from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
@@ -99,8 +108,10 @@ function startClientAppearance(): void {
       root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
       if (settings.glassOpacity === 100) {
         root.style.setProperty("--glass-blur", "0px");
+        root.style.setProperty("--glass-backdrop-filter", "none");
       } else {
         root.style.removeProperty("--glass-blur");
+        root.style.removeProperty("--glass-backdrop-filter");
       }
     }
     if (
@@ -148,9 +159,13 @@ function startDocumentTitle(router: AppRouter): void {
   let openThreadRef = readOpenThreadRef(router);
   let onGuestPage = readOnGuestPage();
   const write = async () => {
+    if (!isClientSettingsHydrated() || getClientSettings().broadcastMode) {
+      if (document.title !== APP_DISPLAY_NAME) document.title = APP_DISPLAY_NAME;
+      return;
+    }
     const m = await getMessages();
     // GuestPage titles the tab after the shared thread.
-    if (onGuestPage) return;
+    if (onGuestPage || getClientSettings().broadcastMode) return;
     const thread =
       openThreadRef === null
         ? null
@@ -171,7 +186,7 @@ function startDocumentTitle(router: AppRouter): void {
         primaryServerVersion:
           appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
       }),
-      projectTitle: project?.isScratch ? m(msg("No project")) : (project?.title ?? null),
+      projectTitle: project ? (scratchProjectDefaultLabel(project, m) ?? project.title) : null,
       threadTitle: thread?.title ?? null,
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
@@ -214,6 +229,7 @@ function startDocumentTitle(router: AppRouter): void {
   appAtomRegistry.subscribe(primaryServerConfigAtom, write, { immediate: true });
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
   subscribeClientSettings(write);
+  subscribeClientSettingsHydration(write);
   onLocaleChange(write);
   router.subscribe("onResolved", updateOpenThread);
   useComposerDraftStore.subscribe(updateOpenThread);
@@ -314,6 +330,13 @@ export function startAppServices(): AppRouter {
     shellStateAtom: environmentShell.stateAtom,
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   });
+  subscribeMovedComposerDrafts({
+    registry: appAtomRegistry,
+    threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+    threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    catalogValueAtom: environmentCatalog.catalogValueAtom,
+  });
+  installIdleThreadPages();
   startMainAppLocationTracking(router);
   startWorkspaceFocus(router);
   startThreadVisitedMigration(appAtomRegistry);
