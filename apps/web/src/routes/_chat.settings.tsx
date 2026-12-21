@@ -4,8 +4,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ArrowLeftIcon } from "lucide-react";
 
-import { AppRouteModal } from "../components/AppRouteModal";
-import { useCloseAppModal } from "../components/sidebar/mainAppLocation";
+import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
 import { Button } from "../components/ui/button";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
@@ -33,8 +32,6 @@ import {
   isSettingsSearchScopeAvailable,
 } from "../components/settings/settingsSearch";
 import { useUiTranslation } from "../hooks/useUiTranslation";
-import { isElectron } from "../env";
-import { useMacosWindowControlsVisible } from "../lib/windowControlsOverlay";
 import { cn } from "../lib/utils";
 
 function SettingsScopeBoundary({ pathname, children }: { pathname: string; children: ReactNode }) {
@@ -116,8 +113,6 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
 function SettingsContentLayout() {
   const gt = useGT();
   const t = useUiTranslation();
-  const closeAppModal = useCloseAppModal();
-  const reserveMacosWindowControls = useMacosWindowControlsVisible();
   const contentArea = workspaceAreaProps("settings", 1, gt`Settings content`);
   const navPathname = useLocation({ select: (location) => location.pathname });
   const pathname = useRenderedSettingsPathname();
@@ -136,7 +131,6 @@ function SettingsContentLayout() {
   return (
     <AppRouteModal
       label={gt`Settings`}
-      presentation="submode"
       onEscapeKey={() => {
         if (escapeClearRef.current?.()) return true;
         if (mobileMenuOpen) {
@@ -149,39 +143,35 @@ function SettingsContentLayout() {
       <div className="relative flex min-h-0 flex-1">
         <SettingsSidebarNav
           pathname={navPathname}
-          onBack={() => void closeAppModal()}
           mobileOpen={mobileMenuOpen}
+          mobileHeaderAction={<AppRouteModalClose />}
           onMobileSectionSelect={() => setMobileMenuOpen(false)}
           escapeClearRef={escapeClearRef}
         />
         <div
           {...contentArea}
-          className={cn(
-            "flex min-h-0 min-w-0 flex-1 flex-col pt-safe",
-            mobileMenuOpen && "max-md:hidden",
-          )}
+          className={cn("flex min-h-0 min-w-0 flex-1 flex-col", mobileMenuOpen && "max-md:hidden")}
         >
-          <header
-            className={cn(
-              "flex min-h-(--workspace-topbar-height) shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-border/70 bg-sidebar/55 px-4 py-2 sm:px-6",
-              isElectron && "drag-region wco:pr-(--workspace-native-controls-inset)",
-              reserveMacosWindowControls && "max-md:pl-(--desktop-window-controls-inset)",
-            )}
-          >
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className={cn("shrink-0 md:hidden", !reserveMacosWindowControls && "-ms-2")}
-                onClick={() => setMobileMenuOpen(true)}
-              >
-                <ArrowLeftIcon aria-hidden className="size-4" />
-                <span>{t("Settings")}</span>
-              </Button>
-              <SettingsBreadcrumb pathname={pathname} />
+          <header className="flex shrink-0 items-start gap-3 border-b bg-sidebar/55 py-1.5 ps-5 pe-2">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
+              <div className="flex min-h-9 min-w-0 items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="-ms-2 shrink-0 md:hidden"
+                  onClick={() => setMobileMenuOpen(true)}
+                >
+                  <ArrowLeftIcon aria-hidden className="size-4" />
+                  <span>{t("Settings")}</span>
+                </Button>
+                <SettingsBreadcrumb pathname={pathname} />
+              </div>
+              <SettingsScopeSentence pathname={pathname} className="max-w-full" />
             </div>
-            <SettingsScopeSentence pathname={pathname} className="max-w-full" />
+            <div className="flex min-h-9 shrink-0 items-center">
+              <AppRouteModalClose />
+            </div>
           </header>
           <div key={contentScopeKey} className="min-h-0 flex flex-1 flex-col">
             <SettingsScopeBoundary pathname={pathname}>
