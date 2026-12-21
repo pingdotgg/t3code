@@ -7,19 +7,24 @@ import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
 import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
 import {
+  absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
   safeDecodeURIComponent,
 } from "./markdownLinks.ts";
+import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
+import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { fileBasename } from "./path.ts";
 
 // Codex citations and follow-ups are read as the chip or label the reply shows, not as syntax.
+// Drive paths keep their backslashes as the reply's renderers do, so the same paths are files.
 const parser = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkEndAutolinksAtScriptPunctuation)
+  .use(remarkKeepWindowsPaths)
   .use(remarkCodexDirectives)
   .freeze();
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
@@ -167,6 +172,11 @@ export type SpeakEmoji = (emoji: string) => string | undefined;
 export interface ReadAloudWords {
   readonly math?: SpeakMath | undefined;
   readonly emoji?: SpeakEmoji | undefined;
+  /**
+   * The reply's host's `windowsDrivePaths` capability. On `false` a `C:\x` in prose shows as
+   * text, not as a file's chip, and is read as written.
+   */
+  readonly windowsDrivePaths?: boolean | undefined;
 }
 
 const EMOJI =
@@ -317,6 +327,17 @@ function sourceControlPlace(host: string, path: ReadonlyArray<string>) {
 const nodeText = (node: RootContent): string =>
   "children" in node ? node.children.map(nodeText).join("") : "value" in node ? node.value : "";
 
+function linkDefinitions(tree: Root) {
+  const definitions = new Map<string, string>();
+  const collect = (node: Root | RootContent) => {
+    if (node.type === "definition") {
+      if (!definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
+    } else if ("children" in node) for (const child of node.children) collect(child);
+  };
+  collect(tree);
+  return definitions;
+}
+
 // GFM shows the first definition of each referenced footnote. A reference inside a note
 // only counts if that note is shown too. Keep source order for jumps and highlighting.
 function visibleFootnotes(tree: Root) {
@@ -356,6 +377,16 @@ export function readAloudSpeech(
   markdown: string,
   skipCodeBlocks: boolean,
   words: ReadAloudWords = {},
+): ReadAloudSpeech {
+  return speechOf(markdown, skipCodeBlocks, words, true);
+}
+
+/** `prosePaths` says each bare path in prose as a file; without it they are read as written. */
+function speechOf(
+  markdown: string,
+  skipCodeBlocks: boolean,
+  words: ReadAloudWords,
+  prosePaths: boolean,
 ): ReadAloudSpeech {
   const speakMath = words.math;
   let text = "";
@@ -422,13 +453,15 @@ export function readAloudSpeech(
   };
   // A file's name and lines keep their place in its path. The words between them, such as
   // "line", are only said: they sit on the node's opening mark, which cues leave out.
-  const sayFile = (file: SpokenFile, node: Positioned): Run => {
+  const sayFileAt = (file: SpokenFile, start?: number, end?: number): Run => {
     const words = fileWords(file);
-    const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-    const parts =
-      start === undefined || end === undefined ? null : fileParts(markdown.slice(start, end), file);
-    if (start === undefined || !parts) return spread(words.join(" "), node);
+    if (start === undefined || end === undefined) return added(words.join(" "));
+    const parts = fileParts(markdown.slice(start, end), file);
+    // A reference link's path sits in its definition, so its name and lines spread over the link.
+    const spreadSources = parts
+      ? []
+      : spreadOver(words.filter((_, index) => index % 2 === 0).join(""), start + 1, end).sources;
+    let spreadAt = 0;
     if (words.length > 1) named.push({ start, end: start + 1 });
     const run: Run = { text: "", sources: [] };
     words.forEach((word, index) => {
@@ -437,12 +470,47 @@ export function readAloudSpeech(
         run.text += " ";
         run.sources.push(run.sources.at(-1) ?? start);
       }
-      const part = index % 2 ? undefined : parts[index / 2];
+      const part = index % 2 ? undefined : parts?.[index / 2];
       run.text += word;
       for (let at = 0; at < word.length; at++)
-        run.sources.push(start + (part ? part.start + at : 0));
+        run.sources.push(
+          index % 2 ? start : part ? start + part.start + at : (spreadSources[spreadAt++] ?? end),
+        );
     });
     return run;
+  };
+  const sayFile = (file: SpokenFile, node: Positioned) =>
+    sayFileAt(file, node.position?.start.offset, node.position?.end.offset);
+  const sayText = (run: Run, code: boolean) => {
+    const keys = sayAs(run, KEYS, sayKeys, named);
+    return !code && words.emoji ? sayAs(keys, EMOJI, words.emoji, named) : keys;
+  };
+  // A bare absolute path in prose shows as a file's chip, so it is said as one. `text` is a text
+  // node's own text, which is where the reply's renderers look for paths.
+  const sayProse = (text: Run): Run => {
+    const parts: Run[] = [];
+    let from = 0;
+    const source = (index: number) => {
+      const at = text.sources[index];
+      return at === undefined || at === ADDED ? undefined : at;
+    };
+    for (const { index, path } of absoluteFilePathMatches(text.text, words.windowsDrivePaths)) {
+      const file = spokenFile(path);
+      if (!file) continue;
+      const end = index + path.length;
+      const last = source(end - 1);
+      parts.push(
+        sayText(
+          { text: text.text.slice(from, index), sources: text.sources.slice(from, index) },
+          false,
+        ),
+        sayFileAt(file, source(index), last === undefined ? undefined : last + 1),
+      );
+      from = end;
+    }
+    if (!parts.length) return sayText(text, false);
+    parts.push(sayText({ text: text.text.slice(from), sources: text.sources.slice(from) }, false));
+    return concat(parts);
   };
   // A file's escaped name is said decoded; each of its words is cued by the whole name as shown.
   const sayUrl = (href: string, node: Positioned): Run => {
@@ -458,32 +526,42 @@ export function readAloudSpeech(
     if (said !== file) escapes.push({ start: from, end: from + file.length, text: file });
     return concat([spreadOver(said, from, from + file.length), spreadOver(words, start, from)]);
   };
-  const inline = (node: RootContent): Run => {
+  // `linked` is text in a link's label, which shows as the link and never as a chip of its own.
+  const inline = (node: RootContent, linked = false): Run => {
     if (node.type === "break" || (node.type === "html" && HTML_BREAK.test(node.value)))
       return added("\n");
     if (node.type === "html" || node.type === "image" || node.type === "imageReference")
       return added("");
     if (node.type === "inlineMath") return padded(spread(formula(node.value, node), node));
     // Files show as chips and bare addresses in full; both are read the way a person would say them.
-    if (node.type === "inlineCode") {
+    if (node.type === "inlineCode" && !linked) {
       const path = inlineCodeFilePathCandidate(node.value);
       const file = path ? spokenFile(path) : undefined;
       if (file) return sayFile(file, node);
     }
-    if (node.type === "link") {
+    const url =
+      node.type === "link"
+        ? node.url
+        : node.type === "linkReference"
+          ? definitions?.get(node.identifier)
+          : undefined;
+    if (url !== undefined) {
       const label = nodeText(node);
-      const file = isMarkdownFileLinkLabel(label, node.url) ? spokenFile(node.url) : undefined;
+      const file = isMarkdownFileLinkLabel(label, url) ? spokenFile(url) : undefined;
       if (file) return sayFile(file, node);
       const bare =
-        WEB_URL.test(node.url) && [label, `http://${label}`, `https://${label}`].includes(node.url);
-      if (bare) return padded(sayUrl(node.url, node));
+        WEB_URL.test(url) && [label, `http://${label}`, `https://${label}`].includes(url);
+      if (bare) return padded(sayUrl(url, node));
     }
-    if ("children" in node) return concat(node.children.map(inline));
-    if (node.type === "text" || node.type === "inlineCode") {
-      const keys = sayAs(located(markdown, node.value, node), KEYS, sayKeys, named);
-      const emoji = words.emoji;
-      return node.type === "text" && emoji ? sayAs(keys, EMOJI, emoji, named) : keys;
+    if ("children" in node) {
+      const label = linked || node.type === "link" || node.type === "linkReference";
+      return concat(node.children.map((child) => inline(child, label)));
     }
+    if (node.type === "text")
+      return linked || !prosePaths || insideAnchor?.(node)
+        ? sayText(located(markdown, node.value, node), false)
+        : sayProse(located(markdown, node.value, node));
+    if (node.type === "inlineCode") return sayText(located(markdown, node.value, node), true);
     return "value" in node ? located(markdown, node.value, node) : added("");
   };
   const block = (node: Root | RootContent, visible = true) => {
@@ -513,8 +591,14 @@ export function readAloudSpeech(
   const tree =
     used === mathParser ? parseMarkdownWithMath(markdown, mathParser) : parser.parse(markdown);
   used.runSync(tree, { value: markdown });
-  remarkGithubAlerts()(tree);
+  remarkGithubAlerts()(tree, markdown);
   const footnotes = markdown.includes("[^") ? visibleFootnotes(tree) : undefined;
+  const definitions = markdown.includes("]:") ? linkDefinitions(tree) : undefined;
+  // Text in a raw `<a>` is a link's label too, though no link node holds it.
+  const insideAnchor =
+    prosePaths && /<a[\s>]/i.test(markdown)
+      ? scanRawHtmlAnchors("html")(tree).insideAnchor
+      : undefined;
   block(tree);
   return { text, sources, blocks, formulas, named, escapes };
 }
@@ -749,6 +833,53 @@ function alignWords(spoken: ReadonlyArray<ComparedWord>, shown: ReadonlyArray<Co
     }
     return true;
   };
+  type ResyncBucket = { readonly positions: number[]; cursor: number };
+  // Fall back to a lazy `RESYNC_RUN`-gram index once linear resync scanning exceeds a small
+  // budget, keeping short/local resyncs allocation-free while preventing O(N * M) scans on long
+  // divergent replies. Keys hold only letters/digits, so spaces cannot collide, and cursors
+  // advance monotonically with `j`.
+  let resyncIndex: Map<string, ResyncBucket> | null = null;
+  let resyncSteps = 0;
+  const resyncKey = (words: ReadonlyArray<ComparedWord>, from: number) => {
+    let key = words[from]!.key;
+    for (let offset = 1; offset < RESYNC_RUN; offset++) key += ` ${words[from + offset]!.key}`;
+    return key;
+  };
+  const findResync = (from: number, after: number): number => {
+    if (from + RESYNC_RUN > spoken.length) {
+      for (let at = after + 1; at < shown.length; at++) {
+        if (agrees(from, at, RESYNC_RUN)) return at;
+      }
+      return -1;
+    }
+    if (resyncIndex === null) {
+      let at = after + 1;
+      for (; at < shown.length && resyncSteps < 256; at++) {
+        resyncSteps++;
+        if (agrees(from, at, RESYNC_RUN)) return at;
+      }
+      if (at >= shown.length) return -1;
+      resyncIndex = new Map();
+      for (let pos = after + 1; pos + RESYNC_RUN <= shown.length; pos++) {
+        const key = resyncKey(shown, pos);
+        const bucket = resyncIndex.get(key);
+        if (bucket) bucket.positions.push(pos);
+        else resyncIndex.set(key, { positions: [pos], cursor: 0 });
+      }
+    }
+    const bucket = resyncIndex.get(resyncKey(spoken, from));
+    if (bucket) {
+      while (bucket.cursor < bucket.positions.length && bucket.positions[bucket.cursor]! <= after) {
+        bucket.cursor++;
+      }
+      const match = bucket.positions[bucket.cursor];
+      if (match !== undefined) return match;
+    }
+    for (let at = Math.max(after + 1, shown.length - RESYNC_RUN + 1); at < shown.length; at++) {
+      if (agrees(from, at, RESYNC_RUN)) return at;
+    }
+    return -1;
+  };
   let i = 0;
   let j = 0;
   // A lone equal word is trusted only right after a match; elsewhere "the" would match anywhere.
@@ -759,9 +890,10 @@ function alignWords(spoken: ReadonlyArray<ComparedWord>, shown: ReadonlyArray<Co
       for (let skip = 0; skip <= distance && !next; skip++)
         if (agrees(i + skip, j + distance - skip, distance === 0 && synced ? 1 : 2))
           next = { i: i + skip, j: j + distance - skip };
-    if (!next)
-      for (let at = j + 1; at < shown.length && !next; at++)
-        if (agrees(i, at, RESYNC_RUN)) next = { i, j: at };
+    if (!next) {
+      const at = findResync(i, j);
+      if (at !== -1) next = { i, j: at };
+    }
     synced = next !== null;
     if (!next) {
       i++;
@@ -784,13 +916,27 @@ export interface ReadAloudShownOptions {
  * Formulas drawn as math show no words, so their TeX is left out of the match.
  */
 function alignShown(markdown: string, shown: string, options: ReadAloudShownOptions) {
-  const speech = readAloudSpeech(markdown, false);
+  // A bare path is matched as written: a renderer shows it whole or as a chip with no words, and
+  // the words said for it, such as "line", would match prose that happens to hold them.
+  const speech = speechOf(markdown, false, {}, false);
   const formulas = options.math ? markdownMathRanges(markdown) : [];
+  const overlapsFormula = (start: number, end: number) => {
+    if (formulas.length === 0 || !(start < end)) return false;
+    let low = 0;
+    let high = formulas.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (formulas[mid]!.end > start) high = mid;
+      else low = mid + 1;
+    }
+    const range = formulas[low];
+    return range !== undefined && range.start < end;
+  };
   const spoken = comparedWords(speech.text).map((word) => {
     const sources = speech.sources.slice(word.start, word.end).filter((at) => at !== ADDED);
     const sourceStart = Math.min(...sources);
     const sourceEnd = Math.max(...sources) + 1;
-    const drawn = formulas.some((range) => sourceStart < range.end && sourceEnd > range.start);
+    const drawn = overlapsFormula(sourceStart, sourceEnd);
     return { ...word, sourceStart, sourceEnd, drawn };
   });
   const shownWords = comparedWords(shown);
