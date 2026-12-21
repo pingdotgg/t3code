@@ -1196,9 +1196,10 @@ const make = Effect.gen(function* () {
         });
       } else if (file.skippedProviderInstances.length > 0) {
         settingsIssues = toSettingsIssues(file.skippedProviderInstances);
+        // Ids and schema messages are unbounded; `t3 doctor` names each one.
         yield* Effect.logWarning("skipped unreadable provider instances in settings.json", {
           path: settingsPath,
-          providerInstances: file.skippedProviderInstances,
+          count: file.skippedProviderInstances.length,
         });
       }
     }
