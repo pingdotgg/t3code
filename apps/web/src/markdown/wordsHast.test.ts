@@ -124,6 +124,22 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
+  it("keeps an escaped warning marker literal and ordinary warnings tagged", () => {
+    expect(wordsHtml("> \\[!WARNING\\]\n> Body text.")).toBe(
+      '<blockquote dir="ltr">\n<p>[!WARNING]\nBody text.</p>\n</blockquote>',
+    );
+    expect(wordsHtml("> [!WARNING]\n> Body text.")).toBe(
+      '<blockquote data-alert="warning" dir="ltr">\n<p>Body text.</p>\n</blockquote>',
+    );
+    // An escaped example in a list's code, or a quote earlier in the list, shifts no other quote.
+    expect(wordsHtml("- ```md\n  > \\[!WARNING\\]\n  ```\n\n> [!WARNING]\n> Real")).toContain(
+      'data-alert="warning"',
+    );
+    expect(wordsHtml("- > ordinary\n- > &#91;!WARNING&#93;\n  > Literal")).not.toContain(
+      "data-alert",
+    );
+  });
+
   it.each([
     [
       "<dl><dt>T1<dd>D1<dt>T2<dd>D2</dl>",

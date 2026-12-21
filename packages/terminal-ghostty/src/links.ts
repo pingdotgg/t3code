@@ -118,6 +118,12 @@ const RUSTC_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^ *--> )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+$`,
   "u",
 );
+// Crystal names each stack frame's source after `from` and before the method, e.g.
+// `  from my dir/r.cr:2:3 in 'f'`. The path runs to the line and column, spaces included.
+const CRYSTAL_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^ +from )(?! )(?:${BARE_CHAR}|[ /])+\.cr:\d+:\d+(?= in ')`,
+  "u",
+);
 // psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
 // The path runs to the line, spaces included.
 const PSQL_LOCATION_PATTERN = new RegExp(
@@ -132,7 +138,7 @@ const XMLLINT_LOCATION_PATTERN = new RegExp(
 );
 // libxslt's xsltproc names a stylesheet as given, e.g. `compilation error: file bad.xsl line 4 element bogus`.
 const XSLTPROC_FILE_PATTERN = new RegExp(
-  String.raw`(?<=^(?:compilation|runtime) error: file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+ element )`,
+  String.raw`(?<=^(?:compilation|runtime) error: file )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+ element )`,
   "u",
 );
 // hadolint names a Dockerfile as given, with the rule after the line, e.g. `Dockerfile:2 DL3014 warning: ...`.
@@ -202,6 +208,12 @@ const DOCUTILS_LOCATION_PATTERN = new RegExp(
 // The path runs to the line, spaces included.
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   String.raw`(?<=^possible bashism in )(?!\s)(?:${BARE_CHAR}|[ /])+?(?= line \d+ \()`,
+  "u",
+);
+// UBSan names the source as compiled, e.g. `my dir/u.c:4:7: runtime error: division by zero`.
+// The path runs to the line and column, spaces included.
+const UBSAN_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?!\s)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+:\d+(?=: runtime error: )`,
   "u",
 );
 // SWIG names an interface file or header as given, e.g. `m2.i:2: Error: Syntax error in input(1).`
@@ -977,6 +989,9 @@ function extractUnframedLinks(
     ? ROFF_LOCATION_PATTERN.exec(separatedLine)
     : null;
   const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
+  const ubsanFile = separatedLine.includes(": runtime error: ")
+    ? UBSAN_LOCATION_PATTERN.exec(separatedLine)
+    : null;
   const m4File = separatedLine.startsWith("m4:") ? M4_LOCATION_PATTERN.exec(separatedLine) : null;
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
   const rakuFrame =
@@ -1021,6 +1036,7 @@ function extractUnframedLinks(
     (roffFile?.[0].includes(" ") ? roffFile : null) ??
     (m4File?.[0].includes(" ") ? m4File : null) ??
     (swigFile?.[0].includes(" ") ? swigFile : null) ??
+    (ubsanFile?.[0].includes(" ") ? ubsanFile : null) ??
     (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
@@ -1086,6 +1102,10 @@ function extractUnframedLinks(
     continues || !separatedLine.includes("--> ")
       ? null
       : RUSTC_LOCATION_PATTERN.exec(separatedLine);
+  const crystalFile =
+    continues || !separatedLine.includes(" from ")
+      ? null
+      : CRYSTAL_LOCATION_PATTERN.exec(separatedLine);
   const psqlFile =
     continues || !separatedLine.startsWith("psql:")
       ? null
@@ -1133,6 +1153,7 @@ function extractUnframedLinks(
       ...(valgrindFrameFile ? [valgrindFrameFile] : []),
       ...(dExceptionFile ? [dExceptionFile] : []),
       ...(rustcFile ? [rustcFile] : []),
+      ...(crystalFile ? [crystalFile] : []),
       ...(psqlFile ? [psqlFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
       ...(xsltprocFile ? [xsltprocFile] : []),
