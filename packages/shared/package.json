@@ -34,6 +34,10 @@
       "types": "./src/authScopeOptions.ts",
       "import": "./src/authScopeOptions.ts"
     },
+    "./orchestrationV2ThreadShell": {
+      "types": "./src/orchestrationV2ThreadShell.ts",
+      "import": "./src/orchestrationV2ThreadShell.ts"
+    },
     "./orchestrationV2ThreadError": {
       "types": "./src/orchestrationV2ThreadError.ts",
       "import": "./src/orchestrationV2ThreadError.ts"

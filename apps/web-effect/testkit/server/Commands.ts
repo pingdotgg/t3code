@@ -4,13 +4,12 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
   OrchestrationV2DispatchCommandError,
-  type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
-import { latestUnheldRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import { isActivityRunForShell } from "@t3tools/shared/orchestrationV2ThreadShell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -64,59 +63,27 @@ const encodeModelSelection = Schema.encodeSync(Schema.toCodecJson(ModelSelection
   selection: ModelSelection,
 ) => (typeof OrchestrationV2ThreadShell.Encoded)["modelSelection"];
 
-// apps/server ProjectionStore's isInterruptibleRunForShell and isActivityRunForShell.
-const interruptible = (run: OrchestrationV2Run) =>
-  run.status === "preparing" || run.status === "starting" || run.status === "running";
-const active = (
-  run: OrchestrationV2Run,
-): run is OrchestrationV2Run & {
-  readonly status: "preparing" | "starting" | "running" | "waiting";
-} => interruptible(run) || run.status === "waiting";
-const newest = <Run extends OrchestrationV2Run>(runs: ReadonlyArray<Run>) =>
-  runs.toSorted((left, right) => right.ordinal - left.ordinal)[0] ?? null;
-
-/** The shell fields ProjectionStore derives from a thread's runs, messages and items. */
-const shellRunFields = (projection: OrchestrationV2ThreadProjection) => {
-  const latest = latestUnheldRun(projection.runs);
-  const activity = newest(projection.runs.filter(active));
-  const latestUserMessage = projection.messages
-    .filter((message) => message.role === "user")
-    .toSorted(
-      (left, right) =>
-        DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
-    )[0];
-  return {
-    latestRunId: latest?.id ?? null,
-    latestRunRequestedAt: latest?.requestedAt ?? null,
-    latestRunStartedAt: latest?.startedAt ?? null,
-    latestRunCompletedAt: latest?.completedAt ?? null,
-    activeRunId: newest(projection.runs.filter(interruptible))?.id ?? null,
-    activityRunStatus: activity?.status ?? null,
-    status: latest?.status ?? "idle",
-    latestUserMessageAt: latestUserMessage?.updatedAt ?? null,
-    visibleItemCount: projection.visibleTurnItems.length,
-  } satisfies Partial<OrchestrationV2ThreadShell>;
-};
-
 /**
- * The commands a server takes, applied as its projection applies them: a message becomes its
- * thread's next run and visible prompt, and the sidebar's commands change the shell. It keeps
- * receipts, so a command sent again is answered as before and not applied twice. A command no
- * story has needed yet is a miss: add it here, as the server applies it, when one does.
+ * Commands applied to each thread's projection as the server applies them; rows follow through the
+ * server's shared derivation. Receipts answer a resent command without applying it twice. A
+ * command no story has needed yet is a miss: add it, as the server applies it, when one does.
  */
 export const install = (
   ctx: ServerContext,
   { shell, threads }: { readonly shell: FakeShell; readonly threads: FakeThreads },
   options: CommandsOptions = {},
 ) => {
+  // A command changes the thread's record in its projection; its row follows from it.
   const changeThread = (
     threadId: string,
-    change: (current: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell,
-  ) => {
-    const current = shell.thread(threadId);
-    if (current === undefined) ctx.miss(`a command for unknown thread ${threadId}`);
-    else shell.updateThread(change(current));
-  };
+    change: (
+      current: OrchestrationV2ThreadProjection["thread"],
+    ) => OrchestrationV2ThreadProjection["thread"],
+  ) =>
+    threads.updateProjection(threadId, (projection) => ({
+      ...projection,
+      thread: change(projection.thread),
+    }));
 
   // apps/server Orchestrator.dispatchMessage: an idle thread starts the message's run at once;
   // a busy one queues it behind the active run.
@@ -129,7 +96,7 @@ export const install = (
       ctx.miss(`a message for unknown thread ${command.threadId}`);
       return;
     }
-    const queued = projection.runs.some(active);
+    const queued = projection.runs.some(isActivityRunForShell);
     const ordinal = projection.runs.length + 1;
     const runId = `${command.threadId}-run-${ordinal}`;
     const itemOrdinal =
@@ -181,9 +148,6 @@ export const install = (
         }),
       ],
     }));
-    const taken = threads.projection(command.threadId);
-    if (taken !== undefined)
-      changeThread(command.threadId, (current) => ({ ...current, ...shellRunFields(taken) }));
   };
 
   const apply = (command: OrchestrationV2Command) =>
@@ -193,7 +157,7 @@ export const install = (
           return takeMessage(command, now);
         case "thread.fork": {
           const source = shell.thread(command.sourceThreadId);
-          return shell.updateThread(
+          return shell.setRow(
             thread({
               id: command.targetThreadId,
               projectId: source?.projectId ?? "proj-1",
@@ -252,7 +216,7 @@ export const install = (
             updatedAt: now,
           }));
         case "thread.delete":
-          return shell.removeThread(command.threadId);
+          return threads.removeThread(command.threadId);
       }
       ctx.miss(`the command ${command.type}, which the fake server does not apply yet`);
     });
@@ -296,7 +260,7 @@ export const install = (
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
     });
-    shell.updateThread(launched);
+    shell.setRow(launched);
     return { threadId: launched.id, projection: threadProjection(launched), resumed: false };
   });
 

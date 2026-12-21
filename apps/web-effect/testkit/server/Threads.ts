@@ -10,6 +10,8 @@ import {
   RunId,
 } from "@t3tools/contracts";
 import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration";
+import { threadPullRequestsOf } from "@t3tools/client-runtime/thread-pull-requests";
+import { threadShellFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -59,16 +61,24 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
   const held = new Map<string, OrchestrationV2ThreadProjection>();
   const sequences = new Map<string, number>();
   const sequenceOf = (threadId: string) => sequences.get(threadId) ?? FIRST_SEQUENCE;
+  // A thread's projection starts from its row and timeline; the server's changes go to it, and
+  // its row follows, derived as ProjectionStore derives it.
   const projectionOf = (threadId: string): OrchestrationV2ThreadProjection | undefined => {
     const current = held.get(threadId);
-    const shellThread = shell.thread(threadId);
-    if (shellThread === undefined) return undefined;
-    const base = current ?? {
-      ...threadProjection(shellThread),
-      ...timelines[threadId]?.projection,
+    if (current !== undefined) return current;
+    const row = shell.thread(threadId);
+    return row === undefined
+      ? undefined
+      : { ...threadProjection(row), ...timelines[threadId]?.projection };
+  };
+
+  // Where the thread's older history starts, as every snapshot of it tells the page.
+  const historyOf = (threadId: string) => {
+    const earlier = timelines[threadId]?.earlier ?? [];
+    return {
+      historyCursor: earlier.length > 0 ? pageCursor(0) : null,
+      hasMoreHistory: earlier.length > 0,
     };
-    // The shell owns the thread's own fields, as a server projects both from the same events.
-    return { ...base, thread: threadProjection(shellThread).thread };
   };
 
   const loads = ctx.route(
@@ -80,13 +90,11 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
           ctx.miss(`thread snapshot of unknown thread ${threadId}`);
           return new Response("not found", { status: 404 });
         }
-        const earlier = timelines[threadId]?.earlier ?? [];
         return Response.json(
           encodeBoundedSnapshot({
             snapshotSequence: sequenceOf(threadId),
             projection,
-            historyCursor: earlier.length > 0 ? pageCursor(0) : null,
-            hasMoreHistory: earlier.length > 0,
+            ...historyOf(threadId),
             latestLocalTurnOrdinal: null,
           }),
         );
@@ -125,7 +133,12 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
         return [{ kind: "synchronized" }];
       }
       return [
-        { kind: "snapshot", snapshotSequence: sequenceOf(threadId), projection },
+        {
+          kind: "snapshot",
+          snapshotSequence: sequenceOf(threadId),
+          projection,
+          ...historyOf(threadId),
+        },
         { kind: "synchronized" },
       ];
     },
@@ -159,21 +172,40 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
     suggestions,
     /** A thread's projection as the server holds it now. */
     projection: projectionOf,
-    /** Changes a thread's projection and streams it to the thread's open subscriptions. */
+    /**
+     * Changes a thread's projection, streams it to the thread's open subscriptions, and streams its
+     * row as the projection now presents it.
+     */
     updateProjection: (
       threadId: string,
       update: (projection: OrchestrationV2ThreadProjection) => OrchestrationV2ThreadProjection,
     ) => {
       const current = projectionOf(threadId);
-      if (current === undefined) return;
+      if (current === undefined) {
+        ctx.miss(`a change to unknown thread ${threadId}`);
+        return;
+      }
       const next = update(current);
       const sequence = sequenceOf(threadId) + 1;
       held.set(threadId, next);
       sequences.set(threadId, sequence);
       streams.push(
-        [{ kind: "snapshot", snapshotSequence: sequence, projection: next }],
+        [
+          {
+            kind: "snapshot",
+            snapshotSequence: sequence,
+            projection: next,
+            ...historyOf(threadId),
+          },
+        ],
         (opened) => opened.threadId === threadId,
       );
+      shell.setRow(threadShellFromProjection(next, threadPullRequestsOf));
+    },
+    /** Deletes a thread: its projection and its row. */
+    removeThread: (threadId: string) => {
+      held.delete(threadId);
+      shell.removeRow(threadId);
     },
   };
 };

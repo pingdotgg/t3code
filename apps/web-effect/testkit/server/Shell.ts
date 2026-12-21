@@ -24,8 +24,9 @@ export interface ShellOptions {
 const encodeHttpShell = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
 
 /**
- * The shell as the server holds it. The page loads it over HTTP, then resumes the socket's stream
- * from that sequence; every change streams to open subscriptions.
+ * The shell as the server serves it. The page loads it over HTTP, then resumes the socket's stream
+ * from that sequence; every change streams to open subscriptions. A row starts as the story wrote
+ * it; once the server changes the thread, its row is the one `Threads` derives from the projection.
  */
 export const install = (ctx: ServerContext, options: ShellOptions = {}) => {
   let snapshot: OrchestrationV2ShellSnapshot = {
@@ -60,8 +61,8 @@ export const install = (ctx: ServerContext, options: ShellOptions = {}) => {
     current: () => snapshot,
     /** An active thread as the server holds it. */
     thread: find,
-    /** Replaces an active thread where it is (or adds it last) and streams the change. */
-    updateThread: (changed: OrchestrationV2ThreadShell) => {
+    /** Replaces a thread's row where it is (or adds it last) and streams the change. */
+    setRow: (changed: OrchestrationV2ThreadShell) => {
       const known = find(changed.id) !== undefined;
       snapshot = {
         ...snapshot,
@@ -73,8 +74,8 @@ export const install = (ctx: ServerContext, options: ShellOptions = {}) => {
         { kind: "thread.updated", sequence: next(), location: "active", thread: changed },
       ]);
     },
-    /** Deletes an active thread and streams its removal. */
-    removeThread: (threadId: string) => {
+    /** Removes a thread's row and streams its removal. */
+    removeRow: (threadId: string) => {
       const removed = find(threadId);
       if (removed === undefined) return;
       snapshot = {
