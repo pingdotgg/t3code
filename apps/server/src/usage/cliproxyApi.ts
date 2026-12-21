@@ -7,6 +7,7 @@ import {
   type UsageLimitSourceConfig,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -56,9 +57,11 @@ const AuthFileModels = Schema.Struct({
   models: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
 const ApiResponse = Schema.Struct({ status_code: Schema.Number, body: Schema.String });
+const isResetDelay = Schema.is(Schema.Int.check(Schema.isGreaterThan(0)));
 const CodexWindow = Schema.Struct({
   used_percent: Schema.Number,
   reset_at: Schema.optional(Schema.NullOr(Schema.Number)),
+  reset_after_seconds: Schema.optional(Schema.Unknown),
   limit_window_seconds: Schema.optional(Schema.Number),
 });
 const CodexUsage = Schema.Struct({
@@ -289,9 +292,12 @@ const CODEX_HUB: HubProvider = {
       : {}),
   }),
   read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
-    const [usage, available] = yield* Effect.all(
+    const [[usage, receivedAtMs], available] = yield* Effect.all(
       [
-        call(`${CODEX_BASE}/usage`).pipe(Effect.flatMap(decodeCodexUsage)),
+        call(`${CODEX_BASE}/usage`).pipe(
+          Effect.flatMap(decodeCodexUsage),
+          Effect.zip(Clock.currentTimeMillis),
+        ),
         credits(call).pipe(
           Effect.timeoutOption(OPTIONAL_HUB_CALL_TIMEOUT),
           Effect.map(Option.getOrUndefined),
@@ -304,7 +310,11 @@ const CODEX_HUB: HubProvider = {
       window
         ? {
             usedPercent: window.used_percent,
-            resetsAt: window.reset_at ?? null,
+            resetsAt:
+              window.reset_at ??
+              (isResetDelay(window.reset_after_seconds)
+                ? receivedAtMs / 1000 + window.reset_after_seconds
+                : null),
             ...(window.limit_window_seconds === undefined
               ? {}
               : { windowDurationMins: window.limit_window_seconds / 60 }),
