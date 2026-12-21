@@ -573,6 +573,28 @@ it.effect(
     ),
 );
 
+it.effect("dictation over a selected draft adds after it, as apps/web (#60867)", () =>
+  Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Ship"));
+    yield* play.mounted(MountPromptEditor, {
+      _tag: "Edited",
+      value: "Ship",
+      cursor: 0,
+      selectionEnd: 4,
+      textChanged: false,
+    });
+    yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+    yield* expectDraft(play, "Ship hello world");
+  }).pipe(
+    Effect.provide(
+      composerLayers({ voice: { activity: Stream.never, stop: Effect.succeed("hello world") } }),
+    ),
+  ),
+);
+
 // Two threads' composers on one page, as App keeps them, with the indicator App shows.
 const TwoThreadComposers = Html.component({
   name: "TwoThreadComposers",
