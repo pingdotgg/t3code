@@ -133,6 +133,8 @@ function importedPaths(
   const imported = new Set<string>();
   const scan = (line: string) => {
     if (!line.includes('"') && !line.includes("'")) return;
+    // Every IMPORT_SPECIFIER alternative needs one of these, so most JSX and string lines stop here.
+    if (!line.includes("from") && !line.includes("import") && !line.includes("require")) return;
     if (COMMENT_LINE.test(line)) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
