@@ -159,10 +159,22 @@ export function pullRequestMarkdownExtensions(
         url: changeRequest.url,
         autolinks: changeRequestReferenceAutolinker(changeRequest),
       },
+      imageAttributes: sourceControlClients.find(changeRequest.provider)?.imageAttributes,
       githubEmoji: changeRequest.provider === "github",
     };
     markdownExtensions.set(key, extensions);
   }
+  return extensions;
+}
+
+const issueExtensions = new Map<string, MarkdownExtensions>();
+
+/** What an issue body takes from its tracker: its image attribute lists. One object per tracker. */
+export function issueMarkdownExtensions(tracker: string): MarkdownExtensions {
+  const imageAttributes = sourceControlClients.find(tracker)?.imageAttributes;
+  if (imageAttributes === undefined) return NO_EXTENSIONS;
+  let extensions = issueExtensions.get(tracker);
+  if (extensions === undefined) issueExtensions.set(tracker, (extensions = { imageAttributes }));
   return extensions;
 }
 
@@ -171,11 +183,6 @@ const PREVIEW_MARKDOWN = {
   breaks: false,
   escapeHtml: false,
   insights: false,
-  extensions: NO_EXTENSIONS,
-};
-const GITHUB_PREVIEW_MARKDOWN = {
-  ...PREVIEW_MARKDOWN,
-  extensions: { githubEmoji: true },
 };
 
 /** Tags whose text a one-line preview keeps apart from its neighbours. */
@@ -233,6 +240,12 @@ function commentPreviewText(node: Nodes): string {
 }
 
 export function pullRequestCommentPreview(body: string, provider: string): string {
-  const options = provider === "github" ? GITHUB_PREVIEW_MARKDOWN : PREVIEW_MARKDOWN;
+  const options = {
+    ...PREVIEW_MARKDOWN,
+    extensions: {
+      imageAttributes: sourceControlClients.find(provider)?.imageAttributes,
+      githubEmoji: provider === "github",
+    },
+  };
   return commentPreviewText(wordsHast(body, options)).replace(/\s+/gu, " ").trim();
 }

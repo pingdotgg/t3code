@@ -261,6 +261,25 @@ describe("IssueDetailPanel", () => {
     }
   });
 
+  it("sizes a GitLab issue image from its attribute list instead of showing it", async () => {
+    setComments([]);
+    const original = { tracker: detail.tracker, body: detail.body };
+    Object.assign(detail, {
+      tracker: "gitlab",
+      body: "![shot](https://gitlab.com/a.png){width=364 height=600}\n\nAfter",
+    });
+    try {
+      await using screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+      );
+      await expect.element(page.getByText("After")).toBeVisible();
+      expect(screen.container.querySelector('[style*="width: 364px"]')).not.toBeNull();
+      expect(screen.container.textContent).not.toContain("{width");
+    } finally {
+      Object.assign(detail, original);
+    }
+  });
+
   it("offers the issue on GitHub when it fails to load", async () => {
     await using _screen = await render(
       <IssueDetailPanel

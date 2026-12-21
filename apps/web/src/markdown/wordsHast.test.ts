@@ -1,3 +1,4 @@
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
@@ -466,6 +467,21 @@ describe("wordsHast", () => {
     expect(html).toContain('<code data-inline-code="" dir="ltr">#13</code>');
     expect(html).toContain('src="https://forge.dev/api/attachments/1"');
     expect(html).toContain('href="https://forge.dev/api/attachments/2"');
+  });
+
+  it("sizes an image from GitLab's attribute list, and keeps an invalid list as text", () => {
+    const html = (markdown: string) =>
+      wordsHtml(markdown, {
+        extensions: { imageAttributes: sourceControlClients.find("gitlab")?.imageAttributes },
+      });
+    const sized = html("![a](https://x.dev/a.png){width=364 height=600px}\ntext");
+    expect(sized).toContain('width="364" height="600px"');
+    expect(sized).not.toContain("{");
+    expect(html("![a](https://x.dev/a.png){width=100 foo}")).toContain("{width=100 foo}");
+    expect(html("`![a](a.png){width=1}` {width=1}")).toContain("</code> {width=1}");
+    expect(html("![a](https://x.dev/a.png)\\{width=1}")).toContain("{width=1}");
+    expect(html("![a](https://x.dev/a.png){width=1<!--x-->00}")).not.toContain('width="');
+    expect(html("-      ![a](https://x.dev/a.png){width=120}")).toContain('width="120"');
   });
 
   it("renders math as SVG, and keeps money as text", () => {

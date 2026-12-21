@@ -11,6 +11,7 @@ import {
   resolveChangeRequestMediaUrl,
   resolveRelativeArtifactLink,
 } from "@t3tools/client-runtime/pull-request-references";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
@@ -38,6 +39,7 @@ import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
+import { markdownWithoutImageAttributes } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
@@ -338,7 +340,11 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     [navigation, environmentId, projectId, props.artifactUrl, resolveUrl],
   );
 
-  const expanded = useMemo(() => expandGithubEmojiAliases(props.text), [props.text]);
+  const imageAttributes = sourceControlClients.find(changeRequest?.provider ?? "")?.imageAttributes;
+  const expanded = useMemo(() => {
+    const text = expandGithubEmojiAliases(props.text);
+    return imageAttributes ? markdownWithoutImageAttributes(text, imageAttributes) : text;
+  }, [props.text, imageAttributes]);
   const segments = useMemo(
     () => splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, resolveUrl),
     [expanded, resolveUrl],

@@ -136,6 +136,13 @@ export interface SourceControlMediaUrl {
   readonly immutable?: true;
 }
 
+export interface ImageAttributes {
+  /** How much of the text the attribute list takes up. */
+  readonly length: number;
+  readonly width?: string;
+  readonly height?: string;
+}
+
 export interface ReferenceAutolink {
   /** Where `text` starts in the string that was searched. */
   readonly index: number;
@@ -378,6 +385,11 @@ export interface SourceControlDefinition {
    * repository's web URL rather than its origin.
    */
   readonly isRepositoryRelativePath?: (path: string) => boolean;
+  /**
+   * Reads the attribute list this host allows directly after a Markdown image, as GitLab's
+   * `{width=300 height=200}`. Null when `text` does not start with a valid one.
+   */
+  readonly imageAttributes?: (text: string) => ImageAttributes | null;
   /** True when the host's change request activity carries no review verdicts, so who approved is unknown. */
   readonly omitsReviewVerdicts?: boolean;
   /** Where the host lists a change request's checks. Absent means the change request's own page. */
