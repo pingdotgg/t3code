@@ -275,9 +275,9 @@ export class Turns extends Context.Service<
 const fromPill = (text: string, answerOnScreen: boolean) =>
   `[Said or typed in the Tandem pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act. Your reply is shown under the pill: when you did what I asked, reply only "Done." and don't describe it. Answer in a sentence or two only when I asked a question or you need something from me.${answerOnScreen ? ON_SCREEN : ""}]\n\n${text}`;
 
-// Readability comes first: unboxed outlined words in empty space, never over text.
+// Readability comes first: words on a glass platter in empty space, never over text.
 const ON_SCREEN =
-  ' When I ask about something specific on screen, also draw the answer beside it so I can read it at a glance: find empty space next to that element, never over existing text, and draw a few short lines with `label X Y "words" style title2 bold outline wrap W id answer`, then an `arrow` to the line or element it is about. Draw a box behind the words (`on COLOUR`) only when there is no clear space. Clear your previous answer first with `clear answer`. A short reply to a general question stays under the pill only.';
+  ' When I ask about something specific on screen, show the answer on screen beside it instead of only under the pill: find empty space next to that element, never over existing text, draw a `platter X Y W H id answer-card` sized to fit, put the answer on it as one or a few short `label X Y "words" style title3 id answer` lines inside the platter, and add an `arrow` to the line or element it is about when that helps. Clear the previous answer first with `clear answer-card` and `clear answer`. Then reply under the pill with only a short title of a few words, not the answer again. A short reply to a general question stays under the pill only.';
 
 const makeTurns = Effect.fn("Turns.make")(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;

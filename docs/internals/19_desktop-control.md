@@ -59,10 +59,11 @@ later keeps its notice in the file that holds it.
 ## Answers on screen
 
 With `tandemAnswerOnScreen` on, the pill's prompt asks the agent to draw answers about something on
-screen beside it as well as replying under the pill. Readability decides the shape: a `label` with
-`outline` (a thick contrasting stroke and strong shadow, no box) in empty space, never over text,
-with an arrow. Unboxed words with only the default soft shadow blended into text behind them, and
-platters blurred them; a box (`on COLOUR`) is the fallback when there is no clear space.
+screen beside it, with only a short title under the pill. As in Skydive, the words sit on a Liquid
+Glass `platter` in empty space, never over text, with an arrow when it helps. Platters are AppKit
+subviews and their layers stack above hand-added ink layers, so the helper sets their `zPosition`
+to -1; without it a label drawn on a platter rendered under the glass and blurred. Unboxed words
+with the default soft shadow blend into text behind them; `outline` is the option for those.
 
 ## Memory
 

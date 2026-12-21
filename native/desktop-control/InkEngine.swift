@@ -701,6 +701,9 @@ final class LocalAnnotationBoard {
     nodes.append(node)
     if let platterView = node.platterView {
       rootView.addSubview(platterView)
+      // Subview layers land above the hand-added ink layers, so words drawn on a platter would sit
+      // under the glass and blur. Glass stays at the back; labels and arrows draw on top of it.
+      platterView.layer?.zPosition = -1
       // Keep interactive platters clickable unless pointerPassthrough is active.
       panel.ignoresMouseEvents = false
     } else {

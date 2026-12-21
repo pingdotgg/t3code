@@ -257,7 +257,7 @@ function LabsSettings() {
           title={m(msg`Beta: ${{ feature: m(msg("Tandem answers on screen")) }}`)}
           footer={m(
             msg(
-              "When you ask the pill about something on your screen, the answer is also drawn beside it in large outlined text, with an arrow to what it's about. Short answers to general questions stay under the pill.",
+              "When you ask the pill about something on your screen, the answer is drawn on a glass card beside it, with an arrow to what it's about. Short answers to general questions stay under the pill.",
             ),
           )}
         >
