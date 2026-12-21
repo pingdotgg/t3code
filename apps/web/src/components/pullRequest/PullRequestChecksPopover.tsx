@@ -186,7 +186,16 @@ export function PullRequestChecksPopover({
   const gt = useGT();
   const resolve = useMessages();
   const [side, setSide] = useState<"top" | "bottom">("bottom");
-  const presentation = pullRequestChecksStatePresentation(checksState, resolve);
+  const awaitingActionOnly =
+    checksState === "pending" &&
+    !stale &&
+    checks !== undefined &&
+    !checks.some((check) => check.status === "pending") &&
+    checks.some((check) => pullRequestCheckNeedsAction(check, provider));
+  const basePresentation = pullRequestChecksStatePresentation(checksState, resolve);
+  const presentation = awaitingActionOnly
+    ? { ...basePresentation, label: resolve(msg("Awaiting action")) }
+    : basePresentation;
   const summary =
     checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve, provider);
   const countLabel =
