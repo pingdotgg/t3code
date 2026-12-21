@@ -29,6 +29,7 @@ const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
   idea: ["IntelliJ IDEA", "IntelliJ IDEA CE", "IntelliJ IDEA Ultimate"],
   pycharm: ["PyCharm", "PyCharm CE"],
   rider: ["Rider", "JetBrains Rider"],
+  zed: ["Zed", "Zed Preview", "Zed Nightly", "Zed Dev"],
 };
 
 // Prefix-only matches could select Insiders when resolving stable VS Code.
@@ -170,6 +171,16 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
               ]),
         );
       }
+    }
+    if (editor.id === "zed") {
+      // Channel before folder: a user-folder Preview must not shadow a system-wide stable Zed.
+      const channel = (cli: string) => {
+        const bundle = path.basename(path.dirname(path.dirname(path.dirname(cli))));
+        return names.findIndex(
+          (name) => bundle === `${name}.app` || isVersionedBundle(bundle, name),
+        );
+      };
+      candidates.sort((a, b) => channel(a) - channel(b));
     }
     if (home && jetbrains) {
       toolbox = {

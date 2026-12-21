@@ -194,7 +194,8 @@ export function evaluatePullRequestInbox(input: {
       ...Object.fromEntries(
         Object.entries(digests)
           .filter(([key]) => key !== "$blockers")
-          .slice(-63),
+          // Keep a full page of GitHub comments independently of the blocker digest.
+          .slice(-100),
       ),
       ...(digests["$blockers"] === undefined ? {} : { $blockers: digests["$blockers"] }),
     },

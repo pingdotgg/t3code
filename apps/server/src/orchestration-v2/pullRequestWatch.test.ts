@@ -1214,10 +1214,11 @@ describe("inbox feedback", () => {
       url: "https://github.com/o/r/pull/1",
     };
     const old = remark("reviewer", "2026-10-01T12:00:00.000Z", "Please fix this.");
+    const rest = Array.from({ length: 99 }, (_, i) => ({ ...old, id: String(i) }));
     const baseline = evaluatePullRequestInbox({
       watch: watch({ inbox: {} }),
       detail: pr,
-      remarks: [old],
+      remarks: [old, ...rest],
       now,
       settings,
     });
@@ -1226,7 +1227,7 @@ describe("inbox feedback", () => {
     const changed = evaluatePullRequestInbox({
       watch: baseline.next,
       detail: pr,
-      remarks: [edited],
+      remarks: [edited, ...rest],
       now,
       settings,
     });
@@ -1235,7 +1236,7 @@ describe("inbox feedback", () => {
       evaluatePullRequestInbox({
         watch: changed.next,
         detail: pr,
-        remarks: [edited],
+        remarks: [edited, ...rest],
         now,
         settings,
       }).notice,
