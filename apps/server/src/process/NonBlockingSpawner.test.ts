@@ -171,6 +171,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           `${root}/fresh/tool/x`,
           [Redacted.make("invalid\0argument")],
         ),
+        "a NUL cwd": ChildProcess.make("true", [], { cwd: `${root}/invalid\0cwd` }),
+        "a NUL env value takes precedence over ENOTDIR": ChildProcess.make(
+          `${root}/fresh/tool/x`,
+          [],
+          { env: { INVALID: "invalid\0value" } },
+        ),
+        "a NUL env key takes precedence over a missing command": ChildProcess.make(
+          "t3code-missing-command",
+          [],
+          { env: { "INVALID\0KEY": "1" } },
+        ),
         "a missing command in a cwd": ChildProcess.make("t3code-missing-command", [], {
           cwd: root,
         }),
@@ -224,6 +235,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         ChildProcess.make("printf", ["a"], { cwd: directory }).pipe(
           ChildProcess.pipeTo(ChildProcess.make("cat", [], { cwd: directory })),
         ),
+        ChildProcess.make("true", [], {
+          cwd: directory,
+          env: { "INVALID\0KEY": undefined },
+        }),
       ];
       yield* Effect.forEach(commands, (command) =>
         ChildProcessSpawner.ChildProcessSpawner.use((spawner) => spawner.exitCode(command)).pipe(
@@ -232,7 +247,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       ).pipe(Effect.provide(NonBlockingSpawner.layer.pipe(Layer.provide(recording))));
 
       expect(received.map((command) => [command.command, command.options.cwd])).toEqual(
-        Array.from({ length: 6 }, () => ["/usr/bin/env", undefined]),
+        Array.from({ length: 7 }, () => ["/usr/bin/env", undefined]),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
