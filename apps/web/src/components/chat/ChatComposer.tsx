@@ -2706,6 +2706,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             promptRef.current !== snapshot.value
           )
             return false;
+          // Sending /fork refuses a draft with attachments or context; the menu matches it.
+          if (item.command === "fork") {
+            const draft = getComposerDraft(composerDraftTarget);
+            if (
+              (draft && composerDraftHasUserContent({ ...draft, prompt: "" })) ||
+              countPreparingComposerImages(composerDraftTargetKey) > 0
+            )
+              return false;
+          }
           const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "");
           if (applied) setComposerHighlightedItemId(null);
           return applied;
