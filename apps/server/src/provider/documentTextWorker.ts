@@ -918,6 +918,16 @@ function isMathmlAccent(script: XmlNode, override: string | undefined) {
   return MATHML_ACCENTS.has(symbol);
 }
 
+function isMathmlOverline(script: XmlNode, override: string | undefined) {
+  if (!isMathmlAccent(script, override)) return false;
+  // Check the whole mark so a bar with its own subscript doesn't lose that subscript.
+  const [mark, more] = text(script)
+    .filter((part) => !isMathBoundary(part) && (typeof part !== "string" || part.trim() !== ""))
+    .take(2)
+    .toArray();
+  return typeof mark === "string" && more === undefined && /^[¯‾ˉ\u0304\u0305]$/u.test(mark.trim());
+}
+
 function mathmlLimitOperator(base: XmlNode) {
   const token = mathmlToken(base);
   const [value] = token?.children ?? [];
@@ -985,7 +995,14 @@ function formatMathmlExpression(
   let upperAccent = false;
   if (node.name === "munder" || node.name === "mover" || node.name === "munderover") {
     limitOperator = mathmlLimitOperator(left);
-    if (!limitOperator) return;
+    if (!limitOperator) {
+      // A trailing bar alone makes 0.1 overline(23) and 0.12 overline(3) both read as 0.123¯.
+      if (node.name === "mover" && isMathmlOverline(right, node.attrs.accent)) {
+        node.mathExpression = true;
+        node.children = ["overline(", left, ")"];
+      }
+      return;
+    }
     // Inline movable limits are scripts even if their marks would otherwise be accents.
     const base = mathmlToken(left);
     const movable =
@@ -4276,7 +4293,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       }
     } else if (extension === ".epub") {
       const rootfileAttrs = all(read("META-INF/container.xml"), "rootfile").next().value?.attrs;
-      let rootfile = rootfileAttrs?.["full-path"];
+      const fullPath = rootfileAttrs?.["full-path"] ?? "";
+      let rootfile = fullPath.trim();
       if (!rootfile) {
         if (!notes.length) skip("EPUB package");
         yield* notes;
@@ -4285,14 +4303,24 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const mediaType = rootfileAttrs?.["media-type"]?.trim().toLowerCase();
       const hasLazyPackage = (name: string) =>
         (!mediaType || mediaType === "application/oebps-package+xml") && hasEpubTextPart(name);
-      try {
-        const decoded = decodeURIComponent(rootfile);
-        if (files.has(decoded) || hasLazyPackage(decoded)) rootfile = decoded;
-        else if (!has(rootfile) && !hasLazyPackage(rootfile)) {
-          const normalized = NodePath.posix.normalize(decoded);
-          if (files.has(normalized) || hasLazyPackage(normalized)) rootfile = normalized;
-        }
-      } catch {}
+      const hasPackage = (name: string) => has(name) || hasLazyPackage(name);
+      const resolvePackage = (name: string) => {
+        try {
+          const decoded = decodeURIComponent(name);
+          if (files.has(decoded) || hasLazyPackage(decoded)) return decoded;
+          if (!hasPackage(name)) {
+            const normalized = NodePath.posix.normalize(decoded);
+            if (files.has(normalized) || hasLazyPackage(normalized)) return normalized;
+          }
+        } catch {}
+        return name;
+      };
+      rootfile = resolvePackage(rootfile);
+      // The padding can belong to the ZIP entry name itself.
+      if (fullPath !== rootfile && !hasPackage(rootfile)) {
+        const literal = resolvePackage(fullPath);
+        if (hasPackage(literal)) rootfile = literal;
+      }
       if (hasLazyPackage(rootfile)) await loadEpubTextPart(rootfile);
       const packageXml = read(rootfile);
       const packageDir = NodePath.posix.dirname(rootfile);
