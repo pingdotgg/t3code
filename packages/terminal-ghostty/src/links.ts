@@ -709,7 +709,7 @@ function collectMatches(
         ? NAME_BEFORE_TEXT_PATTERN.exec(text)?.[0]
         : undefined;
     const afterPath = line.slice(start + trimmed.length);
-    const before = line.slice(start >= rowStart ? rowStart : 0, start);
+    const before = line.slice(rowStart, start);
     const position =
       kind === "path" && !/:\d+(?:-\d+)?$/u.test(trimmed)
         ? quotedPath !== undefined
@@ -941,15 +941,12 @@ function extractUnframedLinks(
   // Bound speculative parsing on wrapped output. Ordinary paths and URLs have no such limit.
   const scanDiagnostics = line.length <= 4096;
   const diagnosticOffset = scanDiagnostics ? (PIPE_PREFIX.exec(line)?.[0].length ?? 0) : 0;
-  const diagnosticRow = diagnosticOffset > 0 ? line.slice(diagnosticOffset) : line;
+  const diagnosticRow = line.slice(diagnosticOffset);
   const firstLocation = scanDiagnostics ? LOCATION.exec(diagnosticRow) : null;
-  const firstLocationIndex = firstLocation ? diagnosticOffset + firstLocation.index : -1;
   const firstMatch = scanDiagnostics
     ? diagnosticPath(diagnosticRow, continues, firstLocation)
     : undefined;
-  const first = firstMatch
-    ? { ...firstMatch, index: firstMatch.index + diagnosticOffset }
-    : undefined;
+  const first = firstMatch && { ...firstMatch, index: diagnosticOffset + firstMatch.index };
   const diagnostics = first ? [first] : [];
   if (scanDiagnostics && !continues && line.includes(" line ")) {
     for (const later of laterLineDiagnostics(line)) {
@@ -981,7 +978,10 @@ function extractUnframedLinks(
   candidates.push(...diagnostics.filter((diagnostic) => !spaced.includes(diagnostic)));
   for (const match of separatedLine.matchAll(FILE_PATH_PATTERN)) {
     // The first location needs diagnostic context. Later references can be just `name.ext:line: `.
-    if (match.groups?.reference && (firstLocationIndex < 0 || match.index <= firstLocationIndex))
+    if (
+      match.groups?.reference &&
+      (!firstLocation || match.index <= diagnosticOffset + firstLocation.index)
+    )
       continue;
     candidates.push(match);
   }
