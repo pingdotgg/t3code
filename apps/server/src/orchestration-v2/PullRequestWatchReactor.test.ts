@@ -794,14 +794,18 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
-  it.effect.each(["forgejo", "github"] as const)(
-    "polls running checks only without a live feed, even with cached PR detail: %s",
-    (kind) =>
+  it.effect.each([
+    { kind: "forgejo", restart: false },
+    { kind: "github", restart: false },
+    { kind: "github", restart: true },
+  ] as const)(
+    "polls running checks only without a live feed, even with cached PR detail: $kind, restart $restart",
+    ({ kind, restart }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const threadId = ThreadId.make(`watch-${kind}-checks`);
-        const projectId = ProjectId.make(`watch-${kind}-project`);
+        const threadId = ThreadId.make(`watch-${kind}-checks-${restart}`);
+        const projectId = ProjectId.make(`watch-${kind}-project-${restart}`);
         const live = kind === "github";
         const at = "2026-10-01T00:00:00.000Z";
         const project = {
@@ -838,6 +842,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             threadId,
             ...key,
             watching,
+            ...(watching && restart && { checksPending: true, pendingGateChecksAtStart: ["ci"] }),
             link: { url, source: "agent" },
           });
         const watch = Effect.map(
@@ -910,16 +915,23 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           orchestrator.getThreadRecords(threadId, ["messages"]),
           ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
         );
+        if (restart) {
+          // The reactor missed registration. Its first sweep has no fingerprint
+          // and the cached detail predates the rerun on this same head.
+          status = "success";
+          yield* service.detail({ projectId, ...key, allowStale: false });
+          status = "pending";
+          yield* setWatching(true);
+        }
         yield* reactor.start();
-        // A watch started between sweeps sees a review and a still-running job.
         yield* TestClock.adjust("10 seconds");
-        yield* setWatching(true);
+        if (!restart) yield* setWatching(true);
         yield* TestClock.adjust("33 seconds");
         yield* worker.drain();
         assert.isTrue((yield* watch)?.checksPending);
         assert.deepEqual(yield* summaries, ["#470: new comments"]);
         assert.equal(probes, live ? 0 : 1);
-        assert.equal(details, 1);
+        assert.equal(details, restart ? 2 : 1);
         // Only the commit status changes. At t=60 the detail cached at t=10 is still valid.
         status = "success";
         yield* TestClock.adjust("17 seconds");

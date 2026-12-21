@@ -216,10 +216,12 @@ const make = Effect.gen(function* () {
           }),
         );
         const current = (checks?.checks ?? []).filter((check) => check.placeholder !== true);
-        const required = current.filter((check) => check.required === true);
-        const gate = required.length > 0 ? required : current;
-        pendingGateChecksAtStart = gate
-          .filter((check) => check.status === "pending")
+        const hasRequired = current.some((check) => check.required === true);
+        const pending = current.filter(
+          (check) => check.status === "pending" || check.status === "action-required",
+        );
+        pendingGateChecksAtStart = pending
+          .filter((check) => !hasRequired || check.required === true)
           .map((check) => check.name);
         if (
           read?.checksState === "passing" &&
@@ -227,10 +229,7 @@ const make = Effect.gen(function* () {
         ) {
           checksStateAtStart = "failing";
           checksPendingAtStart = false;
-        } else if (
-          read?.checksState === "passing" &&
-          current.some((check) => check.status === "pending" || check.status === "action-required")
-        ) {
+        } else if (read?.checksState === "passing" && pending.length > 0) {
           checksStateAtStart = "pending";
           checksPendingAtStart = true;
         }
