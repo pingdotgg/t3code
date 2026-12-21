@@ -14,6 +14,12 @@ The app remembers your choices on this device. New environments appear by defaul
 - **Mobile**: **New thread** uses the current, filtered, or last-opened project. Disable **Settings → General → Use last project** to pick every time.
 - **Defaults**: New threads inherit your last model and mode unless the project sets its own model default.
 
+### Choose a starting branch for new worktrees
+
+In **Settings → Worktrees**, select a project and set **Default base branch**. For example, choose `develop` to start new worktrees there even when the repository defaults to `main`. **Start from remote** controls whether to use the latest remote commit.
+
+You can pick a different branch for one thread in the composer. If the saved branch disappears, choose another branch before sending again. Select **Automatic** in Settings to follow the repository’s default branch again.
+
 ### Start without a project
 
 Threads don't require a project. Pick **No project** (or press `mod+alt+n` on web/desktop) to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
