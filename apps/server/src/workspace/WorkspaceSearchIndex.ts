@@ -911,6 +911,8 @@ const joinEntryPath = (directory: string, name: string) =>
  * fff skips symlinks, and `followSymlinks` drops file links, dedupes folder links, and walks out
  * of the workspace. So links are read from the folders fff already indexed (ignore rules applied),
  * without descending into them, and kept only when they resolve inside the workspace.
+ *
+ * Untraced: it runs once per indexed folder, under `WorkspaceSearchIndex.scanSymlinkEntries`' span.
  */
 const scanDirectory = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
