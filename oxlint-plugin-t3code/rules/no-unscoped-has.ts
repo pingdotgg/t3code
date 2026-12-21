@@ -15,8 +15,7 @@ const QUOTED_PATTERN = /(["'])(?:\\.|(?!\1).)*\1/gu;
 
 // These style another element than the one with the :has(), e.g. [.x:has(...)~&].
 const GROUP_HAS_PREFIX_PATTERN = /(?:^|:)(?:group|peer)-has-$/u;
-// From the end of a :has() to a later sibling "&", past the other parts of its element.
-const SIBLING_PATTERN = /^[^_>+~,]*_*[~+]_*&/u;
+const SIBLING_PATTERN = /^_*[~+]_*&/u;
 const NEGATED_POSITION_PATTERN = /:not\([^()]*:(?:empty|(?:first|last|only|nth)-)/u;
 
 const VARIANT_END_PATTERN = /^(?:\/[\w-]+)?:/u;
@@ -146,12 +145,26 @@ function findUnscopedHasVariants(text: string): string[] {
   return offenders;
 }
 
-/** The arguments of each :has() on an element that has "&" as a later sibling. */
-function siblingHasArguments(group: string): string[] {
-  return [...group.matchAll(/:has\(/gu)].flatMap(({ index }) => {
-    const end = closingParen(group, index + ":has".length);
-    return SIBLING_PATTERN.test(group.slice(end + 1)) ? [group.slice(index, end)] : [];
-  });
+/** The compounds that have "&" as a later sibling, e.g. ".x:has(.y)" of ".x:has(.y)~&". */
+function siblingCompounds(group: string): string[] {
+  const compounds: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < group.length; index++) {
+    const char = group[index] ?? "";
+    if (char === "(" || char === "[") depth++;
+    else if (char === ")" || char === "]") depth--;
+    else if (depth > 0) continue;
+    else if (SIBLING_PATTERN.test(group.slice(index))) compounds.push(group.slice(start, index));
+    else if (/[_>+~,]/u.test(char)) start = index + 1;
+  }
+  return compounds;
+}
+
+function hasArguments(compound: string): string[] {
+  return [...compound.matchAll(/:has\(/gu)].map(({ index }) =>
+    compound.slice(index, closingParen(compound, index + ":has".length)),
+  );
 }
 
 function findNegatedPositionVariants(text: string): string[] {
@@ -160,9 +173,10 @@ function findNegatedPositionVariants(text: string): string[] {
     .split(/\s+/u)
     .flatMap((token) => variantGroups(token))
     .filter(({ prefix, group }) =>
-      (GROUP_HAS_PREFIX_PATTERN.test(prefix) ? [group] : siblingHasArguments(group)).some(
-        (argument) => NEGATED_POSITION_PATTERN.test(argument),
-      ),
+      (GROUP_HAS_PREFIX_PATTERN.test(prefix)
+        ? [group]
+        : siblingCompounds(group).flatMap(hasArguments)
+      ).some((argument) => NEGATED_POSITION_PATTERN.test(argument)),
     )
     .map(({ prefix, group }) => `${prefix}[${group}]`);
 }

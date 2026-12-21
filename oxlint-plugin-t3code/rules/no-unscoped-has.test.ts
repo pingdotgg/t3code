@@ -45,10 +45,10 @@ describe("t3code/no-unscoped-has", () => {
 
   rule.invalid(
     "reports a negated position in the :has() of another element",
-    `const className = "group-has-[[data-x]:not(:empty)]/row:p-2 [.x:has(>a:not(:first-child))~&]:p-2";`,
+    `const className = "group-has-[[data-x]:not(:empty)]/row:p-2 [.x:has(>a:not(:first-child)):has(>b)~&]:p-2";`,
     (output) => {
       assert.match(output, /group-has-\[\[data-x\]:not\(:empty\)\]/);
-      assert.match(output, /\[\.x:has\(>a:not\(:first-child\)\)~&\]/);
+      assert.match(output, /\[\.x:has\(>a:not\(:first-child\)\):has\(>b\)~&\]/);
     },
   );
 
