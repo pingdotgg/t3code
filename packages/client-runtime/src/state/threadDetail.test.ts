@@ -985,6 +985,7 @@ it("keeps unchanged history rows out of structural updates during a turn", () =>
   const registry = AtomRegistry.make();
   registry.mount(details.quietThreadAtom(ref));
   registry.mount(details.quietVisibleTurnItemsAtom(ref));
+  registry.mount(details.runStopAtom(ref));
   const quiet = registry.get(details.quietVisibleTurnItemsAtom(ref));
   const updates = [
     checkpointCaptured(1),
@@ -1000,6 +1001,7 @@ it("keeps unchanged history rows out of structural updates during a turn", () =>
     );
     registry.get(details.quietThreadAtom(ref));
     registry.get(details.quietVisibleTurnItemsAtom(ref));
+    registry.get(details.runStopAtom(ref));
     expect(reads, "structural updates rescanned unchanged history rows").toBeLessThanOrEqual(2);
   }
   const rows = registry.get(details.quietVisibleTurnItemsAtom(ref));
@@ -1022,6 +1024,7 @@ it("matches fresh structure readers and notifies like them across active-turn up
   ) => ({
     quiet: r.get(details.quietThreadAtom(ref)),
     rows: r.get(details.quietVisibleTurnItemsAtom(ref)),
+    stop: r.get(details.runStopAtom(ref)),
     mutation: r.get(details.workspaceMutationIdAtom(ref)),
     fork: r.get(details.latestForkTargetAtom(ref)),
   });
@@ -1033,6 +1036,7 @@ it("matches fresh structure readers and notifies like them across active-turn up
   registry.mount(details.quietThreadAtom(ref));
   registry.mount(details.workspaceMutationIdAtom(ref));
   registry.mount(details.latestForkTargetAtom(ref));
+  registry.mount(details.runStopAtom(ref));
   registry.subscribe(details.quietVisibleTurnItemsAtom(ref), () => rowNotifications++);
   const replace = (item: OrchestrationV2TurnItem) => ({
     id: EventId.make(`replace-${item.id}`),
