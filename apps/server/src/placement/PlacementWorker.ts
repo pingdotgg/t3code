@@ -729,8 +729,26 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
   });
 
   const waitingForCapacity = new Map<ThreadId, RunId>();
-  /** Runs whose account takes no next turn and that already have a `/compact` queued behind them. */
-  const handedOver = new Set<RunId>();
+  /**
+   * The account each thread was handed over off, with its `/compact` queued: one per thread until
+   * that account takes work again, so the `/compact` run and wakes there queue no more.
+   */
+  const handovers = new Map<ThreadId, ModelSelection>();
+  const handedOverFrom = (thread: OrchestrationV2ThreadShell) => {
+    const from = handovers.get(thread.id);
+    return from !== undefined && sameEntry(from, thread.modelSelection);
+  };
+  // The failure move below skips these threads, so they keep waiting for the reset instead.
+  const movesNow = (thread: OrchestrationV2ThreadShell, nowMs: number) =>
+    thread.pendingRuntimeRequest === null &&
+    thread.settledOverride !== "settled" &&
+    (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs);
+  // A continuation is refused while anything is queued, so such a thread keeps waiting instead.
+  const hasQueuedRun = (thread: OrchestrationV2ThreadShell) =>
+    projections.getThreadRecords(thread.id, ["runs"]).pipe(
+      Effect.map(({ runs }) => runs.some((run) => run.status === "queued")),
+      Effect.orElseSucceed(() => true),
+    );
   const compactedWindow = new Map<ThreadId, { model: string; reset: string }>();
 
   const sweepOnce = Effect.fn("PlacementWorker.sweep")(function* () {
@@ -883,8 +901,12 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       }
     }
 
+    for (const threadId of handovers.keys()) {
+      if (!shell.threads.some((thread) => thread.id === threadId)) handovers.delete(threadId);
+    }
     for (const thread of shell.threads) {
-      if (!isLive(thread) && !failedOnItsAccount(thread)) continue;
+      // An idle handed-over thread is still looked at, to forget the handover once its account recovers.
+      if (!isLive(thread) && !failedOnItsAccount(thread) && !handovers.has(thread.id)) continue;
       const profileId = placementProfileOfTags(thread.tags);
       if (profileId === null || thread.archivedAt !== null || queuedMoves.has(thread.id)) continue;
       // Stopped delegates follow the restart policy below, whatever stopped them.
@@ -897,10 +919,16 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         projectId: thread.projectId,
       });
       if (decision === null) continue;
+      const handedOff = handovers.get(thread.id);
+      const handedOffEntry =
+        handedOff && decision.ranked.find((entry) => sameEntry(entry.selection, handedOff));
+      if (handedOffEntry && placementAcceptsNewWork(handedOffEntry)) handovers.delete(thread.id);
+      if (!isLive(thread) && !failedOnItsAccount(thread)) continue;
 
       // A limit that resets soon is waited for on the same account, which keeps its prompt
-      // cache, unless another account must take work before its weekly allowance is wasted
-      // or the current account is no longer an active profile entry.
+      // cache, unless another account must take work before its weekly allowance is wasted,
+      // the current account is no longer an active profile entry, or the thread was handed over
+      // off it (its cache went with the `/compact`) and nothing queued blocks the move.
       const currentTarget = decision.ranked.find((entry) =>
         sameEntry(entry.selection, thread.modelSelection),
       );
@@ -917,7 +945,8 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           current: thread.modelSelection,
           failedAtMs: DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
           resetAtMs: Date.parse(thread.usageLimitResetAt ?? ""),
-        })
+        }) &&
+        (!handedOverFrom(thread) || !movesNow(thread, nowMs) || (yield* hasQueuedRun(thread)))
       ) {
         yield* waitForReset(thread, settings, nowMs);
         continue;
@@ -928,9 +957,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         !isLive(thread) &&
         failedOnItsAccount(thread) &&
         thread.latestRunId !== null &&
-        thread.pendingRuntimeRequest === null &&
-        thread.settledOverride !== "settled" &&
-        (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs) &&
+        movesNow(thread, nowMs) &&
         nowMs - DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt) <=
           (waitingForCapacity.get(thread.id) === thread.latestRunId
             ? MAX_CAPACITY_WAIT_MS
@@ -1020,11 +1047,11 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           next == null ||
           sameEntry(next, thread.modelSelection) ||
           !canCompact ||
-          handedOver.has(runId)
+          handedOverFrom(thread)
         ) {
           continue;
         }
-        handedOver.add(runId);
+        handovers.set(thread.id, thread.modelSelection);
         yield* queueAhead(thread, [
           {
             // No interrupt, so a plain `/compact` (see PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX).
