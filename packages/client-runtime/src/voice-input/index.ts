@@ -1,3 +1,4 @@
+export { resolveVoicePreview } from "./preview.ts";
 export {
   VoiceInputController,
   resolveTranscriptCommit,
