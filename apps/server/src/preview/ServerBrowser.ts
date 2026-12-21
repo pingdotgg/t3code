@@ -197,7 +197,8 @@ const SELECT_MENU_LABEL_LIMIT = 150;
 /**
  * Guards the dropdown select at a viewport point so the trusted press that follows runs page
  * handlers, then is cancelled after them; `pressed` records whether the page cancelled it first.
- * Returns null where the native popup should open, including selects in frames.
+ * Follows same-origin frames; returns null where the native popup should open, including selects
+ * in cross-origin, sandboxed, or rotated and skewed frames.
  */
 const GUARD_SELECT_AT_POINT_SCRIPT = rawAsset("preview/guardSelectAtPoint.raw.js");
 /** Describes a pressed select in viewport CSS px and keeps the offered options. */
