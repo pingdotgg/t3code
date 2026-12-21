@@ -47,6 +47,10 @@ is running without cancelling its tools. Image steering also requires the agent 
 image prompts. If the turn ends before it accepts a message, T3 keeps that message queued for
 the next turn. Other agents retain their existing steering or queue behavior.
 
+## Token usage
+
+T3 Code records per-turn token usage from any ACP agent that returns standard `PromptResponse.usage` counters (leaving turns as unavailable when an agent omits `usage`). Older agents that report cumulative session totals instead of per-turn counters can inflate recorded turn totals until fixed upstream.
+
 ## Checkpoints
 
 Checkpoint rollback restores workspace files as usual. Because ACP agents cannot rewind their own conversation, the next turn starts a fresh session with the kept conversation history.

@@ -310,7 +310,13 @@ describe("Spec: Steering & Completion Races", () => {
           }),
         ),
         Story.turnInterrupts(t1),
-        Story.turnStarts(t1, "see image"),
+        Story.call(Provider.startTurn, {
+          threadId: t1,
+          text: "see image",
+          attachments: ["image.png"],
+        }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(t1)),
         Story.runs(t1, ["running"]),
       );
     },
