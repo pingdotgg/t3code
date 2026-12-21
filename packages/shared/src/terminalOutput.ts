@@ -1749,18 +1749,24 @@ function savedStringTerminator(text: string, start: number, osc: boolean) {
 }
 
 // Removing a title must not let the next character finish a command its ESC canceled.
-function beforeCanceledEscapes(text: string): string {
+// With `pastComplete`, that also holds for a command canceled by the complete escapes that
+// end the text, which a later strip removes.
+export function beforeCanceledEscapes(text: string, pastComplete = false): string {
   let end = text.length;
+  let kept = "";
   for (let at = end - 1; at >= 0 && text[at] !== "\n"; at -= 1) {
     if (text[at] !== ESC && text[at] !== "\u009b") continue;
+    const raw = text.slice(at, end);
     const command =
-      text[at] === "\u009b"
-        ? ESC + "[" + text.slice(at + 1, end)
-        : text.slice(at, end).replace(/^\u001b\0+/u, ESC);
-    if (escapeLength(command, 0) !== -1) break;
+      text[at] === "\u009b" ? ESC + "[" + raw.slice(1) : raw.replace(/^\u001b\0+/u, ESC);
+    const size = escapeLength(command, 0);
+    if (size !== -1) {
+      if (!pastComplete || size !== command.length) break;
+      kept = raw + kept;
+    }
     end = at;
   }
-  return text.slice(0, end);
+  return text.slice(0, end) + kept;
 }
 
 export function stripSavedOsc(text: string): string {
