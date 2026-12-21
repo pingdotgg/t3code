@@ -163,6 +163,19 @@ describe("workEntryIndicatesToolFailure", () => {
     expect(workEntryIndicatesToolFailure(entry)).toBe(false);
     expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
   });
+
+  it("keeps a search whose input redirection failed (exit 1) as a failure", () => {
+    const input = "/bin/bash -lc 'grep needle < missing-input.txt'";
+    const entry: WorkLogPresentationEntry = {
+      ...base,
+      tone: "tool",
+      itemType: "command_execution",
+      toolLifecycleStatus: "failed",
+      command: input,
+      structuredPayload: commandItem({ input, status: "failed", exitCode: 1 }),
+    };
+    expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(true);
+  });
 });
 
 describe("resolveWorkEntryToolPresentation", () => {

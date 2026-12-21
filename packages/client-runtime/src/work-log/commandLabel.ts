@@ -2167,23 +2167,30 @@ function withoutShellWrapper(command: string): string {
 }
 
 const SEARCH_PROGRAMS = new Set(["rg", "grep", "egrep", "fgrep"]);
+// Opening any other redirection target can fail with exit 1 before the search runs.
+const HARMLESS_REDIRECTION = /^(?:\d*>&\d+|(?:\d*>>?|&>)\/dev\/null)$/u;
 
 /**
  * Whether the command is a single rg, grep or git grep call. Those exit 1 when
- * nothing matched and 2 or higher on an error. Pipelines and command lists are
- * excluded because their exit code can come from another program.
+ * nothing matched and 2 or higher on an error. Pipelines, command lists and
+ * redirections to a file are excluded because their exit code can come from
+ * the shell or another program.
  */
 export function commandIsLoneSearch(command: string): boolean {
   const script = withoutShellWrapper(command);
   const split = splitFirstShellCommand(script);
   if (split.remainingCommand !== null || split.separator !== null) return false;
-  const tokens = tokenizeShellCommand(script);
+  const redirections = new Map<number, boolean>();
+  const tokens = tokenizeShellCommand(script, { redirections, hasCommandSubstitution: false });
   const program = tokens?.[0]
     ?.split(/[\\/]/u)
     .at(-1)
     ?.toLowerCase()
     .replace(/\.exe$/u, "");
   if (!tokens || !program) return false;
+  for (const index of redirections.keys()) {
+    if (!HARMLESS_REDIRECTION.test(tokens[index] ?? "")) return false;
+  }
   if (program !== "git") return SEARCH_PROGRAMS.has(program);
   return tokens[tokens[1] === "--no-pager" ? 2 : 1] === "grep";
 }
