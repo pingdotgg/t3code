@@ -14,7 +14,16 @@ Get push alerts, Live Activities, and home-screen widgets on iOS and Android whe
 - **Silent live updates (Android 8+)**: Keep **Ongoing agent activity** on and disable **Agent alerts** in Android system notification settings.
 - **iOS widget**: Add the **Agent Activity** widget to your Home Screen or Lock Screen (refreshes when you open T3; marks unfinished work stale after 10 minutes).
 
+## Answer from an alert (Android)
+
+Expand an alert to see what the agent asks and answer it without opening the app:
+
+- **Approve or decline a command** when the alert has room for all of it. Longer commands, file edits, and other tools still open in the app.
+- **Reply** to a question or to a finished thread.
+
+Approving and replying need an unlocked phone. The question comes straight from your host; the push itself carries only the thread's title, status, and project. Once someone answers on any device, the alert goes away.
+
 ## Notes
 
 - Ordinary alerts are muted while the mobile app is in the foreground, though viewing a thread on another device does not silence your phone.
-- Force-stopping T3 Code in Android system Settings pauses push delivery until you reopen the app.
+- Force-stopping T3 Code in Android system Settings pauses push delivery and background sending until you reopen the app.

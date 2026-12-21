@@ -324,6 +324,14 @@
       "types": "./src/state/revisionedQuery.ts",
       "default": "./src/state/revisionedQuery.ts"
     },
+    "./state/agent-alerts": {
+      "types": "./src/state/agentAlerts.ts",
+      "default": "./src/state/agentAlerts.ts"
+    },
+    "./state/background-tasks": {
+      "types": "./src/state/backgroundTasks.ts",
+      "default": "./src/state/backgroundTasks.ts"
+    },
     "./state/auth": {
       "types": "./src/state/auth.ts",
       "default": "./src/state/auth.ts"

@@ -10712,6 +10712,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly parentNodeId?: OrchestrationV2ExecutionNode["id"];
           readonly requestKind: OrchestrationV2RuntimeRequest["kind"];
           readonly prompt?: string;
+          readonly promptIsComplete?: boolean;
           readonly appName?: string;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
@@ -10806,6 +10807,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   requestId,
                   requestKind: input.requestKind as ProviderRequestKind,
                   ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
+                  ...(input.promptIsComplete ? { promptIsComplete: true } : {}),
                   ...(input.appName === undefined ? {} : { appName: input.appName }),
                   ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
                   ...(input.options === undefined ? {} : { options: input.options }),
@@ -14998,6 +15000,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             nativeRequestId,
             requestKind,
             prompt,
+            // Any other tool's input holds more than a command, and so does a shell without a sandbox.
+            promptIsComplete:
+              prompt === command &&
+              classifyClaudeNativeTool(toolName).itemType === "command_execution" &&
+              inputRecordValue(nativeToolInput, "dangerouslyDisableSandbox") !== true,
             presentation: claudeApprovalPresentation({
               permissionMode: context.queryPolicy.permissionMode,
               prompt,

@@ -8,7 +8,7 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
@@ -63,7 +63,6 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
-import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import {
   memo,
@@ -148,7 +147,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { sendMessage } from "../../state/threads.ts";
+import { connectToSend, finishInBackground, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -677,6 +676,7 @@ export const Composer = memo(function Composer(props: {
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
   const [sendInFlight, setSendInFlight] = useState(false);
+  const [waitingToSend, setWaitingToSend] = useState(false);
   const sendInFlightRef = useRef(false);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
@@ -1187,8 +1187,6 @@ export const Composer = memo(function Composer(props: {
     config: picks.config,
     idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0,
   });
-  const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
-
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const performSend = async (
     followUp: ActiveTurnComposerAction | undefined,
@@ -1291,6 +1289,12 @@ export const Composer = memo(function Composer(props: {
       const failure = await saveQueuedRunEdit(props.threadRef, text, sending, records);
       if (failure !== null) setError(failure);
       return;
+    }
+    if (props.onSend === undefined && !connected) {
+      setWaitingToSend(true);
+      const unchanged = await connectToSend(environmentId, draftKey);
+      setWaitingToSend(false);
+      if (!unchanged) return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
@@ -1419,7 +1423,7 @@ export const Composer = memo(function Composer(props: {
       result === null
         ? "This thread is still loading."
         : result._tag === "Failure"
-          ? failureText(result.cause)
+          ? atomCommandFailureMessage(result, m)
           : null;
     if (failure !== null) {
       setSentOverSuggestion(composerKey, null);
@@ -1458,8 +1462,9 @@ export const Composer = memo(function Composer(props: {
     let handOffSucceeded = false;
     try {
       handOffSucceeded =
-        (await performSend(followUp, sending, typed, text, records, sendingReviewCommentIds)) ===
-        true;
+        (await finishInBackground(() =>
+          performSend(followUp, sending, typed, text, records, sendingReviewCommentIds),
+        )) === true;
     } finally {
       if (!handOffSucceeded) {
         sendInFlightRef.current = false;
@@ -1935,6 +1940,8 @@ export const Composer = memo(function Composer(props: {
             onDismiss={dictation.cancel}
           />
         )
+      ) : waitingToSend ? (
+        <ComposerNotice icon="tray.and.arrow.up" text={m(msg("Waiting for connection…"))} />
       ) : message === null ? null : (
         <Text
           fontSize={13}

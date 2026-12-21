@@ -9100,6 +9100,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const nodeId = idAllocator.derive.approvalNode({ requestId });
           const requestKind = presentation?.requestKind ?? providerRequestKind(parsed.kind);
           const prompt = presentation?.prompt ?? parsed.detail;
+          // Antigravity sends long commands cut, so a prompt a vendor supplies never counts.
+          const promptIsComplete =
+            presentation?.prompt === undefined && parsed.detailIsComplete === true;
           const nativeItemRef = { driver, nativeId: nativeRequestId, strength: "weak" as const };
           const ordinal = yield* resolveItemOrdinal(
             context,
@@ -9155,6 +9158,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             requestId,
             requestKind,
             ...(prompt === undefined ? {} : { prompt }),
+            ...(promptIsComplete ? { promptIsComplete } : {}),
             ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {

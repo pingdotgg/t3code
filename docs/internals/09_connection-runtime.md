@@ -21,6 +21,13 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
+- The exception is a job of Android's
+  [BackgroundTaskService](../../apps/mobile/modules/t3-agent-notifications/android/src/shared/java/com/t3tools/agentalerts/BackgroundTaskService.kt),
+  which both mobile apps use to deliver unsent messages and to load and answer alerts. Timers and
+  retries run for as long as it does, and Android starts the app's JavaScript without a screen when
+  its process is gone. Whatever a job depends on therefore has to start with the module graph, not
+  with a mounted component. It reads threads over HTTP: a subscription would make the host count
+  the phone as a viewer.
 - The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
   environment. An involuntary disconnect keeps the registration and cached projections; explicit
   removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply

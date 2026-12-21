@@ -1697,13 +1697,25 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         "turn_item.updated",
         (e) => e.turnItem.type === "approval_request",
       );
-      assert.equal(
-        approval.turnItem.type === "approval_request" ? approval.turnItem.prompt : undefined,
-        command.command,
-      );
+      assert.deepInclude(approval.turnItem, { prompt: command.command, promptIsComplete: true });
 
       yield* h.runtime.respondToRuntimeRequest({ requestId: first.req.id, decision: "accept" });
       assert.equal((yield* Fiber.join(decision))?.behavior, "allow");
+
+      // This card shows the command without the host, so nothing may offer approval under it alone.
+      yield* h.claude
+        .requestToolPermission({
+          toolName: "mcp__ssh__run",
+          toolInput: { host: "production", command: "rm -rf /srv/cache" },
+          toolUseID: "tool-remote-command",
+        })
+        .pipe(Effect.forkScoped);
+      const remote = yield* h.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "approval_request" && e.turnItem.requestId !== first.req.id,
+      );
+      assert.deepInclude(remote.turnItem, { prompt: "rm -rf /srv/cache" });
+      assert.notProperty(remote.turnItem, "promptIsComplete");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

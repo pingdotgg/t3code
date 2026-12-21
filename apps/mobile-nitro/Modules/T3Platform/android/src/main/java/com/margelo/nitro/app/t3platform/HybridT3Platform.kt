@@ -42,6 +42,7 @@ import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
+import com.t3tools.agentalerts.BackgroundTaskService
 import java.io.File
 import java.math.BigInteger
 import java.net.URI
@@ -552,6 +553,26 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     T3AgentNotifications.clear(AndroidHost.context)
   }
 
+  override fun isBackgroundRuntime(): Boolean = T3BackgroundRuntime.isBackground
+
+  override fun setUnsentMessages(unsent: Boolean) {
+    if (unsent) {
+      BackgroundTaskService.sendLater(AndroidHost.context, T3BackgroundService::class.java)
+    } else {
+      BackgroundTaskService.nothingToSend(AndroidHost.context)
+    }
+  }
+
+  override fun setBackgroundTaskListener(
+    listener: Callback<(runId: String, request: String) -> Unit>?,
+  ) = T3BackgroundRuntime.setListener(listener)
+
+  override fun finishBackgroundTask(runId: String, result: String) =
+    BackgroundTaskService.finish(runId, result)
+
+  override fun syncAgentAlerts(environmentId: String, waits: Map<String, String>) =
+    agentAlerts.sync(AndroidHost.context, environmentId, waits)
+
   override fun openAndroidLiveUpdateSettings(): Boolean =
     T3AgentNotifications.openLiveUpdateSettings(AndroidHost.context)
 
@@ -993,8 +1014,9 @@ private object AndroidAppEvents {
 private object AndroidDeviceSignals {
   private val lock = Any()
   private var initialized = false
-  private var startedActivities = 1
-  private var state = "active"
+  // The app's first JavaScript belongs to an Activity that has already started, or to none.
+  private var startedActivities = if (T3BackgroundRuntime.isBackground) 0 else 1
+  private var state = if (T3BackgroundRuntime.isBackground) "background" else "active"
   private var backgroundedAtMs: Long? = null
   private var completedBackgroundDurationMs: Double? = null
   private var path = NetworkPath("unknown", "none")

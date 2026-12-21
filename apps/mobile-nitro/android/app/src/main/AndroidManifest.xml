@@ -67,6 +67,15 @@
       </intent-filter>
     </service>
 
+    <service
+      android:name="com.margelo.nitro.app.t3platform.T3BackgroundService"
+      android:exported="false"
+      android:permission="android.permission.BIND_JOB_SERVICE" />
+
+    <receiver
+      android:name="com.margelo.nitro.app.t3platform.T3AlertActionReceiver"
+      android:exported="false" />
+
     <receiver
       android:name=".SubscriptionUsageWidgetProvider"
       android:exported="true"

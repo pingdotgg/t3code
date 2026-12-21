@@ -1,7 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Updates from "expo-updates";
 // Metro namespace imports evaluate unrelated React Native getters, including unavailable native modules.
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import { type M, getMessages, msg } from "gt-react-native";
 
 import {
@@ -511,7 +511,9 @@ export function installAppUpdateChecks(
   deferral: AppUpdateDeferral = appUpdateDeferral,
 ): () => void {
   if (!isAppUpdateCheckAvailable(client)) return () => undefined;
-  void runAppUpdateCheck({ client, deferral });
+  // Android also starts the app for background tasks, which can be many times a day.
+  let launched = Platform.OS !== "android" || AppState.currentState === "active";
+  if (launched) void runAppUpdateCheck({ client, deferral });
   let backgroundedAtMs: number | null = null;
   const subscription = AppState.addEventListener("change", (state) => {
     if (state === "background") {
@@ -519,11 +521,10 @@ export function installAppUpdateChecks(
       return;
     }
     if (state !== "active") return;
-    const shouldCheck = shouldRecheckAppUpdateOnForeground(
-      backgroundedAtMs,
-      Date.now(),
-      deferral.pendingInstall,
-    );
+    const shouldCheck =
+      !launched ||
+      shouldRecheckAppUpdateOnForeground(backgroundedAtMs, Date.now(), deferral.pendingInstall);
+    launched = true;
     backgroundedAtMs = null;
     if (shouldCheck) void runAppUpdateCheck({ client, deferral });
   });

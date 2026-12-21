@@ -67,17 +67,19 @@ export class AgentActivityRowListPersistenceError extends Schema.TaggedError<Age
 export class AgentActivityRows extends Context.Service<
   AgentActivityRows,
   {
+    /** Resolves the phase this state replaces, or null for a thread that had none. */
     readonly upsert: (input: {
       readonly environmentPublicKey: string;
       readonly state: RelayAgentActivityState;
-    }) => Effect.Effect<void, AgentActivityRowUpsertPersistenceError>;
+    }) => Effect.Effect<string | null, AgentActivityRowUpsertPersistenceError>;
     /** Deletes finished rows after a short grace and any row the read side already treats as expired. */
     readonly prune: Effect.Effect<void, AgentActivityRowPrunePersistenceError>;
+    /** Resolves the phase of the state it removes, or null when there was none. */
     readonly remove: (input: {
       readonly environmentId: string;
       readonly environmentPublicKey: string;
       readonly threadId: string;
-    }) => Effect.Effect<void, AgentActivityRowDeletePersistenceError>;
+    }) => Effect.Effect<string | null, AgentActivityRowDeletePersistenceError>;
     readonly listForUser: (input: {
       readonly userId: string;
     }) => Effect.Effect<
@@ -122,7 +124,14 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-      yield* db
+      // In RETURNING, a subquery still reads the row as it was before the statement.
+      const previousPhase = sql<string | null>`(
+        SELECT previous.state_json ->> 'phase' FROM ${relayAgentActivityRows} AS previous
+        WHERE previous.environment_id = ${input.state.environmentId}
+          AND previous.environment_public_key = ${input.environmentPublicKey}
+          AND previous.thread_id = ${input.state.threadId}
+      )`;
+      const written = yield* db
         .insert(relayAgentActivityRows)
         .values({
           environmentId: input.state.environmentId,
@@ -143,6 +152,7 @@ const make = Effect.gen(function* () {
             updatedAt: input.state.updatedAt,
           },
         })
+        .returning({ previousPhase })
         .pipe(
           Effect.mapError(
             (cause) =>
@@ -153,6 +163,7 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+      return written[0]?.previousPhase ?? null;
     }),
 
     remove: Effect.fn("relay.agent_activity_rows.remove")(function* (input) {
@@ -160,7 +171,7 @@ const make = Effect.gen(function* () {
         "relay.environment_id": input.environmentId,
         "relay.thread_id": input.threadId,
       });
-      yield* db
+      const removed = yield* db
         .delete(relayAgentActivityRows)
         .where(
           and(
@@ -169,6 +180,9 @@ const make = Effect.gen(function* () {
             eq(relayAgentActivityRows.threadId, input.threadId),
           ),
         )
+        .returning({
+          phase: sql<string | null>`${relayAgentActivityRows.stateJson} ->> 'phase'`,
+        })
         .pipe(
           Effect.mapError(
             (cause) =>
@@ -179,6 +193,7 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+      return removed[0]?.phase ?? null;
     }),
 
     prune: Effect.gen(function* () {

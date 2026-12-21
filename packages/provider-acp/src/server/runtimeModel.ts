@@ -235,6 +235,8 @@ export type AcpPlanUpdate =
 export interface AcpPermissionRequest {
   readonly kind: string | "unknown";
   readonly detail?: string;
+  /** Set when `detail` is the whole command, not a title or a path that only names the action. */
+  readonly detailIsComplete?: boolean;
   readonly toolCall?: AcpToolCallState;
 }
 
@@ -1639,6 +1641,12 @@ export function parsePermissionRequest(
     params.subject.command.trim().length > 0
       ? params.subject.command
       : undefined;
+  // Never from the title: agents shorten the command there.
+  const fullCommand =
+    subjectCommand ??
+    (kind === "execute"
+      ? extractToolCallCommand(params.toolCall.rawInput, undefined, kind, true)
+      : undefined);
   const rawTitle = params.toolCall.title ?? params.title ?? undefined;
   const sentTitle =
     typeof rawTitle === "string" && rawTitle.trim().length > 0 ? rawTitle : undefined;
@@ -1677,6 +1685,7 @@ export function parsePermissionRequest(
   return {
     kind,
     ...(detail ? { detail } : {}),
+    ...(detail !== undefined && detail === fullCommand ? { detailIsComplete: true } : {}),
     ...(toolCall ? { toolCall } : {}),
   };
 }

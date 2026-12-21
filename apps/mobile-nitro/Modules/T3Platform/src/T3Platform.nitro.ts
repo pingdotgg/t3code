@@ -267,6 +267,30 @@ export declare class T3Platform extends HybridObject {
   /** Clears Android native agent-activity notifications and stored relay identity. */
   clearAndroidAgentNotifications(): void;
 
+  /**
+   * Whether this JavaScript runs for an Android background task, with no screen to draw. Opening
+   * the app ends it and starts a new one.
+   */
+  isBackgroundRuntime(): boolean;
+
+  /**
+   * Android: schedules a background task that sends what is still unsent once there is a network,
+   * or drops it when nothing is.
+   */
+  setUnsentMessages(unsent: boolean): void;
+
+  /** Android: calls `listener` with each background request, starting with those already waiting. */
+  setBackgroundTaskListener(listener: ((runId: string, request: string) => void) | undefined): void;
+
+  /** Answers a request from {@linkcode setBackgroundTaskListener}. */
+  finishBackgroundTask(runId: string, result: string): void;
+
+  /**
+   * Android: the threads of an environment that wait for the user, each with its request. Alerts
+   * about its other threads were answered, so they go away.
+   */
+  syncAgentAlerts(environmentId: string, waits: Record<string, string>): void;
+
   /** Opens Android 16+ Live Update / promoted notification settings; returns false when unsupported. */
   openAndroidLiveUpdateSettings(): boolean;
 

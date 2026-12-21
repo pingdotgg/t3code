@@ -22,7 +22,7 @@ internal enum class ActivityPhase(
 ) {
   STARTING("Connecting", "Starting", "Working", "Open", "#0284C7", "#7DD3FC"),
   RUNNING("Working", "Working", "Working", "Open", "#0284C7", "#7DD3FC"),
-  APPROVAL("Approval", "Approval needed", "Approve", "Approve", "#D97706", "#FCD34D"),
+  APPROVAL("Approval", "Approval needed", "Approve", "Review", "#D97706", "#FCD34D"),
   INPUT("Input", "Question for you", "Answer", "Answer", "#4F46E5", "#A5B4FC"),
   STALE("Waiting", "Waiting for an update", "Waiting", "Open", "#64748B", "#94A3B8"),
   COMPLETED("Done", "Finished", "Done", "Open", "#059669", "#6EE7B7"),

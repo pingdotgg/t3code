@@ -5777,6 +5777,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           readonly nativeRequestId: string;
           readonly requestKind: ProviderRequestKind;
           readonly prompt?: string | null;
+          readonly promptIsComplete?: boolean;
           readonly reason?: string | null | undefined;
           readonly appName?: string;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
@@ -5863,6 +5864,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ...(input.prompt === null || input.prompt === undefined
               ? {}
               : { prompt: input.prompt }),
+            ...(input.promptIsComplete ? { promptIsComplete: true } : {}),
             ...(reason === undefined ? {} : { reason }),
             ...(input.appName === undefined ? {} : { appName: input.appName }),
             ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
@@ -7180,6 +7182,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               nativeRequestId,
               requestKind: "command",
               prompt: codexCommandApprovalPrompt(payload) ?? null,
+              promptIsComplete:
+                payload.kind !== "writeStdin" &&
+                Boolean(payload.command?.trim() || payload.networkApprovalContext),
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
@@ -7317,6 +7322,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               nativeRequestId: payload.itemId,
               requestKind,
               prompt: codexPermissionsApprovalPrompt(payload.permissions) ?? null,
+              promptIsComplete: true,
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
@@ -7550,6 +7556,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   command: payload.command.join(" "),
                   cwd: payload.cwd,
                 }) ?? null,
+              promptIsComplete: true,
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();

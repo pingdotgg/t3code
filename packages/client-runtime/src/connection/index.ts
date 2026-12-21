@@ -1,3 +1,4 @@
+export * from "./backgroundWakeups.ts";
 export * from "./catalog.ts";
 export * from "./diagnosis.ts";
 export * as Connectivity from "./connectivity.ts";

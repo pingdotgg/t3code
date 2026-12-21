@@ -10,6 +10,7 @@ import {
 } from "react";
 import { registerApp, ScrollView, ScrollViewContent, Text } from "nitro-ui-renderer";
 
+import { t3Platform } from "./platform/native.ts";
 import {
   markPerf,
   markStartupPhase,
@@ -64,9 +65,19 @@ type AppLoad = { App: ComponentType; stopPrewarming: () => void } | { error: unk
 // GT must be set up before any shared runtime code runs: client-runtime renders English error
 // text with gt-i18n's mSource, which throws until initializeGT(), and a connection layer that
 // throws while building leaves the catalog and T3 Connect empty. initializeGT needs the polyfills.
-const appLoad = import("./platform/intlPolyfills.ts")
+const textReady = import("./platform/intlPolyfills.ts")
   .then(() => import("./i18n/messages.ts"))
-  .then(({ ensureGTInitialized }) => ensureGTInitialized())
+  .then(({ ensureGTInitialized }) => ensureGTInitialized());
+
+// Android runs this file without a screen to finish a task. Opening the app starts it anew.
+const background = t3Platform().isBackgroundRuntime();
+if (background) {
+  void textReady
+    .then(() => import("./features/notifications/backgroundTasks.ts"))
+    .then(({ startBackgroundRuntime }) => startBackgroundRuntime());
+}
+
+const appLoad = (background ? new Promise<never>(() => {}) : textReady)
   .then(() =>
     Promise.all([
       import("@t3tools/client-runtime/connection"),

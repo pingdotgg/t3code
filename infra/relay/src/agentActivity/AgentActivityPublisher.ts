@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { isAttentionPhase } from "./agentActivityAlerts.ts";
 import { isTerminalPhase } from "./agentActivityPayloads.ts";
 
 export { isExpiredAgentActivityState } from "./agentActivityPayloads.ts";
@@ -80,6 +81,7 @@ const make = Effect.gen(function* () {
     readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
     readonly targets: ReadonlyArray<LiveActivities.TargetRow>;
     readonly state: RelayAgentActivityState | null;
+    readonly answered: FcmDeliveries.AnsweredThread | undefined;
     readonly nowMs: number;
   }) {
     const { targets } = input;
@@ -98,7 +100,11 @@ const make = Effect.gen(function* () {
       targets,
       Effect.fnUntraced(function* (target) {
         if (target.platform === "android") {
-          return yield* fcmDeliveries.enqueue({ target, state: input.state });
+          return yield* fcmDeliveries.enqueue({
+            target,
+            state: input.state,
+            answered: input.answered,
+          });
         }
         return yield* apnsDeliveries.sendForTarget({
           target,
@@ -205,25 +211,33 @@ const make = Effect.gen(function* () {
         "relay.thread_id": input.threadId,
         "relay.agent_activity.phase": input.state?.phase ?? "deleted",
       });
-      if (input.state) {
-        // Retain terminal rows until cron pruning so completed threads remain visible alongside active ones.
-        yield* rows.upsert({
-          environmentPublicKey: input.environmentPublicKey,
-          state: input.state,
-        });
-      } else {
-        yield* rows.remove({
-          environmentId: input.environmentId,
-          environmentPublicKey: input.environmentPublicKey,
-          threadId: input.threadId,
-        });
-      }
+      // Retain terminal rows until cron pruning so completed threads remain visible alongside active ones.
+      const previousPhase = input.state
+        ? yield* rows.upsert({
+            environmentPublicKey: input.environmentPublicKey,
+            state: input.state,
+          })
+        : yield* rows.remove({
+            environmentId: input.environmentId,
+            environmentPublicKey: input.environmentPublicKey,
+            threadId: input.threadId,
+          });
 
       const deliveryTargets = yield* liveActivities.listDeliveryTargetsForEnvironment({
         environmentId: input.environmentId,
         environmentPublicKey: input.environmentPublicKey,
       });
       const now = yield* DateTime.now;
+      const answered =
+        previousPhase !== null &&
+        isAttentionPhase(previousPhase) &&
+        !(input.state && isAttentionPhase(input.state.phase))
+          ? {
+              environmentId: input.environmentId,
+              threadId: input.threadId,
+              at: now.epochMilliseconds,
+            }
+          : undefined;
       const deliveriesByUser = yield* Effect.forEach(
         deliveryTargets,
         ({ deliveryUser, targets }) =>
@@ -231,6 +245,7 @@ const make = Effect.gen(function* () {
             deliveryUser,
             targets,
             state: input.state,
+            answered,
             nowMs: now.epochMilliseconds,
           }),
         { concurrency: 4 },

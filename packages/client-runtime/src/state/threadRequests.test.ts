@@ -1,3 +1,6 @@
+import { mSource } from "gt-i18n";
+
+import { describeAgentAlert } from "./agentAlerts.ts";
 import { presentThreadShell } from "./models.ts";
 import { threadKey } from "./entities.ts";
 import {
@@ -562,6 +565,44 @@ it("names the characters of an approval that a screen would not draw", () => {
     hiddenLength: 0,
     length: 0,
   });
+});
+
+it.each([
+  { prompt: "rm -rf build", promptIsComplete: true, whole: true },
+  // The host only named the action, as it does for edits and for tool calls.
+  { prompt: "update src/index.ts", promptIsComplete: false, whole: false },
+  { prompt: "cat a.txt\u202Ehs.b", promptIsComplete: true, whole: false },
+])("lets an alert offer to approve '$prompt': $whole", ({ prompt, promptIsComplete, whole }) => {
+  const [request] = projection.runtimeRequests;
+  const item = projection.turnItems[0] as QuestionItem;
+  const { details } = describeAgentAlert(
+    {
+      ...projection,
+      runtimeRequests: [
+        {
+          ...request!,
+          kind: "command",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("session"),
+          },
+        },
+      ],
+      turnItems: [
+        {
+          ...item,
+          type: "approval_request",
+          requestId,
+          requestKind: "command",
+          prompt,
+          promptIsComplete,
+        },
+      ],
+    },
+    mSource,
+  );
+  expect(details?.buttons.map((button) => button.kind)).toEqual(["approve", "deny"]);
+  expect(details?.whole).toBe(whole);
 });
 
 it("shows the beginning and the end of approval text that passes its limit", () => {

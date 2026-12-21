@@ -32,6 +32,20 @@ import {
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
 
+/** A thread that stopped waiting for the user at `at`, so an alert from before then is done. */
+const AnsweredThread = Schema.Struct({
+  environmentId: Schema.String,
+  threadId: Schema.String,
+  at: Schema.Number,
+});
+export type AnsweredThread = typeof AnsweredThread.Type;
+
+// `alert_answered_group` matches the `alert_group` the alert was sent with.
+const answeredData = ({ environmentId, threadId, at }: AnsweredThread) => ({
+  alert_answered_group: JSON.stringify([environmentId, threadId]),
+  alert_answered_at: String(at),
+});
+
 export const FcmDeliveryJob = Schema.Struct({
   userId: Schema.String,
   deviceId: Schema.String,
@@ -39,6 +53,7 @@ export const FcmDeliveryJob = Schema.Struct({
   state: Schema.NullOr(RelayAgentActivityState),
   queuedAt: Schema.Number,
   replay: Schema.optional(Schema.Boolean),
+  answered: Schema.optional(AnsweredThread),
 });
 export type FcmDeliveryJob = typeof FcmDeliveryJob.Type;
 const decodePreferences = Schema.decodeUnknownOption(
@@ -137,6 +152,7 @@ export class FcmDeliveries extends Context.Service<
       readonly target: LiveActivities.TargetRow;
       readonly state: RelayAgentActivityState | null;
       readonly replay?: boolean;
+      readonly answered?: AnsweredThread | undefined;
     }) => Effect.Effect<RelayDeliveryResult | null, FcmDeliveryError>;
     readonly process: (
       job: FcmDeliveryJob,
@@ -187,6 +203,7 @@ const make = Effect.gen(function* () {
           token: input.target.push_token,
           state: input.state,
           ...(input.replay ? { replay: true } : {}),
+          ...(input.answered ? { answered: input.answered } : {}),
           queuedAt: now.epochMilliseconds,
         })
         .pipe(Effect.mapError((cause) => new FcmDeliveryError({ operation: "enqueue", cause })));
@@ -241,6 +258,7 @@ const make = Effect.gen(function* () {
         });
         if (
           !previousAggregate &&
+          !job.answered &&
           (!state || state.phase !== job.state.phase || state.updatedAt !== job.state.updatedAt)
         )
           return;
@@ -302,13 +320,21 @@ const make = Effect.gen(function* () {
       }
       const displayedAggregate = preferences.value.liveActivitiesEnabled ? aggregate : null;
       const active = (displayedAggregate?.activeCount ?? 0) > 0;
-      if (!displayedAggregate && !alert && !previousAggregate && job.state !== null) return;
+      if (
+        !displayedAggregate &&
+        !alert &&
+        !previousAggregate &&
+        !job.answered &&
+        job.state !== null
+      )
+        return;
       const data: Record<string, string> = {
         t3_kind: "agent_activity",
         ...androidRecipientData(job.userId, job.deviceId, target.app_version),
         updated_at: String(now.epochMilliseconds),
         ...androidActivityData(displayedAggregate),
         ...alert,
+        ...(job.answered && answeredData(job.answered)),
       };
       if (alert) {
         // Hash the full stable group identity to stay within the payload budget.
@@ -322,6 +348,8 @@ const make = Effect.gen(function* () {
         token: job.token,
         packageName: target.bundle_id,
         alert: alert !== null,
+        // Nothing new to show, so it need not wake the phone, but it must still arrive.
+        clearsAlertOnly: job.answered !== undefined && !alert && !displayedAggregate,
         data: fitFcmData(data),
       });
       if (result.unregistered) {

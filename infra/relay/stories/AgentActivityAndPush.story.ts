@@ -392,6 +392,67 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
   );
 
   it.effect(
+    "tells phones that show only alerts when a question was answered, once and with the time it happened",
+    () => {
+      const alice = Story.User.ref("user_answered");
+      const box = Story.Host.ref("env-answered-1");
+      const phone = Story.Device.android("android-alerts-only", {
+        label: "Alerts only",
+        appVersion: "2.4.0",
+        pushToken: "fcm-alerts-only",
+        preferences: { liveActivitiesEnabled: false },
+      });
+      const messages = (requests: ReadonlyArray<{ readonly bodyText: string }>) =>
+        requests.map(
+          (request) =>
+            decodeJson(request.bodyText).message as {
+              readonly data: Record<string, string>;
+              readonly android: Record<string, string>;
+            },
+        );
+      let askedAt = 0;
+
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, phone),
+        Story.ok(),
+        Story.drainFcm(),
+        Story.Host.publishActivity(box, "thread-q", { phase: "waiting_for_input" }),
+        Story.ok(),
+        Story.External.clearRecorded("fcm"),
+        Story.drainFcm(),
+        Story.expect("the question alerts", ({ ctx }) => {
+          const [asked] = messages(ctx.http.fcmRequests);
+          expect(asked?.data.alert_group).toBeDefined();
+          expect(asked?.data.alert_answered_group).toBeUndefined();
+          askedAt = Number(asked?.data.updated_at);
+        }),
+
+        // The thread has moved on again before the queue gets to the answer.
+        Story.External.clearRecorded("fcm"),
+        Story.advance("5 seconds"),
+        Story.Host.publishActivity(box, "thread-q", { phase: "running" }),
+        Story.ok(),
+        Story.advance("1 second"),
+        Story.Host.publishActivity(box, "thread-q", { phase: "starting" }),
+        Story.ok(),
+        Story.drainFcm(),
+        Story.expect("the answer clears it with one quiet message", ({ ctx }) => {
+          const sent = messages(ctx.http.fcmRequests);
+          expect(sent).toHaveLength(1);
+          expect(sent[0]?.data.alert_answered_group).toBe(
+            JSON.stringify(["env-answered-1", "thread-q"]),
+          );
+          expect(Number(sent[0]?.data.alert_answered_at)).toBeGreaterThan(askedAt);
+          expect(sent[0]?.data.alert_id).toBeUndefined();
+          expect(sent[0]?.android).toMatchObject({ priority: "NORMAL", ttl: "86400s" });
+          expect(sent[0]?.android.collapse_key).toBeUndefined();
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "prunes expired activity rows, abandoned Live Activities, 30-day tokenless devices, and 30-day revoked links on cron",
     () => {
       const daysAgo = (days: number) =>

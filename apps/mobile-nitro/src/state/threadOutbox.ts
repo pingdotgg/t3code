@@ -150,6 +150,14 @@ export const launchingChatsAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
+/** The chats that go out by themselves once their environment answers. */
+export const unsentChatIdsAtom = Atom.make((get): ReadonlyArray<MessageId> => {
+  const held = get(heldAtom);
+  return get(threadOutboxAtom)
+    .filter((chat) => chat.failure === undefined && held[chat.messageId] !== true)
+    .map((chat) => chat.messageId);
+}).pipe(Atom.withLabel("nitro:thread-outbox:unsent-ids"));
+
 export type PendingTask = QueuedNewChat & { readonly key: string };
 
 /** apps/mobile's "Unsent" rows: queued chats not being sent, newest first. */

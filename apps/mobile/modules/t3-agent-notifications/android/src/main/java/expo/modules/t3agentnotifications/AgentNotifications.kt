@@ -83,6 +83,7 @@ object AgentNotifications {
 
   @Synchronized
   fun clear(context: Context) {
+    agentAlerts.cancelTasks(context)
     cancelActivity(context)
     context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().clear().apply()
     val manager = manager(context)
@@ -129,6 +130,7 @@ object AgentNotifications {
       deviceId != null && userId != null &&
       data["device_id"] == deviceId &&
       data["user_hash"] == userHash(userId, deviceId)
+    if (registered) clearAnswered(context, prefs, data)
     val fresh = System.currentTimeMillis() - updatedAt in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
     if (registered && fresh && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
       channels(context)
@@ -136,6 +138,18 @@ object AgentNotifications {
       val alerted = showAlert(context, prefs, scheme, data)
       updateActivity(context, prefs, data, updatedAt, alerted)
     }
+  }
+
+  /** Someone answered a thread. Its alert goes, and one still on its way stays away. */
+  private fun clearAnswered(
+    context: Context,
+    prefs: SharedPreferences,
+    data: Map<String, String>
+  ) {
+    val thread = data["alert_answered_group"] ?: return
+    val at = data["alert_answered_at"]?.toLongOrNull() ?: return
+    val answered = mapOf("alert_group" to thread, "updated_at" to at.toString())
+    if (advanceThreadAlert(prefs, answered)) agentAlerts.answered(context, thread, at)
   }
 
   // The relay sends this hash instead of the account id, which FCM would see.
@@ -199,12 +213,14 @@ object AgentNotifications {
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setAutoCancel(true)
       .setGroup(group)
+      .addExtras(agentAlerts.extras(data))
       .setContentIntent(
         contentIntent(context, scheme, data["alert_path"], (threadGroup ?: alertId).hashCode()),
       )
       .build()
     manager(context).notify(tag, id, notification)
     postGroupSummary(context, scheme, group, data)
+    agentAlerts.posted(context, tag, data)
   }
 
   // updated_at is when the relay read the thread's current state, so unlike the turn's own

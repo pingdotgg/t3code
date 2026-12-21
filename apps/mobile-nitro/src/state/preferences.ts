@@ -61,7 +61,8 @@ export function loadPreferences(): void {
   }
   const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
-  Appearance.setColorScheme(preferences.theme);
+  // A background task has no screen to theme.
+  if (!t3Platform().isBackgroundRuntime()) Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
   void applyLanguage(preferences.language, systemLocales());
   appAtomRegistry.set(preferencesLoadedAtom, true);

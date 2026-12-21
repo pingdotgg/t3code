@@ -1,5 +1,6 @@
 import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
 import {
+  backgroundWakeups,
   ConnectionBlockedError,
   ConnectionTransientError,
   Wakeups,
@@ -63,6 +64,7 @@ const layerWakeups = Wakeups.layer({
         Stream.map(() => "credentials-changed" as const),
       ),
       networkPathChanges,
+      backgroundWakeups,
     ],
     { concurrency: "unbounded" },
   ),

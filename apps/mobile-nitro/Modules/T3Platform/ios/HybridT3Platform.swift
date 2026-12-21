@@ -403,6 +403,18 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func clearAndroidAgentNotifications() throws {}
 
+  func isBackgroundRuntime() throws -> Bool { false }
+
+  func setUnsentMessages(unsent: Bool) throws {}
+
+  func setBackgroundTaskListener(
+    listener: (any Callback<(String, String), Void>)?
+  ) throws {}
+
+  func finishBackgroundTask(runId: String, result: String) throws {}
+
+  func syncAgentAlerts(environmentId: String, waits: [String: String]) throws {}
+
   func openAndroidLiveUpdateSettings() throws -> Bool { false }
 
   func getIncomingSharePayloads() throws -> [IncomingSharePayload] {

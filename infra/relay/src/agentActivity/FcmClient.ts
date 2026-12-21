@@ -57,6 +57,7 @@ export class FcmClient extends Context.Service<
       readonly packageName: string | null;
       readonly data: Readonly<Record<string, string>>;
       readonly alert: boolean;
+      readonly clearsAlertOnly?: boolean;
     }) => Effect.Effect<{ readonly unregistered: boolean }, FcmClientError>;
   }
 >()("t3code-relay/agentActivity/FcmClient") {}
@@ -130,9 +131,13 @@ const make = Effect.gen(function* () {
             token: input.token,
             data: input.data,
             android: {
-              priority: "HIGH",
-              ttl: "300s",
-              ...(!input.alert ? { collapse_key: "t3-agent-activity" } : {}),
+              ...(input.clearsAlertOnly
+                ? { priority: "NORMAL", ttl: "86400s" }
+                : {
+                    priority: "HIGH",
+                    ttl: "300s",
+                    ...(!input.alert ? { collapse_key: "t3-agent-activity" } : {}),
+                  }),
               ...(input.packageName ? { restricted_package_name: input.packageName } : {}),
             },
           },

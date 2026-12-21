@@ -1,4 +1,5 @@
-import type { getClerkInstance } from "@clerk/expo";
+import { getClerkInstance } from "@clerk/expo";
+import { tokenCache } from "@clerk/expo/token-cache";
 import {
   createCloudAccountService,
   ManagedRelay,
@@ -25,7 +26,7 @@ import {
 } from "../agent-awareness/remoteRegistration";
 import { removeCloudEnvironments } from "./cloud-drafts";
 import { clearConnectOnboardingRequest, requestConnectOnboarding } from "./connectOnboarding";
-import { resolveRelayClerkTokenOptions } from "./publicConfig";
+import { resolveCloudPublicConfig, resolveRelayClerkTokenOptions } from "./publicConfig";
 
 type ClerkInstance = ReturnType<typeof getClerkInstance>;
 
@@ -106,3 +107,15 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
     if (isAccountTransition) requestConnectOnboarding(accountId);
   },
 });
+
+/** Signs the saved account in for a background task. With a screen, ClerkProvider does this. */
+export async function loadCloudAccountWithoutScreen(): Promise<void> {
+  const { clerk, relay } = resolveCloudPublicConfig();
+  if (!relay.url || !clerk.publishableKey) return;
+  const instance = getClerkInstance({ publishableKey: clerk.publishableKey, tokenCache });
+  if (instance.loaded) return;
+  await instance.load({
+    standardBrowser: false,
+    experimental: { rethrowOfflineNetworkErrors: true, runtimeEnvironment: "headless" },
+  });
+}

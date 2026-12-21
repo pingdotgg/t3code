@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import com.t3tools.agentalerts.BackgroundTaskService
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -32,6 +33,24 @@ class T3AgentNotificationsModule : Module() {
 
     Function("setThreadOnScreen") { path: String? ->
       AgentNotifications.setThreadOnScreen(path)
+    }
+
+    Function("setUnsentMessages") { unsent: Boolean ->
+      appContext.reactContext?.let {
+        if (unsent) {
+          BackgroundTaskService.sendLater(it, AgentBackgroundService::class.java)
+        } else {
+          BackgroundTaskService.nothingToSend(it)
+        }
+      }
+    }
+
+    Function("finishBackgroundTask") { runId: String, result: String ->
+      BackgroundTaskService.finish(runId, result)
+    }
+
+    Function("syncAgentAlerts") { environmentId: String, waits: Map<String, String> ->
+      appContext.reactContext?.let { agentAlerts.sync(it, environmentId, waits) }
     }
 
     Function("openLiveUpdateSettings") {

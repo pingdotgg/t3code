@@ -1,4 +1,5 @@
 import {
+  backgroundWakeups,
   ConnectionBlockedError,
   ConnectionTransientError,
   Connectivity,
@@ -120,6 +121,7 @@ const layerWakeups = Wakeups.layer({
     [
       applicationActiveChanges,
       networkPathChanges,
+      backgroundWakeups,
       managedRelayAccountChanges(appAtomRegistry).pipe(
         Stream.map(() => "credentials-changed" as const),
       ),

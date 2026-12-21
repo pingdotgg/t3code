@@ -2317,6 +2317,11 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       requestId: RuntimeRequestId,
       requestKind: ProviderRequestKind,
       prompt: Schema.optional(Schema.String),
+      /**
+       * Set when `prompt` holds everything that is approved, such as a whole command, so a surface
+       * that shows nothing else may offer approval. For an edit or a tool call it only names it.
+       */
+      promptIsComplete: Schema.optional(Schema.Boolean),
       reason: Schema.optional(Schema.String),
       fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
       appName: Schema.optional(Schema.String),

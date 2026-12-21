@@ -39,6 +39,7 @@ import {
   pruneIncomingShareImports,
   startIncomingShareInbox,
 } from "./features/sharing/IncomingShareProvider";
+import { installAndroidBackgroundTasks } from "./features/agent-awareness/backgroundTasks";
 import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
@@ -289,6 +290,7 @@ const appServiceDisposers = [
   installSubscriptionUsageRefresh(),
   installPermissionUpdateNotice(),
   installThreadOutboxDelivery(),
+  installAndroidBackgroundTasks(),
   installIdleThreadPages(),
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),

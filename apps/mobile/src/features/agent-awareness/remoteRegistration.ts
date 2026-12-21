@@ -429,8 +429,10 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
   // foreground bursts, but repair missed pushes on cold start or a return
   // after time away, just like re-registering an iOS activity token.
   const now = yield* Clock.currentTimeMillis;
+  // A background task has no use for the card, and the next return to the app asks for it.
   const needsAndroidReplay =
     body.platform === "android" &&
+    AppState.currentState === "active" &&
     (androidDeviceReplayedAt === null ||
       now - androidDeviceReplayedAt >= ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS);
   if (

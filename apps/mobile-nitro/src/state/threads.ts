@@ -3,12 +3,14 @@ import {
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { wakeBackgroundConnections } from "@t3tools/client-runtime/connection";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import {
   createSteadyShellAtoms,
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
+import { waitForAtom } from "@t3tools/client-runtime/state/background-tasks";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -35,6 +37,7 @@ import {
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -42,6 +45,7 @@ import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts"
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
+import { composerDraftsAtom, readComposerDraft } from "./composerDrafts.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -348,6 +352,46 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
 /** The permissions the next message runs with; the server records them on the turn. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
+}
+
+/** One entry for each message on its way to an existing thread. They are only kept in memory. */
+export const sendsInFlightAtom = Atom.make<ReadonlyArray<string>>([]).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:sends-in-flight"),
+);
+
+/** Lets Android finish `send` after the user leaves the app. */
+export async function finishInBackground<A>(send: () => Promise<A>): Promise<A> {
+  const id = randomUUID();
+  appAtomRegistry.update(sendsInFlightAtom, (ids) => [...ids, id]);
+  try {
+    return await send();
+  } finally {
+    appAtomRegistry.update(sendsInFlightAtom, (ids) => ids.filter((other) => other !== id));
+  }
+}
+
+/**
+ * Waits for the connection a send needs, which a phone often gets back later than its screen. The
+ * draft stays in the composer meanwhile; resolves false when it was edited, so nothing is sent.
+ */
+export async function connectToSend(environmentId: EnvironmentId, draftKey: string) {
+  const { text } = readComposerDraft(draftKey);
+  const waitingAtom = Atom.make(
+    (get) =>
+      get(environmentPresentations.connectionPhaseAtom(environmentId)) !== "connected" &&
+      (get(composerDraftsAtom)[draftKey]?.text ?? "") === text,
+  );
+  let ready = false;
+  // Half a minute on screen. Hidden, the app can be frozen for longer, and nobody is there to retry.
+  for (let tries = 0; !ready && (tries < 6 || currentAppState() !== "active"); tries += 1) {
+    // Cuts short a retry delay, which grows to minutes, but never an attempt in progress.
+    wakeBackgroundConnections();
+    ready = await Effect.runPromise(
+      waitForAtom(appAtomRegistry, waitingAtom, (waiting) => !waiting, "5 seconds"),
+    );
+  }
+  return readComposerDraft(draftKey).text === text;
 }
 
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([

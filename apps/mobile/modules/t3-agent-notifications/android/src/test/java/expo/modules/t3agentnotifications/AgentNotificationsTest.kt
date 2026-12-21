@@ -10,12 +10,17 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.ProcessLifecycleOwner
+import java.time.Duration
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -169,6 +174,66 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
 
     AgentNotifications.clear(context)
     assertTrue(manager.activeNotifications.isEmpty())
+  }
+
+  @Test
+  fun anAnswerClearsTheThreadsEarlierAlertButNotANewerQuestion() {
+    val asked = update("asked", false) + ("alert_body" to "Input: Test project")
+    val at = asked.getValue("updated_at").toLong()
+
+    fun answered(time: Long) = update("", false) - "alert_id" + mapOf(
+      "alert_answered_group" to "environment/thread",
+      "alert_answered_at" to time.toString()
+    )
+    AgentNotifications.receive(context, asked)
+    AgentNotifications.receive(context, answered(at - 1))
+    assertEquals(1, manager.activeNotifications.size)
+    AgentNotifications.receive(context, answered(at + 1))
+    assertTrue(manager.activeNotifications.isEmpty())
+  }
+
+  @Test
+  fun approvalIsOnlyOfferedUnderAllOfWhatItApproves() {
+    AgentNotifications.receive(
+      context,
+      update("asked", false) + ("alert_body" to "Approval: Test project")
+    )
+    val tag = manager.activeNotifications.single().tag
+
+    fun load(text: String, whole: Boolean, request: String = "first"): Notification {
+      val button = JSONObject().put("label", "Approve").put("kind", "approve")
+      val details = JSONObject().put("subject", request).put("text", text).put("whole", whole)
+        .put("lockedText", "An agent needs you").put("buttons", JSONArray().put(button))
+      val result = JSONObject().put("waiting", true).put("alert", details)
+      agentAlerts.finished(context, tag, "asked", result) {}
+      return manager.activeNotifications.single().notification
+    }
+    for ((text, whole) in listOf("rm -rf build" to false, "echo line\n".repeat(20) to true)) {
+      load(text, whole)
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
+      val shown = manager.activeNotifications.single().notification
+      assertEquals("Approval: Test project", shown.extras.getString(Notification.EXTRA_TEXT))
+      assertTrue(shown.actions.isNullOrEmpty())
+    }
+    val banner = load("rm -rf build", true)
+    assertEquals("rm -rf build", banner.extras.getString(Notification.EXTRA_TEXT))
+    assertTrue(banner.actions.isNullOrEmpty())
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
+    val shown = manager.activeNotifications.single().notification
+    assertEquals(listOf("Approve"), shown.actions.map { it.title.toString() })
+    val locked = shown.publicVersion.extras
+    assertEquals("An agent needs you", locked.getString(Notification.EXTRA_TITLE))
+    assertNull(locked.getString(Notification.EXTRA_TEXT))
+
+    // Another command never appears with its button already under someone's finger.
+    val next = load("rm -rf other", true, "second")
+    assertEquals("rm -rf other", next.extras.getString(Notification.EXTRA_TEXT))
+    assertTrue(next.actions.isNullOrEmpty())
+
+    agentAlerts.finished(context, tag, "asked", JSONObject().put("stale", "Nothing was sent.")) {}
+    val notice = manager.activeNotifications.single().notification
+    assertEquals("Nothing was sent.", notice.extras.getString(Notification.EXTRA_TEXT))
+    assertTrue(notice.actions.isNullOrEmpty())
   }
 
   @Test
@@ -334,7 +399,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
       "Approval $title · Project",
       card.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
     )
-    assertEquals(listOf("Approve", "Dismiss"), card.actions.map { it.title.toString() })
+    assertEquals(listOf("Review", "Dismiss"), card.actions.map { it.title.toString() })
     assertEquals(
       "t3code-dev://threads/environment/thread",
       shadowOf(card.actions[0].actionIntent).savedIntent.dataString

@@ -23,27 +23,33 @@ const byStateThenQueueTime = Order.combine(
   Order.mapInput(Order.Number, (delivery: Delivery) => delivery.job.queuedAt),
 );
 
-// Card refreshes and replays carry no state, so each collapses to one job per device.
+// Card refreshes and replays carry no state, so each collapses to one job per device. A removed
+// thread carries none either, but keeps its own job while it has an answer to report.
 const threadOf = ({ job }: Delivery) => ({
   userId: job.userId,
   deviceId: job.deviceId,
   token: job.token,
-  environmentId: job.state?.environmentId ?? null,
-  threadId: job.state?.threadId ?? null,
+  environmentId: (job.state ?? job.answered)?.environmentId ?? null,
+  threadId: (job.state ?? job.answered)?.threadId ?? null,
+  hasState: job.state !== null,
   replay: job.replay === true,
 });
 
 // Processing re-reads the device's current card and thread state, so an older job for the same
 // device and thread would only resend what the newest one sends. The newest job takes the first
 // one's place, so a replay queued between them cannot record the transition before it alerts.
+// Only the job that ended a wait knows it, so the newest one takes that over.
 function newestPerThread(deliveries: ReadonlyArray<Delivery>) {
   const newest = MutableHashMap.empty<ReturnType<typeof threadOf>, Delivery>();
   for (const delivery of deliveries) {
-    MutableHashMap.modifyAt(newest, threadOf(delivery), (current) =>
-      Option.isSome(current) && Order.isGreaterThan(byStateThenQueueTime)(current.value, delivery)
-        ? current
-        : Option.some(delivery),
-    );
+    MutableHashMap.modifyAt(newest, threadOf(delivery), (current) => {
+      if (Option.isNone(current)) return Option.some(delivery);
+      const [kept, dropped] = Order.isGreaterThan(byStateThenQueueTime)(current.value, delivery)
+        ? [current.value, delivery]
+        : [delivery, current.value];
+      const answered = kept.job.answered ?? dropped.job.answered;
+      return Option.some(answered ? { ...kept, job: { ...kept.job, answered } } : kept);
+    });
   }
   return deliveries.flatMap((delivery) => {
     const thread = threadOf(delivery);

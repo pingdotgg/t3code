@@ -15,7 +15,7 @@ import { Platform } from "nitro-ui-core";
 import { loadDeviceId, loadOrCreateDeviceId } from "../../connection/backgroundActivity.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m } from "../../i18n/messages.ts";
-import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { markStartupPhase } from "../../platform/startupTrace.ts";
 import { loadPreferences, readPreferences } from "../../state/preferences.ts";
@@ -543,6 +543,9 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
       void reconcileAgentActivityAndLiveActivities().catch(() => undefined);
     }
   });
+  // Registering asks the relay for the current card, which a background task has no use for.
+  // Opening the app does both.
+  if (Platform.OS === "android" && currentAppState() !== "active") return;
   void refreshPushRegistration();
   // Defer initial Live Activity / widget snapshot reconciliation past cold launch.
   initialReconcileTimer = setTimeout(() => {

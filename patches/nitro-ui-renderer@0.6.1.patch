@@ -1746,7 +1746,7 @@ index 0000000000000000000000000000000000000000..dc622e5ab10095f3de02903556f806a9
 +
 +} // namespace margelo::nitro::renderer
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/AndroidHost.kt b/android/src/main/java/com/margelo/nitro/renderer/AndroidHost.kt
-index 16395f284b42a83ece56e7ef0fa5cf12cf1f485e..d0bf111eaad55eb9b89b58adb7199044405584eb 100644
+index 16395f284b42a83ece56e7ef0fa5cf12cf1f485e..37233514868ba61f08eebe107a8e66e628cd8b70 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/AndroidHost.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/AndroidHost.kt
 @@ -4,7 +4,7 @@ import android.content.Context
@@ -1810,7 +1810,7 @@ index 16395f284b42a83ece56e7ef0fa5cf12cf1f485e..d0bf111eaad55eb9b89b58adb7199044
    }
  
    fun attach(activity: FragmentActivity, reload: () -> Unit) {
-@@ -62,9 +93,11 @@ object AndroidHost {
+@@ -62,17 +93,25 @@ object AndroidHost {
      if (wrapper == null) viewContext = MutableContextWrapper(activity)
      else wrapper.baseContext = activity
      this.reload = reload
@@ -1825,7 +1825,13 @@ index 16395f284b42a83ece56e7ef0fa5cf12cf1f485e..d0bf111eaad55eb9b89b58adb7199044
      for (attachment in current) attachment.onActivityAttached(activity)
    }
  
-@@ -72,7 +105,7 @@ object AndroidHost {
++  /** Lets JavaScript run before an Activity attaches. Native objects can be created, but nothing can show. */
++  fun attachBackground(context: Context) {
++    if (viewContext == null) viewContext = MutableContextWrapper(context)
++    density = context.resources.displayMetrics.density
++  }
++
+   fun detach(activity: FragmentActivity, preserve: Boolean) {
      if (currentActivity !== activity) return
      keyboardDismissal?.close()
      keyboardDismissal = null
@@ -1834,7 +1840,7 @@ index 16395f284b42a83ece56e7ef0fa5cf12cf1f485e..d0bf111eaad55eb9b89b58adb7199044
      for (attachment in current) attachment.onActivityDetached()
      viewContext?.baseContext = activity.applicationContext
      reload = null
-@@ -81,6 +114,7 @@ object AndroidHost {
+@@ -81,6 +120,7 @@ object AndroidHost {
      if (!preserve) {
        HybridApplication.clearRoot()
        attachments.clear()

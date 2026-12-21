@@ -1,3 +1,9 @@
+// Alert actions and background jobs shared with apps/mobile. Android lint crashes on Kotlin files it
+// reaches through a symlink, so this is a source directory instead.
+android.sourceSets.main.java.srcDir(
+  new File(rootProject.projectDir, "../../mobile/modules/t3-agent-notifications/android/src/shared/java").canonicalFile
+)
+
 dependencies {
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
   implementation("com.google.firebase:firebase-messaging:24.1.0")
