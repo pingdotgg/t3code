@@ -6,9 +6,10 @@ const escapeRegExp = (value: string) => value.replaceAll(/[.*+?^${}()|[\]\\]/gu,
 
 const TOKEN_PREFIX =
   /\b(?:sk-|sk_live_|pk_live_|rk_live_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|xapp-|npm_|hf_|AIza|AKIA|ASIA)[A-Za-z0-9_-]{8,}/gu;
-// Google AI Studio keys. No boundary on the left, so `key_AQ.` and `key%3DAQ.` match; the uppercase
-// prefix and the length keep `aq.task_done` and `DBMS_AQ.DEQUEUE_ARRAY` readable.
-const GOOGLE_AQ_KEY = /AQ\.[A-Za-z0-9_-]{40,}/gu;
+// Google AI Studio keys. Not after a letter (`FAQ.someLongTranslationKey`), unless the letter ends
+// a `%XX` escape (`key%3DAQ.`); `key_AQ.` still matches. The uppercase prefix and the length keep
+// `aq.task_done` and `DBMS_AQ.DEQUEUE_ARRAY` readable.
+const GOOGLE_AQ_KEY = /(?:(?<![A-Za-z])|(?<=%[\dA-Fa-f]{2}))AQ\.[A-Za-z0-9_-]{40,}/gu;
 const JWT = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/gu;
 const CREDENTIAL_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+@\S+/giu;
 const EMAIL = /[A-Za-z0-9.!#$%&'*+=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/gu;
