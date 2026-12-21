@@ -910,8 +910,19 @@ export const make = Effect.gen(function* () {
     (input: I, ...args: Args) =>
       policy.withRepositoryAccount(asRepository(input), call(input, ...args));
 
+  // Explicit forwarding (no spread) keeps every implemented method accounted for when new methods are added.
   const scoped: PullRequestProviderApi = {
-    ...provider,
+    kind: provider.kind,
+    capabilities: provider.capabilities,
+    unavailableRequirement: provider.unavailableRequirement,
+    readsPublicHostWithoutCheckout: provider.readsPublicHostWithoutCheckout,
+    batchesReads: provider.batchesReads,
+    mergeMessageRewrite: provider.mergeMessageRewrite,
+    credentialScope: provider.credentialScope,
+    getRoutingIdentity: provider.getRoutingIdentity,
+    withVerifiedCredential: provider.withVerifiedCredential,
+    getViewer: provider.getViewer,
+    changeRequestEvents: provider.changeRequestEvents,
     listChangeRequests: inRepository(provider.listChangeRequests),
     listChangeRequestsAcross: owned(
       provider.listChangeRequestsAcross,
@@ -928,6 +939,7 @@ export const make = Effect.gen(function* () {
     getChangeRequestPreview: inRepository(provider.getChangeRequestPreview),
     getChangeRequestChecks: inRepository(provider.getChangeRequestChecks),
     getChangeRequest: inRepository(provider.getChangeRequest),
+    getChangeRequestArtifacts: inRepository(provider.getChangeRequestArtifacts),
     getChangeRequestActivity: inRepository(provider.getChangeRequestActivity),
     getReviewThreadComments: inRepository(provider.getReviewThreadComments),
     getViewerPermissions: inRepository(provider.getViewerPermissions),
@@ -953,6 +965,6 @@ export const make = Effect.gen(function* () {
     replyToThread: inRepository(provider.replyToThread),
     setReaction: inRepository(provider.setReaction),
     setThreadResolution: inRepository(provider.setThreadResolution),
-  };
+  } satisfies Record<keyof typeof provider, unknown>;
   return scoped;
 });
