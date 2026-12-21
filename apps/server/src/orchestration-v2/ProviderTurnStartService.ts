@@ -48,6 +48,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as ServerConfig from "../config.ts";
 import { CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL } from "./Adapters/ClaudeAdapterSupport.ts";
 import {
+  allowsConcurrentStudioWorkspace,
   makeWorkspaceWriters,
   type WorkspaceWriter,
   withTurnStartLease,
@@ -3759,11 +3760,10 @@ export const layer: Layer.Layer<
               );
             }
           }
-          const cwd =
-            thread.worktreePath ??
-            (yield* projects
-              .get(thread.projectId, { includeDeleted: true })
-              .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
+          const project = Option.getOrUndefined(
+            yield* projects.get(thread.projectId, { includeDeleted: true }),
+          );
+          const cwd = thread.worktreePath ?? project?.workspaceRoot;
           const begin = Effect.fn("ProviderTurnStartService.begin")(function* (
             writer?: WorkspaceWriter,
           ) {
@@ -3820,7 +3820,14 @@ export const layer: Layer.Layer<
               );
             }
           });
-          return yield* cwd === undefined
+          const allowConcurrentStudio =
+            cwd !== undefined &&
+            (yield* allowsConcurrentStudioWorkspace(fileSystem, path, {
+              cwd,
+              worktreePath: thread.worktreePath,
+              studioMainThreadId: project?.studioMainThreadId,
+            }));
+          return yield* cwd === undefined || allowConcurrentStudio
             ? begin()
             : writers(
                 cwd,

@@ -221,6 +221,36 @@ export function tryReserveWorkspaceUpdate(path: WorkspacePaths, canonicalDir: st
   return lock.acquired ? lock.release : undefined;
 }
 
+/**
+ * Non-git Studio workspaces host a coordinator chat and parallel child threads in one shared
+ * folder where git worktrees do not exist, so they should not hold an exclusive checkout lock.
+ */
+export function allowsConcurrentStudioWorkspace(
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  input: {
+    readonly cwd: string;
+    readonly worktreePath: string | null;
+    readonly studioMainThreadId?: string | null | undefined;
+  },
+): Effect.Effect<boolean> {
+  if (input.worktreePath !== null || input.studioMainThreadId == null) {
+    return Effect.succeed(false);
+  }
+  return Effect.gen(function* () {
+    let dir = path.resolve(input.cwd);
+    for (;;) {
+      const hasGit = yield* fileSystem
+        .exists(path.join(dir, ".git"))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (hasGit) return false;
+      const parent = path.dirname(dir);
+      if (parent === dir) return true;
+      dir = parent;
+    }
+  });
+}
+
 /** A provider can write through its own shell. Reserve the entire working folder before startup. */
 export function makeWorkspaceWriters(fileSystem: FileSystem.FileSystem, path: Path.Path) {
   return <A, E, R>(
