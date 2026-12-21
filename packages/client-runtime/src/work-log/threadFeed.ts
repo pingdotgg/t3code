@@ -2983,8 +2983,21 @@ function appendPresentedFeedEntry(
     return;
   }
   const singleActivity = entry.activities.length === 1 ? entry.activities[0] : undefined;
+  if (isContextCompactionActivityGroup(entry)) {
+    const previous = result.at(-1);
+    if (
+      previous?.type === "activity-group" &&
+      isContextCompactionActivityGroup(previous) &&
+      previous.runId === entry.runId &&
+      previous.activities[0]?.projectedItem.item.status !== "failed"
+    ) {
+      result[result.length - 1] = entry;
+    } else {
+      result.push(entry);
+    }
+    return;
+  }
   if (
-    isContextCompactionActivityGroup(entry) ||
     isContextHandoffActivityGroup(entry) ||
     isUserInputActivityGroup(entry) ||
     entry.activities[0]?.projectedItem.item.type === "subagent" ||
