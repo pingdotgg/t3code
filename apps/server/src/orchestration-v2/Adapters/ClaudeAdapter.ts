@@ -1012,6 +1012,20 @@ function closeClaudeQuery(queryRuntime: ClaudeQuery) {
   });
 }
 
+// In SDK mode Claude reports the effective startup preference but leaves starting
+// Remote Control to the host. SDK 0.3.321 ships this method without public types.
+async function startClaudeRemoteControl(query: ClaudeQuery) {
+  const enable: unknown = Reflect.get(query, "enableRemoteControl");
+  if (typeof enable !== "function") return;
+  const init = await query.initializationResult();
+  if (
+    Reflect.get(init, "remote_control_available") === true &&
+    Reflect.get(init, "remote_control_auto_enable") === true
+  ) {
+    await Reflect.apply(enable, query, [true]);
+  }
+}
+
 // SDK 0.3.316 types `mcp_call` and `list_permission_rules` but has no Query method for them; its own readMcpResource sends control requests this way.
 async function sendClaudeControlRequest(
   queryRuntime: ClaudeQuery,
@@ -1996,6 +2010,18 @@ export const makeClaudeQueryRunner = (
                       servers: failed,
                     });
                   }
+                }
+                // Keep the handshake off the first turn's critical path and skip compaction copies.
+                if (!input.untracked) {
+                  runFork(
+                    Effect.tryPromise(() => startClaudeRemoteControl(queryRuntime)).pipe(
+                      Effect.catch(() =>
+                        Effect.logWarning("claude-remote-control-start-failed", {
+                          threadId: input.threadId,
+                        }),
+                      ),
+                    ),
+                  );
                 }
                 yield* logProtocolEvent({
                   direction: "outgoing",
