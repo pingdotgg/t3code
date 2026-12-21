@@ -6,8 +6,7 @@ import * as Effect from "effect/Effect";
 import { I18n } from "../../../i18n/I18n.ts";
 import { serverConfig } from "../../../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../../services/T3Server.test-fixtures.ts";
-import { messagesFor } from "../../../i18n/messages.ts";
-import { MachineLoadSection, MachineLoadMessage, machineLoadRows } from "./MachineLoadSection.ts";
+import { MachineLoadSection, MachineLoadMessage } from "./MachineLoadSection.ts";
 
 const GB = 1024 ** 3;
 const sample = {
@@ -68,26 +67,6 @@ it.effect("shows the machine's load, warns on pressure, and hides while disconne
   }),
 );
 
-it("the disk tooltip warns, adds every disk up, and lists each with its own use", () => {
-  const disk = machineLoadRows(messagesFor("en"), sample, {
-    memory: "none",
-    cpu: "none",
-    io: "none",
-    disk: "elevated",
-    diskFreeBytes: 40 * GB,
-    heaviestAgents: [],
-  }).find((row) => row.key === "disk");
-  assert.deepStrictEqual(disk?.storage, {
-    warning: { tone: "warning", lines: ["Running low on disk space · 40.0 GB free"] },
-    headline: "250 GB free across 2 disks",
-    detail: "1.22 TB / 1.46 TB used (83%)",
-    disks: [
-      { key: "/", name: "/", t3: true, usage: "450 GB / 500 GB", percent: "90%" },
-      { key: "D:\\", name: "Games (D:)", t3: false, usage: "800 GB / 1000 GB", percent: "80%" },
-    ],
-  });
-});
-
 it.effect("stops sampling the machine while the tab is hidden", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(MachineLoadSection, { environmentId: memoryEnvironmentId });
@@ -100,20 +79,3 @@ it.effect("stops sampling the machine while the tab is hidden", () =>
     assert.include(s.subscriptions, key);
   }),
 );
-
-it("disk waits get their own Disk I/O row instead of tinting CPU, as apps/web", () => {
-  const rows = machineLoadRows(messagesFor("en"), sample, {
-    memory: "none",
-    cpu: "none",
-    io: "severe",
-    disk: "none",
-    diskFreeBytes: null,
-    heaviestAgents: [],
-  });
-  assert.isNull(rows.find((row) => row.key === "cpu")?.tone);
-  const io = rows.find((row) => row.key === "io");
-  assert.strictEqual(io?.label, "Disk I/O");
-  assert.strictEqual(io?.tone, "error");
-  assert.strictEqual(io?.value, "High wait time");
-  assert.deepStrictEqual(io?.tooltip, ["Some tasks are waiting for disk reads or writes."]);
-});

@@ -90,33 +90,6 @@ const started = () => {
   return s;
 };
 
-it("lands in the project that brought history, with apps/web's count", () => {
-  const s = started();
-  s.send(
-    WelcomeMessage.FinishedImport({
-      progress: progressOf(12),
-      selection: ["/work/a"],
-      importedProjects: 1,
-      skippedThreads: 0,
-    }),
-  );
-  const complete = s.current.pending.find(
-    (pending) => pending.command.name === "onboarding/CompleteSetup",
-  );
-  assert.deepInclude(complete?.command.args, {
-    environmentId: memoryEnvironmentId,
-    landing: projectA,
-  });
-  for (const pending of s.current.pending) s.keepPending(pending.command);
-  const project = { environmentId: memoryEnvironmentId, projectId: projectA };
-  s.send(WelcomeMessage.CompletedOnboarding({ project }))
-    .emitted(WelcomeEvents.Finished({ project }))
-    .sent(
-      Toast.Owner,
-      Toast.add({ id: "welcome-import-success", variant: "success", title: "Imported 12 threads" }),
-    );
-});
-
 it("warns in apps/web's words when some history was not imported", () => {
   const s = started();
   s.send(

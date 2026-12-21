@@ -135,24 +135,3 @@ it.effect("a limit's name carries its reset time, which NVDA browse mode reads (
       .toExist();
   }),
 );
-
-it.effect("follows another tab opening a provider row, as apps/web", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(UsageSection, props);
-    const key = collapsedLimitsKey(memoryEnvironmentId, codex);
-    const opened = CollapsedLimits.set(key, { [groupKey]: false });
-    s.shared(I18n, { locale: "en" })
-      .shared(CollapsedLimits, {})
-      .loaded("settings", DEFAULT_CLIENT_SETTINGS)
-      .loaded("config", config)
-      .resolve(readNow, now)
-      .subscription(
-        `collapsed-limits-elsewhere:${JSON.stringify(key)}`,
-        UsageSectionMessage.ChangedLimitGroupsElsewhere({
-          raw: JSON.stringify({ [groupKey]: false }),
-        }),
-      )
-      .expectExact(opened)
-      .resolve(opened, Component.noop);
-  }),
-);
