@@ -4,7 +4,11 @@ import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelSt
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { focusTerminalOnNavigation } from "./terminalFocus";
 
-export function revealThreadTerminal(threadRef: ScopedThreadRef, terminalId: string) {
+export function revealThreadTerminal(
+  threadRef: ScopedThreadRef,
+  terminalId: string,
+  options: { sheetLayout: boolean },
+) {
   const panels = useRightPanelStore.getState();
   const panelState = selectThreadRightPanelState(panels.byThreadKey, threadRef);
   const surface = panelState.surfaces.find(
@@ -16,7 +20,9 @@ export function revealThreadTerminal(threadRef: ScopedThreadRef, terminalId: str
     focusTerminalOnNavigation(threadRef, terminalId);
     return;
   }
+  // The drawer sits under the panel: a maximized panel covers it, and a sheet's backdrop blocks it.
   if (panelState.maximized) panels.setMaximized(threadRef, false);
+  if (options.sheetLayout && panelState.isOpen) panels.close(threadRef);
   useTerminalUiStateStore.getState().ensureTerminal(threadRef, terminalId, {
     open: true,
     active: true,
