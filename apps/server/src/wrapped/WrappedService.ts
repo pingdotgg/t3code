@@ -741,7 +741,7 @@ const make = Effect.gen(function* () {
       sql<CountRow>`
         SELECT COUNT(*) AS "count"
         FROM orchestration_v2_projection_plans p
-        INNER JOIN orchestration_v2_projection_runs r
+        CROSS JOIN orchestration_v2_projection_runs r
           ON r.run_id = p.run_id
         INNER JOIN orchestration_v2_projection_threads t
           ON t.thread_id = p.thread_id
@@ -794,21 +794,27 @@ const make = Effect.gen(function* () {
         )
       `,
       // Distinguish human prompts vs agent-to-agent prompts, mobile prompts, and live steers.
+      // Join via thread_id + type='user_message' so SQLite uses the partial user_message/thread_type
+      // index instead of scanning every tool-output row per run_id across the heap.
       sql<PromptSignalAggRow>`
         SELECT
           COALESCE(SUM(CASE WHEN instr(ti.payload_json, '"createdBy":"agent"') = 0 THEN 1 ELSE 0 END), 0) AS "humanPrompts",
           COALESCE(SUM(CASE WHEN instr(ti.payload_json, '"createdBy":"agent"') > 0 THEN 1 ELSE 0 END), 0) AS "agentPrompts",
           COALESCE(SUM(CASE WHEN instr(ti.payload_json, '"creationSource":"mobile"') > 0 THEN 1 ELSE 0 END), 0) AS "mobilePrompts",
           COALESCE(SUM(CASE WHEN instr(ti.payload_json, '"inputIntent":"steer"') > 0 OR instr(ti.payload_json, '"inputIntent":"promoted_queued_to_steer"') > 0 THEN 1 ELSE 0 END), 0) AS "liveSteers"
-        FROM orchestration_v2_projection_runs r
-        INNER JOIN orchestration_v2_projection_threads t
-          ON t.thread_id = r.thread_id
+        FROM orchestration_v2_projection_threads t
         INNER JOIN orchestration_v2_projection_turn_items ti
-          ON ti.run_id = r.run_id
+          ON ti.thread_id = t.thread_id
         WHERE t.deleted_at IS NULL
-          AND r.requested_at >= ${utcStart}
-          AND r.requested_at < ${utcEnd}
           AND ti.type = 'user_message'
+          AND ti.updated_at >= ${utcStart}
+          AND ti.updated_at < ${utcEnd}
+          AND t.thread_id IN (
+            SELECT DISTINCT thread_id
+            FROM orchestration_v2_projection_runs
+            WHERE requested_at >= ${utcStart}
+              AND requested_at < ${utcEnd}
+          )
       `,
       // Widest subagent fan-out from a single run.
       sql<CountRow>`

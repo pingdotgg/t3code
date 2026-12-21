@@ -29,4 +29,10 @@ export default Effect.gen(function* () {
     CREATE INDEX IF NOT EXISTS orchestration_v2_projection_runtime_requests_wrapped_idx
     ON orchestration_v2_projection_runtime_requests(created_at, status, kind)
   `;
+
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS orchestration_v2_projection_checkpoints_wrapped_idx
+    ON orchestration_v2_projection_checkpoints(captured_at)
+    WHERE status = 'ready'
+  `;
 });
