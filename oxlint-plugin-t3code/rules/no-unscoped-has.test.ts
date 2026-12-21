@@ -40,7 +40,7 @@ describe("t3code/no-unscoped-has", () => {
 
   rule.valid(
     "allows a negated position that styles the element itself",
-    `const className = "has-[[data-x]:not(:empty)]:p-2 [.x:has(.y):not(:empty):has(.z)~&]:p-2 group-has-[[data-x]>*]:p-2";`,
+    `const className = "has-[[data-x]:not(:empty)]:p-2 [.x:has([data-y=':not(:empty)']):not(:empty):has(.z)~&]:p-2 group-has-[[data-x]>*]:p-2";`,
   );
 
   rule.invalid(
