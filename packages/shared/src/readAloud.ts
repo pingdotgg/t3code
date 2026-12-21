@@ -317,6 +317,17 @@ function sourceControlPlace(host: string, path: ReadonlyArray<string>) {
 const nodeText = (node: RootContent): string =>
   "children" in node ? node.children.map(nodeText).join("") : "value" in node ? node.value : "";
 
+function linkDefinitions(tree: Root) {
+  const definitions = new Map<string, string>();
+  const collect = (node: Root | RootContent) => {
+    if (node.type === "definition") {
+      if (!definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
+    } else if ("children" in node) for (const child of node.children) collect(child);
+  };
+  collect(tree);
+  return definitions;
+}
+
 // GFM shows the first definition of each referenced footnote. A reference inside a note
 // only counts if that note is shown too. Keep source order for jumps and highlighting.
 function visibleFootnotes(tree: Root) {
@@ -426,9 +437,13 @@ export function readAloudSpeech(
     const words = fileWords(file);
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    const parts =
-      start === undefined || end === undefined ? null : fileParts(markdown.slice(start, end), file);
-    if (start === undefined || !parts) return spread(words.join(" "), node);
+    if (start === undefined || end === undefined) return spread(words.join(" "), node);
+    const parts = fileParts(markdown.slice(start, end), file);
+    // A reference link's path sits in its definition, so its name and lines spread over the link.
+    const spreadSources = parts
+      ? []
+      : spreadOver(words.filter((_, index) => index % 2 === 0).join(""), start + 1, end).sources;
+    let spreadAt = 0;
     if (words.length > 1) named.push({ start, end: start + 1 });
     const run: Run = { text: "", sources: [] };
     words.forEach((word, index) => {
@@ -437,10 +452,12 @@ export function readAloudSpeech(
         run.text += " ";
         run.sources.push(run.sources.at(-1) ?? start);
       }
-      const part = index % 2 ? undefined : parts[index / 2];
+      const part = index % 2 ? undefined : parts?.[index / 2];
       run.text += word;
       for (let at = 0; at < word.length; at++)
-        run.sources.push(start + (part ? part.start + at : 0));
+        run.sources.push(
+          index % 2 ? start : part ? start + part.start + at : (spreadSources[spreadAt++] ?? end),
+        );
     });
     return run;
   };
@@ -470,13 +487,19 @@ export function readAloudSpeech(
       const file = path ? spokenFile(path) : undefined;
       if (file) return sayFile(file, node);
     }
-    if (node.type === "link") {
+    const url =
+      node.type === "link"
+        ? node.url
+        : node.type === "linkReference"
+          ? definitions?.get(node.identifier)
+          : undefined;
+    if (url !== undefined) {
       const label = nodeText(node);
-      const file = isMarkdownFileLinkLabel(label, node.url) ? spokenFile(node.url) : undefined;
+      const file = isMarkdownFileLinkLabel(label, url) ? spokenFile(url) : undefined;
       if (file) return sayFile(file, node);
       const bare =
-        WEB_URL.test(node.url) && [label, `http://${label}`, `https://${label}`].includes(node.url);
-      if (bare) return padded(sayUrl(node.url, node));
+        WEB_URL.test(url) && [label, `http://${label}`, `https://${label}`].includes(url);
+      if (bare) return padded(sayUrl(url, node));
     }
     if ("children" in node) return concat(node.children.map(inline));
     if (node.type === "text" || node.type === "inlineCode") {
@@ -515,6 +538,7 @@ export function readAloudSpeech(
   used.runSync(tree, { value: markdown });
   remarkGithubAlerts()(tree);
   const footnotes = markdown.includes("[^") ? visibleFootnotes(tree) : undefined;
+  const definitions = markdown.includes("]:") ? linkDefinitions(tree) : undefined;
   block(tree);
   return { text, sources, blocks, formulas, named, escapes };
 }

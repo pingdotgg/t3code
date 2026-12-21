@@ -392,36 +392,53 @@ export const make = Effect.gen(function* () {
       });
       if (toCheckpoint.status === "missing") return yield* withRepositories("");
 
+      const isSingleTurn = input.fromTurnCount > 0 && input.toTurnCount === input.fromTurnCount + 1;
+      const startRef = turnStartRef(toCheckpoint.ref);
+      const hasStart =
+        isSingleTurn &&
+        (yield* checkpointStore
+          .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef: startRef })
+          .pipe(Effect.orElseSucceed(() => false)));
+
       // Capture compares against the preceding scope ordinal, even when that
-      // checkpoint belongs to a stopped run or has no run.
+      // checkpoint belongs to a stopped run, has no run, or kept a non-ready run row
+      // whose baseline ref was later captured in Git.
       const parentCheckpoint =
-        input.fromTurnCount === input.toTurnCount - 1
+        isSingleTurn && !hasStart
           ? projection.checkpoints.find(
               (checkpoint) =>
-                checkpoint.status === "ready" &&
+                checkpoint.status !== "stale" &&
                 checkpoint.scopeId === toCheckpoint.scopeId &&
                 checkpoint.ordinalWithinScope === toCheckpoint.ordinalWithinScope - 1,
             )
           : undefined;
+      const parentCheckpointRef =
+        parentCheckpoint === undefined
+          ? undefined
+          : parentCheckpoint.status === "ready"
+            ? parentCheckpoint.ref
+            : (yield* checkpointStore
+                  .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef: parentCheckpoint.ref })
+                  .pipe(Effect.orElseSucceed(() => false)))
+              ? parentCheckpoint.ref
+              : undefined;
 
       const firstScope =
         input.fromTurnCount === 0
           ? projection.checkpointScopes.find((scope) => scope.kind === "root_run")
           : undefined;
-      const fromCheckpointRef =
-        input.fromTurnCount === 0
+      const fromCheckpointRef = hasStart
+        ? startRef
+        : input.fromTurnCount === 0
           ? firstScope === undefined
             ? undefined
             : yield* checkpointRefForScopeOrdinal({
                 scopeId: firstScope.id,
                 ordinalWithinScope: 0,
               }).pipe(Effect.provideService(Digest.Digest, digest))
-          : (
-              parentCheckpoint ??
-              readyCheckpoints.find(
-                (checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount,
-              )
-            )?.ref;
+          : (parentCheckpointRef ??
+            readyCheckpoints.find((checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount)
+              ?.ref);
       if (fromCheckpointRef === undefined) {
         return yield* new CheckpointRefUnavailableError({
           operation,
@@ -431,18 +448,11 @@ export const make = Effect.gen(function* () {
         });
       }
 
-      const startRef = turnStartRef(toCheckpoint.ref);
-      const hasStart =
-        input.fromTurnCount > 0 &&
-        input.toTurnCount === input.fromTurnCount + 1 &&
-        (yield* checkpointStore
-          .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef: startRef })
-          .pipe(Effect.orElseSucceed(() => false)));
       const excludePaths = nested?.get(toScope.id);
       const diff = yield* patchBetween(
         {
           cwd: toScope.cwd,
-          fromCheckpointRef: hasStart ? startRef : fromCheckpointRef,
+          fromCheckpointRef,
           toCheckpointRef: toCheckpoint.ref,
           fallbackFromToHead: false,
           ignoreWhitespace,
