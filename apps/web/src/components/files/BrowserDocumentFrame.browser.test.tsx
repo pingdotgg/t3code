@@ -133,28 +133,6 @@ describe("HtmlRenderDocument", () => {
     expect(reported.mock.calls.filter(([data]) => data === "Preview loaded")).toHaveLength(1);
   });
 
-  it("fits the inline row to content the page grew in full screen", async () => {
-    asset.html = injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0">
-      <div id="content" style="width:200px;height:400px"></div>
-      <button onclick="content.style.height = '3000px'">Grow</button>
-    </body></html>`);
-    await using screen = await render(
-      <HtmlRenderFrame
-        environmentId={EnvironmentId.make("local")}
-        htmlRender={{ attachmentId: "grown", title: "Grown", height: 300 }}
-        threadRef={undefined}
-      />,
-    );
-    const frame = screen.getByTitle("Grown");
-    await vi.waitFor(() => expect(frame.element().clientHeight).toBeGreaterThan(400));
-
-    await screen.getByRole("button", { name: "Open full screen" }).click();
-    await page.frameLocator(frame).getByRole("button", { name: "Grow" }).click();
-    await page.getByRole("button", { name: "Close" }).click();
-
-    await vi.waitFor(() => expect(frame.element().clientHeight).toBeGreaterThan(3000));
-  });
-
   it("reports the page's first height and ignores messages from other windows", async () => {
     using pageUrl = (() => {
       const page = `<script>parent.postMessage(${JSON.stringify(sizeChanged(321))}, "*");</script>`;

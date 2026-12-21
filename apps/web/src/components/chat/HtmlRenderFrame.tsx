@@ -97,9 +97,8 @@ export function HtmlRenderFrame(props: {
       if (entry) setCardWidth(Math.round(entry.contentRect.width));
     });
   };
-  // The page reports only when its height changes, so full screen starts from its last report.
-  const [pageHeight, setPageHeight] = useState(contentHeight);
-  const expandedHeight = htmlRenderFrameHeight(props.htmlRender, cardWidth / zoom, pageHeight);
+  // The card fits the page's inline height; a taller page scrolls itself inside the card.
+  const expandedHeight = htmlRenderFrameHeight(props.htmlRender, cardWidth / zoom, contentHeight);
   const { onFullscreenChange } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the parent's fullscreen pin while expanded and releases it on collapse or unmount
   useEffect(() => {
@@ -211,13 +210,16 @@ export function HtmlRenderFrame(props: {
                         threadRef={props.threadRef}
                         className="block size-full outline-none"
                         containScroll
-                        onContentHeight={(reported) => {
-                          setPageHeight(reported);
-                          // The inline row keeps its height under full screen, so the timeline does not jump.
-                          if (expanded) return;
-                          rememberContentHeight(attachmentId, reported);
-                          setContentHeight(reported);
-                        }}
+                        // Full screen heights skip the inline row, so the timeline does not jump, and
+                        // skip its loop detection, which would otherwise hold a full screen height.
+                        {...(expanded
+                          ? {}
+                          : {
+                              onContentHeight: (reported: number) => {
+                                rememberContentHeight(attachmentId, reported);
+                                setContentHeight(reported);
+                              },
+                            })}
                         {...(expanded ? { onUnhandledEscape: () => setExpanded(false) } : {})}
                         // Closing the page's image viewer must not release the pin full screen still holds.
                         onFullscreenChange={(fullscreen) =>
