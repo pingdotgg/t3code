@@ -27,6 +27,7 @@ import * as T3Server from "./T3Server.ts";
 import * as CloudAuth from "./CloudAuth.ts";
 import * as Environments from "./Environments.ts";
 import * as MediaReader from "./MediaReader.ts";
+import * as SystemSpeech from "./SystemSpeech.ts";
 import * as Microphone from "./Microphone.ts";
 import * as SpeechPrewarm from "./SpeechPrewarm.ts";
 import * as UploadTransport from "./UploadTransport.ts";
@@ -57,6 +58,7 @@ const browserPlatform = Layer.mergeAll(
   Microphone.layerBrowser,
   UploadTransport.layerXhr,
   MediaReader.layerBrowser,
+  SystemSpeech.layerBrowser,
 );
 
 /**

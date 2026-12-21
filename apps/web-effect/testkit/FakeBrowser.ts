@@ -6,6 +6,7 @@ import { msg } from "gt-i18n";
 
 import { readDataUrlBlob } from "../src/lib/mediaContent.ts";
 import * as MediaReader from "../src/services/MediaReader.ts";
+import * as SystemSpeech from "../src/services/SystemSpeech.ts";
 import * as UploadTransport from "../src/services/UploadTransport.ts";
 
 class MemoryStorage implements Storage {
@@ -190,5 +191,25 @@ export const layerMediaReader = (fetch: typeof globalThis.fetch) =>
               },
               catch: MediaReader.mediaReadError,
             }),
+    }),
+  );
+
+/**
+ * The browser's system voices: with `"none"`, it has none and refuses as a browser does;
+ * otherwise a voice plays until paused or stopped, and finishes only when stopped, so a story
+ * sees the player while it reads.
+ */
+export const layerSystemSpeech = (voices: "none" | "installed" = "installed") =>
+  Layer.succeed(
+    SystemSpeech.SystemSpeech,
+    SystemSpeech.SystemSpeech.of({
+      playback: async () => {
+        if (voices === "none") throw new Error("System voices are not available in this browser.");
+        let finish: () => void = () => {};
+        const finished = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return { play: async () => {}, pause: () => {}, stop: () => finish(), finished };
+      },
     }),
   );

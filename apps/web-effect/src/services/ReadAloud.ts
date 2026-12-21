@@ -32,6 +32,7 @@ import { HttpClient } from "effect/http";
 import { currentLocale, messagesFor } from "../i18n/messages.ts";
 import { createReadAloudHighlight, type ReadAloudAway } from "../lib/readAloud/highlight.ts";
 import * as Environments from "./Environments.ts";
+import * as SystemSpeech from "./SystemSpeech.ts";
 import * as SettingsCoreApi from "./SettingsCoreApi.ts";
 
 export type ReadAloudController = ReturnType<typeof createReadAloudController>;
@@ -141,6 +142,7 @@ const make = Effect.gen(function* () {
   const environments = yield* Environments.Environments;
   const settingsApi = yield* SettingsCoreApi.SettingsCoreApi;
   const http = yield* HttpClient.HttpClient;
+  const systemSpeech = yield* SystemSpeech.SystemSpeech;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
 
   // The latest client setting, which math speech reads as apps/web's getClientSettings.
@@ -205,9 +207,9 @@ const make = Effect.gen(function* () {
   // The controller's own errors follow the app's language as it changes.
   const controller = createReadAloudController(
     async (text, settings, signal, from) => {
-      const { audioPlayback, systemPlayback } = await import("../lib/readAloud/playback.ts");
       if (settings.provider === "system")
-        return systemPlayback(text, settings.voice, settings.speed, settings.language);
+        return systemSpeech.playback(text, settings.voice, settings.speed, settings.language);
+      const { audioPlayback } = await import("../lib/readAloud/playback.ts");
       if (settings.environmentId !== null) await runPromise(connect(settings.environmentId));
       signal.throwIfAborted();
       const speech = await environmentReadAloud.start(text, settings, signal, from);

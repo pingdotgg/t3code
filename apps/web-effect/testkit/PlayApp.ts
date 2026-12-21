@@ -49,6 +49,7 @@ import * as Environments from "../src/services/Environments.ts";
 import * as Layers from "../src/services/layers.ts";
 import {
   layerMediaReader,
+  layerSystemSpeech,
   layerUploadTransport,
   layerWindow,
   type PageStorage,
@@ -132,6 +133,8 @@ const DEFAULT_CAPABILITIES = {
 export interface PlayAppOptions {
   /** Where `Router.memory` starts; `/` when omitted. */
   readonly url?: string;
+  /** The browser's system voices; installed unless `"none"`. */
+  readonly systemVoices?: "none" | "installed";
   /** The memory history the Router keeps, for a story that reads what it saved. */
   readonly history?: ReturnType<typeof Router.memoryHistory>;
   /** The page's own server. */
@@ -243,6 +246,7 @@ const servers = (options: PlayAppOptions) =>
       FakeMicrophone.layer,
       layerUploadTransport(fetch),
       layerMediaReader(fetch),
+      layerSystemSpeech(options.systemVoices),
     );
     return Layers.layerOnPlatform(environments, browserPlatform).pipe(
       Layer.merge(Layer.succeed(PlayDevice, platform)),
