@@ -58,6 +58,11 @@ export class HandoffImport extends Context.Service<
       input: OrchestratorMcpThreadImportInput,
       uploadOwner: string,
     ) => Effect.Effect<ThreadImportService.ImportedHistoryClaim, OrchestratorMcpFailure>;
+    /** A replayed import finds its thread already there and leaves these uploads unused. */
+    readonly discardHistory: (
+      input: OrchestratorMcpThreadImportInput,
+      uploadOwner: string,
+    ) => Effect.Effect<void>;
     readonly applyBundle: (input: {
       readonly projectId: ProjectId;
       readonly repoRoot: string;
@@ -178,6 +183,19 @@ const make = Effect.gen(function* () {
       { discard: true },
     ).pipe(Effect.onError(() => undo));
     return { messages, undo, commit: Effect.all(cleanups, { discard: true }) };
+  });
+
+  const discardHistory: HandoffImport["Service"]["discardHistory"] = Effect.fn(
+    "HandoffImport.discardHistory",
+  )(function* (input, uploadOwner) {
+    for (const { attachments } of input.messageAttachments ?? []) {
+      for (const attachment of attachments) {
+        yield* pendingUpload(attachment.id, uploadOwner).pipe(
+          Effect.flatMap(({ cleanupPendingUpload }) => cleanupPendingUpload),
+          Effect.ignore,
+        );
+      }
+    }
   });
 
   const destination: HandoffImport["Service"]["destination"] = Effect.fn(
@@ -313,7 +331,7 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.tapError(() => cleanupPendingUpload));
   });
 
-  return HandoffImport.of({ applyBundle, destination, claimHistory });
+  return HandoffImport.of({ applyBundle, destination, claimHistory, discardHistory });
 });
 
 export const layer = Layer.effect(HandoffImport, make).pipe(

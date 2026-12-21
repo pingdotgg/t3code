@@ -594,6 +594,14 @@ it.live.each([
             return attachment;
           }),
         );
+        // Its file is gone from the laptop, so it stays behind and the message says so.
+        const gone = {
+          type: "image" as const,
+          id: ChatAttachmentId.make(createAttachmentId(threadId, "png")!),
+          name: "deleted.png",
+          mimeType: "image/png",
+          sizeBytes: 1,
+        };
         const second = attachments[1]!;
         const text = "Compare ![after](t3-context://v1/image/after) with the first screen";
         yield* a.orchestrator.dispatch({
@@ -604,7 +612,7 @@ it.live.each([
           threadId,
           messageId: MessageId.make("message:screens"),
           text,
-          attachments,
+          attachments: [gone, ...attachments],
           context: {
             version: 1,
             records: [
@@ -669,7 +677,8 @@ it.live.each([
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
-        const imported = there.messages.find((message) => message.text === text)!;
+        const imported = there.messages.find((message) => message.text.startsWith(text))!;
+        expect(imported.text).toBe(`${text}\n\n[Not moved with this thread: deleted.png]`);
         expect(imported.attachments.map((file) => file.name)).toEqual([
           "screen-0.png",
           "screen-1.png",
@@ -686,6 +695,12 @@ it.live.each([
             (item) => item.type === "user_message" && item.messageId === imported.id,
           ),
         ).toMatchObject({ attachments: imported.attachments, context: imported.context });
+        // Each retry uploads the screenshots again; the replays that found the thread drop theirs.
+        expect(
+          (yield* fileSystem.readDirectory(b.attachmentsDir)).filter((name) =>
+            name.startsWith("pending"),
+          ),
+        ).toEqual([]);
         const [firstTurn] = yield* Ref.get(boxTurns);
         expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
         expect(firstTurn?.text).toContain("Continue where it left off.");

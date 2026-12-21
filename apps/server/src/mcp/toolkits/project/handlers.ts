@@ -871,6 +871,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...(workspace === undefined ? {} : { workspace }),
           })
           .pipe(
+            Effect.tap((imported) =>
+              imported.created ? Effect.void : handoffs.discardHistory(input, uploadOwner),
+            ),
             Effect.mapError(
               (error) =>
                 new OrchestratorMcpFailure({

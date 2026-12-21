@@ -697,32 +697,48 @@ const make = Effect.gen(function* () {
     history: Effect.Success<ReturnType<typeof conversation>>,
   ) {
     const messageAttachments: Array<MessageAttachments> = [];
+    const messages = [...history.messages];
     for (const [messageIndex, message] of history.messages.entries()) {
       const original = history.originals.get(message);
       if (!original) continue;
-      const attachments = yield* Effect.forEach(original.attachments, (attachment) =>
-        Effect.gen(function* () {
-          const file = resolveAttachmentPath({ attachmentsDir, attachment });
-          const metadata = decodeAttachment(attachment);
-          const uploadInput = decodeUpload(attachment);
-          if (!file || Option.isNone(metadata) || Option.isNone(uploadInput)) {
-            return yield* new ThreadHandoffError({
-              reason: "refused",
-              message: `Attachment “${attachment.name}” cannot be moved. The thread is still here.`,
-            });
-          }
-          const id = yield* upload(scope, environmentId, {
-            bundlePath: file,
-            bundleBytes: attachment.sizeBytes,
-            attachment: uploadInput.value,
-          });
-          return { ...metadata.value, id: ChatAttachmentId.make(id) };
-        }),
-      );
-      messageAttachments.push({ messageIndex, attachments, references: original.references });
+      const attachments: Array<MessageAttachments["attachments"][number]> = [];
+      const movedIndex = new Map<number, number>();
+      const omitted: Array<string> = [];
+      for (const [index, attachment] of original.attachments.entries()) {
+        const file = resolveAttachmentPath({ attachmentsDir, attachment });
+        const metadata = decodeAttachment(attachment);
+        const uploadInput = decodeUpload(attachment);
+        // A deleted file or one past the agent upload cap stays behind; the message says so.
+        const readable =
+          file !== null && (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false)));
+        if (!readable || Option.isNone(metadata) || Option.isNone(uploadInput)) {
+          omitted.push(attachment.name);
+          continue;
+        }
+        const id = yield* upload(scope, environmentId, {
+          bundlePath: file,
+          bundleBytes: attachment.sizeBytes,
+          attachment: uploadInput.value,
+        });
+        movedIndex.set(index, attachments.length);
+        attachments.push({ ...metadata.value, id: ChatAttachmentId.make(id) });
+      }
+      if (omitted.length) {
+        const note = `\n\n[Not moved with this thread: ${omitted.join(", ")}]`;
+        messages[messageIndex] = {
+          ...message,
+          text: (message.text.slice(0, 200_000 - note.length) + note).trimStart(),
+        };
+      }
+      if (!attachments.length) continue;
+      const references = original.references.flatMap((reference) => {
+        const attachmentIndex = movedIndex.get(reference.attachmentIndex);
+        return attachmentIndex === undefined ? [] : [{ ...reference, attachmentIndex }];
+      });
+      messageAttachments.push({ messageIndex, attachments, references });
     }
     return {
-      messages: history.messages,
+      messages,
       ...(messageAttachments.length ? { messageAttachments } : {}),
     };
   });
