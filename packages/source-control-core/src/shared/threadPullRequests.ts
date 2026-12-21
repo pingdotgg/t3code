@@ -299,11 +299,19 @@ export function makeThreadPullRequests(
       const key = normalizedKeyOf(link);
       return `${key.host}/${key.repository}:${branch}`;
     };
-    const byHead = new Map<string, ThreadPullRequestLink | null>();
+    const headCandidates = new Map<string, Array<ThreadPullRequestLink>>();
     for (const link of remaining) {
       if (link.snapshot === null) continue;
       const key = branchKey(link, link.snapshot.headBranch);
-      byHead.set(key, byHead.has(key) ? null : link);
+      const candidates = headCandidates.get(key) ?? [];
+      candidates.push(link);
+      headCandidates.set(key, candidates);
+    }
+    // A reopened branch keeps its closed or merged PRs; its single open PR is the parent.
+    const byHead = new Map<string, ThreadPullRequestLink | null>();
+    for (const [key, candidates] of headCandidates) {
+      const pick = candidates.length === 1 ? candidates : candidates.filter(isOpen);
+      byHead.set(key, pick.length === 1 ? pick[0]! : null);
     }
     const parentOf = (link: ThreadPullRequestLink) => {
       if (link.snapshot === null) return undefined;

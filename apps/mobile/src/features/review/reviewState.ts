@@ -122,6 +122,15 @@ export function useReviewCacheForThread(input: {
   };
 }
 
+/** Opens the thread's review on a section, as a file link's Open diff does before navigating. */
+export function setReviewSelectedSectionIdForThread(
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  sectionId: string,
+): void {
+  const threadKey = buildThreadKey(ref);
+  if (threadKey) setReviewSelectedSectionId(threadKey, sectionId);
+}
+
 export function setReviewSelectedSectionId(threadKey: string, sectionId: string | null): void {
   // A line selection belongs to the section it was made in; switching away drops it, so
   // switching back does not bring back a range over lines that may have changed.
