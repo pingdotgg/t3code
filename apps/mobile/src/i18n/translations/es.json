@@ -10161,6 +10161,40 @@
   "bd4f319919f61b8c": "Ejecución interrumpida",
   "499d4cb718be8538": "Límite de uso alcanzado",
   "257edec5a125ff6e": "Error del proveedor",
+  "8d7d4c2cb1e435e6": ["Reintentando con el proveedor (", ["progress"], ")"],
+  "bbcaa620cee86923": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["El proveedor se recuperó (", ["progress"], " reintentos)"],
+        "other": ["El proveedor se recuperó (", ["progress"], " reintentos)"]
+      }
+    ]
+  ],
+  "4eabca0c205a03e4": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Límite de uso alcanzado tras ", ["progress"], " reintentos"],
+        "other": ["Límite de uso alcanzado tras ", ["progress"], " reintentos"]
+      }
+    ]
+  ],
+  "16c4ec04bb4ced1f": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Error del proveedor tras ", ["progress"], " reintentos"],
+        "other": ["Error del proveedor tras ", ["progress"], " reintentos"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Se detuvieron los reintentos con el proveedor (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Reintentando en ", ["delay"], " ms."],
+  "6a566abbb26c0730": ["Reintentando en ", ["delay"], " s."],
   "dd4c9171aa1932db": "Contexto traspasado",
   "93518930036bf744": "Hilo bifurcado",
   "680804065f42e3a9": "Hilo creado",

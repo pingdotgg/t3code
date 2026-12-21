@@ -31,6 +31,7 @@ import {
   workEntryCommandDescription,
   contextCompactionLabel,
   isCommandCompletion,
+  providerErrorPresentation,
   liveThoughtLine,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
@@ -353,6 +354,13 @@ export function workEntryRowLabel(
   resolve: M = mSource,
 ): string {
   if (entry.itemType === "fork") return entry.label;
+  // A retry's message outlives its outcome, so the collapsed row shows its lifecycle instead.
+  if (
+    !expanded &&
+    entry.structuredPayload?.type === "error" &&
+    entry.structuredPayload.retry !== undefined
+  )
+    return entry.label;
   if (entry.questionAnswer) {
     const heading = getQuestionTextPreview(entry.questionAnswer);
     if (heading) return compactWorkEntryText(heading);
@@ -729,6 +737,7 @@ function itemSummary(
   if (item.type === "notification") return item.summary;
   if (item.type === "system_notice") return item.message;
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
+  if (item.type === "error") return providerErrorPresentation(item, resolve, locale).label;
   const title =
     (item.type === "dynamic_tool"
       ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
@@ -769,10 +778,6 @@ function itemSummary(
       return resolve(msg("Interrupt requested"));
     case "run_interrupt_result":
       return resolve(msg("Run interrupted"));
-    case "error":
-      return item.failure.class === "usage_limit"
-        ? resolve(msg("Usage limit reached"))
-        : resolve(msg("Provider error"));
     case "handoff":
       return resolve(msg("Context handed off"));
     case "fork":
@@ -816,7 +821,7 @@ function itemSummary(
   }
 }
 
-function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
+function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string): string | null {
   switch (item.type) {
     case "reasoning":
       return item.text || null;
@@ -852,7 +857,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
     case "system_notice":
       return item.message || null;
     case "error":
-      return item.failure.message;
+      return providerErrorPresentation(item, resolve, locale).detail;
     case "compaction":
     case "handoff":
       return item.summary ?? null;
@@ -1165,7 +1170,7 @@ function toFeedActivity(
   const item = row.item;
   const toolPresentation = itemToolPresentation(item, resolve);
   const summary = itemSummary(item, toolPresentation, resolve, locale);
-  const detail = item.type === "notification" ? null : itemPreview(item, resolve);
+  const detail = item.type === "notification" ? null : itemPreview(item, resolve, locale);
   const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
   const workEntry = toWorkLogEntry(item, createdAt, summary, detail, resolve);
   const readPaths =

@@ -9992,6 +9992,40 @@
   "bd4f319919f61b8c": "Run interrupted",
   "499d4cb718be8538": "Usage limit reached",
   "257edec5a125ff6e": "Provider error",
+  "8d7d4c2cb1e435e6": ["Retrying provider (", ["progress"], ")"],
+  "bbcaa620cee86923": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Provider recovered (", ["progress"], " retries)"],
+        "other": ["Provider recovered (", ["progress"], " retries)"]
+      }
+    ]
+  ],
+  "4eabca0c205a03e4": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Usage limit reached after ", ["progress"], " retries"],
+        "other": ["Usage limit reached after ", ["progress"], " retries"]
+      }
+    ]
+  ],
+  "16c4ec04bb4ced1f": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Provider error after ", ["progress"], " retries"],
+        "other": ["Provider error after ", ["progress"], " retries"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Provider retry stopped (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Retrying in ", ["delay"], "ms."],
+  "6a566abbb26c0730": ["Retrying in ", ["delay"], "s."],
   "dd4c9171aa1932db": "Context handed off",
   "93518930036bf744": "Thread forked",
   "680804065f42e3a9": "Thread created",
