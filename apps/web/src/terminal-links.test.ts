@@ -2494,6 +2494,16 @@ describe("extractTerminalLinks", () => {
       start: 43,
       end: 54,
     });
+    expect(
+      extractTerminalLinks(
+        "jq: error: syntax error, unexpected ':' at my at work dir/a.jq, line 3:",
+      )[0],
+    ).toMatchObject({
+      kind: "path",
+      text: "my at work dir/a.jq:3",
+      start: 43,
+      end: 62,
+    });
   });
 });
 

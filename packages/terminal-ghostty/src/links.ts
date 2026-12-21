@@ -266,7 +266,7 @@ const JSHINT_FILE_PATTERN = new RegExp(
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
 // The path runs to the line, spaces included.
 const JQ_ERROR_FILE_PATTERN = new RegExp(
-  String.raw`^jq: error: .+ at ((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*), line \d+:`,
+  String.raw`^jq: error: .+? at ((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*), line \d+:`,
   "du",
 );
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
