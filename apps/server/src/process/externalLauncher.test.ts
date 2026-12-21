@@ -1508,6 +1508,24 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.skipIf(windowsHost)("does not offer Linux's xed text editor as Xcode", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-xed-" });
+    const xed = path.join(bin, "xed");
+    yield* fs.writeFileString(xed, "#!/bin/sh\n");
+    yield* fs.chmod(xed, 0o755);
+
+    const editors = yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      return yield* launcher.resolveAvailableEditors();
+    }).pipe(Effect.provide(layerTest({ platform: "linux", env: { PATH: bin } })));
+
+    assert.notInclude(editors, "xcode");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 const writeKiroScripts = Effect.fn(function* (files: ReadonlyArray<string>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

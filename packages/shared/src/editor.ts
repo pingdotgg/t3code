@@ -117,6 +117,8 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   // killed probe leaves the archive behind. A launcher in the IDE's install layout is not run.
   const isWsl =
     platform === "linux" && (env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined);
+  // `xed` is also Linux Mint's text editor, so Xcode is only offered where Xcode's tools exist.
+  if (editor.id === "xcode" && platform !== "darwin") return Option.none();
   if (platform === "win32" && editor.id === "zed") {
     const isStable = (resolved: string) => !isPrereleaseZedPath(resolved);
     let firstCommand: string | undefined;
