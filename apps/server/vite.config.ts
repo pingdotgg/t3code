@@ -1,5 +1,5 @@
 import "vite-plus/test/config";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- The server bundle embeds Pi's extension as source text.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown embeds the server assets and Pi extension as source text.
 import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
@@ -20,6 +20,16 @@ import {
 } from "../../scripts/lib/cli-external-packages.ts";
 
 export { shouldBundleCliDependency };
+
+const sourceDir = NodePath.join(import.meta.dirname, "src");
+const serverAssets = Object.fromEntries(
+  NodeFS.globSync("**/*.raw.{html,js,mjs,cjs}", { cwd: sourceDir })
+    .sort()
+    .map((file) => [
+      file.replaceAll("\\", "/"),
+      NodeFS.readFileSync(NodePath.join(sourceDir, file), "utf8"),
+    ]),
+);
 
 const repoEnv = loadRepoEnv();
 const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
@@ -151,6 +161,7 @@ export default mergeConfig(
         js: "#!/usr/bin/env node\n",
       },
       define: {
+        __T3CODE_SERVER_ASSETS__: JSON.stringify(serverAssets),
         __T3CODE_PI_MCP_EXTENSION__: JSON.stringify(
           NodeFS.readFileSync(
             new URL("../../packages/provider-pi/src/server/mcpExtension.ts", import.meta.url),
