@@ -91,3 +91,17 @@ it("leaving a gallery slide cancels its unfinished image download, as apps/web",
   expect(image?.hasAttribute("src")).toBe(false);
   dialog.remove();
 });
+
+it("names a linked audio file by its decoded filename and plays the escaped URL, as apps/web (#60804)", () => {
+  const template = document.createElement("template");
+  template.innerHTML = renderWordsHtml(
+    "![](https://example.com/My%20Song.mp3?v=1)\n\n![](https://example.com/bad%E0%A4%A.mp3)",
+  );
+  prepareImages(template.content, undefined, false, messagesFor("en"), "en");
+  const audio = [...template.content.querySelectorAll("t3-markdown-audio")];
+  expect(audio.map((element) => element.getAttribute("name"))).toEqual([
+    "My Song.mp3",
+    "bad%E0%A4%A.mp3",
+  ]);
+  expect(audio[0]?.getAttribute("src")).toBe("https://example.com/My%20Song.mp3?v=1");
+});
