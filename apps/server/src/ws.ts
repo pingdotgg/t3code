@@ -356,6 +356,7 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
+import { routineSpan } from "@t3tools/shared/observability";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
@@ -1877,9 +1878,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       });
     });
 
-    const projectShellItems = Effect.fn("ws.orchestrationV2.projectShellItems")(function* (
-      events: ReadonlyArray<ShellApplicationEvent>,
-    ) {
+    const projectShellItems = Effect.fn("ws.orchestrationV2.projectShellItems", {
+      attributes: routineSpan,
+    })(function* (events: ReadonlyArray<ShellApplicationEvent>) {
       const coalesced = coalesceShellApplicationEvents(events);
       const missing = coalesced.flatMap((stored) =>
         "event" in stored && !shellReads.has(stored.event) ? [stored.event] : [],

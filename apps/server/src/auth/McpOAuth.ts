@@ -48,6 +48,7 @@ import {
   timingSafeEqualBase64Url,
 } from "./utils.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { routineSpan } from "@t3tools/shared/observability";
 
 // Request-derived origins support loopback, Tailscale and tunnels.
 // Signed client metadata keeps unauthenticated registration stateless.
@@ -635,40 +636,40 @@ export const layerMcpClientAuthenticator = Layer.effect(
       ),
     );
     return McpHttpServer.McpClientAuthenticator.of({
-      authenticate: Effect.fn("McpHttpServer.McpClientAuthenticator.authenticate")(
-        function (request) {
-          return environmentAuth.authenticateMcpClient(request).pipe(
-            Effect.zipWith(
-              Clock.currentTimeMillis,
-              (client, issuedAt): McpInvocationContext.McpInvocationScope => ({
-                environmentId,
-                requestNamespace: `client:${client.sessionId}`,
-                thread: undefined,
-                client: {
-                  sessionId: client.sessionId,
-                  label: client.label,
-                  access: client.access,
-                  linked: client.peerLink,
-                  linkExpiresAt: client.linkExpiresAt,
-                  ...(client.peerLink ? {} : { hostedAppUrl }),
-                },
-                capabilities: new Set<McpInvocationContext.McpCapability>([
-                  "orchestration",
-                  "worktree",
-                  "pull-requests",
-                ]),
-                issuedAt,
-              }),
-            ),
-            Effect.catch((error) =>
-              (EnvironmentAuth.isServerAuthCredentialError(error)
-                ? Effect.void
-                : Effect.logWarning("MCP client authentication failed.", { cause: error })
-              ).pipe(Effect.as(undefined)),
-            ),
-          );
-        },
-      ),
+      authenticate: Effect.fn("McpHttpServer.McpClientAuthenticator.authenticate", {
+        attributes: routineSpan,
+      })(function (request) {
+        return environmentAuth.authenticateMcpClient(request).pipe(
+          Effect.zipWith(
+            Clock.currentTimeMillis,
+            (client, issuedAt): McpInvocationContext.McpInvocationScope => ({
+              environmentId,
+              requestNamespace: `client:${client.sessionId}`,
+              thread: undefined,
+              client: {
+                sessionId: client.sessionId,
+                label: client.label,
+                access: client.access,
+                linked: client.peerLink,
+                linkExpiresAt: client.linkExpiresAt,
+                ...(client.peerLink ? {} : { hostedAppUrl }),
+              },
+              capabilities: new Set<McpInvocationContext.McpCapability>([
+                "orchestration",
+                "worktree",
+                "pull-requests",
+              ]),
+              issuedAt,
+            }),
+          ),
+          Effect.catch((error) =>
+            (EnvironmentAuth.isServerAuthCredentialError(error)
+              ? Effect.void
+              : Effect.logWarning("MCP client authentication failed.", { cause: error })
+            ).pipe(Effect.as(undefined)),
+          ),
+        );
+      }),
     });
   }),
 );

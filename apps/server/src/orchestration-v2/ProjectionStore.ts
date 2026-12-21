@@ -5370,7 +5370,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
     });
 
-    const readCanonicalProjection = Effect.fn("ProjectionStore.readCanonicalProjection")(
+    const readCanonicalProjection = Effect.fn("ProjectionStore.readCanonicalProjection", {
+      attributes: routineSpan,
+    })(
       function* (
         threadId: ThreadId,
         window?: ProjectionWindow,
@@ -8575,14 +8577,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ),
     );
 
-    const requireThread = Effect.fn("ProjectionStore.requireThread")(function* (
-      threadId: ThreadId,
-    ) {
-      const rows = yield* sql<{ readonly thread_id: string }>`
+    const requireThread = Effect.fn("ProjectionStore.requireThread", { attributes: routineSpan })(
+      function* (threadId: ThreadId) {
+        const rows = yield* sql<{ readonly thread_id: string }>`
         SELECT thread_id FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId} LIMIT 1
       `;
-      if (rows.length === 0) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
-    });
+        if (rows.length === 0) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+      },
+    );
     const controlReadError = (threadId: ThreadId) => (cause: unknown) =>
       isProjectionStoreThreadNotFoundError(cause)
         ? cause
@@ -12780,10 +12782,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       }
     `;
 
-    const shellForkCounts = Effect.fn("ProjectionStore.shellForkCounts")(function* (
-      forks: ReadonlyArray<ShellForkRow>,
-      runs: ReadonlyArray<ShellForkRunRow>,
-    ) {
+    const shellForkCounts = Effect.fn("ProjectionStore.shellForkCounts", {
+      attributes: routineSpan,
+    })(function* (forks: ReadonlyArray<ShellForkRow>, runs: ReadonlyArray<ShellForkRunRow>) {
       const bySource = Map.groupBy(runs, (run) => run.thread_id);
       for (const source of bySource.values()) {
         source.sort((a, b) => a.ordinal - b.ordinal);
@@ -12815,6 +12816,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const pendingBackgroundDataByThreadId = Effect.fn(
       "ProjectionStore.pendingBackgroundDataByThreadId",
+      { attributes: routineSpan },
     )(function* (input: {
       readonly providerThreadRows: ReadonlyArray<PayloadRow & { readonly thread_id: string }>;
       readonly pendingTurnItemRows: ReadonlyArray<ShellPendingTurnItemRow>;
@@ -13380,64 +13382,64 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(shellSnapshotReadError),
       );
 
-    const readShellRows = Effect.fn("ProjectionStore.readShellRows")(function* (
-      threadRows: ReadonlyArray<ShellThreadRow>,
-    ) {
-      if (threadRows.length === 0) return null;
-      const threadIds: Array<ThreadId> = [];
-      const forkIds: Array<ThreadId> = [];
-      const activeRunIds: Array<string> = [];
-      for (const row of threadRows) {
-        const id = ThreadId.make(row.thread_id);
-        threadIds.push(id);
-        if (row.inherits_history === 1) forkIds.push(id);
-        if (row.active_run_id !== null && row.active_run_status === "running") {
-          activeRunIds.push(row.active_run_id);
-        }
-      }
-      const forkRows = forkIds.length === 0 ? [] : yield* selectShellForkRows(forkIds);
-      return {
-        threadRows,
-        forkRows,
-        runRows: forkRows.length === 0 ? [] : yield* selectShellForkRuns(forkRows),
-        shellItemCountRows: yield* selectShellItemCounts(threadIds),
-        providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
-        pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds, activeRunIds),
-      };
-    });
-
-    const decodeShells = Effect.fn("ProjectionStore.decodeShells")(function* (
-      rows: Effect.Success<ReturnType<typeof readShellRows>>,
-    ) {
-      if (rows === null) return [];
-      const forkCounts = yield* shellForkCounts(rows.forkRows, rows.runRows);
-      const itemCounts = new Map(
-        rows.shellItemCountRows.map((row) => [row.thread_id, row.item_count]),
-      );
-      const background = yield* pendingBackgroundDataByThreadId(rows);
-      const shells: Array<OrchestrationV2ThreadShell> = [];
-      for (const row of rows.threadRows) {
-        const state = yield* shellThreadStateFromRow({
-          row,
-          itemCount: itemCounts.get(row.thread_id) ?? 0,
-          ...background,
-        });
-        let visibleItemCount = state.itemCount;
-        if (row.inherits_history === 1) {
-          const seen = new Set<string>();
-          let id = row.thread_id;
-          while (!seen.has(id)) {
-            const fork = forkCounts.get(id);
-            if (fork === undefined) break;
-            seen.add(id);
-            visibleItemCount += fork.count;
-            id = fork.sourceId;
+    const readShellRows = Effect.fn("ProjectionStore.readShellRows", { attributes: routineSpan })(
+      function* (threadRows: ReadonlyArray<ShellThreadRow>) {
+        if (threadRows.length === 0) return null;
+        const threadIds: Array<ThreadId> = [];
+        const forkIds: Array<ThreadId> = [];
+        const activeRunIds: Array<string> = [];
+        for (const row of threadRows) {
+          const id = ThreadId.make(row.thread_id);
+          threadIds.push(id);
+          if (row.inherits_history === 1) forkIds.push(id);
+          if (row.active_run_id !== null && row.active_run_status === "running") {
+            activeRunIds.push(row.active_run_id);
           }
         }
-        shells.push(shellFromState({ state, visibleItemCount }));
-      }
-      return shells;
-    });
+        const forkRows = forkIds.length === 0 ? [] : yield* selectShellForkRows(forkIds);
+        return {
+          threadRows,
+          forkRows,
+          runRows: forkRows.length === 0 ? [] : yield* selectShellForkRuns(forkRows),
+          shellItemCountRows: yield* selectShellItemCounts(threadIds),
+          providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
+          pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds, activeRunIds),
+        };
+      },
+    );
+
+    const decodeShells = Effect.fn("ProjectionStore.decodeShells", { attributes: routineSpan })(
+      function* (rows: Effect.Success<ReturnType<typeof readShellRows>>) {
+        if (rows === null) return [];
+        const forkCounts = yield* shellForkCounts(rows.forkRows, rows.runRows);
+        const itemCounts = new Map(
+          rows.shellItemCountRows.map((row) => [row.thread_id, row.item_count]),
+        );
+        const background = yield* pendingBackgroundDataByThreadId(rows);
+        const shells: Array<OrchestrationV2ThreadShell> = [];
+        for (const row of rows.threadRows) {
+          const state = yield* shellThreadStateFromRow({
+            row,
+            itemCount: itemCounts.get(row.thread_id) ?? 0,
+            ...background,
+          });
+          let visibleItemCount = state.itemCount;
+          if (row.inherits_history === 1) {
+            const seen = new Set<string>();
+            let id = row.thread_id;
+            while (!seen.has(id)) {
+              const fork = forkCounts.get(id);
+              if (fork === undefined) break;
+              seen.add(id);
+              visibleItemCount += fork.count;
+              id = fork.sourceId;
+            }
+          }
+          shells.push(shellFromState({ state, visibleItemCount }));
+        }
+        return shells;
+      },
+    );
 
     const readShellSnapshotRows = Effect.fn("ProjectionStore.readShellSnapshotRows")(function* (
       options: ShellSnapshotOptions | undefined,
