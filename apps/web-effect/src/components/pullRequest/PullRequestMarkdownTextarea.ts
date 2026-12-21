@@ -153,7 +153,7 @@ const PullRequestMarkdownTextareaBase = Html.component({
       const trigger = triggerOf($.props, $.model);
       if (trigger === null) return $;
       const next = insertPullRequestCompletion($.props.value, trigger, token);
-      // Before `)` the caret stays where the mention still triggers; keep the list closed there.
+      // Before `)` or full-width punctuation the caret stays where the mention still triggers; keep the list closed there.
       return $.evolve({
         caret: next.cursor,
         dismissedAt: next.stillTriggers ? trigger.rangeStart : $.model.dismissedAt,
