@@ -3855,15 +3855,26 @@ const make = Effect.gen(function* () {
           stackUncached(input, options),
         );
 
+  // Per cache, the reads that lost a reader who has not asked again.
+  const lostReads = new Map<object, Map<string, unknown>>();
   /**
    * For what a client that refreshes asks twice: on the signal, and again when its request is
-   * answered, after it canceled the first. A cached read stops with its last reader, but the host has
-   * charged for it by then, so right after a refresh it waits a moment for the second question.
+   * answered, after it canceled the first. The host has charged for the first by then, so right after
+   * a refresh it stays for a moment. Until somebody asks again, it starts no further request.
    */
   const getAskedTwice = <A, E, R>(cache: Cache.Cache<string, A, E, R>, keyOf: () => string) =>
     Effect.suspend(() => {
       const key = keyOf();
-      const read = Cache.get(cache, key);
+      const lost = lostReads.get(cache) ?? new Map<string, unknown>();
+      lostReads.set(cache, lost);
+      lost.delete(key);
+      const read = Cache.get(cache, key).pipe(
+        Effect.provideService(
+          SourceControlRateLimit.BeforeRequest,
+          // Longer than the read stays below, so it is stopped before the request leaves.
+          Effect.suspend(() => (lost.has(key) ? Effect.sleep("150 millis") : Effect.void)),
+        ),
+      );
       const comesAgain = () =>
         clock.currentTimeMillisUnsafe() - clientRefreshAt < ASKED_TWICE_WITHIN_MS &&
         keyOf() === key;
@@ -3871,11 +3882,15 @@ const make = Effect.gen(function* () {
       return Effect.uninterruptibleMask((restore) =>
         Effect.flatMap(Effect.forkIn(read, scope, { startImmediately: true }), (waiting) =>
           restore(Fiber.join(waiting)).pipe(
-            Effect.onInterrupt(() =>
-              comesAgain()
-                ? Fiber.interrupt(waiting).pipe(Effect.delay("100 millis"), Effect.forkIn(scope))
-                : Fiber.interrupt(waiting),
-            ),
+            Effect.onInterrupt(() => {
+              if (!comesAgain()) return Fiber.interrupt(waiting);
+              lost.set(key, waiting);
+              return Fiber.interrupt(waiting).pipe(
+                Effect.delay("100 millis"),
+                Effect.andThen(Effect.sync(() => lost.get(key) === waiting && lost.delete(key))),
+                Effect.forkIn(scope),
+              );
+            }),
           ),
         ),
       );

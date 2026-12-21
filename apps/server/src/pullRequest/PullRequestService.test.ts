@@ -1594,6 +1594,50 @@ it.effect("right after a refresh a question asked again joins the list read just
   }),
 );
 
+it.effect("a list read that nobody waits for finishes its request and starts no other", () =>
+  Effect.gen(function* () {
+    const limits = yield* SourceControlRateLimit.make;
+    const github = SourceControlProviderKind.make("github");
+    let requests = 0;
+    const request = limits
+      .check({ provider: github, host: "github.com" })
+      .pipe(
+        Effect.orDie,
+        Effect.andThen(Effect.sync(() => void requests++)),
+        Effect.andThen(Effect.sleep("1 second")),
+      );
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(github, {
+          listChangeRequests: () =>
+            request.pipe(
+              Effect.andThen(request),
+              Effect.as({ items: [], truncated: false, continues: false }),
+            ),
+        }),
+      ],
+    });
+    const read = Effect.suspend(() => service.list({ state: "open" }));
+    // A client refreshes, and cancels its first question just before the first request is answered.
+    const refreshAndCancel = Effect.gen(function* () {
+      yield* service.invalidate({}, { notifyReaders: true });
+      const first = yield* Effect.forkScoped(read, { startImmediately: true });
+      yield* TestClock.adjust("950 millis");
+      yield* Fiber.interrupt(first);
+    });
+    yield* refreshAndCancel;
+    yield* TestClock.adjust("5 seconds");
+    assert.strictEqual(requests, 1);
+
+    yield* refreshAndCancel;
+    const again = yield* Effect.forkScoped(read, { startImmediately: true });
+    yield* TestClock.adjust("5 seconds");
+    assert.deepStrictEqual((yield* Fiber.join(again)).entries, []);
+    assert.strictEqual(requests, 3);
+  }),
+);
+
 it.effect("retries a replacement list read that joins a canceled lookup", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();

@@ -28,6 +28,12 @@ export const Interactive = Context.Reference<boolean>(
   { defaultValue: () => false },
 );
 
+/** Runs before a request leaves, so that a read which nobody waits for can hold it back. */
+export const BeforeRequest = Context.Reference<Effect.Effect<void>>(
+  "@t3tools/source-control-core/server/SourceControlRateLimit/BeforeRequest",
+  { defaultValue: () => Effect.void },
+);
+
 interface RateLimitKey {
   readonly provider: SourceControlProviderKind;
   readonly host: string;
@@ -110,6 +116,7 @@ export const make = Effect.gen(function* () {
   const check: SourceControlRateLimit["Service"]["check"] = Effect.fn(
     "SourceControlRateLimit.check",
   )(function* (input, options) {
+    yield* Effect.flatten(BeforeRequest);
     const now = yield* Clock.currentTimeMillis;
     const key = normalizedKey(input, yield* CredentialScope);
     const entry = (yield* Ref.get(entries)).get(key);
