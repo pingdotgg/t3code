@@ -308,7 +308,7 @@ function ApprovalReview({
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt`Could not submit approval decision`,
+        title: gt`Decision not completed`,
         description: failureDescription(result),
       });
     }

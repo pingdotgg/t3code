@@ -18398,7 +18398,6 @@
   "a7e15aa1ba53c823": "Werkzeugname",
   "6cde92d37f44ede3": "Freigabe erfasst",
   "d4981e1d3f3d5a4c": "Anfrage abgelehnt",
-  "dad6b23882e461f1": "Entscheidung konnte nicht gesendet werden",
   "95e03139e813f6bc": "Du kannst die Anfrage ablehnen, aber nicht ausführen.",
   "d761cb9f1d490d7d": "Titel und Text sind erforderlich",
   "a2e8ccdf78ab637b": "Notiz gespeichert",
@@ -24507,6 +24506,7 @@
   "5b43574dce682f85": "Fehler aufgetreten",
   "f923e3ed6cf7fd31": "Thread zurückstellen",
   "915c92ecde05b381": "Ausstehend",
+  "ccf9235ee09c7650": "Entscheidung nicht abgeschlossen",
   "c44f94c59e5d5430": [
     [
       "count",

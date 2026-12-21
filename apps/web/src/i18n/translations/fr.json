@@ -18411,7 +18411,6 @@
   "a7e15aa1ba53c823": "Nom de l’outil",
   "6cde92d37f44ede3": "Approbation enregistrée",
   "d4981e1d3f3d5a4c": "Demande refusée",
-  "dad6b23882e461f1": "Impossible d’envoyer la décision",
   "95e03139e813f6bc": "Vous pouvez refuser la demande, mais pas l’exécuter.",
   "d761cb9f1d490d7d": "Le titre et le texte sont obligatoires",
   "a2e8ccdf78ab637b": "Note enregistrée en mémoire",
@@ -24546,6 +24545,7 @@
   "5b43574dce682f85": "Une erreur s’est produite",
   "f923e3ed6cf7fd31": "Reporter le fil",
   "915c92ecde05b381": "En attente",
+  "ccf9235ee09c7650": "La décision n’a pas abouti",
   "c44f94c59e5d5430": [
     [
       "count",

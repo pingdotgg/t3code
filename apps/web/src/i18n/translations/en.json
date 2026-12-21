@@ -18128,7 +18128,6 @@
   "a7e15aa1ba53c823": "Tool name",
   "6cde92d37f44ede3": "Approval recorded",
   "d4981e1d3f3d5a4c": "Approval denied",
-  "dad6b23882e461f1": "Could not submit approval decision",
   "95e03139e813f6bc": "You can deny this request but cannot execute it.",
   "d761cb9f1d490d7d": "Title and body are required",
   "a2e8ccdf78ab637b": "Memory note saved",
@@ -24165,6 +24164,7 @@
   "5b43574dce682f85": "Error occurred",
   "f923e3ed6cf7fd31": "Snooze thread",
   "915c92ecde05b381": "Pending",
+  "ccf9235ee09c7650": "Decision not completed",
   "c44f94c59e5d5430": [
     [
       "count",

@@ -18242,7 +18242,6 @@
   "a7e15aa1ba53c823": "Verktygets namn",
   "6cde92d37f44ede3": "Godkännandet registrerades",
   "d4981e1d3f3d5a4c": "Begäran nekades",
-  "dad6b23882e461f1": "Kunde inte skicka beslutet",
   "95e03139e813f6bc": "Du kan neka begäran men inte köra den.",
   "d761cb9f1d490d7d": "Titel och text krävs",
   "a2e8ccdf78ab637b": "Anteckningen sparades",
@@ -24313,6 +24312,7 @@
   "5b43574dce682f85": "Ett fel uppstod",
   "f923e3ed6cf7fd31": "Snooza tråd",
   "915c92ecde05b381": "Väntar",
+  "ccf9235ee09c7650": "Beslutet slutfördes inte",
   "c44f94c59e5d5430": [
     [
       "count",

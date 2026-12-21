@@ -18362,7 +18362,6 @@
   "a7e15aa1ba53c823": "Nome da ferramenta",
   "6cde92d37f44ede3": "Aprovação registrada",
   "d4981e1d3f3d5a4c": "Solicitação negada",
-  "dad6b23882e461f1": "Não foi possível enviar a decisão",
   "95e03139e813f6bc": "Você pode negar a solicitação, mas não pode executá-la.",
   "d761cb9f1d490d7d": "Preencha o título e o texto",
   "a2e8ccdf78ab637b": "Nota salva na memória",
@@ -24446,6 +24445,7 @@
   "5b43574dce682f85": "Ocorreu um erro",
   "f923e3ed6cf7fd31": "Adiar thread",
   "915c92ecde05b381": "Pendente",
+  "ccf9235ee09c7650": "A decisão não foi concluída",
   "c44f94c59e5d5430": [
     [
       "count",

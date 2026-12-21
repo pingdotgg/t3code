@@ -19815,7 +19815,6 @@
   "a7e15aa1ba53c823": "Nazwa narzędzia",
   "6cde92d37f44ede3": "Zapisano zgodę",
   "d4981e1d3f3d5a4c": "Odrzucono żądanie",
-  "dad6b23882e461f1": "Nie udało się przesłać decyzji",
   "95e03139e813f6bc": "Możesz odrzucić żądanie, ale nie możesz go wykonać.",
   "d761cb9f1d490d7d": "Podaj tytuł i treść",
   "a2e8ccdf78ab637b": "Zapisano notatkę",
@@ -26059,6 +26058,7 @@
   "5b43574dce682f85": "Wystąpił błąd",
   "f923e3ed6cf7fd31": "Uśpij wątek",
   "915c92ecde05b381": "Oczekujące",
+  "ccf9235ee09c7650": "Nie ukończono decyzji",
   "c44f94c59e5d5430": [
     [
       "count",

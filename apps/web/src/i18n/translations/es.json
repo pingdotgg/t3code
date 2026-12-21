@@ -18338,7 +18338,6 @@
   "a7e15aa1ba53c823": "Nombre de la herramienta",
   "6cde92d37f44ede3": "Aprobación registrada",
   "d4981e1d3f3d5a4c": "Solicitud denegada",
-  "dad6b23882e461f1": "No se pudo enviar la decisión",
   "95e03139e813f6bc": "Puedes denegar la solicitud, pero no ejecutarla.",
   "d761cb9f1d490d7d": "Se requieren título y texto",
   "a2e8ccdf78ab637b": "Nota guardada en memoria",
@@ -24437,6 +24436,7 @@
   "5b43574dce682f85": "Se produjo un error",
   "f923e3ed6cf7fd31": "Posponer hilo",
   "915c92ecde05b381": "Pendiente",
+  "ccf9235ee09c7650": "La decisión no se completó",
   "c44f94c59e5d5430": [
     [
       "count",
