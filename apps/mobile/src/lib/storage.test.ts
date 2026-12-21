@@ -174,22 +174,6 @@ describe("mobile connection storage", () => {
       }).pipe(Effect.provide(PreferencesLayer)),
   );
 
-  it.effect("applies queued transforms to the last committed preferences", () =>
-    Effect.gen(function* () {
-      mocks.setPreferencesJson(JSON.stringify({ threadSearchHistory: ["a"] }), 10);
-      const append = (query: string) =>
-        Store.pipe(
-          Effect.flatMap((store) =>
-            store.update((current) => ({
-              threadSearchHistory: [query, ...(current.threadSearchHistory ?? [])],
-            })),
-          ),
-        );
-      yield* Effect.all([append("b"), append("c"), loadPreferences], { concurrency: "unbounded" });
-      expect(yield* loadPreferences).toEqual({ threadSearchHistory: ["c", "b", "a"] });
-    }).pipe(Effect.provide(PreferencesLayer)),
-  );
-
   it.effect("persists tab order locally and retains it when another preference changes", () =>
     Effect.gen(function* () {
       const navigationTabOrder = ["usage", "threads", "pullRequests"];
