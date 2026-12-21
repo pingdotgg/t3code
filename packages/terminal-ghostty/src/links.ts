@@ -809,6 +809,13 @@ function endAtMarkdownLabel(path: string, separated: string): string {
   return path;
 }
 
+// The rest of a path under the terminal's folder runs to the next space, but Nim's
+// `(12, 5) Error:` keeps its space, as the absolute path pattern reads it.
+const FOLDER_TAIL_PATTERN = new RegExp(
+  String.raw`^(?:[\\/](?:(?<=\(\d+), (?=\d+\)${D_PASCAL_SEVERITY})|[^\s"'\x60<>])*)?`,
+  "u",
+);
+
 // A folder whose name has a space would end at it, so an unquoted path under the terminal's own
 // folder is read from that folder on. Each match starts where a bare path could and runs to the
 // next space, as other paths do.
@@ -822,7 +829,7 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
   for (const { 0: root, index } of line.matchAll(new RegExp(separatorsAsEither, "gu"))) {
     if (/[^\s"'`<>(=:[{*]/u.test(line.charAt(index - 1))) continue;
     const start = index + root.length;
-    const tail = /^(?:[\\/][^\s"'`<>]*)?/u.exec(line.slice(start))?.[0] ?? "";
+    const tail = FOLDER_TAIL_PATTERN.exec(line.slice(start))?.[0] ?? "";
     const unlabelled = endAtMarkdownLabel(tail, separatedLine.slice(start, start + tail.length));
     // A path that is ASCII up to a full-width mark ends there, as other paths do; the folder's
     // space is ASCII too, and a mark in the folder's own name stays.
