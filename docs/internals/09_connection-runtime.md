@@ -26,9 +26,10 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   Overlap public host checks when route selection or authorization needs HTTP so a dead
   pooled connection cannot stall the only request.
   When the radio is still starting, all routes can fail immediately. Limit fast retries to
-  that brief window. A later network signal can strand an unopened socket even after the
-  supervisor adopts its dial. Let signals settle and restart a stalled dial only once so
-  a slow connection can finish. Check the host before retrying a silent dial. Desktop uses
+  the start of each dial. A change of network type invalidates any unpublished socket,
+  even after its handshake. Redial immediately and restart the window for preferred routes
+  if the app is resuming. A resume alone does not imply a new network. Check the host
+  before retrying a silent dial. Desktop uses
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.
 - Android stops JS timers while the app is in the background (iOS runs them only during its short

@@ -235,6 +235,18 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Host.configure(box, "only the new path is open", (host) => {
         expect(host.sockets.map((s) => s.readyState)).toEqual([3, 3, 3, 1]);
       }),
+
+      // Cellular answers, then Wi-Fi returns before the probe gives up.
+      Story.Network.wakeup("network-changed"),
+      Story.settle(),
+      Story.advance("450 millis"),
+      Connection.expectTransport(box, { socketCount: 5 }),
+      Story.Network.wakeup("network-changed"),
+      Story.advance("3 seconds"),
+      Story.Client.expectConnected(box, { generation: 3 }),
+      Story.Host.configure(box, "discard the ready cellular socket", (host) => {
+        expect(host.sockets.slice(3).map((socket) => socket.readyState)).toEqual([3, 3, 1]);
+      }),
     );
   });
 
@@ -450,6 +462,48 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect("connects straight to LAN when Wi-Fi joins during a silent tunnel resume", () => {
+    const lan = "http://192.168.1.50:3773";
+    const tunnel = "https://away.example.test";
+    const box = Story.Host.define("return-home", {
+      label: "Home",
+      httpBaseUrl: lan,
+      aliasOrigins: [tunnel],
+    });
+    return Story.make({
+      name: "return-home",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+    })(
+      Story.Relay.linkHost(box, { httpBaseUrl: tunnel }),
+      Connection.setEndpoint(box, { httpSilent: true }),
+      Story.Client.registerBearer(box, { httpBaseUrl: lan, connectionId: "bearer:lan" }),
+      Story.Client.registerRelay(box),
+      Story.advance("600 millis"),
+      Story.Client.awaitConnected(box),
+      Connection.expectState(box, { prepared: { targetTag: "RelayConnectionTarget" } }),
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Connection.setEndpoint(box, { origin: tunnel, httpSilent: true }),
+      Story.Network.wakeup("application-active-long"),
+      Story.settle(),
+      Story.advance("250 millis"),
+      Connection.setEndpoint(box, { httpSilent: false }),
+      Connection.setEndpoint(box, { origin: tunnel, httpSilent: false }),
+      Story.Network.wakeup("network-changed"),
+      Connection.stepUntil(box, {
+        step: "100 millis",
+        maxSteps: 16,
+        connected: true,
+        preparedUrlIncludes: lan,
+      }),
+      Connection.expectState(box, {
+        phase: "connected",
+        generation: 2,
+        prepared: { targetTag: "BearerConnectionTarget" },
+      }),
+    );
+  });
 
   it.effect(
     "preserves saved route order on restart, resumes on the live relay and returns to LAN",
