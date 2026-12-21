@@ -65,6 +65,7 @@ describe("isChunkLoadError", () => {
     ["Failed to fetch dynamically imported module: agentvela://app/assets/a.js", true],
     ["error loading dynamically imported module: https://app.t3.codes/assets/a.js", true],
     ["Importing a module script failed.", true],
+    ["Unable to preload CSS for /assets/route.css", true],
     ["Cannot read properties of undefined", false],
   ])("%s", (message, expected) => {
     expect(isChunkLoadError(new TypeError(message))).toBe(expected);
