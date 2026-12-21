@@ -108,22 +108,17 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
 
   private func prepareItems() {
     let iconBundle = Bundle(for: Self.self).url(forResource: "T3NativeControlIcons", withExtension: "bundle").flatMap(Bundle.init(url:))
-    let pullRequestIcon = UIImage(named: "pull-request", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let labels = [
       "threads": "Chats", "pullRequests": "PRs", "issues": "Issues", "workflows": "Workflows",
       "usage": "Usage", "settings": "Settings",
     ]
-    let issueIcon = UIImage(named: "issue", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
-    let symbols = [
-      "threads": "text.bubble", "workflows": "point.3.connected.trianglepath.dotted",
-      "usage": "chart.bar.xaxis", "settings": "gearshape",
-    ]
+    let assets = ["pullRequests": "pull-request", "issues": "issue", "usage": "usage"]
+    let symbols = ["threads": "text.bubble", "workflows": "point.3.connected.trianglepath.dotted", "settings": "gearshape"]
     for (tab, label) in labels {
-      let icon = tab == "pullRequests" ? pullRequestIcon : tab == "issues" ? issueIcon : UIImage(systemName: symbols[tab] ?? "circle")
+      let icon = assets[tab].map { UIImage(named: $0, in: iconBundle, compatibleWith: nil) } ?? UIImage(systemName: symbols[tab] ?? "circle")
       let item = UITabBarItem(title: nil, image: tabIcon(icon), tag: 0)
       item.accessibilityLabel = label
       item.accessibilityIdentifier = "workspace-tab-\(tab)"
-      if tab == "threads" { item.selectedImage = tabIcon(UIImage(systemName: "text.bubble.fill")) }
       itemsByTab[tab] = item
     }
   }
@@ -156,14 +151,15 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     updateSelection()
   }
 
-  // Give symbols and bitmap assets the same image box; UIKit otherwise scales symbols independently.
+  // Draw every icon at its natural size on one canvas; stretching wide glyphs to fit made them look heavier.
   private func tabIcon(_ image: UIImage?) -> UIImage? {
-    guard let image else { return nil }
+    guard var image else { return nil }
+    if image.isSymbolImage {
+      image = image.applyingSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)) ?? image
+    }
     let canvas = CGSize(width: 28, height: 28)
-    let scale = min(24 / image.size.width, 24 / image.size.height)
-    let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
     return UIGraphicsImageRenderer(size: canvas).image { _ in
-      image.draw(in: CGRect(x: (canvas.width - size.width) / 2, y: (canvas.height - size.height) / 2, width: size.width, height: size.height))
+      image.withTintColor(.black).draw(at: CGPoint(x: (canvas.width - image.size.width) / 2, y: (canvas.height - image.size.height) / 2))
     }.withRenderingMode(.alwaysTemplate)
   }
 
