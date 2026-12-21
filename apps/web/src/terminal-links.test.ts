@@ -1429,6 +1429,21 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["file:///tmp/report.html#chapter:2", "file:///tmp/report.html#chapter:2"],
+    ["file:///tmp/asset.png?size=large:2", "file:///tmp/asset.png?size=large:2"],
+    ["file:///tmp/asset.png?size=large", "file:///tmp/asset.png?size=large"],
+    ["file:///tmp/report.html?cache=1#chapter:2", "file:///tmp/report.html?cache=1#chapter:2"],
+    ["file:///tmp/module.mjs:2:9", "file:///tmp/module.mjs#L2C9"],
+  ])("keeps an ordinary file URL's query and fragment ending in digits in %s", (url, target) => {
+    const prefix = "open ";
+    const links = extractTerminalLinks(`${prefix}${url}`);
+    expect(links).toEqual([
+      { kind: "path", text: target, start: prefix.length, end: prefix.length + url.length },
+    ]);
+    expect(resolveTerminalLinkTarget(links[0]?.text ?? "", "/repo")).toBe(target);
+  });
+
+  it.each([
     [
       "    at load (/tmp/queue:old/source dir/index.js:14:6)",
       [
