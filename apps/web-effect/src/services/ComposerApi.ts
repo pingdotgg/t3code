@@ -34,6 +34,7 @@ import {
   type ResponseContextRecord,
   type ChatAttachment,
   ChatAttachmentId,
+  type VcsRef,
 } from "@t3tools/contracts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
@@ -98,7 +99,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 
 import {
   type DraftContext,
@@ -135,6 +136,14 @@ import {
   MAX_STASH_ENTRIES,
   PROMPT_STASH_STORAGE_KEY,
 } from "../components/composer/appsWebDraftImport.ts";
+import {
+  isEmptyDraftContext,
+  readDraftContext,
+  removeDraftContext,
+  writeDraftContext,
+} from "../components/composer/draftContext.ts";
+import { hasPendingKeys, movePendingKeys } from "../components/composer/pendingKeys.ts";
+import { hasReviewComments, moveReviewComments } from "../components/composer/reviewComments.ts";
 import type { UploadedAttachment } from "../model.ts";
 import * as Environments from "./Environments.ts";
 import { welcomeGuidesInstance } from "../components/onboarding/welcomeLogic.ts";
@@ -241,6 +250,9 @@ export interface VoiceActivity {
 }
 
 export const IDLE_ACTIVITY: VoiceActivity = { level: 0, levels: 0, preview: null };
+
+/** The running recording failing on its own: a disconnected or muted mic, or stopped audio. */
+export type VoiceInterruption = Microphone.MicrophoneInterruption;
 
 /** apps/web's cloud destination: a provider's API, reached through the environment that holds its key. */
 export interface CloudVoiceTarget {
@@ -447,6 +459,8 @@ export class ComposerApi extends Context.Service<
     ) => Effect.Effect<ThreadId, ComposerError>;
     /** A new-thread draft's branches, each with the worktree it is checked out in; `query` finds a few by name. */
     readonly listDraftRefs: (cwd: string, query?: string) => Effect.Effect<ReadonlyArray<DraftRef>>;
+    /** The checkout's refs from `cursor` on, as apps/web's paginated branch list; null on failure. */
+    readonly listDraftRefPage: (cwd: string, cursor: number) => Effect.Effect<DraftRefPage | null>;
     /** apps/web's resolvePreviousWorktreeSeed: the project's most recently updated worktree. */
     readonly previousWorktree: (projectId: ProjectId) => Stream.Stream<PreviousWorktree | null>;
     /** Whether the project tracks folders, so a worktree thread can take its repositories. */
@@ -575,6 +589,8 @@ export class ComposerApi extends Context.Service<
       ) => Effect.Effect<void, VoiceCaptureError>;
       /** The running recording's level and live transcript; idle values between recordings. */
       readonly activity: Stream.Stream<VoiceActivity>;
+      /** The running recording failing on its own: a disconnected or muted mic, or stopped audio. */
+      readonly interruptions: Stream.Stream<VoiceInterruption>;
       /** A recording is under way, not yet stopped or cancelled. */
       readonly recording: Effect.Effect<boolean>;
       /** A failed transcription keeps the recording; its error names it for `retry`. */
@@ -621,6 +637,13 @@ export const DraftRef = Schema.Struct({
   worktreePath: Schema.NullOr(Schema.String),
 });
 export type DraftRef = typeof DraftRef.Type;
+
+export const DraftRefPage = Schema.Struct({
+  refs: Schema.Array(DraftRef),
+  /** Where the next page starts; null once every ref is listed. */
+  nextCursor: Schema.NullOr(Schema.Number),
+});
+export type DraftRefPage = typeof DraftRefPage.Type;
 
 export const PreviousWorktree = Schema.Struct({
   worktreePath: Schema.String,
@@ -1657,22 +1680,35 @@ const make = Effect.gen(function* () {
     return result.threadId;
   });
 
+  const draftRefOf = (ref: VcsRef): DraftRef => ({
+    name: ref.name,
+    current: ref.current,
+    isRemote: ref.isRemote ?? false,
+    isDefault: ref.isDefault,
+    worktreePath: ref.worktreePath,
+  });
+
   const listDraftRefs = (cwd: string, query?: string) =>
     rpc.client.pipe(
       Effect.flatMap((client) =>
         client[WS_METHODS.vcsListRefs](query === undefined ? { cwd } : { cwd, query, limit: 10 }),
       ),
-      Effect.map((result) =>
-        result.refs.map((ref): DraftRef => ({
-          name: ref.name,
-          current: ref.current,
-          isRemote: ref.isRemote ?? false,
-          isDefault: ref.isDefault,
-          worktreePath: ref.worktreePath,
-        })),
-      ),
+      Effect.map((result) => result.refs.map(draftRefOf)),
       Effect.orElseSucceed((): ReadonlyArray<DraftRef> => []),
       Effect.withSpan("ComposerApi.listDraftRefs"),
+    );
+
+  const listDraftRefPage = (cwd: string, cursor: number) =>
+    rpc.client.pipe(
+      Effect.flatMap((client) =>
+        client[WS_METHODS.vcsListRefs](cursor === 0 ? { cwd } : { cwd, cursor }),
+      ),
+      Effect.map((result): DraftRefPage => ({
+        refs: result.refs.map(draftRefOf),
+        nextCursor: result.nextCursor,
+      })),
+      Effect.orElseSucceed(() => null),
+      Effect.withSpan("ComposerApi.listDraftRefPage"),
     );
 
   const previousWorktree = (projectId: ProjectId) =>
@@ -1997,6 +2033,10 @@ const make = Effect.gen(function* () {
   let keptCount = 0;
   // The audio callback publishes many times a second, so listeners take activity directly.
   let activityNow = IDLE_ACTIVITY;
+  const interruptionListeners = new Set<(interruption: VoiceInterruption) => void>();
+  const reportInterruption = (interruption: VoiceInterruption) => {
+    for (const listener of interruptionListeners) listener(interruption);
+  };
   const activityListeners = new Set<(activity: VoiceActivity) => void>();
   const publishActivity = (next: VoiceActivity) => {
     if (
@@ -2182,18 +2222,22 @@ const make = Effect.gen(function* () {
       }));
       let level = 0;
       capture.recording = yield* microphone
-        .record(microphones, (heard, sampleRate) => {
-          // A resampler can overshoot ±1, which the server rejects (apps/web).
-          const chunk = heard.map((sample) => Math.max(-1, Math.min(1, sample)));
-          capture.chunks.push(chunk);
-          capture.live?.feed(chunk);
-          level = nextLevel(level, chunk, sampleRate);
-          publishActivity({
-            ...activityNow,
-            level: Math.round(level * 50) / 50,
-            levels: activityNow.levels + 1,
-          });
-        })
+        .record(
+          microphones,
+          (heard, sampleRate) => {
+            // A resampler can overshoot ±1, which the server rejects (apps/web).
+            const chunk = heard.map((sample) => Math.max(-1, Math.min(1, sample)));
+            capture.chunks.push(chunk);
+            capture.live?.feed(chunk);
+            level = nextLevel(level, chunk, sampleRate);
+            publishActivity({
+              ...activityNow,
+              level: Math.round(level * 50) / 50,
+              levels: activityNow.levels + 1,
+            });
+          },
+          reportInterruption,
+        )
         .pipe(
           Effect.mapError(
             (error) => new VoiceCaptureError({ stage: error.stage, cause: error.cause }),
@@ -2246,6 +2290,17 @@ const make = Effect.gen(function* () {
           return listener;
         }),
         (listener) => Effect.sync(() => activityListeners.delete(listener)),
+      ),
+    ),
+    interruptions: Stream.callback<VoiceInterruption>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const listener = (interruption: VoiceInterruption) =>
+            Queue.offerUnsafe(queue, interruption);
+          interruptionListeners.add(listener);
+          return listener;
+        }),
+        (listener) => Effect.sync(() => interruptionListeners.delete(listener)),
       ),
     ),
     recording: Ref.get(captureRef).pipe(Effect.map((capture) => capture !== null)),
@@ -2550,13 +2605,30 @@ const make = Effect.gen(function* () {
     voice,
     loadDraft: (key) => Effect.sync(() => Option.fromNullishOr(readStoredDraft(key))),
     saveDraft,
+    // apps/web's moveComposerContent: every part of the draft goes, unless `to` holds its own.
     moveDraft: Effect.fn("ComposerApi.moveDraft")(function* (from: string, to: string) {
+      const registry = Option.getOrNull(yield* Effect.serviceOption(AtomRegistry.AtomRegistry));
+      const holds = (key: string) =>
+        hasDraftContent(readStoredDraft(key)) ||
+        !isEmptyDraftContext(readDraftContext(key)) ||
+        (registry !== null && (hasReviewComments(registry, key) || hasPendingKeys(registry, key)));
+      if (from === to || !holds(from) || holds(to)) return;
       const draft = readStoredDraft(from);
-      if (!hasDraftContent(draft) || hasDraftContent(readStoredDraft(to))) return;
-      if (!(yield* writeDraft(to, draft))) return;
-      draftBaselines.set(to, draft);
-      yield* draftStore(from).remove;
-      draftBaselines.set(from, null);
+      if (hasDraftContent(draft)) {
+        if (!(yield* writeDraft(to, draft))) return;
+        draftBaselines.set(to, draft);
+        yield* draftStore(from).remove;
+        draftBaselines.set(from, null);
+      }
+      const context = readDraftContext(from);
+      if (!isEmptyDraftContext(context)) {
+        writeDraftContext(to, context);
+        yield* removeDraftContext(from);
+      }
+      if (registry !== null) {
+        moveReviewComments(registry, from, to);
+        movePendingKeys(registry, from, to);
+      }
     }),
     persistDraft,
     listStash: readStash,
@@ -2571,6 +2643,7 @@ const make = Effect.gen(function* () {
     sendWhenUploaded,
     launchThread,
     listDraftRefs,
+    listDraftRefPage,
     previousWorktree,
     tracksFolders,
     ensureScratchProject,

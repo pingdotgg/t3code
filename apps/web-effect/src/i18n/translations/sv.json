@@ -7200,6 +7200,8 @@
   "5e082ee6394012c0": "Det gick inte att dra filen",
   "9fc9c45ad6a9bd17": "Trådåtgärden är inte tillgänglig",
   "e45dcf348dd8213e": "Den här anslutningen kan inte ändra trådar.",
+  "d76787f796274a3c": ["Lossa tråden ”", ["title"], "”?"],
+  "6695b76e97426e7a": "Det här flyttar tråden från dina fästa trådar.",
   "4bc62b1c19ddcfc8": ["Arkivera tråden ”", ["title"], "”?"],
   "3da73251e71a30f9": "Arkiv",
   "5e26a7ec14a66804": ["Ta bort tråden ”", ["title"], "”?"],
@@ -8723,6 +8725,8 @@
   "bc532b0bba892d14": "Språket stöds inte",
   "ed7434ecdbb51112": "Röstinmatning är inte tillgänglig",
   "030c223510aac9d2": "Transkriberingen misslyckades",
+  "4088b8d2029e575b": "Mikrofonfel",
+  "d6fd95d65cb98387": "Mikrofonen kopplades från",
   "10365074973908d6": "Röstinmatningen misslyckades",
   "a3edb5a4f8bb2dce": "Stäng felet för röstinmatning",
   "34e472ad2c868a09": "Öppna röstinställningar",
@@ -9424,6 +9428,8 @@
   "570fc00b92df0235": "Flygande bäckasiner söka hwila på mjuka tuvor.",
   "e26efca047ed0020": "Förhandsvisning av teckensnitt",
   "356b9eb6d406fa45": "Det här diagrammet innehåller resurs-URL:er, markup, nodmetadata eller anpassad konfiguration. Visa Mermaid-källan för att granska det säkert.",
+  "38e2729183aeb9bf": "En annan kopiering pågår.",
+  "c412a233e745bdd0": "Filen är klar att kopieras. Använd kommandot Kopiera igen.",
   "ccb1bd8c7385aa66": "Läser in ärende",
   "30eb15110eddb5cc": ["Öppna på ", ["provider"]],
   "35cc67a2079a95a0": ["öppnade ", ["time"]],
@@ -13315,6 +13321,7 @@
   "e1acd960a4559a88": "Inget ljud spelades in. Försök igen.",
   "d951f80d14c53fe4": "Kunde inte spela in ljud från mikrofonen. Försök igen.",
   "f6bc8f8c0e17ca35": "Mikrofonen kopplades från.",
+  "23b31ad724242aba": "Mikrofonbearbetningen misslyckades.",
   "d7d74ac6a9f96f6a": "Stoppa",
   "81884cf4474c0fab": "Spela in",
   "6fcb46b71a8d9840": "Öppnar mikrofonen…",
@@ -15922,6 +15929,16 @@
   "6595ad358d877e28": "Filtrera miljöer",
   "f5f2fb6bb669b6a6": "Projektsökväg",
   "a39800db88f2d5c6": ["Projektinställningar för ", ["project"]],
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Lossa ", ["count"], " tråd?"],
+        "other": ["Lossa ", ["count"], " trådar?"]
+      }
+    ]
+  ],
   "67b15904fced4288": [
     [
       "count",
@@ -15932,6 +15949,7 @@
       }
     ]
   ],
+  "d6c1accd646153b4": "Det här flyttar dessa trådar från dina fästa trådar.",
   "873e9fd581e1b566": "Du kan återställa det senare från Inställningar, Arkiverade trådar.",
   "fda0450ccea561e4": "Det här rensar konversationshistoriken för de här trådarna permanent.",
   "a50ebf873ed7e8af": [

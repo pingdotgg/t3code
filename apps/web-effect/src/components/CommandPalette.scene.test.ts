@@ -1,0 +1,46 @@
+import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+
+import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { CommandPaletteMessage, CommandPaletteNoDeps } from "./CommandPalette.ts";
+import { sidebarProjectOf } from "./sidebar/sidebarLogic.ts";
+
+const rtlProjectName = "مشروع تجريبي طويل جدا";
+
+it.effect(
+  "an RTL project name beside a command keeps its own direction, as apps/web (#60644)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CommandPaletteNoDeps, {
+        open: true,
+        primaryEnvironmentId: memoryEnvironmentId,
+        projects: [
+          sidebarProjectOf({
+            id: ProjectId.make("proj-rtl"),
+            environmentId: memoryEnvironmentId,
+            title: rtlProjectName,
+            workspaceRoot: "/workspace/rtl",
+            defaultProvider: ProviderInstanceId.make("devReplay"),
+            defaultModel: "showcase",
+          }),
+        ],
+        threads: [],
+        theme: "dark",
+      });
+      s.keepPending("theme")
+        .keepPending("configs")
+        .keepPending("finalPullRequests")
+        .keepPending("favicons");
+      s.subscription("clock", CommandPaletteMessage.Ticked({ now: "2026-12-20T12:00:00.000Z" }))
+        .expect(
+          Locator.inside(
+            HtmlLocator.role("option", { name: /^Project settings/ }),
+            Locator.text(rtlProjectName),
+          ),
+        )
+        .toHaveAttribute("dir", "rtl");
+    }),
+);

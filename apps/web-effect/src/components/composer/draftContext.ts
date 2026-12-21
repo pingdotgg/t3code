@@ -10,7 +10,7 @@ const store = (key: string) => storedJson(draftContextStorageKey(key), DraftCont
 
 const EMPTY: DraftContext = { annotations: [], threadMentions: [], replyTo: null };
 
-const isEmptyDraftContext = (context: DraftContext) =>
+export const isEmptyDraftContext = (context: DraftContext) =>
   context.annotations.length === 0 &&
   context.threadMentions.length === 0 &&
   context.replyTo === null;
@@ -20,6 +20,8 @@ export const readDraftContext = (key: string): DraftContext =>
 
 export const writeDraftContext = (key: string, context: DraftContext): void =>
   store(key).write(context);
+
+export const removeDraftContext = (key: string) => store(key).remove;
 
 /**
  * Saves the draft's context whenever it changes, as apps/web's persisted draft does; an emptied

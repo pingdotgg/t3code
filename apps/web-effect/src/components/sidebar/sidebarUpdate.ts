@@ -390,6 +390,7 @@ export function effectiveProps(props: SidebarProps, model: SidebarModel): Sideba
     projectFolders: props.projectFolders ?? model.settings.projectFolders,
     confirmThreadDelete: props.confirmThreadDelete ?? model.settings.confirmThreadDelete,
     confirmThreadArchive: props.confirmThreadArchive ?? model.settings.confirmThreadArchive,
+    confirmThreadUnpin: props.confirmThreadUnpin ?? model.settings.confirmThreadUnpin,
   };
 }
 
@@ -954,20 +955,39 @@ export const snoozeDefault = (ref: ScopedThreadRef) =>
     );
   });
 
-const unpinThreads = (refs: ReadonlyArray<ScopedThreadRef>) =>
+const unpinNow = (refs: ReadonlyArray<ScopedThreadRef>) =>
   SidebarDef.update(($) => {
     const ctx = ctxFor($);
     const threads = threadsOf(ctx, refs).filter((thread) => thread.pinned === true);
-    if (threads.length === 0) return $.evolve({ menu: null });
+    if (threads.length === 0) return $.evolve({ menu: null, confirm: null });
     return $.evolve({
       undo: undoOf(ctx, "unpin", threads, "Unpinned"),
       selection: [],
       menu: null,
+      confirm: null,
     }).emit(
       ...threads.map((thread) =>
         SidebarEvents.RequestedTogglePinThread({ thread: thread.ref, pinned: false }),
       ),
     );
+  });
+
+/** Unpins at once, or asks first when the confirm-unpin setting is on, as apps/web. */
+const unpinThreads = (refs: ReadonlyArray<ScopedThreadRef>) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const threads = threadsOf(ctx, refs).filter((thread) => thread.pinned === true);
+    if (threads.length === 0 || ctx.props.confirmThreadUnpin !== true) {
+      return $.combine(unpinNow(refs));
+    }
+    return $.evolve({
+      menu: null,
+      confirm: {
+        kind: "unpin-threads",
+        threads: threads.map((thread) => thread.ref),
+        title: threads[0]!.title,
+      },
+    });
   });
 
 export const togglePin = (thread: ScopedThreadRef, pinned: boolean) =>
@@ -1781,6 +1801,7 @@ export const confirmDialog = SidebarDef.update(($) => {
     const archived = archiveNow(ctxFor($), confirm.threads);
     return $.evolve({ confirm: null, undo: archived.undo }).emit(...archived.events);
   }
+  if (confirm.kind === "unpin-threads") return $.combine(unpinNow(confirm.threads));
   return $.evolve({ confirm: null, selection: [] }).emit(
     SidebarEvents.RequestedDeleteThreads({ threads: confirm.threads }),
   );

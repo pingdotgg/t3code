@@ -849,7 +849,7 @@ export function hiddenThreadTags(settings: {
  * delegated from another environment follows a parent only the merged shells can see, so it
  * stays in here and `mergeShells` judges it.
  */
-function tagHiddenThreadIds(
+export function tagHiddenThreadIds(
   environmentId: EnvironmentId,
   snapshot: OrchestrationV2ShellSnapshot,
   hiddenTags: ReadonlyArray<string>,

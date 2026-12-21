@@ -6580,7 +6580,7 @@
   "0ebf9046d78c81e0": "Dateien oder einen Ordner anhängen",
   "6b9a9acebe42c1e4": "Anhängen",
   "e5c66582b2bd9e12": "Dateien oder ein Secret anhängen",
-  "623f2e7e751ae19f": "Secret…",
+  "623f2e7e751ae19f": "Geheimnis…",
   "9c32288b9105d506": "Dateien…",
   "f698bcd83d87ff1c": "Ordner…",
   "971b21465081ce11": "Wird gesendet, sobald bereit",
@@ -7313,6 +7313,8 @@
   "5e082ee6394012c0": "Datei kann nicht gezogen werden",
   "9fc9c45ad6a9bd17": "Thread-Aktion nicht verfügbar",
   "e45dcf348dd8213e": "Diese Verbindung kann keine Threads ändern.",
+  "d76787f796274a3c": ["Thread „", ["title"], "“ loslösen?"],
+  "6695b76e97426e7a": "Dadurch wird der Thread aus deinem Bereich „Angeheftet“ entfernt.",
   "4bc62b1c19ddcfc8": ["Thread „", ["title"], "“ archivieren?"],
   "3da73251e71a30f9": "Archivieren",
   "5e26a7ec14a66804": ["Thread „", ["title"], "“ löschen?"],
@@ -8853,6 +8855,8 @@
   "bc532b0bba892d14": "Sprache nicht unterstützt",
   "ed7434ecdbb51112": "Spracheingabe nicht verfügbar",
   "030c223510aac9d2": "Transkription fehlgeschlagen",
+  "4088b8d2029e575b": "Mikrofon fehlgeschlagen",
+  "d6fd95d65cb98387": "Mikrofon getrennt",
   "10365074973908d6": "Spracheingabe fehlgeschlagen",
   "a3edb5a4f8bb2dce": "Fehler der Spracheingabe schließen",
   "34e472ad2c868a09": "Spracheinstellungen öffnen",
@@ -9560,6 +9564,8 @@
   "570fc00b92df0235": "Victor jagt zwölf Boxkämpfer quer über den großen Sylter Deich.",
   "e26efca047ed0020": "Schriftvorschau",
   "356b9eb6d406fa45": "Dieses Diagramm enthält Ressourcen-URLs, Markup, Knotenmetadaten oder eine benutzerdefinierte Konfiguration. Zeige den Mermaid-Quelltext an, um es sicher zu prüfen.",
+  "38e2729183aeb9bf": "Ein anderer Kopiervorgang läuft.",
+  "c412a233e745bdd0": "Die Datei ist zum Kopieren bereit. Wähle erneut „Kopieren“.",
   "ccb1bd8c7385aa66": "Issue wird geladen",
   "30eb15110eddb5cc": ["Auf ", ["provider"], " öffnen"],
   "35cc67a2079a95a0": ["eröffnet ", ["time"]],
@@ -13467,6 +13473,7 @@
   "e1acd960a4559a88": "Es wurde kein Ton aufgenommen. Versuch es erneut.",
   "d951f80d14c53fe4": "Mikrofonton konnte nicht aufgenommen werden. Versuch es erneut.",
   "f6bc8f8c0e17ca35": "Das Mikrofon wurde getrennt.",
+  "23b31ad724242aba": "Verarbeitung des Mikrofons fehlgeschlagen.",
   "d7d74ac6a9f96f6a": "Stoppen",
   "81884cf4474c0fab": "Aufnehmen",
   "6fcb46b71a8d9840": "Mikrofon wird geöffnet…",
@@ -16117,6 +16124,16 @@
   "6595ad358d877e28": "Umgebungen filtern",
   "f5f2fb6bb669b6a6": "Projektpfad",
   "a39800db88f2d5c6": ["Projekteinstellungen für ", ["project"]],
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread loslösen?"],
+        "other": [["count"], " Threads loslösen?"]
+      }
+    ]
+  ],
   "67b15904fced4288": [
     [
       "count",
@@ -16127,6 +16144,7 @@
       }
     ]
   ],
+  "d6c1accd646153b4": "Dadurch werden diese Threads aus deinem Bereich „Angeheftet“ entfernt.",
   "873e9fd581e1b566": "Du kannst es später unter Einstellungen, Archivierte Threads wiederherstellen.",
   "fda0450ccea561e4": "Dadurch wird der Gesprächsverlauf dieser Threads dauerhaft gelöscht.",
   "a50ebf873ed7e8af": [

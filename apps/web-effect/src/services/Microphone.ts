@@ -14,6 +14,12 @@ export class MicrophoneError extends Schema.TaggedError<MicrophoneError>()("Micr
   cause: Schema.Defect(),
 }) {}
 
+/** apps/web's browserPcmCapture failures mid-recording: the mic went away or the audio stopped. */
+export type MicrophoneInterruption = "microphone-disconnected" | "microphone-failed";
+
+/** A track can mute for a moment (a device renegotiating) and recover with the take intact. */
+const MUTE_GRACE_MS = 1_000;
+
 export interface MicrophoneRecording {
   readonly stop: Effect.Effect<void>;
 }
@@ -26,10 +32,14 @@ export class Microphone extends Context.Service<
     readonly devices: Effect.Effect<ReadonlyArray<BrowserMicrophone>>;
     /** Fires when an input is plugged in or removed. */
     readonly changes: Stream.Stream<void>;
-    /** Records until `stop`, handing each processed buffer to `onSamples` (mono, within ±1). */
+    /**
+     * Records until `stop`, handing each processed buffer to `onSamples` (mono, within ±1), and
+     * telling `onInterrupted` if the recording fails on its own before then.
+     */
     readonly record: (
       order: ReadonlyArray<VoiceMicrophoneEntry>,
       onSamples: (samples: Float32Array, sampleRate: number) => void,
+      onInterrupted: (interruption: MicrophoneInterruption) => void,
     ) => Effect.Effect<MicrophoneRecording, MicrophoneError>;
   }
 >()("@t3tools/web-effect/services/Microphone") {}
@@ -40,6 +50,60 @@ const inputs = (devices: ReadonlyArray<MediaDeviceInfo>): ReadonlyArray<BrowserM
   devices
     .filter((device) => device.kind === "audioinput")
     .map((device) => ({ deviceId: device.deviceId, label: device.label }));
+
+/**
+ * apps/web's browserPcmCapture: an ended track, a track muted past a grace period, or an audio
+ * context that leaves "running" fails the recording instead of recording silence. Aborting the
+ * returned controller stops watching.
+ */
+const watchRecording = (
+  stream: MediaStream,
+  context: AudioContext,
+  onInterrupted: (interruption: MicrophoneInterruption) => void,
+) => {
+  const watch = new AbortController();
+  const { signal } = watch;
+  let muteTimeout: ReturnType<typeof setTimeout> | undefined;
+  const report = (interruption: MicrophoneInterruption) => {
+    clearTimeout(muteTimeout);
+    muteTimeout = undefined;
+    if (!signal.aborted) onInterrupted(interruption);
+  };
+  signal.addEventListener("abort", () => clearTimeout(muteTimeout), { once: true });
+  for (const track of stream.getTracks()) {
+    track.addEventListener("ended", () => report("microphone-disconnected"), {
+      once: true,
+      signal,
+    });
+    // A muted track stays live but delivers only silence.
+    track.addEventListener(
+      "mute",
+      () => {
+        muteTimeout ??= setTimeout(() => report("microphone-disconnected"), MUTE_GRACE_MS);
+      },
+      { signal },
+    );
+    track.addEventListener(
+      "unmute",
+      () => {
+        clearTimeout(muteTimeout);
+        muteTimeout = undefined;
+      },
+      { signal },
+    );
+  }
+  // A context created suspended resumes on its own; only one that later leaves "running" fails.
+  let ran = context.state === "running";
+  context.addEventListener(
+    "statechange",
+    () => {
+      if (context.state === "running") ran = true;
+      else if (ran) report("microphone-failed");
+    },
+    { signal },
+  );
+  return watch;
+};
 
 /** The browser's media devices and Web Audio. */
 export const layerBrowser = Layer.succeed(
@@ -67,7 +131,7 @@ export const layerBrowser = Layer.succeed(
         (remove) => Effect.sync(remove),
       ),
     ),
-    record: Effect.fn("Microphone.record")(function* (order, onSamples) {
+    record: Effect.fn("Microphone.record")(function* (order, onSamples, onInterrupted) {
       const stream = yield* Effect.tryPromise({
         try: async () => {
           // Rejects where the browser has no media devices, such as plain HTTP.
@@ -90,8 +154,10 @@ export const layerBrowser = Layer.succeed(
             onSamples(event.inputBuffer.getChannelData(0).slice(), context.sampleRate);
           context.createMediaStreamSource(stream).connect(processor);
           processor.connect(context.destination);
+          const watch = watchRecording(stream, context, onInterrupted);
           return {
             stop: Effect.sync(() => {
+              watch.abort();
               processor.disconnect();
               for (const track of stream.getTracks()) track.stop();
               context.close().catch(() => undefined);

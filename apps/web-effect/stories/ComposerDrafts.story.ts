@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import { AtomRegistry } from "effect/reactivity";
 import * as TestClock from "effect/testing/TestClock";
 
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
@@ -34,6 +35,8 @@ import { ReturnStashFocus } from "../src/components/composer/stashFocus.ts";
 import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
 import { terminalContextRecord } from "../src/components/terminal/terminalContext.ts";
 import * as ComposerApi from "../src/services/ComposerApi.ts";
+import { DraftPendingKeys } from "../src/components/composer/pendingKeys.ts";
+import { readDraftContext, writeDraftContext } from "../src/components/composer/draftContext.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { thread, refusal } from "../testkit/FakeServer.ts";
 
@@ -1165,6 +1168,23 @@ it.effect(
       assert.strictEqual(textOf(local[storedDraftKey("there")]), "unsent");
       assert.strictEqual(textOf(local[storedDraftKey("busy")]), "mine");
       assert.strictEqual(textOf(local[storedDraftKey("taken")]), "theirs");
+
+      // Its context and pasted keys go too, even with no text beside them.
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const mention = { threadId: ThreadId.make("thread-x"), title: "Other thread" };
+      writeDraftContext("keys", { annotations: [], threadMentions: [mention], replyTo: null });
+      const pasted = {
+        id: 1,
+        name: "OPENAI_API_KEY",
+        value: Redacted.make("sk-fake-0123456789"),
+        text: Redacted.make("OPENAI_API_KEY=sk-fake-0123456789"),
+      };
+      registry.set(DraftPendingKeys.family("keys"), [pasted]);
+      yield* api.moveDraft("keys", "moved");
+      assert.deepStrictEqual(readDraftContext("moved").threadMentions, [mention]);
+      assert.deepStrictEqual(readDraftContext("keys").threadMentions, []);
+      assert.deepStrictEqual(registry.get(DraftPendingKeys.family("moved")), [pasted]);
+      assert.deepStrictEqual(registry.get(DraftPendingKeys.family("keys")), []);
     }).pipe(
       Effect.provide(
         composerApp({

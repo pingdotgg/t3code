@@ -79,6 +79,7 @@ it.effect("saves a listed thread's latest page once it stops working, as apps/we
       environmentIds: SubscriptionRef.changes(yield* SubscriptionRef.make([environmentId])),
       snapshots: () =>
         SubscriptionRef.changes(snapshots).pipe(Stream.tap(() => Queue.offer(read, undefined))),
+      hiddenTags: () => Stream.succeed(null),
       save: (ref) => Queue.offer(saved, ref),
     });
     yield* Queue.take(read);
@@ -95,4 +96,31 @@ it.effect("saves a listed thread's latest page once it stops working, as apps/we
     yield* SubscriptionRef.set(snapshots, snapshot([shell("c", false)]));
     expect(yield* Queue.take(saved)).toEqual({ environmentId, threadId: "c" });
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "leaves a thread the tag filter hides unsaved, as apps/web lists only shown threads",
+  () =>
+    Effect.gen(function* () {
+      const tagged = (id: string, working: boolean) => ({ ...shell(id, working), tags: ["noise"] });
+      const snapshots = yield* SubscriptionRef.make(
+        snapshot([tagged("hidden", true), shell("shown", true)]),
+      );
+      const saved = yield* Queue.unbounded<ScopedThreadRef>();
+      const read = yield* Queue.unbounded<void>();
+      yield* startIdleThreadPageSaver({
+        environmentIds: SubscriptionRef.changes(yield* SubscriptionRef.make([environmentId])),
+        snapshots: () =>
+          SubscriptionRef.changes(snapshots).pipe(Stream.tap(() => Queue.offer(read, undefined))),
+        hiddenTags: () => Stream.succeed(["noise"]),
+        save: (ref) => Queue.offer(saved, ref),
+      });
+      yield* Queue.take(read);
+      yield* SubscriptionRef.set(
+        snapshots,
+        snapshot([tagged("hidden", false), shell("shown", false)]),
+      );
+      expect(yield* Queue.take(saved)).toEqual({ environmentId, threadId: "shown" });
+      expect(yield* Queue.size(saved)).toBe(0);
+    }).pipe(Effect.scoped),
 );

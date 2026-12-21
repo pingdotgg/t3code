@@ -416,6 +416,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     target: Schema.Literals(["new", "pull-requests", "issues", "workflows", "usage"]),
   },
   RequestedGoHome: {},
+  /** The sidebar's T3 Code brand: home as a new history entry, as apps/web's link to `/`. */
+  PressedBrandHome: {},
   /** A closed view was reopened, or nothing was: the app shows it where it lives. */
   ReopenedClosedView: { view: Schema.NullOr(ClosedView) },
   /** Setup is done: apps/web lands in the imported project's new thread, or else home. */

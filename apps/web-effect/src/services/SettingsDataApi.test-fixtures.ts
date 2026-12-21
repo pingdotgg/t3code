@@ -439,6 +439,7 @@ export function makeMemory(seed?: SettingsDataMemorySeed) {
               },
             ],
             totalCount: 2,
+            nextCursor: null,
           }),
         searchImages: ({ query }) =>
           Effect.succeed(

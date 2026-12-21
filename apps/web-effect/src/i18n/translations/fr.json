@@ -7305,6 +7305,8 @@
   "5e082ee6394012c0": "Impossible de faire glisser le fichier",
   "9fc9c45ad6a9bd17": "Action sur le fil indisponible",
   "e45dcf348dd8213e": "Cette connexion ne peut pas modifier les fils.",
+  "d76787f796274a3c": ["Désépingler le fil « ", ["title"], " » ?"],
+  "6695b76e97426e7a": "Le fil sera retiré de votre section des épinglés.",
   "4bc62b1c19ddcfc8": ["Archiver le fil « ", ["title"], " » ?"],
   "3da73251e71a30f9": "Archives",
   "5e26a7ec14a66804": ["Supprimer le fil « ", ["title"], " » ?"],
@@ -8845,6 +8847,8 @@
   "bc532b0bba892d14": "Langue non prise en charge",
   "ed7434ecdbb51112": "Saisie vocale indisponible",
   "030c223510aac9d2": "Échec de la transcription",
+  "4088b8d2029e575b": "Échec du micro",
+  "d6fd95d65cb98387": "Micro déconnecté",
   "10365074973908d6": "Échec de la saisie vocale",
   "a3edb5a4f8bb2dce": "Ignorer l’erreur de saisie vocale",
   "34e472ad2c868a09": "Ouvrir les paramètres vocaux",
@@ -9544,6 +9548,8 @@
   "570fc00b92df0235": "Portez ce vieux whisky au juge blond qui fume.",
   "e26efca047ed0020": "Aperçu de la police",
   "356b9eb6d406fa45": "Ce diagramme contient des URL de ressources, du balisage, des métadonnées de nœuds ou une configuration personnalisée. Affichez la source Mermaid pour l’examiner en toute sécurité.",
+  "38e2729183aeb9bf": "Une autre copie est en cours.",
+  "c412a233e745bdd0": "Le fichier est prêt à être copié. Utilisez à nouveau la commande « Copier ».",
   "ccb1bd8c7385aa66": "Chargement du ticket",
   "30eb15110eddb5cc": ["Ouvrir sur ", ["provider"]],
   "35cc67a2079a95a0": ["ouvert ", ["time"]],
@@ -13476,6 +13482,7 @@
   "e1acd960a4559a88": "Aucun son n’a été enregistré. Réessayez.",
   "d951f80d14c53fe4": "Impossible d’enregistrer le son du microphone. Réessayez.",
   "f6bc8f8c0e17ca35": "Le micro s’est déconnecté.",
+  "23b31ad724242aba": "Échec du traitement du micro.",
   "d7d74ac6a9f96f6a": "Arrêter",
   "81884cf4474c0fab": "Enregistrer",
   "6fcb46b71a8d9840": "Ouverture du microphone…",
@@ -16135,6 +16142,16 @@
   "6595ad358d877e28": "Filtrer les environnements",
   "f5f2fb6bb669b6a6": "Chemin du projet",
   "a39800db88f2d5c6": ["Paramètres du projet ", ["project"]],
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Désépingler ", ["count"], " fil ?"],
+        "other": ["Désépingler ", ["count"], " fils ?"]
+      }
+    ]
+  ],
   "67b15904fced4288": [
     [
       "count",
@@ -16145,6 +16162,7 @@
       }
     ]
   ],
+  "d6c1accd646153b4": "Ces fils seront retirés de votre section des épinglés.",
   "873e9fd581e1b566": "Vous pourrez le restaurer plus tard depuis Paramètres, Fils archivés.",
   "fda0450ccea561e4": "Cela efface définitivement l’historique de conversation de ces fils.",
   "a50ebf873ed7e8af": [

@@ -7255,6 +7255,8 @@
   "5e082ee6394012c0": "No se puede arrastrar el archivo",
   "9fc9c45ad6a9bd17": "Acción de hilo no disponible",
   "e45dcf348dd8213e": "Esta conexión no puede cambiar hilos.",
+  "d76787f796274a3c": ["¿Desfijar el hilo \"", ["title"], "\"?"],
+  "6695b76e97426e7a": "Esto sacará el hilo de tu sección de fijados.",
   "4bc62b1c19ddcfc8": ["¿Archivar el hilo \"", ["title"], "\"?"],
   "3da73251e71a30f9": "Archivados",
   "5e26a7ec14a66804": ["¿Eliminar el hilo \"", ["title"], "\"?"],
@@ -8796,6 +8798,8 @@
   "bc532b0bba892d14": "Idioma no compatible",
   "ed7434ecdbb51112": "Entrada de voz no disponible",
   "030c223510aac9d2": "Falló la transcripción",
+  "4088b8d2029e575b": "Falló el micrófono",
+  "d6fd95d65cb98387": "Micrófono desconectado",
   "10365074973908d6": "Falló la entrada de voz",
   "a3edb5a4f8bb2dce": "Descartar el error de entrada de voz",
   "34e472ad2c868a09": "Abrir ajustes de voz",
@@ -9499,6 +9503,8 @@
   "570fc00b92df0235": "El veloz murciélago hindú comía feliz cardillo y kiwi.",
   "e26efca047ed0020": "Vista previa de la fuente",
   "356b9eb6d406fa45": "Este diagrama contiene URL de recursos, marcado, metadatos de nodos o configuración personalizada. Muestra el código fuente de Mermaid para inspeccionarlo de forma segura.",
+  "38e2729183aeb9bf": "Ya hay otra copia en curso.",
+  "c412a233e745bdd0": "El archivo está listo para copiarse. Vuelve a usar «Copiar».",
   "ccb1bd8c7385aa66": "Cargando issue",
   "30eb15110eddb5cc": ["Abrir en ", ["provider"]],
   "35cc67a2079a95a0": ["abierta ", ["time"]],
@@ -13429,6 +13435,7 @@
   "e1acd960a4559a88": "No se grabó audio. Inténtalo de nuevo.",
   "d951f80d14c53fe4": "No se pudo grabar el audio del micrófono. Inténtalo de nuevo.",
   "f6bc8f8c0e17ca35": "El micrófono se desconectó.",
+  "23b31ad724242aba": "Falló el procesamiento del micrófono.",
   "d7d74ac6a9f96f6a": "Detener",
   "81884cf4474c0fab": "Grabar",
   "6fcb46b71a8d9840": "Abriendo micrófono…",
@@ -16057,6 +16064,16 @@
   "6595ad358d877e28": "Filtrar entornos",
   "f5f2fb6bb669b6a6": "Ruta del proyecto",
   "a39800db88f2d5c6": ["Ajustes del proyecto ", ["project"]],
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["¿Desfijar ", ["count"], " hilo?"],
+        "other": ["¿Desfijar ", ["count"], " hilos?"]
+      }
+    ]
+  ],
   "67b15904fced4288": [
     [
       "count",
@@ -16067,6 +16084,7 @@
       }
     ]
   ],
+  "d6c1accd646153b4": "Esto sacará estos hilos de tu sección de fijados.",
   "873e9fd581e1b566": "Puedes restaurarlo más tarde desde Ajustes, Hilos archivados.",
   "fda0450ccea561e4": "Esto borra de forma permanente el historial de conversación de estos hilos.",
   "a50ebf873ed7e8af": [

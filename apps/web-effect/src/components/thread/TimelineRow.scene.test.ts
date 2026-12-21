@@ -18,6 +18,7 @@ import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/t
 import { item, projection } from "../../domain/thread/timeline.test-fixtures.ts";
 import type { TurnItemFields } from "../../../testkit/fixtures/Timeline.ts";
 import { MountFileReadHighlight } from "../../lib/fileReadHighlight.ts";
+import { ReadAloudRoot } from "./ReadAloud.ts";
 import { MountThoughtPreview } from "../../lib/markdown/thoughtPreview.ts";
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import type { WorkflowMember } from "../../domain/thread/workflowOpening.ts";
@@ -116,6 +117,30 @@ describe("TimelineRow", () => {
         }),
       });
       s.expect(restrictedMarkdown("models")).toHaveCount(1);
+    }),
+  );
+
+  it.effect("a pane that cannot fork, as a subagent's, offers no fork, as apps/web", () =>
+    Effect.gen(function* () {
+      const answer = ThreadRow.AssistantMessage({
+        id: "answer-1",
+        messageId: "msg-answer",
+        foldId: null,
+        runId: RunId.make("run-1"),
+        text: "Done.",
+        streaming: false,
+        createdAt: "",
+        updatedAt: "",
+        status: "completed",
+        embedsResult: false,
+        canFork: true,
+      });
+      const fork = HtmlLocator.role("button", { name: "Fork from this response" });
+      const readAloud = ReadAloudRoot({ id: ":thread-1:msg-answer", markdown: "Done." });
+      const thread = yield* HtmlScene.make(TimelineRow, { ...base, row: answer });
+      thread.expectMount(readAloud).expect(fork).toExist();
+      const subagent = yield* HtmlScene.make(TimelineRow, { ...base, row: answer, noFork: true });
+      subagent.expectMount(readAloud).expect(fork).toBeAbsent();
     }),
   );
 

@@ -711,6 +711,7 @@ const settingsOf = (settings: ClientSettings): SidebarSettings => ({
   projectFolders: settings.boringSidebarEnabled,
   confirmThreadDelete: settings.confirmThreadDelete,
   confirmThreadArchive: settings.confirmThreadArchive,
+  confirmThreadUnpin: settings.confirmThreadUnpin,
   identificationMode: settings.environmentIdentificationMode,
   rowLayout: settings.sidebarRowLayout,
   projectSortOrder: settings.sidebarProjectSortOrder,

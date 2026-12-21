@@ -7089,6 +7089,8 @@
   "5e082ee6394012c0": "Unable to drag file",
   "9fc9c45ad6a9bd17": "Thread action unavailable",
   "e45dcf348dd8213e": "This connection cannot change threads.",
+  "d76787f796274a3c": ["Unpin thread \"", ["title"], "\"?"],
+  "6695b76e97426e7a": "This will move the thread out of your pinned section.",
   "4bc62b1c19ddcfc8": ["Archive thread \"", ["title"], "\"?"],
   "3da73251e71a30f9": "Archive",
   "5e26a7ec14a66804": ["Delete thread \"", ["title"], "\"?"],
@@ -8504,6 +8506,8 @@
   "bc532b0bba892d14": "Language unsupported",
   "ed7434ecdbb51112": "Voice input unavailable",
   "030c223510aac9d2": "Transcription failed",
+  "4088b8d2029e575b": "Mic failed",
+  "d6fd95d65cb98387": "Mic disconnected",
   "10365074973908d6": "Voice input failed",
   "a3edb5a4f8bb2dce": "Dismiss voice input error",
   "34e472ad2c868a09": "Open voice settings",
@@ -9192,6 +9196,8 @@
   "570fc00b92df0235": "The quick brown fox jumps over the lazy dog.",
   "e26efca047ed0020": "Font preview",
   "356b9eb6d406fa45": "This diagram contains resource URLs, markup, node metadata, or custom configuration. Show Mermaid source to inspect it safely.",
+  "38e2729183aeb9bf": "Another copy is in progress.",
+  "c412a233e745bdd0": "File ready to copy. Press Copy again.",
   "ccb1bd8c7385aa66": "Loading issue",
   "30eb15110eddb5cc": ["Open on ", ["provider"]],
   "35cc67a2079a95a0": ["opened ", ["time"]],
@@ -13051,6 +13057,7 @@
   "e1acd960a4559a88": "No audio was recorded. Try again.",
   "d951f80d14c53fe4": "Could not record microphone audio. Try again.",
   "f6bc8f8c0e17ca35": "The microphone disconnected.",
+  "23b31ad724242aba": "Microphone processing failed.",
   "d7d74ac6a9f96f6a": "Stop",
   "81884cf4474c0fab": "Record",
   "6fcb46b71a8d9840": "Opening microphone…",
@@ -15594,6 +15601,16 @@
   "6595ad358d877e28": "Filter environments",
   "f5f2fb6bb669b6a6": "Project path",
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Unpin ", ["count"], " thread?"],
+        "other": ["Unpin ", ["count"], " threads?"]
+      }
+    ]
+  ],
   "67b15904fced4288": [
     [
       "count",
@@ -15604,6 +15621,7 @@
       }
     ]
   ],
+  "d6c1accd646153b4": "This will move these threads out of your pinned section.",
   "873e9fd581e1b566": "You can restore it later from Settings, Archived threads.",
   "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
   "a50ebf873ed7e8af": [

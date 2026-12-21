@@ -51,7 +51,9 @@ import { createElement, Minimize2 } from "lucide";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { isElectron } from "../../lib/desktop.ts";
+import { unreachableLoopbackMessage } from "../../lib/loopbackLinks.ts";
 import { nativeTitlebarHeight } from "../../lib/nativeTitlebar.ts";
+import { openWebLink } from "../../lib/openWebLink.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
@@ -717,7 +719,19 @@ export const MountMcpApp = Mount.makeStream(
                 window.dispatchEvent(new PopStateEvent("popstate"));
                 return;
               }
-              view.open(link, "_blank", "noopener,noreferrer");
+              // apps/web's useOpenLink: the thread's in-app browser where it can, and a loopback
+              // link by its route to the environment or a refusal naming the port.
+              const opened = await run(
+                openWebLink(link, initial.conversationThreadId).pipe(
+                  Effect.mapError(
+                    (error) =>
+                      new McpAppHostRefusal({
+                        message: unreachableLoopbackMessage(error.port, m),
+                      }),
+                  ),
+                ),
+              );
+              if (!opened) throw new McpAppHostRefusal({ message: "Unable to open link." });
             },
             sendMessage: async (text) => {
               await confirm(m(msg`Send this message from ${{ server: app.server }}?`), text);

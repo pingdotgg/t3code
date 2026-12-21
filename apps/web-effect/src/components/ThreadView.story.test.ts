@@ -442,6 +442,26 @@ describe("ThreadView", () => {
     }),
   );
 
+  it.effect("asks before unpinning only while the confirm-unpin setting is on, as apps/web", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .keepPending("serverOrigin")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, confirmThreadUnpin: true })
+        .send(ThreadViewMessage.PickedThreadAction({ value: "unpin" }))
+        .expectNone();
+      assert.strictEqual(s.model.confirmingUnpin?.question.title, 'Unpin thread "Find things"?');
+
+      s.send(ThreadViewMessage.ConfirmedUnpinThread())
+        .expectExact(RunThreadAction.make({ threadId: props.threadId, action: "unpin" }))
+        .resolve(RunThreadAction, Component.noop);
+    }),
+  );
+
   it.effect(
     "a pop-out opens a side chat in the main window and toggles its own panels, as apps/web (#51939)",
     () =>

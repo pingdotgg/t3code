@@ -241,6 +241,22 @@ it.effect(
     }).pipe(Effect.provide(playComposer())),
 );
 
+it.effect(
+  "a mic that disconnects mid-recording fails the dictation instead of recording silence, as apps/web [#60513]",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const mic = yield* FakeMicrophone.FakeMicrophone;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(startVoice);
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+      mic.interrupt("microphone-disconnected");
+      yield* play.expect(Locator.text("Mic disconnected")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toBeAbsent();
+      assert.lengthOf((yield* PlayServers).primary.voice.transcriptions, 0);
+    }).pipe(Effect.provide(playComposer())),
+);
+
 it.effect("dictation over a selected draft adds after it, as apps/web [#60867]", () =>
   Effect.gen(function* () {
     yield* chooseEnvironmentVoice;

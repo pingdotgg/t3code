@@ -180,6 +180,7 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
             return threadId ?? ThreadId.make(`thread-launched-${launched}`);
           }),
         listDraftRefs: () => Effect.succeed([]),
+        listDraftRefPage: () => Effect.succeed({ refs: [], nextCursor: null }),
         previousWorktree: () => Stream.succeed(null),
         tracksFolders: () => Stream.succeed(false),
         ensureScratchProject: Effect.fail(
@@ -227,6 +228,7 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
           prewarm: () => Effect.void,
           requireCloudKey: () => Effect.void,
           activity: Stream.succeed(IDLE_ACTIVITY),
+          interruptions: Stream.never,
           recording: Effect.sync(() => recording),
           retry: () => Effect.succeed(""),
           keepRecording: () => Effect.succeed("voice-recording-1"),

@@ -7990,6 +7990,8 @@
   "5e082ee6394012c0": "Nie można przeciągnąć pliku",
   "9fc9c45ad6a9bd17": "Działanie na wątku niedostępne",
   "e45dcf348dd8213e": "To połączenie nie może zmieniać wątków.",
+  "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
+  "6695b76e97426e7a": "To przeniesie wątek poza sekcję przypiętych.",
   "4bc62b1c19ddcfc8": ["Zarchiwizować wątek \\\"", ["title"], "\\\"?"],
   "3da73251e71a30f9": "Archiwizuj",
   "5e26a7ec14a66804": ["Usunąć wątek \\\"", ["title"], "\\\"?"],
@@ -9548,6 +9550,8 @@
   "bc532b0bba892d14": "Język nie jest obsługiwany",
   "ed7434ecdbb51112": "Wprowadzanie głosowe niedostępne",
   "030c223510aac9d2": "Transkrypcja nie powiodła się",
+  "4088b8d2029e575b": "Awaria mikrofonu",
+  "d6fd95d65cb98387": "Mikrofon rozłączony",
   "10365074973908d6": "Wprowadzanie głosowe nie powiodło się",
   "a3edb5a4f8bb2dce": "Zamknij błąd wprowadzania głosowego",
   "34e472ad2c868a09": "Otwórz ustawienia głosu",
@@ -10276,6 +10280,8 @@
   "570fc00b92df0235": "Pchnąć w tę łódź jeża lub ośm skrzyń fig.",
   "e26efca047ed0020": "Podgląd czcionki",
   "356b9eb6d406fa45": "Ten diagram zawiera adresy URL zasobów, znaczniki, metadane węzłów lub konfigurację niestandardową. Pokaż źródło Mermaid, aby bezpiecznie go obejrzeć.",
+  "38e2729183aeb9bf": "Trwa już inne kopiowanie.",
+  "c412a233e745bdd0": "Plik jest gotowy do skopiowania. Ponownie użyj polecenia „Kopiuj”.",
   "ccb1bd8c7385aa66": "Wczytywanie zgłoszenia",
   "30eb15110eddb5cc": ["Otwórz w ", ["provider"]],
   "35cc67a2079a95a0": ["otwarto ", ["time"]],
@@ -14540,6 +14546,7 @@
   "e1acd960a4559a88": "Nie nagrano żadnego dźwięku. Spróbuj ponownie.",
   "d951f80d14c53fe4": "Nie udało się nagrać dźwięku z mikrofonu. Spróbuj ponownie.",
   "f6bc8f8c0e17ca35": "Mikrofon został rozłączony.",
+  "23b31ad724242aba": "Przetwarzanie mikrofonu nie powiodło się.",
   "d7d74ac6a9f96f6a": "Zatrzymaj",
   "81884cf4474c0fab": "Nagrywaj",
   "6fcb46b71a8d9840": "Otwieranie mikrofonu…",
@@ -17235,6 +17242,18 @@
   "6595ad358d877e28": "Filtruj środowiska",
   "f5f2fb6bb669b6a6": "Ścieżka projektu",
   "a39800db88f2d5c6": ["Ustawienia projektu dla ", ["project"]],
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Odepnąć ", ["count"], " wątki?"],
+        "many": ["Odepnąć ", ["count"], " wątków?"],
+        "one": ["Odepnąć ", ["count"], " wątek?"],
+        "other": ["Odepnąć ", ["count"], " wątków?"]
+      }
+    ]
+  ],
   "67b15904fced4288": [
     [
       "count",
@@ -17247,6 +17266,7 @@
       }
     ]
   ],
+  "d6c1accd646153b4": "To przeniesie te wątki poza sekcję przypiętych.",
   "873e9fd581e1b566": "Możesz go później przywrócić w Ustawienia → Zarchiwizowane wątki.",
   "fda0450ccea561e4": "To trwale czyści historię konwersacji tych wątków.",
   "a50ebf873ed7e8af": [

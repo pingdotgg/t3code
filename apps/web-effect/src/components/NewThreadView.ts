@@ -187,6 +187,7 @@ import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import { changeRequestTerm } from "./pullRequest/presentation.ts";
+import { ObserveRefsEnd } from "./ObserveRefsEnd.ts";
 import { SourceControlIconImage } from "./settings/AgentsSourceControlIcons.ts";
 import { RightPanelStore, TerminalStore } from "./app/appCommands.ts";
 import {
@@ -353,6 +354,9 @@ export const NewThreadModel = Schema.Struct({
   envMode: EnvMode,
   refs: Schema.Array(ComposerApi.DraftRef),
   refsCwd: Schema.NullOr(Schema.String),
+  /** Where the branch list's next page starts; null once every ref is listed. */
+  refsNextCursor: Schema.NullOr(Schema.Number),
+  refsLoadingMore: Schema.Boolean,
   /** The draft session this view persists to; null until minted or without draft routing. */
   draftId: Schema.NullOr(DraftId),
   /** Waiting for the scratch project ("start without a project"). */
@@ -472,7 +476,14 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   SucceededApproveWorktreeLayout: {},
   FailedApproveWorktreeLayout: { message: Schema.String },
   HandledComposerRequest: { seq: Schema.Number },
-  LoadedRefs: { cwd: Schema.String, refs: Schema.Array(ComposerApi.DraftRef) },
+  LoadedRefs: {
+    cwd: Schema.String,
+    refs: Schema.Array(ComposerApi.DraftRef),
+    nextCursor: Schema.NullOr(Schema.Number),
+  },
+  /** The branch list scrolled to its end. */
+  ReachedRefsEnd: {},
+  LoadedMoreRefs: { cwd: Schema.String, page: Schema.NullOr(ComposerApi.DraftRefPage) },
   /** The New worktree's base, found by name while the branch menu's list is not loaded. */
   LoadedSelectedRef: { cwd: Schema.String, ref: ComposerApi.DraftRef },
   SubmittedComposerPrompt: Submission.fields,
@@ -716,6 +727,24 @@ export class EnsureScratch extends Command.Service<EnsureScratch>()("t3/NewThrea
 }
 
 /** Creates the ref in the project's checkout and switches to it, as apps/web's "Create new ref". */
+/** The checkout's refs from `cursor` on, for the branch list's next page. */
+export class LoadMoreDraftRefs extends Command.Service<LoadMoreDraftRefs>()(
+  "t3/NewThreadLoadMoreRefs",
+  {
+    args: { cwd: Schema.String, cursor: Schema.Number },
+    success: Schema.NullOr(ComposerApi.DraftRefPage),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      ComposerApi.ComposerApi,
+      (api) =>
+        ({ cwd, cursor }: { readonly cwd: string; readonly cursor: number }) =>
+          api.listDraftRefPage(cwd, cursor),
+    ),
+  );
+}
+
 class CreateRef extends Command.Service<CreateRef>()("t3/NewThreadCreateRef", {
   args: { cwd: Schema.String, name: Schema.String },
   success: NewThreadMessage,
@@ -1274,6 +1303,7 @@ const retarget = (model: NewThreadModel, project: ScopedProjectRef) => ({
   ...(project.environmentId === model.selectedEnvironmentId ? {} : { pickedModel: null }),
   refs: [],
   refsCwd: null,
+  refsNextCursor: null,
   selectedBranch: null,
   picker: "none" as const,
   projectQuery: "",
@@ -2283,6 +2313,8 @@ export const NewThreadViewNoDeps = Html.component({
       envMode: session.envMode,
       refs: [],
       refsCwd: null,
+      refsNextCursor: null,
+      refsLoadingMore: false,
       selectedBranch: session.selectedBranch,
       branchQuery: "",
       picker: "none",
@@ -2725,10 +2757,32 @@ export const NewThreadViewNoDeps = Html.component({
       }),
     HandledComposerRequest: ($, { seq }) =>
       $.model.composerRequest?.seq === seq ? $.evolve({ composerRequest: null }) : $.model,
-    LoadedRefs: ($, { cwd, refs }) =>
+    LoadedRefs: ($, { cwd, refs, nextCursor }) =>
       cwd === projectOf($.model, $.props, environmentFactsOf($.queries))?.workspaceRoot
-        ? $.evolve({ refs, refsCwd: cwd })
+        ? $.evolve({ refs, refsCwd: cwd, refsNextCursor: nextCursor, refsLoadingMore: false })
         : $.model,
+    // apps/web BranchPicker's onEndReached: the next page of the checkout's refs.
+    ReachedRefsEnd: ($) => {
+      const cwd = $.model.refsCwd;
+      const cursor = $.model.refsNextCursor;
+      if (cwd === null || cursor === null || $.model.refsLoadingMore) return $.model;
+      return $.evolve({ refsLoadingMore: true }).run(
+        LoadMoreDraftRefs.make({ cwd, cursor }).pipe(
+          Command.map((page) => NewThreadMessage.LoadedMoreRefs({ cwd, page })),
+        ),
+      );
+    },
+    LoadedMoreRefs: ($, { cwd, page }) => {
+      if (cwd !== $.model.refsCwd) return $.model;
+      // A failed page leaves the rest unlisted; scrolling back to the end asks again.
+      if (page === null) return $.evolve({ refsLoadingMore: false });
+      const listed = new Set($.model.refs.map((ref) => ref.name));
+      return $.evolve({
+        refs: [...$.model.refs, ...page.refs.filter((ref) => !listed.has(ref.name))],
+        refsNextCursor: page.nextCursor,
+        refsLoadingMore: false,
+      });
+    },
     LoadedSelectedRef: ($, { cwd, ref }) => {
       const project = projectOf($.model, $.props, environmentFactsOf($.queries));
       if (cwd !== project?.workspaceRoot) return $.model;
@@ -2949,6 +3003,7 @@ export const NewThreadViewNoDeps = Html.component({
         selectedProjectId: null,
         refs: [],
         refsCwd: null,
+        refsNextCursor: null,
         selectedBranch: null,
         previousWorktree: null,
         worktreePath: null,
@@ -3210,10 +3265,15 @@ export const NewThreadViewNoDeps = Html.component({
         Subscription.make("refs", [project.workspaceRoot, model.picker === "branch"], ([cwd]) =>
           Stream.fromEffect(
             Effect.gen(function* () {
-              const refs = yield* Effect.flatMap(ComposerApi.ComposerApi, (api) =>
-                api.listDraftRefs(cwd),
+              const page = yield* Effect.flatMap(ComposerApi.ComposerApi, (api) =>
+                api.listDraftRefPage(cwd, 0),
               );
-              if (refs.length > 0) return NewThreadMessage.LoadedRefs({ cwd, refs: [...refs] });
+              if (page !== null && page.refs.length > 0)
+                return NewThreadMessage.LoadedRefs({
+                  cwd,
+                  refs: [...page.refs],
+                  nextCursor: page.nextCursor,
+                });
               // Not a repository, or a host whose ComposerApi lists none (play tests): plain refs.
               const plain = yield* Effect.flatMap(Effect.service(T3Server.T3Server), (server) =>
                 server.listVcsRefs(cwd),
@@ -3221,6 +3281,7 @@ export const NewThreadViewNoDeps = Html.component({
               return NewThreadMessage.LoadedRefs({
                 cwd,
                 refs: plain.map((ref) => ({ ...ref, isDefault: false, worktreePath: null })),
+                nextCursor: null,
               });
             }),
           ),
@@ -4319,7 +4380,8 @@ export const NewThreadViewNoDeps = Html.component({
                   .attr("aria-label", m(msg("Search refs...")))
                   .attr("placeholder", m(msg("Search refs...")))
                   .attr("autofocus", ""),
-                refsLoading && Spinner(h, { size: 14, tone: "muted", resolve: m }),
+                (refsLoading || model.refsLoadingMore) &&
+                  Spinner(h, { size: 14, tone: "muted", resolve: m }),
               ),
               h.div
                 .class("scrollbar-gutter-stable flex max-h-56 flex-col overflow-y-auto p-1")
@@ -4432,7 +4494,22 @@ export const NewThreadViewNoDeps = Html.component({
                           .class("truncate")
                           .children(m(msg`Create new ref "${{ name: newRefName }}"`)),
                       ),
+                  model.refsNextCursor !== null &&
+                    !model.refsLoadingMore &&
+                    !refsLoading &&
+                    h.div
+                      .key("refs-end")
+                      .attr("aria-hidden", "true")
+                      .class("h-px shrink-0")
+                      .onMount(
+                        ObserveRefsEnd({}).pipe(Mount.map(() => NewThreadMessage.ReachedRefsEnd())),
+                      ),
                 ),
+              model.refsLoadingMore &&
+                h.div
+                  .attr("role", "status")
+                  .class("px-3 pb-2 text-xs text-muted-foreground")
+                  .children(m(msg("Loading more refs..."))),
               startsNewWorktree &&
                 h.label
                   .class(
@@ -5258,7 +5335,7 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       RememberWorktreeChoice.layer,
       RefreshWorktreeRepositories.layer,
       MintDraftThread.layer,
-      CreateRef.layer,
+      LoadMoreDraftRefs.layer,
       LinkCheckoutPullRequest.layer,
     ).pipe(Layer.provideMerge(EnvironmentServices.environmentLayer(environmentId))),
 }).pipe(

@@ -7253,6 +7253,8 @@
   "5e082ee6394012c0": "Não foi possível arrastar o arquivo",
   "9fc9c45ad6a9bd17": "Ação de thread indisponível",
   "e45dcf348dd8213e": "Esta conexão não pode alterar threads.",
+  "d76787f796274a3c": ["Desafixar a thread \"", ["title"], "\"?"],
+  "6695b76e97426e7a": "A thread sairá da seção de fixadas.",
   "4bc62b1c19ddcfc8": ["Arquivar a thread \"", ["title"], "\"?"],
   "3da73251e71a30f9": "Arquivar",
   "5e26a7ec14a66804": ["Excluir a thread \"", ["title"], "\"?"],
@@ -8789,6 +8791,8 @@
   "bc532b0bba892d14": "Idioma não compatível",
   "ed7434ecdbb51112": "Entrada de voz indisponível",
   "030c223510aac9d2": "Falha na transcrição",
+  "4088b8d2029e575b": "Falha no microfone",
+  "d6fd95d65cb98387": "Microfone desconectado",
   "10365074973908d6": "Falha na entrada de voz",
   "a3edb5a4f8bb2dce": "Dispensar erro da entrada de voz",
   "34e472ad2c868a09": "Abrir configurações de voz",
@@ -9486,6 +9490,8 @@
   "570fc00b92df0235": "Um pequeno jabuti xereta viu dez cegonhas felizes.",
   "e26efca047ed0020": "Pré-visualização da fonte",
   "356b9eb6d406fa45": "Este diagrama contém URLs de recursos, markup, metadados de nós ou configuração personalizada. Mostre o código Mermaid para inspecioná-lo com segurança.",
+  "38e2729183aeb9bf": "Outra cópia está em andamento.",
+  "c412a233e745bdd0": "O arquivo está pronto para ser copiado. Use o comando “Copiar” novamente.",
   "ccb1bd8c7385aa66": "Carregando issue",
   "30eb15110eddb5cc": ["Abrir no ", ["provider"]],
   "35cc67a2079a95a0": ["aberta ", ["time"]],
@@ -13396,6 +13402,7 @@
   "e1acd960a4559a88": "Nenhum áudio foi gravado. Tente novamente.",
   "d951f80d14c53fe4": "Não foi possível gravar o áudio do microfone. Tente novamente.",
   "f6bc8f8c0e17ca35": "O microfone foi desconectado.",
+  "23b31ad724242aba": "Falha no processamento do microfone.",
   "d7d74ac6a9f96f6a": "Parar",
   "81884cf4474c0fab": "Gravar",
   "6fcb46b71a8d9840": "Abrindo microfone…",
@@ -16031,6 +16038,16 @@
   "6595ad358d877e28": "Filtrar ambientes",
   "f5f2fb6bb669b6a6": "Caminho do projeto",
   "a39800db88f2d5c6": ["Configurações do projeto ", ["project"]],
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Desafixar ", ["count"], " thread?"],
+        "other": ["Desafixar ", ["count"], " threads?"]
+      }
+    ]
+  ],
   "67b15904fced4288": [
     [
       "count",
@@ -16041,6 +16058,7 @@
       }
     ]
   ],
+  "d6c1accd646153b4": "Essas threads sairão da seção de fixadas.",
   "873e9fd581e1b566": "Você pode restaurá-lo depois em Configurações, Threads arquivadas.",
   "fda0450ccea561e4": "Isso apaga permanentemente o histórico de conversa dessas threads.",
   "a50ebf873ed7e8af": [
