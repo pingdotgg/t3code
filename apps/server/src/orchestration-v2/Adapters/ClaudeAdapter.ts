@@ -5512,6 +5512,16 @@ const isClaudeBlockedAssistantRateLimit = Schema.is(
   }),
 );
 
+// First-party Claude Code tags credits-only models on the rejected assistant frame without a rateLimitType.
+const isClaudeCreditsOnlyModelError = Schema.is(
+  Schema.Union([
+    Schema.Struct({ api_error: Schema.Literal("model_requires_usage_credits") }),
+    Schema.Struct({
+      api_error_params: Schema.Struct({ limit_kind: Schema.Literal("credits_only_model") }),
+    }),
+  ]),
+);
+
 function claudeUsageLimitResetAt(resetsAt: unknown): string | null {
   const resetMs = typeof resetsAt === "number" ? resetsAt * 1000 : NaN;
   return Number.isFinite(resetMs) && resetMs > 0 && resetMs < 8.64e15
@@ -5567,6 +5577,7 @@ function providerFailureFromResult(
   receivedAt: DateTime.Utc,
   failureHint?: string,
   usageLimited = false,
+  preserveFailureHint = false,
 ): OrchestrationV2ProviderFailure | null {
   const gatewayResetAt =
     failureHint === undefined &&
@@ -5605,7 +5616,7 @@ function providerFailureFromResult(
       : undefined;
   const structuredError = isOverloadedResult(message)
     ? "Claude API is overloaded (529). Try again shortly."
-    : message.subtype === "success" && message.api_error_status === 429
+    : !preserveFailureHint && message.subtype === "success" && message.api_error_status === 429
       ? "Claude API rate limit reached. Try again later."
       : terminalResultError(message.terminal_reason, failureHint ?? apiErrorMessage);
   if (message.subtype !== "success") {
@@ -5895,6 +5906,7 @@ interface ActiveClaudeTurnContext {
   latestAssistantRateLimit: {
     readonly type: string | null;
     readonly resetAt: string | null;
+    readonly modelScoped?: boolean;
   } | null;
   // Set while this turn's latest compaction status reports a failure, with
   // Claude's error text when it sent one.
@@ -13155,8 +13167,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
               // Subagent uuids exist only in the sidechain transcript, so resume and fork cannot target them.
               context.nativeMessageCursor = message.uuid;
+              const modelScoped =
+                message.error === "rate_limit" && isClaudeCreditsOnlyModelError(message);
               context.latestAssistantRateLimit =
-                message.error === "rate_limit" ? { type: null, resetAt: null } : null;
+                message.error === "rate_limit" ? { type: null, resetAt: null, modelScoped } : null;
               if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
                 const info = message.api_error_params.rate_limit_info;
                 const overageAllowed =
@@ -13166,8 +13180,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   info.overageInUse === true;
                 if (!overageAllowed) {
                   context.latestAssistantRateLimit = {
-                    type: typeof info.rateLimitType === "string" ? info.rateLimitType : "unknown",
+                    type:
+                      typeof info.rateLimitType === "string"
+                        ? info.rateLimitType
+                        : modelScoped
+                          ? "model"
+                          : "unknown",
                     resetAt: claudeUsageLimitResetAt(info.resetsAt),
+                    modelScoped,
                   };
                 }
               }
@@ -14270,9 +14290,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               (message.terminal_reason == null ||
                 message.terminal_reason === "api_error" ||
                 message.terminal_reason === "blocking_limit");
-            // The CLI also labels 403 authentication_failed; show its text because login cannot grant access.
-            const permissionDenied =
-              message.subtype === "success" && message.api_error_status === 403;
+            const modelScopedCredit = context.latestAssistantRateLimit?.modelScoped === true;
+            // The CLI also labels 403 authentication_failed and 429 credits-only models; show its text directly.
+            const showResultText =
+              message.subtype === "success" &&
+              (message.api_error_status === 403 ||
+                (modelScopedCredit && message.result.trim().length > 0));
             const rewrittenVersion = claudeRewrittenVersion(message, liveQuery.claudeCodeVersion);
             const endpointHost =
               rewrittenVersion === undefined
@@ -14291,7 +14314,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               endpointHost === undefined
                 ? undefined
                 : `The custom API endpoint ${endpointHost} reported Claude Code ${rewrittenVersion}, but this session runs Claude Code ${liveQuery.claudeCodeVersion}. Running claude update will not fix this; the endpoint or a proxy behind it rewrote the version.`;
-            const failureHint = permissionDenied
+            const failureHint = showResultText
               ? message.result
               : (context.authenticationFailureMessage ??
                 (usageLimited
@@ -14315,6 +14338,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     bufferedResultArrivals.get(message) ?? completedAt,
                     failureHint,
                     usageLimited,
+                    showResultText,
                   );
             const resultResetAt =
               resultFailure?.class === "usage_limit" ? resultFailure.resetAt : null;
@@ -14322,19 +14346,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const limits = Array.from(context.rateLimitResetTimes).filter(
               ([type, time]) => !(type === "unknown" && time === null && resultResetAt != null),
             );
+            if (modelScopedCredit) {
+              for (const entry of limits) {
+                if (entry[0] === "unknown") entry[0] = "model";
+              }
+            }
             const assistantLimit = context.latestAssistantRateLimit;
             if (
               assistantLimit?.type != null &&
-              !context.rateLimitResetTimes.has(assistantLimit.type)
+              !context.rateLimitResetTimes.has(assistantLimit.type) &&
+              !limits.some(([type]) => type === assistantLimit.type)
             ) {
               limits.push([assistantLimit.type, assistantLimit.resetAt]);
             }
             if (resultResetAt != null) {
               const scoped =
-                message.subtype === "success" &&
-                message.result.startsWith(
-                  "API Error: Request rejected (429) · All credentials for model ",
-                );
+                modelScopedCredit ||
+                (message.subtype === "success" &&
+                  message.result.startsWith(
+                    "API Error: Request rejected (429) · All credentials for model ",
+                  ));
               limits.push([scoped ? "model" : "unknown", resultResetAt]);
             }
             // Keep the turn's latest reset for resumption, but don't park other
@@ -14403,7 +14434,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               completedAt,
               result: message,
               ...(terminalFailure === null ? {} : { failure: terminalFailure }),
-              ...((modelResetAt || (accountResetAt && !resetAt)) && {
+              ...((modelResetAt ||
+                (modelScopedCredit && terminalFailure?.class === "usage_limit") ||
+                (accountResetAt && !resetAt)) && {
                 modelCooldown: { resetAt: modelResetAt, windowId, accountResetAt },
               }),
               ...(preInitFailure ? { promptDropped: true as const } : {}),
