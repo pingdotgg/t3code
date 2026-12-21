@@ -374,6 +374,15 @@ export function NewTaskFlowProvider(
   const storedStickyModelSelection = useStickyComposerModelSelection();
   const modelSelectionNow = useNowMinuteMs();
   const projectDefaults = useNewTaskProjectDefaults(selectedProject);
+  const retryFailedProjectFile = useEffectEvent(projectDefaults.retryFailedProjectFile);
+  const openFlowProject =
+    props.active !== false && selectedProject !== null
+      ? `${flowKey}:${scopedProjectKey(selectedProject.environmentId, selectedProject.id)}`
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- this provider keeps the t3.json query mounted between drafts, so a failed read is retried when navigation opens a draft or its project changes
+  useEffect(() => {
+    if (openFlowProject !== null) retryFailedProjectFile();
+  }, [openFlowProject]);
   const isScratchDraft = projectDefaults.isScratch;
   const serverConfigs = useServerConfigs();
   const { connectedEnvironments } = useRemoteConnectionStatus();

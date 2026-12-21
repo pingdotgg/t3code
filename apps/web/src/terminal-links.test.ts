@@ -460,6 +460,16 @@ describe("extractTerminalLinks", () => {
       "C:\\xampp\\htdocs\\my site\\index.php",
       "C:\\xampp\\htdocs\\my site\\index.php:4",
     ],
+    [
+      "#0 /Users/dev/My Sites/shop/index.php(3): A->f()",
+      "/Users/dev/My Sites/shop/index.php(3)",
+      "/Users/dev/My Sites/shop/index.php(3)",
+    ],
+    [
+      "#12 C:\\xampp\\htdocs\\my site\\index.php(4): include()",
+      "C:\\xampp\\htdocs\\my site\\index.php(4)",
+      "C:\\xampp\\htdocs\\my site\\index.php(4)",
+    ],
     ["Errors parsing bad.php", "bad.php", null],
   ])("opens the file of the PHP error %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
