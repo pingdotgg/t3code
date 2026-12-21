@@ -1078,6 +1078,19 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ["./spec/my dir/a_spec.rb:2", ["./spec/my", "dir/a_spec.rb:2"]],
+    ["/tmp/spec/my dir/a_spec.rb:2", ["/tmp/spec/my", "dir/a_spec.rb:2"]],
+  ])("opens the spaced spec of the RSpec rerun line for %j at its line", (text, inner) => {
+    expect(
+      extractTerminalLinks(`rspec ${text} # A eq`).map((link) => [
+        link.text,
+        link.start,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([[text, 6, inner]]);
+  });
+
+  it.each([
     ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
     ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
   ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
