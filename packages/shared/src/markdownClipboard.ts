@@ -1014,7 +1014,11 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       }
       continue;
     }
-    if (isSkippedElement(element, true) && !element.hasAttribute("data-markdown-copy")) continue;
+    // A details summary renders as its toggle button, yet its text is what the cell shows.
+    const kept =
+      element.hasAttribute("data-markdown-copy") ||
+      element.hasAttribute("data-markdown-details-summary");
+    if (isSkippedElement(element, true) && !kept) continue;
     if (element.tagName === "INPUT") {
       parts.push(checkboxMarker(element));
       continue;
