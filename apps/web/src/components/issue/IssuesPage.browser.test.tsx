@@ -206,6 +206,22 @@ describe("IssuesPage targets", () => {
     await vi.waitFor(() => {
       expect(state.detailReads.some((target) => target.includes('"env-2"'))).toBe(true);
     });
+
+    state.detailReads = [];
+    state.remoteEnabled = false;
+    state.search = selectedIssue;
+    await screen.rerender(ui());
+    expect(state.detailReads.some((target) => target.includes('"env-1"'))).toBe(true);
+    expect(state.detailReads.some((target) => target.includes('"env-2"'))).toBe(false);
+    expect(
+      panelSurfaces()
+        .filter((surface) => surface.kind === "issue")
+        .map((surface) => surface.environmentId),
+    ).toEqual(["env-2", "env-1"]);
+
+    state.remoteEnabled = true;
+    await screen.rerender(ui());
+    expect(state.detailReads.some((target) => target.includes('"env-2"'))).toBe(true);
   });
 });
 

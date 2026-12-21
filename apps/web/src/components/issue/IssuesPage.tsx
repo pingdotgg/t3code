@@ -894,7 +894,16 @@ export function IssuesPage() {
             getShortcutContext={getShortcutContext}
             widthStorageKey="t3code:issue-panel-width"
             defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
-            surfaces={presence.value?.surfaces ?? []}
+            surfaces={
+              presence.value?.surfaces.filter(
+                (surface) =>
+                  surface.kind !== "issue" ||
+                  surface.environmentId === undefined ||
+                  capableEnvironments.some(
+                    (environment) => environment.environmentId === surface.environmentId,
+                  ),
+              ) ?? []
+            }
             environmentId={panelEnvironmentId}
             activeSurfaceId={renderedSurface.id}
             pendingSurfaceIds={EMPTY_SET}
