@@ -2228,8 +2228,117 @@ describe("subagent worktree ownership", () => {
   );
 
   it.effect.each([
+    "archived-due",
+    "archived-not-due",
+    "settled-then-archived",
+    "archived-pinned-or-active-override",
+    "idle-subagent-under-archived-parent",
+  ] as const)("applies settled worktree retention to archived threads (%s)", (scenario) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture({
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeSettledAfterDays: 8,
+        worktreeAfterDays: null,
+      });
+      const isSubagent = scenario === "idle-subagent-under-archived-parent";
+      const parent = shell({
+        id: ThreadId.make("parent"),
+        lineage: {
+          rootThreadId: ThreadId.make("parent"),
+          parentThreadId: null,
+          relationshipToParent: null,
+        },
+        archivedAt: at(-10 * DAY_MS),
+      });
+      const thread = shell({
+        id: ThreadId.make("archived"),
+        branch: "feature",
+        worktreePath: fixture.worktree,
+        createdAt: at(-20 * DAY_MS),
+        settledAt: scenario === "settled-then-archived" ? at(-10 * DAY_MS) : null,
+        archivedAt: isSubagent
+          ? null
+          : scenario === "archived-not-due" || scenario === "settled-then-archived"
+            ? at(-2 * DAY_MS)
+            : at(-10 * DAY_MS),
+        updatedAt: at(-2 * DAY_MS),
+        settledOverride: scenario === "archived-pinned-or-active-override" ? "active" : null,
+        pinnedAt: scenario === "archived-pinned-or-active-override" ? at(-5 * DAY_MS) : null,
+        ...(isSubagent
+          ? {
+              lineage: {
+                parentThreadId: parent.id,
+                rootThreadId: parent.id,
+                relationshipToParent: "subagent" as const,
+              },
+            }
+          : {}),
+      });
+      fixture.setThreads(isSubagent ? [thread, parent] : [thread]);
+      const report = yield* fixture.service.runNow;
+      const removed = scenario !== "archived-not-due";
+      expect(yield* fixture.fs.exists(fixture.worktree)).toBe(!removed);
+      expect(report.entries[0]).toMatchObject({
+        threadId: thread.id,
+        outcome: removed ? "removed" : "kept",
+        reason:
+          scenario === "archived-not-due"
+            ? "Archived for 2 of 8 days"
+            : scenario === "settled-then-archived"
+              ? "Settled for 10 days"
+              : "Archived for 10 days",
+      });
+    }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
+  it.effect(
+    "removes an archived-without-settle subagent worktree under an active parent when work is on the default branch",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: true,
+          worktreeAfterDays: null,
+        });
+        const { repo, worktree, command, fs } = fixture;
+        const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+        yield* command(remote, ["init", "--bare", "-b", "main"]);
+        yield* command(repo, ["remote", "add", "origin", remote]);
+        yield* command(repo, ["push", "origin", "main"]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "subagent work\n");
+        yield* command(worktree, ["commit", "-am", "subagent work"]);
+        yield* command(repo, ["merge", "--no-ff", "-m", "merge subagent", "feature"]);
+        yield* command(repo, ["push", "origin", "main"]);
+        const parent = shell({ branch: "parent-branch", status: "running" });
+        const child = shell({
+          id: ThreadId.make("child"),
+          branch: "feature",
+          worktreePath: worktree,
+          status: "completed",
+          archivedAt: at(-DAY_MS),
+          lineage: {
+            parentThreadId: parent.id,
+            rootThreadId: parent.id,
+            relationshipToParent: "subagent",
+          },
+        });
+        fixture.setThreads([child, parent]);
+
+        const report = yield* fixture.service.runNow;
+        expect(report.entries.find((entry) => entry.threadId === child.id)).toMatchObject({
+          outcome: "removed",
+          reason: "Work is on the default branch",
+        });
+        expect(yield* fs.exists(worktree)).toBe(false);
+      }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
+  it.effect.each([
     "parent-unsettled",
     "parent-resettled",
+    "parent-unarchived",
     "child-unsettled",
     "intermediate-running",
     "intermediate-pending",
@@ -2241,7 +2350,12 @@ describe("subagent worktree ownership", () => {
           ...DEFAULT_SERVER_SETTINGS.storageCleanup,
           worktreeSettledAfterDays: 0,
         });
-        const root = shell({ settledAt: at(-20 * DAY_MS), settledOverride: "settled" });
+        const fromArchive = change === "parent-unarchived";
+        const root = shell({
+          settledAt: fromArchive ? null : at(-20 * DAY_MS),
+          settledOverride: fromArchive ? null : "settled",
+          archivedAt: fromArchive ? at(-20 * DAY_MS) : null,
+        });
         const middle = shell({
           id: ThreadId.make("middle"),
           lineage: {
@@ -2273,12 +2387,14 @@ describe("subagent worktree ownership", () => {
           },
           change === "child-unsettled" || change.startsWith("intermediate-")
             ? root
-            : {
-                ...root,
-                settledAt: change === "parent-resettled" ? at(0) : null,
-                settledOverride: change === "parent-resettled" ? "settled" : "active",
-                updatedAt: at(0),
-              },
+            : fromArchive
+              ? { ...root, archivedAt: null, updatedAt: at(0) }
+              : {
+                  ...root,
+                  settledAt: change === "parent-resettled" ? at(0) : null,
+                  settledOverride: change === "parent-resettled" ? "settled" : "active",
+                  updatedAt: at(0),
+                },
         ]);
         yield* Deferred.succeed(fixture.resume, undefined);
         expect((yield* Fiber.join(run)).entries[0]).toMatchObject({
@@ -4035,7 +4151,7 @@ describe("settled worktree rechecks", () => {
         }),
       ),
   );
-  it.effect.each([{ settledAt: null }])(
+  it.effect.each([{ settledAt: null }, { archivedAt: null }])(
     "keeps a checkout changed during measurement (%j)",
     (change) =>
       runCleanupTest(
@@ -4045,7 +4161,8 @@ describe("settled worktree rechecks", () => {
           const thread = shell({
             branch: "feature",
             worktreePath: fixture.worktree,
-            settledAt: at(0),
+            settledAt: "archivedAt" in change ? null : at(0),
+            archivedAt: "archivedAt" in change ? at(0) : null,
           });
           fixture.setSettings({
             storageCleanup: {
