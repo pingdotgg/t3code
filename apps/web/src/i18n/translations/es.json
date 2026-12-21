@@ -2675,6 +2675,12 @@
   "b069ded57ef01684": "Revisar los textos de bienvenida",
   "01f591cca48d38b4": "Actualizar el editor a la nueva API",
   "10205cfa484b5416": "Averiguar por qué la barra lateral salta al cambiar el tamaño de la ventana en vista dividida",
+  "cbf47c59b0ae22c4": "Sesión iniciada",
+  "a41f942a5d5544d7": "Requiere inicio de sesión",
+  "c7b3ae5f93e6f973": "Otros servidores",
+  "e68dd637d9cfef4e": "La pasarela MCP está desactivada, así que no puedes iniciar sesión aquí.",
+  "ebdbdde697bb064d": "La pasarela MCP está desactivada, así que los agentes no usan estos inicios de sesión.",
+  "8fe865d8891b046f": "La pasarela MCP está desactivada. Actívala en Experimentos para usar los inicios de sesión aquí.",
   "d6064ab3de2ceb9b": "¿Olvidar este intento de envío?",
   "95f6e6eb39eb739a": "No se ha confirmado la entrega. El mensaje original aún podría llegar.",
   "5862b59a59f2ffb3": "Tu borrador se conservará aquí. Si olvidas este intento, al volver a enviar se iniciará un chat lateral aparte.",
@@ -3663,10 +3669,6 @@
   "b194c0c461e28712": ["Comentarios enviados a OpenAI.\n\nID del hilo: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["No se pudieron enviar los comentarios a OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Se produjo un error.",
-  "7c3356f5c9b20257": "<1 min",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " d"],
   "99176868269d7231": "Más",
   "768276567a03861e": "Resolver",
   "9d8419ae066f8832": "Reordenar",
@@ -9400,6 +9402,11 @@
   "984c25ffcae69300": "Añadir backend",
   "08570ee0982df89d": "Emparejando...",
   "3bbae7c96b6cbfc3": "Abrir app",
+  "b2df1f5aabfaddb7": "Añadir al mensaje",
+  "27418c5d14b935cf": "Usa letras, dígitos y guiones bajos, empezando por una letra o un guion bajo.",
+  "706af922fb7e59d9": "Este mensaje ya tiene una clave con ese nombre.",
+  "cabc718fa1a5c436": "Valor",
+  "34aabf4a37fed1e5": "Añadir un secreto",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
@@ -9623,11 +9630,13 @@
   ],
   "a13e3bbafd7c8946": "Adjuntar archivos",
   "0ebf9046d78c81e0": "Adjuntar archivos o una carpeta",
+  "6b9a9acebe42c1e4": "Adjuntar",
+  "e5c66582b2bd9e12": "Adjuntar archivos o un secreto",
   "3e04fb123bbf31b4": "No se pudo guardar localmente el adjunto del borrador y puede perderse al navegar.",
   "81709882b9996586": "Adjuntar archivos",
-  "4b560e8031503fc3": "Adjuntar archivos o una carpeta",
   "5f1018e6ac1d0b37": "Archivos…",
   "5170ee5a3814cc69": "Carpeta…",
+  "faa1b39d65f7cb62": "Secreto…",
   "7f8baa751c911108": "Detalles del aviso",
   "40a8b4e2270637a2": ["Mostrar el título completo: ", ["title"]],
   "2deeb2e7526036bb": "Mostrar detalles del título",
@@ -11497,6 +11506,7 @@
   "0eb20c05c6f7254f": "Se alcanzó el límite de adjuntos.",
   "ee0fa654072fd5eb": "El borrador rechazó este adjunto (duplicado o límite de adjuntos alcanzado).",
   "9b9e4718603d7ee4": "Cambiar el modelo de respuesta de este hilo",
+  "d081e3732b61a373": "Añadir una clave o contraseña, fuera del chat",
   "7622fc5f36567f48": "Hacer una pregunta aparte en un chat lateral nuevo",
   "fc03ea4f0b8998b7": "Igual que /side",
   "18617c48ad63b6fb": "Bifurcar desde la última respuesta",
@@ -19140,6 +19150,7 @@
   "8093a166374c3111": "Animaciones de paneles",
   "4289aa2fe13992f5": "Idioma",
   "3ac964c639e5b2de": "Formato de hora",
+  "652e3e4292197762": "Solo cuando un hilo te necesita",
   "6a994710fa6038b8": "Notificaciones en la app",
   "34e6a30e96e3a25c": "Agrupación de proyectos",
   "c1ad7ceaf68ebad5": "Orden de proyectos",
@@ -19319,6 +19330,7 @@
   "7c0512387c3a42ea": "Estable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Última",
+  "80a5a5cada75eaa6": "Aprobaciones, preguntas y fallos. Los turnos terminados no avisan.",
   "cbf6a6bbc17e75e1": "Muestra un aviso cuando otro hilo termina, falla o necesita una respuesta o aprobación mientras la app está en primer plano.",
   "83ca942c7163904f": "Combina los repositorios coincidentes de distintos entornos.",
   "609da998ca13521e": "Orden de los proyectos en el selector de la barra lateral y en la paleta de comandos.",
@@ -20779,13 +20791,7 @@
   "dd2e77252c30ab9d": "No hay servidores MCP configurados en este entorno.",
   "d2186474e9a34805": "Servidor",
   "e0f1789c4964d62c": "Dirección o comando",
-  "27e7ad8e58037a82": "La pasarela MCP está desactivada, así que no puedes iniciar sesión aquí.",
-  "19eb5d33bba23381": "La pasarela MCP está desactivada, así que los agentes no usan estos inicios de sesión.",
-  "412211be51fc42c1": "La pasarela MCP está desactivada. Actívala en Experimentos para usar los inicios de sesión aquí.",
   "96a93da2b0cbb58c": "Abrir Experimentos",
-  "1513719fec2eab1c": "Con sesión iniciada",
-  "09699211838572a5": "Requiere inicio de sesión",
-  "4cfc9c05b5b568d7": "Otros servidores",
   "ce3e67b64d87bb9c": "Cerrando sesión…",
   "1982fcdabf3508e7": "T3 Code cierra la sesión a menos que otra configuración la use.",
   "e1c877654d08f0ac": "Los agentes dejan de recibirlo de T3 Code.",
@@ -21280,6 +21286,7 @@
   "6481013eafb34fdb": "pull request inactividad resolución automática fusionar cerrar barra lateral",
   "f1c5283ef348ebb4": "hilo tiempo de espera actividad barra lateral",
   "06fc34ffaa476b64": "notificación sonido alerta finalización respuesta aprobación escritorio",
+  "0aa70bdc67e51816": "notificación sonido silencio finalización terminado aprobación respuesta fallo",
   "e53926e46882fb86": "notificación aviso emergente finalización respuesta aprobación error",
   "5ac8ffe5a0115823": "locale traducción english inglés deutsch alemán español spanish français francés português portugués brasil brasileño chino 中文 japonés 日本語 coreano 한국어 ruso русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "marca de tiempo reloj configuración regional sistema navegador so 12 horas 24 horas",
@@ -23774,5 +23781,134 @@
   "1c62629150f90c20": "Todos los repositorios de este propietario",
   "d474542c17ada902": "Añadir anulación",
   "8077d6efcae6cf94": "Cargando issues",
-  "cd87cdd348f8dc82": "No se pudieron cargar las issues"
+  "cd87cdd348f8dc82": "No se pudieron cargar las issues",
+  "8d152cc8a5489b5d": "Valor",
+  "9f42ea1a264a99bd": [
+    "Abierto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Cerrado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Actualizado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Solicitado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "preguntado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "respondido ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "por ti, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "por ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · iniciado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "945d51eefb352167": "Un invitado envió un mensaje a este hilo. Revísalo antes de posponer el hilo.",
+  "1e7db752035af50b": "Este hilo aún está iniciando un turno. Vuelve a intentarlo cuando esté en ejecución.",
+  "0a3aced20df43c2c": "¿Añadir máquina a T3 Connect?",
+  "a45e9ac0fee48bf8": "Revisar",
+  "c92bbabf1eecd3d7": "Solicitudes de acceso a T3 Connect",
+  "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
+  "01a419e11bbdf6df": "Añadir máquina",
+  "db97f5806fa2df30": "Nombre declarado"
 }

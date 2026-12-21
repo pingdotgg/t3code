@@ -513,6 +513,30 @@ describe("copying a table as CSV", () => {
     expect(serializeTableElementToMarkdown(table).includes("![passing](status.svg)")).toBe(true);
   });
 
+  it("keeps the labels of adjacent badge images apart", () => {
+    const badge = (alt: string, href: string) =>
+      new FakeElement("A", [], { href }).append(
+        new FakeElement("IMG", [], { src: `${alt}.svg`, alt, "data-markdown-copy": alt }),
+      );
+    const table = renderedTable(
+      [new FakeText("Status")],
+      [
+        new FakeElement("SPAN").append(
+          badge("build", "https://x/ci"),
+          badge("coverage", "https://x/cov"),
+          new FakeElement("IMG", [], { src: "e.svg", alt: "" }),
+          new FakeElement("IMG", [], { src: "l.svg", alt: "license" }),
+        ),
+      ],
+    ) as unknown as Element;
+
+    expect(serializeTableElementToCsv(table)).toBe("Status\nbuild coverage license");
+    expect(serializeTableElementToHtml(table).includes(">build coverage license</td>")).toBe(true);
+    expect(serializeTableElementForChat(table).text.includes("\nbuild coverage license\n")).toBe(
+      true,
+    );
+  });
+
   it("keeps a footnote number apart from the value it annotates", () => {
     const ref = new FakeElement("A", [], { "data-footnote-ref": "", href: "#user-content-fn-1" });
     const table = new FakeElement("TABLE").append(
