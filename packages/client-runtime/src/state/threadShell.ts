@@ -7,10 +7,12 @@ import type {
   ProjectId,
   ScopedProjectRef,
   ScopedThreadRef,
+  ThreadGroup,
   ThreadId,
 } from "@t3tools/contracts";
 import {
   isListedThreadLineage,
+  sameThreadGroup,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
@@ -1048,6 +1050,24 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-child-thread-inputs:${key}`));
   });
 
+  // Keyed by sorted, newline-joined thread keys; chips re-render only when a group, its name or
+  // its icon changes.
+  const threadGroupsAtomFamily = Atom.family((keys: string) =>
+    Atom.make((get): ReadonlyMap<string, ThreadGroup | null> => {
+      const groups = new Map<string, ThreadGroup | null>();
+      for (const key of keys.split("\n")) {
+        groups.set(key, get(quietThreadShellAtomFamily(key))?.group ?? null);
+      }
+      return groups;
+    }).pipe(
+      Atom.withEquality(
+        (a: ReadonlyMap<string, ThreadGroup | null>, b: ReadonlyMap<string, ThreadGroup | null>) =>
+          a.size === b.size && [...a].every(([key, group]) => sameThreadGroup(group, b.get(key))),
+      ),
+      Atom.withLabel(`environment-thread-groups:${keys}`),
+    ),
+  );
+
   // A parent's side chats. Rows read only ids, titles and whether one needs the user, so
   // streaming updates keep the old array.
   const sideChatsAtomFamily = Atom.family((key: string) => {
@@ -1423,5 +1443,8 @@ export function createEnvironmentThreadShellAtoms(input: {
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),
+    /** The group of each thread, by `threadKey`. */
+    threadGroupsAtom: (refs: ReadonlyArray<ScopedThreadRef>) =>
+      threadGroupsAtomFamily([...new Set(refs.map(threadKey))].sort().join("\n")),
   };
 }

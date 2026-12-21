@@ -14,9 +14,11 @@ import {
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
+  collapseThreadGroupReferences,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  threadGroupCountLabel,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import {
@@ -62,7 +64,11 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  replaceComposerContextReferences,
+  THREAD_GROUP_CONTEXT_KIND,
+} from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
@@ -83,7 +89,11 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  useContextThreadGroups,
+} from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -714,6 +724,7 @@ const UserMessage = memo(function UserMessage(props: {
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
+  const threadGroups = useContextThreadGroups(message.context?.records);
   if (isThreadMoveMessage(message)) {
     return (
       <ThreadMovedDivider
@@ -727,12 +738,36 @@ const UserMessage = memo(function UserMessage(props: {
       ? message.projectedItem.item.modelSwitch
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
-  const body = splitUserMessageFileQuotes(
+  const split = splitUserMessageFileQuotes(
     withSecretNames(
       withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
     ),
     message.context?.records,
   );
+  // Adjacent threads of one group read as the group's name and size, like a group chip.
+  const collapsed = collapseThreadGroupReferences(
+    split.text,
+    new Map(message.context?.records.map((record) => [record.contextId, record])),
+    (record) => threadGroups.get(record.contextId),
+  );
+  const body =
+    collapsed.groups.size === 0
+      ? split
+      : {
+          ...split,
+          text: replaceComposerContextReferences(collapsed.text, (reference) => {
+            const group =
+              reference.kind === THREAD_GROUP_CONTEXT_KIND
+                ? collapsed.groups.get(reference.contextId)
+                : undefined;
+            return group
+              ? formatComposerContextReference({
+                  ...reference,
+                  label: `${group.name} · ${threadGroupCountLabel(group.members.length, m)}`,
+                })
+              : reference.source;
+          }),
+        };
   const citations = collectAssistantCitations(body.text);
   // Context chips, such as review comments, read as their labels.
   const withoutRefs = replaceComposerContextReferences(

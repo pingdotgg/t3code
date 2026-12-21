@@ -14562,5 +14562,15 @@
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
   "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
-  "69b9a667f6add019": ["Referência em ", ["source"]]
+  "69b9a667f6add019": ["Referência em ", ["source"]],
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ]
 }

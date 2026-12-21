@@ -45,6 +45,7 @@ import {
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
+import { threadGroupMembers } from "@t3tools/client-runtime/user-message";
 import {
   collectComposerInlineTokens,
   resolveComposerChipRange,
@@ -116,6 +117,7 @@ import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
+  composerDraftsAtom,
   freshSessionAtom,
   queuedEditDraftKey,
   readComposerDraft,
@@ -148,7 +150,11 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { sendMessage } from "../../state/threads.ts";
+import {
+  readContextThreadGroups,
+  sendMessage,
+  useContextThreadGroups,
+} from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -160,7 +166,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { chooseOption, showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
@@ -704,10 +710,16 @@ export const Composer = memo(function Composer(props: {
   const locale = useFormattingLocale();
   const inlineTokens = useRef<ReadonlyArray<ComposerInlineToken>>([]);
   const modelTokens = useRef<ReadonlyArray<ComposerModelMentionOccurrence>>([]);
+  // Read again when chips are drawn: a thread added with its text has no render of its own yet.
+  const threadGroups = useContextThreadGroups(
+    useAtomValue(composerDraftsAtom, (drafts) => drafts[draftKey]?.records),
+  );
   const chipsFor = (text: string) => {
+    const records = readComposerDraft(draftKey).records;
     const result = composerChips({
       text,
-      records: readComposerDraft(draftKey).records,
+      records,
+      threadGroups: readContextThreadGroups(records),
       skillLabels,
       modelLabels,
       theme,
@@ -721,8 +733,9 @@ export const Composer = memo(function Composer(props: {
     return result.chips;
   };
   const chipInputsKey = useMemo(
-    () => `${[...skillLabels].join()}\u0000${[...modelLabels].join()}`,
-    [skillLabels, modelLabels],
+    () =>
+      `${[...skillLabels].join()}\u0000${[...modelLabels].join()}\u0000${JSON.stringify([...threadGroups])}`,
+    [skillLabels, modelLabels, threadGroups],
   );
   const latestChipsFor = useRef(chipsFor);
   useLayoutEffect(() => {
@@ -1651,7 +1664,30 @@ export const Composer = memo(function Composer(props: {
       });
       return;
     }
-    const reference = collectComposerContextReferences(source)[0];
+    const references = collectComposerContextReferences(source);
+    // Only a group chip spans more than one reference.
+    if (references.length > 1) {
+      const records = readComposerDraft(draftKey).records;
+      const members = threadGroupMembers(source, records).flatMap((member) =>
+        member.thread ? [{ ...member, thread: member.thread }] : [],
+      );
+      const first = references[0]!;
+      void chooseOption(
+        readContextThreadGroups(records).get(first.contextId)?.name ?? first.label,
+        members.map((member) => ({ title: member.title, selected: false })),
+      ).then((index) => {
+        const member = members[index];
+        if (member === undefined) return;
+        navigation.push("Thread", {
+          environmentId: member.thread.environmentId,
+          threadId: member.thread.threadId,
+          title: member.title,
+          subtitle: "",
+        });
+      });
+      return;
+    }
+    const reference = references[0];
     const found = reference
       ? readComposerDraft(draftKey).records.find((entry) => entry.contextId === reference.contextId)
       : undefined;

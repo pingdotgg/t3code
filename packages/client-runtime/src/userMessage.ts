@@ -1,6 +1,7 @@
 import {
   type ChatAttachment,
   type ChatFileAttachment,
+  type ComposerContextId,
   type ComposerContextRecord,
   type GuestMessageAttribution,
   type OrchestrationMessageContext,
@@ -10,18 +11,27 @@ import {
   type OrchestrationV2UserMessageInputIntent,
   type ReviewCommentContextRecord,
   ScheduledTaskId,
+  type ScopedThreadRef,
+  type ThreadContextRecord,
+  type ThreadGroup,
 } from "@t3tools/contracts";
 import {
   collectComposerContextReferences,
+  formatComposerContextHref,
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
+  sanitizeComposerContextLabel,
+  THREAD_GROUP_CONTEXT_KIND,
+  threadGroupReferenceRuns,
 } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
-import { msg } from "gt-i18n";
+import { type M, mSource, msg, part, plural } from "gt-i18n";
+
+import { threadKey } from "./state/entities.ts";
 
 /** The working row while T3 Code's own compaction runs. */
 export const IDLE_COMPACTING_LABELS = {
@@ -213,4 +223,104 @@ export function resolveUserMessageGrouping(
     groupedWithNext: isOwnMessage(message) && isOwnMessage(next),
     continuesSteer: groupedWithPrevious && isSteer(message) && isSteer(previous),
   };
+}
+
+export interface UserMessageThreadGroup {
+  readonly name: string;
+  readonly source: string;
+  readonly members: ReadonlyArray<ThreadContextRecord>;
+}
+
+const NO_THREAD_GROUPS: ReadonlyMap<string, UserMessageThreadGroup> = new Map();
+
+/** What a group chip shows beside the group's name. */
+export function threadGroupCountLabel(count: number, resolve: M = mSource): string {
+  return resolve(
+    msg`${plural({ count }, { one: part`${{ count }} thread`, other: part`${{ count }} threads` })}`,
+  );
+}
+
+/**
+ * Swaps each run of thread references from one group for a single
+ * `t3-context://v1/thread-group/group-N` reference to render; `groups` maps each id back.
+ */
+export function collapseThreadGroupReferences(
+  text: string,
+  recordsById: ReadonlyMap<string, ComposerContextRecord>,
+  groupOf: (record: ThreadContextRecord) => ThreadGroup | null | undefined,
+): { text: string; groups: ReadonlyMap<string, UserMessageThreadGroup> } {
+  const threadRecord = (contextId: string) => {
+    const record = recordsById.get(contextId);
+    return record && !("payload" in record) && record.kind === "thread" ? record : null;
+  };
+  const runs = threadGroupReferenceRuns(text, (contextId) => {
+    const record = threadRecord(contextId);
+    return record ? groupOf(record) : null;
+  });
+  if (runs.length === 0) return { text, groups: NO_THREAD_GROUPS };
+  const groups = new Map<string, UserMessageThreadGroup>();
+  let collapsed = "";
+  let offset = 0;
+  runs.forEach((run, index) => {
+    const contextId = `group-${index}`;
+    const name = sanitizeComposerContextLabel(run.group.name, "thread");
+    groups.set(contextId, {
+      name,
+      source: text.slice(run.start, run.end),
+      members: run.contextIds.flatMap((id) => threadRecord(id) ?? []),
+    });
+    const href = formatComposerContextHref(
+      THREAD_GROUP_CONTEXT_KIND,
+      contextId as ComposerContextId,
+    );
+    collapsed += `${text.slice(offset, run.start)}[${name}](${href})`;
+    offset = run.end;
+  });
+  return { text: collapsed + text.slice(offset), groups };
+}
+
+export interface ThreadGroupMember {
+  readonly contextId: string;
+  readonly title: string;
+  /** Null when the draft or message no longer carries the thread's context record. */
+  readonly thread: ScopedThreadRef | null;
+}
+
+/** The threads a group chip's source references, in order, for a list that opens each one. */
+export function threadGroupMembers(
+  source: string,
+  records: ReadonlyArray<ComposerContextRecord> | undefined,
+): ThreadGroupMember[] {
+  return collectComposerContextReferences(source).map((reference) => {
+    const record = records?.find((entry) => entry.contextId === reference.contextId);
+    return record && !("payload" in record) && record.kind === "thread"
+      ? {
+          contextId: reference.contextId,
+          title: record.title,
+          thread: { environmentId: record.environmentId, threadId: record.threadId },
+        }
+      : { contextId: reference.contextId, title: reference.label, thread: null };
+  });
+}
+
+/** The thread records in a message's context, whose groups decide its group chips. */
+export function contextThreadRecords(
+  records: ReadonlyArray<ComposerContextRecord> | undefined,
+): ThreadContextRecord[] {
+  return (records ?? []).flatMap((record) =>
+    !("payload" in record) && record.kind === "thread" ? [record] : [],
+  );
+}
+
+/** Each thread record's group by context id, from groups keyed by `threadKey`. */
+export function threadGroupsByContextId(
+  threads: ReadonlyArray<ThreadContextRecord>,
+  groups: ReadonlyMap<string, ThreadGroup | null>,
+): ReadonlyMap<string, ThreadGroup> {
+  const byContextId = new Map<string, ThreadGroup>();
+  for (const thread of threads) {
+    const group = groups.get(threadKey(thread));
+    if (group) byContextId.set(thread.contextId, group);
+  }
+  return byContextId;
 }

@@ -21,6 +21,7 @@ import {
   type ServerProviderSkill,
   type EnvironmentContextRecord,
   type EnvironmentId,
+  type ThreadGroup,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
@@ -28,6 +29,7 @@ import {
   collectComposerContextReferences,
   isImageReferencesOnly,
   sanitizeComposerContextLabel,
+  threadGroupReferenceRuns,
 } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
@@ -169,8 +171,11 @@ export function composerContextEditorTokens(
   tokens: readonly ComposerInlineToken[],
   knownSkills: { has(name: string): boolean },
   modelTokens: ReadonlyArray<ComposerModelMentionOccurrence> = [],
+  threadGroups: ReadonlyMap<string, ThreadGroup> = new Map(),
 ) {
   const references = collectComposerContextReferences(text);
+  const groupRuns =
+    threadGroups.size > 1 ? threadGroupReferenceRuns(text, (id) => threadGroups.get(id)) : [];
   const citations = collectAssistantCitations(text);
   const secrets = pastedSecretReferenceFiles(text);
   const inlineTokens = tokens.filter(
@@ -193,10 +198,21 @@ export function composerContextEditorTokens(
   );
   return [
     ...inlineTokens,
-    ...references.map((ref) => ({
-      type: "context" as const,
-      value: ref.label,
-      ...ref,
+    ...references
+      .filter((ref) => !groupRuns.some((run) => run.start <= ref.start && ref.end <= run.end))
+      .map((ref) => ({
+        type: "context" as const,
+        value: ref.label,
+        ...ref,
+      })),
+    // One chip for a run of threads from one group; its source keeps every reference.
+    ...groupRuns.map((run) => ({
+      type: "thread-group" as const,
+      value: run.group.name,
+      source: text.slice(run.start, run.end),
+      start: run.start,
+      end: run.end,
+      threadCount: run.contextIds.length,
     })),
     ...models.map((mention) => ({
       type: "model" as const,

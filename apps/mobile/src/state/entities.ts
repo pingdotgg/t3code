@@ -9,12 +9,18 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import {
   allowsPreviewTunnel,
+  type ComposerContextRecord,
   EnvironmentId,
   ThreadId,
   type ScopedProjectRef,
   type ScopedThreadRef,
   type ServerConfig,
+  type ThreadGroup,
 } from "@t3tools/contracts";
+import {
+  contextThreadRecords,
+  threadGroupsByContextId,
+} from "@t3tools/client-runtime/user-message";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
@@ -192,6 +198,21 @@ export function useQuietThreadShellSelector<A>(
     ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
     select,
   );
+}
+
+const NO_THREAD_GROUPS_ATOM = Atom.make<ReadonlyMap<string, ThreadGroup | null>>(new Map()).pipe(
+  Atom.withLabel("mobile-thread-groups:none"),
+);
+
+/** The group of each thread record, by context id; a group shown for several threads needs two. */
+export function useContextThreadGroups(
+  records: ReadonlyArray<ComposerContextRecord> | undefined,
+): ReadonlyMap<string, ThreadGroup> {
+  const threads = contextThreadRecords(records);
+  const groups = useAtomValue(
+    threads.length > 1 ? environmentThreadShells.threadGroupsAtom(threads) : NO_THREAD_GROUPS_ATOM,
+  );
+  return threadGroupsByContextId(threads, groups);
 }
 
 export function useChildThreadInputs(ref: ScopedThreadRef) {

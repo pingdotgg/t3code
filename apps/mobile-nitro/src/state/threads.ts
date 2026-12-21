@@ -22,15 +22,21 @@ import {
   unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  contextThreadRecords,
+  threadGroupsByContextId,
+} from "@t3tools/client-runtime/user-message";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type ChatAttachment,
+  type ComposerContextRecord,
   type EnvironmentId,
   MessageId,
   type ModelSelection,
   type OrchestrationMessageContext,
   type ProjectId,
   type RuntimeMode,
+  type ThreadGroup,
   type ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
@@ -204,6 +210,39 @@ export function useThreadListOnScreen(visible: boolean) {
  */
 export function useLiveThreadRows() {
   useAtomMount(liveThreadRowView.mount);
+}
+
+const NO_THREAD_GROUPS_ATOM = Atom.make<ReadonlyMap<string, ThreadGroup | null>>(new Map()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:thread-groups:none"),
+);
+
+function contextThreadGroupsAtom(records: ReadonlyArray<ComposerContextRecord> | undefined) {
+  const threads = contextThreadRecords(records);
+  return {
+    threads,
+    // A group shown for several threads needs two.
+    atom:
+      threads.length > 1
+        ? environmentThreadShells.threadGroupsAtom(threads)
+        : NO_THREAD_GROUPS_ATOM,
+  };
+}
+
+/** The group of each thread record, by context id. */
+export function useContextThreadGroups(
+  records: ReadonlyArray<ComposerContextRecord> | undefined,
+): ReadonlyMap<string, ThreadGroup> {
+  const { threads, atom } = contextThreadGroupsAtom(records);
+  return threadGroupsByContextId(threads, useAtomValue(atom));
+}
+
+/** The same, read now, for code that runs outside render. */
+export function readContextThreadGroups(
+  records: ReadonlyArray<ComposerContextRecord> | undefined,
+): ReadonlyMap<string, ThreadGroup> {
+  const { threads, atom } = contextThreadGroupsAtom(records);
+  return threadGroupsByContextId(threads, appAtomRegistry.get(atom));
 }
 
 const NULL_ROW_KEY_ATOM = Atom.make<string | null>(null).pipe(

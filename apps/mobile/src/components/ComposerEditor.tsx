@@ -13,7 +13,11 @@ import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useState } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  withoutThreadGroupMember,
+} from "@t3tools/shared/composerContextReferences";
+import { threadGroupMembers } from "@t3tools/client-runtime/user-message";
 import { resolveComposerChipRange } from "@t3tools/shared/composerInlineTokens";
 import {
   collectAssistantCitations,
@@ -48,6 +52,8 @@ import { mobilePreferencesAtom } from "../state/preferences";
 import { useOpenThreadLink } from "../features/threads/useOpenThreadLink";
 import { useLinkedEnvironments } from "../state/peerLinks";
 import { ComposerContextSheet } from "./ComposerContextSheet";
+import { ThreadGroupContextSheet } from "./ThreadGroupContextSheet";
+import { useContextThreadGroups } from "../state/entities";
 import { AppText as Text } from "./ui/AppText";
 import {
   assistantCitationDraftWithinLimit,
@@ -217,9 +223,14 @@ export function ComposerEditor({
         })
       : "";
   const openThreadLink = useOpenThreadLink(environmentId ?? null);
-  const selectedReference = selected
-    ? collectComposerContextReferences(selected.source)[0]
-    : undefined;
+  const selectedReferences = selected ? collectComposerContextReferences(selected.source) : [];
+  const selectedReference = selectedReferences[0];
+  const threadGroups = useContextThreadGroups(draft.context?.records);
+  // Only a group chip spans more than one reference.
+  const selectedGroupName =
+    selectedReferences.length > 1 && selectedReference
+      ? (threadGroups.get(selectedReference.contextId)?.name ?? selectedReference.label)
+      : null;
   const selectedCitation = selected
     ? collectAssistantCitations(selected.source)[0]?.citation
     : undefined;
@@ -249,6 +260,33 @@ export function ComposerEditor({
             props.onSelectionChange?.({ start: range.start, end: range.start });
           }
           setOpened(null);
+        };
+  const removeSelectedMember =
+    props.readOnly || props.editable === false
+      ? undefined
+      : (contextId: string) => {
+          const range = liveRange();
+          if (!selected || !range) return;
+          const source = withoutThreadGroupMember(
+            range.current.slice(range.start, range.end),
+            contextId,
+          );
+          if (source === null) return;
+          const text =
+            range.current.slice(0, range.start) + source + range.current.slice(range.end);
+          changeText(text);
+          // One thread left is a plain thread chip again, so the group sheet has nothing to show.
+          setOpened(
+            collectComposerContextReferences(source).length > 1
+              ? {
+                  ...selected,
+                  source,
+                  start: range.start,
+                  end: range.start + source.length,
+                  original: text,
+                }
+              : null,
+          );
         };
   const draftWithComment = (comment: string) => {
     const range = liveRange();
@@ -353,7 +391,21 @@ export function ComposerEditor({
           }
         />
       ) : null}
-      {selected && (selectedReference || selectedSkill) ? (
+      {selected && selectedGroupName !== null ? (
+        <ThreadGroupContextSheet
+          name={selectedGroupName}
+          members={threadGroupMembers(selected.source, draft.context?.records)}
+          onOpenThread={(thread) => {
+            setOpened(null);
+            openThreadLink(thread);
+          }}
+          {...(removeSelectedMember
+            ? { onRemoveMember: (member) => removeSelectedMember(member.contextId) }
+            : {})}
+          onClose={() => setOpened(null)}
+          onRemove={removeSelected}
+        />
+      ) : selected && (selectedReference || selectedSkill) ? (
         <ComposerContextSheet
           label={
             selectedReference?.label ??

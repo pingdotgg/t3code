@@ -1,7 +1,8 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { threadGroupCountLabel } from "@t3tools/client-runtime/user-message";
 import type { ComposerContextId, ThreadContextRecord } from "@t3tools/contracts";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { part, plural, useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";
 import { use } from "react";
 
@@ -30,6 +31,7 @@ export function ThreadGroupContextChip(props: {
   onRemoveMember?: (member: GroupMember) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const members = [
     ...new Map(
       props.members.map((member) => [`${member.environmentId}:${member.threadId}`, member]),
@@ -42,10 +44,7 @@ export function ThreadGroupContextChip(props: {
   );
   const count = members.length;
   const unreadable = members.some(([, member]) => member.unreadable === true);
-  const countLabel = gt`${plural(
-    { count },
-    { one: part`${{ count }} thread`, other: part`${{ count }} threads` },
-  )}`;
+  const countLabel = threadGroupCountLabel(count, messages);
   return (
     <Popover>
       <PopoverTrigger

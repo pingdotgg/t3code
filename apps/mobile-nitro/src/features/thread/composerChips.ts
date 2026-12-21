@@ -4,12 +4,16 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import type { ComposerContextRecord } from "@t3tools/contracts";
+import { threadGroupCountLabel } from "@t3tools/client-runtime/user-message";
+import type { ComposerContextRecord, ThreadGroup } from "@t3tools/contracts";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  threadGroupReferenceRuns,
+} from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   composerMathRanges,
@@ -157,6 +161,8 @@ export interface ComposerChipInputs {
   readonly previous: ReadonlyArray<ComposerInlineToken>;
   /** The previous result's model mentions, kept the same way. */
   readonly previousModels: ReadonlyArray<ComposerModelMentionOccurrence>;
+  /** The group of each thread record, by context id; adjacent threads of one group share a chip. */
+  readonly threadGroups?: ReadonlyMap<string, ThreadGroup>;
   readonly resolve?: MessageResolver;
   readonly locale?: string;
 }
@@ -178,6 +184,11 @@ export function composerChips(input: ComposerChipInputs): {
     ...(findMath ? { findMath } : {}),
   });
   const references = collectComposerContextReferences(text);
+  const threadGroups = input.threadGroups;
+  const groupRuns =
+    threadGroups && threadGroups.size > 1
+      ? threadGroupReferenceRuns(text, (id) => threadGroups.get(id))
+      : [];
   const citations = collectAssistantCitations(text);
   const secrets = pastedSecretReferenceFiles(text).map((secret) => ({
     ...secret,
@@ -244,27 +255,41 @@ export function composerChips(input: ComposerChipInputs): {
         ? chip(token, input.skillLabels.get(token.value) ?? token.value, PRESENTATIONS.skill)
         : chip(token, fileDisplayName(token.value), PRESENTATIONS.mention, "", token.value),
     ),
-    ...references.map((reference) => {
-      const record = input.records.find((entry) => entry.contextId === reference.contextId);
-      const known = knownRecord(record);
-      return chip(
-        reference,
-        record === undefined
-          ? resolve(
-              msg({
-                context: "composer chip whose attached context is missing",
-              })`${{ label: reference.label }} · unavailable`,
-            )
-          : reference.label,
-        presentation(reference.kind, known),
-        sizeDetail(known, resolve, locale),
-        known !== undefined && "path" in known && typeof known.path === "string"
-          ? known.path
-          : known !== undefined && "name" in known && typeof known.name === "string"
-            ? known.name
-            : "",
-      );
-    }),
+    // One chip for a run of threads from one group; its source keeps every reference.
+    ...groupRuns.map((run) =>
+      chip(
+        { source: text.slice(run.start, run.end), start: run.start, end: run.end },
+        run.group.name,
+        PRESENTATIONS.thread,
+        threadGroupCountLabel(run.contextIds.length, resolve),
+      ),
+    ),
+    ...references
+      .filter(
+        (reference) =>
+          !groupRuns.some((run) => run.start <= reference.start && reference.end <= run.end),
+      )
+      .map((reference) => {
+        const record = input.records.find((entry) => entry.contextId === reference.contextId);
+        const known = knownRecord(record);
+        return chip(
+          reference,
+          record === undefined
+            ? resolve(
+                msg({
+                  context: "composer chip whose attached context is missing",
+                })`${{ label: reference.label }} · unavailable`,
+              )
+            : reference.label,
+          presentation(reference.kind, known),
+          sizeDetail(known, resolve, locale),
+          known !== undefined && "path" in known && typeof known.path === "string"
+            ? known.path
+            : known !== undefined && "name" in known && typeof known.name === "string"
+              ? known.name
+              : "",
+        );
+      }),
     ...models.map((mention) =>
       chip(mention, input.modelLabels.get(mention.source) ?? mention.model, {
         accent: "",

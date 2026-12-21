@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ComposerContextId, GuestMessageId } from "@t3tools/contracts";
+import { ComposerContextId, EnvironmentId, GuestMessageId, ThreadId } from "@t3tools/contracts";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  collapseThreadGroupReferences,
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+} from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -89,5 +93,40 @@ describe("resolveUserMessagePresentation", () => {
         },
       }),
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
+  });
+});
+
+describe("collapseThreadGroupReferences", () => {
+  const thread = (id: string) => ({
+    version: 1 as const,
+    kind: "thread" as const,
+    contextId: ComposerContextId.make(id),
+    label: id,
+    environmentId: EnvironmentId.make("environment-1"),
+    threadId: ThreadId.make(id),
+    title: id,
+  });
+  const records = new Map([
+    ["a", thread("a")],
+    ["b", thread("b")],
+  ]);
+  const group = { id: "g", name: "Release" };
+
+  it("swaps a run of same-group threads for one group reference that keeps its source", () => {
+    const run = "[a](t3-context://v1/thread/a) [b](t3-context://v1/thread/b)";
+    const result = collapseThreadGroupReferences(`Look at ${run} now`, records, () => group);
+    expect(result.text).toBe("Look at [Release](t3-context://v1/thread-group/group-0) now");
+    expect(result.groups.get("group-0")).toEqual({
+      name: "Release",
+      source: run,
+      members: [thread("a"), thread("b")],
+    });
+  });
+
+  it("leaves threads apart or without a group alone", () => {
+    const text = "[a](t3-context://v1/thread/a) and [b](t3-context://v1/thread/b)";
+    expect(collapseThreadGroupReferences(text, records, () => group).text).toBe(text);
+    const adjacent = "[a](t3-context://v1/thread/a) [b](t3-context://v1/thread/b)";
+    expect(collapseThreadGroupReferences(adjacent, records, () => null).text).toBe(adjacent);
   });
 });

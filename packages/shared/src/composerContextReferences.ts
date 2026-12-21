@@ -314,7 +314,7 @@ export interface ThreadGroupReferenceRun<Group> {
 
 /**
  * Two or more thread references in a row, apart only by spaces or tabs, whose threads share a
- * group. The web client shows each run as one group chip; the text keeps every reference.
+ * group. Clients show each run as one group chip; the text keeps every reference.
  */
 export function threadGroupReferenceRuns<Group extends { readonly id: string }>(
   text: string,
@@ -354,6 +354,14 @@ export function threadGroupReferenceRuns<Group extends { readonly id: string }>(
   // label (a title with backticks) still lets its link join.
   const code = codeRanges(text, "rendered");
   return detect((start, end) => code.some((range) => range.start <= start && end <= range.end));
+}
+
+/** A group chip's source without one thread's reference, or null when none would remain. */
+export function withoutThreadGroupMember(source: string, contextId: string): string | null {
+  const kept = collectComposerContextReferences(source).filter(
+    (reference) => reference.contextId !== contextId,
+  );
+  return kept.length === 0 ? null : kept.map((reference) => reference.source).join(" ");
 }
 
 export const ATTACHMENT_ONLY_BOOTSTRAP_PROMPT =

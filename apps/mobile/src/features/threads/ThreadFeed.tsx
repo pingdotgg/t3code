@@ -78,10 +78,14 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
   IDLE_COMPACTING_LABELS,
+  collapseThreadGroupReferences,
   fileQuotePreview,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  threadGroupCountLabel,
+  threadGroupMembers,
+  type UserMessageThreadGroup,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
@@ -118,10 +122,13 @@ import {
   parseComposerContextHref,
   collectComposerContextReferences,
   replaceComposerContextReferences,
+  formatComposerContextHref,
   formatComposerContextReference,
+  THREAD_GROUP_CONTEXT_KIND,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
+import { ThreadGroupContextSheet } from "../../components/ThreadGroupContextSheet";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { codexArtifactTemplatePresentationLabel } from "@t3tools/shared/codexArtifactTemplatesCopy";
@@ -367,6 +374,7 @@ import {
 import {
   resolveThreadLink,
   useEnvironmentPreviewTunnelOff,
+  useContextThreadGroups,
   useLiveThreadLinkLabels,
   useQuietThreadShellSelector,
 } from "../../state/entities";
@@ -3183,10 +3191,26 @@ function UserMessageContent(props: UserMessageContentProps) {
       ? reviewCommentChipLabel(label, record.rangeLabel, messages)
       : label;
   };
+  const [selectedGroup, setSelectedGroup] = useState<UserMessageThreadGroup | null>(null);
+  const contextThreadGroups = useContextThreadGroups(props.context?.records);
   const body = splitUserMessageFileQuotes(liveText, props.context?.records);
+  const threadGroups = collapseThreadGroupReferences(
+    body.text,
+    new Map(props.context?.records.map((record) => [record.contextId, record])),
+    (record) => contextThreadGroups.get(record.contextId),
+  );
+  const groupOf = (href: string) => {
+    const reference = parseComposerContextHref(href);
+    return reference?.kind === THREAD_GROUP_CONTEXT_KIND
+      ? threadGroups.groups.get(reference.contextId)
+      : undefined;
+  };
   const { text, secrets } = linkPastedSecretReferences(
-    replaceComposerContextReferences(body.text, (ref) => {
-      const available = props.context?.records.some((record) => record.contextId === ref.contextId);
+    replaceComposerContextReferences(threadGroups.text, (ref) => {
+      const available =
+        ref.kind === THREAD_GROUP_CONTEXT_KIND
+          ? threadGroups.groups.has(ref.contextId)
+          : props.context?.records.some((record) => record.contextId === ref.contextId);
       const label = available
         ? displayLabel(ref.label, ref.contextId)
         : gt`${{ label: ref.label }} (unavailable)`;
@@ -3200,6 +3224,11 @@ function UserMessageContent(props: UserMessageContentProps) {
       const secret = secrets[Number(reference.contextId)];
       if (secret)
         Dialog.alert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, messages));
+      return;
+    }
+    const group = groupOf(href);
+    if (group) {
+      setSelectedGroup(group);
       return;
     }
     const record = props.context?.records.find(
@@ -3243,6 +3272,15 @@ function UserMessageContent(props: UserMessageContentProps) {
             if (!reference) return props.linkHandlers.fileContextMenu(href);
             // A saved key has nothing to open or copy beyond its name.
             if (reference.kind === "secret") return undefined;
+            const group = groupOf(href);
+            if (group)
+              return {
+                title: group.name,
+                actions: [
+                  { id: "open-context", title: gt`Open context` },
+                  { id: "copy-context", title: gt`Copy context` },
+                ],
+              };
             const record = props.context?.records.find(
               (item) => item.contextId === reference.contextId,
             );
@@ -3258,30 +3296,54 @@ function UserMessageContent(props: UserMessageContentProps) {
             const reference = parseComposerContextHref(href);
             if (!reference) return props.linkHandlers.onFileContextMenuAction(href, actionId);
             if (actionId === "open-context") return onLinkPress(href);
+            const group = groupOf(href);
             const record = props.context?.records.find(
               (item) => item.contextId === reference.contextId,
             );
-            if (actionId === "copy-context" && record) {
+            const copied = group
+              ? { text: group.source, records: group.members }
+              : record
+                ? {
+                    text: formatComposerContextReference({ ...reference, label: record.label }),
+                    records: [record],
+                  }
+                : null;
+            if (actionId === "copy-context" && copied) {
               props.onCancelPendingWorkRowCopy();
-              void writeComposerContextClipboard(
-                formatComposerContextReference({
-                  ...reference,
-                  label: record.label,
-                }),
-                {
-                  version: 1,
-                  source: { environmentId: props.environmentId },
-                  records: [record],
-                },
-              )
+              void writeComposerContextClipboard(copied.text, {
+                version: 1,
+                source: { environmentId: props.environmentId },
+                records: copied.records,
+              })
                 .then(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success))
                 .catch(() => {
                   Dialog.alert(gt`Could not copy context`, gt`Try copying this context again.`);
                 });
             }
           },
-          linkCustomization: (href) =>
-            withChipIcon(
+          linkCustomization: (href) => {
+            const group = groupOf(href);
+            const first = group?.members[0];
+            if (group && first) {
+              // Drawn like its first thread's chip, with the group's name and size.
+              const threadHref = formatComposerContextHref("thread", first.contextId);
+              const chip = withChipIcon(
+                enrichedContextLinkCustomization(
+                  threadHref,
+                  props.context?.records ?? [],
+                  messages,
+                  locale,
+                ),
+                threadIcons.get(threadHref),
+              );
+              return (
+                chip && {
+                  ...chip,
+                  label: `${group.name} · ${threadGroupCountLabel(group.members.length, messages)}`,
+                }
+              );
+            }
+            return withChipIcon(
               enrichedContextLinkCustomization(
                 href,
                 props.context?.records ?? [],
@@ -3289,7 +3351,8 @@ function UserMessageContent(props: UserMessageContentProps) {
                 locale,
               ) ?? props.linkHandlers.linkCustomization?.(href),
               threadIcons.get(href),
-            ),
+            );
+          },
         }}
       />
       {body.quotes.map(({ record, start }, index) => {
@@ -3312,6 +3375,17 @@ function UserMessageContent(props: UserMessageContentProps) {
           </Pressable>
         );
       })}
+      {selectedGroup ? (
+        <ThreadGroupContextSheet
+          name={selectedGroup.name}
+          members={threadGroupMembers(selectedGroup.source, props.context?.records)}
+          onOpenThread={(thread) => {
+            setSelectedGroup(null);
+            openThreadLink(thread);
+          }}
+          onClose={() => setSelectedGroup(null)}
+        />
+      ) : null}
       {selected ? (
         <ComposerContextSheet
           label={selected.label}

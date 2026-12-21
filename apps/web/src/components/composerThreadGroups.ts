@@ -6,6 +6,7 @@ import {
   THREAD_GROUP_CONTEXT_KIND,
   threadGroupReferenceRuns,
   toKindScopedComposerContextId,
+  withoutThreadGroupMember,
 } from "@t3tools/shared/composerContextReferences";
 import { Mark, type Node as ProseMirrorNode, type NodeType } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
@@ -219,15 +220,11 @@ export function removeThreadFromGroup(
 ): Transaction | null {
   const node = state.doc.nodeAt(pos);
   if (node?.attrs.kind !== THREAD_GROUP_CONTEXT_KIND) return null;
-  const contextId = toKindScopedComposerContextId("thread", threadId);
-  const kept = collectComposerContextReferences(String(node.attrs.source)).filter(
-    (reference) => reference.contextId !== contextId,
+  const source = withoutThreadGroupMember(
+    String(node.attrs.source),
+    toKindScopedComposerContextId("thread", threadId),
   );
-  if (kept.length === 0) return null;
-  return state.tr.setNodeMarkup(pos, undefined, {
-    ...node.attrs,
-    source: kept.map((reference) => reference.source).join(" "),
-  });
+  return source === null ? null : state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, source });
 }
 
 export function removeThreadFromGroupChip(editor: Editor, pos: number, threadId: string): void {

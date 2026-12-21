@@ -273,28 +273,17 @@ export function useThreadIssueLinks(ref: ScopedThreadRef): ReadonlyArray<ThreadI
   return useAtomValue(threadIssueLinksAtom(threadKey(ref)));
 }
 
-// A string compares by value, so chips re-render only when a group, its name or its icon changes.
-const threadGroupsAtom = Atom.family((keys: string) =>
-  Atom.make((get) =>
-    JSON.stringify(
-      keys
-        .split("\n")
-        .map((key) => [
-          key,
-          get(environmentThreadShells.quietThreadShellAtom(parseThreadKey(key)))?.group ?? null,
-        ]),
-    ),
-  ).pipe(Atom.withLabel(`web-thread-groups:${keys}`)),
+const NO_THREAD_GROUPS_ATOM = Atom.make<ReadonlyMap<string, ThreadGroup | null>>(new Map()).pipe(
+  Atom.withLabel("web-thread-groups:none"),
 );
-const NO_THREAD_GROUPS_ATOM = Atom.make("[]").pipe(Atom.withLabel("web-thread-groups:none"));
 
 /** The group of each thread, by `threadKey`; a group shown for several threads needs two. */
 export function useThreadGroups(
   refs: ReadonlyArray<ScopedThreadRef>,
 ): ReadonlyMap<string, ThreadGroup | null> {
-  const keys = refs.length > 1 ? [...new Set(refs.map(threadKey))].toSorted().join("\n") : "";
-  const json = useAtomValue(keys ? threadGroupsAtom(keys) : NO_THREAD_GROUPS_ATOM);
-  return new Map(JSON.parse(json) as Array<[string, ThreadGroup | null]>);
+  return useAtomValue(
+    refs.length > 1 ? environmentThreadShells.threadGroupsAtom(refs) : NO_THREAD_GROUPS_ATOM,
+  );
 }
 
 /** Every thread shell, held through streaming ticks and recorded opens unless `live` is set. */
