@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Argument, Flag } from "effect/cli";
 
@@ -27,6 +28,8 @@ export const baseDirFlag = Flag.String("base-dir").pipe(
     "Explicit T3 Code data directory; runtime state is stored under userdata (equivalent to T3CODE_HOME).",
   ),
   Flag.optional,
+  // `--base-dir "$UNSET_VAR"` passes a blank value; treat it as unset so T3CODE_HOME still applies.
+  Flag.map(Option.filter((value) => value.trim().length > 0)),
 );
 export const devUrlFlag = Flag.String("dev-url").pipe(
   Flag.withSchema(Schema.URLFromString),
