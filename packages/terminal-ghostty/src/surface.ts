@@ -315,11 +315,18 @@ function terminalColumnAtOffset(row: GhosttySnapshot["rowData"][number], offset:
   return Math.max(0, row.cells.length - 1);
 }
 
+type TerminalLinkExtractor = (
+  line: string,
+  folder: string | undefined,
+  continues: boolean,
+) => readonly TerminalLinkMatch[];
+
 export function terminalLinkAtPositionWithRange(
   rows: GhosttySnapshot["rowData"],
   rowIndex: number,
   column: number,
   folder?: string,
+  extract: TerminalLinkExtractor = extractTerminalLinks,
 ): TerminalLinkWithRange | null {
   if (rows[rowIndex]?.cells[column]?.wide === GHOSTTY_CELL_WIDE.spacerHead) return null;
   const wrappedLine = collectWrappedTerminalLinkLine(rowIndex + 1, (index) => {
@@ -375,14 +382,12 @@ export function terminalLinkAtPositionWithRange(
     const range = rangeOf(match.start, match.end);
     if (!range) return null;
     const shorter = match.fallback
-      ? { ...match.fallback, start: match.start }
+      ? { ...match.fallback, start: match.start, ...(match.inner ? { inner: match.inner } : {}) }
       : match.inner?.find(contains);
     const fallback = shorter && contains(shorter) ? linkOf({ kind: "path", ...shorter }) : null;
     return { text: match.text, range, ...(fallback ? { fallback } : {}) };
   };
-  const match = extractTerminalLinks(wrappedLine.text, folder, continuesBelowViewport).find(
-    contains,
-  );
+  const match = extract(wrappedLine.text, folder, continuesBelowViewport).find(contains);
   if (!match || (match.end === wrappedLine.text.length && continuesBelowViewport)) return null;
   return linkOf(match);
 }
@@ -443,7 +448,9 @@ function isTerminalPasteShortcut(
     return event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
   }
   if (!keys.has("v")) return false;
-  if (isMacPlatform(platform)) return event.metaKey;
+  if (isMacPlatform(platform)) {
+    return event.metaKey && !event.ctrlKey && (!event.altKey || event.shiftKey);
+  }
   // Windows terminals paste on Ctrl+V; Linux terminals keep it for the shell's ^V.
   if (isWindowsPlatform(platform)) return event.ctrlKey && !event.altKey && !event.metaKey;
   return event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey;
@@ -737,6 +744,13 @@ export class GhosttyTerminalSurface {
   } | null = null;
   private hoveredLink: TerminalLinkWithRange | null = null;
   private explicitHoverRange: TerminalLinkWithRange | null = null;
+  // Pointer moves and repaints rescan the same wrapped line; extraction depends only on its key.
+  private hoverLinkScan: {
+    readonly line: string;
+    readonly folder: string | undefined;
+    readonly continues: boolean;
+    readonly matches: readonly TerminalLinkMatch[];
+  } | null = null;
   private hoverPointer: { x: number; y: number } | null = null;
   private linkHoverCandidate: TerminalLinkWithRange | null = null;
   private linkHoverTimer: number | null = null;
@@ -2071,6 +2085,7 @@ export class GhosttyTerminalSurface {
 
   private clearHoveredLink(cursor = ""): void {
     this.hoverPointer = null;
+    this.hoverLinkScan = null;
     this.updateLinkHover(null);
     this.setHoveredLink(null);
     this.canvas.style.cursor = cursor;
@@ -2465,15 +2480,11 @@ export class GhosttyTerminalSurface {
     this.scrollViewport(offset - state.offset);
   }
 
-  private updateScrollbar(): void {
-    const state = this.readScrollbarState();
+  private updateScrollbar(state: GhosttyScrollbar | null, mountHeight: number): void {
     const geometry =
       state === null
         ? null
-        : terminalScrollbarGeometry(
-            state,
-            Math.max(0, this.mount.clientHeight - CONTENT_PADDING * 2),
-          );
+        : terminalScrollbarGeometry(state, Math.max(0, mountHeight - CONTENT_PADDING * 2));
     this.scrollbar.hidden = geometry === null;
     if (state === null || geometry === null) return;
     this.scrollbar.setAttribute("aria-valuemin", "0");
@@ -2549,7 +2560,9 @@ export class GhosttyTerminalSurface {
       window.cancelAnimationFrame(this.frame);
       this.frame = 0;
     }
-    if (this.mount.clientWidth === 0 || this.mount.clientHeight === 0) {
+    // Read layout only here: every DOM write below comes after the last layout read.
+    const mountHeight = this.mount.clientHeight;
+    if (this.mount.clientWidth === 0 || mountHeight === 0) {
       this.hasSize = false;
       this.forceFullRender = true;
       this.cancelRender();
@@ -2567,8 +2580,6 @@ export class GhosttyTerminalSurface {
     }
     const previousBackground = this.snapshot?.background;
     this.snapshot = this.core.snapshot();
-    const output = this.snapshot.rowData.map(accessibleRowText).join("").trimEnd();
-    if (this.accessibleOutput.textContent !== output) this.accessibleOutput.textContent = output;
     // Only a full render repaints the padding around the rows in the new default background.
     if (previousBackground && !ghosttyColorsEqual(previousBackground, this.snapshot.background)) {
       this.forceFullRender = true;
@@ -2608,6 +2619,8 @@ export class GhosttyTerminalSurface {
         ? { selectionBackground: this.theme.selectionBackground }
         : {}),
     });
+    const output = this.snapshot.rowData.map(accessibleRowText).join("").trimEnd();
+    if (this.accessibleOutput.textContent !== output) this.accessibleOutput.textContent = output;
     this.positionInput();
     this.syncInputMirror(this.snapshot);
     this.renderedCursorY =
@@ -2617,7 +2630,7 @@ export class GhosttyTerminalSurface {
     if (this.scrollbarDirty) {
       this.explicitHoverRange = null;
       this.scrollbarDirty = false;
-      this.updateScrollbar();
+      this.updateScrollbar(scrollState, mountHeight);
     }
     this.forceFullRender = false;
     this.scheduleCursorBlink();
@@ -2750,6 +2763,16 @@ export class GhosttyTerminalSurface {
     return allowValidation && this.options.validateLink ? link : this.activatableLink(link);
   }
 
+  private readonly extractHoverLinks: TerminalLinkExtractor = (line, folder, continues) => {
+    const scan = this.hoverLinkScan;
+    if (scan?.line === line && scan.folder === folder && scan.continues === continues) {
+      return scan.matches;
+    }
+    const matches = extractTerminalLinks(line, folder, continues);
+    this.hoverLinkScan = { line, folder, continues, matches };
+    return matches;
+  };
+
   private findLinkAt(
     clientX: number,
     clientY: number,
@@ -2816,6 +2839,7 @@ export class GhosttyTerminalSurface {
       cell.y,
       cell.x,
       this.options.linkFolder,
+      hover ? this.extractHoverLinks : extractTerminalLinks,
     );
   }
 
