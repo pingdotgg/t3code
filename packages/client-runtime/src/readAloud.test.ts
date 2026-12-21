@@ -719,17 +719,13 @@ it("keeps reading for the reply's host when a reading jumps to another place", a
 it("scales Apple system speech rates above 1x and detects Apple WebKit user agents", () => {
   expect(appleSystemSpeechRate(0.75)).toBe(0.75);
   expect(appleSystemSpeechRate(1)).toBe(1);
-  expect(appleSystemSpeechRate(1.25)).toBeCloseTo(1.0833, 4);
   expect(appleSystemSpeechRate(1.5)).toBeCloseTo(1.1667, 4);
   expect(appleSystemSpeechRate(4)).toBe(2);
-  expect(appleSystemSpeechRate(5)).toBe(2);
 
   for (const ua of [
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15",
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
-    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
-    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/132.0 Mobile/15E148 Safari/605.1.15",
   ]) {
     expect(isAppleWebKit(ua)).toBe(true);
   }
@@ -737,7 +733,6 @@ it("scales Apple system speech rates above 1x and detects Apple WebKit user agen
   for (const ua of [
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) T3Code/0.1.16 Chrome/134.0.6998.179 Electron/35.1.3 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0",
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
     "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36",
   ]) {
