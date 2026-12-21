@@ -56,6 +56,18 @@ vi.mock(import("../markdown/wordsHast"), async (original) => {
   };
 });
 
+const modelMentionScans = vi.hoisted(() => ({ count: 0 }));
+vi.mock(import("@t3tools/client-runtime/composer-model-mentions"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    collectComposerModelMentions: (text) => {
+      modelMentionScans.count += 1;
+      return actual.collectComposerModelMentions(text);
+    },
+  };
+});
+
 vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
   ...(await original()),
   useAtomQueryRunner: ((family: unknown) =>
@@ -1005,6 +1017,29 @@ describe("ChatMarkdown model mentions", () => {
     expect(buttonsLabelled(cell, "Model GPT-6.1. Show details")).toHaveLength(1);
     expect(cell.textContent).not.toContain("model:codex/gpt-6.1");
   });
+
+  it("reclassifies chips only when the skills change, not on every renderer update", async () => {
+    setup();
+    const text = "Plain words.\n\n- Use $design here.\n  - Nested item.";
+    const noSkills: ReadonlyArray<{ name: string; displayName: string }> = [];
+    const message = (skills = noSkills) => (
+      <ChatMarkdown cwd="/tmp/project" text={text} skills={skills} onRunShellCommand={() => {}} />
+    );
+    await using screen = await render(message());
+    const item = () => screen.container.querySelector("li")!;
+    expect(item().textContent).toContain("$design");
+
+    modelMentionScans.count = 0;
+    await screen.rerender(message());
+    expect(modelMentionScans.count).toBe(0);
+
+    const skills = [{ name: "design", displayName: "Design" }];
+    await screen.rerender(message(skills));
+    expect(item().textContent).not.toContain("$design");
+    expect(item().textContent).toContain("Design");
+    await screen.rerender(message());
+    expect(item().textContent).toContain("$design");
+  });
 });
 
 describe("ChatMarkdown inline code selection", () => {
@@ -1947,6 +1982,21 @@ describe("ChatMarkdown copy of a details block", () => {
 
     expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
       "<summary>Rate 10⁶ of H₂O</summary>",
+    );
+  });
+
+  it("keeps the line break in its summary", async () => {
+    setup();
+    await using screen = await renderText(
+      "<details><summary>Build logs<br>12 files changed</summary>\n\nHidden body\n\n</details>",
+    );
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
+      "<summary>Build logs<br>12 files changed</summary>",
     );
   });
 });

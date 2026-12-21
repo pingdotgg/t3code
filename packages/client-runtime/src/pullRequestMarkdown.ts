@@ -210,7 +210,9 @@ const DECLARATION_CLOSERS: Record<string, string> = {
 const BLANK_LINE_BREAK_PATTERN = /\n[ \t]*\r?\n/gu;
 
 /** Counts past a block that ends a paragraph early, which only overstates the reading. */
-function declarationScanFits(body: string): boolean {
+function declarationScanFits(source: string): boolean {
+  // A bare `\r` ends a line like `\n`; swapping one for the other keeps every offset.
+  const body = source.replace(/\r(?!\n)/gu, "\n");
   let budget = DECLARATION_SCAN_BUDGET;
   let paragraphEnd = 0;
   for (const opener of body.matchAll(DECLARATION_OPENER_PATTERN)) {

@@ -211,6 +211,10 @@ function commentPreviewText(node: Nodes): string {
     // An inline image separates the words around it.
     return typeof node.properties.alt === "string" ? ` ${node.properties.alt} ` : " ";
   }
+  // A task list item keeps whether it is done, as the expanded comment shows.
+  if (node.type === "element" && node.tagName === "input" && node.properties.type === "checkbox") {
+    return node.properties.checked ? "[x]" : "[ ]";
+  }
   if (!("children" in node)) return "";
   // Footnote markers and the footnote list are not part of the comment's prose.
   if (

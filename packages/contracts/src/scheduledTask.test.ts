@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { ScheduledTaskOutput, ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
+import {
+  ScheduledTaskOutput,
+  ScheduledTaskSchedule,
+  ScheduledTaskUpsertSchedule,
+} from "./scheduledTask.ts";
+const decodeSchedule = Schema.decodeUnknownSync(ScheduledTaskSchedule);
 const decodeUpsertSchedule = Schema.decodeUnknownSync(ScheduledTaskUpsertSchedule);
 
 describe("ScheduledTaskSchedule", () => {
@@ -46,5 +51,36 @@ describe("event triggers and outputs", () => {
     expect(() => decodeOutput({ type: "slack_post", botId: "bot:1" })).toThrow();
     expect(decodeOutput({ type: "pr_comment" })).toEqual({ type: "pr_comment" });
     expect(() => decodeOutput({ type: "pr_comment", repo: "o/r" })).toThrow();
+  });
+});
+
+describe("WebhookFilterPath", () => {
+  it.each(["body", "headers.x-event", "body.items[].name", "body.[].id"])(
+    "accepts valid filter path %s",
+    (path) => {
+      expect(decodeUpsertSchedule({ type: "webhook", filters: [{ path, op: "exists" }] })).toEqual({
+        type: "webhook",
+        filters: [{ path, op: "exists" }],
+      });
+    },
+  );
+
+  it.each(["body.", "body..action", "body.action.", "query.", "body.a. .b", "unknown.action"])(
+    "rejects invalid filter path %s on save",
+    (path) => {
+      expect(() =>
+        decodeUpsertSchedule({ type: "webhook", filters: [{ path, op: "exists" }] }),
+      ).toThrow();
+    },
+  );
+
+  it.each(["body..action", "body.action."])("keeps legacy filter path %s readable", (path) => {
+    expect(
+      decodeSchedule({ type: "webhook", signature: null, filters: [{ path, op: "exists" }] }),
+    ).toEqual({
+      type: "webhook",
+      signature: null,
+      filters: [{ path, op: "exists" }],
+    });
   });
 });

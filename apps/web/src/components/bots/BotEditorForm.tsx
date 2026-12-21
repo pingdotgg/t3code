@@ -33,7 +33,7 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "../settings/settingsLayout";
-import { scheduledTaskDefaultModel } from "../settings/scheduledTasksSettings.logic";
+import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import { botProviderAccess } from "./botGuardrails.logic";
 import { BOT_CHARACTERS } from "./botAvatar.logic";
 import { buildBotRouteParams } from "./botPresentation";
@@ -179,7 +179,14 @@ export function BotEditorForm({
   const picked = draft.modelSelection;
   const selection =
     picked === null
-      ? scheduledTaskDefaultModel(settings, selectedProject ?? null, botProviders)
+      ? scheduledTaskDefaultModel(
+          {
+            settings,
+            providers: botProviders.map((entry) => entry.snapshot),
+            managedPolicy: serverConfig?.managedPolicy,
+          },
+          selectedProject ?? null,
+        )
       : botProviders.some((entry) => entry.enabled && entry.instanceId === picked.instanceId)
         ? picked
         : null;

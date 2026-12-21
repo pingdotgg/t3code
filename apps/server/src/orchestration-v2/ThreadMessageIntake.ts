@@ -264,7 +264,10 @@ const dispatchAccepted = Effect.fnUntraced(function* (command: OrchestrationV2Co
   )
     return yield* threads.dispatch(command);
   // An accepted edit's retry replays its receipt even if a later cleanup removed its files.
-  if (command.type === "queued-run.edit" && !(yield* threads.hasReceipt(command.commandId))) {
+  if (command.type === "queued-run.edit") {
+    if (yield* threads.hasReceipt(command.commandId)) {
+      return yield* threads.dispatch(command);
+    }
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     // A stale view can keep a file that another client's edit dropped and deleted.
@@ -286,8 +289,11 @@ const dispatchAccepted = Effect.fnUntraced(function* (command: OrchestrationV2Co
     attachments: command.attachments ?? [],
   }).pipe(Effect.result);
   if (claim._tag === "Failure") {
-    // A retry can lose access to the upload after the first send committed its own copy.
-    if (command.type === "message.dispatch" && (yield* threads.hasReceipt(command.commandId))) {
+    // A retry can lose access to the upload after the first send or edit committed its own copy.
+    if (
+      (command.type === "message.dispatch" || command.type === "queued-run.edit") &&
+      (yield* threads.hasReceipt(command.commandId))
+    ) {
       return yield* threads.dispatch(command);
     }
     return yield* claim.failure;
@@ -360,7 +366,8 @@ export const makeAttachmentSender = Effect.gen(function* () {
       input.commandId,
       Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
-        if (!(yield* threads.hasReceipt(input.commandId))) return yield* sendToThread(input);
+        if (!(yield* threads.hasAcceptedReceipt(input.commandId)))
+          return yield* sendToThread(input);
         const { runs } = yield* threads.getProjectThreadRecords(input, ["runs"], {
           runForMessageId: input.messageId,
         });
