@@ -4952,7 +4952,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           yield* Fiber.await(mcp.start.wait);
         }),
-        { concurrency: 8, discard: true },
+        { concurrency: "unbounded", discard: true },
       );
       // As for T3's server: before 2.2.6 a new server's tools load 100 ms after it connects.
       if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
