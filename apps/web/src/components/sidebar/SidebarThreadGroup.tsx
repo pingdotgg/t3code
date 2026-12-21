@@ -4,6 +4,7 @@ import {
   threadGroupPinnable,
   threadGroupPullRequestCount,
   threadGroups,
+  threadGroupSnoozable,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
   canSnooze,
@@ -267,6 +268,7 @@ export function SidebarThreadGroup(props: {
   const { group, active, collapsed, members, id, section } = props.outline;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
+  const snoozable = threadGroupSnoozable(section);
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
@@ -281,7 +283,7 @@ export function SidebarThreadGroup(props: {
   const [snoozeGateNowMs, setSnoozeGateNowMs] = useState(0);
   const snoozeGateNow = new Date(snoozeGateNowMs).toISOString();
   let snoozeGateEdgeAt: number | null = null;
-  if (menuOpen && !snoozed) {
+  if (menuOpen && snoozable) {
     for (const member of members) {
       const messageAt = Date.parse(member.latestUserMessageAt ?? "");
       if (Number.isNaN(messageAt)) continue;
@@ -307,7 +309,7 @@ export function SidebarThreadGroup(props: {
     const now = new Date();
     setSnoozeGateNowMs(now.getTime());
     setDestinations(props.newThreadDestinations());
-    if (!snoozed) setPresets(resolveSnoozePresets(now, props.timestampFormat, environmentId, m));
+    if (snoozable) setPresets(resolveSnoozePresets(now, props.timestampFormat, environmentId, m));
   };
   const sharedWake = props.outline.sharedWakeAt;
   const localLastVisitedAtById = useUiStateStore((state) =>
@@ -542,7 +544,7 @@ export function SidebarThreadGroup(props: {
               <AlarmClockOffIcon />
               <T>Wake group</T>
             </MenuItem>
-          ) : (
+          ) : snoozable ? (
             <MenuSub>
               <MenuSubTrigger
                 disabled={
@@ -582,7 +584,7 @@ export function SidebarThreadGroup(props: {
                 </MenuItem>
               </MenuSubPopup>
             </MenuSub>
-          )}
+          ) : null}
           <MenuSeparator />
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>
             <PencilIcon />

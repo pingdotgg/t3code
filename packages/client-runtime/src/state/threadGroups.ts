@@ -78,6 +78,11 @@ export function threadGroupPinnable(section: ThreadListSection) {
   return section !== "snoozed" && section !== "settled";
 }
 
+/** Settled threads stay settled when snoozed, so settled group headings do not offer Snooze. */
+export function threadGroupSnoozable(section: ThreadListSection) {
+  return section !== "snoozed" && section !== "settled";
+}
+
 /** Every unarchived pinned thread, by group. */
 export function pinnedThreadsByGroup<T extends Pinnable>(threads: readonly T[]) {
   return threadGroups(

@@ -7,7 +7,10 @@ import {
   type ProjectFolderDot,
   type ThreadListGroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
-import { threadGroupPinnable } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  threadGroupPinnable,
+  threadGroupSnoozable,
+} from "@t3tools/client-runtime/state/thread-groups";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
@@ -153,6 +156,7 @@ export function ThreadGroupHeader(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const settled = heading.section === "settled";
   const snoozed = heading.section === "snoozed";
+  const snoozable = threadGroupSnoozable(heading.section);
   const pinned = heading.section === "pinned";
   const snoozeTitle = m(msg("Snooze group"));
   const customSnoozeTitle = m(msg({ context: "custom snooze time" })`Custom…`);
@@ -200,6 +204,7 @@ export function ThreadGroupHeader(props: {
   // The long-press menu lists the snooze presets in a submenu.
   const contextMenuItems = (): ReadonlyArray<MenuEntry> => {
     if (snoozed) return [...leadingEntries, wakeEntry, ...editEntries];
+    if (!snoozable) return [...leadingEntries, ...editEntries];
     const presets = resolveThreadListSnoozePresets(
       { secondary: "snooze", now: new Date().toISOString(), presets: props.snoozePresetSettings },
       m,
@@ -233,14 +238,18 @@ export function ThreadGroupHeader(props: {
   // The ⋯ menu has no submenus, so its Snooze group asks for a custom time, as the selection bar's More menu does.
   const overflowMenuItems: ReadonlyArray<MenuItem> = [
     ...leadingEntries,
-    snoozed
-      ? wakeEntry
-      : {
-          id: GROUP_MENU_ACTION_IDS.snoozeCustom,
-          title: m(msg("Snooze group…")),
-          systemImage: "clock",
-          disabled: !props.canSnooze,
-        },
+    ...(snoozed
+      ? [wakeEntry]
+      : snoozable
+        ? [
+            {
+              id: GROUP_MENU_ACTION_IDS.snoozeCustom,
+              title: m(msg("Snooze group…")),
+              systemImage: "clock",
+              disabled: !props.canSnooze,
+            },
+          ]
+        : []),
     ...editEntries,
   ].map((entry) => ({
     id: entry.id,
@@ -263,7 +272,7 @@ export function ThreadGroupHeader(props: {
     if (id === GROUP_MENU_ACTION_IDS.wake && props.canSnooze) {
       void runThreadGroupHeadingAction(heading, "wake");
     }
-    if (!props.canSnooze) return;
+    if (!props.canSnooze || !snoozable) return;
     if (id === GROUP_MENU_ACTION_IDS.snoozeCustom) {
       void chooseCustomSnooze().then((snoozedUntil) => {
         if (snoozedUntil !== undefined) void runThreadGroupHeadingAction(heading, { snoozedUntil });

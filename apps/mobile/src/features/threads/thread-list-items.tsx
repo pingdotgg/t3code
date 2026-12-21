@@ -136,7 +136,10 @@ import {
   resolveThreadSwipeButtons,
   type ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
-import { threadGroupPinnable } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  threadGroupPinnable,
+  threadGroupSnoozable,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { threadCanArchive } from "../home/threadArchive";
 import {
   threadCanChangeProject,
@@ -810,6 +813,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   const pullRequestLabel = `${heading.pullRequestCount}${heading.partial ? "+" : ""}`;
   const settled = heading.section === "settled";
   const snoozed = heading.section === "snoozed";
+  const snoozable = threadGroupSnoozable(heading.section);
   const pinned = heading.section === "pinned";
   const menuActions: MenuAction[] = [
     ...(threadGroupPinnable(heading.section)
@@ -828,33 +832,39 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
       image: settled ? "arrow.uturn.backward" : "checkmark",
       attributes: { disabled: !props.canSettle },
     },
-    snoozed
-      ? {
-          id: GROUP_MENU_ACTION_IDS.wake,
-          title: gt`Wake group`,
-          image: "clock",
-          attributes: { disabled: !props.canSnooze },
-        }
-      : {
-          id: GROUP_MENU_ACTION_IDS.snooze,
-          title: gt`Snooze group`,
-          image: "clock",
-          attributes: { disabled: !props.canSnooze },
-          // Native submenus do not inherit the parent's disabled state.
-          subactions: [
-            ...(props.snoozePresets ?? []).map((preset) => ({
-              id: `snooze:${preset.id}`,
-              title: preset.label,
-              subtitle: preset.whenLabel,
-              attributes: { disabled: !props.canSnooze },
-            })),
+    ...(snoozed
+      ? [
+          {
+            id: GROUP_MENU_ACTION_IDS.wake,
+            title: gt`Wake group`,
+            image: "clock",
+            attributes: { disabled: !props.canSnooze },
+          } satisfies MenuAction,
+        ]
+      : snoozable
+        ? [
             {
-              id: "snooze:custom",
-              title: gt({ context: "custom snooze time" })`Custom…`,
+              id: GROUP_MENU_ACTION_IDS.snooze,
+              title: gt`Snooze group`,
+              image: "clock",
               attributes: { disabled: !props.canSnooze },
-            },
-          ],
-        },
+              // Native submenus do not inherit the parent's disabled state.
+              subactions: [
+                ...(props.snoozePresets ?? []).map((preset) => ({
+                  id: `snooze:${preset.id}`,
+                  title: preset.label,
+                  subtitle: preset.whenLabel,
+                  attributes: { disabled: !props.canSnooze },
+                })),
+                {
+                  id: "snooze:custom",
+                  title: gt({ context: "custom snooze time" })`Custom…`,
+                  attributes: { disabled: !props.canSnooze },
+                },
+              ],
+            } satisfies MenuAction,
+          ]
+        : []),
     {
       id: GROUP_MENU_ACTION_IDS.edit,
       title: gt`Edit group`,
@@ -877,7 +887,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
     if (event === GROUP_MENU_ACTION_IDS.pin && props.canPin) run("pin");
     if (event === GROUP_MENU_ACTION_IDS.settle && props.canSettle) run("settle");
     if (event === GROUP_MENU_ACTION_IDS.wake && props.canSnooze) run("wake");
-    if (!props.canSnooze) return;
+    if (!props.canSnooze || !snoozable) return;
     if (event === "snooze:custom") {
       setCustomSnoozeOpen(true);
       return;
