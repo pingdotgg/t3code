@@ -119,7 +119,10 @@ export function ThreadDetailsCard({
     environmentId,
     threadId,
   ]);
-  // Avoid contain-paint and backdrop-filter here so nested glass menus cannot wipe this card in Chromium.
+  // Avoid contain-paint, backdrop-filter, and viewport mask-image (scrollFade), and
+  // promote the scrolled content wrapper so Chromium's compositor does not drop the
+  // card's backing paint across overlay or theme transitions (leaving only
+  // will-change-[scale] buttons visible).
   const card = (
     <div
       className={cn(
@@ -132,8 +135,10 @@ export function ThreadDetailsCard({
       onContextMenu={onContextMenu}
       data-thread-details-card
     >
-      <ScrollArea scrollFade className="min-h-0">
-        <div ref={setContentElement}>{children(density)}</div>
+      <ScrollArea className="min-h-0">
+        <div ref={setContentElement} className="will-change-transform">
+          {children(density)}
+        </div>
       </ScrollArea>
     </div>
   );

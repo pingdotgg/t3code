@@ -532,7 +532,9 @@ export const PanelShortcutsFloatingDock = memo(function PanelShortcutsFloatingDo
           setDockFocused(false);
         }}
         className={cn(
-          "absolute right-2 z-30 hidden flex-col items-center gap-1 rounded-xl border border-border/80 bg-card/90 p-1 shadow-xs backdrop-blur-md transition-[transform,opacity,top,right] duration-150 ease-out motion-reduce:transition-none @min-[28rem]/chat-column:flex @min-[42rem]/chat-column:right-3",
+          // Promote the translucent floating dock onto a transform layer so Chromium does not
+          // drop its backdrop/border/menu-button paint across overlay or theme transitions.
+          "absolute right-2 z-30 hidden flex-col items-center gap-1 rounded-xl border border-border/80 bg-card/90 p-1 shadow-xs backdrop-blur-md will-change-transform transition-[transform,opacity,top,right] duration-150 ease-out motion-reduce:transition-none @min-[28rem]/chat-column:flex @min-[42rem]/chat-column:right-3",
           activeDetailsOffset?.top === undefined && "top-[46%] -translate-y-1/2",
           revealed
             ? cn(

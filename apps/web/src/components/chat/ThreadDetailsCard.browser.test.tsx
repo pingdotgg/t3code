@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { StrictMode } from "react";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
@@ -125,4 +127,18 @@ it("reopens after a normal close", async () => {
   await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+});
+
+it("promotes scrolled content without applying a viewport mask when overflowing", async () => {
+  using fixture = setup();
+  await using screen = await render(
+    <Card threadRef={threadB} inline fixture={fixture} issueListRows={6} />,
+  );
+  const card = screen.container.querySelector<HTMLElement>("[data-thread-details-card]")!;
+  const viewport = card.querySelector<HTMLElement>("[data-slot='scroll-area-viewport']")!;
+  const content = viewport.firstElementChild as HTMLElement;
+
+  expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
+  expect(getComputedStyle(viewport).maskImage).toBe("none");
+  expect(getComputedStyle(content).willChange).toBe("transform");
 });

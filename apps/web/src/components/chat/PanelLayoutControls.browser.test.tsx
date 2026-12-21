@@ -456,6 +456,7 @@ describe("panel shortcuts floating dock and header controls", () => {
     const dock = screen.container.querySelector<HTMLElement>("[data-panel-shortcuts-dock]")!;
     expect(dock.dataset.dockVisibility).toBe("always");
     expect(dock.dataset.dockRevealed).toBe("true");
+    expect(getComputedStyle(dock).willChange).toBe("transform");
     expect(screen.container.querySelector("[data-panel-shortcuts-handle]")).not.toBeInTheDocument();
     // Always-visible dock leaves a clean visual gap from the timeline content.
     expect(
