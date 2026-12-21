@@ -15,16 +15,18 @@ const {
   ZSTD_c_chainLog,
   ZSTD_c_compressionLevel,
   ZSTD_c_hashLog,
+  ZSTD_c_strategy,
+  ZSTD_lazy,
   ZSTD_c_windowLog,
   ZSTD_e_flush,
   Z_SYNC_FLUSH,
 } = NodeZlib.constants;
 
-// Level 5 with a 1 MiB window and match tables half the level's default: 3.0 MiB per socket,
-// against 0.3 MiB for permessage-deflate. The level's defaults (2 MiB window) hold 5.2 MiB for
-// 0.9% fewer bytes, and a 128 KiB window still holds 3.4 MiB for 13% more.
+// A bounded window and smaller match tables limit the cost per socket. Lazy matching keeps
+// short, separately flushed updates under the stream budget without a larger window.
 const ZSTD_PARAMS = {
   [ZSTD_c_compressionLevel]: 5,
+  [ZSTD_c_strategy]: ZSTD_lazy,
   [ZSTD_c_windowLog]: 20,
   [ZSTD_c_hashLog]: 18,
   [ZSTD_c_chainLog]: 17,
