@@ -300,6 +300,7 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
+  cardHeight = placement.height,
 }: {
   fixture: ReturnType<typeof setup>;
   draftId?: DraftId;
@@ -311,6 +312,7 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
+  cardHeight?: number;
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -324,8 +326,8 @@ function Panel({
           previewKey: null,
           measureDetailsCard: noop,
           detailsCardTopInset: 0,
-          preferredDetailsCard: placement,
-          detailsCardPlacement: placement,
+          preferredDetailsCard: { ...placement, height: cardHeight },
+          detailsCardPlacement: { ...placement, height: cardHeight },
         }}
       >
         <ThreadDetailsPanel
@@ -471,4 +473,35 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
+});
+
+it("keeps both checked Environment and workspace rows when one more row would not fit", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    repo: {
+      currentBranch: "main",
+      refs: [{ name: "main", current: true, isDefault: true, worktreePath: "/work/repo" }],
+    },
+  });
+  const panel = (cardHeight: number) => (
+    <Panel fixture={fixture} isGitRepo offersWorkspaceModes onMachines cardHeight={cardHeight} />
+  );
+  const machineRow = page.getByText("This Mac");
+  // The workspace row names the checkout's folder.
+  const workspaceRow = page.getByText("repo", { exact: true });
+
+  await using screen = await render(panel(800));
+  await expect.element(machineRow).toBeVisible();
+  await expect.element(workspaceRow).toBeVisible();
+  const card = document.querySelector<HTMLElement>("[data-thread-details-card]")!;
+  // The height the card measures for its full layout: its content plus the frame's border.
+  const content = card.querySelector<HTMLElement>("[data-slot=scroll-area-viewport] > div")!;
+  const fullHeight = content.offsetHeight + card.offsetHeight - card.clientHeight;
+
+  // Room for every row but a pixel: dropping one of the two rows would make the rest fit.
+  await screen.rerender(panel(fullHeight - 1));
+
+  await expect.element(machineRow).toBeVisible();
+  await expect.element(workspaceRow).toBeVisible();
 });
