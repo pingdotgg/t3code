@@ -9,6 +9,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { rem } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { isConfirmRowArmed, transitionConfirmRow } from "./confirmRowState.ts";
 
 export const NOT_AVAILABLE_YET = msg("Not available yet");
 
@@ -219,10 +220,11 @@ export function ConfirmRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const [armed, setArmed] = useState(false);
-  const iconTint =
-    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.icon;
-  const textTint =
-    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.foreground;
+  const disabled = props.disabled === true;
+  const isArmed = isConfirmRowArmed(armed, disabled);
+  if (disabled && armed) setArmed(transitionConfirmRow(armed, "disable", disabled).armed);
+  const iconTint = disabled ? theme.tertiary : props.destructive ? theme.danger : theme.icon;
+  const textTint = disabled ? theme.tertiary : props.destructive ? theme.danger : theme.foreground;
   const content = (
     <View
       layout={{
@@ -236,10 +238,12 @@ export function ConfirmRow(props: {
     >
       <Icon name={props.icon} size={22} color={iconTint} />
       <Text fontSize={17} color={textTint} numberOfLines={0} layout={{ flex: 1 }}>
-        {armed ? props.confirmTitle : props.title}
+        {isArmed ? props.confirmTitle : props.title}
       </Text>
-      {armed ? (
-        <Pressable onPress={() => setArmed(false)}>
+      {isArmed ? (
+        <Pressable
+          onPress={() => setArmed(transitionConfirmRow(isArmed, "cancel", disabled).armed)}
+        >
           <Text fontSize={15} color={theme.secondary}>
             {m(msg("Cancel"))}
           </Text>
@@ -251,17 +255,14 @@ export function ConfirmRow(props: {
       )}
     </View>
   );
-  if (props.disabled === true) return content;
+  if (disabled) return content;
   return (
     <Pressable
       onPress={() => {
-        if (!armed) {
-          props.onArm?.();
-          setArmed(true);
-          return;
-        }
-        setArmed(false);
-        props.onConfirm();
+        const next = transitionConfirmRow(isArmed, "press", disabled);
+        setArmed(next.armed);
+        if (next.effect === "arm") props.onArm?.();
+        else if (next.effect === "confirm") props.onConfirm();
       }}
     >
       {content}

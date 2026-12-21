@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { mSource } from "gt-i18n";
 
+import { isConfirmRowArmed, transitionConfirmRow } from "./confirmRowState.ts";
 import { filterSettingsSections } from "./settingsSearch.ts";
 
 const sections = [
@@ -32,5 +33,40 @@ describe("filterSettingsSections", () => {
       "environments",
       "connect",
     ]);
+  });
+});
+
+describe("confirmRowState", () => {
+  it("disarms while disabled and re-arms on the first tap after re-enabling", () => {
+    const armed = transitionConfirmRow(false, "press", false);
+    expect(armed).toEqual({ armed: true, effect: "arm" });
+    expect(isConfirmRowArmed(armed.armed, true)).toBe(false);
+
+    const disabled = transitionConfirmRow(armed.armed, "disable", true);
+    expect(disabled).toEqual({ armed: false, effect: "none" });
+    expect(transitionConfirmRow(armed.armed, "press", true)).toEqual({
+      armed: false,
+      effect: "none",
+    });
+
+    const reArmed = transitionConfirmRow(disabled.armed, "press", false);
+    expect(reArmed).toEqual({ armed: true, effect: "arm" });
+    expect(transitionConfirmRow(reArmed.armed, "press", false)).toEqual({
+      armed: false,
+      effect: "confirm",
+    });
+  });
+
+  it("confirms on the second tap and disarms on cancel", () => {
+    const armed = transitionConfirmRow(false, "press");
+    expect(armed).toEqual({ armed: true, effect: "arm" });
+    expect(transitionConfirmRow(armed.armed, "press")).toEqual({
+      armed: false,
+      effect: "confirm",
+    });
+    expect(transitionConfirmRow(armed.armed, "cancel")).toEqual({
+      armed: false,
+      effect: "none",
+    });
   });
 });
