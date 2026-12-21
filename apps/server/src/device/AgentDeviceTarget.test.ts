@@ -8,8 +8,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import {
   agentDeviceCloseOutcome,
   bindAgentDeviceLauncher,
@@ -308,5 +310,45 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
       Effect.provideService(HostProcess.ExecutablePath, "/packaged/t3"),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
+  );
+
+  it.effect("removes temporary directories on writes and failures without touching siblings", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-config-cleanup-" });
+      const file = yield* agentDeviceConfigPath(stateDir, "mini", path);
+      const sibling = yield* agentDeviceConfigPath(stateDir, "other", path);
+      const tempEntries = fs
+        .readDirectory(path.dirname(file))
+        .pipe(Effect.map((entries) => entries.filter((name) => name.startsWith(".endpoint-"))));
+      yield* writeAgentDeviceConfig(stateDir, sibling, {
+        baseUrl: "http://127.0.0.1:1000",
+        token: "sibling",
+      });
+      const siblingContent = yield* fs.readFileString(sibling);
+      for (const port of [1001, 1002]) {
+        yield* writeAgentDeviceConfig(stateDir, file, {
+          baseUrl: `http://127.0.0.1:${port}`,
+          token: `token-${port}`,
+        });
+      }
+      expect(yield* tempEntries).toEqual([]);
+      expect(yield* fs.readFileString(sibling)).toBe(siblingContent);
+      const failed = yield* writeAgentDeviceConfig(stateDir, file, {
+        baseUrl: "http://127.0.0.1:1003",
+        token: "token-1003",
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          rename: () =>
+            Effect.fail(PlatformError.badArgument({ module: "FileSystem", method: "rename" })),
+        }),
+        Effect.exit,
+      );
+      expect(Exit.isFailure(failed)).toBe(true);
+      expect(yield* tempEntries).toEqual([]);
+      expect(yield* fs.readFileString(sibling)).toBe(siblingContent);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
