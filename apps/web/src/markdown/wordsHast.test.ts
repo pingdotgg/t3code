@@ -512,6 +512,18 @@ describe("wordsHast", () => {
     expect(wordsHtml("$x^2$", { math: true, extensions: { changeRequest } })).toContain("<svg ");
   });
 
+  it("resolves an issue's GitLab uploads on its project and still typesets its math", () => {
+    const upload = `/uploads/${"0".repeat(32)}/shot.png`;
+    const html = wordsHtml(`![shot](${upload}) \\(x^2\\)`, {
+      math: true,
+      extensions: {
+        mediaPage: { provider: "gitlab", url: "https://gitlab.example.com/group/app/-/issues/3" },
+      },
+    });
+    expect(html).toContain(`src="https://gitlab.example.com/group/app${upload}"`);
+    expect(html).toContain("<svg ");
+  });
+
   it.each([
     "Edit [$verify-pr](/skills/verify-pr/SKILL.md:6) and [$fixup-external](/skills/fixup-external/SKILL.md:6).",
     "Pay $5 for [page.ts](src/(app)/$id/page.ts).",

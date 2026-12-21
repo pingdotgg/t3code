@@ -257,7 +257,8 @@ function remarkBreakAroundImageLines() {
   return (tree: Root) => {
     const visit = (node: Root | RootContent) => {
       if (node.type === "paragraph") breakLinesAroundImages(node);
-      else if ("children" in node) node.children.forEach(visit);
+      else if (node.type !== "heading" && node.type !== "table" && "children" in node)
+        node.children.forEach(visit);
     };
     visit(tree);
   };
