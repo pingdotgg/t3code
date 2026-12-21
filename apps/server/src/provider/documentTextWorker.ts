@@ -3627,7 +3627,7 @@ function* rtfParts(
     encodedLength = 0;
     yield decoder().decode(chunk);
   }
-  // Only table controls should separate cells and rows, including for encoded tabs and line breaks.
+  // Only \cell and \row split a table, so encoded tabs and line breaks in a cell become spaces.
   const textCharacter = (code: number) => {
     const char =
       state.inTable && (code === 9 || code === 10 || code === 13) ? " " : String.fromCharCode(code);
