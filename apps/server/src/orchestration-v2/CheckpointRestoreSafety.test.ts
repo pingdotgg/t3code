@@ -34,7 +34,8 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
-import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
+import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import { isCheckpointRestoreIsolated, managedRestoreRoot } from "./CheckpointRestoreSafety.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
@@ -92,6 +93,7 @@ const checkIsolated = (
       readonly name: string;
     }>;
   } | null = null,
+  managedWorktree = false,
 ) =>
   Effect.gen(function* () {
     return yield* isCheckpointRestoreIsolated(thread, scope, taskFolder, {
@@ -99,6 +101,7 @@ const checkIsolated = (
       path: yield* Path.Path,
       projections: yield* ProjectionStore.ProjectionStoreV2,
       projects: yield* ProjectStore.ProjectStoreV2,
+      managedWorktree,
     });
   });
 
@@ -601,6 +604,136 @@ it.effect("counts another thread's checkpoint scope folders as shared", () =>
       ),
     );
     assert.isFalse(yield* check);
+  }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
+);
+
+it.effect("ignores an enclosing project root for a managed worktree", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const parent = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-project-root-" }),
+    );
+    const worktreePath = path.join(parent, "worktrees", "repo", "feature");
+    yield* fileSystem.makeDirectory(worktreePath, { recursive: true });
+    const projectId = ProjectId.make("restore-enclosing-project");
+    yield* projects.apply({
+      sequence: 0,
+      eventId: EventId.make("seed:enclosing:project"),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      occurredAt: DateTime.formatIso(NOW),
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.created",
+      payload: {
+        projectId,
+        title: "Home",
+        workspaceRoot: parent,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: DateTime.formatIso(NOW),
+        updatedAt: DateTime.formatIso(NOW),
+      },
+    });
+    yield* projections.apply(
+      threadCreatedEvent(
+        "seed:enclosing:other",
+        makeThread(ThreadId.make("restore-enclosing-other"), NOW, { projectId }),
+      ),
+    );
+    const check = (managed: boolean) =>
+      checkIsolated(
+        { id: ThreadId.make("restore-enclosing"), worktreePath },
+        { cwd: worktreePath },
+        null,
+        managed,
+      );
+
+    assert.isTrue(yield* check(true));
+    assert.isFalse(yield* check(false));
+
+    // Another thread's own worktree at the ignored project root still owns what it encloses.
+    yield* projections.apply(
+      threadCreatedEvent(
+        "seed:enclosing:worktree",
+        makeThread(ThreadId.make("restore-enclosing-worktree"), NOW, {
+          projectId,
+          worktreePath: parent,
+        }),
+      ),
+    );
+    assert.isFalse(yield* check(true));
+  }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
+);
+
+it.effect("classifies a task folder's project checkout by its managed root", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+    const { worktreesDir } = yield* ServerConfig.ServerConfig;
+    const root = path.join(worktreesDir, "x", "feature-0123456789abcdef");
+    const projectPath = path.join(root, "ctx");
+
+    assert.isFalse(yield* isManagedWorktreePath(projectPath));
+    assert.isTrue(
+      yield* isManagedWorktreePath(managedRestoreRoot(projectPath, { root, projectPath })),
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-restore-managed-" }),
+        ServerSettings.layerTest(),
+      ).pipe(Layer.provideMerge(NodeServices.layer)),
+    ),
+  ),
+);
+
+it.effect("keeps an exact cwd overlap even when the managed worktree encloses a repository", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const parent = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-exact-" }),
+    );
+    const worktreePath = path.join(parent, "worktrees", "repo", "feature");
+    const nestedRepo = path.join(worktreePath, "nested");
+    yield* fileSystem.makeDirectory(nestedRepo, { recursive: true });
+    const otherId = ThreadId.make("restore-exact-other");
+    yield* projections.apply(
+      threadCreatedEvent(
+        "seed:exact:other",
+        makeThread(otherId, NOW, {
+          projectId: ProjectId.make("restore-project"),
+          worktreePath: path.join(parent, "other"),
+        }),
+      ),
+    );
+    yield* projections.apply(
+      checkpointScopeCreatedEvent(
+        "seed:exact:other:scope",
+        makeCheckpointScope(otherId, CheckpointScopeId.make("restore-exact-other"), NOW, {
+          cwd: worktreePath,
+        }),
+      ),
+    );
+    const isolated = yield* checkIsolated(
+      { id: ThreadId.make("restore-exact"), worktreePath },
+      { cwd: worktreePath },
+      {
+        repositories: [
+          { repositoryPath: "/tracked/nested", worktreePath: nestedRepo, name: "nested" },
+        ],
+      },
+      true,
+    );
+
+    assert.isFalse(isolated);
   }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
 );
 

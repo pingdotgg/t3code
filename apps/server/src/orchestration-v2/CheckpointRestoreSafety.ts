@@ -21,6 +21,12 @@ const STOPPED_SUBAGENT_STATUSES = new Set(["completed", "interrupted", "cancelle
 export const SHARED_WORKSPACE_RESTORE_MESSAGE =
   "File restore requires an isolated worktree. This workspace may contain changes from another thread or a side chat. Rewind the conversation without restoring files instead, or delete side chats you no longer need.";
 
+/** The folder T3 allocated for a thread: a task folder's project checkout sits below its root. */
+export const managedRestoreRoot = (
+  worktreePath: string,
+  taskFolder: Pick<TaskFolder, "root" | "projectPath"> | null,
+) => (taskFolder?.projectPath === worktreePath ? taskFolder.root : worktreePath);
+
 // Check isolation at admission and rollback; checkpoints restore whole checkouts, which may become shared.
 export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpointRestoreIsolated")(
   function* (
@@ -33,6 +39,8 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
       readonly projections: ProjectionStoreV2["Service"];
       readonly projects: ProjectStore.ProjectStoreV2["Service"];
       readonly path: Path.Path;
+      /** Whether `managedRestoreRoot` lives under T3's managed worktrees directory. */
+      readonly managedWorktree: boolean;
     },
   ) {
     const { fileSystem, projections, projects, path } = dependencies;
@@ -218,11 +226,19 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
             paths.push(root);
           }
           for (const candidate of paths) {
-            if (checkedPaths.has(candidate)) continue;
-            checkedPaths.add(candidate);
+            // A cwd that only encloses a managed worktree does not own that separate checkout;
+            // another thread's own worktree still does.
+            const ownsEnclosed =
+              !dependencies.managedWorktree || candidate === otherThread.worktreePath;
+            const key = `${ownsEnclosed}:${candidate}`;
+            if (checkedPaths.has(key)) continue;
+            checkedPaths.add(key);
             const otherCwd = yield* resolve(candidate);
             if (
-              restored.some((folder) => contains(folder, otherCwd) || contains(otherCwd, folder))
+              restored.some(
+                (folder) =>
+                  contains(folder, otherCwd) || (ownsEnclosed && contains(otherCwd, folder)),
+              )
             ) {
               shared = true;
               break;
