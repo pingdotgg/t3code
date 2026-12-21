@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import {
+  CheckpointScopeId,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -14,9 +15,12 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./index.ts";
+import { OrchestrationGetTurnDiffResult, ThreadTurnRepositoryDiff } from "./checkpointDiff.ts";
 import {
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
+  OrchestrationV2CheckpointScope,
+  OrchestrationV2CheckpointScopeJson,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
@@ -706,5 +710,78 @@ describe("thread stream text-delta contract", () => {
       threadId: ThreadId.make("thread-1"),
       acceptTextDeltas: true,
     });
+  });
+});
+
+describe("checkpoint scope and turn diff repository path whitespace", () => {
+  const decodeScope = Schema.decodeUnknownSync(OrchestrationV2CheckpointScope);
+  const encodeScope = Schema.encodeSync(OrchestrationV2CheckpointScope);
+  const decodeScopeJson = Schema.decodeUnknownSync(OrchestrationV2CheckpointScopeJson);
+  const encodeScopeJson = Schema.encodeSync(OrchestrationV2CheckpointScopeJson);
+  const decodeRepoDiff = Schema.decodeUnknownSync(ThreadTurnRepositoryDiff);
+  const encodeRepoDiff = Schema.encodeSync(ThreadTurnRepositoryDiff);
+  const decodeTurnDiff = Schema.decodeUnknownSync(OrchestrationGetTurnDiffResult);
+  const baseScope = {
+    id: CheckpointScopeId.make("scope-1"),
+    threadId: ThreadId.make("thread-1"),
+    runId: RunId.make("run-1"),
+    nodeId: NodeId.make("node-1"),
+    parentScopeId: null,
+    providerThreadId: null,
+    kind: "manual" as const,
+    ordinalWithinParent: 1,
+    advancesAppRunCount: false,
+    cwd: "/tmp/demo/repo",
+    label: "repo",
+    repositoryPath: "/tmp/demo/repo",
+    createdAt: now,
+  };
+  const baseRepoDiff = {
+    name: "repo",
+    repositoryPath: "/tmp/demo/repo",
+    relativePath: "repo ",
+    diff: "diff --git a/a b/a",
+  };
+
+  it.each(["/tmp/demo/repo ", " /tmp/demo/repo", "/tmp/demo/repo"])(
+    "preserves edge spaces in cwd and repositoryPath for %j",
+    (repoPath) => {
+      const expected = { cwd: repoPath, repositoryPath: repoPath };
+      const scope = { ...baseScope, ...expected };
+      expect(decodeScope(encodeScope(scope))).toMatchObject(expected);
+      const decodedJson = decodeScopeJson({ ...scope, createdAt: DateTime.formatIso(now) });
+      expect(decodedJson).toMatchObject(expected);
+      expect(encodeScopeJson(decodedJson)).toMatchObject(expected);
+
+      const repoDiff = { ...baseRepoDiff, repositoryPath: repoPath };
+      expect(decodeRepoDiff(encodeRepoDiff(repoDiff))).toEqual(repoDiff);
+      expect(
+        decodeTurnDiff({
+          threadId: "thread-1",
+          fromTurnCount: 0,
+          toTurnCount: 1,
+          diff: "",
+          repositories: [repoDiff],
+        }).repositories,
+      ).toEqual([repoDiff]);
+    },
+  );
+
+  it.each(["", "   ", "\t"])("rejects blank cwd and repositoryPath %j", (blank) => {
+    expect(() => decodeScope({ ...baseScope, cwd: blank })).toThrow();
+    expect(() => decodeScope({ ...baseScope, repositoryPath: blank })).toThrow();
+    expect(() => decodeRepoDiff({ ...baseRepoDiff, repositoryPath: blank })).toThrow();
+  });
+
+  it("keeps minLength: 1 in generated JSON schemas", () => {
+    const props = (schema: unknown) =>
+      (schema as { properties?: Record<string, { minLength?: number }> }).properties;
+    const scope = props(
+      Schema.toJsonSchemaDocument(Schema.toType(OrchestrationV2CheckpointScopeJson)).schema,
+    );
+    const repo = props(Schema.toJsonSchemaDocument(Schema.toType(ThreadTurnRepositoryDiff)).schema);
+    expect(scope?.cwd?.minLength).toBe(1);
+    expect(scope?.repositoryPath?.minLength).toBe(1);
+    expect(repo?.repositoryPath?.minLength).toBe(1);
   });
 });
