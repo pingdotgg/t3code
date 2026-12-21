@@ -755,11 +755,7 @@ describe("extractTerminalLinks", () => {
       ["dir/d_test.cpp:4"],
     ],
     ["my tests/t.cpp:4: FAILED:", "my tests/t.cpp:4", ["tests/t.cpp:4"]],
-    [
-      "/tmp/my tests/t.cpp:4: FAILED: x == 2 for: 1 == 2",
-      "/tmp/my tests/t.cpp:4",
-      ["/tmp/my", "tests/t.cpp:4"],
-    ],
+    ["/tmp/my tests/t.cpp:4: FAILED:", "/tmp/my tests/t.cpp:4", ["/tmp/my", "tests/t.cpp:4"]],
   ])(
     "opens the spaced source of the test failure %j, with its bare paths as fallbacks",
     (line, text, inner) => {
