@@ -642,6 +642,17 @@ const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
 const CHECKPOINT_PREPARATION_TIMEOUT_MS = 5 * 60_000;
 const STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS = 60 * 60_000;
+const CHECKPOINT_INDEX_PREFIX = "t3-checkpoint-index-t";
+const parseCheckpointIndexCreatedAt = (name: string): number | null => {
+  if (!name.startsWith(CHECKPOINT_INDEX_PREFIX)) return null;
+  const rest = name.slice(CHECKPOINT_INDEX_PREFIX.length);
+  const dash = rest.indexOf("-");
+  if (dash <= 0) return null;
+  const raw = rest.slice(0, dash);
+  if (!/^\d+$/.test(raw)) return null;
+  const ms = Number(raw);
+  return Number.isSafeInteger(ms) ? ms : null;
+};
 const GIT_CHECK_IGNORE_MAX_STDIN_BYTES = 256 * 1024;
 const isTransientRemovalError = (error: PlatformError.PlatformError) =>
   error.reason._tag === "Busy" ||
@@ -1525,16 +1536,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const activeScratch = new Set<string>();
   const abandonedScratch = new Set<string>();
   const lastScratchSweepAt = new Map<string, number>();
-  const removeScratch = (target: string, recursive: boolean, warn?: boolean) =>
+  const removeScratch = (target: string, recursive: boolean, warn?: boolean, defer = true) =>
     Effect.suspend(() => fileSystem.remove(target, { recursive, force: true })).pipe(
       Effect.retry({
         times: 5,
         while: isTransientRemovalError,
         schedule: Schedule.exponential("50 millis"),
       }),
+      Effect.tap(() => Effect.sync(() => abandonedScratch.delete(target))),
       Effect.catch((cause) => {
-        if (isTransientRemovalError(cause) && abandonedScratch.size < 64)
-          abandonedScratch.add(target);
+        if (isTransientRemovalError(cause)) {
+          if (defer && abandonedScratch.size < 64) abandonedScratch.add(target);
+        } else {
+          abandonedScratch.delete(target);
+        }
         return warn
           ? Effect.logWarning("Could not remove private checkpoint objects", {
               reason: cause.reason._tag,
@@ -1548,6 +1563,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     sharedObjects: string,
   ) {
     for (const target of abandonedScratch) {
+      if (activeScratch.has(target)) continue;
       const done = yield* fileSystem.remove(target, { recursive: true, force: true }).pipe(
         Effect.as(true),
         Effect.catch((cause) => Effect.succeed(!isTransientRemovalError(cause))),
@@ -1571,19 +1587,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
     for (const [dir, prefix, recursive] of [
       [sharedObjects, "tmp_objdir-t3-checkpoint-", true],
-      [gitCommonDir, "t3-checkpoint-index-", false],
+      [gitCommonDir, CHECKPOINT_INDEX_PREFIX, false],
     ] as const) {
       const entries = yield* fileSystem
         .readDirectory(dir)
         .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
       for (const name of entries) {
         const target = path.join(dir, name);
-        if (
-          !name.startsWith(prefix) ||
-          activeScratch.has(target) ||
-          !(yield* isOld(target, !recursive))
-        )
-          continue;
+        if (!name.startsWith(prefix) || activeScratch.has(target)) continue;
+        if (!recursive) {
+          const createdAt = parseCheckpointIndexCreatedAt(name);
+          if (createdAt === null || now - createdAt <= STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS)
+            continue;
+        }
+        if (!(yield* isOld(target, !recursive))) continue;
         if (recursive) {
           const kids = yield* fileSystem
             .readDirectory(target, { recursive: true })
@@ -1639,19 +1656,28 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         },
         { concurrency: "unbounded" },
       );
-      const indexId = yield* random.uuidV4();
-      const tempIndexPath = path.join(gitCommonDir, `t3-checkpoint-index-${indexId}`);
       const hostEnv = yield* HostProcess.Environment;
       // VcsProcess clears inherited object selectors, so every other command uses this store.
       const sharedObjects = path.join(gitCommonDir, "objects");
       const quotedObjects = quoteGitPatchPath(sharedObjects);
       yield* reclaimCheckpointScratch(gitCommonDir, sharedObjects);
+      const indexId = yield* random.uuidV4();
+      const indexCreatedAt = yield* Clock.currentTimeMillis;
+      const tempIndexPath = path.join(
+        gitCommonDir,
+        `${CHECKPOINT_INDEX_PREFIX}${indexCreatedAt}-${indexId}`,
+      );
       // Isolate bulk-checkin packs so cleanup cannot remove another Git writer's objects.
       const privateObjects = yield* Effect.acquireRelease(
         fileSystem
           .makeTempDirectory({ directory: sharedObjects, prefix: "tmp_objdir-t3-checkpoint-" })
           .pipe(
-            Effect.tap((directory) => Effect.sync(() => activeScratch.add(directory))),
+            Effect.tap((directory) =>
+              Effect.sync(() => {
+                abandonedScratch.delete(directory);
+                activeScratch.add(directory);
+              }),
+            ),
             Effect.mapError(
               (cause) =>
                 new VcsCheckpointStorageError({
@@ -1754,12 +1780,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const keptIndexPath = `${tempIndexPath}.keep`;
       const tempIndexFiles = [tempIndexPath, `${tempIndexPath}.lock`, keptIndexPath] as const;
       yield* Effect.acquireRelease(
-        Effect.sync(() => tempIndexFiles.forEach((f) => activeScratch.add(f))),
+        Effect.sync(() =>
+          tempIndexFiles.forEach((f) => {
+            abandonedScratch.delete(f);
+            activeScratch.add(f);
+          }),
+        ),
         () => Effect.sync(() => tempIndexFiles.forEach((f) => activeScratch.delete(f))),
       );
-      const cleanupTempIndex = Effect.forEach(tempIndexFiles, (f) => removeScratch(f, false), {
-        discard: true,
-      });
+      const cleanupTempIndex = (defer: boolean) =>
+        Effect.forEach(tempIndexFiles, (f) => removeScratch(f, false, false, defer), {
+          discard: true,
+        });
 
       const range = yield* Effect.gen(function* () {
         const sparseValue = CheckpointCaptureIndex.lastConfigValue(
@@ -1968,7 +2000,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 });
               }
             }
-            yield* cleanupTempIndex;
+            yield* cleanupTempIndex(false);
             yield* execute({
               operation,
               cwd: input.cwd,
@@ -2674,7 +2706,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           endHead: parentHead,
           unchanged: treeOid === (turnStart?.tree ?? previous.tree),
         } satisfies VcsDriver.VcsCheckpointRange;
-      }).pipe(Effect.ensuring(cleanupTempIndex));
+      }).pipe(
+        Effect.ensuring(
+          cleanupTempIndex(true).pipe(
+            Effect.ensuring(
+              Effect.sync(() => tempIndexFiles.forEach((f) => activeScratch.delete(f))),
+            ),
+          ),
+        ),
+      );
 
       if (preparing) return null;
 
