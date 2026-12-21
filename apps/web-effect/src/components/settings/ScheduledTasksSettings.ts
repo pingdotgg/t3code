@@ -89,6 +89,7 @@ import {
   type DraftProblem,
   draftToUpsert,
   newFilterDraft,
+  draftModelFor,
   newTaskDraft,
   RUN_STATUS_LABELS,
   RUN_STATUS_VARIANTS,
@@ -161,6 +162,7 @@ export const ScheduledTasksSettingsModel = Schema.Struct({
   actionsMenuId: Schema.NullOr(ScheduledTaskId),
   deliveries: Schema.NullOr(Deliveries),
   models: Schema.Array(SettingsDataApi.DataModelOption),
+  modelSource: Schema.NullOr(SettingsDataApi.DataScheduledTaskModelSource),
   /** apps/web's destination combobox: whether its list shows, and what it searches. */
   destinationOpen: Schema.Boolean,
   threadQuery: Schema.String,
@@ -235,7 +237,10 @@ export const ScheduledTasksSettingsMessage = UiSchema.TaggedEnum({
   PressedShowDelivery: { deliveryId: ScheduledTaskWebhookDeliveryId },
   PressedBackToDeliveries: {},
   SucceededFetchDelivery: { detail: SettingsDataApi.DataWebhookDeliveryDetail },
-  SucceededFetchProviderModels: { models: Schema.Array(SettingsDataApi.DataModelOption) },
+  SucceededFetchProviderModels: {
+    models: Schema.Array(SettingsDataApi.DataModelOption),
+    modelSource: Schema.NullOr(SettingsDataApi.DataScheduledTaskModelSource),
+  },
   FailedFetchProviderModels: {},
 });
 export type ScheduledTasksSettingsMessage = typeof ScheduledTasksSettingsMessage.Type;
@@ -399,10 +404,10 @@ class FetchProviderModels extends Command.Service<FetchProviderModels>()(
     Effect.gen(function* () {
       const api = yield* SettingsDataApi.SettingsDataApi;
       return () =>
-        api.providerModels.pipe(
+        Effect.all([api.providerModels, api.scheduledTaskModelSource]).pipe(
           Effect.match({
-            onSuccess: (models) =>
-              ScheduledTasksSettingsMessage.SucceededFetchProviderModels({ models }),
+            onSuccess: ([models, modelSource]) =>
+              ScheduledTasksSettingsMessage.SucceededFetchProviderModels({ models, modelSource }),
             onFailure: () => ScheduledTasksSettingsMessage.FailedFetchProviderModels(),
           }),
         );
@@ -621,6 +626,7 @@ export const ScheduledTasksSettings = Html.component({
         actionsMenuId: null,
         deliveries: null,
         models: [],
+        modelSource: null,
         destinationOpen: false,
         threadQuery: "",
         threadHits: [],
@@ -628,7 +634,8 @@ export const ScheduledTasksSettings = Html.component({
         confirming: null,
       }).run(FetchProviderModels.make({}), ReadTaskDeepLink.make({})),
     update: {
-      SucceededFetchProviderModels: ($, { models }) => $.evolve({ models }),
+      SucceededFetchProviderModels: ($, { models, modelSource }) =>
+        $.evolve({ models, modelSource }),
       FailedFetchProviderModels: ($) => $.model,
       CompletedReadDeepLink: ($, { taskId }) => {
         const task = taskId ? $.model.tasks?.tasks.find((entry) => entry.id === taskId) : undefined;
@@ -647,7 +654,8 @@ export const ScheduledTasksSettings = Html.component({
       FailedTasks: ($, { message }) =>
         $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       ReceivedTimestampFormat: ($, { timestampFormat }) => $.evolve({ timestampFormat }),
-      PressedNewTask: ($) => $.set(editorFor($.model, newTaskDraft($.props.projects[0]))),
+      PressedNewTask: ($) =>
+        $.set(editorFor($.model, newTaskDraft($.props.projects[0], $.model.modelSource))),
       PressedUseTemplate: ($, { index }) => {
         const template = TASK_TEMPLATES[index];
         const project = $.props.projects[0];
@@ -655,7 +663,7 @@ export const ScheduledTasksSettings = Html.component({
         const m = messagesFor($.reads.i18n.locale);
         return $.set(
           editorFor($.model, {
-            ...newTaskDraft(project),
+            ...newTaskDraft(project, $.model.modelSource),
             ...template.draft,
             title: m(template.title),
             prompt: m(template.description),
@@ -691,10 +699,7 @@ export const ScheduledTasksSettings = Html.component({
             threadId: restored,
             threadTitle: restored === null ? "" : draft.threadTitle,
             ...(draft.editingId === null && project
-              ? {
-                  modelInstanceId: project.defaultProvider,
-                  model: project.defaultModel ?? "",
-                }
+              ? draftModelFor(project, $.model.modelSource)
               : {}),
           })),
         );
@@ -712,9 +717,7 @@ export const ScheduledTasksSettings = Html.component({
             threadId: null,
             threadTitle: "",
             threadMode: "new_thread",
-            modelInstanceId: project.defaultProvider,
-            model: project.defaultModel ?? "",
-            modelOptions: [],
+            ...draftModelFor(project, $.model.modelSource),
             baseRef: "",
             startFromOrigin: true,
             existingWorktreePath: "",

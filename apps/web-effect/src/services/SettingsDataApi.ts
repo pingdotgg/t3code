@@ -14,6 +14,8 @@ import {
   ScheduledTask,
   ScheduledTaskId,
   ScheduledTaskWebhookDeliveryId,
+  ManagedPolicySummary,
+  ServerProvider,
   ServerSettings,
   StorageCleanupReport,
   ThreadEnvMode,
@@ -429,6 +431,15 @@ export const DataModelOption = Schema.Struct({
 });
 export type DataModelOption = typeof DataModelOption.Type;
 
+/** What picks a new scheduled task's model on one environment, as apps/web reads it. */
+export const DataScheduledTaskModelSource = Schema.Struct({
+  environmentId: EnvironmentId,
+  settings: ServerSettings,
+  providers: Schema.Array(ServerProvider),
+  managedPolicy: Schema.optional(ManagedPolicySummary),
+});
+export type DataScheduledTaskModelSource = typeof DataScheduledTaskModelSource.Type;
+
 /** A provider instance a settings model picker offers to set up, as apps/web's shouldOfferModelPickerSetup. */
 export const DataProviderSetup = Schema.Struct({
   environmentId: EnvironmentId,
@@ -603,6 +614,8 @@ export class SettingsDataApi extends Context.Service<
       readonly settings: Stream.Stream<DataServerSettings>;
       /** Enabled provider models, read once from a server config snapshot. */
       readonly providerModels: Effect.Effect<ReadonlyArray<DataModelOption>>;
+      /** This environment's settings and providers, read once, for a new scheduled task's model. */
+      readonly scheduledTaskModelSource: Effect.Effect<DataScheduledTaskModelSource | null>;
       /** Provider instances that need installing or signing in, kept current. */
       readonly providerSetups: Stream.Stream<ReadonlyArray<DataProviderSetup>>;
       readonly updateSettings: (
@@ -890,6 +903,21 @@ const make = Effect.gen(function* () {
   const providerModels = configState.pipe(
     Stream.runHead,
     Effect.map(Option.match({ onNone: () => [], onSome: dataModelOptions })),
+  );
+
+  const scheduledTaskModelSource = Effect.zipWith(
+    rpc.environmentId,
+    Stream.runHead(configState),
+    (environmentId, config): DataScheduledTaskModelSource | null =>
+      Option.match(config, {
+        onNone: () => null,
+        onSome: ({ settings, providers, managedPolicy }) => ({
+          environmentId,
+          settings,
+          providers,
+          ...(managedPolicy === undefined ? {} : { managedPolicy }),
+        }),
+      }),
   );
 
   const providerSetups = Stream.unwrap(
@@ -1572,6 +1600,7 @@ const make = Effect.gen(function* () {
   return {
     settings,
     providerModels,
+    scheduledTaskModelSource,
     providerSetups,
     updateSettings,
     archiveSnapshot,
