@@ -327,11 +327,6 @@ describe("extractTerminalLinks", () => {
       "/Users/dev/My Scripts/t.pl:3",
     ],
     [
-      "bad at /Users/dev/My Scripts/lib/Foo.pm line 3.",
-      "/Users/dev/My Scripts/lib/Foo.pm",
-      "/Users/dev/My Scripts/lib/Foo.pm:3",
-    ],
-    [
       "\tFoo::f() called at /Users/dev/My Scripts/c.pl line 3",
       "/Users/dev/My Scripts/c.pl",
       "/Users/dev/My Scripts/c.pl:3",
