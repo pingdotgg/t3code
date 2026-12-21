@@ -1,9 +1,11 @@
-import type {
-  OrchestrationV2ThreadProjection,
+import {
+  type OrchestrationV2Command,
+  type OrchestrationV2ThreadProjection,
+  threadIssueKeysEqual,
   ThreadPullRequestLink,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 
 type ThreadRecord = OrchestrationV2ThreadProjection["thread"];
 
@@ -116,3 +118,41 @@ export const unarchivedThreadRecord = (thread: ThreadRecord, now: DateTime.Utc):
   archivedAt: null,
   updatedAt: now,
 });
+
+/** apps/server thread.issue.link and unlink: a link is added once and removed if there. */
+export const issueLinkedThreadRecord = (
+  thread: ThreadRecord,
+  command: Extract<OrchestrationV2Command, { type: "thread.issue.link" | "thread.issue.unlink" }>,
+  now: DateTime.Utc,
+): ThreadRecord => {
+  const links = thread.issues ?? [];
+  const existing = links.find((link) => threadIssueKeysEqual(link, command));
+  if (command.type === "thread.issue.unlink") {
+    if (!existing) return thread;
+    return {
+      ...thread,
+      issues: links.filter((link) => !threadIssueKeysEqual(link, command)),
+      updatedAt: now,
+    };
+  }
+  if (existing) return thread;
+  return {
+    ...thread,
+    issues: [
+      ...links,
+      {
+        tracker: command.tracker,
+        host: command.host.trim().toLowerCase(),
+        scope: command.scope.trim(),
+        key: command.key.trim(),
+        projectId: command.projectId,
+        url: command.url,
+        displayKey: command.displayKey,
+        title: command.title,
+        source: command.source,
+        linkedAt: DateTime.formatIso(now),
+      },
+    ],
+    updatedAt: now,
+  };
+};

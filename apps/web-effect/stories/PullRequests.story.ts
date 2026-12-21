@@ -1,0 +1,478 @@
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  type PullRequestDetail,
+} from "@t3tools/contracts";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute } from "../src/routes.ts";
+import { project, thread } from "../testkit/FakeServer.ts";
+import { initialMemoryPullRequests } from "../testkit/fixtures/SourceControl.ts";
+import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
+
+/** The draft's checks as a run reports them: one failed, one waiting on a maintainer, one running. */
+const draftChecks: PullRequestDetail["checks"] = [
+  { name: "lint", status: "success", description: null, url: null },
+  { name: "unit-tests", status: "failure", description: null, url: "https://ci.example/runs/1" },
+  { name: "e2e", status: "pending", description: null, url: null },
+  {
+    name: "deploy",
+    status: "action-required",
+    description: null,
+    url: "https://github.com/o/r/actions/runs/9",
+  },
+];
+const hosted = () =>
+  initialMemoryPullRequests().map((pr) =>
+    pr.entry.number === 138 ? { ...pr, detail: { ...pr.detail, checks: draftChecks } } : pr,
+  );
+
+/** The pull requests page, over a host holding a two-layer stack: the bottom open, the top a draft. */
+const pullRequestsApp = (options: { readonly approvalAdvisory?: boolean } = {}) =>
+  Layer.mergeAll(
+    makePlayApp({
+      url: "/pull-requests",
+      primary: {
+        shell: {
+          threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+        },
+        pullRequests: { hosted: hosted(), ...options },
+        // Review guides are on, as Settings turns them on.
+        serverConfig: { settings: { ...DEFAULT_SERVER_SETTINGS, reviewGuidesEnabled: true } },
+      },
+    }),
+    TestGlobalEvents.layer,
+  );
+
+const row = (number: number) => HtmlLocator.role("button", { name: new RegExp(`^#${number} `) });
+
+it.effect(
+  "a pull request's conversations take replies, resolve and collapse, and its review submits",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(HtmlLocator.role("heading", { name: "Authored" })).toExist();
+      yield* play.expect(HtmlLocator.role("heading", { name: "Review requested" })).toExist();
+      // Nothing opens until a row is picked.
+      yield* play.expect(Locator.text("Looks super clean!")).toBeAbsent();
+      yield* play.click(row(142));
+      yield* play.expect(Locator.text("Looks super clean!")).toExist();
+      yield* play.expect(Locator.text("Should this use the shared services layer?")).toExist();
+      // The Summary tab's checks line opens the checks, as apps/web.
+      yield* play.click(HtmlLocator.role("button", { name: "Checks: All checks have passed" }));
+      yield* play.expect(Locator.attr("data-check-status", "success")).toHaveCount(2);
+
+      yield* play.click(HtmlLocator.role("button", { name: "Reply" }));
+      yield* play.type(HtmlLocator.label("Reply to this conversation"), "Done, thanks");
+      yield* play.click(HtmlLocator.role("button", { name: "Reply" }));
+      yield* play.expect(Locator.text("Reply posted")).toExist();
+      yield* play.expect(Locator.text("Done, thanks")).toExist();
+
+      // Resolved, the conversation collapses to one line of its text, as apps/web.
+      yield* play.click(HtmlLocator.role("button", { name: "Resolve" }));
+      yield* play.expect(Locator.text("Conversation resolved")).toExist();
+      yield* play.click(HtmlLocator.label("Filter comments"));
+      yield* play.click(Locator.attr("aria-label", "Resolved or dismissed"));
+      const preview = HtmlLocator.role("button", {
+        name: "Should this use the shared services layer?",
+      });
+      yield* play.expect(preview).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Unresolve" })).toBeAbsent();
+      yield* play.click(preview);
+      yield* play.expect(HtmlLocator.role("button", { name: "Unresolve" })).toExist();
+
+      // The composer is a popover; its content sits in a dialog the test host never opens.
+      yield* play.click(HtmlLocator.role("button", { name: "Comment on pull request" }));
+      yield* play.click(
+        Locator.inside(Locator.attr("aria-label", "Composer mode"), Locator.text("Review")),
+      );
+      yield* play.change(Locator.attr("aria-label", "Review verdict"), "approve");
+      yield* play.click(Locator.text("Submit review"));
+      yield* play.expect(Locator.text("Review submitted")).toExist();
+
+      // It is its stack's bottom layer, so the stack owns its merge, as in apps/web.
+      yield* play.expect(HtmlLocator.role("button", { name: "Squash and merge" })).toBeAbsent();
+      yield* play.click(HtmlLocator.role("button", { name: "Merge stack" }));
+      yield* play.expect(Locator.text("Merge 1 pull request?")).toExist();
+      yield* play.click(
+        Locator.inside(Locator.attr("data-slot", "dialog-popup"), Locator.text("Merge stack")),
+      );
+      yield* play.expect(Locator.text("Stack merge request completed")).toExist();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Code" }));
+      yield* play.expect(Locator.text("apps/web-effect/src/routes.ts")).toExist();
+      // apps/web's single column: the file tree opens from the toolbar, beside the diff.
+      yield* play.click(HtmlLocator.role("button", { name: "Show file tree" }));
+      yield* play.expect(HtmlLocator.label("Pull request #142 files")).toExist();
+
+      // Filters live in radio submenus, as in apps/web.
+      yield* play.click(HtmlLocator.role("button", { name: "Filters" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Draft" }));
+      yield* play.click(HtmlLocator.role("menuitemradio", { name: "Drafts only" }));
+      yield* play.expect(Locator.text("fix(server): retry flaky provider handshakes")).toExist();
+      yield* play.expect(row(142)).toBeAbsent();
+    }).pipe(Effect.provide(pullRequestsApp())),
+);
+
+it.effect(
+  "a pull request's comments react, edit and page in place; its guide tours to the review; it checks out into a new thread",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(row(142));
+      yield* play.expect(Locator.text("Looks super clean!")).toExist();
+
+      // theo's comment is the only top-level article with reactions.
+      const reviewThread = Locator.attr("data-slot", "review-thread");
+      yield* play.click(
+        Locator.inside(
+          Locator.and(Locator.tag("article"), Locator.not(reviewThread)),
+          HtmlLocator.role("button", { name: "Add a reaction" }),
+        ),
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "heart" }));
+      yield* play.expect(Locator.text("Reaction added")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "heart, 1" })).toExist();
+
+      yield* play.click(HtmlLocator.role("button", { name: "1 more reply" }));
+      yield* play.expect(Locator.text("It does, through AppServicesLive.")).toExist();
+      // A thread's comments edit and react in place, as apps/web's.
+      const reply = Locator.attr("data-thread-comment", "rtc-older-1");
+      yield* play.click(
+        Locator.inside(reply, HtmlLocator.role("button", { name: "Edit comment" })),
+      );
+      yield* play.type(
+        Locator.inside(reply, HtmlLocator.label("Edit comment")),
+        " Also in main.ts.",
+      );
+      yield* play.click(Locator.inside(reply, HtmlLocator.role("button", { name: "Save" })));
+      yield* play.expect(Locator.text("Comment saved")).toExist();
+
+      // The guide is a tour whose last stop finishes the review, and resumes where it was.
+      yield* play.click(HtmlLocator.role("button", { name: "Guide" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Write guide" }));
+      yield* play.expect(Locator.text("Wire the shared services layer")).toExist();
+      yield* play.expect(Locator.text("0 of 1 read")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Finish review" }));
+      yield* play.expect(Locator.text("1 of 1 read")).toExist();
+      yield* play.expect(Locator.text("Submit review")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Summary" }));
+      yield* play.expect(Locator.text("1 of 1 read")).toBeAbsent();
+      yield* play.click(HtmlLocator.role("button", { name: "Guide" }));
+      yield* play.expect(Locator.text("1 of 1 read")).toExist();
+
+      // Checked out in its own worktree, it opens a new thread there.
+      yield* play.click(HtmlLocator.role("button", { name: "Check out" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "In a separate worktree" }));
+      yield* play
+        .expect(HtmlLocator.role("button", { name: /^New thread, codething-mvp/ }))
+        .toExist();
+      const { primary } = yield* PlayServers;
+      assert.deepStrictEqual(primary.commands.launches[0]?.workspaceStrategy, {
+        type: "existing_worktree",
+        worktreePath: "/workspace/codething-mvp/.t3/worktrees/pr-142",
+        branch: "feat/effect-ui",
+      });
+    }).pipe(Effect.provide(pullRequestsApp())),
+);
+
+it.effect(
+  "the list's rows open their checks (#53307), filter by query, author and labels, move by key, and a stack rebases from its popover",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const status = (number: number) =>
+        Locator.inside(row(number), Locator.attr("data-pull-request-row-status"));
+      yield* play.expect(status(142)).toHaveText(/^Ready to merge/);
+      yield* play.expect(status(138)).toHaveText(/^Checks failing/);
+      // A row's status words open its checks, read only once opened, leaving the row unpicked.
+      yield* play.click(
+        HtmlLocator.role("button", {
+          name: /^Checks failing ?Checks: Some checks were not successful$/,
+        }),
+      );
+      yield* play.expect(Locator.text("Some checks were not successful")).toExist();
+      // What needs attention and what runs come first; the passed ones wait behind Show all.
+      yield* play
+        .expect(Locator.attr("data-check-status", "failure"))
+        .toHaveText(/^unit-testsFailedDetails$/);
+      // A workflow run waiting on a maintainer says so.
+      yield* play
+        .expect(Locator.attr("data-check-status", "action-required"))
+        .toHaveText(/^deployAwaiting approvalDetails$/);
+      yield* play.expect(Locator.attr("data-check-status", "pending")).toHaveText(/^e2eRunning$/);
+      yield* play.expect(Locator.attr("data-check-status", "success")).toBeAbsent();
+      yield* play.click(HtmlLocator.role("button", { name: "Show all" }));
+      yield* play.expect(Locator.attr("data-check-status", "success")).toHaveText(/^lintPassed$/);
+      yield* play
+        .expect(Locator.text("Retries the provider handshake twice before failing the session."))
+        .toBeAbsent();
+
+      // The typed query filters the rows before the hosts answer.
+      const search = HtmlLocator.label("Search pull requests");
+      yield* play.type(search, "handshakes");
+      yield* play.expect(row(138)).toExist();
+      yield* play.expect(row(142)).toBeAbsent();
+      yield* play.type(search, "");
+
+      // The row's number opens its link menu, as apps/web.
+      yield* play.click(row(142));
+      yield* play.fire(Locator.inside(row(142), Locator.text("#142")), "contextmenu", {
+        x: 10,
+        y: 10,
+      });
+      yield* play.expect(HtmlLocator.role("menuitem", { name: "Open on GitHub" })).toExist();
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Copy link" }));
+      yield* play.keydown(HtmlLocator.role("listbox", { name: "Pull requests" }), "j");
+      yield* play.expect(Locator.text("pingdotgg/t3code#138")).toExist();
+
+      // The draft top layer can't merge yet, and apps/web says why; the stack still rebases.
+      yield* play.click(HtmlLocator.role("button", { name: "Stack 7, layer 2 of 2" }));
+      yield* play
+        .expect(Locator.text("Every layer being merged must be open and ready for review."))
+        .toExist();
+      yield* play.click(Locator.text("Rebase stack"));
+      yield* play.expect(Locator.text("Rebase 2 pull requests?")).toExist();
+      yield* play.click(
+        Locator.inside(Locator.attr("data-slot", "dialog-popup"), Locator.text("Rebase stack")),
+      );
+      yield* play.expect(Locator.text("Stack rebased")).toExist();
+      // The popup is a top-layer dialog the test host never opens, so roles inside it are hidden.
+      yield* play.click(HtmlLocator.role("button", { name: "Stack 7, layer 2 of 2" }));
+      yield* play.click(Locator.attr("aria-label", "Open #142 from the stack"));
+      yield* play.expect(Locator.text("pingdotgg/t3code#142")).toExist();
+
+      // The author and label filters offer the loaded rows' values, and the host's labels.
+      yield* play.click(HtmlLocator.role("button", { name: "Filters" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Labels" }));
+      yield* play.expect(HtmlLocator.role("menuitemcheckbox", { name: "markdown" })).toExist();
+      yield* play.click(HtmlLocator.role("menuitemcheckbox", { name: "bug" }));
+      yield* play.expect(row(138)).toExist();
+      yield* play.expect(row(142)).toBeAbsent();
+      yield* play.click(HtmlLocator.role("menuitemcheckbox", { name: "bug" }));
+      yield* play.expect(row(142)).toExist();
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Author" }));
+      yield* play.click(HtmlLocator.role("menuitemradio", { name: "theo" }));
+      yield* play.expect(row(138)).toExist();
+      yield* play.expect(row(142)).toBeAbsent();
+    }).pipe(Effect.provide(pullRequestsApp())),
+);
+
+const approveTwice = Effect.gen(function* () {
+  const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+  yield* play.click(row(138));
+  // A draft has no Approve until it is ready for review.
+  yield* play.expect(HtmlLocator.role("button", { name: "Approve" })).toBeAbsent();
+  yield* play.click(HtmlLocator.role("button", { name: "Ready for review" }));
+  return play;
+});
+
+it.effect("a pull request approves from its header in two presses (#53235)", () =>
+  Effect.gen(function* () {
+    const play = yield* approveTwice;
+    yield* play.click(HtmlLocator.role("button", { name: "Approve" }));
+    yield* play.expect(Locator.text("Review submitted")).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Confirm approve?" }));
+    yield* play.expect(Locator.text("Review submitted")).toExist();
+    yield* play.expect(HtmlLocator.role("img", { name: "You approved" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Approve" })).toBeAbsent();
+    // Without the host's review decision, the Timeline's counts add the current approvals.
+    yield* play.click(HtmlLocator.role("button", { name: "Timeline" }));
+    yield* play.expect(Locator.text("1 approval")).toExist();
+  }).pipe(Effect.provide(pullRequestsApp())),
+);
+
+it.effect(
+  "an approval without write access says it doesn't count toward required reviews (#54595)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* approveTwice;
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Approve" }))
+        .toHaveAttribute(
+          "aria-description",
+          "Without write access, your approval is visible but doesn't count toward required reviews.",
+        );
+      yield* play.click(HtmlLocator.role("button", { name: "Approve" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Confirm approve?" }));
+      yield* play.expect(HtmlLocator.role("img", { name: "You approved" })).toExist();
+    }).pipe(Effect.provide(pullRequestsApp({ approvalAdvisory: true }))),
+);
+
+it.effect(
+  "an unsent comment survives leaving the pull request, and completes @ users and # pull requests from the host",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const comment = HtmlLocator.label("Pull request comment");
+      yield* play.click(row(142));
+      yield* play.click(HtmlLocator.role("button", { name: "Comment on pull request" }));
+      yield* play.type(comment, "Half a thought");
+      yield* play.click(row(138));
+      yield* play.click(row(142));
+      yield* play.click(HtmlLocator.role("button", { name: "Comment on pull request" }));
+      yield* play.expect(comment).toHaveValue("Half a thought");
+
+      const typed = (value: string, at = value.length) =>
+        play.fire(comment, "input", {
+          value,
+          selectionStart: at,
+          selectionEnd: at,
+          composing: false,
+          inputType: "insertText",
+        });
+      yield* typed("Thanks @th");
+      yield* TestClock.adjust("200 millis");
+      yield* play.expect(HtmlLocator.role("option", { name: /theo/ })).toExist();
+      yield* play.keydown(comment, "Enter");
+      yield* play.expect(comment).toHaveValue("Thanks @theo ");
+
+      yield* typed("Thanks @theo, see #13");
+      yield* TestClock.adjust("200 millis");
+      yield* play.click(HtmlLocator.role("option", { name: /#138/ }));
+      yield* play.expect(comment).toHaveValue("Thanks @theo, see #138 ");
+
+      // A mention completes inside parentheses, and the list stays closed after it.
+      const inParens = "Thanks @theo, see #138 (@th)";
+      yield* typed(inParens, inParens.length - 1);
+      yield* TestClock.adjust("200 millis");
+      yield* play.keydown(comment, "Enter");
+      yield* play.expect(comment).toHaveValue("Thanks @theo, see #138 (@theo)");
+      yield* TestClock.adjust("200 millis");
+      yield* play.expect(HtmlLocator.role("option", { name: /theo/ })).toBeAbsent();
+
+      // Escape closes the list for the token being typed, without leaving the box.
+      yield* typed("Thanks @theo, see #138 and @");
+      yield* TestClock.adjust("200 millis");
+      yield* play.expect(HtmlLocator.role("option", { name: /julius/ })).toExist();
+      yield* play.keydown(comment, "Escape");
+      yield* play.expect(HtmlLocator.role("option", { name: /julius/ })).toBeAbsent();
+      yield* play.expect(comment).toExist();
+    }).pipe(Effect.provide(pullRequestsApp())),
+);
+
+const buildBox = EnvironmentId.make("build-box");
+/** This machine and the build box, each holding the same repository's stack. */
+const twoMachines = (transport?: PlayHost["transport"]) =>
+  Layer.mergeAll(
+    makePlayApp({
+      url: "/pull-requests",
+      primary: {
+        shell: {
+          threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+        },
+        pullRequests: { hosted: hosted() },
+      },
+      saved: [
+        {
+          environmentId: buildBox,
+          label: "Build box",
+          pullRequests: { hosted: hosted() },
+          ...(transport === undefined ? {} : { transport }),
+        },
+      ],
+    }),
+    TestGlobalEvents.layer,
+  );
+
+it.effect("a pull request's action goes to the machine that listed it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const servers = yield* PlayServers;
+    yield* play.click(HtmlLocator.role("button", { name: "Filters" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Server" }));
+    yield* play.click(HtmlLocator.role("menuitemradio", { name: "Build box" }));
+    yield* play.click(row(142));
+    yield* play.click(HtmlLocator.role("button", { name: "More pull request actions" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: /^Close/ }));
+    // Closing asks once more, as apps/web's.
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Confirm close?" }));
+    assert.strictEqual(servers.get(buildBox).pullRequests.hosted.get(142)?.entry.state, "closed");
+    assert.strictEqual(servers.primary.pullRequests.hosted.get(142)?.entry.state, "open");
+  }).pipe(Effect.provide(twoMachines())),
+);
+
+/** The build box's own repository and its one pull request, which this machine does not have. */
+const infra = {
+  canonicalKey: "github.com/pingdotgg/infra",
+  locator: {
+    source: "git-remote" as const,
+    remoteName: "origin",
+    remoteUrl: "https://github.com/pingdotgg/infra.git",
+  },
+  displayName: "infra",
+};
+const infraPullRequest = (() => {
+  const [bottom] = hosted();
+  const entry = {
+    ...bottom!.entry,
+    projectId: ProjectId.make("proj-box"),
+    projectTitle: "infra",
+    repository: "pingdotgg/infra",
+    number: 7,
+    title: "chore(infra): pin the runner image",
+    url: "https://github.com/pingdotgg/infra/pull/7",
+  };
+  const { stack: _stack, ...unstacked } = entry;
+  return { ...bottom!, entry: unstacked };
+})();
+const boxApp = (transport?: PlayHost["transport"]) =>
+  Layer.mergeAll(
+    makePlayApp({
+      url: "/local/thread-1",
+      primary: {
+        shell: {
+          threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+        },
+        pullRequests: { hosted: hosted() },
+      },
+      saved: [
+        {
+          environmentId: buildBox,
+          label: "Build box",
+          shell: {
+            projects: [
+              project({
+                id: "proj-box",
+                title: "infra",
+                workspaceRoot: "/srv/infra",
+                repositoryIdentity: infra,
+              }),
+            ],
+            threads: [thread({ id: "box-1", projectId: "proj-box", title: "Tune the runners" })],
+          },
+          pullRequests: { hosted: [infraPullRequest] },
+          ...(transport === undefined ? {} : { transport }),
+        },
+      ],
+    }),
+    TestGlobalEvents.layer,
+  );
+
+it.effect(
+  "a machine whose list stops answering keeps its last pull requests under its failure",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      // Both machines are connected before the list opens.
+      yield* play.expect(HtmlLocator.role("button", { name: /^Tune the runners/ })).toExist();
+      yield* (yield* Router.Router).push(AppRoute.PullRequests());
+      yield* play.expect(row(142)).toExist();
+      yield* play.expect(row(7)).toExist();
+      (yield* PlayServers).get(buildBox).pullRequests.failLists();
+      yield* play.click(HtmlLocator.role("button", { name: "Refresh pull requests" }));
+      yield* play
+        .expect(Locator.text("Showing the last pull requests loaded", { exact: false }))
+        .toExist();
+      yield* play.expect(row(7)).toExist();
+      yield* play.expect(row(142)).toExist();
+    }).pipe(Effect.provide(boxApp())),
+);

@@ -1,0 +1,201 @@
+import { type IssueDetail, IssueOperationError, WS_METHODS } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { answer } from "@t3tools/client-runtime/testkit/Wire";
+
+import {
+  actor,
+  GITHUB_TRACKER,
+  type MemoryIssue,
+  memoryLabelCandidates,
+  toggleReaction,
+} from "../fixtures/SourceControl.ts";
+import type { ServerContext } from "./Context.ts";
+import type { FakeShell } from "./Shell.ts";
+
+/** The issues the server's trackers report. */
+export interface IssuesOptions {
+  /** Issues the tracker holds whole (`fixtures/SourceControl.ts`); none unless set. */
+  readonly hosted?: ReadonlyArray<MemoryIssue>;
+}
+
+const VIEWER = "julius";
+// What the viewer writes is stamped after the hosted data, as the tracker stamps it now.
+const NOW = "2026-11-27T00:00:00.000Z";
+
+/**
+ * The tracker's issues as the server relays them: listed, read whole, and changed by the viewer's
+ * comments, edits, state changes and reactions. `failReads` makes every later read fail, as a
+ * tracker that went offline.
+ */
+export const install = (ctx: ServerContext, shell: FakeShell, options: IssuesOptions = {}) => {
+  const hosted = new Map((options.hosted ?? []).map((issue) => [issue.detail.key, issue.detail]));
+  let failing = false;
+  let ids = 0;
+  const read = <A>(ref: { readonly key: string }, f: (issue: IssueDetail) => A) => {
+    const issue = hosted.get(ref.key);
+    if (failing || issue === undefined) {
+      if (!failing) ctx.miss(`issue ${ref.key}, which the tracker does not hold`);
+      return Effect.fail(
+        new IssueOperationError({ operation: "issueDetail", detail: "tracker offline" }),
+      );
+    }
+    return Effect.succeed(f(issue));
+  };
+  const edit = (ref: { readonly key: string }, f: (issue: IssueDetail) => IssueDetail) =>
+    read(ref, (issue) => void hosted.set(ref.key, f(issue)));
+
+  const lists = answer(ctx.host, WS_METHODS.issuesList, (input) => {
+    const query = input.query?.toLowerCase() ?? "";
+    const issues = [...hosted.values()];
+    const entries = issues
+      .map(
+        ({
+          writable: _writable,
+          capabilities: _capabilities,
+          viewerPermissions: _viewerPermissions,
+          states: _states,
+          viewer: _viewer,
+          body: _body,
+          reactions: _reactions,
+          comments: _comments,
+          commentsCursor: _commentsCursor,
+          events: _events,
+          linkedPullRequests: _linkedPullRequests,
+          ...entry
+        }) => entry,
+      )
+      .filter((entry) => input.state === "all" || entry.state.category === input.state)
+      .filter(
+        (entry) =>
+          query.length === 0 || `${entry.displayKey} ${entry.title}`.toLowerCase().includes(query),
+      )
+      .filter(
+        (entry) =>
+          input.labels === undefined ||
+          input.labels.every((name) => entry.labels.some((label) => label.name === name)),
+      );
+    return {
+      viewers: { "github.com": VIEWER },
+      trackers:
+        issues.length === 0
+          ? []
+          : [
+              {
+                tracker: GITHUB_TRACKER,
+                host: "github.com",
+                projectCount: 1,
+                capabilities: issues[0]!.capabilities,
+                configured: true,
+                detail: null,
+              },
+            ],
+      entries,
+      errors: [],
+      nextCursors: {},
+      scopes: issues.slice(0, 1).map((issue) => ({
+        projectId: issue.projectId,
+        tracker: issue.tracker,
+        host: issue.host,
+        scope: issue.scope,
+      })),
+    };
+  });
+  answer(ctx.host, WS_METHODS.issuesDetail, (ref) => read(ref, (issue) => issue));
+  answer(ctx.host, WS_METHODS.issuesSummaries, ({ keys }) =>
+    keys.flatMap((key) => {
+      const issue = hosted.get(key);
+      return issue === undefined ? [] : [issue];
+    }),
+  );
+  answer(ctx.host, WS_METHODS.issuesComments, () => ({ comments: [], nextCursor: null }));
+  answer(ctx.host, WS_METHODS.issuesCandidates, () => ({
+    labels: memoryLabelCandidates,
+    assignees: ["julius", "theo", "maria"].map((login) => ({ ...actor(login), id: login })),
+    truncated: false,
+  }));
+  // The server's threads that link the issue.
+  answer(ctx.host, WS_METHODS.issuesLinkedThreads, (key) => ({
+    threads: shell
+      .current()
+      .threads.filter((row) =>
+        (row.issues ?? []).some((link) => link.scope === key.scope && link.key === key.key),
+      )
+      .map((row) => ({
+        id: row.id,
+        projectId: row.projectId,
+        title: row.title,
+        archivedAt: null,
+        settled: row.settledOverride === "settled",
+      })),
+  }));
+
+  const comments = answer(ctx.host, WS_METHODS.issuesComment, (input) =>
+    edit(input, (issue) => ({
+      ...issue,
+      commentCount: issue.commentCount + 1,
+      comments: [
+        ...issue.comments,
+        {
+          id: `ic-${ctx.idPrefix}-${++ids}`,
+          author: actor(VIEWER),
+          body: input.body,
+          createdAt: NOW,
+          url: null,
+          reactions: [],
+        },
+      ],
+    })),
+  );
+  answer(ctx.host, WS_METHODS.issuesUpdate, (input) =>
+    edit(input, (issue) => ({
+      ...issue,
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.body !== undefined ? { body: input.body } : {}),
+      ...(input.labels !== undefined
+        ? {
+            labels: memoryLabelCandidates
+              .filter((label) => input.labels?.includes(label.name))
+              .map(({ name, color }) => ({ name, color, description: null })),
+          }
+        : {}),
+      ...(input.assignees !== undefined ? { assignees: input.assignees.map(actor) } : {}),
+    })),
+  );
+  answer(ctx.host, WS_METHODS.issuesSetState, (input) =>
+    edit(input, (issue) => {
+      const state = issue.states.find((candidate) => candidate.name === input.state);
+      return state
+        ? { ...issue, state, closedAt: state.category === "closed" ? NOW : null }
+        : issue;
+    }),
+  );
+  answer(ctx.host, WS_METHODS.issuesReact, (input) =>
+    edit(input, (issue) =>
+      input.subjectId === undefined
+        ? { ...issue, reactions: toggleReaction(issue.reactions, input.content, input.reacted) }
+        : {
+            ...issue,
+            comments: issue.comments.map((comment) =>
+              comment.id === input.subjectId
+                ? {
+                    ...comment,
+                    reactions: toggleReaction(comment.reactions, input.content, input.reacted),
+                  }
+                : comment,
+            ),
+          },
+    ),
+  );
+
+  return {
+    lists,
+    comments,
+    hosted,
+    /** Every read from now on fails, as a tracker that went offline. */
+    failReads: () => {
+      failing = true;
+    },
+  };
+};
+
+export type FakeIssues = ReturnType<typeof install>;

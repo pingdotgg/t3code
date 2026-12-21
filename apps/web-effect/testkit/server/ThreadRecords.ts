@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   archivedThreadRecord,
+  issueLinkedThreadRecord,
   settledThreadRecord,
   snoozedThreadRecord,
   unarchivedThreadRecord,
@@ -124,6 +125,13 @@ export const recordChange = (
         threadId: command.threadId,
         type: "thread.unarchived",
         change: (current) => unarchivedThreadRecord(current, now),
+      };
+    case "thread.issue.link":
+    case "thread.issue.unlink":
+      return {
+        threadId: command.threadId,
+        type: "thread.issue-synced",
+        change: (current) => issueLinkedThreadRecord(current, command, now),
       };
     default:
       return undefined;

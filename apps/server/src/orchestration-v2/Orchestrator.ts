@@ -8,6 +8,7 @@ import {
 } from "@t3tools/shared/orchestrationV2QueuedRuns";
 import {
   archivedThreadRecord,
+  issueLinkedThreadRecord,
   settledThreadRecord,
   snoozedThreadRecord,
   unarchivedThreadRecord,
@@ -36,7 +37,7 @@ import {
   usageLimitContinuationChain,
   usageLimitRecoveryResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";
+import { isListedThreadLineage, sameThreadGroup } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -6345,38 +6346,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.issue.link":
-        case "thread.issue.unlink": {
-          const links = thread.issues ?? [];
-          const existing = links.find((link) => threadIssueKeysEqual(link, command));
-          if (command.type === "thread.issue.unlink") {
-            if (!existing) return thread;
-            return {
-              ...thread,
-              issues: links.filter((link) => !threadIssueKeysEqual(link, command)),
-              updatedAt: now,
-            };
-          }
-          if (existing) return thread;
-          return {
-            ...thread,
-            issues: [
-              ...links,
-              {
-                tracker: command.tracker,
-                host: command.host.trim().toLowerCase(),
-                scope: command.scope.trim(),
-                key: command.key.trim(),
-                projectId: command.projectId,
-                url: command.url,
-                displayKey: command.displayKey,
-                title: command.title,
-                source: command.source,
-                linkedAt: DateTime.formatIso(now),
-              },
-            ],
-            updatedAt: now,
-          };
-        }
+        case "thread.issue.unlink":
+          return issueLinkedThreadRecord(thread, command, now);
         case "thread.pull-request-watch.checks-reopen": {
           const linked = threadPullRequestsOf(thread);
           const pushedAt = command.afterPush ? DateTime.formatIso(now) : undefined;
