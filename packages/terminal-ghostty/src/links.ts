@@ -210,12 +210,14 @@ const DOCUTILS_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: (?:\((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\)|D00[0-5]) )`,
   "u",
 );
-// checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
+// Terraform names a file under a folder as given, e.g. `on my dir/main.tf line 3, in resource ...:`.
 // The path runs to the line, spaces included.
 const TERRAFORM_FILE_PATTERN = new RegExp(
   String.raw`(?<=^[│ ]*on )(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])`,
   "u",
 );
+// checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
+// The path runs to the line, spaces included.
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   String.raw`(?<=^possible bashism in )(?!\s)(?:${BARE_CHAR}|[ /])+?(?= line \d+ \()`,
   "u",

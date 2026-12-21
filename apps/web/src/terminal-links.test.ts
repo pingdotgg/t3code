@@ -273,7 +273,8 @@ describe("extractTerminalLinks", () => {
     ['│   on main.tf line 5, in resource "null_resource" "x":', "main.tf", "main.tf:5"],
     ['  on broken.tf line 1, in resource "null_resource" "y":', "broken.tf", "broken.tf:1"],
     ["  on vars.tf line 12:", "vars.tf", "vars.tf:12"],
-  ])("opens the root module file of the Terraform error %j at its line", (line, path, text) => {
+    ['  on my dir/main.tf line 3, in resource "foo" "bar":', "my dir/main.tf", "my dir/main.tf:3"],
+  ])("opens the file of the Terraform error %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + path.length },
@@ -2279,12 +2280,6 @@ describe("extractTerminalLinks", () => {
     [`end of a wrapped string" then "src/my file.ts"`, ["src/my file.ts"]],
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
-  });
-  it("links spaced Terraform error file paths under a folder at their line", () => {
-    const line = '  on my dir/main.tf line 3, in resource "foo" "bar":';
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text: "my dir/main.tf:3", start: 5, end: 19 },
-    ]);
   });
 });
 
