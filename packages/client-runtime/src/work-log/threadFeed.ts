@@ -27,6 +27,7 @@ import {
 } from "./itemDetail.ts";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
+  commandItemFoundNoMatches,
   commandlessCommandLabel,
   workEntryCommandDescription,
   contextCompactionLabel,
@@ -603,7 +604,7 @@ function itemLifecycleStatus(item: OrchestrationV2TurnItem): WorkLogToolLifecycl
     case "completed":
       return "completed";
     case "failed":
-      return "failed";
+      return commandItemFoundNoMatches(item) ? "completed" : "failed";
     case "cancelled":
     case "interrupted":
       return item.toolNonExecutionKind === "declined" ? "declined" : "stopped";

@@ -37,6 +37,7 @@ import {
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
 import { mSource, msg, plural, part } from "gt-i18n";
+import { commandIsLoneSearch } from "./commandLabel.ts";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
 
@@ -373,10 +374,18 @@ function workLogEntryIsToolLike(entry: WorkLogPresentationEntry): boolean {
   return entry.itemType !== undefined && isToolLifecycleItemType(entry.itemType);
 }
 
+// Codex marks any non-zero exit as failed, including a search that matched nothing.
+export function commandItemFoundNoMatches(item: OrchestrationV2TurnItem | undefined): boolean {
+  return (
+    item?.type === "command_execution" && item.exitCode === 1 && commandIsLoneSearch(item.input)
+  );
+}
+
 function workEntryIndicatesToolFailureFromOutput(
   entry: WorkLogPresentationEntry,
   includeCommand: boolean,
 ): boolean {
+  if (commandItemFoundNoMatches(entry.structuredPayload)) return false;
   if (
     entry.tone === "error" ||
     entry.toolLifecycleStatus === "failed" ||

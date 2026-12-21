@@ -2166,6 +2166,20 @@ function withoutShellWrapper(command: string): string {
   return index === tokens.length - 1 ? script?.trim() || trimmed : trimmed;
 }
 
+const SEARCH_PROGRAMS: ReadonlySet<string> = new Set(["rg", "grep", "egrep", "fgrep"]);
+
+// rg, grep and git grep exit 1 when nothing matches. Only a lone search has its
+// exit code, so lists, pipelines and anything else are not counted.
+export function commandIsLoneSearch(command: string): boolean {
+  const script = withoutShellWrapper(command);
+  const split = splitFirstShellCommand(script);
+  if (split.remainingCommand !== null || split.separator !== null) return false;
+  const tokens = tokenizeShellCommand(script);
+  const program = tokens?.[0]?.split(/[\\/]/u).at(-1);
+  if (!tokens || !program) return false;
+  return SEARCH_PROGRAMS.has(program) || (program === "git" && tokens[1] === "grep");
+}
+
 function windowsShellScriptIndex(shell: string, tokens: ReadonlyArray<string>): number | null {
   for (let index = 1; index < tokens.length; index += 1) {
     const option = tokens[index]!.toLowerCase();

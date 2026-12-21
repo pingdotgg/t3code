@@ -163,6 +163,23 @@ describe("workEntryIndicatesToolFailure", () => {
     expect(workEntryIndicatesToolFailure(entry)).toBe(false);
     expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
   });
+
+  it.each([
+    [`rg -n "missing" src`, 2],
+    [`rg -n "missing" src | head -5`, 1],
+    [`cd src && grep -rn "missing" .`, 1],
+    [`cat missing.txt`, 1],
+  ] as const)("still treats %s with exit code %i as a failure", (input, exitCode) => {
+    const entry: WorkLogPresentationEntry = {
+      ...base,
+      tone: "tool",
+      itemType: "command_execution",
+      toolLifecycleStatus: "failed",
+      command: input,
+      structuredPayload: commandItem({ input, status: "failed", exitCode }),
+    };
+    expect(workEntryIndicatesToolFailure(entry)).toBe(true);
+  });
 });
 
 describe("resolveWorkEntryToolPresentation", () => {
