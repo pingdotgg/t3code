@@ -474,8 +474,10 @@ export function isUnreadThread(thread: SidebarThread): boolean {
   return hasUnseenCompletion(thread);
 }
 
+/** client-runtime's isThreadWorking: a request waiting on someone moves the thread out of Working. */
 export function isWorking(thread: SidebarThread): boolean {
-  if (thread.hasPendingApproval) return false;
+  if (thread.hasPendingApproval || thread.pendingSubagentRequest != null) return false;
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   return (
     thread.status === "preparing" || RUN_ACTIVE.has(thread.status) || thread.status === "waiting"
   );

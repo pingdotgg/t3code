@@ -145,6 +145,19 @@ describe("active order", () => {
     assert.deepStrictEqual(order, ["dropped", "returned"]);
   });
 
+  it("moves a running thread out of Working while it waits on a request, as apps/web", () => {
+    const working = (fields: object) =>
+      partitionThreads({
+        threads: [thread("running", "thread-1", fields)],
+        projectScope: [],
+        workingShelf: true,
+        now: "2026-12-07T00:00:00.000Z",
+      }).working.map((row) => row.id);
+    assert.deepStrictEqual(working({}), ["thread-1"]);
+    assert.deepStrictEqual(working({ pendingGuestMessageCount: 1 }), []);
+    assert.deepStrictEqual(working({ pendingSubagentRequest: "approval" }), []);
+  });
+
   it("lists thread groups above ungrouped threads in Active and Snoozed, as apps/web (#51400)", () => {
     const group = { id: "g1", name: "Launch" };
     const keyed = (id: string, key: string, fields: object = {}) =>
