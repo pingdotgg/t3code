@@ -8,6 +8,7 @@ import {
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceRecorder,
+  type VoiceRecordingHandler,
 } from "./controller.ts";
 import { msg, mSource } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
@@ -172,6 +173,29 @@ describe("environment voice input", () => {
     ]);
     expect(harness.recorder.record).toHaveBeenCalledOnce();
     expect(harness.commits[0]?.text).toBe("updated recovered text");
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+  });
+
+  it("keeps a raw recording that could not be attached so retry can attach it", async () => {
+    const attach = vi
+      .fn<VoiceRecordingHandler>()
+      .mockRejectedValueOnce(new Error("copy failed"))
+      .mockResolvedValueOnce(undefined);
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getRecordingHandler: () => attach,
+    });
+    await harness.controller.start();
+    await harness.controller.stop();
+    expect(harness.controller.currentState.phase).toBe("error");
+    expect(harness.deleted).toEqual([]);
+
+    await harness.controller.start();
+    expect(harness.recorder.record).toHaveBeenCalledOnce();
+    expect(attach.mock.calls.map(([uri]) => uri)).toEqual([
+      "file:///voice.m4a",
+      "file:///voice.m4a",
+    ]);
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 
