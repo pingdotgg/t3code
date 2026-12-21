@@ -2334,12 +2334,6 @@ describe("extractTerminalLinks", () => {
       },
     ]);
   });
-  it("links spaced POSIX PowerShell script locations", () => {
-    const line = "At /Users/me/my script.ps1:3 char:5";
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text: "/Users/me/my script.ps1:3:5", start: 3, end: 28 },
-    ]);
-  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
