@@ -6181,6 +6181,7 @@ interface ClaudeLiveQueryContext {
   openedPermissionMode: PermissionMode;
   readonly resumed: boolean;
   receivedInit: boolean;
+  readonly canRetryMcp: boolean;
   // Init listed a server still connecting or needing a sign-in; a result checks which it was.
   checkMcpStartup: boolean;
   // From system/init; feature-detects control requests such as MCP Apps.
@@ -6878,13 +6879,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
   ) {
-    const launchValue = launchArgSettings?.env?.ENABLE_TOOL_SEARCH;
-    if (!stalledMcpServers.size && typeof launchValue === "string")
-      return { toolSearchOverride: claudeToolSearchOverride(launchValue), allowMcpRetry: false };
     const { readEnv, envSources } = yield* readSettingsSnapshot(cwd, launchArgSettings);
     return {
       toolSearchOverride: claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH")),
-      allowMcpRetry: stalledMcpServers.size > 0 && !envSources.some(hasMcpWait),
+      allowMcpRetry: !envSources.some(hasMcpWait),
     };
   });
   // Claude Code connects Chrome in SDK sessions only when asked at startup. With browser access on
@@ -10538,6 +10536,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 // failures don't tell us a command stalled. Older CLIs reject stdin setup.
                 if (status.status === "connected") stalledMcpServers.delete(key);
                 else if (
+                  liveQuery.canRetryMcp &&
                   status.status === "failed" &&
                   status.error?.includes("connection timed out") &&
                   version &&
@@ -16119,7 +16118,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const now = yield* Clock.currentTimeMillis;
           for (const [key, until] of stalledMcpServers)
             if (until <= now) stalledMcpServers.delete(key);
-          const canRetry = allowMcpRetry && !hasMcpWait(turnInput.runtimePolicy.environment);
+          const canRetryMcp = allowMcpRetry && !hasMcpWait(turnInput.runtimePolicy.environment);
           // After MCP setup, restore the launch or resume label until Claude's first message.
           const openPhase = shouldResume ? "resume" : "launch";
           // Read right before opening so an update during startup counts too.
@@ -16132,11 +16131,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   providerSessionId: input.providerSessionId,
                   options: queryOptions,
                   mcpSession,
-                  ...(canRetry && {
-                    forgetMcpTimeouts: () => stalledMcpServers.clear(),
-                    retryMcpInBackground: (name) =>
-                      stalledMcpServers.has(startupKey(queryOptions, program, name)),
-                  }),
+                  ...(canRetryMcp &&
+                    stalledMcpServers.size > 0 && {
+                      forgetMcpTimeouts: () => stalledMcpServers.clear(),
+                      retryMcpInBackground: (name) =>
+                        stalledMcpServers.has(startupKey(queryOptions, program, name)),
+                    }),
                   ...(turnInput.resume ? { resume: true } : {}),
                   onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
                 })
@@ -16204,6 +16204,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             openedPermissionMode: queryOptions.permissionMode,
             resumed: shouldResume,
             receivedInit: false,
+            canRetryMcp,
             checkMcpStartup: false,
             capabilities: new Set(),
             claudeCodeVersion: undefined,
