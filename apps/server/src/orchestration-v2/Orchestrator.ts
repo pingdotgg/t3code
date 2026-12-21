@@ -16492,6 +16492,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       { messageRoles: ["user"], delegatedTaskMessagesOnly: true },
     );
 
+  const progressWithOutcomes = (
+    child: Parameters<typeof delegatedTaskProgress>[0],
+    options?: Parameters<typeof delegatedTaskProgress>[1],
+  ) => {
+    const progress = delegatedTaskProgress(
+      {
+        ...child,
+        runs: child.runs.map((run) => {
+          const outcome = runOutcome(run);
+          return outcome === run.status ? run : { ...run, status: outcome };
+        }),
+      },
+      options,
+    );
+    const resultRun =
+      progress.resultRun === undefined
+        ? undefined
+        : (child.runs.find((run) => run.id === progress.resultRun?.id) ?? progress.resultRun);
+    return { ...progress, resultRun };
+  };
+
   const readDelegatedChildControls = Effect.fn("Orchestrator.readDelegatedChildControls")(
     function* (
       childThreadId: ThreadId,
@@ -16518,14 +16539,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           windowSize: DELEGATED_CHILD_RUN_WINDOW,
         }),
       );
-      const progress = delegatedTaskProgress(controls, options);
+      const progress = progressWithOutcomes(controls, options);
       // The latest result may have ended before the runs read above; then read them all.
       if (
         controls.runsFloor !== undefined &&
         (progress.resultRun === undefined || !ranSince(progress.resultRun, controls.runsFloor))
       ) {
         const all = yield* withHeldMessages(yield* readAllDelegatedChildControls(childThreadId));
-        return { controls: all, progress: delegatedTaskProgress(all, options) };
+        return { controls: all, progress: progressWithOutcomes(all, options) };
       }
       return { controls, progress };
     },
@@ -18706,13 +18727,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const run = delegatedTaskResultRun(runs);
         if (
           run === undefined ||
-          delegatedTaskTerminalStatus(run.status) === null ||
+          delegatedTaskTerminalStatus(runOutcome(run)) === null ||
           delegatedTaskAwaitsWork(runs, child)
         )
           return true;
         return yield* childAwaitsRestartContinuation(runs, run);
       }
-      const progress = delegatedTaskProgress(child);
+      const progress = progressWithOutcomes(child);
       if (progress.state !== "result_available") return true;
       if (progress.resultRun === undefined) return false;
       return yield* childAwaitsRestartContinuation(child.runs, progress.resultRun);
@@ -18787,41 +18808,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             candidate.childThreadId === command.threadId &&
             isOrchestrationV2WorkActive(candidate.status),
         );
-        const child = yield* projectionStore
-          .getThreadRecords(
-            command.threadId,
-            ["runs", "messages", "subagents", "providerThreads"],
-            { messageRoles: ["user"] },
-          )
-          .pipe(mapDispatchError(command));
-        const followUpRun = child.runs
-          .filter((run) => run.delegatedTaskId === input.taskId)
-          .toSorted((a, b) => b.ordinal - a.ordinal)[0];
-        let unsettled = false;
-        if (followUpRun === undefined) {
-          const progress = progressAfterTurn(child);
-          unsettled =
-            child.thread.forkedFrom?.type === "node" &&
-            child.thread.forkedFrom.nodeId === input.taskId &&
-            (progress.state !== "result_available" ||
-              (progress.resultRun !== undefined &&
-                (yield* childAwaitsRestartContinuation(child.runs, progress.resultRun).pipe(
-                  mapDispatchError(command),
-                ))));
-        } else {
-          const taskRuns = delegatedTaskRuns(child, input.taskId);
-          const taskResultRun = delegatedTaskResultRun(taskRuns);
-          unsettled =
-            delegatedTaskTerminalStatus(runOutcome(followUpRun)) === null ||
-            delegatedTaskAwaitsWork(taskRuns, child) ||
-            (taskResultRun !== undefined &&
-              (yield* childAwaitsRestartContinuation(taskRuns, taskResultRun).pipe(
-                mapDispatchError(command),
-              )));
-        }
         yield* threadDispatch.withLock(
           command.threadId,
           Effect.gen(function* () {
+            const childBefore = yield* projectionStore
+              .getThreadRecords(
+                command.threadId,
+                ["runs", "messages", "subagents", "providerThreads"],
+                { messageRoles: ["user"] },
+              )
+              .pipe(mapDispatchError(command));
+            const followUpRunBefore = childBefore.runs
+              .filter((run) => run.delegatedTaskId === input.taskId)
+              .toSorted((a, b) => b.ordinal - a.ordinal)[0];
+            let unsettled = false;
+            if (followUpRunBefore === undefined) {
+              const progress = progressAfterTurn(childBefore);
+              unsettled =
+                childBefore.thread.forkedFrom?.type === "node" &&
+                childBefore.thread.forkedFrom.nodeId === input.taskId &&
+                (progress.state !== "result_available" ||
+                  (progress.resultRun !== undefined &&
+                    (yield* childAwaitsRestartContinuation(
+                      childBefore.runs,
+                      progress.resultRun,
+                    ).pipe(mapDispatchError(command)))));
+            } else {
+              const taskRuns = delegatedTaskRuns(childBefore, input.taskId);
+              const taskResultRun = delegatedTaskResultRun(taskRuns);
+              unsettled =
+                taskResultRun === undefined ||
+                delegatedTaskTerminalStatus(runOutcome(taskResultRun)) === null ||
+                delegatedTaskAwaitsWork(taskRuns, childBefore) ||
+                (yield* childAwaitsRestartContinuation(taskRuns, taskResultRun).pipe(
+                  mapDispatchError(command),
+                ));
+            }
             // Hold intake closed until descendants stop and this thread's Stop commits.
             yield* input.stopDescendants((command) =>
               commandThreadId(command) === input.command.threadId

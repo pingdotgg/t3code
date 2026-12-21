@@ -736,6 +736,12 @@ it.effect.each([
     turnStatus: "completed" as const,
     settledStatus: "interrupted" as const,
   },
+  {
+    name: "waiting with lost background work before its restart continuation runs",
+    cutStatus: "waiting" as const,
+    turnStatus: "completed" as const,
+    settledStatus: "interrupted" as const,
+  },
 ] as const)(
   "task_cancel stops a delegated child $name before its restart continuation runs",
   ({ cutStatus, turnStatus, settledStatus }) =>
@@ -840,8 +846,8 @@ it.effect.each([
                 ...childRun,
                 status: cutStatus,
                 startedAt: childRun.startedAt ?? now,
-                completedAt: now,
-                ...(cutStatus === "completed"
+                completedAt: cutStatus === "waiting" ? null : now,
+                ...(cutStatus === "completed" || cutStatus === "waiting"
                   ? {
                       restartCancelledBackgroundWork: [
                         { kind: "subagent" as const, label: "Background worker" },

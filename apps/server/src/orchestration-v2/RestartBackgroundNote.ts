@@ -280,7 +280,7 @@ export function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
 export function runOutcome(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork">,
 ): OrchestrationV2Run["status"] {
-  return (run.status === "completed" || run.status === "cancelled") &&
+  return (run.status === "completed" || run.status === "waiting" || run.status === "cancelled") &&
     (run.restartCancelledBackgroundWork ?? []).some(isAwaitedWork)
     ? "interrupted"
     : run.status;
@@ -390,7 +390,7 @@ export function delegatedTaskResultRun(
   );
   // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
   const executing = awaited.find((run) =>
-    ["preparing", "starting", "running", "waiting"].includes(run.status),
+    ["preparing", "starting", "running", "waiting"].includes(runOutcome(run)),
   );
   return executing ?? awaited.find((run) => run.status === "queued") ?? awaited[0] ?? taskRuns[0];
 }
