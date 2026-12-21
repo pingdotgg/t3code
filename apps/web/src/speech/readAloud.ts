@@ -66,6 +66,7 @@ function systemPlayback(
 
 // Each one moves the media clock or starts or stops it.
 const CLOCK_EVENTS = ["play", "playing", "pause", "seeked", "ratechange", "waiting"] as const;
+const STREAMED_AUDIO_MIME = "audio/mpeg";
 
 const environmentReadAloud = createEnvironmentReadAloud({
   connection: readPreparedConnection,
@@ -82,10 +83,11 @@ export const readAloudController = createReadAloudController(
     const audio = new Audio();
     // CORS mode, like the environment's API requests, so the waveform can read what plays.
     audio.crossOrigin = "anonymous";
-    audio.src = speech.url;
     audio.defaultPlaybackRate = audio.playbackRate = speech.rate(settings.speed);
     // Where in the speech the element's audio starts, once a seek opened it again.
     let opensAt = 0;
+    let openingAt: number | null = null;
+    let closeStream = openStreamedAudio(audio, speech.url);
     let done: () => void = () => {};
     const finished = new Promise<void>((resolve, reject) => {
       done = resolve;
@@ -125,6 +127,7 @@ export const readAloudController = createReadAloudController(
       stop: () => {
         if (timed) for (const type of CLOCK_EVENTS) audio.removeEventListener(type, timed.refresh);
         timed?.stop();
+        closeStream();
         audio.pause();
         audio.removeAttribute("src");
         audio.load();
@@ -135,13 +138,17 @@ export const readAloudController = createReadAloudController(
       seek: (at) => {
         const seconds = timed?.secondsAt(at);
         if (seconds === undefined) return false;
-        if (seekable(audio, seconds - opensAt)) audio.currentTime = seconds - opensAt;
-        else {
+        if (seekable(audio, seconds - opensAt)) {
+          openingAt = null;
+          audio.currentTime = seconds - opensAt;
+        } else if (openingAt !== seconds || audio.readyState > 0) {
           // A live stream ignores seeks beyond what the browser can seek; the environment opens
           // the audio there instead.
           const playing = !audio.paused;
           opensAt = seconds;
-          audio.src = speech.urlAt(seconds);
+          openingAt = seconds;
+          closeStream();
+          closeStream = openStreamedAudio(audio, speech.urlAt(seconds));
           if (playing) void play().catch(() => {});
         }
         timed?.refresh();
@@ -163,4 +170,74 @@ function seekable(audio: HTMLAudioElement, seconds: number) {
   for (let index = 0; index < audio.seekable.length; index++)
     if (audio.seekable.start(index) <= seconds && seconds <= audio.seekable.end(index)) return true;
   return false;
+}
+
+// Chrome treats chunked audio/mpeg without Content-Length as non-seekable; streaming through
+// MediaSource keeps buffered audio seekable in memory instead of reopening the HTTP stream.
+function openStreamedAudio(audio: HTMLAudioElement, url: string) {
+  if (typeof MediaSource === "undefined" || !MediaSource.isTypeSupported(STREAMED_AUDIO_MIME)) {
+    audio.src = url;
+    return () => {};
+  }
+  const controller = new AbortController();
+  const { signal } = controller;
+  const source = new MediaSource();
+  const objectUrl = URL.createObjectURL(source);
+  const wait = (target: EventTarget, event: string) =>
+    new Promise<void>((resolve) => {
+      if (signal.aborted) return resolve();
+      const finish = () => {
+        target.removeEventListener(event, finish);
+        signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      target.addEventListener(event, finish, { once: true });
+      signal.addEventListener("abort", finish, { once: true });
+    });
+  const opened = (
+    source.readyState === "open" ? Promise.resolve() : wait(source, "sourceopen")
+  ).then(() => URL.revokeObjectURL(objectUrl));
+  const pending = fetch(url, { signal, mode: "cors", credentials: "same-origin" });
+  audio.src = objectUrl;
+  const fail = async () => {
+    await opened;
+    if (!signal.aborted && source.readyState === "open") {
+      try {
+        source.endOfStream("network");
+      } catch {
+        // SourceBuffer may still be updating or MediaSource already closed.
+      }
+    }
+  };
+  void (async () => {
+    try {
+      const response = await pending;
+      if (!response.ok || !response.body) return await fail();
+      await opened;
+      if (signal.aborted || source.readyState !== "open") return;
+      const buffer = source.addSourceBuffer(STREAMED_AUDIO_MIME);
+      const reader = response.body.getReader();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value.byteLength) continue;
+          if (buffer.updating) await wait(buffer, "updateend");
+          if (signal.aborted || source.readyState !== "open") return;
+          buffer.appendBuffer(value);
+          await wait(buffer, "updateend");
+        }
+        if (buffer.updating) await wait(buffer, "updateend");
+        if (!signal.aborted && source.readyState === "open") source.endOfStream();
+      } finally {
+        void reader.cancel().catch(() => {});
+      }
+    } catch {
+      if (!signal.aborted) await fail();
+    }
+  })();
+  return () => {
+    controller.abort();
+    URL.revokeObjectURL(objectUrl);
+  };
 }
