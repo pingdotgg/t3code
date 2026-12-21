@@ -97,6 +97,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { AtomRegistry } from "effect/reactivity";
 
 import {
   type DraftContext,
@@ -133,6 +134,14 @@ import {
   MAX_STASH_ENTRIES,
   PROMPT_STASH_STORAGE_KEY,
 } from "../components/composer/appsWebDraftImport.ts";
+import {
+  isEmptyDraftContext,
+  readDraftContext,
+  removeDraftContext,
+  writeDraftContext,
+} from "../components/composer/draftContext.ts";
+import { hasPendingKeys, movePendingKeys } from "../components/composer/pendingKeys.ts";
+import { hasReviewComments, moveReviewComments } from "../components/composer/reviewComments.ts";
 import type { UploadedAttachment } from "../model.ts";
 import * as Environments from "./Environments.ts";
 import { welcomeGuidesInstance } from "../components/onboarding/welcomeLogic.ts";
@@ -2528,13 +2537,30 @@ const make = Effect.gen(function* () {
     voice,
     loadDraft: (key) => Effect.sync(() => Option.fromNullishOr(readStoredDraft(key))),
     saveDraft,
+    // apps/web's moveComposerContent: every part of the draft goes, unless `to` holds its own.
     moveDraft: Effect.fn("ComposerApi.moveDraft")(function* (from: string, to: string) {
+      const registry = Option.getOrNull(yield* Effect.serviceOption(AtomRegistry.AtomRegistry));
+      const holds = (key: string) =>
+        hasDraftContent(readStoredDraft(key)) ||
+        !isEmptyDraftContext(readDraftContext(key)) ||
+        (registry !== null && (hasReviewComments(registry, key) || hasPendingKeys(registry, key)));
+      if (from === to || !holds(from) || holds(to)) return;
       const draft = readStoredDraft(from);
-      if (!hasDraftContent(draft) || hasDraftContent(readStoredDraft(to))) return;
-      if (!(yield* writeDraft(to, draft))) return;
-      draftBaselines.set(to, draft);
-      yield* draftStore(from).remove;
-      draftBaselines.set(from, null);
+      if (hasDraftContent(draft)) {
+        if (!(yield* writeDraft(to, draft))) return;
+        draftBaselines.set(to, draft);
+        yield* draftStore(from).remove;
+        draftBaselines.set(from, null);
+      }
+      const context = readDraftContext(from);
+      if (!isEmptyDraftContext(context)) {
+        writeDraftContext(to, context);
+        yield* removeDraftContext(from);
+      }
+      if (registry !== null) {
+        moveReviewComments(registry, from, to);
+        movePendingKeys(registry, from, to);
+      }
     }),
     persistDraft,
     listStash: readStash,

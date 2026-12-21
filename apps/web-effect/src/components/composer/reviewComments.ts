@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Atom } from "effect/reactivity";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 import { Command, Component, UiAtom } from "effect/ui";
 
 import { storedAtom } from "../../lib/storage.ts";
@@ -29,6 +29,21 @@ export const DraftReviewComments = UiAtom.family(reviewCommentsAtom, {
   name: "DraftReviewComments",
   schema: ReviewComments,
 });
+
+export const hasReviewComments = (registry: AtomRegistry.AtomRegistry, key: string) =>
+  registry.get(reviewCommentsAtom(key)).length > 0;
+
+/** A moved thread's comments go to the draft it continues as, unless that draft holds its own. */
+export const moveReviewComments = (
+  registry: AtomRegistry.AtomRegistry,
+  from: string,
+  to: string,
+) => {
+  const comments = registry.get(reviewCommentsAtom(from));
+  if (comments.length === 0 || hasReviewComments(registry, to)) return;
+  registry.set(reviewCommentsAtom(to), comments);
+  registry.set(reviewCommentsAtom(from), []);
+};
 
 /** The composer storage key of a thread's draft, which panels on the thread read comments by. */
 export const threadReviewCommentsKey = (environmentId: EnvironmentId, threadId: ThreadId) =>

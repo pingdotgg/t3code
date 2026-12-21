@@ -50,6 +50,7 @@ import {
 } from "../model.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
+import * as ComposerApi from "../services/ComposerApi.ts";
 import * as Environments from "../services/Environments.ts";
 import * as OnboardingApi from "../services/OnboardingApi.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
@@ -259,6 +260,36 @@ const documentTitle = (model: AppState) => {
     }),
     desktop: isElectron,
   });
+};
+
+/**
+ * apps/web's subscribeMovedComposerDrafts: a thread that moved to another machine takes its
+ * unsent draft along, whether or not it is on screen, unless that machine is switched off.
+ */
+const movedThreadDrafts = (model: AppState) => {
+  const turnedOff = new Set(
+    model.environments.flatMap((env) => (env.enabled === false ? [env.environmentId] : [])),
+  );
+  const moves = model.threads.flatMap((thread) => {
+    const handoff = thread.handoff;
+    if (handoff?.state !== "departed" || turnedOff.has(handoff.environmentId)) return [];
+    return [
+      {
+        from: threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+        to: threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
+      },
+    ];
+  });
+  return (
+    moves.length > 0 &&
+    Subscription.make("moved-thread-drafts", JSON.stringify(moves), () =>
+      Stream.fromEffect(
+        Effect.flatMap(ComposerApi.ComposerApi, (api) =>
+          Effect.forEach(moves, ({ from, to }) => api.moveDraft(from, to), { discard: true }),
+        ),
+      ).pipe(Stream.drain),
+    )
+  );
 };
 
 /** The open thread's own load, while the shells do not list it and the tag filter shows it. */
@@ -2120,6 +2151,7 @@ export const AppNoDeps = Html.component({
         visitTracker(model),
         unlistedThread(model),
         tagHiddenThread(model),
+        movedThreadDrafts(model),
         Subscription.make(
           "desktop-menu",
           Stream.unwrap(

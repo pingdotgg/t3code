@@ -28,6 +28,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -38,6 +39,8 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContex
 
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import * as ComposerApi from "./ComposerApi.ts";
+import { readDraftContext, writeDraftContext } from "../components/composer/draftContext.ts";
+import { DraftPendingKeys } from "../components/composer/pendingKeys.ts";
 import {
   APPS_WEB_STASH_KEY,
   appsWebPromptStash,
@@ -730,7 +733,24 @@ it.effect(
       yield* composer.moveDraft("busy", "taken");
       assert.strictEqual(ComposerApi.readStoredDraft("busy")?.text, "mine");
       assert.strictEqual(ComposerApi.readStoredDraft("taken")?.text, "theirs");
-    }),
+
+      // Its context and pasted keys go too, even with no text beside them.
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const mention = { threadId: ThreadId.make("thread-x"), title: "Other thread" };
+      writeDraftContext("keys", { annotations: [], threadMentions: [mention], replyTo: null });
+      const pasted = {
+        id: 1,
+        name: "OPENAI_API_KEY",
+        value: Redacted.make("sk-fake-0123456789"),
+        text: Redacted.make("OPENAI_API_KEY=sk-fake-0123456789"),
+      };
+      registry.set(DraftPendingKeys.family("keys"), [pasted]);
+      yield* composer.moveDraft("keys", "moved");
+      assert.deepStrictEqual(readDraftContext("moved").threadMentions, [mention]);
+      assert.deepStrictEqual(readDraftContext("keys").threadMentions, []);
+      assert.deepStrictEqual(registry.get(DraftPendingKeys.family("moved")), [pasted]);
+      assert.deepStrictEqual(registry.get(DraftPendingKeys.family("keys")), []);
+    }).pipe(Effect.provide(AtomRegistry.layer)),
 );
 
 it("files up to 2 GiB attach on this machine and over Tailscale, the usual cap elsewhere, as apps/web", () => {
