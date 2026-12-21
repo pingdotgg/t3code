@@ -8,7 +8,7 @@ interface MarkdownAstNode {
   children?: MarkdownAstNode[];
 }
 
-export const GITHUB_ALERT_MARKER_PREFIX = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i;
+const GITHUB_ALERT_MARKER_PREFIX = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i;
 export const GITHUB_ALERT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\r\n|\r|\n|$)/i;
 
 const LIST_PREFIX = /^(?:[ \t]{0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+)*/;
