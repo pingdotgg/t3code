@@ -764,35 +764,57 @@ describe("DocumentText", () => {
       const path = NodePath.join(config.attachmentsDir, "cursor-shape.ipynb");
       // TERM=xterm-256color tput Ss 2 writes ESC [ 2 SP q.
       const cursorStyle = "\u001b[2 q";
+      // UTF-8 curly quotes read as latin-1 hold U+009D and U+009C, an 8-bit OSC and its end.
+      const misdecoded = Buffer.from("“blue”\nERROR: 42 failures\n“green”").toString("latin1");
+      // The color escape cancels the unfinished CSI before the image, so the label stays whole.
+      const canceled = "\u009b1\u001b[32m\u001bPq\n#0\u001b\\FAIL: 42 tests";
       const outputs = [
-        { output_type: "stream", name: "stdout", text: ["\u001b[2", " qBuild passed\n"] },
+        // A sixel image is a DCS payload that spans lines.
+        {
+          output_type: "stream",
+          name: "stdout",
+          text: ["\u001b[2", " qBuild\u001bPq\n#0\u001b\\ passed\n"],
+        },
         // xterm's smacs and rmacs select and restore the character set.
         {
           output_type: "stream",
           name: "stdout",
           text: ["Latency: \u001b(", "042.3\u001b(B ms\n"],
         },
-        { output_type: "display_data", data: { "text/plain": "\u009b2 qReport ready\n" } },
+        {
+          output_type: "display_data",
+          data: { "text/plain": "\u009b2 qReport\u001bPq#0\n#0!10~\u001b\\ ready\n" + canceled },
+        },
         {
           output_type: "error",
           ename: "ValueError",
           evalue: "bad value",
-          traceback: [cursorStyle + "Check input"],
+          traceback: [cursorStyle + "Check\u001b_Ga=T;\nfoo\u001b\\ input\n", canceled],
         },
         { output_type: "stream", name: "stdout", text: "\u001b[32mExisting green text\u001b[0m" },
       ];
       NodeFS.writeFileSync(
         path,
-        JSON.stringify({ cells: [{ cell_type: "code", source: "build()", outputs }] }),
+        JSON.stringify({
+          cells: [
+            { cell_type: "code", source: "build()", outputs },
+            {
+              cell_type: "code",
+              source: "report()",
+              outputs: [{ output_type: "display_data", data: { "text/plain": misdecoded } }],
+            },
+          ],
+        }),
       );
-      const previous = path + "-v8.txt";
+      const previous = path + "-v9.txt";
       const current = extractedTextPath(path);
       NodeFS.writeFileSync(previous, "Build passed\nLatency: .3 ms\nReport ready\n");
       const expected =
-        "Output:\nBuild passed\nLatency: 42.3 ms\nReport ready\nValueError: bad value\nCheck input\nExisting green text";
+        "Output:\nBuild passed\nLatency: 42.3 ms\nReport ready\nFAIL: 42 tests\nValueError: bad value\nCheck input\nFAIL: 42 tests\nExisting green text";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".ipynb"))).toContain(expected);
       expect(yield* documents.ensure(path)).toBe(current);
       expect(NodeFS.readFileSync(current, "utf8")).toContain(expected);
+      expect(NodeFS.readFileSync(current, "utf8")).toContain("ERROR: 42 failures");
       expect(attachmentStoragePaths(path)).toContain(previous);
     }).pipe(Effect.provide(layer)),
   );
