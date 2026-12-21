@@ -1532,7 +1532,7 @@ it.effect("a task naming another driver there never runs its model on the parent
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("forwards worktree isolation to a linked environment with startFromOrigin", () =>
+it.effect("delegations stay in the peer project root unless worktree isolation is asked for", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const thread = yield* makeBoxThread;
@@ -1556,6 +1556,17 @@ it.effect("forwards worktree isolation to a linked environment with startFromOri
         baseRef: "origin/main",
         startFromOrigin: true,
       });
+
+      // Explicit, so a peer whose own new threads default to a worktree does not make one here.
+      for (const isolation of [{ isolation: "shared" }, {}]) {
+        const inPlace = yield* a.call("delegate_task", {
+          task: "Inspect the repo in place.",
+          target: { environmentId: box.environmentId },
+          ...isolation,
+        });
+        expect(inPlace.isError, JSON.stringify(inPlace.content)).toBe(false);
+        expect(yield* Ref.get(thread.workspaceStrategy)).toEqual({ type: "root" });
+      }
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
