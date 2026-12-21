@@ -6,6 +6,17 @@ void new Promise((resolve) => {
       ? cut.slice(0, -2)
       : cut;
   };
+  const findTitle = () => {
+    const el = document.documentElement;
+    if (el?.namespaceURI === "http://www.w3.org/2000/svg" && el.localName === "svg") {
+      for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
+        if (child.namespaceURI === "http://www.w3.org/2000/svg" && child.localName === "title")
+          return child;
+      }
+      return null;
+    }
+    return document.getElementsByTagNameNS("http://www.w3.org/1999/xhtml", "title")[0] ?? null;
+  };
   const changed = () => truncate(document.title) !== __reported__;
   if (changed()) return resolve();
   let head;
@@ -18,7 +29,7 @@ void new Promise((resolve) => {
     } else if (
       head !== document.head ||
       root !== document.documentElement ||
-      title !== document.querySelector("title")
+      title !== findTitle()
     ) {
       observe();
     }
@@ -28,7 +39,7 @@ void new Promise((resolve) => {
     observer.observe(document, { childList: true });
     root = document.documentElement;
     head = document.head;
-    title = document.querySelector("title");
+    title = findTitle();
     if (root) observer.observe(root, { childList: true });
     if (head) observer.observe(head, { subtree: true, childList: true, characterData: true });
     if (title && !head?.contains(title)) {
