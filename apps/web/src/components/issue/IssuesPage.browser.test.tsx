@@ -321,36 +321,47 @@ describe("IssuesPage selection", () => {
     expect(renderCount).toBe(rendersAfterHover);
   });
 
-  it("refreshes itself unless a machine that has answered is reconnecting", async () => {
+  it("waits for a machine that connects, unless it failed to before its first answer", async () => {
     using setupState = setup();
     const { registry } = setupState;
     state.search = { who: "all", status: "open" };
-    const page = issuePage("7", "First issue", "next");
-    const saved = { ...page, saved: true };
+    const live = issuePage("7", "First issue", "next");
+    const saved = { ...live, saved: true };
     using _timers = fakeTimers();
-    await using _screen = await render(
+    await using screen = await render(
       <RegistryContext value={registry}>
         <IssuesPage />
       </RegistryContext>,
     );
-    const refreshesOnReturn = async (
-      connectionState: WorkspaceEnvironment["connectionState"],
-      answer: IssueListResult,
-    ) => {
+    const button = screen.getByRole("button", { name: "Refresh issues" });
+    const cases: ReadonlyArray<
+      [WorkspaceEnvironment["connectionState"], string | null, IssueListResult, boolean]
+    > = [
+      ["connected", null, live, true],
+      ["connecting", null, saved, false],
+      ["reconnecting", null, saved, false],
+      ["reconnecting", "Down", saved, true],
+      ["reconnecting", null, live, false],
+      ["reconnecting", "Down", live, false],
+      ["error", "Refused", live, true],
+      ["offline", null, saved, true],
+    ];
+    for (const [connectionState, connectionError, answer, settled] of cases) {
       state.reload.mockClear();
       await act(() => {
-        registry.set(connections, [{ environmentId, connectionState }]);
+        registry.set(connections, [{ environmentId, connectionState, connectionError }]);
         registry.set(answers, [[environmentId, answer]]);
       });
       await act(() => vi.advanceTimersByTime(LIVE_REFRESH_MIN_INTERVAL_MS));
       await act(() => window.dispatchEvent(new Event("focus")));
-      return state.reload.mock.calls.length;
-    };
-    expect(await refreshesOnReturn("connected", page)).toBe(1);
-    expect(await refreshesOnReturn("reconnecting", page)).toBe(0);
-    expect(await refreshesOnReturn("connecting", saved)).toBe(0);
-    // One that is down since the start would keep every other machine from refreshing.
-    expect(await refreshesOnReturn("reconnecting", saved)).toBe(1);
-    expect(await refreshesOnReturn("connected", page)).toBe(1);
+      const seen = [
+        state.reload.mock.calls.length === 1,
+        !button.element().hasAttribute("disabled"),
+      ];
+      expect(seen, `${connectionState}, ${connectionError}, ${"saved" in answer}`).toEqual([
+        settled,
+        settled,
+      ]);
+    }
   });
 });

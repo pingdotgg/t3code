@@ -263,17 +263,26 @@ export function IssuesPage() {
     connections.filter((connection) => targetIds.has(connection.environmentId)),
   );
   const targets = eligibleTargets.filter((target) => !leftOut.has(target.environmentId));
-  const list = useIssueList(targets);
-  // A saved list settles at once, but a machine that connects, or comes back after it has answered,
-  // is still loading. One that has not answered since the start would hold up the others for hours.
-  const connecting = list.answers.some(([environmentId, answer]) => {
-    const state = connections.find((each) => each.environmentId === environmentId)?.connectionState;
-    return state === "connecting" || (state === "reconnecting" && !("saved" in answer));
-  });
+  const read = useIssueList(targets);
+  // A saved list settles while its machine connects. It counts as loading then, as without one, but
+  // not once connecting has failed before the first answer: a machine that is down holds up no other.
+  const list = {
+    ...read,
+    isPending:
+      read.isPending ||
+      read.answers.some(([environmentId, answer]) =>
+        connections.some(
+          (each) =>
+            each.environmentId === environmentId &&
+            (each.connectionState === "connecting" || each.connectionState === "reconnecting") &&
+            (each.connectionError === null || !("saved" in answer)),
+        ),
+      ),
+  };
   // Refreshing a list still loading would cancel it and start over, losing the scopes already read.
   useLiveRefresh(
     () => {
-      if (!list.isPending && !connecting) list.reload();
+      if (!list.isPending) list.reload();
     },
     { key: JSON.stringify(targets) },
   );
