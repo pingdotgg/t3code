@@ -83,6 +83,18 @@ later keeps its notice in the file that holds it.
   the turn of the thread that last used the desktop, ending its batch with `stopped: "steer"` (not a
   stop, so the turn may go on), or starts a thread in the scratch project. The pill's status follows
   that thread's runs from `run.updated` events, which queue behind a running batch like any request.
+- **Volatile speech is never final, and result gaps are not silence.** Apple's `SpeechTranscriber`
+  reports the whole unfinished segment again with every volatile result, so sending volatile text
+  and clearing it produces a longer copy on the next result, not the rest of the sentence. Without
+  `.fastResults` its results come in bursts about 4 s apart while the person keeps talking, so a
+  timer on result gaps fires mid-sentence. It also puts a period on the words before a pause of a
+  second or two, mid-request too. With `desktopControlCarefulVoice` on, `VoiceEndpointing.swift`
+  sends only final text, after quiet measured on the microphone level, and asks the analyzer to
+  `finalize` when volatile text outlives a pause. A request is resent whole, as a `prompt` with
+  `revises`, when speech starts again after at most 4 s of quiet, or within 8 s of a request that
+  ended unfinished; the server restarts the session's running turn with it. Orchestration cannot
+  retract a message, so the cut-off one stays in the thread, and the new one says it replaces it.
+  `native/desktop-control/tests/run.sh` replays recorded sessions through both rules.
 - **Keys go to the app, not the pill.** While the user types in the pill it holds the keyboard, so
   the agent's typing is posted to the front app's process instead of the HID tap.
 - **The pill and the menu bar item need a real app.** The helper runs as an accessory app, since a

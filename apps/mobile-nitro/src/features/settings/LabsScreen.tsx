@@ -41,6 +41,7 @@ type MachineBetaSetting =
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled"
   | "enableDesktopControl"
+  | "desktopControlCarefulVoice"
   | "mcpGatewayEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
@@ -166,6 +167,7 @@ function LabsSettings() {
   const desktopControl = environments.filter(
     (entry) => entry.config.featureFlags?.desktopControl === true,
   );
+  const tandemOn = desktopControl.filter((entry) => entry.config.settings.enableDesktopControl);
   return (
     <SettingsPage>
       <GroupedSection
@@ -245,6 +247,25 @@ function LabsSettings() {
               key={entry.environmentId}
               environment={entry}
               setting="enableDesktopControl"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {tandemOn.length === 0 ? null : (
+        <GroupedSection
+          key="desktop-control-careful-voice"
+          title={m(msg("Tandem: wait for finished sentences"))}
+          footer={m(
+            msg(
+              'When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. If a request goes out before you finish, the rest is sent with it as one request.',
+            ),
+          )}
+        >
+          {tandemOn.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="desktopControlCarefulVoice"
             />
           ))}
         </GroupedSection>

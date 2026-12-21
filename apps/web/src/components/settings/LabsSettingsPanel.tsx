@@ -642,6 +642,22 @@ function DesktopControlRow() {
         <>
           <SettingsRow
             serverScoped
+            {...searchableSetting("desktop-control-careful-voice")}
+            settingKeys={["desktopControlCarefulVoice"]}
+            description={gt`When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. If a request goes out before you finish, the rest is sent with it as one request.`}
+            control={
+              <ScopedSwitch
+                settingKeys={["desktopControlCarefulVoice"]}
+                checked={settings.desktopControlCarefulVoice}
+                onCheckedChange={(checked) =>
+                  updateSettings({ desktopControlCarefulVoice: Boolean(checked) })
+                }
+                aria-label={gt`Wait for finished sentences`}
+              />
+            }
+          />
+          <SettingsRow
+            serverScoped
             title={gt`Click finder URL`}
             settingKeys={["desktopControlClickFinderUrl"]}
             description={gt`A Holo-3.1 server that finds things on screen from a description, so agents can click "the Send button" instead of guessing pixels. Leave empty to turn this off.`}
