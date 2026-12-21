@@ -18,6 +18,7 @@ import {
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
+import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
@@ -169,6 +170,16 @@ function anchorMarkdown(tags: readonly string[]): AnchorState {
     replacements[index] = `](${markdownDestination(opening.href)})`;
   });
   return { pending: replacements, next: 0, open: 0 };
+}
+
+const SCRIPT_TAG = /^<(\/?)(sup|sub)[\s/>]/i;
+
+function scriptPair(openTag: string, closeTag: string, text: string): string | null {
+  const open = SCRIPT_TAG.exec(openTag);
+  const close = SCRIPT_TAG.exec(closeTag);
+  if (!open || open[1] || /\/\s*>$/.test(openTag) || !close || !close[1]) return null;
+  const name = open[2]!.toLowerCase();
+  return close[2]!.toLowerCase() === name ? scriptNumber(name, text) : null;
 }
 
 const RUBY_TAG = /^<\/?(?:ruby|rt|rp)[\s/>]/i;
@@ -323,9 +334,24 @@ export function markdownHtmlContent(
     if (part) result.push(part);
   };
   let end = 0;
-  for (const match of tags) {
+  for (let index = 0; index < tags.length; index += 1) {
+    const match = tags[index]!;
     const text = content.slice(end, match.index);
     append(anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
+    const closing = tags[index + 1];
+    const scripted = closing
+      ? scriptPair(
+          match[0],
+          closing[0],
+          decodeHtmlEntities(content.slice(match.index + match[0].length, closing.index)),
+        )
+      : null;
+    if (scripted !== null) {
+      append(anchors.open > 0 ? labelOutput(scripted, anchors) : scripted);
+      end = closing!.index + closing![0].length;
+      index += 1;
+      continue;
+    }
     let replacement = htmlTagMarkdown(match[0], anchors, ruby, options);
     if (replacement === ")" && RUBY_TAG.test(match[0]))
       replacement = readingEnd(content, match.index + match[0].length, options.following);
@@ -437,7 +463,8 @@ export function markdownWithHtml(markdown: string): string {
     const ruby = phrasing
       ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
       : undefined;
-    for (const child of children) {
+    for (let index = 0; index < children.length; index += 1) {
+      const child = children[index]!;
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
       const linkLabel = inLink || (anchors?.open ?? 0) > 0;
@@ -452,6 +479,27 @@ export function markdownWithHtml(markdown: string): string {
       if (child.type !== "html") {
         if (anchors) anchors.lineEnd = child.type === "break";
         visit(child, inTableCell, linkLabel);
+        continue;
+      }
+      const middle = children[index + 1];
+      const closing = children[index + 2];
+      const scripted =
+        phrasing &&
+        middle?.type === "text" &&
+        closing?.type === "html" &&
+        start !== undefined &&
+        closing.position?.end.offset !== undefined &&
+        childTags.get(child)?.[0]?.[0] === child.value &&
+        childTags.get(closing)?.[0]?.[0] === closing.value
+          ? scriptPair(child.value, closing.value, middle.value)
+          : null;
+      if (scripted !== null) {
+        edits.push({
+          start: start!,
+          end: closing!.position!.end.offset!,
+          content: anchors?.open ? labelOutput(scripted, anchors) : scripted,
+        });
+        index += 2;
         continue;
       }
       const following = end === undefined ? undefined : { text: source, index: end };
