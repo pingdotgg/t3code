@@ -54,7 +54,7 @@ export const install = (ctx: ServerContext, options: DevicesOptions = {}) => {
     devices: [],
     sessions: [],
     onboardingCompleted: true,
-    agentAccessEnabled: false,
+    agentAccessEnabled: ctx.host.serverConfig.settings.enableAgentDeviceAccess,
     hubBasePath: "/api/devices/hub",
     revision,
   });
