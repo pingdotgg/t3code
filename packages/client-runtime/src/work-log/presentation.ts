@@ -373,15 +373,117 @@ function workLogEntryIsToolLike(entry: WorkLogPresentationEntry): boolean {
   return entry.itemType !== undefined && isToolLifecycleItemType(entry.itemType);
 }
 
+const NO_MATCH_SEARCH_PROGRAMS = new Set(["rg", "grep", "egrep", "fgrep"]);
+const SHELL_WRAPPER = /^(?:\S*[\\/])?(?:ba|z|da)?sh(?:\.exe)?\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*c\s+/u;
+
+/** Splits one command into words, honoring quotes; null when quotes are unbalanced or a substitution appears. */
+function simpleCommandWords(command: string): string[] | null {
+  const words: string[] = [];
+  let current = "";
+  let started = false;
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else current += ch;
+      continue;
+    }
+    if (ch === "\\") {
+      const next = command[i + 1];
+      if (next === undefined || next === "\n") return null;
+      current += next;
+      started = true;
+      i += 1;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = null;
+      else if (ch === "`" || (ch === "$" && command[i + 1] === "(")) return null;
+      else current += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      started = true;
+      continue;
+    }
+    if (/\s/u.test(ch)) {
+      if (started) words.push(current);
+      current = "";
+      started = false;
+      continue;
+    }
+    // Pipes, lists, subshells, substitutions and background jobs can give the
+    // exit code a meaning other than "this search found nothing".
+    if ("|&;()<>`\n".includes(ch)) return null;
+    if (ch === "$" && command[i + 1] === "(") return null;
+    current += ch;
+    started = true;
+  }
+  if (quote !== null) return null;
+  if (started) words.push(current);
+  return words;
+}
+
+function programBasename(word: string): string {
+  const base = word.split(/[\\/]/u).pop() ?? word;
+  return base.replace(/\.exe$/iu, "").toLowerCase();
+}
+
+/**
+ * True when the command is a single rg, grep or git grep invocation, optionally
+ * run through one `sh -c`-style wrapper. Only then does exit code 1 mean "no matches".
+ */
+function commandIsLoneNoMatchSearch(command: string): boolean {
+  let text = command.trim();
+  const wrapper = SHELL_WRAPPER.exec(text);
+  if (wrapper) {
+    text = text.slice(wrapper[0].length).trim();
+    const q = text[0];
+    if ((q === "'" || q === '"') && text.endsWith(q) && text.length >= 2) {
+      text = text.slice(1, -1);
+      if (q === "'") text = text.replaceAll(`'\\''`, "'");
+    } else if (/['"]/u.test(text[0] ?? "")) {
+      return false;
+    }
+  }
+  const words = simpleCommandWords(text);
+  if (words === null) return false;
+  let index = 0;
+  while (index < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(words[index]!)) index += 1;
+  const program = words[index];
+  if (program === undefined) return false;
+  const name = programBasename(program);
+  if (NO_MATCH_SEARCH_PROGRAMS.has(name)) return true;
+  if (name !== "git") return false;
+  let next = index + 1;
+  while (next < words.length && words[next]!.startsWith("-")) {
+    // Options that take a separate value, e.g. `git -C dir grep`.
+    if (["-C", "-c", "--git-dir", "--work-tree"].includes(words[next]!)) next += 1;
+    next += 1;
+  }
+  return words[next] === "grep";
+}
+
+export function commandExecutionFoundNoMatches(item: OrchestrationV2TurnItem | undefined): boolean {
+  return (
+    item?.type === "command_execution" &&
+    item.exitCode === 1 &&
+    commandIsLoneNoMatchSearch(item.input)
+  );
+}
+
 function workEntryIndicatesToolFailureFromOutput(
   entry: WorkLogPresentationEntry,
   includeCommand: boolean,
 ): boolean {
-  if (
-    entry.tone === "error" ||
-    entry.toolLifecycleStatus === "failed" ||
-    entry.toolLifecycleStatus === "declined"
-  ) {
+  if (entry.toolLifecycleStatus === "declined") return true;
+  // rg, grep and git grep exit 1 when nothing matches; providers still report that as failed.
+  if (entry.tone !== "error" && commandExecutionFoundNoMatches(entry.structuredPayload)) {
+    return false;
+  }
+  if (entry.tone === "error" || entry.toolLifecycleStatus === "failed") {
     return true;
   }
   // Reasoning detail is the model's own prose (often tens of KB), not tool

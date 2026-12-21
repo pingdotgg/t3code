@@ -291,3 +291,63 @@ describe("summarizeToolGroup follow-on clauses", () => {
     );
   });
 });
+
+describe("searches that find nothing", () => {
+  const base = {
+    id: "w-search",
+    createdAt: "2026-12-20T00:00:00.000Z",
+    label: "Ran command",
+  };
+  const searchEntry = (
+    input: string,
+    exitCode: number,
+    status: "completed" | "failed" | "declined" = "failed",
+  ): WorkLogPresentationEntry => ({
+    ...base,
+    tone: "tool",
+    itemType: "command_execution",
+    command: input,
+    toolLifecycleStatus: status,
+    structuredPayload: commandItem(
+      status === "declined"
+        ? { input, exitCode, status: "cancelled", toolNonExecutionKind: "declined" }
+        : { input, exitCode, status },
+    ),
+  });
+
+  it.each([
+    'rg -n "this-string-does-not-exist" src',
+    "grep -rn nope .",
+    "egrep nope src",
+    "git grep nope",
+    "git -C packages grep nope",
+    "/usr/bin/rg nope",
+    "rg 'a|b' src",
+    `/bin/bash -lc 'rg -n "nope" src'`,
+    "FOO=1 rg nope",
+  ])("does not treat exit 1 from %s as a failed command", (input) => {
+    const entry = searchEntry(input, 1, "failed");
+    expect(workEntryIndicatesToolFailure(entry)).toBe(false);
+    expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
+    expect(workEntryIndicatesToolFailure(searchEntry(input, 1, "completed"))).toBe(false);
+  });
+
+  it.each([
+    ['rg -n "x" src', 2],
+    ["rg missing-dir", 2],
+    ["false", 1],
+    ["git status", 1],
+    ["rg nope && false", 1],
+    ["rg nope | head", 1],
+    ["rg nope; false", 1],
+    ["cd src && rg nope", 1],
+  ] as const)("still treats %s exiting %i as failed", (input, exitCode) => {
+    const entry = searchEntry(input, exitCode, "failed");
+    expect(workEntryIndicatesToolFailure(entry)).toBe(true);
+    expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(true);
+  });
+
+  it("keeps a declined search declined", () => {
+    expect(workEntryIndicatesToolFailure(searchEntry("rg nope", 1, "declined"))).toBe(true);
+  });
+});
