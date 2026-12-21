@@ -270,6 +270,10 @@ import {
   type SideChatParentPanel,
 } from "~/lib/sideChatPane";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import {
+  lockSelectionDuringTimelineDrag,
+  TIMELINE_SELECTION_DRAG_LOCK_CLASS,
+} from "~/lib/timelineSelectionDragLock";
 import { useThreadPopoutStore } from "~/threadPopoutStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
@@ -606,30 +610,6 @@ function createPromptHistoryReader(input: {
 const selectShellTitle = (shell: EnvironmentThreadShell | null) => shell?.title ?? null;
 const selectShellWorktreePath = (shell: EnvironmentThreadShell | null) =>
   shell?.worktreePath ?? null;
-
-const timelineSelectionDragCleanup = new WeakMap<HTMLElement, () => void>();
-
-// Prevents a downward drag selection in the timeline from entering the composer's contenteditable draft.
-function lockComposerSelectionDuringTimelineDrag(overlay: HTMLElement | null, ownerWindow: Window) {
-  if (!overlay) return;
-  timelineSelectionDragCleanup.get(overlay)?.();
-  overlay.setAttribute("data-timeline-selection-drag", "");
-  const clear = () => {
-    overlay.removeAttribute("data-timeline-selection-drag");
-    ownerWindow.removeEventListener("pointerup", clear, true);
-    ownerWindow.removeEventListener("pointercancel", clear, true);
-    ownerWindow.removeEventListener("dragstart", clear, true);
-    ownerWindow.removeEventListener("blur", clear);
-    if (timelineSelectionDragCleanup.get(overlay) === clear) {
-      timelineSelectionDragCleanup.delete(overlay);
-    }
-  };
-  timelineSelectionDragCleanup.set(overlay, clear);
-  ownerWindow.addEventListener("pointerup", clear, true);
-  ownerWindow.addEventListener("pointercancel", clear, true);
-  ownerWindow.addEventListener("dragstart", clear, true);
-  ownerWindow.addEventListener("blur", clear);
-}
 
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
@@ -4300,7 +4280,7 @@ export default function ChatView(props: ChatViewProps) {
               {...conversationArea}
               onPointerDownCapture={(event) => {
                 if (!event.isPrimary || event.button !== 0) return;
-                lockComposerSelectionDuringTimelineDrag(composerOverlayElement, view);
+                lockSelectionDuringTimelineDrag(composerOverlayElement, view);
               }}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
@@ -4446,7 +4426,7 @@ export default function ChatView(props: ChatViewProps) {
               inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
               className={cn(
-                "data-timeline-selection-drag:select-none data-timeline-selection-drag:[&_*]:select-none!",
+                TIMELINE_SELECTION_DRAG_LOCK_CLASS,
                 isDraftHeroState
                   ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
                   : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
