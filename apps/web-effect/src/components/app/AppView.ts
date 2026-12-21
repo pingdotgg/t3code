@@ -1105,6 +1105,7 @@ export function AppView(
             scopedProjects: scopedProjectMembers(model.projectScopeKeys, rows.projects),
             inAppNotifications: model.inAppNotifications,
             notificationMode: model.notificationMode,
+            notificationsOnlyWhenNeeded: model.notificationsOnlyWhenNeeded,
           },
           // apps/web: a notification for a thread in its own window raises that window.
           onEmit: (event) =>

@@ -12,6 +12,8 @@ import {
   CheckPageInView,
   CloseThreadNotification,
   notificationKindOf,
+  PlaySound,
+  ShowSystemNotification,
   readSince,
   ThreadNotificationsMessage,
   ThreadNotificationsNoDeps,
@@ -227,4 +229,60 @@ it.effect("the open thread still notifies while it is in its own window, as apps
       .expectExact(CheckPageInView.make({ notification }))
       .resolve(CheckPageInView, Component.noop);
   }),
+);
+
+it.effect(
+  "finished turns stay quiet when only a thread that needs you alerts, as apps/web (#61466)",
+  () =>
+    Effect.gen(function* () {
+      const env = { environmentId: memoryEnvironmentId };
+      const base = memoryShell.threads[0]!;
+      const thread = { environmentId: memoryEnvironmentId, threadId: base.id };
+      const s = yield* Story.make(ThreadNotificationsNoDeps, {
+        environments: [env],
+        activeThread: null,
+        scopedProjects: null,
+        inAppNotifications: false,
+        notificationMode: "notifications-and-sound",
+        notificationsOnlyWhenNeeded: true,
+      });
+      s.shared(I18n, { locale: "en" }).loaded("shells", env, memoryShell);
+      const notify = (kind: "completion" | "failed") => ({
+        thread,
+        projectId: base.projectId,
+        title: base.title,
+        kind,
+      });
+      const completion = notify("completion");
+      s.loaded("shells", env, {
+        ...memoryShell,
+        threads: [{ ...base, latestRunCompletedAt: "2026-11-25T22:05:00.000Z" }],
+      }).expectExact(CheckPageInView.make({ notification: completion }));
+      s.resolve(
+        CheckPageInView,
+        ThreadNotificationsMessage.CheckedPageInView({ notification: completion, inView: false }),
+      ).expectNone();
+
+      const failed = notify("failed");
+      s.loaded("shells", env, {
+        ...memoryShell,
+        threads: [{ ...base, latestRunCompletedAt: "2026-11-25T22:05:00.000Z", status: "failed" }],
+      }).expectExact(
+        CheckPageInView.make({ notification: failed }),
+        PlaySound.make({ kind: "input" }),
+      );
+      s.resolve(PlaySound, Component.noop);
+      s.resolve(
+        CheckPageInView,
+        ThreadNotificationsMessage.CheckedPageInView({ notification: failed, inView: false }),
+      ).expectExact(
+        ShowSystemNotification.make({
+          thread,
+          title: "Thread failed",
+          body: base.title,
+          kind: "failed",
+        }),
+      );
+      s.resolve(ShowSystemNotification, Component.noop);
+    }),
 );

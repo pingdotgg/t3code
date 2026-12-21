@@ -64,6 +64,7 @@ const RESTORABLE: ReadonlyArray<readonly [string, ReadonlyArray<Key>, ShownDiffe
   [msg("Show usage consumed"), ["usageLimitsShowUsed"]],
   [msg("Time format"), ["timestampFormat"]],
   [msg("Thread notifications"), ["notificationMode"]],
+  [msg("Only when a thread needs you"), ["notificationsOnlyWhenNeeded"]],
   [msg("In-app notifications"), ["inAppNotificationsEnabled"]],
   [msg("Project Grouping"), ["sidebarProjectGroupingMode"]],
   [msg("Project order"), ["sidebarProjectSortOrder"]],
