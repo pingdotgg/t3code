@@ -15907,6 +15907,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 cwd: turnInput.runtimePolicy.cwd,
                 serverEnvironment: hostEnvironment,
                 serverHomeDirectory: hostHome,
+                serverPlatform: hostPlatform,
               }).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),

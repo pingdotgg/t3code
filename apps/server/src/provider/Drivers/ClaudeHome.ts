@@ -172,12 +172,14 @@ export const claudeServerHomeTrustsWorkspace = Effect.fn("claudeServerHomeTrusts
     readonly cwd: string;
     readonly serverEnvironment: NodeJS.ProcessEnv;
     readonly serverHomeDirectory: string;
+    readonly serverPlatform: NodeJS.Platform;
   }) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const configDir = input.serverEnvironment.CLAUDE_CONFIG_DIR?.trim() ?? "";
+    // Claude Code resolves a relative CLAUDE_CONFIG_DIR against its cwd.
     const configFile = path.join(
-      configDir.length > 0 ? path.resolve(configDir) : input.serverHomeDirectory,
+      configDir.length > 0 ? path.resolve(input.cwd, configDir) : input.serverHomeDirectory,
       ".claude.json",
     );
     const raw = yield* fileSystem
@@ -190,16 +192,18 @@ export const claudeServerHomeTrustsWorkspace = Effect.fn("claudeServerHomeTrusts
     if (Option.isNone(projects)) return false;
     const projectRoot = yield* claudeLocalSettingsDirectory(input.cwd);
     return [input.cwd, projectRoot].some((folder) =>
-      // Claude Code writes Windows keys with forward slashes.
-      [folder, folder.replaceAll("\\", "/")].some((key) => {
-        const project = Object.hasOwn(projects.value, key) ? projects.value[key] : undefined;
-        return (
-          typeof project === "object" &&
-          project !== null &&
-          "hasTrustDialogAccepted" in project &&
-          project.hasTrustDialogAccepted === true
-        );
-      }),
+      // Claude Code writes Windows keys with forward slashes; elsewhere a backslash is a name character.
+      (input.serverPlatform === "win32" ? [folder, folder.replaceAll("\\", "/")] : [folder]).some(
+        (key) => {
+          const project = Object.hasOwn(projects.value, key) ? projects.value[key] : undefined;
+          return (
+            typeof project === "object" &&
+            project !== null &&
+            "hasTrustDialogAccepted" in project &&
+            project.hasTrustDialogAccepted === true
+          );
+        },
+      ),
     );
   },
 );
