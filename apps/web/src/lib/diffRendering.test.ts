@@ -145,6 +145,42 @@ describe("getRenderablePatch", () => {
     });
   });
 
+  it("hides whitespace in a rewritten large file and keeps the lines both sides share", () => {
+    const size = 6_000;
+    const rows = (sign: string, label: string) =>
+      Array.from({ length: size }, (_, line) =>
+        line % 1_000 === 0
+          ? `${sign}${label === "old" ? "" : "  "}shared ${line}`
+          : `${sign}${label} ${line}`,
+      );
+    const patch = [
+      "diff --git a/big.ts b/big.ts",
+      "--- a/big.ts",
+      "+++ b/big.ts",
+      `@@ -1,${size} +1,${size} @@`,
+      ...rows("-", "old"),
+      ...rows("+", "new"),
+      "",
+    ].join("\n");
+    const hidden = getRenderablePatch(patch, "pr", { ignoreWhitespace: true });
+    expect(hidden?.kind).toBe("files");
+    if (hidden?.kind !== "files") return;
+    expect(getDiffLineStat(hidden.files)).toEqual({
+      additions: size - 6,
+      deletions: size - 6,
+    });
+    expect(
+      hidden.files[0]!.hunks[0]!.hunkContent.filter((block) => block.type === "context"),
+    ).toEqual(
+      Array.from({ length: 6 }, (_, block) => ({
+        type: "context",
+        lines: 1,
+        additionLineIndex: block * 1_000,
+        deletionLineIndex: block * 1_000,
+      })),
+    );
+  });
+
   it("keeps a pure insertion where git placed it when hiding whitespace", () => {
     const patch = [
       "diff --git a/example.ts b/example.ts",
