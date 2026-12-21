@@ -5907,6 +5907,108 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     }),
   );
 
+  it.effect("keeps a top-level usage-limited thread open for auto-resume during auto-settle", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const events = yield* EventSink.EventSinkV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({ autoResumeLimitedThreads: true });
+      yield* Effect.addFinalizer(() =>
+        settings.updateSettings({ autoResumeLimitedThreads: false }).pipe(Effect.ignore),
+      );
+      const threadId = ThreadId.make("recovery:top-level-auto-settle");
+      const projectId = ProjectId.make("recovery:project:top-level-auto-settle");
+      yield* seedProject({
+        projectId,
+        title: "Recovery project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("recovery:top-level:create"),
+        threadId,
+        projectId,
+        title: "Limited top-level thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("recovery:top-level:message"),
+        threadId,
+        messageId: MessageId.make("recovery:top-level:message"),
+        text: "Work on this.",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
+      yield* events.write({
+        commandId: CommandId.make("recovery:top-level:failure"),
+        events: [
+          {
+            id: EventId.make("recovery:top-level:run"),
+            type: "run.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...run, status: "failed", completedAt: now },
+          },
+          {
+            id: EventId.make("recovery:top-level:error"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("recovery:top-level:error"),
+              type: "error",
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Usage limit reached",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "usage_limit",
+                message: "Quota exhausted.",
+                code: "RESOURCE_EXHAUSTED",
+                retryable: null,
+                resetAt,
+              },
+            },
+          },
+        ],
+      });
+      // The settlement sweep can fire before UsageLimitRecoveryWorker arms recovery.
+      const result = yield* orchestrator
+        .dispatch({
+          type: "thread.auto-settle",
+          commandId: CommandId.make("recovery:top-level:settle-before-arm"),
+          threadId,
+          snapshotAt: now,
+        })
+        .pipe(Effect.exit);
+      assert.equal(result._tag, "Failure");
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.settledOverride);
+    }),
+  );
+
   it.effect.each([
     { name: "no-reset", key: "none", reset: "none", autoResume: true, manualSnooze: false },
     {
