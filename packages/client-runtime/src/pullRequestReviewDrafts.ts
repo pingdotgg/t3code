@@ -14,6 +14,30 @@ export type ReviewDraft = {
 };
 export const EMPTY_REVIEW_DRAFT: ReviewDraft = { summary: "", comment: "", comments: [] };
 
+/**
+ * Whether a line comment can be saved to the draft review. A cached pull request may no longer be
+ * at the head the line was picked on, so its read has to have settled without an error.
+ */
+export function canSaveReviewComment(input: {
+  readonly draftsReady: boolean;
+  readonly body: string;
+  readonly headSha: string;
+  readonly detail: { readonly headSha?: string | undefined } | null;
+  readonly detailPending: boolean;
+  readonly detailError: string | null;
+  readonly canInlineComment: boolean;
+}): boolean {
+  return (
+    input.draftsReady &&
+    input.body.trim() !== "" &&
+    input.detail !== null &&
+    input.detail.headSha === input.headSha &&
+    !input.detailPending &&
+    input.detailError === null &&
+    input.canInlineComment
+  );
+}
+
 export function reviewDraftReplacement(draft: ReviewDraft, headSha: string | null, id?: string) {
   if (!id || headSha === null) return {};
   return draft.comments.some((comment) => comment.id === id && comment.headSha !== headSha)

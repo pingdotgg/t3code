@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { canSaveReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -50,14 +51,16 @@ export function PullRequestInlineCommentScreen() {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const canSave =
-    store.ready &&
-    body.trim() !== "" &&
-    pr !== null &&
-    !detailResult.waiting &&
-    detailError === null &&
-    !stale &&
-    permissions.canInlineComment &&
-    !busy;
+    !busy &&
+    canSaveReviewComment({
+      draftsReady: store.ready,
+      body,
+      headSha: params.headSha,
+      detail: pr,
+      detailPending: detailResult.waiting,
+      detailError,
+      canInlineComment: permissions.canInlineComment,
+    });
 
   const save = async () => {
     if (pending.current || !canSave) return;

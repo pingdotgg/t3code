@@ -1,3 +1,4 @@
+import { canSaveReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
@@ -50,19 +51,19 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
   useFocusEffect(refreshDetail);
   const permissions = usePullRequestPermissions(params, detail.data);
   const stale = detail.data && detail.data.headSha !== params.headSha;
+  const canSave = canSaveReviewComment({
+    draftsReady: store.ready,
+    body,
+    headSha: params.headSha,
+    detail: detail.data,
+    detailPending: detail.isPending,
+    detailError: detail.error,
+    canInlineComment: permissions.canInlineComment,
+  });
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const save = async () => {
-    if (
-      pending.current ||
-      !store.ready ||
-      !body.trim() ||
-      detail.isPending ||
-      detail.error ||
-      stale ||
-      !permissions.canInlineComment
-    )
-      return;
+    if (pending.current || !canSave) return;
     pending.current = true;
     setBusy(true);
     store.update((draft) => ({
@@ -116,14 +117,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
           tone="contrast"
           label={busy ? gt`Saving…` : gt`Save draft`}
           loading={busy}
-          disabled={
-            !store.ready ||
-            !body.trim() ||
-            detail.isPending ||
-            detail.error !== null ||
-            Boolean(stale) ||
-            !permissions.canInlineComment
-          }
+          disabled={!canSave}
           onPress={() => void save()}
         />
       }

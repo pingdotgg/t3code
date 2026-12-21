@@ -396,10 +396,7 @@ it("keeps an unfinished inline comment when a background refresh changes another
     },
     viewerPermissions: { ...detail.viewerPermissions, comment: true },
   };
-  const reviewTab = (
-    backgroundRefreshToken: number,
-    read: { detailPending?: boolean; detailError?: string } = {},
-  ) => (
+  const reviewTab = (backgroundRefreshToken: number, headPinned = true) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
       environmentId={environmentId}
@@ -409,7 +406,7 @@ it("keeps an unfinished inline comment when a background refresh changes another
       onSelectedCommitChange={() => {}}
       onRefresh={() => {}}
       onAddToAgentSelection={() => {}}
-      {...read}
+      headPinned={headPinned}
       backgroundRefreshToken={backgroundRefreshToken}
     />
   );
@@ -429,18 +426,14 @@ it("keeps an unfinished inline comment when a background refresh changes another
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
   await expect.element(input()).toHaveValue("Unsent review note");
 
-  // Until the detail is read again, the line shown may no longer be the line commented on.
+  // A stored diff can show before the first read settles which head is under review.
   const addToReview = screen.getByRole("button", { name: "Add to review" });
-  const addToAgent = screen.getByRole("button", { name: "Add to agent" });
-  await screen.rerender(reviewTab(1, { detailPending: true }));
+  await screen.rerender(reviewTab(1, false));
   await expect.element(addToReview).toBeDisabled();
-  await expect.element(addToAgent).toBeEnabled();
-  await screen.rerender(reviewTab(1, { detailError: "The host did not answer." }));
-  await expect.element(screen.getByRole("alert")).toHaveTextContent("The host did not answer.");
+  await expect.element(screen.getByRole("button", { name: "Add to agent" })).toBeEnabled();
   await input().click();
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   await expect.element(input()).toHaveValue("Unsent review note");
-  await expect.element(addToReview).toBeDisabled();
   await screen.rerender(reviewTab(1));
   await expect.element(addToReview).toBeEnabled();
 });

@@ -44,7 +44,6 @@ interface DiffCommentAnnotationProps {
   pending?: boolean;
   /** Blocks only the comment action; the draft stays editable and the secondary action works. */
   commentDisabled?: boolean;
-  error?: string | null;
   secondaryAction?: DiffCommentSecondaryAction;
   focusOnMount?: boolean;
   /** Set only for pull request comments, where `@` completes the repository's users. */
@@ -66,7 +65,6 @@ export function DiffCommentAnnotation({
   submitLabel,
   pending = false,
   commentDisabled = false,
-  error = null,
   secondaryAction,
   focusOnMount = true,
   completionScope = null,
@@ -190,11 +188,6 @@ export function DiffCommentAnnotation({
           }}
         />
       </TextFieldDictationCover>
-      {error ? (
-        <p role="alert" className="mt-1.5 text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
         <span className="mr-auto text-3xs text-muted-foreground/70">
           {gt`${{ shortcut }} to send`}
