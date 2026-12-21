@@ -1294,7 +1294,7 @@ export const Composer = memo(function Composer(props: {
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
     // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
-    const messageSent =
+    let messageSent =
       props.onSend || sideChat ? () => {} : keepUnsentMessage(draftKey, text, records);
     const release = () => {
       messageSent();
@@ -1387,6 +1387,9 @@ export const Composer = memo(function Composer(props: {
       records.length,
     );
     const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
+    // The comments just left their own file, so the saved message carries them from here.
+    messageSent();
+    messageSent = keepUnsentMessage(draftKey, reviewComments.text, mergedRecords);
     if (reviewComments.text.length === 0 && references.length === 0) {
       settle(null);
       return;
