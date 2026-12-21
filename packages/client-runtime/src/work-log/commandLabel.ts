@@ -2125,8 +2125,9 @@ export function commandDisplayText(command: string): string {
 }
 
 function simpleCommandTokens(command: string): string[] | null {
-  const { firstCommand, separator } = splitFirstShellCommand(command);
-  if (separator !== null) return null;
+  const { firstCommand, separator, remainingCommand } = splitFirstShellCommand(command);
+  const trailingTerminator = remainingCommand === null && (separator === ";" || separator === "\n");
+  if (separator !== null && !trailingTerminator) return null;
   const syntax = { redirections: new Map<number, boolean>(), hasCommandSubstitution: false };
   const tokens = tokenizeShellCommand(firstCommand, syntax);
   return syntax.hasCommandSubstitution || syntax.redirections.size > 0 ? null : tokens;
