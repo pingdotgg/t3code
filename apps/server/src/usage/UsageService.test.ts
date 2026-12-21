@@ -1968,7 +1968,8 @@ describe("UsageService", () => {
               yield* setClaude({ ...claude, enabled: false, usageAccess: "allowed" });
               yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 17)));
             }).pipe(Effect.orDie);
-          yield* service.readSummary(WINDOW);
+          const inFlightDisabled = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(inFlightDisabled), 5);
           yield* service.awaitPersisted;
 
           assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
@@ -1976,6 +1977,187 @@ describe("UsageService", () => {
           assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 5);
           yield* setClaude({ ...claude, enabled: true, usageAccess: "allowed" });
           assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 22);
+
+          // Revoking access mid-scan drops both fresh and cached data from the in-flight response.
+          const hasClaudeSource = (summary: UsageSummary) =>
+            summary.sources.some((source) => source.fingerprint.provider === "claude");
+          disableMidScan = () =>
+            Effect.gen(function* () {
+              yield* setClaude({ ...claude, enabled: true, usageAccess: "denied" });
+              yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(3, 11)));
+            }).pipe(Effect.orDie);
+          const inFlightRevokedFresh = yield* restarted.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(inFlightRevokedFresh), 0);
+          assert.isFalse(hasClaudeSource(inFlightRevokedFresh));
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 0);
+
+          yield* setClaude({ ...claude, enabled: true, usageAccess: "allowed" });
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 33);
+
+          disableMidScan = () =>
+            setClaude({ ...claude, enabled: true, usageAccess: "denied" }).pipe(Effect.orDie);
+          const inFlightRevokedCached = yield* restarted.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(inFlightRevokedCached), 0);
+          assert.isFalse(hasClaudeSource(inFlightRevokedCached));
+
+          yield* setClaude({ ...claude, enabled: true, usageAccess: "allowed" });
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 33);
+          disableMidScan = () =>
+            setClaude({ ...claude, enabled: true, usageAccess: "denied" }).pipe(Effect.orDie);
+          const inFlightRevokedProvisional = yield* restarted.readSummary({
+            ...WINDOW,
+            provisional: true,
+          });
+          assert.strictEqual(totalOutputTokens(inFlightRevokedProvisional), 0);
+          assert.isFalse(hasClaudeSource(inFlightRevokedProvisional));
+        }).pipe(Effect.scoped, Effect.provide(Layer.merge(baseLayer, wrappedFs)));
+      }),
+  );
+
+  it.effect(
+    "excludes a revoked shared-home Codex owner from the in-flight response while keeping allowed owners",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+        const { home } = yield* setup;
+        const codexHome = NodePath.join(home, "codex");
+        const sessionsDir = NodePath.join(codexHome, "sessions");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(sessionsDir, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(sessionsDir, "r1.jsonl"),
+            [
+              encodeUnknownJsonString({ type: "session_meta", payload: { id: "codex-shared" } }),
+              encodeUnknownJsonString({ type: "turn_context", payload: { model: "gpt-6-astra" } }),
+              encodeUnknownJsonString({
+                type: "event_msg",
+                timestamp: "2026-08-01T10:00:00Z",
+                payload: {
+                  type: "token_count",
+                  info: { last_token_usage: { input_tokens: 10, output_tokens: 10 } },
+                },
+              }),
+            ].join("\n") + "\n",
+          );
+        });
+        const codexAId = ProviderInstanceId.make("codex");
+        const codexBId = ProviderInstanceId.make("codex-b");
+        const codexA: ProviderInstanceConfig = {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          usageAccess: "allowed",
+          config: { homePath: codexHome },
+        };
+        const codexB: ProviderInstanceConfig = {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          usageAccess: "allowed",
+          config: { homePath: codexHome },
+        };
+        let onSampleBExists: (() => Effect.Effect<void>) | undefined;
+        let sampleBDir = "";
+        const baseLayer = layerService({
+          prefix: "usage-service-shared-revoke-inflight",
+          home,
+          settings: { providerInstances: { [codexAId]: codexA, [codexBId]: codexB } },
+        });
+        const wrappedFs = Layer.effect(
+          FileSystem.FileSystem,
+          Effect.map(FileSystem.FileSystem, (fs) => ({
+            ...fs,
+            exists: (target) =>
+              Effect.gen(function* () {
+                if (onSampleBExists !== undefined && sampleBDir && target === sampleBDir) {
+                  const run = onSampleBExists;
+                  onSampleBExists = undefined;
+                  yield* run();
+                }
+                return yield* fs.exists(target);
+              }),
+          })),
+        ).pipe(Layer.provide(NodeServices.layer));
+
+        yield* Effect.gen(function* () {
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          sampleBDir = CodexSampleUsage.instanceDirectory(NodePath, stateDir, codexBId);
+          const receipts = yield* CodexSampleUsage.CodexSampleUsage.pipe(
+            Effect.provide(CodexSampleUsage.layer),
+          );
+          for (const [instanceId, outputTokens] of [
+            [codexAId, 20],
+            [codexBId, 40],
+          ] as const) {
+            yield* receipts.record({
+              instanceId,
+              nativeThreadId: String(instanceId),
+              nativeTurnId: "t1",
+              model: "gpt-6-astra",
+              serviceTier: undefined,
+              response: {
+                responseId: `resp-${instanceId}`,
+                inputTokens: 100,
+                cachedInputTokens: 0,
+                outputTokens,
+              },
+            });
+          }
+          const settingsService = yield* ServerSettings.ServerSettingsService;
+          const setPair = (a: ProviderInstanceConfig, b: ProviderInstanceConfig) =>
+            Effect.flatMap(settingsService.getSettings, (current) =>
+              settingsService.updateSettings({
+                providerInstances: {
+                  ...current.providerInstances,
+                  [codexAId]: a,
+                  [codexBId]: b,
+                },
+              }),
+            );
+          const service = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 70);
+
+          // Revoking B mid-scan drops B's cached and fresh receipts while keeping active A and shared sessions.
+          onSampleBExists = () =>
+            Effect.gen(function* () {
+              yield* setPair(codexA, { ...codexB, usageAccess: "denied" });
+              yield* receipts.record({
+                instanceId: codexBId,
+                nativeThreadId: "codex-b-new",
+                nativeTurnId: "t2",
+                model: "gpt-6-astra",
+                serviceTier: undefined,
+                response: {
+                  responseId: "resp-b2",
+                  inputTokens: 100,
+                  cachedInputTokens: 0,
+                  outputTokens: 9,
+                },
+              });
+            }).pipe(Effect.orDie);
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 30);
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 30);
+
+          // Disabling A (allowed) while revoking B (denied) mid-scan keeps A's history and shared sessions.
+          yield* setPair(codexA, codexB);
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 79);
+          onSampleBExists = () =>
+            setPair(
+              { ...codexA, enabled: false, usageAccess: "allowed" },
+              { ...codexB, usageAccess: "denied" },
+            ).pipe(Effect.orDie);
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 30);
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 30);
+
+          // Revoking both owners mid-scan excludes every root and source from the in-flight response.
+          yield* setPair(codexA, codexB);
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 79);
+          onSampleBExists = () =>
+            setPair(
+              { ...codexA, usageAccess: "denied" },
+              { ...codexB, usageAccess: "denied" },
+            ).pipe(Effect.orDie);
+          const noneAllowed = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(noneAllowed), 0);
+          assert.deepStrictEqual(noneAllowed.sources, []);
         }).pipe(Effect.scoped, Effect.provide(Layer.merge(baseLayer, wrappedFs)));
       }),
   );

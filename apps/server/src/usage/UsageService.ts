@@ -576,24 +576,64 @@ export const make = Effect.gen(function* () {
     }
     return best;
   };
+  const isAllowedInstance = (current: ServerSettingsValue, id: ProviderInstanceId) =>
+    current.providerInstances[id]?.usageAccess === "allowed";
   const isAllowedEnabledInstance = (current: ServerSettingsValue, id: ProviderInstanceId) => {
     const instance = current.providerInstances[id];
     return (
       instance !== undefined && instance.usageAccess === "allowed" && usageInstanceEnabled(instance)
     );
   };
-  const readActiveRoots = (source: TranscriptSource) =>
+  const readRootAccess = (source: TranscriptSource) =>
     settingsService
-      .withSettingsSnapshot((current) =>
-        Effect.succeed(
-          source.transcriptDirs.filter((root) =>
-            [...(source.rootOwners.get(root) ?? [])].some((id) =>
-              isAllowedEnabledInstance(current, id),
-            ),
-          ),
+      .withSettingsSnapshot((current) => {
+        const activeRoots: string[] = [];
+        const allowedRoots: string[] = [];
+        for (const root of source.transcriptDirs) {
+          const owners = [...(source.rootOwners.get(root) ?? [])];
+          if (owners.some((id) => isAllowedEnabledInstance(current, id))) {
+            activeRoots.push(root);
+            allowedRoots.push(root);
+          } else if (owners.some((id) => isAllowedInstance(current, id))) {
+            allowedRoots.push(root);
+          }
+        }
+        return Effect.succeed({ activeRoots, allowedRoots });
+      })
+      .pipe(
+        Effect.catchCause(() =>
+          Effect.succeed<{
+            readonly activeRoots: readonly string[];
+            readonly allowedRoots: readonly string[];
+          }>({ activeRoots: [], allowedRoots: [] }),
         ),
-      )
-      .pipe(Effect.catchCause(() => Effect.succeed<readonly string[]>([])));
+      );
+  const inactiveAllowedScannedAtMs = (
+    source: TranscriptSource,
+    activeRoots: readonly string[],
+    allowedRoots: readonly string[],
+    windowStartMs: number,
+  ): number | undefined => {
+    if (allowedRoots.length <= activeRoots.length) return undefined;
+    const activeSet = new Set(activeRoots);
+    const prefix = `${source.provider}\0`;
+    let oldest = Infinity;
+    for (const root of allowedRoots) {
+      if (activeSet.has(root)) continue;
+      let rootFresh = 0;
+      for (const [key, entry] of sourceCache) {
+        if (!key.startsWith(prefix) || entry.dir !== source.dir) continue;
+        const entryRoots = entry.transcriptDirs ? Object.values(entry.transcriptDirs) : [entry.dir];
+        if (entryRoots.includes(root))
+          rootFresh = Math.max(
+            rootFresh,
+            scannedWindowFreshAtMs(entry.scannedWindows, windowStartMs),
+          );
+      }
+      oldest = Math.min(oldest, rootFresh);
+    }
+    return Number.isFinite(oldest) ? oldest : 0;
+  };
   const recordSourceScan = (
     source: TranscriptSource,
     windowStartMs: number,
@@ -1771,10 +1811,30 @@ export const make = Effect.gen(function* () {
         return { root, exists };
       }),
     );
+    const finish = (
+      activeRoots: readonly string[],
+      allowedRoots: readonly string[],
+      extra: Omit<
+        ScannedDir,
+        "provider" | "dir" | "volumeId" | "transcriptDirs" | "physicalSourceId"
+      >,
+    ) => ({
+      scannedDir:
+        allowedRoots.length === 0
+          ? null
+          : ({ ...identity, transcriptDirs: allowedRoots, ...extra } satisfies ScannedDir),
+      accessChanged: activeRoots.length < source.transcriptDirs.length,
+      retainedScannedAtMs: inactiveAllowedScannedAtMs(
+        source,
+        activeRoots,
+        allowedRoots,
+        windowStartMs,
+      ),
+    });
     const presentRoots = rootPresence.filter((entry) => entry.exists);
     if (presentRoots.length === 0) {
+      const { activeRoots, allowedRoots } = yield* readRootAccess(source);
       if (!fromMemory) {
-        const activeRoots = yield* readActiveRoots(source);
         if (activeRoots.length === source.transcriptDirs.length) {
           cover(source, windowStartMs);
           recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
@@ -1782,10 +1842,13 @@ export const make = Effect.gen(function* () {
         if (activeRoots.length > 0)
           recordSourceScan(source, windowStartMs, startedAtMs, activeRoots);
       }
-      return { ...identity, files: null } satisfies ScannedDir;
+      return finish(activeRoots, allowedRoots, { files: null });
     }
     // scanSummary aggregates the saved files, as it does for a deleted directory.
-    if (fromMemory) return { ...identity, files: [] } satisfies ScannedDir;
+    if (fromMemory) {
+      const { activeRoots, allowedRoots } = yield* readRootAccess(source);
+      return finish(activeRoots, allowedRoots, { files: [] });
+    }
     const { files, walked, failedPaths } = yield* Effect.promise(() =>
       listTranscriptFiles(
         presentRoots.map(({ root }) => root),
@@ -1799,7 +1862,7 @@ export const make = Effect.gen(function* () {
         if (coldReads.get(filePath)?.owner === coldReadOwner.token) coldReads.delete(filePath);
       }
     };
-    const { read, parsedFiles, activeRoots } = yield* Effect.gen(function* () {
+    const { read, parsedFiles, activeRoots, allowedRoots } = yield* Effect.gen(function* () {
       const read = yield* Effect.forEach(
         files,
         (file) =>
@@ -1808,19 +1871,34 @@ export const make = Effect.gen(function* () {
           ),
         { concurrency: TRANSCRIPT_READ_CONCURRENCY },
       );
-      // Revalidate enablement before committing cache entries so an in-flight scan cannot save late transcripts.
-      const activeRoots = yield* readActiveRoots(source);
+      // Revalidate access and enablement before committing or returning transcripts read mid-flight.
+      const { activeRoots, allowedRoots } = yield* readRootAccess(source);
       const isActiveFile = (filePath: string) =>
         activeRoots.some((root) => isWithinDirectory(filePath, root));
-      const parsedFiles: ScannedFile[] = read.map(
+      const isAllowedFile = (filePath: string) =>
+        allowedRoots.some((root) => isWithinDirectory(filePath, root));
+      const parsedFiles: ScannedFile[] = read.flatMap(
         ({ path, records, malformedRecords, cached, update }) => {
+          if (!isAllowedFile(path)) return [];
           if (update === undefined) {
             return cached === undefined
-              ? { path, records, malformedRecords }
-              : { path, records, malformedRecords, cached };
+              ? [{ path, records, malformedRecords }]
+              : [{ path, records, malformedRecords, cached }];
           }
           if (!isActiveFile(path)) {
-            return { path, records, malformedRecords };
+            const previous = fileCache.get(path);
+            if (previous === undefined || previous.provider !== provider) return [];
+            return [
+              {
+                path,
+                records:
+                  previous.tailRecords.length === 0
+                    ? previous.records
+                    : [...previous.records, ...previous.tailRecords],
+                malformedRecords: previous.malformedRecords,
+                cached: previous,
+              },
+            ];
           }
           // A scan of another window may have cached its own read of this file
           // meanwhile. Then keep whichever read saw the later file, so a slower
@@ -1838,7 +1916,7 @@ export const make = Effect.gen(function* () {
             };
             setFileCache(path, stored);
             cacheDirty = true;
-            return { path, records, malformedRecords, cached: stored };
+            return [{ path, records, malformedRecords, cached: stored }];
           }
           // Another scan already cached the same cold snapshot; reuse it so
           // rollups and settled summaries stay valid without overwriting newer state.
@@ -1848,17 +1926,19 @@ export const make = Effect.gen(function* () {
             current.size === update.entry.size &&
             current.mtimeMs === update.entry.mtimeMs
           ) {
-            return {
-              path,
-              records:
-                current.tailRecords.length === 0
-                  ? current.records
-                  : [...current.records, ...current.tailRecords],
-              malformedRecords: current.malformedRecords,
-              cached: current,
-            };
+            return [
+              {
+                path,
+                records:
+                  current.tailRecords.length === 0
+                    ? current.records
+                    : [...current.records, ...current.tailRecords],
+                malformedRecords: current.malformedRecords,
+                cached: current,
+              },
+            ];
           }
-          return { path, records, malformedRecords };
+          return [{ path, records, malformedRecords }];
         },
       );
       const livePaths = new Set(files.map((file) => file.path));
@@ -1873,9 +1953,12 @@ export const make = Effect.gen(function* () {
         )
           cacheDirty = true;
       }
-      return { read, parsedFiles, activeRoots };
+      return { read, parsedFiles, activeRoots, allowedRoots };
     }).pipe(Effect.ensuring(Effect.sync(releaseColdReads)));
-    const unread = failedPaths + read.filter((file) => file.failed).length;
+    const isAllowedFile = (filePath: string) =>
+      allowedRoots.some((root) => isWithinDirectory(filePath, root));
+    const unread =
+      failedPaths + read.filter((file) => file.failed && isAllowedFile(file.path)).length;
     // The first root holds active transcripts; without it, other roots alone are not complete.
     const primaryMissing = rootPresence[0]?.exists === false;
     if (unread === 0 && !primaryMissing) {
@@ -1889,22 +1972,24 @@ export const make = Effect.gen(function* () {
       "usage.files": files.length,
       "usage.files_parsed": read.filter((file) => file.update !== undefined && !file.joined).length,
     });
-    return {
-      ...identity,
+    return finish(activeRoots, allowedRoots, {
       files: parsedFiles,
-      walked,
+      walked:
+        allowedRoots.length === source.transcriptDirs.length
+          ? walked
+          : walked.filter(isAllowedFile),
       ...(unread > 0
         ? {
             status: "partial",
             message: `${unread} transcript path(s) could not be read; usage may be incomplete.`,
           }
-        : primaryMissing
+        : primaryMissing && allowedRoots.includes(source.transcriptDirs[0]!)
           ? {
               status: "partial",
               message: "Active transcript directory is missing; usage may be incomplete.",
             }
           : {}),
-    } satisfies ScannedDir;
+    });
   });
 
   const collectDirs = Effect.fn("UsageService.collectDirs")(function* (
@@ -1971,7 +2056,7 @@ export const make = Effect.gen(function* () {
     );
 
     // Scan independent transcript directories concurrently with bounded concurrency; Effect.forEach preserves order.
-    const [transcripts, scanDirs] = yield* Effect.all(
+    const [transcriptResults, scanDirs] = yield* Effect.all(
       [
         Effect.forEach(
           dirs,
@@ -2021,13 +2106,28 @@ export const make = Effect.gen(function* () {
     }
     // Claude and Codex derive paths from settings without touching the agent's files.
     // Add retained roots after scanning so a shared home can't trigger a walk of a paused archive.
+    let accessChanged = false;
     let effectiveScannedAtMs = activeScannedAtMs;
+    const transcripts: ScannedDir[] = [];
+    for (const result of transcriptResults) {
+      if (result.accessChanged) accessChanged = true;
+      if (result.scannedDir !== null) transcripts.push(result.scannedDir);
+      if (result.retainedScannedAtMs !== undefined)
+        effectiveScannedAtMs = Math.min(effectiveScannedAtMs, result.retainedScannedAtMs);
+    }
+    const liveSettings = yield* settingsService
+      .withSettingsSnapshot((current) => Effect.succeed(current))
+      .pipe(Effect.catchCause(() => Effect.succeed(settings)));
     let resolvedStateDir: string | undefined;
     const scanned: ScannedDir[] = [...transcripts, ...pending, ...flattenedScanDirs];
     for (const { driver, reader } of transcriptReaders) {
       const { provider } = reader;
       if (provider !== "claude" && provider !== "codex") continue;
       for (const instance of yield* usageInstances(driver, settings, "retained")) {
+        if (!isAllowedInstance(liveSettings, instance.instanceId)) {
+          accessChanged = true;
+          continue;
+        }
         const paths = yield* reader
           .directories(instance, { awaitRefresh: false })
           .pipe(Effect.provideContext(readerContext));
@@ -2113,7 +2213,7 @@ export const make = Effect.gen(function* () {
         }
       }
     }
-    return { scanned, activeScannedAtMs, effectiveScannedAtMs };
+    return { scanned, activeScannedAtMs, effectiveScannedAtMs, accessChanged };
   });
 
   const summaryCache = new Map<
@@ -2326,14 +2426,23 @@ export const make = Effect.gen(function* () {
         scannedDirs: collected.scanned,
         activeScannedAtMs: collected.activeScannedAtMs,
         effectiveScannedAtMs: collected.effectiveScannedAtMs,
+        accessChanged: collected.accessChanged,
         fromMemory,
         skipsPricing,
       };
     });
-    const [{ scannedDirs, activeScannedAtMs, effectiveScannedAtMs, fromMemory, skipsPricing }] =
-      yield* Effect.all([collect, provisional ? Effect.void : ensureRates(false)], {
-        concurrency: 2,
-      });
+    const [
+      {
+        scannedDirs,
+        activeScannedAtMs,
+        effectiveScannedAtMs,
+        accessChanged,
+        fromMemory,
+        skipsPricing,
+      },
+    ] = yield* Effect.all([collect, provisional ? Effect.void : ensureRates(false)], {
+      concurrency: 2,
+    });
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
@@ -2883,6 +2992,7 @@ export const make = Effect.gen(function* () {
       !fromMemory &&
       !pricingSkipped &&
       !staleFileSnapshot &&
+      !accessChanged &&
       scanFileCacheVersion === fileCacheVersion &&
       pendingAccessRequests.length === 0 &&
       !sources.some(
