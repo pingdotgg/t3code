@@ -59,6 +59,15 @@ describe("device host changes across environments", () => {
     const moved = { ...shared, id: "re-added" };
     expect(deviceHostRemoved([[local], [shared]], shared)).toBe(false);
     expect(deviceHostRemoved([[moved]], shared)).toBe(false);
+    expect(deviceHostRemoved([[{ ...moved, label: "Replacement" }]], shared)).toBe(true);
+    expect(() =>
+      updateDeviceHosts(
+        [{ ...moved, label: "Replacement" }],
+        { ...shared, port: 2222 },
+        false,
+        shared,
+      ),
+    ).toThrow("This device host no longer exists.");
     expect(deviceHostRemoved([[local], []], shared)).toBe(true);
     expect(deviceHostRemoved([], shared)).toBe(false);
   });

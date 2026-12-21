@@ -1,19 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
 import {
   decodePreferences,
   DEFAULT_PREFERENCES,
   encodePreferences,
-  resolveAndroidNavigationStyle,
   resolveAppearance,
-  resolveCodeSurfaceMetrics,
-  resolveMarkdownFontSizes,
-  resolveMobileFontId,
 } from "./preferences.logic.ts";
 
 describe("decodePreferences", () => {
   it("defaults a missing or unreadable file", () => {
     expect(DEFAULT_PREFERENCES.streamingHapticsEnabled).toBe(false);
+    expect(DEFAULT_PREFERENCES.resizeImageAttachments).toBe(true);
     expect(decodePreferences(undefined)).toEqual(DEFAULT_PREFERENCES);
     expect(decodePreferences(JSON.stringify({})).streamingHapticsEnabled).toBe(false);
     expect(decodePreferences("{not json")).toEqual(DEFAULT_PREFERENCES);
@@ -58,10 +56,11 @@ describe("decodePreferences", () => {
       codeFontSize: 14,
       codeWordBreak: true,
       terminalFontSize: 12.5,
-      androidNavigationStyle: "one-ui",
       followUpBehavior: "queue",
+      reviewDefaultSection: "latest-turn",
       composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
+      sidebarThreadGroupTint: true,
       threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },
       threadSearchHistory: ["flaky deploy", "sidebar"],
       pullRequestListFilters: {
@@ -89,13 +88,27 @@ describe("decodePreferences", () => {
           labels: ["bug"],
           assignee: null,
         },
+        {
+          id: "view-3",
+          name: "Project bugs",
+          query: "",
+          state: "open",
+          involvement: "all",
+          sort: "updated",
+          labels: [],
+          assignee: null,
+          projectId: ProjectId.make("proj-1"),
+          projectEnvironmentId: EnvironmentId.make("env-1"),
+        },
       ],
       workingShelfEnabled: false,
       boringSidebarEnabled: true,
+      labsWarningAccepted: true,
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },
       navigationTabOrder: ["threads", "issues", "pullRequests", "usage"],
       hiddenNavigationTabs: ["usage"],
+      threadSwipes: { full: "pin", secondary: "copy-thread" },
       threadRowLayout: {
         top: ["projectIcon", "title:truncate", "time"],
         middle: [],
@@ -103,9 +116,11 @@ describe("decodePreferences", () => {
         hidden: ["projectName", "environment:wide", "pullRequest", "issues", "subagents"],
         keep: [],
       },
+      threadRowLayoutSetAt: "2026-11-30T10:00:00.000Z",
       connectionTracesEnabled: false,
       threadListWorkingShelfExpanded: true,
       threadListCollapsedProjectFolders: ["repo:github.com/t3/code"],
+      threadListToggledGroups: ["group-1", "settled:group-2"],
       threadListSnoozedShelfExpanded: true,
       threadListSettledShelfExpanded: false,
       connectOnboardingOptOutAccounts: ["user_1"],
@@ -120,8 +135,13 @@ describe("decodePreferences", () => {
       ],
       connectDevicesSeenThrough: { "env-1": 1_750_000_000_000 },
       microphones: [{ kind: "bluetooth", uid: "bt-1", name: "AirPods Pro" }, { kind: "builtIn" }],
+      dictationEnabled: false,
+      rawAudioEnabled: true,
       liveActivitiesEnabled: false,
+      notificationsOnlyWhenNeeded: true,
       streamingHapticsEnabled: true,
+      resizeImageAttachments: false,
+      openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
@@ -161,30 +181,5 @@ describe("appearance helpers", () => {
       isCodeFontSizeCustom: false,
       isTerminalFontSizeCustom: false,
     });
-  });
-
-  it("scales markdown and code surface metrics cleanly", () => {
-    expect(resolveMarkdownFontSizes(16)).toEqual({
-      body: 16,
-      bodyLineHeight: 23,
-      headingSizes: [21, 19, 17, 15, 15, 15],
-      inlineCode: 14,
-      codeBlock: 13,
-      codeBlockLineHeight: 19,
-    });
-    expect(resolveCodeSurfaceMetrics(15)).toEqual({
-      fontSize: 15,
-      lineNumberFontSize: 14,
-      rowHeight: 25,
-    });
-  });
-
-  it("resolves platform defaults for fonts and Android navigation style", () => {
-    expect(resolveMobileFontId(null, "ios")).toBe("system");
-    expect(resolveMobileFontId(null, "android")).toBe("dm-sans");
-    expect(resolveMobileFontId("system", "android")).toBe("system");
-    expect(resolveAndroidNavigationStyle(null, "Samsung")).toBe("one-ui");
-    expect(resolveAndroidNavigationStyle(null, "Google")).toBe("material");
-    expect(resolveAndroidNavigationStyle("material", "Samsung")).toBe("material");
   });
 });

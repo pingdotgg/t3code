@@ -21,7 +21,7 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatRelativeTimeSentence, requestedAgo } from "@t3tools/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import {
   decideManagedRelayHostRequestCommand,
@@ -76,7 +76,7 @@ function useManagedRelayEnvironments() {
   };
 }
 
-const accountSheetOpenAtom = Atom.make(false).pipe(
+export const accountSheetOpenAtom = Atom.make(false).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:t3-connect:account-sheet-open"),
 );
@@ -158,6 +158,7 @@ function HostRequestRows() {
         const code = verifiedHostRequestCode(request);
         const observed = hostRequestObservedLabel(request);
         const { hostName, platform, arch, version } = request.reported;
+        const requested = formatRelativeTimeSentence(request.createdAt, requestedAgo, m, now);
         return (
           <ClerkCell key={request.requestId}>
             <View layout={{ flex: 1, gap: 4 }}>
@@ -176,7 +177,7 @@ function HostRequestRows() {
                 ),
               )}
               {observed ? muted("observed", m(msg`Seen from ${{ observed }}`)) : null}
-              {muted("age", m(msg`Requested ${{ time: relativeTime(request.createdAt, now, m) }}`))}
+              {requested ? muted("age", requested) : null}
               {code ? (
                 <>
                   <Text

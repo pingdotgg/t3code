@@ -61,7 +61,7 @@ export function AboutScreen() {
           icon="atom"
           title={m(msg("Renderer"))}
           // oxlint-disable-next-line t3code/no-untranslated-copy -- framework name and version
-          detail="Nitro UI 0.4.0"
+          detail="Nitro UI 0.6.1"
         />
         <GroupedRow
           icon="cpu"
@@ -173,11 +173,11 @@ export function ClientStorageScreen() {
         {isAndroid
           ? m(
               msg(
-                "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
+                "This device caches each environment's thread list, opened threads, their images and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
               ),
             )
           : m(
-              msg`This device caches each environment's thread list, opened threads and server config under ${{ path: "Library/Caches/t3code" }} so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low.`,
+              msg`This device caches each environment's thread list, opened threads, their images and server config under ${{ path: "Library/Caches/t3code" }} so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low.`,
             )}
       </Note>
       <GroupedSection title={m(msg("Cached environments"))}>
@@ -428,7 +428,7 @@ export function LegalScreen() {
             paddingRight: 32,
           }}
         >
-          <Icon name="exclamationmark.triangle" size={32} color={theme.iconSubtle} />
+          <Icon name="exclamationmark.triangle" size={32} color={theme.icon} />
           <View layout={{ alignItems: "center", gap: 8 }}>
             <Text fontSize={18} fontWeight="bold" color={theme.foreground} textAlign="center">
               {m(msg("Couldn't load the legal documents"))}
@@ -440,7 +440,7 @@ export function LegalScreen() {
           <View layout={{ alignItems: "center", gap: 8 }}>
             <Button
               label={m(msg("Try Again"))}
-              tone="primary"
+              tone="contrast"
               onPress={() => {
                 setError(null);
                 setLoaded(false);

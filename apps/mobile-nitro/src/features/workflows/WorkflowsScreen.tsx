@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import {
   defaultWorkflowListTab,
   groupWorkflowRuns,
@@ -16,7 +17,6 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
-import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
@@ -29,18 +29,13 @@ import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useSafeArea } from "../../ui/safeArea.ts";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import {
-  timeAgo,
-  WorkflowChip,
-  workflowQueryError,
-  workflowToneColor,
-} from "./WorkflowStepCard.tsx";
+import { WorkflowChip, workflowQueryError, workflowToneColor } from "./WorkflowStepCard.tsx";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject.tsx";
 
 const TABS = [
@@ -94,14 +89,14 @@ function FilterChip(props: {
       }}
       style={{
         background: props.selected ? theme.primary : theme.subtle,
-        borderColor: props.selected ? theme.primary : theme.border,
+        borderColor: props.selected ? theme.primary : theme.subtle,
         cornerRadius: 16,
       }}
     >
       <Text
         fontSize={12}
         fontWeight="medium"
-        color={props.selected ? theme.primaryForeground : theme.foreground}
+        color={props.selected ? theme.primaryForeground : theme.muted}
       >
         {props.label}
       </Text>
@@ -175,7 +170,7 @@ function RunRow(props: {
             {workflowRunNow(props.node, m)}
           </Text>
           <Text fontSize={12} color={theme.muted}>
-            {timeAgo(run.updatedAt, m)}
+            {formatCompactRelativeTime(run.updatedAt, m)}
           </Text>
         </View>
       </Pressable>
@@ -275,7 +270,7 @@ function EnvironmentRuns(props: {
  */
 export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   const theme = useTheme();
-  const insets = useSafeArea("bottom");
+  const listBottomPadding = useListBottomPadding(28);
   const m = useMessages();
   const forgeTitle = useForgeListTitle("workflows");
   const environments = useAtomValue(forgeEnvironmentsAtom);
@@ -357,9 +352,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
           )}
         />
       ) : (
-        <ScrollPage
-          paddingBottom={Platform.OS === "android" && !props?.standalone ? insets.bottom + 88 : 28}
-        >
+        <ScrollPage paddingBottom={listBottomPadding}>
           {sections.flatMap(({ environment, snapshot, error }) =>
             snapshot === null && error !== null
               ? [
