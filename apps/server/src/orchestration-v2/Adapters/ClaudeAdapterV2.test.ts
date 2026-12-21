@@ -8587,6 +8587,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       requestedSchema: { type: "object", properties: {} },
       title: "Deploy",
     };
+    const sessionOffer = {
+      ...approvalOnly,
+      requestedSchema: {
+        type: "object",
+        properties: { approval: { type: "string", enum: ["once", "session"] } },
+        required: ["approval"],
+      },
+    } satisfies ElicitationRequest;
 
     const startElicitationTurn = Effect.fnUntraced(function* (
       options?: Parameters<typeof makeWakeHarnessWithOptions>[0],
@@ -8641,7 +8649,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           options: [
             { decision: "cancel", label: "Cancel" },
             { decision: "decline", label: "Decline" },
-            { decision: "acceptForSession", label: "Always allow this session" },
             { decision: "accept", label: "Approve" },
           ],
         });
@@ -8790,27 +8797,33 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
 
-    it.effect("answers a repeated prompt from a session grant without a card", () =>
+    it.effect("reuses a session grant only for forms that offer one", () =>
       Effect.gen(function* () {
         const { harness, elicit, awaitCard, runtimeRequests } = yield* startElicitationTurn();
-        const first = yield* elicit(approvalOnly);
+        const first = yield* elicit(sessionOffer);
         const request = yield* awaitCard(1);
         yield* harness.runtime.respondToRuntimeRequest({
           requestId: request.id,
           decision: "acceptForSession",
         });
-        const granted = { action: "accept", content: {} } satisfies ElicitationResult;
+        const granted = {
+          action: "accept",
+          content: { approval: "once" },
+        } satisfies ElicitationResult;
         assert.deepEqual(yield* Fiber.join(first), granted);
 
-        assert.deepEqual(yield* Fiber.join(yield* elicit(approvalOnly)), granted);
+        assert.deepEqual(yield* Fiber.join(yield* elicit(sessionOffer)), granted);
         assert.equal(runtimeRequests().length, 1);
 
-        const otherMessage = yield* elicit({ ...approvalOnly, message: "Deploy api?" });
+        const otherMessage = yield* elicit({ ...sessionOffer, message: "Deploy api?" });
         yield* awaitCard(2);
-        const otherServer = yield* elicit({ ...approvalOnly, serverName: "builds" });
+        const otherServer = yield* elicit({ ...sessionOffer, serverName: "builds" });
         yield* awaitCard(3);
+        const plainForm = yield* elicit(approvalOnly);
+        yield* awaitCard(4);
         assert.isUndefined(otherMessage.pollUnsafe());
         assert.isUndefined(otherServer.pollUnsafe());
+        assert.isUndefined(plainForm.pollUnsafe());
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
 
