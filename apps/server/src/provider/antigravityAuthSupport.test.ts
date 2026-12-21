@@ -648,10 +648,13 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         const foreign = path.join(temporaryDirectory, "foreign");
         yield* fs.makeDirectory(foreign);
         yield* fs.symlink(foreign, path.join(profilePlugins, "foreign"));
+        const custom = path.relative(profilePlugins, path.join(userPlugins, "local"));
+        yield* fs.symlink(custom, path.join(profilePlugins, "custom"));
 
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect((yield* fs.readDirectory(profilePlugins)).toSorted()).toEqual([
           "ag",
+          "custom",
           "foreign",
           "gem",
           "local",
@@ -681,6 +684,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.symlink(path.join(userPlugins, "off"), path.join(profilePlugins, "gem"));
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect((yield* fs.readDirectory(profilePlugins)).toSorted()).toEqual([
+          "custom",
           "foreign",
           "gem",
           "kept-off",
@@ -693,6 +697,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           expect(yield* linkTarget(plugin)).toBe(path.join(userPlugins, plugin));
         }
         expect(yield* fs.exists(path.join(profilePlugins, "local", "plugin.json"))).toBe(true);
+        expect(yield* linkTarget("custom")).toBe(custom);
         expect(yield* linkTarget("foreign")).toBe(foreign);
         expect(yield* linkTarget("shadowed")).toBeUndefined();
         expect(decodeJson(yield* fs.readFileString(profileConfig))).toEqual({
@@ -703,6 +708,14 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
             "opted-in": { enabled: true },
           },
         });
+
+        const linkedPreferences = path.join(temporaryDirectory, "profile-preferences.json");
+        yield* fs.writeFileString(linkedPreferences, '{"theme":"light"}');
+        yield* fs.remove(profileConfig);
+        yield* fs.symlink(linkedPreferences, profileConfig);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readLink(profileConfig)).toBe(linkedPreferences);
+        expect(yield* fs.readFileString(linkedPreferences)).toBe('{"theme":"light"}');
       }),
   );
 

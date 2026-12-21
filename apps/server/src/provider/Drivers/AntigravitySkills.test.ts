@@ -242,6 +242,20 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
             ["re-enabled", "user", "re-enabled:re-enabled"],
           ],
         );
+
+        const profilePreferences = path.join(profileConfig, "config.json");
+        const linkedPreferences = path.join(input.userHome, "profile-preferences.json");
+        yield* fileSystem.rename(profilePreferences, linkedPreferences);
+        yield* fileSystem.symlink(linkedPreferences, profilePreferences);
+        const listsOptedInPlugin = readAntigravityPlugins(input).pipe(
+          Effect.map((plugins) => plugins.some(({ name }) => name === "re-enabled")),
+        );
+        assert.isFalse(yield* listsOptedInPlugin);
+        yield* fileSystem.writeFileString(
+          linkedPreferences,
+          '{"plugins":{"re-enabled":{"enabled":true}}}',
+        );
+        assert.isTrue(yield* listsOptedInPlugin);
       }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 

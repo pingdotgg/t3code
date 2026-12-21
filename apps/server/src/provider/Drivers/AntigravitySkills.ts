@@ -200,16 +200,15 @@ const readAntigravityPluginManifest = Effect.fn("readAntigravityPluginManifest")
   return undefined;
 });
 
-/** Resolved target when `link` is a direct symlink into the absolute `userPluginsDirectory`. */
+/** Match the absolute target written by the linker without normalizing custom links. */
 export const readAntigravityUserPluginLinkTarget = Effect.fn("readAntigravityUserPluginLinkTarget")(
   function* (link: string, userPluginsDirectory: string) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     return yield* fileSystem.readLink(link).pipe(
-      Effect.map((value) => {
-        const target = path.resolve(path.dirname(link), value);
-        return path.dirname(target) === userPluginsDirectory ? target : undefined;
-      }),
+      Effect.map((target) =>
+        target === path.join(userPluginsDirectory, path.basename(target)) ? target : undefined,
+      ),
       Effect.orElseSucceed(() => undefined),
     );
   },
@@ -291,11 +290,16 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
       skillPaths: manifest.skillPaths,
     });
   }
-  // The profile linker carries a user's enabled override for a plugin that ships disabled.
+  // The profile linker carries enabled overrides only into a profile-owned config file.
+  let carriesOverrides: boolean | undefined;
   for (const [name, plugin] of inherited ?? []) {
-    if (preferences?.get(name) !== false && !shadowed.has(normalizeName(name))) {
-      plugins.set(name, plugin);
+    const enabled = preferences?.get(name);
+    if (enabled === false || shadowed.has(normalizeName(name))) continue;
+    if (plugin.disabledByDefault && enabled !== true) {
+      carriesOverrides ??= !(yield* isSymlink(fileSystem, configPath));
+      if (!carriesOverrides) continue;
     }
+    plugins.set(name, plugin);
   }
   return plugins;
 });

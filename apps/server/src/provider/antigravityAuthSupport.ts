@@ -584,6 +584,8 @@ const encodeProfileConfig = Schema.encodeSync(ProfileConfigJson);
 /** agy reads plugin overrides only from the profile's config.json, and an explicit profile value wins. */
 const enableAntigravityProfilePlugins = Effect.fn("enableAntigravityProfilePlugins")(
   function* (configPath: string, names: ReadonlyArray<string>) {
+    const fs = yield* FileSystem.FileSystem;
+    if (yield* isSymlink(fs, configPath)) return;
     const raw = yield* readAntigravityBoundedFile(configPath);
     const config = yield* decodeProfileConfig(
       raw === undefined || raw.trim().length === 0 ? "{}" : raw,
@@ -636,7 +638,6 @@ const linkAntigravityUserPlugins = Effect.fn("linkAntigravityUserPlugins")(
     for (const name of entries) {
       const link = path.join(profilePlugins, name);
       const target = yield* readAntigravityUserPluginLinkTarget(link, userPlugins);
-      // Only links into the user's plugins are ours. Real folders and other links stay.
       if (target === undefined) {
         occupied.add(normalizeEntryName(name));
         continue;
