@@ -2179,10 +2179,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       });
 
       const listSessionEntries = (since: string | null, timeoutMs: number) =>
-        request({ type: "get_entries", ...(since === null ? {} : { since }) }, timeoutMs).pipe(
-          Effect.map(piSessionListing),
-          Effect.orElseSucceed(() => null),
-        );
+        (since === null
+          ? readLiveSessionListing(threadState?.providerThread.nativeThreadRef?.nativeId, timeoutMs)
+          : request({ type: "get_entries", since }, timeoutMs).pipe(Effect.map(piSessionListing))
+        ).pipe(Effect.orElseSucceed(() => null));
 
       // get_entries includes abandoned branches in append order; follow leaf parentId ancestry instead.
       const captureTurnTreeRefs = Effect.fnUntraced(function* (
@@ -3225,7 +3225,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 : yield* piForkEntry(
                     boundary,
                     providerThreadCreatedAt,
-                    forkConnection.request({ type: "get_entries" }),
+                    readLiveSessionListing(
+                      sourceFile,
+                      PI_REQUEST_TIMEOUT_MS,
+                      forkConnection.request,
+                    ),
                   );
             if (beforeEntry !== null) {
               const result = yield* forkConnection.request({
@@ -3675,6 +3679,41 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return readable ? { entries, leafId } : null;
       });
 
+      // Stream the persisted file plus a bounded `since` tail so large sessions avoid oversized
+      // full `get_entries` stdout records while still reading Pi's live active leaf.
+      const readLiveSessionListing = Effect.fnUntraced(function* (
+        sessionFile: string | null | undefined,
+        timeoutMs = PI_REQUEST_TIMEOUT_MS,
+        rpcRequest: PiRpcConnection["request"] = request,
+      ) {
+        if (sessionFile != null) {
+          const disk = yield* readSessionFile(path.resolve(cwd, sessionFile));
+          if (disk !== null && disk.leafId !== null) {
+            const tailData = yield* rpcRequest(
+              { type: "get_entries", since: disk.leafId },
+              timeoutMs,
+            ).pipe(
+              Effect.asSome,
+              Effect.catchTags({
+                PiRpcError: (error) =>
+                  error.detail?.startsWith("Entry not found:")
+                    ? Effect.succeedNone
+                    : Effect.fail(error),
+              }),
+            );
+            if (Option.isSome(tailData)) {
+              const tail = piSessionListing(tailData.value);
+              if (tail === null) return null;
+              for (const [id, entry] of tail.entries) disk.entries.set(id, entry);
+              if (tail.leafId === null || disk.entries.has(tail.leafId)) {
+                return { entries: disk.entries, leafId: tail.leafId };
+              }
+            }
+          }
+        }
+        return piSessionListing(yield* rpcRequest({ type: "get_entries" }, timeoutMs));
+      });
+
       const historicalSessionFiles = Effect.fnUntraced(function* (sessionFile: string) {
         const dir = path.dirname(sessionFile);
         const siblings = yield* fileSystem
@@ -3934,11 +3973,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               supersededSessionFiles: new Set(),
             };
           }
-          const baselineEntries = yield* request({ type: "get_entries" }).pipe(
-            Effect.orElseSucceed(() => undefined),
+          const baselineEntries = yield* readLiveSessionListing(nativeId).pipe(
+            Effect.orElseSucceed(() => null),
           );
-          lastKnownLeaf = recordString(baselineEntries, "leafId") ?? null;
-          leafCursorStale = baselineEntries === undefined;
+          lastKnownLeaf = baselineEntries?.leafId ?? null;
+          leafCursorStale = baselineEntries === null;
           if (publish)
             yield* emit({
               type: "provider_thread.updated",
@@ -4753,8 +4792,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   let boundary = firstBoundary;
                   let sourceFile = targetFile ?? boundaryFile;
                   let recoveredLegacySource: PiHistoricalCheckpoint | undefined;
-                  const readEntries = request({ type: "get_entries" });
-                  const readCurrentEntries = yield* Effect.cached(readEntries);
+                  const readCurrentListing = yield* Effect.cached(
+                    readLiveSessionListing(currentFile),
+                  );
                   const targetId = piTurnEntryId(target);
                   if (
                     targetFile !== undefined &&
@@ -4766,7 +4806,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       targetId === undefined
                         ? null
                         : isCurrentFile(boundaryFile)
-                          ? piSessionListing(yield* request({ type: "get_entries" }))
+                          ? yield* readCurrentListing
                           : yield* readSessionFile(path.resolve(cwd, boundaryFile));
                     const boundaryId =
                       firstBoundary.type === "entry" ? firstBoundary.entryId : null;
@@ -4811,7 +4851,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   ) {
                     const resolvedCandidate = path.resolve(cwd, candidateFile);
                     const listing = isCurrentFile(candidateFile)
-                      ? piSessionListing(yield* readCurrentEntries)
+                      ? yield* readCurrentListing
                       : yield* readSessionFile(resolvedCandidate);
                     if (listing === null)
                       return yield* protocolError(
@@ -4890,9 +4930,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     return piThreadSnapshot(state.providerThread);
                   }
                   let forkEntryId: string | undefined;
-                  let sourceEntries = switchedTo === undefined ? readCurrentEntries : readEntries;
+                  let sourceListing =
+                    switchedTo === undefined
+                      ? readCurrentListing
+                      : readLiveSessionListing(switchedTo);
                   if (recoveredLegacySource !== undefined) {
-                    const listing = piSessionListing(yield* sourceEntries);
+                    const listing = yield* sourceListing;
                     const completedAt = target?.completedAt;
                     const retained =
                       listing !== null && targetId !== undefined
@@ -4917,9 +4960,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       );
                     forkEntryId = retained.forkEntryId;
                   } else if (verifySource) {
-                    const data = yield* sourceEntries;
-                    sourceEntries = Effect.succeed(data);
-                    const listing = piSessionListing(data);
+                    const listing = yield* sourceListing;
+                    sourceListing = Effect.succeed(listing);
                     // Without a captured checkpoint prompt, verify back to an earlier retained
                     // prompt in the same file or to the root if none was captured.
                     const anchorId =
@@ -4965,7 +5007,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     forkEntryId = yield* piForkEntry(
                       boundary,
                       rollbackInput.providerThread.createdAt,
-                      sourceEntries,
+                      sourceListing,
                     );
                   }
                   if (forkEntryId !== undefined) {
@@ -4988,16 +5030,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     threadState = null;
                     return yield* protocolError("Pi fork did not return a persisted session file");
                   }
-                  const entriesData = yield* request({ type: "get_entries" }).pipe(
-                    Effect.orElseSucceed(() => undefined),
+                  const forkListing = yield* readLiveSessionListing(forkSessionFile).pipe(
+                    Effect.orElseSucceed(() => null),
                   );
-                  const leafId = recordString(entriesData, "leafId") ?? null;
+                  const leafId = forkListing?.leafId ?? null;
                   if (recoveredLegacySource !== undefined) {
-                    const listing = piSessionListing(entriesData);
                     if (
-                      listing === null ||
+                      forkListing === null ||
                       !piSameHistory(
-                        listing,
+                        forkListing,
                         leafId,
                         recoveredLegacySource.listing,
                         recoveredLegacySource.retained.headId,
@@ -5038,7 +5079,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       appliedThinking = null;
                       appliedSessionName = null;
                       lastKnownLeaf = leafId;
-                      leafCursorStale = entriesData === undefined;
+                      leafCursorStale = forkListing === null;
                       yield* updateProviderThread(state, {
                         nativeThreadRef: providerRef(forkSessionFile),
                         nativeConversationHeadRef: leafId === null ? null : providerRef(leafId),
@@ -5371,12 +5412,11 @@ function piForkBoundary(input: {
 function piForkEntry<E>(
   boundary: Exclude<PiForkBoundary, { type: "nothing" }>,
   providerThreadCreatedAt: DateTime.Utc,
-  readEntries: Effect.Effect<unknown, E>,
+  readListing: Effect.Effect<PiSessionListing | null, E>,
 ): Effect.Effect<string, E | ProviderAdapter.ProviderAdapterProtocolError> {
   if (boundary.type === "entry") return Effect.succeed(boundary.entryId);
-  return readEntries.pipe(
-    Effect.flatMap((data) => {
-      const listing = piSessionListing(data);
+  return readListing.pipe(
+    Effect.flatMap((listing) => {
       const entryId =
         listing === null
           ? undefined
