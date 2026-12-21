@@ -1,5 +1,8 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
-import type { ChangeRequestProjectIdentity } from "@t3tools/source-control-core/shared/definition";
+import type {
+  ChangeRequestProjectIdentity,
+  SourceControlDefinition,
+} from "@t3tools/source-control-core/shared/definition";
 import {
   makeSourceControlDefinitionRegistry,
   recognizeRemoteWith,
@@ -230,5 +233,17 @@ describe("Azure DevOps issue scope", () => {
     expect(
       definition.parseIssueUrl?.(new URL("https://dev.azure.com/acme/_workitems/edit/9")),
     ).toBeNull();
+  });
+});
+
+describe("Azure DevOps pull request attachments", () => {
+  it("claims a pull request attachment URL so the server fetches it with the Azure DevOps credential", () => {
+    const url =
+      "https://dev.azure.com/acme/0f0e7c7c-1111-4222-8333-444455556666/_apis/git/repositories/aaaabbbb-cccc-4ddd-8eee-ffff00001111/pullRequests/17/attachments/shot.png";
+    const shared: SourceControlDefinition = definition;
+    expect(shared.mediaUrl?.(new URL(url))).toMatchObject({
+      fetchUrl: url,
+      fileName: "shot.png",
+    });
   });
 });
