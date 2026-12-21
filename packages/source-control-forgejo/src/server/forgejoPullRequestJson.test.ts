@@ -79,6 +79,29 @@ describe("forgejoChangeRequest", () => {
     assert.strictEqual(headBranch({ ...head, label: "alice/topic", repo }, 1), "refs/pull/7/head");
   });
 
+  it("ignores null entries in requested_reviewers", () => {
+    const mapped = forgejoChangeRequest(
+      decodeForgejoPullRequest({
+        number: 209,
+        title: "WIP: example",
+        body: "",
+        html_url: "https://forge.example/owner/repo/pulls/209",
+        user: { login: "alice" },
+        state: "open",
+        merged: false,
+        head: { ref: "feat", sha: "head-sha", repo: null },
+        base: { ref: "main", sha: "base-sha", repo: null },
+        created_at: "2026-12-16T00:00:00Z",
+        updated_at: "2026-12-16T23:45:07Z",
+        closed_at: null,
+        merged_at: null,
+        labels: [],
+        requested_reviewers: [null, { login: "bob" }],
+      }),
+    );
+    assert.deepEqual(mapped.reviewRequestLogins, ["bob"]);
+  });
+
   it("keeps the ref when the server sends no label", () => {
     assert.strictEqual(headBranch({ ref: "feature", repo: null }), "feature");
   });
