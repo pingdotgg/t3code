@@ -313,7 +313,7 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.mapError(storeError("getThreadLink")));
       const row = rows[0];
       if (row === undefined) {
-        cacheThreadLink(threadId, null);
+        if (!threadLinkCache.has(threadId)) cacheThreadLink(threadId, null);
         return null;
       }
       const link: BotManagedThreadLink = {
@@ -323,7 +323,8 @@ const make = Effect.gen(function* () {
         parentThreadId: row.parent_thread_id,
         createdAt: row.created_at,
       };
-      cacheThreadLink(threadId, link);
+      // A link or unlink that finished during this read is newer than what it read.
+      if (!threadLinkCache.has(threadId)) cacheThreadLink(threadId, link);
       return link;
     },
   );
