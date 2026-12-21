@@ -1838,14 +1838,19 @@ const isBrowserMcpServer = (server: { readonly command?: unknown; readonly args?
     [String(server.command).replace(/\.(?:cmd|exe)$/, ""), ...server.args].join("\n"),
   );
 
+/** One number per thread. Entries are never removed, so no number is given twice. */
+const browserThreads = new Map<ThreadId, number>();
 /**
  * Keeps a browser server private to its thread, as the id does for the others. Codex shares a
  * server that speaks MCP 2026-07-28 between threads with equal settings for it. The start limit
- * counts for that, but not for the saved list, so each thread gets up to a second more than the
- * config sets, or than Codex's 30 seconds.
+ * counts for that, but not for the saved list, so each thread adds its number in microseconds to
+ * the limit its config sets, or to Codex's 30 seconds.
  */
-const ownStartLimit = (threadId: ThreadId, seconds = 30) =>
-  seconds + [...threadId].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 1e9, 7) / 1e9;
+const ownStartLimit = (threadId: ThreadId, seconds = 30) => {
+  const number = browserThreads.get(threadId) ?? browserThreads.size + 1;
+  browserThreads.set(threadId, number);
+  return seconds + number / 1e6;
+};
 
 interface CodexMcpServerNames {
   /** The stdio servers, the ones Codex starts per thread. */
