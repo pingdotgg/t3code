@@ -4,12 +4,30 @@ interface MarkdownAstNode {
   data?: {
     hProperties?: Record<string, unknown>;
   };
+  position?: { start: { offset?: number | undefined } } | undefined;
   children?: MarkdownAstNode[];
 }
 
+export const GITHUB_ALERT_MARKER_PREFIX = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i;
 export const GITHUB_ALERT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\r\n|\r|\n|$)/i;
 
-function readGithubAlert(node: MarkdownAstNode): void {
+/** Whether the alert marker whose text starts at `offset` is written as is, not escaped. */
+export function githubAlertMarkerWrittenAt(source: string, offset: number | undefined): boolean {
+  return offset === undefined || GITHUB_ALERT_MARKER_PREFIX.test(source.slice(offset, offset + 12));
+}
+
+function alertSource(file: unknown): string | undefined {
+  const value =
+    typeof file === "string"
+      ? file
+      : typeof file === "object" && file !== null && "value" in file
+        ? file.value
+        : undefined;
+  // Remark's offsets start after a byte order mark.
+  return typeof value === "string" ? value.replace(/^\uFEFF/, "") : undefined;
+}
+
+function readGithubAlert(node: MarkdownAstNode, source: string | undefined): void {
   if (node.type !== "blockquote" || node.data?.hProperties?.dataAlert) return;
   const paragraph = node.children?.[0];
   const text = paragraph?.children?.[0];
@@ -18,6 +36,9 @@ function readGithubAlert(node: MarkdownAstNode): void {
   }
   const match = GITHUB_ALERT_MARKER.exec(text.value);
   if (!match?.[1]) return;
+
+  const start = text.position?.start;
+  if (source !== undefined && !githubAlertMarkerWrittenAt(source, start?.offset)) return;
 
   const remainder = text.value.slice(match[0].length);
   // An empty remainder may have next-line sibling content; preserve whether the marker ended its line.
@@ -44,11 +65,12 @@ function readGithubAlert(node: MarkdownAstNode): void {
 }
 
 export function remarkGithubAlerts() {
-  return (tree: MarkdownAstNode) => {
+  return (tree: MarkdownAstNode, file?: unknown) => {
+    const source = alertSource(file);
     const visit = (node: MarkdownAstNode) => {
       if (node.type === "paragraph" || node.type === "heading" || node.type === "table") return;
       node.children?.forEach(visit);
-      readGithubAlert(node);
+      readGithubAlert(node, source);
     };
     visit(tree);
   };
