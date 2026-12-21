@@ -18,6 +18,7 @@ import {
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
+import { SecretProviderId } from "./secretReference.ts";
 
 const TimeOfDay = TrimmedNonEmptyString.check(
   Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
@@ -339,6 +340,13 @@ export const ScheduledTaskClockStatus = Schema.Union([
     unconfirmedTimers: Schema.Int,
     /** Enabled timed tasks with no timer. */
     unboundTasks: Schema.Int,
+    configuration: Schema.optional(
+      Schema.Struct({
+        endpoint: Schema.optional(TrimmedNonEmptyString),
+        authentication: Schema.Literals(["secret-provider", "none", "incomplete"]),
+        credentialProvider: Schema.optional(SecretProviderId),
+      }),
+    ),
   }),
 ]);
 export type ScheduledTaskClockStatus = typeof ScheduledTaskClockStatus.Type;

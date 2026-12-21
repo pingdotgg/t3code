@@ -19,6 +19,12 @@ export function createSandboxEnvironmentAtoms<R, E>(
     staleTimeMs: 5_000,
   });
   return {
+    serviceStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:sandboxes:service-status",
+      tag: WS_METHODS.sandboxesServiceStatus,
+      staleTimeMs: Infinity,
+      idleTtlMs: 60_000,
+    }),
     resources,
     conversations,
     startConversation: createEnvironmentRpcCommand(runtime, {

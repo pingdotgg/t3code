@@ -2,12 +2,16 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as BrokerSandboxes from "../../../workspace/BrokerSandboxes.ts";
+import * as SandboxService from "../../../workspace/SandboxService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { assertFullAccess, readCaller } from "../../threadAccess.ts";
 import { SandboxToolkit } from "./tools.ts";
 
 const handlers = {
+  sandbox_service_status: McpToolAccess.readsAsCaller(() =>
+    SandboxService.SandboxService.pipe(Effect.flatMap((service) => service.status)),
+  ),
   sandbox_exec: McpToolAccess.actsAsCaller(
     Effect.fn("SandboxToolkit.exec")(function* (input) {
       const caller = yield* readCaller();

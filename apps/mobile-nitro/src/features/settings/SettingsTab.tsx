@@ -40,6 +40,7 @@ import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScree
 import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
+import { ServicesScreen } from "./ServicesScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import {
@@ -82,6 +83,7 @@ const StandardProvidersScreen = standardSettings(ProvidersScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
+const StandardServicesScreen = standardSettings(ServicesScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
 const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
 const StandardProjectsScreen = standardSettings(ProjectsScreen);
@@ -218,6 +220,12 @@ export function SettingsTab() {
         name="IssueTracker"
         component={StandardIssueTrackerScreen}
         options={{ title: m(msg("Issue tracker")) }}
+      />
+      <SettingsStack.Screen
+        name="Services"
+        component={StandardServicesScreen}
+        getId={() => "Services"}
+        options={{ title: m(msg("Services")) }}
       />
       <SettingsStack.Screen
         name="ScheduledTasks"

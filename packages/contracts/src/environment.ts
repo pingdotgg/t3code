@@ -190,6 +190,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadWorkspaceMoves: Schema.optionalKey(Schema.Boolean),
   sandboxInventory: Schema.optionalKey(Schema.Boolean),
   brokerSandboxes: Schema.optionalKey(Schema.Boolean),
+  sandboxServiceStatus: Schema.optionalKey(Schema.Boolean),
   /** Server answers projects.listIgnoredFiles. */
   ignoredFileListing: Schema.optionalKey(Schema.Boolean),
   /** projects.listIgnoredFiles honors `query`. Older servers ignore it. */

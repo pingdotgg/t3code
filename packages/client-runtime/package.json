@@ -188,6 +188,10 @@
       "types": "./src/scheduledTaskClock.ts",
       "default": "./src/scheduledTaskClock.ts"
     },
+    "./sandbox-service": {
+      "types": "./src/sandboxService.ts",
+      "default": "./src/sandboxService.ts"
+    },
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"

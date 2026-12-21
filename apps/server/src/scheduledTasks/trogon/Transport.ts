@@ -8,7 +8,11 @@ import {
   type NodeConnectionOptions,
   type WsConnectionOptions,
 } from "@nats-io/transport-node";
-import { ScheduledTaskError, SecretReference } from "@t3tools/contracts";
+import {
+  ScheduledTaskError,
+  SecretReference,
+  type ScheduledTaskClockStatus,
+} from "@t3tools/contracts";
 import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as DateTime from "effect/DateTime";
 import * as Env from "effect/Config";
@@ -64,6 +68,35 @@ export const readConfig = Effect.gen(function* () {
 );
 
 const decodeSecretReference = Schema.decodeUnknownOption(SecretReference);
+
+export const readStatusConfiguration = Effect.gen(function* () {
+  const endpoint = yield* Env.String("T3CODE_TROGON_NATS_URL").pipe(Env.withDefault(""));
+  const decoded = decodeEndpoint(endpoint.trim());
+  const provider = yield* Env.String("T3CODE_TROGON_NATS_CREDS_PROVIDER").pipe(Env.option);
+  const reference = yield* Env.String("T3CODE_TROGON_NATS_CREDS_REF").pipe(Env.option);
+  const credentials = decodeSecretReference({
+    provider: Option.getOrUndefined(provider),
+    reference: Option.getOrUndefined(reference),
+  });
+  const local =
+    Option.isSome(decoded) && ["localhost", "127.0.0.1", "[::1]"].includes(decoded.value.hostname);
+  const authentication = Option.isSome(credentials)
+    ? "secret-provider"
+    : local && Option.isNone(provider) && Option.isNone(reference)
+      ? "none"
+      : "incomplete";
+  return {
+    ...(Option.isSome(decoded)
+      ? { endpoint: `${decoded.value.protocol}//${decoded.value.host}` }
+      : {}),
+    authentication,
+    ...(Option.isSome(credentials) ? { credentialProvider: credentials.value.provider } : {}),
+  } satisfies NonNullable<Extract<ScheduledTaskClockStatus, { kind: "trogon" }>["configuration"]>;
+}).pipe(
+  Effect.catchTags({
+    ConfigError: () => Effect.succeed({ authentication: "incomplete" as const }),
+  }),
+);
 
 export const connectionOptions = Effect.gen(function* () {
   const endpoint = yield* Env.String("T3CODE_TROGON_NATS_URL").pipe(Env.withDefault(""));

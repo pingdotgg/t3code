@@ -290,6 +290,7 @@ export const make = Effect.gen(function* () {
       threadWorkspaceMoves: true,
       sandboxInventory: true,
       brokerSandboxes: true,
+      sandboxServiceStatus: true,
       ...(hostPlatform === "win32" ? {} : { localServerStop: true }),
       previewTunnelSetting: true,
       environmentIcon: true,

@@ -1026,6 +1026,7 @@ it.effect("separates sandbox reading, lifecycle management, and guest execution 
   Effect.gen(function* () {
     const tags = [
       WS_METHODS.sandboxesList,
+      WS_METHODS.sandboxesServiceStatus,
       WS_METHODS.sandboxesListConversations,
       WS_METHODS.sandboxesCreate,
       WS_METHODS.sandboxesDelete,
@@ -1055,6 +1056,11 @@ it.effect("separates sandbox reading, lifecycle management, and guest execution 
           handled.push("list");
           return { configured: true, resources: [] };
         }),
+      [WS_METHODS.sandboxesServiceStatus]: () =>
+        Effect.sync(() => {
+          handled.push("status");
+          return { broker: null, inventory: null, profiles: [], issues: [] };
+        }),
       [WS_METHODS.sandboxesListConversations]: () =>
         Effect.sync(() => {
           handled.push("conversations");
@@ -1082,6 +1088,7 @@ it.effect("separates sandbox reading, lifecycle management, and guest execution 
       );
     const reader = yield* makeClient([AuthOrchestrationReadScope]);
     yield* reader[WS_METHODS.sandboxesList]({});
+    yield* reader[WS_METHODS.sandboxesServiceStatus]({});
     yield* reader[WS_METHODS.sandboxesListConversations]({ id: sandbox.id, limit: 20 });
     expect(
       yield* reader[WS_METHODS.sandboxesCreate]({
@@ -1097,7 +1104,7 @@ it.effect("separates sandbox reading, lifecycle management, and guest execution 
         Effect.flip,
       ),
     ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
-    expect(handled).toEqual(["list", "conversations"]);
+    expect(handled).toEqual(["list", "status", "conversations"]);
     const operator = yield* makeClient([AuthOrchestrationOperateScope]);
     yield* operator[WS_METHODS.sandboxesCreate]({
       requestId: CommandId.make("create"),
@@ -1110,6 +1117,9 @@ it.effect("separates sandbox reading, lifecycle management, and guest execution 
       ),
     ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
     const executor = yield* makeClient([AuthTerminalOperateScope]);
+    expect(yield* executor[WS_METHODS.sandboxesServiceStatus]({}).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationReadScope,
+    });
     yield* executor[WS_METHODS.sandboxesExec]({ id: sandbox.id, command: "true" });
     expect(yield* executor[WS_METHODS.sandboxesList]({}).pipe(Effect.flip)).toMatchObject({
       requiredPermission: AuthOrchestrationReadScope,
@@ -1117,7 +1127,7 @@ it.effect("separates sandbox reading, lifecycle management, and guest execution 
     expect(
       yield* executor[WS_METHODS.sandboxesListConversations]({ id: sandbox.id }).pipe(Effect.flip),
     ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
-    expect(handled).toEqual(["list", "conversations", "create", "delete", "exec"]);
+    expect(handled).toEqual(["list", "status", "conversations", "create", "delete", "exec"]);
   }),
 );
 

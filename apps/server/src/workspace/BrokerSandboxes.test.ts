@@ -30,6 +30,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as SandboxConversations from "./SandboxConversations.ts";
 import * as BrokerSandboxes from "./BrokerSandboxes.ts";
+import * as ManagedWorkspaceSlots from "./ManagedWorkspaceSlots.ts";
+import * as SandboxService from "./SandboxService.ts";
 
 const decodeConversationsInput = Schema.decodeEffect(BrokerSandboxListConversationsInput);
 
@@ -139,17 +141,185 @@ const setup = Effect.gen(function* () {
     ),
   );
   const service = yield* BrokerSandboxes.BrokerSandboxes.pipe(Effect.provide(layer));
-  return { service, state, calls, operator, layer };
+  return { service, state, calls, operator, layer, runner };
 });
+
+it.effect(
+  "checks each sandbox profile once without observing resources and sanitizes status receipts",
+  () =>
+    Effect.gen(function* () {
+      const calls: ProcessRunner.ProcessRunInput[] = [];
+      let receipt = output(
+        JSON.stringify({
+          version: 1,
+          connection: "connected",
+          providers: [
+            { kind: "e2b", live_workers: 1 },
+            { kind: "darwin_vm", live_workers: 0 },
+          ],
+        }),
+      );
+      const target = { binary: "/bin/sandbox-test", profile: "demo" };
+      const workspaceTargets = [
+        { ...target, provider: "darwin_vm" as const },
+        { ...target, provider: "darwin_vm" as const },
+      ];
+      const service = yield* SandboxService.SandboxService.pipe(
+        Effect.provide(
+          SandboxService.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(BrokerSandboxes.BrokerSandboxes)({
+                  conversationConfiguration: undefined,
+                  statusSnapshot: Effect.succeed({
+                    broker: {
+                      configured: true,
+                      configurationStatus: "ready",
+                      configuration: { provider: "e2b", profile: "demo" },
+                      recordedResourceCount: 17,
+                    },
+                    targets: [{ ...target, provider: "e2b" }],
+                  }),
+                }),
+                Layer.mock(ManagedWorkspaceSlots.ManagedWorkspaceSlots)({
+                  statusSnapshot: Effect.succeed({
+                    inventory: {
+                      configured: true,
+                      configurationStatus: "ready",
+                      configuredPoolCount: 2,
+                      configuredSlotCount: 4,
+                      executionModes: ["darwin_vm"],
+                      profiles: ["demo"],
+                      recordedReservationCount: 3,
+                      recordedHostReservationCount: 0,
+                      recordedVmReservationCount: 3,
+                      expiredReservationCount: 0,
+                    },
+                    targets: workspaceTargets,
+                  }),
+                }),
+                Layer.succeed(ProcessRunner.ProcessRunner, {
+                  run: (input) =>
+                    Effect.sync(() => {
+                      calls.push(input);
+                      return receipt;
+                    }),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const first = yield* service.status;
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0]?.args, ["--profile", "demo", "--json", "status"]);
+      assert.equal(calls[0]?.timeout, "5 seconds");
+      assert.deepEqual(
+        first.profiles.map(({ provider, connection, workerHeartbeat }) => ({
+          provider,
+          connection,
+          workerHeartbeat,
+        })),
+        [
+          { provider: "e2b", connection: "connected", workerHeartbeat: "seen" },
+          { provider: "darwin_vm", connection: "connected", workerHeartbeat: "missing" },
+        ],
+      );
+      assert.notInclude(JSON.stringify(first), target.binary);
+      assert.equal(first.broker?.recordedResourceCount, 17);
+      for (const [connection, code] of [
+        ["configuration-error", 2],
+        ["unreachable", 1],
+        ["unsupported", 2],
+      ] as const) {
+        receipt = output(
+          JSON.stringify({ version: 1, connection, providers: [] }),
+          code,
+          "private diagnostic",
+        );
+        const checked = yield* service.status;
+        assert.equal(checked.profiles[0]?.connection, connection);
+        assert.equal(checked.profiles[0]?.workerHeartbeat, "unknown");
+        assert.notInclude(JSON.stringify(checked), "private diagnostic");
+      }
+      for (const malformed of [
+        "old CLI usage",
+        JSON.stringify({ version: 2, connection: "connected", providers: [] }),
+        JSON.stringify({
+          version: 1,
+          connection: "connected",
+          providers: [{ kind: "e2b", live_workers: -1 }],
+        }),
+        JSON.stringify({
+          version: 1,
+          connection: "connected",
+          providers: [],
+          endpoint: "private endpoint",
+        }),
+        JSON.stringify({
+          version: 1,
+          connection: "unreachable",
+          providers: [{ kind: "e2b", live_workers: 1 }],
+        }),
+        JSON.stringify({
+          version: 1,
+          connection: "connected",
+          providers: [
+            { kind: "e2b", live_workers: 1 },
+            { kind: "e2b", live_workers: 1 },
+          ],
+        }),
+      ]) {
+        receipt = output(malformed, 0, "private diagnostic");
+        const checked = yield* service.status;
+        assert.equal(checked.profiles[0]?.connection, "unsupported");
+        assert.equal(checked.profiles[0]?.workerHeartbeat, "unknown");
+        assert.notInclude(JSON.stringify(checked), "private");
+      }
+      receipt = {
+        ...output(JSON.stringify({ version: 1, connection: "connected", providers: [] })),
+        timedOut: true,
+      };
+      assert.equal((yield* service.status).profiles[0]?.connection, "unreachable");
+      receipt = {
+        ...output(JSON.stringify({ version: 1, connection: "connected", providers: [] })),
+        stdoutTruncated: true,
+      };
+      assert.equal((yield* service.status).profiles[0]?.connection, "unsupported");
+      workspaceTargets.push(
+        ...Array.from({ length: 10 }, (_, index) => ({
+          ...target,
+          profile: `demo-${index}`,
+          provider: "darwin_vm" as const,
+        })),
+      );
+      calls.length = 0;
+      const limited = yield* service.status;
+      assert.equal(calls.length, 4);
+      assert.isAtMost(limited.profiles.length, 8);
+      assert.include(limited.issues, "profile-limit");
+    }),
+);
 
 it.effect("persists ownership before create, replays the same request, and deletes only once", () =>
   Effect.gen(function* () {
     const { service, state, calls } = yield* setup;
+    assert.deepEqual(yield* service.list, {
+      configured: true,
+      conversationConfigured: false,
+      configurationStatus: "ready",
+      configuration: { provider: "e2b", profile: "demo" },
+      resources: [],
+    });
+    assert.equal(calls.length, 0);
     const first = yield* service.create(createInput);
     assert.equal(first.state, "running");
     assert.equal(first.leaseId, leaseId);
     assert.equal(first.deadlineMs, deadline.secs_since_epoch * 1000);
     assert.isNotNull(first.observedAtMs);
+    const beforeSnapshot = calls.length;
+    assert.equal((yield* service.statusSnapshot).broker.recordedResourceCount, 1);
+    assert.equal(calls.length, beforeSnapshot);
     assert.equal((yield* service.create(createInput)).id, first.id);
     assert.equal(calls.filter((call) => call.args[3] === "create").length, 1);
     assert.equal(
@@ -265,7 +435,7 @@ it.effect(
 
 it.effect("changed operator configuration leaves old custody unknown and blocks mutations", () =>
   Effect.gen(function* () {
-    const { service, state, operator, layer, calls } = yield* setup;
+    const { service, state, operator, layer, calls, runner } = yield* setup;
     const first = yield* service.create(createInput);
     const fs = yield* FileSystem.FileSystem;
     yield* fs.writeFileString(
@@ -282,6 +452,29 @@ it.effect("changed operator configuration leaves old custody unknown and blocks 
     );
     assert.equal(calls.length, before);
     assert.isTrue(state.allocated);
+    yield* fs.writeFileString(operator, "invalid configuration");
+    const invalid = yield* BrokerSandboxes.BrokerSandboxes.pipe(Effect.provide(layer));
+    const invalidList = yield* invalid.list;
+    assert.isFalse(invalidList.configured);
+    assert.equal(invalidList.configurationStatus, "error");
+    assert.isUndefined(invalidList.configuration);
+    assert.deepEqual((yield* invalid.statusSnapshot).targets, []);
+    assert.equal((yield* invalid.statusSnapshot).broker.configurationStatus, "error");
+    const absent = yield* BrokerSandboxes.BrokerSandboxes.pipe(
+      Effect.provide(
+        BrokerSandboxes.layer.pipe(
+          Layer.provide(runner),
+          Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({}))),
+        ),
+      ),
+    );
+    const absentList = yield* absent.list;
+    assert.isFalse(absentList.configured);
+    assert.equal(absentList.configurationStatus, "not-configured");
+    assert.isUndefined(absentList.configuration);
+    assert.deepEqual((yield* absent.statusSnapshot).targets, []);
+    assert.equal((yield* absent.statusSnapshot).broker.configurationStatus, "not-configured");
+    assert.equal(calls.length, before);
   }).pipe(Effect.provide(fixtures)),
 );
 

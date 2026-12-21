@@ -345,6 +345,7 @@ export type SettingsRoutes = {
     readonly tracker: string;
     readonly accountId?: string;
   };
+  Services: undefined;
   ScheduledTasks: undefined;
   HomeWidgets: undefined;
   ScheduledTask: { readonly environmentId: EnvironmentId; readonly taskId: string | null };

@@ -71,6 +71,7 @@ export const layer = Layer.effect(
     const status = yield* SubscriptionRef.make<TrogonStatus>({
       kind: "trogon",
       owner,
+      configuration: yield* Transport.readStatusConfiguration,
       connection: "connecting",
       unconfirmedTimers: 0,
       unboundTasks: 0,

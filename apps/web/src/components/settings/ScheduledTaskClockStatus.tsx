@@ -1,62 +1,51 @@
-import { presentScheduledTaskClock } from "@t3tools/client-runtime/scheduled-task-clock";
+import { presentScheduledTaskService } from "@t3tools/client-runtime/scheduled-task-clock";
 import type { EnvironmentId, ScheduledTaskClockStatus } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { Link } from "@tanstack/react-router";
+import { useGT, useMessages } from "gt-react";
+import { ArrowUpRightIcon, CalendarClockIcon } from "lucide-react";
 
 import { useEnvironmentQueryData } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { Badge } from "../ui/badge";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
 import { SettingsRow } from "./settingsLayout";
 
-// Null on a server that predates the clock status, so callers show nothing.
 function useClockStatus(environmentId: EnvironmentId) {
   return useEnvironmentQueryData(
     serverEnvironment.scheduledTaskClockLive({ environmentId, input: {} }),
   );
 }
 
-function ClockBadge({ status }: { readonly status: ScheduledTaskClockStatus }) {
-  const messages = useMessages();
-  const { tone, summary, issues } = presentScheduledTaskClock(status, messages);
+function ClockServiceLink({
+  status,
+  environmentId,
+}: {
+  readonly status: ScheduledTaskClockStatus;
+  readonly environmentId: EnvironmentId;
+}) {
+  const gt = useGT();
+  const view = presentScheduledTaskService(status, useMessages());
   return (
-    <Popover>
-      <PopoverTrigger
-        openOnHover
-        delay={250}
-        closeDelay={100}
-        render={<Badge variant={tone === "warning" ? "warning" : "outline"} />}
-      >
-        {summary}
-      </PopoverTrigger>
-      <PopoverPopup
-        side="bottom"
-        align="end"
-        tooltipStyle
-        className="w-max max-w-80 whitespace-normal"
-      >
-        <div className="flex flex-col gap-1">
-          {status.kind === "local" ? (
-            <p>
-              <T>Tasks run on this server's own timer.</T>
-            </p>
-          ) : issues.length === 0 ? (
-            <p>
-              <T>Timers are in sync.</T>
-            </p>
-          ) : (
-            issues.map((issue) => <p key={issue}>{issue}</p>)
-          )}
-          {status.kind === "trogon" && status.lastSyncedAt !== undefined ? (
-            <p className="text-muted-foreground">
-              <T>
-                Last synced <ScheduledRelativeLabel value={status.lastSyncedAt} />
-              </T>
-            </p>
-          ) : null}
-        </div>
-      </PopoverPopup>
-    </Popover>
+    <Badge
+      variant={view.tone === "warning" ? "warning" : "outline"}
+      className="max-w-full"
+      render={
+        <Link
+          to="/settings/services"
+          search={{ machine: environmentId, project: undefined, checkout: undefined }}
+          aria-label={gt`View ${{ service: view.name }} service details: ${{ status: view.connectionLabel }}`}
+        />
+      }
+    >
+      <CalendarClockIcon aria-hidden />
+      <span className="min-w-0 truncate">{view.name}</span>
+      {status.kind === "trogon" ? (
+        <>
+          <span aria-hidden>·</span>
+          <span className="shrink-0">{view.connectionLabel}</span>
+        </>
+      ) : null}
+      <ArrowUpRightIcon aria-hidden />
+    </Badge>
   );
 }
 
@@ -66,7 +55,9 @@ export function ScheduledTaskClockBadge({
   readonly environmentId: EnvironmentId;
 }) {
   const status = useClockStatus(environmentId);
-  return status === null ? null : <ClockBadge status={status} />;
+  return status === null ? null : (
+    <ClockServiceLink status={status} environmentId={environmentId} />
+  );
 }
 
 export function ScheduledTaskClockRow({
@@ -80,8 +71,8 @@ export function ScheduledTaskClockRow({
   return (
     <SettingsRow
       title={gt`Task clock`}
-      description={gt`What starts scheduled tasks on this server.`}
-      control={<ClockBadge status={status} />}
+      description={gt`View service status, connectivity, and configuration.`}
+      control={<ClockServiceLink status={status} environmentId={environmentId} />}
     />
   );
 }

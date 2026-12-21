@@ -182,6 +182,7 @@ import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as ManagedGuestWorkspace from "./workspace/ManagedGuestWorkspace.ts";
 import * as ManagedWorkspaceSlots from "./workspace/ManagedWorkspaceSlots.ts";
 import * as BrokerSandboxes from "./workspace/BrokerSandboxes.ts";
+import * as SandboxService from "./workspace/SandboxService.ts";
 import * as SandboxConversations from "./workspace/SandboxConversations.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorkspaceHostAccess from "./workspace/WorkspaceHostAccess.ts";
@@ -815,6 +816,9 @@ const layerServerRestart = Layer.effect(
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
+  SandboxService.layer.pipe(
+    Layer.provide(Layer.merge(BrokerSandboxes.layer, ManagedWorkspaceSlots.layer)),
+  ),
   SandboxConversations.layer.pipe(Layer.provide(BrokerSandboxes.layer)),
   BrokerSandboxes.layer,
   ManagedWorkspaceSlots.layer,
@@ -1059,6 +1063,11 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   McpHttpServer.layer.pipe(
+    Layer.provide(
+      SandboxService.layer.pipe(
+        Layer.provide(Layer.merge(BrokerSandboxes.layer, ManagedWorkspaceSlots.layer)),
+      ),
+    ),
     Layer.provide(BrokerSandboxes.layer),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),

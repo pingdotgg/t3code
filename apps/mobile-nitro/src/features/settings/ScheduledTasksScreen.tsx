@@ -11,7 +11,7 @@ import {
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
-import { presentScheduledTaskClock } from "@t3tools/client-runtime/scheduled-task-clock";
+import { presentScheduledTaskService } from "@t3tools/client-runtime/scheduled-task-clock";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
@@ -168,7 +168,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
     useAtomValue(serverEnvironment.scheduledTaskClockLive({ environmentId, input: {} })),
     () => null,
   );
-  const clockView = clock ? presentScheduledTaskClock(clock, m) : null;
+  const clockView = clock ? presentScheduledTaskService(clock, m) : null;
   const tasks = data?.tasks ?? [];
   const status =
     result._tag === "Failure"
@@ -213,11 +213,18 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
   return (
     <GroupedSection title={props.target.label}>
       {clockView === null ? null : (
-        <TextBlock
-          key="clock"
-          lines={[clockView.summary, ...clockView.issues]}
-          {...(clockView.tone === "warning" ? { tone: "danger" as const } : {})}
-        />
+        <Pressable key="clock" onPress={() => navigation.push("Services")}>
+          <TextBlock
+            title={clockView.name}
+            lines={[
+              m(
+                msg`${{ connection: clockView.connectionLabel }} · ${{ summary: clockView.summary }}`,
+              ),
+              m(msg("View service details")),
+            ]}
+            {...(clockView.tone === "warning" ? { tone: "danger" as const } : {})}
+          />
+        </Pressable>
       )}
       {status === null ? null : (
         <TextBlock

@@ -444,6 +444,23 @@ function OpenCommandPaletteContent() {
         run: () => openAppLink({ kind: "settings", screen: { name: "Environments" } }),
       },
       {
+        key: "services",
+        kind: "action",
+        title: m(msg("Services")),
+        searchTerms: [
+          "Trogon",
+          "NATS",
+          "scheduler",
+          "sandbox",
+          "workspace pools",
+          "heartbeat",
+          "gateway",
+          "connectivity",
+          "configuration",
+        ],
+        run: () => openAppLink({ kind: "settings", screen: { name: "Services" } }),
+      },
+      {
         key: "scheduledTasks",
         kind: "action",
         title: m(msg("Scheduled tasks")),

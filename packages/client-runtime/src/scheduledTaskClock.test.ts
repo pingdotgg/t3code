@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { presentScheduledTaskClock } from "./scheduledTaskClock.ts";
+import { presentScheduledTaskClock, presentScheduledTaskService } from "./scheduledTaskClock.ts";
 
 const trogon = {
   kind: "trogon",
@@ -16,6 +16,14 @@ describe("presentScheduledTaskClock", () => {
     const synced = presentScheduledTaskClock(trogon);
     expect(synced.tone).toBe("ok");
     expect(synced.summary).toBe("Clock: Trogon (mac) · connected");
+    expect(presentScheduledTaskService({ ...trogon, connection: "connecting" }).tone).toBe(
+      "neutral",
+    );
+    expect(presentScheduledTaskService(trogon).tone).toBe("neutral");
+    expect(
+      presentScheduledTaskService({ ...trogon, lastSyncedAt: "2026-12-15T03:00:00Z" }).tone,
+    ).toBe("ok");
+    expect(presentScheduledTaskService(trogon).configurationAvailable).toBe(false);
   });
 
   it("warns, with a reason, when timers are missing or the scheduler is unreachable", () => {

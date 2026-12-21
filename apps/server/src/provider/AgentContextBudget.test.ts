@@ -1,4 +1,5 @@
 import * as BrokerSandboxes from "../workspace/BrokerSandboxes.ts";
+import * as SandboxService from "../workspace/SandboxService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -311,6 +312,11 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provide(layerPeersAndHandoff),
   Layer.provide(
     Layer.mock(BrokerSandboxes.BrokerSandboxes)({ conversationConfiguration: undefined }),
+  ),
+  Layer.provide(
+    Layer.succeed(SandboxService.SandboxService, {
+      status: Effect.succeed({ broker: null, inventory: null, profiles: [], issues: [] }),
+    }),
   ),
 );
 
