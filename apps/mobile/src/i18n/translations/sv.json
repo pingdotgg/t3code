@@ -442,6 +442,7 @@
   "434e56cd74e98446": "Pausa",
   "da538f16f19de0d3": "Läser in…",
   "c8f628c10dd40f1c": "Spela",
+  "55d6547d5a55c878": "Ljudet kunde inte spelas upp. Försök igen eller spara det för att öppna i en annan app.",
   "8d035762fcba998e": "Tabellen är begränsad till de första 100 raderna och 30 kolumnerna. Källa visar resten.",
   "a7723be8b02333ac": "Ingen förhandsvisning för den här filen",
   "f21cba54359bc29e": "Filen kunde inte återges.",
@@ -452,6 +453,7 @@
   "e415d3fa370ee1ca": "Öppna i webbläsaren",
   "67e986f069cdaa44": "Öppna i Safari",
   "6a46665bf291e113": "Dela",
+  "e7f5f1c91048079e": "Öppna den i webbläsaren eller dela den till en annan app.",
   "aaa8d2ef5b9ce1ab": "Spara video",
   "e5d6452f7cc33d19": "Spara bild",
   "803b8be95bc84f86": ["Sparad i ", ["folder"]],
@@ -687,6 +689,7 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Arbetar",
+  "7a5fe3b80532692e": "Pausa grupp",
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -698,6 +701,10 @@
     ]
   ],
   "9b51a3499fc09585": "Anpassat…",
+  "41a56c46e2dd681d": "Lossa grupp",
+  "4da8560a17b4d404": "Fäst grupp",
+  "11808094777900f8": "Öppna gruppen igen",
+  "6e8a03b314b28718": "Avsluta grupp",
   "9f6b439458af058c": "Ansluter",
   "6709f3d2bb833134": "Återansluter",
   "7ca97056e5a14fad": "Offline",
@@ -808,11 +815,6 @@
   "97be0bc26acbaf9b": "Kunde inte flytta tråden",
   "81e765a9d8205e0d": "Miljöns server stöder inte omordning av de här trådarna. Uppdatera servern för att ordna dem.",
   "a43197fc01c3931b": "Tråden kunde inte flyttas.",
-  "2c48d0c6ee3cc9ec": "nu",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " d"],
-  "740d0e527a516259": [["count"], " v"],
   "b4ccae094c938f64": "Klar tråd",
   "a8fc51f0b2663813": "Snoozad tråd",
   "01d4c303ea0528cd": "Lossad tråd",
@@ -840,8 +842,6 @@
   "49e9fd60a80f16b4": ["Ärendestatus, ", ["state"]],
   "10970e64555d9978": "Ärendestatus",
   "dba9c00ab2c89e1a": "Okänd författare",
-  "1f2a1a01291a134d": ["Stängdes för ", ["time"], " sedan"],
-  "e6b4b5bdcd6e1fdd": ["Öppnades för ", ["time"], " sedan"],
   "da726a0e478a93bd": "Redigera",
   "c250e7baa84197cf": "Lägg till etiketter",
   "f44329dc97a47c84": "inga",
@@ -916,6 +916,7 @@
   "0e3278a840d97202": "Trådrader",
   "03bc8a7318d5c286": "Hantera miljöer",
   "c1d65ff684515b18": "Schemalagda uppgifter",
+  "66029954dc3532cb": "MCP-servrar",
   "6c6f3fe0e66aed59": "Användning",
   "3ef2f40a87c9dfca": "Arkiverade trådar",
   "2ea232f9a98b7594": "Växla inspektör",
@@ -1305,7 +1306,6 @@
     " som återställer de här ändringarna?"
   ],
   "f1a92226021b1db2": "Privat",
-  "635cf59a04929016": ["Uppdaterades för ", ["time"], " sedan"],
   "d87f14c8d9a1e099": "Översikt",
   "bbb056dfb2f5537f": "Artefakter",
   "1fbb9b3b758e0d32": "Guide",
@@ -2430,6 +2430,8 @@
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
+  "889c35cc22f62748": "MCP-gateway",
+  "4674823505f89562": "Agenter når HTTP MCP-servrar via T3 Code, som loggar in på dem och håller inloggningen borta från agentens konfiguration. Servrar som är inloggade någon annanstans loggar in här igen. Öppna trådar byter när deras agent startar om.",
   "6bcab932555ed08c": "Rapporter skickas till T3-teamet. En rapport du ber om visas för dig först i ett kort med en översikt över de senaste omgångarna. Slå på Ta med konversationen där för att lägga till meddelandena från de omgångar rapporten gäller.",
   "e16a9dad2a2b646f": "Anslut en miljö för att prova dess betafunktioner.",
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
@@ -2648,6 +2650,7 @@
   "ee3624f690dee81b": "Kör nu",
   "fd18f42dccbb6610": "Ta bort uppgiften?",
   "323911d52a848a99": "Ny schemalagd uppgift",
+  "6c58d7f5133ae3a8": "Börja från ett exempel",
   "151c342d587d346a": "Uppgiften finns inte längre.",
   "acd51e3666266cfb": "Välj modell",
   "a24d19fb446705f6": "Inga modeller tillgängliga",
@@ -2822,6 +2825,8 @@
   "8a0d63098b57730b": "Standardarbetsyta",
   "87116d3aa4641da2": "Standardbehörigheter",
   "6e01051c277edcf0": "Strömning av svar",
+  "ab8c13ed56c1c28b": "Föreslå nästa prompt",
+  "8c876bf61f962449": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång, för leverantörer som stöder det. Tab använder det på webben och datorn, mellanslag i mobilen. Varje förslag är en extra cachad begäran i ditt abonnemang. Öppna trådar kan behöva startas om för att ta in en ändring.",
   "080216bcb7953282": "Förhandsvisningswebbläsare",
   "cc274ca68179cb42": "Agenters webbläsaråtkomst",
   "f10b70ce3d236ea6": "Låt agenter använda förhandsvisningswebbläsaren i appen.",
@@ -2949,11 +2954,18 @@
   "732ee0e54c1a3a7a": "standardbehörigheter",
   "be92b27f88d00bca": "strömning av svar",
   "1bc077d73c9484de": "webbläsaråtkomst",
+  "df8a013dbb54d56e": "föreslå nästa prompt",
+  "a68b70b8c6e78dfc": "tab-komplettering",
+  "04e194d3cc7ae81e": "autokomplettering",
   "9ee8326c8132871d": "markera som klar automatiskt",
   "e3e59889b55da4b1": "automatiseringar",
   "d1b6ae22b856c2b1": "schema",
   "2a2660f4ff5ab85f": "återkommande",
   "ce60d0ef054940d7": "webhook",
+  "6d094f19f872ffda": "Verktyg",
+  "ee8e6f38359d106a": "MCP-servrar",
+  "5eaae12d8b0208db": "gateway",
+  "57f61620a52a9a16": "anslutning",
   "6eefc4a4a2fea182": "Kod",
   "ecba5df38e97ffdd": "Projekt",
   "820956969bef9b61": "projekt",
@@ -3172,6 +3184,12 @@
     ["environment"]
   ],
   "a30f97d7f85ecb99": "Selected",
+  "eeb001ea5e6cefc8": "Det gick inte att frigöra modellen",
+  "dc6f407ba5e69d41": "Modell i minnet",
+  "64b7380f4187297c": "Taligenkänningen är upptagen.",
+  "0f9626425493a0bf": "Ingen taligenkänningsmodell är inläst.",
+  "7a04546cd84a02fd": "Modellen läses in igen nästa gång du transkriberar.",
+  "4e571ddcd370f1fc": "Frigör nu",
   "de8c535b20542f32": "Glöm",
   "c067130b3f0daf9d": ["Glöm ", ["title"]],
   "7fd64dbb5d3ef423": "Molnleverantör",
@@ -3917,6 +3935,15 @@
   "4cf9f622f256004d": "Arbetsmappen saknas",
   "16b4c53c12aac779": "Välj mapp",
   "82bae19370780d87": "Kontrollera igen",
+  "0019e97b2f3494a0": "Slå på",
+  "10ebf59714ace649": "Servrar från dina agenters egna konfigurationer. Lägg till en i T3 Code från webben eller datorn.",
+  "9f91196ac3d30cab": "Läser dina agenters konfigurationer …",
+  "8deba54eb5e045d1": "Det gick inte att läsa dina agenters konfigurationer",
+  "c0de756bfd28035a": "Inga MCP-servrar hittades",
+  "db6d9be9e4adf903": "Varken Claude, Codex, Grok Build, Kiro, Antigravity eller fx anger någon i sin konfiguration.",
+  "5b58929ccaaf1135": "SSE-transport",
+  "e24849f4b9104688": "Tillagd",
+  "cef1b6a90a93731d": "Stöds inte",
   "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
   "771498d98b72af60": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "c2998382ff71411f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
@@ -4153,7 +4180,6 @@
   "71c5c59d780cc21a": "Rösttranskriberingen misslyckades.",
   "d5c3087874b4aaba": "Kunde inte skicka svaret",
   "a39bd5adbd093b60": "Behöver dig",
-  "d468c34ed4d4c170": ["frågade ", ["time"]],
   "b309ef79a47395cb": "Varför, i en mening. Det följer med vilket svar du än väljer.",
   "2aba4111ef8b63ea": [["choice"], " kräver en anledning."],
   "c1b3a8d67bf48697": "Fråga agenten först",
@@ -4169,7 +4195,6 @@
   "c5b5baa12282ba8b": "Den kan inte fortsätta förrän dess arbetsflödesversion registreras igen.",
   "3c1a42111c032ddc": "Den väntar på att du återupptar den.",
   "a5c7dbc7c3a4452d": "Den försöker igen själv, eller återuppta den nu.",
-  "9c37dfce9fdbb448": [["workflow"], " · startade ", ["time"]],
   "cc1e7cb932c643db": "Läser in körningens steg…",
   "2f5a7fc2b59e90be": "Läser in körningen…",
   "1560ba9b106abab6": "Kunde inte läsa in körningen",
@@ -4182,9 +4207,6 @@
   "6f9212ed860d178f": "Klar",
   "8594db67359d5fac": ["Svarade ", ["choice"]],
   "65ce18ed9e68a629": ["Svarade ", ["choice"], ": ", ["reason"]],
-  "366e81c3514df129": ["av dig, ", ["time"]],
-  "71c95a5976a3f601": ["besvarades ", ["time"]],
-  "2f09590a7f4f03e3": ["av ", ["who"], ", ", ["time"]],
   "cd29db2808e23bcb": ["Återkallad av ", ["by"], "."],
   "f6f26af74f5e9ec3": ["Återkallad av ", ["by"], ": ", ["reason"]],
   "5cf1711f75abaf49": "Följ live",
@@ -7164,6 +7186,31 @@
   "b069ded57ef01684": "Granska introduktionstexterna",
   "01f591cca48d38b4": "Uppgradera redigeraren till nya API:et",
   "10205cfa484b5416": "Ta reda på varför sidofältet hoppar när fönstret ändrar storlek i delad vy",
+  "cbf47c59b0ae22c4": "Inloggad",
+  "a41f942a5d5544d7": "Kräver inloggning",
+  "c7b3ae5f93e6f973": "Andra servrar",
+  "e68dd637d9cfef4e": "MCP-gatewayen är avstängd, så du kan inte logga in här.",
+  "ebdbdde697bb064d": "MCP-gatewayen är avstängd, så agenter använder inte de här inloggningarna.",
+  "8fe865d8891b046f": "MCP-gatewayen är avstängd. Slå på den i Labs för att använda inloggningar här.",
+  "62f675cebd956a18": "Avstängd",
+  "e2ee6e4a9f2bcaaa": "Avstängd i inställningarna. T3 Code har kvar inloggningen.",
+  "0462bb0803bc46c8": "Lokal",
+  "cc1a9b02fe13c9a9": "Körs på den här datorn. T3 Code har kvar inloggningen.",
+  "4fb23f60717d69d3": "Okrypterad HTTP",
+  "507dc2d8e54de112": "Okrypterad HTTP till en annan dator; T3 Code skickar ingen inloggning dit. T3 Code har kvar inloggningen.",
+  "500ee9f256ddaf2f": "Certifikatet är inte betrott",
+  "75bda118b81be0be": "T3 Code kunde inte verifiera MCP-serverns TLS-certifikat när inloggningsalternativen kontrollerades. Om du använder en privat certifikatutfärdare anger du sökvägen till dess PEM-fil i NODE_EXTRA_CA_CERTS och startar om T3 Code-servern.",
+  "eb18941d08cbd941": "Inte nåbar",
+  "56f2dbd498ad43c7": "Kunde inte nå den för att kontrollera inloggning.",
+  "6e26e63dc5feafca": "Använder HTTP-huvuden",
+  "2c61b7165fa9c4bb": "Använder HTTP-huvudena som anges här. Alla agenter i det här projektet får den.",
+  "f32721eb9465ffc3": "Använder HTTP-huvudena som anges här. Alla agenter får den.",
+  "599789f783e8fee1": "Ingen inloggning",
+  "c81395b5770debd2": "Behöver ingen inloggning. Alla agenter i det här projektet får den.",
+  "9eac33b5dfe37339": "Behöver ingen inloggning. Alla agenter får den.",
+  "df44fd2648fe2216": "Körs på den här datorn; agenter startar den själva.",
+  "9707bea3eb79cb1a": "Okrypterad HTTP till en annan dator; T3 Code skickar ingen inloggning dit.",
+  "87f474254f5564fe": "Avstängd i inställningarna.",
   "d6064ab3de2ceb9b": "Glöm det här sändningsförsöket?",
   "95f6e6eb39eb739a": "Leveransen har inte bekräftats. Det ursprungliga meddelandet kan fortfarande komma fram.",
   "5862b59a59f2ffb3": "Ditt utkast finns kvar här. Om du glömmer det här försöket startar en ny sidochatt nästa gång du skickar meddelandet.",
@@ -8110,8 +8157,8 @@
   "dd07bcf545851ad4": "Kunde inte skicka feedback till OpenAI",
   "b194c0c461e28712": ["Feedback skickad till OpenAI.\n\nTråd-ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Kunde inte skicka feedback till OpenAI.\n\n", ["errorMessage"]],
-  "7c3356f5c9b20257": "<1 min",
   "99176868269d7231": "Mer",
+  "945d51eefb352167": "En gäst har skickat ett meddelande till tråden. Läs det innan du snoozar tråden.",
   "9d8419ae066f8832": "Ändra ordning",
   "912fa18b4e5bb780": "Markera som ej klar",
   "1fd83569bffef27c": "Avsluta snooze",
@@ -10084,6 +10131,40 @@
   "bd4f319919f61b8c": "Körningen avbröts",
   "499d4cb718be8538": "Användningsgränsen har nåtts",
   "257edec5a125ff6e": "Leverantörsfel",
+  "8d7d4c2cb1e435e6": ["Försöker igen med leverantören (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Leverantören återhämtade sig (", ["progress"], " försök)"],
+        "other": ["Leverantören återhämtade sig (", ["progress"], " försök)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Användningsgränsen nåddes efter ", ["progress"], " försök"],
+        "other": ["Användningsgränsen nåddes efter ", ["progress"], " försök"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Leverantörsfel efter ", ["progress"], " försök"],
+        "other": ["Leverantörsfel efter ", ["progress"], " försök"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Nya försök med leverantören stoppades (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Försöker igen om ", ["delay"], " ms."],
+  "6a566abbb26c0730": ["Försöker igen om ", ["delay"], " s."],
   "dd4c9171aa1932db": "Kontext överlämnad",
   "93518930036bf744": "Tråden forkades",
   "680804065f42e3a9": "Tråden skapades",
@@ -10734,6 +10815,7 @@
   "3326a14ee3ac5341": "Lägg till i chatten",
   "3751256d2cd6d469": "Kopiera fullständig sökväg",
   "a8d56811af708de0": "Kopiera relativ sökväg",
+  "0a669d9783403000": "Öppna diff",
   "e3c66e03f487e479": "Kopiera URL",
   "dc739255cb39d311": "Öppna i filvisaren",
   "bfea4e1c08096661": "Sparar videon…",
@@ -11478,26 +11560,6 @@
   "c8d9ad531533cb32": [["status"], " pull request ", ["number"], ", ", ["title"]],
   "ef739f0494c3851b": ["Öppna tråden ", ["title"]],
   "ccb1bd8c7385aa66": "Läser in ärende",
-  "dd9fcfe87ea82d44": [
-    "Stängdes för",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "sedan"
-  ],
-  "a2660cb34c30e67d": [
-    "Öppnades för",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "sedan"
-  ],
   "115e0df4e8da2704": "Tilldelade",
   "7dd58ad67a6de5ba": "ingen",
   "325276a3fe4e9d12": "Länkade pull requests",
@@ -11799,16 +11861,6 @@
   ],
   "14ef7f4326f2df8f": "Försök läsa in återstående filer igen",
   "129a5cce3c991555": "Ingen aktivitet matchar de här filtren.",
-  "eee7d2e73ea2c1eb": [
-    "Uppdaterad för",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "sedan"
-  ],
   "624da266e73f125b": "Välj en aktuell rad och välj sedan ”Flytta utkastet till den här raden” i dess meny.",
   "8731a3896978fa9f": "Grenen har ändrats. Läs in igen innan du lägger till radkommentarer.",
   "099f09dc56979b98": "Läser in fler filer…",
@@ -12244,8 +12296,20 @@
       "v": "v"
     }
   ],
+  "a36c546f930bd744": "Börja från ett exempel",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Använd filtret ovan för att välja en ansluten miljö.",
+  "44b60fcd0e8fdf12": "Den här anslutningen saknar behörighet att ändra inställningar i den valda miljön.",
+  "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "b8b32c36a22b96b2": [["title"], " · ", ["label"]],
+  "ed16b7112186fcee": "Hittade i dina agenter",
+  "8459848bb2b3b3ec": "Kontrollerar dina MCP-servrar …",
+  "01d3bf21b276a7dc": "Kunde inte kontrollera dina MCP-servrar",
+  "ab2634e4754978dc": "Inga MCP-servrar",
+  "474caea13d8fc842": "Inga MCP-servrar är konfigurerade i den här miljön.",
+  "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
+  "b29ec552c308203a": "T3 Code loggar ut dig om ingen annan konfiguration använder inloggningen.",
+  "4f168b63675a02e1": "Agenterna slutar få den från T3 Code.",
   "5debd2174f396089": "Valda projektutcheckningar använder olika värden",
   "2e07ac73a545eb58": "Valda miljöer använder olika värden",
   "3c65f5fcf5915911": "Blandat",
@@ -12266,6 +12330,10 @@
   "c47dc3908b63dd1e": "Radbryt till två rader",
   "e829707b333ba513": ["Visa ", ["item"], " som"],
   "7eb7d22f232d5a47": ["Dölj ", ["item"]],
+  "3945df5ce3096fc9": ["Logga ut från ", ["server"]],
+  "ca1bdac0c5379462": ["Kontrollera ", ["server"], " igen"],
+  "2354a8fa6832f30f": ["Slå på ", ["server"], " igen för agenter i T3 Code"],
+  "961326a902d7b9df": ["Ta bort ", ["server"], " från T3 Code"],
   "51193c00b6c7443c": "Den här miljön",
   "8fad9df87dfc16db": "Sök modeller eller språk",
   "840f960ceb691cbb": "Stäng transkriberingsmodeller",
@@ -13347,14 +13415,6 @@
   "136e886dfbe5951a": "Röstinspelaren är inte redo. Försök igen.",
   "8aa3e3ac3bbc5255": "Uppdatera T3 Code för att transkribera i en miljö.",
   "60fbd9ca94b40a70": ["Skäl för ", ["title"]],
-  "5609160185fd6322": [
-    "frågade",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "15cf3d003cde7ed7": [
     {
       "i": 1,
@@ -13363,47 +13423,6 @@
     " kräver en anledning."
   ],
   "9de4e24c9273b496": "Den här anslutningen kan läsa körningar men inte svara på dem.",
-  "de0fac3298075778": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · startade",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4706e84535c91ec9": [
-    "av dig,",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "182751b6ee839a4a": [
-    "besvarad",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "9697d26849df3c8d": [
-    "av ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f86e230035fbc5eb": "Filtrera ärenden",
   "34bb3200495d37ad": "Filtrera pull requests",
   "51e4c77f8ed218f0": [
@@ -13606,7 +13625,6 @@
     ["version"]
   ],
   "e126665a344fb619": ["Sett från ", ["observed"]],
-  "ae12614ead202764": ["Begärd ", ["time"]],
   "7edc09b5a4d33940": "Lägg bara till den om datorn visar den här koden.",
   "e302302d2510a1fc": "Väntar på att datorn ansluter",
   "b62ac288a6997417": "Nyckeln i begäran matchar inte. Avvisa den.",
@@ -13636,6 +13654,9 @@
   "2538540e3b2f58ed": "Slå på enkelt sidofält",
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
   "016a8894ec3445da": "Dela upp gruppen",
+  "dabce79473702a2b": "Väck grupp",
+  "eb14d290369ac632": "Pausa grupp…",
+  "4c8a1ee83d5e3939": "Kunde inte pausa gruppen",
   "0d3c18666db35887": ["Gruppåtgärder för ", ["name"]],
   "f5deed8066f7edd5": "Flytta till grupp",
   "56b266bf0bdd0a1c": "Lägg till i grupp",
@@ -13762,6 +13783,135 @@
   "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
   "efe351f7ec99eea8": "Det gick inte att läsa upp det här svaret.",
   "15dd6ee655517763": "Det gick inte att återuppta uppläsningen.",
+  "e91952ce5869d80c": "nu",
+  "a97d902d2ae15d65": [["count"], " min"],
+  "0cb3ef0a31d378bd": [["count"], " h"],
+  "1c5bbc27975de5fd": [["count"], " d"],
+  "b14f3ea04823081f": "nyss",
+  "e8218ab1e3f848fe": [["count"], " min sedan"],
+  "2ca22ce96f00d9a1": [["count"], " h sedan"],
+  "fa500368c74b6c98": [["count"], " d sedan"],
+  "72cd46bcad05b934": "sedan",
+  "9f42ea1a264a99bd": [
+    "Öppnades ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Stängdes ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Uppdaterades ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Begärd ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "frågade ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "besvarades ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "av dig, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "av ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · startade ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
   "a64fc1719e73c34e": "Läs upp härifrån",
   "96596a9c1cf43dcc": "Det gick inte att läsa upp",
   "728880184d08afe6": [["speed"], "×"],
@@ -14189,6 +14339,15 @@
   "a49146194dd37d55": "Väntar tills den aktuella omgången är klar och startar sedan en ny omgång.",
   "db00c929f2ff47c0": "Styr om eller starta",
   "8f978068b714399f": "Styr om den aktuella omgången när den kan ta emot ny inmatning. Annars fungerar det som ”Köa”, som startar en ny omgång när tråden är inaktiv.",
+  "e28153207f21dbf5": "Dagligen kl. 02:00",
+  "c7ad0565a997b609": "Nattlig beroendekontroll",
+  "a9578aef80c2bf95": "Uppdatera inaktuella beroenden och öppna en PR om testerna går igenom.",
+  "e8026bc1ecebaeb9": "Vardagar kl. 09:30",
+  "6e3e60deba762662": "Sortera nya ärenden",
+  "4d9fd9a664938601": "Etikettera och sammanfatta ärenden som öppnats sedan i går.",
+  "3a213909e52af774": "Var 6:e timme",
+  "6cb54d08789d796f": "Bevaka instabila tester",
+  "0b56144cfba079e9": "Kör den instabila testsviten igen och rapportera tester som misslyckats två gånger.",
   "ed38905fcb789a13": ["Din session på ", ["targetName"], " kan inte skapa parkopplingskoder."],
   "1ea17acfdb86b419": "Använd en parkopplingskod i stället",
   "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],

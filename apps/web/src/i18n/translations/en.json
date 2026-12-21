@@ -2639,6 +2639,12 @@
   "b069ded57ef01684": "Review the onboarding copy",
   "01f591cca48d38b4": "Upgrade the editor to the new API",
   "10205cfa484b5416": "Find out why the sidebar jumps when the window is resized in split view",
+  "cbf47c59b0ae22c4": "Signed in",
+  "a41f942a5d5544d7": "Needs sign-in",
+  "c7b3ae5f93e6f973": "Other servers",
+  "e68dd637d9cfef4e": "The MCP gateway is off, so you can't sign in here.",
+  "ebdbdde697bb064d": "The MCP gateway is off, so agents don't use these sign-ins.",
+  "8fe865d8891b046f": "The MCP gateway is off. Turn it on in Labs to use sign-ins here.",
   "d6064ab3de2ceb9b": "Forget this send attempt?",
   "95f6e6eb39eb739a": "Delivery is unconfirmed. The original message may still arrive.",
   "5862b59a59f2ffb3": "Your draft will stay here. If you forget this attempt, sending again starts a separate side chat.",
@@ -3582,10 +3588,6 @@
   "b194c0c461e28712": ["Feedback sent to OpenAI.\n\nThread ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Could not send feedback to OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "An error occurred.",
-  "7c3356f5c9b20257": "<1m",
-  "be0b1613de92e6ea": [["count"], "m"],
-  "2623428ac6566efa": [["count"], "h"],
-  "0494da6b334ce1dc": [["count"], "d"],
   "99176868269d7231": "More",
   "768276567a03861e": "Settle",
   "9d8419ae066f8832": "Reorder",
@@ -6030,32 +6032,32 @@
   "6201064c845571c1": "Reconnect to the environment and try again.",
   "973ddef4f49f2163": "Device",
   "8d7d4c2cb1e435e6": ["Retrying provider (", ["progress"], ")"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Provider recovered (", ["progress"], " retries)"],
+        "one": ["Provider recovered (", ["progress"], " retry)"],
         "other": ["Provider recovered (", ["progress"], " retries)"]
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Usage limit reached after ", ["progress"], " retries"],
+        "one": ["Usage limit reached after ", ["progress"], " retry"],
         "other": ["Usage limit reached after ", ["progress"], " retries"]
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Provider error after ", ["progress"], " retries"],
+        "one": ["Provider error after ", ["progress"], " retry"],
         "other": ["Provider error after ", ["progress"], " retries"]
       }
     ]
@@ -18925,6 +18927,7 @@
   "8093a166374c3111": "Panel animations",
   "4289aa2fe13992f5": "Language",
   "3ac964c639e5b2de": "Time format",
+  "652e3e4292197762": "Only when a thread needs you",
   "6a994710fa6038b8": "In-app notifications",
   "34e6a30e96e3a25c": "Project Grouping",
   "c1ad7ceaf68ebad5": "Project order",
@@ -19104,6 +19107,7 @@
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Latest",
+  "80a5a5cada75eaa6": "Approvals, questions and failures. Finished turns stay quiet.",
   "cbf6a6bbc17e75e1": "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
   "83ca942c7163904f": "Combine matching repositories across environments.",
   "609da998ca13521e": "Order of projects in the sidebar project picker and command palette.",
@@ -20536,6 +20540,8 @@
   "cc1a9b02fe13c9a9": "Runs on this machine. T3 Code still holds its sign-in.",
   "4fb23f60717d69d3": "Plain HTTP",
   "507dc2d8e54de112": "Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.",
+  "500ee9f256ddaf2f": "Untrusted certificate",
+  "75bda118b81be0be": "T3 Code couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the T3 Code server.",
   "eb18941d08cbd941": "Unreachable",
   "56f2dbd498ad43c7": "Couldn't reach it to check for a sign-in.",
   "6e26e63dc5feafca": "Uses headers",
@@ -20554,13 +20560,7 @@
   "dd2e77252c30ab9d": "No MCP servers configured on this environment.",
   "d2186474e9a34805": "Server",
   "e0f1789c4964d62c": "Address or command",
-  "27e7ad8e58037a82": "The MCP gateway is off, so you can't sign in here.",
-  "19eb5d33bba23381": "The MCP gateway is off, so agents don't use these sign-ins.",
-  "412211be51fc42c1": "The MCP gateway is off. Turn it on in Labs to use sign-ins here.",
   "96a93da2b0cbb58c": "Open Labs",
-  "1513719fec2eab1c": "Signed in",
-  "09699211838572a5": "Needs sign-in",
-  "4cfc9c05b5b568d7": "Other servers",
   "ce3e67b64d87bb9c": "Signing out…",
   "1982fcdabf3508e7": "T3 Code signs out unless another configuration uses this sign-in.",
   "e1c877654d08f0ac": "Agents stop getting it from T3 Code.",
@@ -21039,6 +21039,7 @@
   "6481013eafb34fdb": "pull request inactivity auto-settle merge close sidebar",
   "f1c5283ef348ebb4": "thread timeout activity sidebar",
   "06fc34ffaa476b64": "notification sound alert completion input approval desktop",
+  "0aa70bdc67e51816": "notification sound quiet completion finished approval input failure",
   "e53926e46882fb86": "notification toast popup completion input approval failure",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "timestamp clock locale system browser os 12 hour 24 hour",
@@ -22129,14 +22130,28 @@
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Fast",
   "b451c62a2d45932a": "Ultrafast",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " maps this model. Remove it from \"Apply to\" or clear its mapping first."
-  ],
   "bb2db27d3ed868e3": "Map to a different model.",
   "71d97f138542bbf4": [["field"], " is required on ", ["target"], "."],
+  "49a7a4ee4cebf518": "Model mappings cannot form a cycle.",
   "e54f751c41b4342b": "Use non-negative numbers for prices.",
+  "479fd7841e2bcf7c": [["field"], " is required."],
   "ffcc98184d347eb2": ["Model mappings cannot form a cycle on ", ["target"], "."],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " maps this model. Remove it from \"Apply to\" or clear its mapping first."
+        ],
+        "other": [
+          ["target"],
+          " map this model. Remove them from \"Apply to\" or clear their mappings first."
+        ]
+      }
+    ]
+  ],
   "bb73dd0d9c91a45a": "Update server to map models",
   "00933e00ea3ba26b": "Could not save. Try again.",
   "99a4c3e88fad5453": "Limits",
@@ -23475,5 +23490,133 @@
   "d474542c17ada902": "Add override",
   "8077d6efcae6cf94": "Loading issues",
   "cd87cdd348f8dc82": "Could not load issues",
-  "8d152cc8a5489b5d": "Value"
+  "8d152cc8a5489b5d": "Value",
+  "9f42ea1a264a99bd": [
+    "Opened ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Closed ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Updated ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Requested ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "asked ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "answered ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "by you, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "by ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · started ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "945d51eefb352167": "A guest sent this thread a message. Review it before snoozing the thread.",
+  "1e7db752035af50b": "This thread is still starting a turn. Try again once it's running.",
+  "0a3aced20df43c2c": "Add machine to T3 Connect?",
+  "a45e9ac0fee48bf8": "Review",
+  "c92bbabf1eecd3d7": "T3 Connect join requests",
+  "af82430ae1f4707a": "Show a notification when a machine asks to join. Dismissing or rejecting a request silences new notifications for 24 hours.",
+  "01a419e11bbdf6df": "Add machine",
+  "db97f5806fa2df30": "Reported name"
 }
