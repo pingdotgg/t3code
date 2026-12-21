@@ -2112,11 +2112,11 @@ export const layerWithOptions = (
                 cause,
               }),
             ),
+            // A message that waits for this resumes the transcript the old process can still write.
+            Effect.andThen(Effect.timeoutOption(probedRuntime.exited ?? Effect.void, "10 seconds")),
             // The session has left the live map, so a Stop here would leave its process running.
             Effect.uninterruptible,
           );
-          // A message that waits for this resumes the transcript the old process can still write.
-          yield* (probedRuntime.exited ?? Effect.void).pipe(Effect.timeoutOption("10 seconds"));
         },
       );
 
@@ -3794,7 +3794,7 @@ export const layerWithOptions = (
                 const dead =
                   last !== address &&
                   !((yield* isOnNetworkCard(last)) && (yield* isOnNetworkCard(address)));
-                if (dead) {
+                if (dead && (yield* existing.runtime.releaseOnNetworkChange)) {
                   yield* dropIdleConnection(existing, input.threadId);
                   existing = (yield* Ref.get(sessions)).get(key);
                 }

@@ -1432,6 +1432,7 @@ it.effect.each<{
   readonly shared?: boolean;
   readonly listening?: boolean;
   readonly unmarked?: boolean;
+  readonly wakingUp?: boolean;
   readonly working?: boolean;
   readonly hidden?: boolean;
 }>([
@@ -1451,7 +1452,7 @@ it.effect.each<{
   { outcome: "keeps a session not marked for this", address: "192.168.7.5", unmarked: true },
   { outcome: "keeps a session while offline", address: undefined },
   { outcome: "keeps a session in a sandbox", address: "192.168.7.5", hidden: true },
-  { outcome: "keeps a session that still works", address: "192.168.7.5", working: true },
+  { outcome: "keeps a session that just woke up", address: "192.168.7.5", wakingUp: true },
   {
     outcome: "keeps a shared thread that still works",
     address: "192.168.7.5",
@@ -1514,11 +1515,8 @@ it.effect.each<{
           idleTimeoutMs: 60_000,
           ...(!row.shared && { capabilities: ExclusiveCapabilities }),
           runtime: {
-            ...(!row.unmarked && { releaseOnNetworkChange: true }),
-            ...(row.working && {
-              hasPendingBackgroundWork: Effect.succeed(true),
-              hasPendingBackgroundWorkForThread: () => Effect.succeed(true),
-            }),
+            ...(!row.unmarked && { releaseOnNetworkChange: Effect.succeed(!row.wakingUp) }),
+            ...(row.working && { hasPendingBackgroundWorkForThread: () => Effect.succeed(true) }),
             exited: Effect.map(
               Ref.get(state),
               ({ openCount }) => void (openedBeforeExit = openCount),

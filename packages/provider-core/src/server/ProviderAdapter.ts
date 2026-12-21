@@ -892,11 +892,11 @@ export interface ProviderAdapterSessionRuntime {
    */
   readonly backgroundTasksEndWithProcess?: true;
   /**
-   * Set when a network change may end an idle session before its timeout, or unload the idle thread
-   * of a shared one. That must close the connection to the model, the agent must resume the
-   * conversation, and T3 must see the background work and dev servers it started.
+   * Whether a network change may now end an idle session before its timeout, or unload the idle
+   * thread of a shared one. Set it only if that closes the connection to the model, the agent can
+   * resume the conversation, and T3 sees the background work and dev servers it started.
    */
-  readonly releaseOnNetworkChange?: true;
+  readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
   /** Completes once a closed session's process is gone. It can write the transcript until then. */
   readonly exited?: Effect.Effect<void>;
   readonly getModelContextWindow?: (

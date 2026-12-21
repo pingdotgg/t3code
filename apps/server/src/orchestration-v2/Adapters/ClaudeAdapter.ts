@@ -17770,7 +17770,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,
-          releaseOnNetworkChange: true,
+          // From waking up to its first answer, only the turn it asked for shows that Claude works.
+          releaseOnNetworkChange: Effect.map(Ref.get(requestedContinuations), (requested) =>
+            Array.from(requested.values()).every(({ retired }) => retired !== null),
+          ),
           exited: Effect.suspend(() => closedCliExit ?? Effect.void),
           hasPendingBackgroundWork: Effect.gen(function* () {
             // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.
@@ -17780,10 +17783,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               heldTurnNotificationsByNativeThread.size > 0
             ) {
               return true;
-            }
-            // From waking up to its first answer, only the turn it asked for shows that Claude works.
-            for (const { retired } of (yield* Ref.get(requestedContinuations)).values()) {
-              if (retired === null) return true;
             }
             for (const roster of (yield* Ref.get(pendingBackgroundTasksByNativeThread)).values()) {
               if (roster.size > 0) {
