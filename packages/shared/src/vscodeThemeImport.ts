@@ -536,6 +536,21 @@ export function pairVsCodeThemes(
     groups.set(key, [...(groups.get(key) ?? []), { theme, order }]);
   });
 
+  // Exact spellings group first. Two leftover variants then share a group across letter case
+  // only when no third leftover folds to the same name.
+  const lone = new Map<string, string[]>();
+  for (const [key, group] of groups) {
+    if (group.length !== 1) continue;
+    const folded = key.toLowerCase();
+    lone.set(folded, [...(lone.get(folded) ?? []), key]);
+  }
+  for (const keys of lone.values()) {
+    const [first, second] = keys;
+    if (keys.length !== 2 || !first || !second) continue;
+    groups.get(first)?.push(...(groups.get(second) ?? []));
+    groups.delete(second);
+  }
+
   for (const [key, group] of groups) {
     const light = group.find((entry) => entry.theme.appearance === "light")?.theme;
     const dark = group.find((entry) => entry.theme.appearance === "dark")?.theme;

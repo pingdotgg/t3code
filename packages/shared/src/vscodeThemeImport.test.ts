@@ -230,7 +230,7 @@ describe("VS Code theme import", () => {
     expect(pairLabels("- Custom", "- Custom")).toEqual(["- Custom", "- Custom"]);
   });
 
-  it("pairs non-Latin names and keeps unpaired variants in import order", () => {
+  it("pairs non-Latin and cross-case names and keeps unpaired variants in import order", () => {
     const make = (name: string, type: "light" | "dark", css?: string) => ({
       ...parseVsCodeThemeFile({
         name,
@@ -250,7 +250,7 @@ describe("VS Code theme import", () => {
       make("桜-dark", "dark"),
       make("Москва Light", "light"),
       make("桜-light", "light"),
-      make("Москва Dark", "dark"),
+      make("москва Dark", "dark"),
     ]);
     expect(paired.map((theme) => theme.label)).toEqual(["Other", "桜", "Москва"]);
     expect(new Set(paired.map((theme) => theme.id)).size).toBe(3);
@@ -274,6 +274,21 @@ describe("VS Code theme import", () => {
         ]),
       ).toEqual([`${base} Dark`, "Other", `${base} Light`]);
     }
+    expect(
+      labels([
+        make("Nord Dark", "dark", ".app { color: red; }"),
+        make("Other", "light"),
+        make("nord Light", "light", ".app { color: green; }"),
+      ]),
+    ).toEqual(["Nord Dark", "Other", "nord Light"]);
+    // An exact pair wins; a third spelling neither joins nor breaks it.
+    expect(
+      labels([
+        make("Light SOLAR", "light"),
+        make("Solar Light", "light"),
+        make("Solar Dark", "dark"),
+      ]),
+    ).toEqual(["Light SOLAR", "Solar"]);
     expect(
       labels([make("海 Dark", "dark"), make("Other", "light"), make("Dark 海", "dark")]),
     ).toEqual(["海 Dark", "Other", "Dark 海"]);
