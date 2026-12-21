@@ -1264,7 +1264,7 @@ export function extractMcpToolCallIdentity(
       const proxied = T3_MCP_COMMAND_PROXY_ARGS.exec(commandCall.args ?? "")?.groups;
       const input = acpMcpFallbackInput(proxied?.arguments);
       return unwrapT3ToolCallProxy(
-        { server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY },
+        { server: "mncode", tool: T3_MCP_TOOL_CALL_PROXY },
         { name: proxied?.name, ...(input === undefined ? {} : { arguments: input }) },
       );
     }
