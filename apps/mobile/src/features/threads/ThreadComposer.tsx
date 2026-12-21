@@ -650,16 +650,34 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     isExpanded ||
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
+  const nativePasteSubmit = useSubmitAfterNativeImages({
+    draftKey: composerDraftKey,
+    readResetGeneration,
+    blocked: voiceInput.blocksSubmission,
+    onPasteImages: props.onNativePasteImages,
+    onSubmit: (followUp) => {
+      if (canSend) void handleSend(followUp);
+    },
+  });
+
+  const { pendingImages: pendingNativeImageCount, pendingText: pendingPastedTextAttachmentCount } =
+    nativePasteSubmit;
   const contextImports = useAtomValue(composerContextImportsAtom);
   const contextImporting = contextImports[composerDraftKey];
   const offeredPromptSuggestion =
-    draftMessage.length === 0 && !isEditorLocked && !props.hidden && !contextImporting
+    draftMessage.length === 0 &&
+    !isEditorLocked &&
+    !props.hidden &&
+    !contextImporting &&
+    pendingNativeImageCount === 0 &&
+    pendingPastedTextAttachmentCount === 0
       ? (props.promptSuggestion ?? null)
       : null;
   const fillSuggestion = (suggestion: string) => {
     if (
       suggestion !== offeredPromptSuggestion ||
       !ownsActiveDraft() ||
+      nativePasteSubmit.isPending() ||
       appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
       getComposerDraftSnapshot(composerDraftKey).text !== ""
     )
@@ -670,25 +688,41 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     composerMenu.onSelectionChange(caret);
     inputRef.current?.focus();
   };
-  const swipeStart = useRef<{ key: string; suggestion: string | null } | null>(null);
+  const swipeStart = useRef<{
+    key: string;
+    suggestion: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const suggestionSwipe = usePanGesture({
     enabled: offeredPromptSuggestion !== null,
     runOnJS: true,
     maxPointers: 1,
     activeOffsetX: 12,
     failOffsetY: [-12, 12],
-    onBegin: () => {
-      swipeStart.current = { key: composerDraftKey, suggestion: offeredPromptSuggestion };
+    // Pan translation resets at activation, after the finger has already moved.
+    onBegin: (event) => {
+      swipeStart.current =
+        offeredPromptSuggestion === null
+          ? null
+          : {
+              key: composerDraftKey,
+              suggestion: offeredPromptSuggestion,
+              x: event.absoluteX,
+              y: event.absoluteY,
+            };
     },
     onDeactivate: (event) => {
+      const start = swipeStart.current;
+      swipeStart.current = null;
       if (
         event.canceled ||
-        !isPromptSuggestionSwipe(event.translationX, event.translationY) ||
-        swipeStart.current?.key !== composerDraftKey ||
-        swipeStart.current.suggestion === null
+        start === null ||
+        start.key !== composerDraftKey ||
+        !isPromptSuggestionSwipe(event.absoluteX - start.x, event.absoluteY - start.y)
       )
         return;
-      fillSuggestion(swipeStart.current.suggestion);
+      fillSuggestion(start.suggestion);
     },
   });
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
@@ -722,18 +756,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     () => compactEditor.rowHeight.get(),
     (height) => rowHeight?.set(height),
   );
-  const nativePasteSubmit = useSubmitAfterNativeImages({
-    draftKey: composerDraftKey,
-    readResetGeneration,
-    blocked: voiceInput.blocksSubmission,
-    onPasteImages: props.onNativePasteImages,
-    onSubmit: (followUp) => {
-      if (canSend) void handleSend(followUp);
-    },
-  });
-
-  const { pendingImages: pendingNativeImageCount, pendingText: pendingPastedTextAttachmentCount } =
-    nativePasteSubmit;
   const hasEditingAttachments =
     queuedEditAttachments.length > 0 || stripAttachments.length > 0 || pendingNativeImageCount > 0;
   const attachmentBlockReason = composerAttachmentUploadBlockReason(

@@ -1564,6 +1564,7 @@ export const Composer = memo(function Composer(props: {
   const offeredPromptSuggestion =
     draft.length === 0 &&
     editable &&
+    !importsPending &&
     !dictating &&
     controls?.busy !== true &&
     queuedEdit === null &&
@@ -1576,6 +1577,8 @@ export const Composer = memo(function Composer(props: {
       if (
         suggestion !== offeredPromptSuggestion ||
         latestDraftKey.current !== draftKey ||
+        loadingPasteRef.current ||
+        draftImportsPending(draftKey) ||
         draftRef.current !== "" ||
         readComposerDraft(draftKey).text !== "" ||
         editor.current?.readDocument().text !== ""
