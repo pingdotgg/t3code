@@ -72,7 +72,7 @@ const COMPILER_POSITION = String.raw`\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?erro
 const LOCATION =
   /(?:\.[\p{L}\p{N}_+-]+|(?<=^|[\\/[])\w+file)(:\d+(?::\d+)?(?=[:\s,)\]]|-\d+: |$)|\(\d+(?:, ?\d+)?\)(?=[: <\w])|\[\d+\](?=: ))/iu;
 const WORD_LOCATION =
-  /(?:,|:| on)? line \d+\b|: \d+: |: syntax error in line \d+|: SyntaxError: | \d+:\d+(?:-\d+(?::\d+)?)?\s*$/u;
+  /(?:,|:| on)? line \d+\b(?![\\/])|: \d+: |: syntax error in line \d+|: SyntaxError: | \d+:\d+(?:-\d+(?::\d+)?)?\s*$/u;
 const PATH_NAME = /^(?:[A-Za-z]:[\\/])?(?:[^:"'`<>|\r\n]|(?<=[\p{L}\p{N}])'(?=[\p{L}\p{N}]))+$/u;
 const FILE_NAME = /\.[\p{L}\p{N}_+-]+$/u;
 const ROOT = /^(?:[A-Za-z]:|\.{1,2}|~)?[\\/]/u;
@@ -82,7 +82,7 @@ const LABEL = /^(?:(?![A-Za-z]:[\\/])[\w.-]+:(?!\/\/) ?)+/u;
 const ROW_PREFIX =
   /^(?:\d+:\d+:\d+ |SUMMARY: \S+: \S+ |\[[\w.-]+\] |(?:ERROR|WARNING|Found \d+ errors?) in |\s*\d+  |> |[\s│]*on |In |\s+)/u;
 const FIELD =
-  /[,:] file |included from |^\s+from |^ *--+> |^ *❯ (?:[^\s/]+ (?=\S+\/))?|\) at |[Ee]rror at |Error@|, starting at: |', | panicked at /gu;
+  /[,:] file |included from |^\s+from |^ *--+> |^ *❯ (?:[^\s/]+ (?=\S+\/))?|\) at |\b(?:[Ee]rror|[Ww]arning) at |, starting at: |', | panicked at /gu;
 
 function diagnosticStart(before: string, after: string) {
   if (ROOT.test(before)) return 0;
@@ -149,45 +149,50 @@ function diagnosticPath(line: string, continues: boolean): LinkCandidate | undef
 
   const word = WORD_LOCATION.exec(line);
   const location = LOCATION.exec(line);
-  if (location?.[1] && (!word || location.index < word.index)) {
-    const position = location[1];
-    const end = location.index + location[0].length;
-    const before = line.slice(0, end - position.length);
-    // A diagnostic range like :2:7-9 opens at the first column.
-    const after = line.slice(end).replace(/^-\d+(?=: )/u, "");
-    // A message can wrap below the viewport after a complete compiler location.
-    const compilerPosition = position.startsWith("(") || /^:\d+:\d+$/u.test(position);
-    if (continues && (!compilerPosition || !/^(?: - |: )/u.test(after))) return;
+  if (!continues && word && (!location || word.index < location.index)) {
+    const before = line.slice(0, word.index);
+    const after = line.slice(word.index);
     const start = diagnosticStart(before, after);
     const name = before.slice(start);
-    if (!validDiagnosticPath(name) || /^\d+(?:\.\d+)+$/u.test(name)) return;
-    if (after.startsWith(":") && !/^:(?:\s|in |$)/u.test(after)) return;
-
-    // Leave unambiguous paths to the ordinary matcher, which keeps the
-    // literal filename as an alternative for grep and compiler locations.
-    const hasDirectory = /[\\/]/u.test(name);
-    if (!name.includes(" ")) {
-      if (hasDirectory && before.charAt(start - 1) !== ":" && !position.startsWith("(")) return;
-    } else {
-      // A field-led location may end the row with a colon, as a Rust panic's `at my file.rs:6:9:`.
-      const summary = start > 0 && (after === "" || after === ":");
-      const message =
-        /^(?:: (?:error|warning)\b| - | [A-Z]+\d+)/iu.test(after) || /^: [A-Z]+\d+: /u.test(after);
-      if (!hasDirectory && !position.startsWith("(") && !summary && !message) return;
-      if (after && !start && !ROOT.test(name) && !/^(?::| - | (?:[A-Z]+\d+|at |in ))/u.test(after))
-        return;
-      if (ROOT.test(name) && / (?:[A-Za-z]:)?[\\/]/u.test(name)) return;
+    if (validDiagnosticPath(name) && hasLineMarker(before.slice(0, start), name, after)) {
+      return { 0: name, index: start };
     }
-    return { 0: line.slice(start, end), index: start };
   }
-  if (!word || continues) return;
-  const before = line.slice(0, word.index);
-  const after = line.slice(word.index);
-  const start = diagnosticStart(before, after);
+  if (!location?.[1]) return;
+  const position = location[1];
+  const end = location.index + location[0].length;
+  const before = line.slice(0, end - position.length);
+  // A diagnostic range like :2:7-9 opens at the first column.
+  const after = line.slice(end).replace(/^-\d+(?=: )/u, "");
+  // A message can wrap below the viewport after a complete compiler location.
+  const compilerPosition = position.startsWith("(") || /^:\d+:\d+$/u.test(position);
+  if (continues && (!compilerPosition || !/^(?: - |: )/u.test(after))) return;
+  // A type can prefix a frame as "module.Exception@path(3)". Elsewhere @ belongs to the path.
+  const typePrefix =
+    /^\(\d+\)$/u.test(position) && after.startsWith(": ")
+      ? /^(?:\w+\.)*[A-Z]\w*@/u.exec(before)
+      : null;
+  const start = typePrefix?.[0].length ?? diagnosticStart(before, after);
   const name = before.slice(start);
-  if (validDiagnosticPath(name) && hasLineMarker(before.slice(0, start), name, after)) {
-    return { 0: name, index: start };
+  if (!validDiagnosticPath(name) || /^\d+(?:\.\d+)+$/u.test(name)) return;
+  if (after.startsWith(":") && !/^:(?:\s|in |$)/u.test(after)) return;
+
+  // Leave unambiguous paths to the ordinary matcher, which keeps the
+  // literal filename as an alternative for grep and compiler locations.
+  const hasDirectory = /[\\/]/u.test(name);
+  if (!name.includes(" ")) {
+    if (hasDirectory && before.charAt(start - 1) !== ":" && !position.startsWith("(")) return;
+  } else {
+    // A field-led location may end the row with a colon, as a Rust panic's `at my file.rs:6:9:`.
+    const summary = start > 0 && (after === "" || after === ":" || after.startsWith(" ("));
+    const message =
+      /^(?:: (?:error|warning)\b| - | [A-Z]+\d+)/iu.test(after) || /^: [A-Z]+\d+: /u.test(after);
+    if (!hasDirectory && !position.startsWith("(") && !summary && !message) return;
+    if (after && !start && !ROOT.test(name) && !/^(?::| - | (?:[A-Z]+\d+|at |in ))/u.test(after))
+      return;
+    if (ROOT.test(name) && / (?:[A-Za-z]:)?[\\/]/u.test(name)) return;
   }
+  return { 0: line.slice(start, end), index: start };
 }
 
 function validDiagnosticPath(name: string) {
@@ -260,7 +265,7 @@ const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 const LINE_AFTER_QUOTE_PATTERN = /^(?:",? line |' line: |': line )(\d+)\b/u;
 // The `: line 3` of bash, the ` on line 3` of PHP, the ` line 3` of Perl, the `, line 3` of
 // Swift runtime errors and macOS `assert` and the ` (line 3)` of fish after a bare path.
-const LINE_AFTER_PATH_PATTERN = /^(?:(?::| on|,)? | \((?=line \d+\)))line (\d+)\b/u;
+const LINE_AFTER_PATH_PATTERN = /^(?:(?::| on|,)? | \((?=line \d+\)))line (\d+)\b(?![\\/])/u;
 // The `: 3: ` of dash, read only when one of dash's own messages runs to the end of the line:
 // `grep -H` prints the same `path: 3: text` for a file line that starts with ` 3:`. Free text ends
 // in `\S` so it shares no space with the `\s*` after it; hover runs this on every frame, and a
