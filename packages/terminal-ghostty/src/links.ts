@@ -46,6 +46,8 @@ const LINK_CHAR = /(?:[^\s"'`<>“”‘’«»„‟‹›]|(?<=[\p{L}\p{N}])�
 const URL_PATTERN = new RegExp(String.raw`https?://${LINK_CHAR}+`, "giu");
 // The default PowerShell prompt delimits its unquoted path with `PS ` and `>`.
 const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*)>/u;
+// Windows PowerShell prints unquoted script locations as `At C:\My Repo\build.ps1:3 char:5`.
+const POWERSHELL_LOCATION_PATTERN = /^At ([A-Za-z]:[\\/][^:"<>|?*\r\n]+:\d+) char:(\d+)$/u;
 // Node prints unquoted locations as `at fn (path:line:col)` or `at path:line:col`. Only the
 // complete frame tells us that spaces, apostrophes and colons belong to the path. A colon before
 // a space ends a diagnostic's path and one before `//` belongs to a URL, so neither is in a path.
@@ -820,6 +822,12 @@ export function extractTerminalLinks(
 ): TerminalLinkMatch[] {
   // No supported path, URL or diagnostic has only plain text and spaces.
   if (!/[.:/\\(]/u.test(line) && !(folder && /\s/u.test(folder))) return [];
+  const script = continues ? null : POWERSHELL_LOCATION_PATTERN.exec(line);
+  if (script?.[1]) {
+    return [
+      { kind: "path", text: `${script[1]}:${script[2]}`, start: 3, end: 3 + script[1].length },
+    ];
+  }
   const frame = continues ? undefined : NODE_FRAME_PATTERN.exec(line)?.indices;
   const location = frame?.[1] ?? frame?.[2];
   if (!location || line.startsWith("file:", location[0])) {
