@@ -105,9 +105,9 @@ export function formatTokens(value: number, locale?: string): string {
   let scaled = value / 1e3;
   let unit = 0;
   // Choose the unit after rounding, so 999,999 reads 1M rather than 1000K.
-  while (Math.abs(Number(trim(scaled))) >= 1e3 && unit < TOKEN_SUFFIXES.length - 1) {
-    scaled /= 1e3;
+  while (Math.abs(scaled) >= 999.5 && unit < TOKEN_SUFFIXES.length - 1) {
     unit += 1;
+    scaled = value / 1e3 ** (unit + 1);
   }
   return `${trim(scaled, formatLocale(locale))}${TOKEN_SUFFIXES[unit]}`;
 }
@@ -131,7 +131,7 @@ function tokenFormatter(locale: string, digits: number): Intl.NumberFormat {
 function trim(value: number, locale = "en-US"): string {
   const abs = Math.abs(value);
   const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
-  const fixed = value.toFixed(digits).replace(/\.0+$/, "");
+  const fixed = tokenFormatter("en-US", digits).format(value).replace(/\.0+$/, "");
   if (locale === "en-US") return fixed;
   return tokenFormatter(locale, fixed.includes(".") ? digits : 0).format(Number(fixed));
 }
