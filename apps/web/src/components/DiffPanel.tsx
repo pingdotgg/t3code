@@ -932,9 +932,9 @@ export default function DiffPanel({
   );
   const matchingBaseRefChoices = filterBaseRefChoices(baseRefChoices, baseRefQuery);
   const valueForBaseRefChoice = (choice: (typeof baseRefChoices)[number]) =>
-    selectedBaseRef && selectedBaseRef === choice.remote?.name
+    selectedBaseRef && selectedBaseRef === choice.local?.name
       ? selectedBaseRef
-      : (choice.local?.name ?? choice.remote?.name ?? choice.id);
+      : (choice.remote?.name ?? choice.local?.name ?? choice.id);
   const baseRefChoiceByItem = new Map(
     baseRefChoices.map((choice) => [valueForBaseRefChoice(choice), choice]),
   );
