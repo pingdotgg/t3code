@@ -208,8 +208,9 @@ export function activeCodexUsageLimit(
 
 export function codexUsageLimitResetAt(
   snapshot: CodexRateLimitSnapshot | undefined,
+  now?: DateTime.Utc,
 ): string | null {
-  return activeCodexUsageLimit(snapshot)?.resetAt ?? null;
+  return activeCodexUsageLimit(snapshot, now)?.resetAt ?? null;
 }
 
 const CODEX_RESET_TEXT =

@@ -4501,7 +4501,13 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
   );
 
   // regression: #27773 first-request 429 & late/newer rate-limit snapshot backfill
-  it.effect.each(["first-request-reset", "newer-reset-during-read", "late-reset"] as const)(
+  const resetSnapshotModes = [
+    "first-request-reset",
+    "expired-reset",
+    "newer-reset-during-read",
+    "late-reset",
+  ] as const;
+  it.effect.each(resetSnapshotModes)(
     "resolves usage-limit resetAt from rate-limit snapshots (%s)",
     (mode) =>
       Effect.gen(function* () {
@@ -4540,6 +4546,14 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             },
           },
         });
+        if (mode === "expired-reset" || mode === "late-reset") {
+          yield* controller.emitNotification("account/rateLimits/updated", {
+            rateLimits: {
+              ...exhaustedAllowance,
+              primary: { ...exhaustedAllowance.primary, resetsAt: 1_700_000_000 },
+            },
+          });
+        }
         const turn = yield* thread.startTurn("Continue.");
         if (mode === "newer-reset-during-read") {
           yield* Deferred.await(readStarted);
@@ -4555,12 +4569,19 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         assert.equal(terminal.status, "failed");
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, "usage_limit");
-        if (mode === "first-request-reset")
+        if (mode === "expired-reset") {
+          assert.lengthOf(
+            controller.requests().filter((request) => request.method === "account/rateLimits/read"),
+            1,
+          );
+        }
+        if (mode === "first-request-reset" || mode === "expired-reset")
           assert.equal(terminal.failure.resetAt, allowanceResetAt);
         if (mode === "newer-reset-during-read") {
           assert.equal(terminal.failure.resetAt, "2033-05-20T11:06:40.000Z");
         }
         if (mode === "late-reset") {
+          assert.isNull(terminal.failure.resetAt);
           yield* controller.emitNotification("account/rateLimits/updated", {
             rateLimits: exhaustedAllowance,
           });
