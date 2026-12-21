@@ -2,6 +2,7 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   EnvironmentId,
   EventId,
@@ -2110,6 +2111,43 @@ it.effect(
         Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, toolCallSweepGate: sweeps })),
       );
     }),
+);
+
+it.effect("a failed projection read never turns a child session into a root", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const registry = yield* McpSessionRegistry.McpSessionRegistry;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadId = ThreadId.make("lineage-child");
+      const delegatedBy = ThreadId.make("lineage-parent");
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, delegatedBy, now })],
+      });
+      const open = Effect.gen(function* () {
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        return yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      });
+      const failure = Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId }));
+      using read = vi.spyOn(store, "getThread").mockReturnValueOnce(failure);
+      assert.equal((yield* Effect.flip(open))._tag, "ProviderSessionOpenError");
+      assert.equal((yield* Ref.get(state)).openCount, 0);
+      yield* open;
+      read.mockReturnValue(failure);
+      yield* open;
+      assert.equal((yield* sessions.read(threadId))?.lineage?.parentThreadId, delegatedBy);
+      yield* registry.revokeThread(threadId);
+      yield* open;
+      assert.equal((yield* sessions.read(threadId))?.lineage?.parentThreadId, delegatedBy);
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+  }),
 );
 
 it.effect(
