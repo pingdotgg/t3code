@@ -30,7 +30,7 @@ const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 interface MockSpawnResult {
   readonly spawnError?: PlatformError.PlatformError;
   readonly exitCode?: number;
-  readonly stdout?: string;
+  readonly stdout?: string | ReadonlyArray<string>;
   readonly stall?: boolean;
 }
 
@@ -53,7 +53,11 @@ function makeMockDetachedHandle(input: MockSpawnResult & { readonly onUnref?: ()
     stdout:
       input.stdout === undefined
         ? Stream.empty
-        : Stream.make(new TextEncoder().encode(input.stdout)),
+        : Stream.fromIterable(
+            (typeof input.stdout === "string" ? [input.stdout] : input.stdout).map((chunk) =>
+              new TextEncoder().encode(chunk),
+            ),
+          ),
     stderr: Stream.empty,
     all: Stream.empty,
     getInputFd: () => Sink.drain,
@@ -1279,22 +1283,24 @@ it.effect.skipIf(windowsHost)(
       yield* fs.makeDirectory(binDir, { recursive: true });
       yield* fs.makeDirectory(systemBin, { recursive: true });
       const zedBin = path.join(binDir, "zed");
+      yield* fs.writeFileString(zedBin, "#!/bin/sh\n");
+      yield* fs.chmod(zedBin, 0o755);
       const editor = EDITORS.find((editor) => editor.id === "zed")!;
-      const resolveOnLinux = () =>
+      const resolveWithVersionOutput = (stdout: ReadonlyArray<string>) =>
         resolveEditorCommand(editor, { HOME: home, PATH: binDir }).pipe(
           Effect.provideService(HostProcess.Platform, "linux"),
           Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => Effect.succeed(makeMockDetachedHandle({ stdout }))),
+          ),
         );
 
-      yield* fs.writeFileString(
-        zedBin,
-        "#!/bin/sh\nprintf 'Z'\nsleep 0.05\nprintf 'ed 0.170.0\\n'\n",
+      assert.deepEqual(
+        yield* resolveWithVersionOutput(["Z", "ed 0.170.0\n"]),
+        Option.some({ command: "zed", baseArgs: [] }),
       );
-      yield* fs.chmod(zedBin, 0o755);
-      assert.deepEqual(yield* resolveOnLinux(), Option.some({ command: "zed", baseArgs: [] }));
-
-      yield* fs.writeFileString(zedBin, "#!/bin/sh\nprintf 'NotZed 1.0.0\\n'\n");
-      assert.deepEqual(yield* resolveOnLinux(), Option.none());
+      assert.deepEqual(yield* resolveWithVersionOutput(["NotZed 1.0.0\n"]), Option.none());
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
