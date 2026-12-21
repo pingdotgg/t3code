@@ -2476,6 +2476,16 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "~/.config/fish/my dir/build.fish (line 3): Missing end",
+      "~/.config/fish/my dir/build.fish:3",
+    ],
+    ["my dir/build.fish (line 3): Missing end", "my dir/build.fish:3"],
+  ])("links a spaced fish script path whole at its line in %j", (line, text) => {
+    expect(extractTerminalLinks(line)[0]).toMatchObject({ kind: "path", text, start: 0 });
+  });
+
+  it.each([
     ["./deploy.ksh[4]: f: line 2: foo: not found", "./deploy.ksh[4]", "./deploy.ksh:4"],
     ["/opt/app/run.ksh[12]: foo: not found", "/opt/app/run.ksh[12]", "/opt/app/run.ksh:12"],
   ])("offers the line in ksh's bracketed location %j as the fallback", (line, text, fallback) => {

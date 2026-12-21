@@ -72,7 +72,7 @@ const COMPILER_POSITION = String.raw`\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?erro
 const LOCATION =
   /(?:\.[\p{L}\p{N}_+-]+|(?<=^|[\\/[])\w+file)(:\d+(?::\d+)?(?=[:\s,)\]]|-\d+: |$)|\(\d+(?:, ?\d+)?\)(?=[: <\w])|\[\d+\](?=: ))/iu;
 const WORD_LOCATION =
-  /(?:,|:| on)? line \d+\b(?![\\/])|: \d+: |: syntax error in line \d+|: SyntaxError: | \d+:\d+(?:-\d+(?::\d+)?)?\s*$/u;
+  /(?:,|:| on)? line \d+\b(?![\\/])| \(line \d+\): |: \d+: |: syntax error in line \d+|: SyntaxError: | \d+:\d+(?:-\d+(?::\d+)?)?\s*$/u;
 const PATH_NAME = /^(?:[A-Za-z]:[\\/])?(?:[^:"'`<>|\r\n]|(?<=[\p{L}\p{N}])'(?=[\p{L}\p{N}]))+$/u;
 const FILE_NAME = /\.[\p{L}\p{N}_+-]+$/u;
 const ROOT = /^(?:[A-Za-z]:|\.{1,2}|~)?[\\/]/u;
