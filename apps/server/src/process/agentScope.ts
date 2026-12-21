@@ -217,11 +217,11 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  // uresourced <= 0.5.4 recursively watches app.slice for IN_ATTRIB and loops at 100% CPU
-  // on units with ManagedOOMPreference=avoid; skip the preference when uresourced is loaded.
+  // uresourced --user <= 0.5.4 recursively watches app.slice for IN_ATTRIB and loops at 100% CPU
+  // on units with ManagedOOMPreference=avoid; skip the preference when user uresourced is loaded.
   const canAvoidOomd = Effect.fn("agentScope.canAvoidOomd")(function* (systemctl: string) {
     const shown = yield* run(systemctl, [
-      "--system",
+      "--user",
       "show",
       "uresourced.service",
       "--property=LoadState",

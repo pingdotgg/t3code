@@ -23,6 +23,7 @@ const GiB = 1024 ** 3;
 interface FakeUnit {
   activeState: string;
   result: string;
+  loadState?: string;
   oomPolicy?: string;
   controlGroup?: string;
 }
@@ -31,6 +32,7 @@ const withFakeSystemd = <A, E>(
   body: (input: {
     readonly scope: Effect.Success<typeof make>;
     readonly units: Map<string, FakeUnit>;
+    readonly systemUnits: Map<string, FakeUnit>;
     readonly calls: ReadonlyArray<ReadonlyArray<string>>;
     readonly failingVerbs: Set<string>;
     readonly stateDir: string;
@@ -42,10 +44,16 @@ const withFakeSystemd = <A, E>(
     oomPolicy = true,
     leftovers = false,
     liveOwner = false,
+    userUnits,
+    systemUnits: initialSystemUnits,
+    initialFailingVerbs,
   }: {
     readonly oomPolicy?: boolean;
     readonly leftovers?: boolean;
     readonly liveOwner?: boolean;
+    readonly userUnits?: ReadonlyArray<readonly [string, FakeUnit]>;
+    readonly systemUnits?: ReadonlyArray<readonly [string, FakeUnit]>;
+    readonly initialFailingVerbs?: ReadonlyArray<string>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -54,9 +62,10 @@ const withFakeSystemd = <A, E>(
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
-    const units = new Map<string, FakeUnit>();
+    const units = new Map<string, FakeUnit>(userUnits);
+    const systemUnits = new Map<string, FakeUnit>(initialSystemUnits);
     const calls: Array<ReadonlyArray<string>> = [];
-    const failingVerbs = new Set<string>();
+    const failingVerbs = new Set<string>(initialFailingVerbs);
     const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
@@ -75,15 +84,20 @@ const withFakeSystemd = <A, E>(
           if (!oomPolicy && args.some((arg) => arg.startsWith("--property=OOMPolicy="))) {
             return output("", 1);
           }
-          const [, verb, unit = ""] = args;
+          const [manager, verb, unit = ""] = args;
           if (failingVerbs.has(verb!)) return output("", 1);
-          if (verb === "reset-failed") units.delete(unit);
+          if (verb === "reset-failed" && manager === "--user") units.delete(unit);
           if (verb !== "show") return output("");
-          const state = units.get(unit);
+          const state =
+            manager === "--user"
+              ? units.get(unit)
+              : manager === "--system"
+                ? systemUnits.get(unit)
+                : undefined;
           return output(
             state === undefined
               ? "LoadState=not-found\nActiveState=inactive\nResult=success\n"
-              : `LoadState=loaded\nActiveState=${state.activeState}\nResult=${state.result}\n` +
+              : `LoadState=${state.loadState ?? "loaded"}\nActiveState=${state.activeState}\nResult=${state.result}\n` +
                   `OOMPolicy=${state.oomPolicy ?? ""}\nControlGroup=${state.controlGroup ?? ""}\n`,
           );
         }),
@@ -114,7 +128,16 @@ const withFakeSystemd = <A, E>(
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
     );
-    return yield* body({ scope, units, calls, failingVerbs, stateDir, cgroupRoot, memory }).pipe(
+    return yield* body({
+      scope,
+      units,
+      systemUnits,
+      calls,
+      failingVerbs,
+      stateDir,
+      cgroupRoot,
+      memory,
+    }).pipe(
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
     );
   }).pipe(
@@ -210,6 +233,7 @@ describe("AgentScope service", () => {
         Effect.gen(function* () {
           const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
           expect(agent.args).toContain("--property=OOMPolicy=stop");
+          expect(agent.args).not.toContain("--property=ManagedOOMPreference=avoid");
           units.set(unitOf(agent), { activeState: "failed", result: "oom-kill" });
           expect(yield* scope.oomKilled("a")).toBe(true);
 
@@ -223,6 +247,7 @@ describe("AgentScope service", () => {
           expect(NodePath.resolve(anchored)).toBe(executable);
           expect(codex.args).toContain("--property=OOMPolicy=continue");
           expect(codex.args).not.toContain("--property=OOMPolicy=stop");
+          expect(codex.args).toContain("--property=ManagedOOMPreference=avoid");
           expect(codex.args).toContain("--property=TimeoutStopSec=10s");
           expect(codex.args).toContain("--collect");
           units.set(unitOf(codex), { activeState: "active", result: "success" });
@@ -356,5 +381,98 @@ describe("AgentScope service", () => {
         expect(yield* scope.oomKilled("a")).toBe(false);
       }),
     ),
+  );
+
+  it.effect("steers oomd away from shared scopes only when user uresourced is not loaded", () =>
+    Effect.gen(function* () {
+      yield* withFakeSystemd(
+        ({ scope, units, calls, failingVerbs }) =>
+          Effect.gen(function* () {
+            const single = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "claude",
+              threadId: "a",
+            });
+            expect(single.args).not.toContain("--property=ManagedOOMPreference=avoid");
+
+            const masked = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(masked.args).toContain("--property=ManagedOOMPreference=avoid");
+
+            units.set("uresourced.service", { activeState: "active", result: "success" });
+            const loaded = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(loaded.args).not.toContain("--property=ManagedOOMPreference=avoid");
+
+            units.delete("uresourced.service");
+            const absent = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(absent.args).toContain("--property=ManagedOOMPreference=avoid");
+
+            failingVerbs.add("show");
+            const failed = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(failed.args).not.toContain("--property=ManagedOOMPreference=avoid");
+
+            const uresourcedQueries = calls.filter(
+              ([, verb, unit]) => verb === "show" && unit === "uresourced.service",
+            );
+            expect(uresourcedQueries.length).toBeGreaterThanOrEqual(5);
+            expect(uresourcedQueries.every(([manager]) => manager === "--user")).toBe(true);
+          }),
+        {
+          systemUnits: [["uresourced.service", { activeState: "active", result: "success" }]],
+          userUnits: [
+            [
+              "uresourced.service",
+              { loadState: "masked", activeState: "inactive", result: "success" },
+            ],
+          ],
+        },
+      );
+
+      for (const startup of [
+        {
+          userUnits: [
+            ["uresourced.service", { activeState: "active", result: "success" }],
+          ] as const,
+        },
+        { initialFailingVerbs: ["show"] as const },
+      ]) {
+        yield* withFakeSystemd(
+          ({ scope, calls }) =>
+            Effect.gen(function* () {
+              const shared = yield* scope.wrap({
+                command: "agent",
+                args: [],
+                name: "codex",
+                shared: true,
+              });
+              expect(shared.args).not.toContain("--property=ManagedOOMPreference=avoid");
+              expect(
+                calls.some((args) => args.includes("--property=ManagedOOMPreference=avoid")),
+              ).toBe(false);
+            }),
+          startup,
+        );
+      }
+    }),
   );
 });
