@@ -18,6 +18,43 @@ import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
 
 const onPath = (command: string) => `/usr/bin/${command}`;
 
+it.effect("keeps the current GitLab login when listing other signed-in hosts", () =>
+  Effect.gen(function* () {
+    const current = `gitlab.com
+  ✓ Logged in to gitlab.com as alice
+`;
+    const all = `code.example.test:8443
+  ✓ Logged in to code.example.test:8443 as bob
+offline.example.test
+  x API call failed: 401 Unauthorized
+${current}`;
+    const item = yield* probeSourceControlProvider({
+      spec: GitLabSourceControlProvider.discovery,
+      cwd: "/repo",
+      process: {
+        run: ({ args }) => {
+          if (args[0] === "--version") return Effect.succeed(processOutput("glab 1.128.0\n"));
+          return Effect.succeed(
+            args.includes("--all")
+              ? processOutput("", { stderr: all, exitCode: ChildProcessSpawner.ExitCode(1) })
+              : processOutput(current),
+          );
+        },
+      },
+    });
+
+    assert.deepStrictEqual(item.auth.host, Option.some("gitlab.com"));
+    assert.deepStrictEqual(item.auth.account, Option.some("alice"));
+    assert.deepStrictEqual(item.auth.accounts, [
+      { host: "gitlab.com", account: "alice", active: true, authenticated: true },
+      { host: "code.example.test:8443", account: "bob", active: true, authenticated: true },
+    ]);
+  }).pipe(
+    Effect.provideService(HostProcess.Environment, {}),
+    Effect.provideService(SpawnExecutableResolution, onPath),
+  ),
+);
+
 // Without `--all`, glab 1.79+ checks only the current host unless that is gitlab.com.
 it.effect("reports a signed-in host when glab's default host is signed out", () =>
   Effect.gen(function* () {
@@ -54,6 +91,14 @@ it.effect("sends the environment token only to glab's default host while probing
     const process: Parameters<typeof probeSourceControlProvider>[0]["process"] = {
       run: ({ args, env }) => {
         if (args[0] !== "--version") probes.push([args.join(" "), env]);
+        if (args.includes("--all")) {
+          return Effect.succeed(processOutput("work.test\n  ✓ Logged in to work.test as bob\n"));
+        }
+        if (args.includes("gitlab.com")) {
+          return Effect.succeed(
+            processOutput("gitlab.com\n  ✓ Logged in to gitlab.com as alice\n"),
+          );
+        }
         return Effect.succeed(
           processOutput("", {
             stderr: "No GitLab instances have been authenticated with glab.\n",
@@ -65,11 +110,15 @@ it.effect("sends the environment token only to glab's default host while probing
     const remoteUrl = "https://self-hosted.example.test/group/project.git";
     const remote = parseGitRemoteHost(remoteUrl);
     assert.ok(remote);
-    yield* probeSourceControlProvider({
+    const item = yield* probeSourceControlProvider({
       spec: GitLabSourceControlProvider.discovery,
       cwd: "/repo",
       process,
     });
+    assert.deepStrictEqual(
+      item.auth.accounts?.map((entry) => entry.host),
+      ["work.test", "gitlab.com"],
+    );
     yield* refineUnknownRemoteProvider({
       specs: [GitLabSourceControlProvider.discovery],
       cwd: "/repo",

@@ -23,6 +23,8 @@ import type * as SourceControlHost from "./SourceControlHost.ts";
 export interface SourceControlAuthProbeInput {
   readonly stdout: string;
   readonly stderr: string;
+  readonly stdoutTruncated?: boolean;
+  readonly stderrTruncated?: boolean;
   readonly exitCode: SourceControlHost.SourceControlProcessOutput["exitCode"];
 }
 
@@ -45,8 +47,12 @@ export type SourceControlCliDiscoverySpec = SourceControlDiscoverySpecBase & {
   /** Another program shares the executable's name; one that rejects `versionArgs` is not this CLI. */
   readonly rejectedVersionMeansMissing?: boolean;
   readonly authArgs: ReadonlyArray<string>;
-  /** Asked in order while the answer is signed out; one counts only when it finds a sign-in. */
-  readonly authRetryArgs?: (environment: NodeJS.ProcessEnv) => ReadonlyArray<ReadonlyArray<string>>;
+  /** Follow up on a host-scoped result using the same environment rules and timeout per probe. */
+  readonly refineAuth?: (
+    first: SourceControlProviderAuth,
+    environment: NodeJS.ProcessEnv,
+    probe: (args: ReadonlyArray<string>) => Effect.Effect<SourceControlProviderAuth>,
+  ) => Effect.Effect<SourceControlProviderAuth>;
   /** Environment overrides for one auth or remote probe. */
   readonly probeEnv?: (
     args: ReadonlyArray<string>,
@@ -309,12 +315,8 @@ export function probeSourceControlProvider(input: {
   const auth = Effect.gen(function* () {
     const environment = yield* HostProcess.Environment;
     const first = yield* runAuth(spec.authArgs, environment);
-    if (first.status !== "unauthenticated") return first;
-    for (const retryArgs of spec.authRetryArgs?.(environment) ?? []) {
-      const retry = yield* runAuth(retryArgs, environment);
-      if (retry.status === "authenticated") return retry;
-    }
-    return first;
+    if (!spec.refineAuth || first.status === "unknown") return first;
+    return yield* spec.refineAuth(first, environment, (args) => runAuth(args, environment));
   });
 
   const missing = (item: DiscoveryProbeResult): SourceControlProviderDiscoveryItem => ({

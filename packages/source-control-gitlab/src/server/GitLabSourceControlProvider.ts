@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind, type SourceControlProviderAuth } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -22,11 +22,7 @@ import {
   type SourceControlCliDiscoverySpec,
   type SourceControlUnknownRemoteRefinementInput,
 } from "@t3tools/source-control-core/server/discovery";
-import {
-  HOST_LINE_PATTERN,
-  findAuthenticatedGitLabHost,
-  parseGitLabAuthStatusHosts,
-} from "./gitLabAuthStatus.ts";
+import { HOST_LINE_PATTERN, parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
 
 const decodeLinkSubject = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -64,20 +60,39 @@ function toChangeRequest(summary: GitLabCli.GitLabMergeRequestSummary): ChangeRe
   };
 }
 
-function parseGitLabAuth(input: SourceControlAuthProbeInput) {
-  const output = combinedAuthOutput(input);
-  const authenticatedHost = findAuthenticatedGitLabHost(parseGitLabAuthStatusHosts(output));
+function completeLines(text: string, truncated = false) {
+  if (!truncated) return text;
+  // The byte limit may split a username on the last line.
+  const prefix = text.replace(/\n\n\[truncated\]$/u, "");
+  return prefix.slice(0, prefix.lastIndexOf("\n") + 1);
+}
+
+function parseGitLabAuth(input: SourceControlAuthProbeInput): SourceControlProviderAuth {
+  const output = combinedAuthOutput({
+    ...input,
+    stdout: completeLines(input.stdout, input.stdoutTruncated),
+    stderr: completeLines(input.stderr, input.stderrTruncated),
+  });
+  const accounts = parseGitLabAuthStatusHosts(output).flatMap(({ host, account }) =>
+    account === null ? [] : [{ host, account, active: true, authenticated: true }],
+  );
+  const primary = accounts[0];
   const account =
-    authenticatedHost?.account ??
+    primary?.account ??
     matchFirst(output, [
       /Logged in to .* as\s+([^\s(]+)/iu,
       /Logged in to .* account\s+([^\s(]+)/iu,
       /account:\s*([^\s(]+)/iu,
     ]);
-  const host = authenticatedHost?.host ?? parseCliHost(output);
+  const host = primary?.host ?? parseCliHost(output);
 
   if (account) {
-    return providerAuth({ status: "authenticated", account, host });
+    const detail =
+      input.stdoutTruncated || input.stderrTruncated
+        ? "GitLab CLI output was truncated. Some signed-in hosts may be missing."
+        : undefined;
+    const auth = providerAuth({ status: "authenticated", account, host, detail });
+    return accounts.length > 0 ? { ...auth, accounts } : auth;
   }
 
   if (input.exitCode !== 0) {
@@ -93,6 +108,22 @@ function parseGitLabAuth(input: SourceControlAuthProbeInput) {
     host,
     detail: firstSafeAuthLine(output) ?? "GitLab CLI auth status could not be parsed.",
   });
+}
+
+function withAdditionalHosts(first: SourceControlProviderAuth, next: SourceControlProviderAuth) {
+  if (next.status !== "authenticated") return first;
+  if (first.status !== "authenticated") return next;
+  if (!first.accounts || !next.accounts) return first;
+
+  const hosts = new Map(first.accounts.map((entry) => [entry.host, entry]));
+  for (const entry of next.accounts) {
+    if (!hosts.has(entry.host)) hosts.set(entry.host, entry);
+  }
+  return {
+    ...first,
+    accounts: [...hosts.values()],
+    detail: Option.orElse(first.detail, () => next.detail),
+  };
 }
 
 const GITLAB_HOST_NOT_LOGGED_IN_PATTERN =
@@ -152,18 +183,26 @@ export const discovery = {
   label: "GitLab",
   executable: "glab",
   versionArgs: ["--version"],
-  // Without --all, glab 1.79+ checks only the current host unless that is gitlab.com; older
-  // glab lists every host and rejects --all. --all waits on every host, so ask it only after
-  // the current host reports signed out.
+  // Check the current host first. An offline host can stall --all and older glab rejects it.
   authArgs: ["auth", "status"],
-  // A probe that names no host covers every host glab has a login for, so it runs without the
-  // environment token; the default host is asked with it last, by name.
-  authRetryArgs: (environment) => [
-    ["auth", "status", "--all"],
-    ...(GitLabCli.hasEnvironmentToken(environment)
-      ? [["auth", "status", "--hostname", GitLabCli.defaultHost(environment)]]
-      : []),
-  ],
+  refineAuth: Effect.fn("GitLabSourceControlProvider.refineAuth")(
+    function* (first, environment, probe) {
+      let auth = first;
+      if (first.status === "unauthenticated" || first.accounts?.length === 1) {
+        auth = withAdditionalHosts(first, yield* probe(["auth", "status", "--all"]));
+      }
+      // Unscoped probes must withhold the environment token. It may be the only login
+      // for the default host even when another host has a stored login.
+      const host = GitLabCli.defaultHost(environment);
+      if (
+        GitLabCli.hasEnvironmentToken(environment) &&
+        !auth.accounts?.some((entry) => entry.host === host)
+      ) {
+        auth = withAdditionalHosts(auth, yield* probe(["auth", "status", "--hostname", host]));
+      }
+      return auth;
+    },
+  ),
   probeEnv: (args, environment) => {
     const named = args.indexOf("--hostname");
     return named !== -1 &&
