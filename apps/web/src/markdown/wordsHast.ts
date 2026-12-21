@@ -14,7 +14,11 @@ import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-m
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
-import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import {
+  GITHUB_ALERT_MARKER,
+  GITHUB_ALERT_MARKER_PREFIX,
+  githubAlertSourceMarkers,
+} from "@t3tools/shared/markdownGithubAlerts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import {
@@ -670,6 +674,26 @@ interface Walk {
   readonly breakHeadings: boolean;
 }
 
+type AlertSourceCursor = {
+  markers: ReturnType<typeof githubAlertSourceMarkers>;
+  index: number;
+};
+const alertSourceCursors = new WeakMap<Walk, AlertSourceCursor>();
+
+/** The source marker for a rendered alert-shaped quote; absent when raw HTML made the shape. */
+function takeSourceAlertMarker(walk: Walk, kind: string) {
+  let cursor = alertSourceCursors.get(walk);
+  if (!cursor)
+    alertSourceCursors.set(
+      walk,
+      (cursor = { markers: githubAlertSourceMarkers(walk.source), index: 0 }),
+    );
+  const next = cursor.markers[cursor.index];
+  if (next?.kind !== kind) return undefined;
+  cursor.index++;
+  return next;
+}
+
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`. */
 function utf16Offsets(source: string): (byte: number) => number {
   if (!/[^\x00-\x7f]/.test(source)) return (byte) => byte;
@@ -1065,6 +1089,9 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
             : 0;
         const first = paragraph.children[leadingSpace];
         const text = first?.type === "text" ? first.value : "";
+        const kind = text ? GITHUB_ALERT_MARKER_PREFIX.exec(text)?.[1]?.toLowerCase() : undefined;
+        // Escaped or entity-written markers render as the same text; only raw source tells them apart.
+        const sourceMarker = kind ? takeSourceAlertMarker(walk, kind) : undefined;
         const insight = leadingSpace === 0 ? walk.insightMarker?.exec(text) : null;
         const alert = insight ? null : GITHUB_ALERT_MARKER.exec(text);
         const hardBreak =
@@ -1075,6 +1102,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         const match = insight
           ? ([insight[0], "insight"] as const)
           : alert &&
+              sourceMarker?.unescaped !== false &&
               (hardBreak ||
                 (leadingSpace === 0 &&
                   (alert[0].endsWith("\n") || paragraph.children.length === 1)))
