@@ -535,6 +535,37 @@ describe("HtmlRender", () => {
     }),
   );
 
+  it.live("reports what a page threw when it is not an Error", (ctx) =>
+    Effect.gen(function* () {
+      const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+      if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
+      yield* Effect.gen(function* () {
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const preview = yield* htmlRender.preview({
+          localImages: true,
+          html: [
+            '<script>throw "No data for chart";</script>',
+            '<script>Promise.reject("Sales feed is empty");</script>',
+            "<script>throw null;</script>",
+            "<script>throw undefined;</script>",
+            "<script>throw 42;</script>",
+            '<script>throw new TypeError("bad axis");</script>',
+          ].join(""),
+        });
+
+        const errors = preview.consoleMessages.map(({ text }) => text.split("\n")[0]);
+        expect(errors.toSorted()).toEqual([
+          "42",
+          "TypeError: bad axis",
+          "Uncaught (in promise) Sales feed is empty",
+          "Uncaught No data for chart",
+          "Uncaught null",
+          "Uncaught undefined",
+        ]);
+      }).pipe(Effect.provide(layerHtmlRender(executable)));
+    }),
+  );
+
   it.live("keeps the page off this machine's local network", (ctx) =>
     Effect.gen(function* () {
       const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
