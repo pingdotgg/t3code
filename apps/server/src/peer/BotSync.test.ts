@@ -6,8 +6,10 @@ import {
   BOT_SQLITE_PATH,
   BOT_SYNC_CANDIDATES_ROUTE,
   BOT_SYNC_PEER_WORK_ROUTE,
+  BOT_SYNC_ROUTE,
   BOT_SYNC_STATUS_ROUTE,
   BotSyncPeerWorkResponse,
+  CommandId,
   DEFAULT_MODEL,
   MessageId,
   ProjectId,
@@ -41,6 +43,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
@@ -1847,6 +1850,403 @@ it.live(
       expect(candidates[2]?.eligible).toBe(false);
       expect(candidates[2]?.ineligibleReason).toBe(
         "Peer needs a newer T3 Code version for automatic failover",
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live(
+  "skips bot thread creation when a non-deleted bot thread already exists across both push and reverse scheduled task sync",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dirA = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const dirB = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const scratchA = ProjectId.make("scratch-precreated-a");
+      const scratchB = ProjectId.make("scratch-precreated-b");
+      const noopNegotiate: Negotiate = () =>
+        Effect.succeed({ accept: true, summary: "merged", question: "" });
+
+      const hostA = yield* open(dirA, a.environmentId, noopNegotiate, true);
+      const hostB = yield* open(dirB, b.environmentId, noopNegotiate, false);
+      const storeA = Context.get(hostA.context, ProjectionStore.ProjectionStoreV2);
+      const storeB = Context.get(hostB.context, ProjectionStore.ProjectionStoreV2);
+
+      // Simulate pre-existing rejection receipts from an earlier bot-sync:create:<id> attempt
+      // against bot threads created by a normal thread.create command.
+      const makeStrictThreadsLayer = (
+        envId: EnvironmentId,
+        store: ProjectionStore.ProjectionStoreV2["Service"],
+      ) => {
+        const dispatches: Array<string> = [];
+        const rejectedCommandId = CommandId.make(`bot-sync:create:${envId}`);
+        const layer = Layer.succeed(ThreadManagement.ThreadManagementService, {
+          dispatch: (command: {
+            readonly type: string;
+            readonly commandId: CommandId;
+            readonly threadId?: ThreadId;
+          }) =>
+            Effect.gen(function* () {
+              dispatches.push(`${command.type}:${command.commandId}`);
+              if (command.commandId === rejectedCommandId) {
+                return yield* new Orchestrator.OrchestratorCommandPreviouslyRejectedError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  detail: `Thread ${botThreadId(envId)} already exists. Use a new thread id.`,
+                });
+              }
+              if (command.type === "thread.create" && command.threadId) {
+                if ((yield* store.getThreadShell(command.threadId)) !== null) {
+                  return yield* new Orchestrator.OrchestratorThreadAlreadyExistsError({
+                    commandId: command.commandId,
+                    threadId: command.threadId,
+                  });
+                }
+              }
+              return { sequence: 1 };
+            }),
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]);
+        return { dispatches, layer };
+      };
+
+      const threadsA = makeStrictThreadsLayer(a.environmentId, storeA);
+      const threadsB = makeStrictThreadsLayer(b.environmentId, storeB);
+      const taskPushId = ScheduledTaskId.make("scheduled-task:from-a-push");
+      const taskPullId = ScheduledTaskId.make("scheduled-task:from-a-pull");
+      const taskReverseId = ScheduledTaskId.make("scheduled-task:from-b-reverse");
+
+      const makeBotTask = (
+        id: ScheduledTaskId,
+        envId: EnvironmentId,
+        projectId: ProjectId,
+        title: string,
+      ): ScheduledTask => ({
+        id,
+        title,
+        prompt: `Run ${title}`,
+        enabled: true,
+        schedule: { type: "interval", everyMs: 300_000 },
+        projectId,
+        threadId: botThreadId(envId),
+        threadMode: "continue",
+        sendMode: "queue",
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: "2026-12-20T01:00:00.000Z",
+        updatedAt: "2026-12-20T01:00:00.000Z",
+        nextRunAt: "2026-12-21T01:00:00.000Z",
+        lastRunAt: null,
+        lastRunStatus: "never",
+        lastRunError: null,
+        runCount: 0,
+      });
+
+      const schedulesA = makeInMemoryScheduledTasks([
+        makeBotTask(taskPushId, a.environmentId, scratchA, "Primary routine"),
+      ]);
+      const schedulesB = makeInMemoryScheduledTasks();
+      const linksCtxA = yield* Layer.build(layerLinkingEnvironment(a));
+      const linksCtxB = yield* Layer.build(layerLinkingEnvironment(b));
+      const linksA = Context.get(linksCtxA, PeerLinks.PeerLinks);
+      const linksB = Context.get(linksCtxB, PeerLinks.PeerLinks);
+
+      // Omit ensureThread so both peers execute the production ensureBotThread path.
+      const serviceA = yield* BotSync.make({
+        stateDir: hostA.stateDir,
+        botFolder: Effect.succeedSome(hostA.root),
+        negotiate: noopNegotiate,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(hostA.context),
+            Layer.succeedContext(linksCtxA),
+            schedulesA.layer,
+            makeScratchFoldersLayer(scratchA, hostA.root),
+            threadsA.layer,
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+      const serviceB = yield* BotSync.make({
+        stateDir: hostB.stateDir,
+        botFolder: Effect.succeedSome(hostB.root),
+        negotiate: noopNegotiate,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(hostB.context),
+            Layer.succeedContext(linksCtxB),
+            schedulesB.layer,
+            makeScratchFoldersLayer(scratchB, hostB.root),
+            threadsB.layer,
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+      const serverCtxA = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+      const peerA = yield* servePeer(
+        a,
+        Layer.empty,
+        BotSync.route.pipe(Layer.provide(Layer.succeed(BotSync.BotSync, serviceA))),
+      ).pipe(Effect.provide(serverCtxA));
+
+      const serverCtxB = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+      const peerB = yield* servePeer(
+        b,
+        Layer.empty,
+        BotSync.route.pipe(Layer.provide(Layer.succeed(BotSync.BotSync, serviceB))),
+      ).pipe(Effect.provide(serverCtxB));
+
+      yield* linkTo(linksA, peerB, "full-access");
+      yield* linkTo(linksB, peerA, "full-access");
+
+      // Direction 1 (push apply A -> B): A pairs and pushes taskPushId to pre-created bot on B.
+      const pairedA = yield* serviceA.pair({
+        peerEnvironmentId: b.environmentId,
+        preferredPrimaryId: a.environmentId,
+      });
+      expect(pairedA.lastSyncError).toBeNull();
+      expect(pairedA.lastSyncAt).not.toBeNull();
+      expect(schedulesB.tasks.get(taskPushId)?.title).toBe("Primary routine");
+      expect(schedulesB.tasks.get(taskPushId)?.enabled).toBe(false);
+      expect(threadsB.dispatches).toEqual([]);
+
+      // Direction 2 (standby pull B <- A): B pulls taskPullId locally via applyBotScheduledTasks.
+      schedulesA.tasks.set(
+        taskPullId,
+        makeBotTask(taskPullId, a.environmentId, scratchA, "Pulled routine"),
+      );
+      const pulledB = yield* serviceB.syncNow();
+      expect(pulledB.lastSyncError).toBeNull();
+      expect(schedulesB.tasks.get(taskPullId)?.title).toBe("Pulled routine");
+      expect(schedulesB.tasks.get(taskPullId)?.enabled).toBe(false);
+      expect(threadsB.dispatches).toEqual([]);
+
+      // Direction 3 (reverse push apply B -> A after handover): B pushes taskReverseId to pre-created bot on A.
+      yield* serviceA.failover({ action: "handover-to-peer" });
+      schedulesB.tasks.set(
+        taskReverseId,
+        makeBotTask(taskReverseId, b.environmentId, scratchB, "Reverse routine"),
+      );
+      const reverseB = yield* serviceB.syncNow();
+      expect(reverseB.lastSyncError).toBeNull();
+      expect(schedulesA.tasks.get(taskReverseId)?.title).toBe("Reverse routine");
+      expect(schedulesA.tasks.get(taskReverseId)?.enabled).toBe(false);
+      expect(threadsA.dispatches).toEqual([]);
+      expect(threadsB.dispatches).toEqual([]);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live(
+  "peer bot-sync route returns 401/403 only for auth failures and 500 with a reason for internal errors",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dirA = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const dirB = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const scratchA = ProjectId.make("scratch-status-a");
+      const scratchB = ProjectId.make("scratch-status-b");
+      const noopNegotiate: Negotiate = () =>
+        Effect.succeed({ accept: true, summary: "merged", question: "" });
+
+      const hostA = yield* open(dirA, a.environmentId, noopNegotiate, true);
+      const hostB = yield* open(dirB, b.environmentId, noopNegotiate, false);
+      const taskId = ScheduledTaskId.make("scheduled-task:internal-error-check");
+      const schedulesA = makeInMemoryScheduledTasks([
+        {
+          id: taskId,
+          title: "Trigger ensureThread",
+          prompt: "Run routine",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 300_000 },
+          projectId: scratchA,
+          threadId: botThreadId(a.environmentId),
+          threadMode: "continue",
+          sendMode: "queue",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2026-12-20T01:00:00.000Z",
+          updatedAt: "2026-12-20T01:00:00.000Z",
+          nextRunAt: "2026-12-21T01:00:00.000Z",
+          lastRunAt: null,
+          lastRunStatus: "never",
+          lastRunError: null,
+          runCount: 0,
+        },
+      ]);
+      const schedulesB = makeInMemoryScheduledTasks();
+      const linksCtxA = yield* Layer.build(layerLinkingEnvironment(a));
+      const linksCtxB = yield* Layer.build(layerLinkingEnvironment(b));
+      const linksA = Context.get(linksCtxA, PeerLinks.PeerLinks);
+
+      const serviceA = yield* BotSync.make({
+        stateDir: hostA.stateDir,
+        botFolder: Effect.succeedSome(hostA.root),
+        negotiate: noopNegotiate,
+        ensureThread: Effect.void,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(hostA.context),
+            Layer.succeedContext(linksCtxA),
+            schedulesA.layer,
+            makeScratchFoldersLayer(scratchA, hostA.root),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+      // Force an internal failure inside ensureThread to verify the route reports 500 + reason, not 403.
+      const failingEnsureThread = Effect.fail(
+        new BotSync.Refused({
+          cause: new Orchestrator.OrchestratorCommandPreviouslyRejectedError({
+            commandId: CommandId.make(`bot-sync:create:${b.environmentId}`),
+            commandType: "thread.create",
+            detail: "Thread already exists",
+          }),
+        }),
+      );
+      const serviceB = yield* BotSync.make({
+        stateDir: hostB.stateDir,
+        botFolder: Effect.succeedSome(hostB.root),
+        negotiate: noopNegotiate,
+        ensureThread: failingEnsureThread,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(hostB.context),
+            Layer.succeedContext(linksCtxB),
+            schedulesB.layer,
+            makeScratchFoldersLayer(scratchB, hostB.root),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+      const serverCtxB = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+      const peerB = yield* servePeer(
+        b,
+        Layer.empty,
+        BotSync.route.pipe(Layer.provide(Layer.succeed(BotSync.BotSync, serviceB))),
+      ).pipe(Effect.provide(serverCtxB));
+
+      yield* linkTo(linksA, peerB, "full-access");
+      const resolvedB = yield* linksA.resolve(b.environmentId);
+      const sessionOnB = (yield* peerB.linkedSessions)[0]!.sessionId;
+      const httpClient = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
+
+      const applyPayload = JSON.stringify({
+        type: "apply",
+        from: a.environmentId,
+        to: b.environmentId,
+        folderId: hostB.replica.folderId,
+        messages: [],
+        changes: [],
+        scheduledTasks: [
+          {
+            id: taskId,
+            title: "Trigger ensureThread",
+            prompt: "Run routine",
+            desiredEnabled: true,
+            schedule: { type: "interval", everyMs: 300_000 },
+            threadMode: "continue",
+            sendMode: "queue",
+            workspaceStrategy: { type: "root" },
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            createdBy: "user",
+            creationSource: "web",
+            updatedAt: "2026-12-20T01:00:00.000Z",
+            lastRunAt: null,
+            nextRunAt: "2026-12-21T01:00:00.000Z",
+            runCount: 0,
+            deletedAt: null,
+          },
+        ],
+      });
+
+      // Missing bearer token -> 401
+      const noAuthRes = yield* HttpClient.withScope(httpClient).execute(
+        HttpClientRequest.post(`${peerB.url}${BOT_SYNC_ROUTE}`).pipe(
+          HttpClientRequest.bodyText(applyPayload, "application/json"),
+        ),
+      );
+      expect(noAuthRes.status).toBe(401);
+      expect(yield* noAuthRes.json).toEqual({ error: "unauthorized" });
+
+      // Browser Origin header -> 403
+      const originRes = yield* HttpClient.withScope(httpClient).execute(
+        HttpClientRequest.post(`${peerB.url}${BOT_SYNC_ROUTE}`).pipe(
+          HttpClientRequest.setHeaders({
+            authorization: `Bearer ${resolvedB.token}`,
+            origin: "https://evil.example",
+          }),
+          HttpClientRequest.bodyText(applyPayload, "application/json"),
+        ),
+      );
+      expect(originRes.status).toBe(403);
+      expect(yield* originRes.json).toEqual({ error: "origin not allowed" });
+
+      // Authenticated peer link not approved in bot-sync.jsonc -> 403
+      const unapprovedRes = yield* HttpClient.withScope(httpClient).execute(
+        HttpClientRequest.post(`${peerB.url}${BOT_SYNC_ROUTE}`).pipe(
+          HttpClientRequest.setHeaders({ authorization: `Bearer ${resolvedB.token}` }),
+          HttpClientRequest.bodyText(applyPayload, "application/json"),
+        ),
+      );
+      expect(unapprovedRes.status).toBe(403);
+      expect(yield* unapprovedRes.json).toEqual({ error: "peer session not approved" });
+
+      // Approve the peer link on both sides; internal apply error must return 500 + reason, not 403.
+      yield* fs.writeFileString(
+        path.join(hostB.stateDir, "bot-sync.jsonc"),
+        encodePolicy({
+          folder: hostB.root,
+          outbound: [],
+          inbound: [{ environmentId: a.environmentId, sessionId: sessionOnB }],
+          preferredPrimary: a.environmentId,
+        }),
+      );
+      yield* fs.writeFileString(
+        path.join(hostA.stateDir, "bot-sync.jsonc"),
+        encodePolicy({
+          folder: hostA.root,
+          outbound: [b.environmentId],
+          inbound: [],
+          preferredPrimary: a.environmentId,
+        }),
+      );
+
+      const internalErrRes = yield* HttpClient.withScope(httpClient).execute(
+        HttpClientRequest.post(`${peerB.url}${BOT_SYNC_ROUTE}`).pipe(
+          HttpClientRequest.setHeaders({ authorization: `Bearer ${resolvedB.token}` }),
+          HttpClientRequest.bodyText(applyPayload, "application/json"),
+        ),
+      );
+      expect(internalErrRes.status).toBe(500);
+      expect(yield* internalErrRes.json).toEqual({
+        error: "OrchestratorCommandPreviouslyRejectedError",
+      });
+
+      // Sender surfaces HTTP 500 + reason in lastSyncError rather than a misleading HTTP 403.
+      const statusAfterSync = yield* serviceA.syncNow();
+      expect(statusAfterSync.lastSyncError).toBe(
+        "HTTP 500: OrchestratorCommandPreviouslyRejectedError",
       );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

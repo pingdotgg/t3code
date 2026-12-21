@@ -50,6 +50,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import {
   HttpClient,
   HttpClientRequest,
+  HttpClientResponse,
   HttpIncomingMessage,
   HttpRouter,
   HttpServerRequest,
@@ -106,6 +107,7 @@ const Policy = Schema.Struct({
 type Policy = typeof Policy.Type;
 
 export class Refused extends Schema.TaggedError<Refused>()("BotSyncRefused", {
+  status: Schema.optional(Schema.Number),
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
@@ -139,9 +141,9 @@ const encodeCandidates = Schema.encodeEffect(Schema.fromJsonString(BotSyncCandid
 const decodePairInput = Schema.decodeUnknownEffect(BotSyncPairInput);
 const decodeFailoverInput = Schema.decodeUnknownEffect(BotSyncFailoverInput);
 
-const refused = (cause: unknown) => new Refused({ cause });
 const isLinkError = Schema.is(PeerLinkError);
 const isRefused = Schema.is(Refused);
+const refused = (cause: unknown): Refused => (isRefused(cause) ? cause : new Refused({ cause }));
 
 const failureKind = (error: unknown): string => {
   if (isLinkError(error)) return error.reason;
@@ -151,9 +153,73 @@ const failureKind = (error: unknown): string => {
     if (error.cause !== undefined) return failureKind(error.cause);
     return "not approved or folder unavailable";
   }
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    typeof error._tag === "string"
+  ) {
+    return error._tag;
+  }
   if (error instanceof Error) return error.name;
   return "sync failed";
 };
+
+// Shares the enclosing BotSync.post or BotSync.postToPeer span.
+const readPeerErrorCause = Effect.fnUntraced(function* (
+  response: HttpClientResponse.HttpClientResponse,
+) {
+  if (response.status === 409) return 409;
+  const body = yield* response.json.pipe(Effect.orElseSucceed(() => null));
+  const detail =
+    typeof body === "object" &&
+    body !== null &&
+    "error" in body &&
+    typeof body.error === "string" &&
+    body.error.length > 0
+      ? body.error.slice(0, 200)
+      : null;
+  return detail !== null && detail !== `HTTP ${response.status}`
+    ? `HTTP ${response.status}: ${detail}`
+    : response.status;
+});
+
+const ensureBotThread = Effect.fn("BotSync.ensureThread")(function* (input: {
+  readonly id: EnvironmentId;
+  readonly botFolder: Effect.Effect<Option.Option<string>>;
+  readonly store: ProjectionStore.ProjectionStoreV2["Service"];
+  readonly folders: ManagedProjectFolders.ManagedProjectFolders["Service"];
+  readonly threads: ThreadManagement.ThreadManagementService["Service"];
+  readonly settings: ServerSettings.ServerSettingsService["Service"];
+}) {
+  const threadId = botThreadId(input.id);
+  const existing = yield* input.store.getThreadShell(threadId);
+  if (existing !== null) {
+    if (existing.deletedAt === null) return;
+    return yield* new Refused({ cause: "bot thread is deleted" });
+  }
+  const { projectId } = yield* input.folders.ensureScratchProject;
+  const current = yield* input.settings.getSettings;
+  const root = yield* input.botFolder;
+  if (Option.isNone(root)) return yield* new Refused({ cause: "bot folder unavailable" });
+  yield* input.threads.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`bot-sync:create:${input.id}`),
+    threadId,
+    projectId,
+    title: "Bot",
+    modelSelection: current.defaultModelSelection ?? {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: DEFAULT_MODEL,
+    },
+    runtimeMode: current.defaultRuntimeMode,
+    interactionMode: "default",
+    worktreePath: root.value,
+    branch: null,
+    createdBy: "user",
+    creationSource: "server",
+  });
+}, Effect.mapError(refused));
 
 const fileOperation = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: refused });
 
@@ -261,7 +327,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   const checkFolder = Effect.fn("BotSync.checkFolder")(function* () {
     const shell = yield* store.getThreadShell(threadId);
     if (!shell) return false;
-    if (shell.deletedAt !== null || shell.worktreePath !== root) return yield* new Refused();
+    if (shell.deletedAt !== null || shell.worktreePath !== root) {
+      return yield* new Refused({ cause: "bot thread deleted or worktree mismatch" });
+    }
     return true;
   });
 
@@ -269,7 +337,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     const shell = yield* store.getThreadShell(threadId);
     if (!shell) return false;
     if (shell.activeRunId !== null) return yield* new Refused({ cause: 409 });
-    if (shell.deletedAt !== null || shell.worktreePath !== root) return yield* new Refused();
+    if (shell.deletedAt !== null || shell.worktreePath !== root) {
+      return yield* new Refused({ cause: "bot thread deleted or worktree mismatch" });
+    }
     return true;
   });
 
@@ -339,7 +409,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
           Documents.sensitive(row.text) || !row.text || Option.isNone(DateTime.make(row.createdAt)),
       )
     ) {
-      return yield* new Refused();
+      return yield* new Refused({ status: 400, cause: "invalid or sensitive message" });
     }
     if (!(yield* store.getThreadShell(threadId))) yield* input.ensureThread;
     yield* commands.withLock(
@@ -366,7 +436,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     request: Extract<BotSyncRequest, { type: "compare" | "apply" | "review" }>,
     ha?: BotHaSummary,
   ): Effect.fn.Return<BotSyncResult, Error> {
-    if (request.to !== id || request.from === id) return yield* new Refused();
+    if (request.to !== id || request.from === id) {
+      return yield* new Refused({ status: 403, cause: "peer identity mismatch" });
+    }
     const address = { from: id, to: request.from, folderId };
     const empty: BotSyncResult = {
       ...address,
@@ -421,7 +493,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     }
 
     if (request.type === "apply") {
-      if (request.folderId !== folderId) return yield* new Refused();
+      if (request.folderId !== folderId) {
+        return yield* new Refused({ cause: "bot folder mismatch" });
+      }
       yield* append(request.from, request.messages);
       if (request.changes.length > 0 || request.sqlite !== undefined) {
         yield* commands.withLock(
@@ -574,7 +648,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
             HttpClientRequest.bodyText(body, "application/json"),
           ),
         );
-        if (response.status !== 200) return yield* new Refused({ cause: response.status });
+        if (response.status !== 200) {
+          return yield* new Refused({ cause: yield* readPeerErrorCause(response) });
+        }
         const result = yield* decodeResponse(yield* response.json);
         if (result.from !== to || result.to !== id) return yield* new Refused();
         const expiresAt = response.headers[McpInvocationContext.LINK_EXPIRES_AT_HEADER];
@@ -871,7 +947,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
 export const make = Effect.fn("BotSync.make")(function* (input: {
   stateDir: string;
   botFolder: Effect.Effect<Option.Option<string>>;
-  ensureThread: Effect.Effect<void, Refused>;
+  ensureThread?: Effect.Effect<void, Refused>;
   negotiate: Negotiation.Negotiate;
   autoStartMonitor?: boolean;
 }) {
@@ -921,6 +997,18 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const optionalThreads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
   const optionalSql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const optionalUsage = yield* Effect.serviceOption(UsageService.UsageService);
+  const ensureThread =
+    input.ensureThread ??
+    (Option.isSome(optionalFolders) && Option.isSome(optionalThreads)
+      ? ensureBotThread({
+          id,
+          botFolder: input.botFolder,
+          store: Context.get(services, ProjectionStore.ProjectionStoreV2),
+          folders: optionalFolders.value,
+          threads: optionalThreads.value,
+          settings,
+        })
+      : Effect.fail(new Refused({ cause: "bot thread creation unavailable" })));
 
   const provideServices = <A, E>(
     effect: Effect.Effect<
@@ -1086,7 +1174,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         root: validFolder,
         dir: input.stateDir,
         label: localLabel,
-        ensureThread: input.ensureThread,
+        ensureThread,
         negotiate: input.negotiate,
         isPrimary,
         reconcileMode,
@@ -1113,7 +1201,9 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
           ),
         )
         .pipe(Effect.mapError(refused));
-      if (response.status !== 200) return yield* new Refused({ cause: response.status });
+      if (response.status !== 200) {
+        return yield* new Refused({ cause: yield* readPeerErrorCause(response) });
+      }
       const result = yield* response.json.pipe(
         Effect.flatMap(decodeResponse),
         Effect.mapError(refused),
@@ -1179,7 +1269,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
           pendingRuns: current.pendingRuns,
           alreadyDispatchedKeys: alreadyDispatched,
           completedMessageTexts: completedTexts,
-          ensureThread: input.ensureThread,
+          ensureThread,
         }),
       ).pipe(Effect.orElseSucceed(() => [] as string[]));
       const dispatchedSet = new Set([...alreadyDispatched, ...newlyDispatched]);
@@ -1455,7 +1545,9 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
 
   const accept = Effect.fn("BotSync.accept")(
     function* (caller: EnvironmentAuth.McpClientSession, request: BotSyncRequest) {
-      if (request.to !== id || request.from === id) return yield* new Refused();
+      if (request.to !== id || request.from === id) {
+        return yield* new Refused({ status: 403, cause: "peer identity mismatch" });
+      }
 
       // One-click pairing handshake over an authenticated full-access peer link.
       if (request.type === "pair-back") {
@@ -1467,7 +1559,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
           pending.nonce !== request.pairNonce ||
           nowMs > pending.expiresAtMs
         ) {
-          return yield* new Refused({ cause: "invalid pairing handshake" });
+          return yield* new Refused({ status: 403, cause: "invalid pairing handshake" });
         }
         pending.inboundSessionId = caller.sessionId;
         const folder = yield* resolveBotRoot();
@@ -1484,7 +1576,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
 
       if (request.type === "pair-setup") {
         if (!policyAllowedByManagedLimits()) {
-          return yield* new Refused({ cause: "managed policy disables bot sync" });
+          return yield* new Refused({ status: 403, cause: "managed policy disables bot sync" });
         }
         const existingPolicy = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
         const existingPeer = existingPolicy ? peerOfPolicy(existingPolicy) : null;
@@ -1555,7 +1647,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
           (entry) => entry.environmentId === request.from && entry.sessionId === caller.sessionId,
         )
       ) {
-        return yield* new Refused();
+        return yield* new Refused({ status: 403, cause: "peer session not approved" });
       }
 
       if (request.type === "pair-remove") {
@@ -1576,7 +1668,9 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       }
 
       const haState = yield* loadOrInitHaState(approved);
-      if (haState === null) return yield* new Refused();
+      if (haState === null) {
+        return yield* new Refused({ status: 403, cause: "bot sync has no paired peer" });
+      }
 
       if (request.type === "heartbeat") {
         const nowIso = DateTime.formatIso(yield* DateTime.now);
@@ -1615,7 +1709,10 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
 
       if (request.type === "handover") {
         if (haState.role === null) {
-          return yield* new Refused({ cause: "failover is not enabled on this policy" });
+          return yield* new Refused({
+            status: 403,
+            cause: "failover is not enabled on this policy",
+          });
         }
         if (request.nextEpoch <= haState.epoch) {
           const declinedHa = Failover.toHaSummary(haState, false, false);
@@ -2303,6 +2400,7 @@ export const layer = Layer.effect(
     const config = yield* ServerConfig.ServerConfig;
     const generators = yield* TextGenerators.TextGenerators;
     const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
     const threads = yield* ThreadManagement.ThreadManagementService;
     const settings = yield* ServerSettings.ServerSettingsService;
     const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -2312,29 +2410,14 @@ export const layer = Layer.effect(
       stateDir: config.stateDir,
       botFolder: folders.botFolder,
       negotiate: generators.negotiateBotHandoff,
-      ensureThread: Effect.gen(function* () {
-        const { projectId } = yield* folders.ensureScratchProject;
-        const current = yield* settings.getSettings;
-        const root = yield* folders.botFolder;
-        if (Option.isNone(root)) return yield* new Refused();
-        yield* threads.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make(`bot-sync:create:${id}`),
-          threadId: botThreadId(id),
-          projectId,
-          title: "Bot",
-          modelSelection: current.defaultModelSelection ?? {
-            instanceId: ProviderInstanceId.make("codex"),
-            model: DEFAULT_MODEL,
-          },
-          runtimeMode: current.defaultRuntimeMode,
-          interactionMode: "default",
-          worktreePath: root.value,
-          branch: null,
-          createdBy: "user",
-          creationSource: "server",
-        });
-      }).pipe(Effect.mapError(refused)),
+      ensureThread: ensureBotThread({
+        id,
+        botFolder: folders.botFolder,
+        store,
+        folders,
+        threads,
+        settings,
+      }),
     });
   }),
 ).pipe(Layer.provide(TextGenerators.layer));
@@ -2379,6 +2462,27 @@ function jsonOkResponse(body: string) {
   });
 }
 
+function peerErrorResponse(status: number, reason: string) {
+  return HttpServerResponse.text(JSON.stringify({ error: reason }), {
+    status,
+    contentType: "application/json",
+    headers: { "cache-control": "no-store" },
+  });
+}
+
+function peerRouteErrorResponse(error: unknown) {
+  const reason = failureKind(error);
+  if (isRefused(error)) {
+    if (error.status !== undefined) {
+      return peerErrorResponse(error.status, reason);
+    }
+    if (typeof error.cause === "number") {
+      return peerErrorResponse(error.cause, reason);
+    }
+  }
+  return peerErrorResponse(500, reason);
+}
+
 export const route = Layer.unwrap(
   Effect.gen(function* () {
     const sync = yield* BotSync;
@@ -2389,15 +2493,36 @@ export const route = Layer.unwrap(
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const auth = yield* EnvironmentAuth.EnvironmentAuth;
-        if (request.headers.origin !== undefined) return HttpServerResponse.empty({ status: 403 });
-        const caller = yield* auth.authenticateMcpClient(request);
-        if (!caller.peerLink || caller.access !== "full-access") {
-          return HttpServerResponse.empty({ status: 403 });
+        if (request.headers.origin !== undefined) {
+          return peerErrorResponse(403, "origin not allowed");
         }
-        const input = yield* decodeRequest(yield* request.json);
+        const caller = yield* auth
+          .authenticateMcpClient(request)
+          .pipe(
+            Effect.mapError((error) =>
+              EnvironmentAuth.isServerAuthCredentialError(error)
+                ? new Refused({ status: 401, cause: "unauthorized" })
+                : new Refused({ status: 500, cause: error }),
+            ),
+          );
+        if (!caller.peerLink || caller.access !== "full-access") {
+          return peerErrorResponse(403, "peer link requires full-access");
+        }
+        const contentLength = Number(request.headers["content-length"] ?? "0");
+        if (!Number.isFinite(contentLength) || contentLength > budget) {
+          return peerErrorResponse(413, "payload too large");
+        }
+        const rawJson = yield* request.json.pipe(
+          Effect.mapError(() => new Refused({ status: 400, cause: "invalid request json" })),
+        );
+        const input = yield* decodeRequest(rawJson).pipe(
+          Effect.mapError(() => new Refused({ status: 400, cause: "invalid request payload" })),
+        );
         const output = yield* sync.accept(caller, input);
         const body = yield* encodeResponse(output);
-        if (Buffer.byteLength(body) > budget) return HttpServerResponse.empty({ status: 413 });
+        if (Buffer.byteLength(body) > budget) {
+          return peerErrorResponse(413, "response too large");
+        }
         return HttpServerResponse.text(body, {
           contentType: "application/json",
           headers: {
@@ -2413,11 +2538,7 @@ export const route = Layer.unwrap(
         });
       }).pipe(
         Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(budget)),
-        Effect.catch((error) =>
-          Effect.succeed(
-            HttpServerResponse.empty({ status: failureKind(error) === "HTTP 409" ? 409 : 403 }),
-          ),
-        ),
+        Effect.catch((error) => Effect.succeed(peerRouteErrorResponse(error))),
       ),
     );
 
