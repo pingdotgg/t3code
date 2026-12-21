@@ -9,6 +9,7 @@ import {
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -208,7 +209,7 @@ export const ChatHeader = memo(function ChatHeader({
         toastManager.add({
           type: "error",
           title: gt("Failed to rename thread"),
-          description: error instanceof Error ? error.message : gt("An error occurred."),
+          description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
         });
       }
     });

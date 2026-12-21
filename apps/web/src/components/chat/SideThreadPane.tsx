@@ -1,4 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -15,6 +16,7 @@ import { useEffect, useState } from "react";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
+import { m } from "../../i18n/messages";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { readLocalApi } from "../../localApi";
@@ -156,7 +158,7 @@ export default function SideThreadPane(props: {
       toastManager.add({
         type: "error",
         title: gt("Could not delete the side chat"),
-        ...(error instanceof Error ? { description: error.message } : {}),
+        description: thrownErrorMessage(error, m),
       });
     }
   };

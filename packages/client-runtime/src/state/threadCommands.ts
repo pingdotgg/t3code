@@ -3,6 +3,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { msg } from "gt-i18n";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
@@ -11,6 +12,8 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 
+import { translatableMessage } from "../errors/translatable.ts";
+import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import type { EnvironmentShellStatus } from "./shell.ts";
 import { createThreadTriageOutbox } from "./threadTriageOutbox.ts";
@@ -122,6 +125,23 @@ function applySnooze(
         ...thread,
         snoozedUntil: DateTime.makeUnsafe(snoozedUntil),
         snoozedAt: now,
+      };
+}
+
+// As the server does it: seen just before the latest completion, and a snooze that is over ends,
+// or the row would say "Woke" again.
+function applyMarkUnread(
+  thread: OrchestrationV2ThreadShell,
+  now: DateTime.Utc,
+): OrchestrationV2ThreadShell {
+  return thread.lastVisitedAt === undefined || thread.latestRunCompletedAt == null
+    ? thread
+    : {
+        ...thread,
+        lastVisitedAt: DateTime.subtract(thread.latestRunCompletedAt, { milliseconds: 1 }),
+        ...(thread.snoozedUntil != null && DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now)
+          ? { snoozedUntil: null, snoozedAt: null }
+          : {}),
       };
 }
 
@@ -588,6 +608,45 @@ export function createThreadEnvironmentAtoms<R, E>(
   const snooze = optimistic.wrap(commands.snooze, (thread, input, now, accepted) =>
     applySnooze(thread, input.snoozedUntil, now, accepted),
   );
+  /**
+   * Shows the result of `apply` before the reply. A dropped connection interrupts the request, and callers say
+   * nothing about an interrupt. Here the row goes back, so it fails with a reason.
+   */
+  const early = <
+    Input extends { readonly threadId: ThreadId },
+    A extends { readonly sequence: number },
+    CE,
+  >(
+    command: AtomCommand<{ readonly environmentId: EnvironmentId; readonly input: Input }, A, CE>,
+    apply: (
+      thread: OrchestrationV2ThreadShell,
+      input: Input,
+      now: DateTime.Utc,
+      accepted: boolean,
+    ) => OrchestrationV2ThreadShell,
+  ) => {
+    const { label, run } = optimistic.wrap(command, apply);
+    return {
+      label,
+      run: (
+        registry: AtomRegistry.AtomRegistry,
+        target: { readonly environmentId: EnvironmentId; readonly input: Input },
+      ) =>
+        run(registry, target).pipe(
+          Effect.catchCauseIf(
+            (cause) => isLostTransportCause(cause),
+            () =>
+              Effect.fail(
+                new EnvironmentRpcUnavailableError({
+                  environmentId: target.environmentId,
+                  outcomeUnknown: true,
+                  ...translatableMessage(msg("The connection dropped before this finished.")),
+                }),
+              ),
+          ),
+        ),
+    };
+  };
   const disconnectedAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const connection = AsyncResult.getOrElse(
@@ -597,7 +656,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       return connection !== null && connectionProjectionPhase(connection[0]) === "disconnected";
     }),
   );
-  const renameMetadata = optimistic.wrap(commands.updateMetadata, (thread, input) =>
+  const renameMetadata = early(commands.updateMetadata, (thread, input) =>
     input.title === undefined ? thread : { ...thread, title: input.title },
   );
   const regenerateTitle = {
@@ -715,5 +774,17 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       modelSelection: input.modelSelection,
     })),
+    markUnread: early(commands.markUnread, (thread, _input, now) => applyMarkUnread(thread, now)),
+    // Lists leave archived rows out. The server refuses a thread with delegated tasks at work.
+    archive: early(commands.archive, (thread, _input, now, accepted) =>
+      !accepted && thread.pendingBackgroundTasks?.some((task) => task.kind === "subagent")
+        ? thread
+        : { ...thread, archivedAt: now },
+    ),
+    // Hides the row as an archive does: `deletedAt` would also close the open thread, before the
+    // server can refuse. The server keeps a thread in use without an error when asked `onlyIfUnused`.
+    delete: early(commands.delete, (thread, input, now) =>
+      input.onlyIfUnused === true ? thread : { ...thread, archivedAt: now },
+    ),
   };
 }
