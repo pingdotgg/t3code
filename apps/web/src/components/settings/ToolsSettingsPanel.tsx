@@ -68,6 +68,7 @@ import {
   MCP_SERVER_GROUP_LABELS,
   mcpServerNote,
   mcpServerNoteCopy,
+  mcpServerStartup,
   projectMcpServerConfigs,
   sortAgentMcpServers,
   type McpServerNote,
@@ -408,6 +409,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
 }
 
 function ServerStartup({
+  server,
   environmentId,
   name,
   disabled,
@@ -415,17 +417,19 @@ function ServerStartup({
   environmentId: EnvironmentId;
   name: string;
   disabled: boolean;
+  server: McpServerConfig | AgentMcpServer | undefined;
 }) {
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const update = useAtomCommand(serverEnvironment.updateSettings);
   const policy = useManagedPolicy(environmentId);
-  if (!settings?.mcpGatewayEnabled) return null;
+  const startup = mcpServerStartup(settings, policy, name, server);
+  if (!startup) return null;
   return (
     <label className="mt-1 flex w-fit items-center gap-2 text-xs text-muted-foreground">
       <Switch
         size="sm"
-        disabled={disabled || isManagedSettingPath(policy, "eagerMcpServers")}
-        checked={settings.eagerMcpServers?.includes(name) ?? false}
+        disabled={disabled || startup.disabled}
+        checked={startup.value}
         onCheckedChange={(eager) =>
           void update({
             environmentId,
@@ -986,8 +990,9 @@ function McpGatewayServerRow({
           )}
         >
           <ServerAddressText summary={server.summary} />
-          {canManage && config?.transport.type === "stdio" ? (
+          {canManage ? (
             <ServerStartup
+              server={config}
               environmentId={environmentId}
               name={server.name}
               disabled={!canEdit || lockedReason !== undefined}
@@ -1329,15 +1334,12 @@ function AgentMcpServerRows({
                     <T>SSE transport</T>
                   </span>
                 ) : null}
-                {!added &&
-                server.transport?.type === "stdio" &&
-                server.sources.some(
-                  (source) => source.driver === "claudeAgent" && source.project === undefined,
-                ) ? (
+                {!added ? (
                   <ServerStartup
+                    server={server}
                     environmentId={environmentId}
                     name={server.name}
-                    disabled={!canSwitch || off}
+                    disabled={!canSwitch}
                   />
                 ) : null}
               </div>
