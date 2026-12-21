@@ -131,13 +131,10 @@ delete env.AGENT_DEVICE_DAEMON_BASE_URL;
 delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
 delete env.AGENT_DEVICE_CONFIG;
 const child = NodeChildProcess.spawn(node, [entry, ...command], { stdio: "inherit", env });
+// Stopping the launcher must stop agent-device too, or the child outlives it and keeps the device.
 const forwardedSignals = ["SIGTERM", "SIGINT"];
 const forwardSignal = (signal) => {
-  if (child.pid && child.exitCode === null && child.signalCode === null) {
-    try {
-      child.kill(signal);
-    } catch {}
-  }
+  if (child.exitCode === null && child.signalCode === null) child.kill(signal);
 };
 const clearSignalListeners = () => {
   for (const signal of forwardedSignals) process.off(signal, forwardSignal);

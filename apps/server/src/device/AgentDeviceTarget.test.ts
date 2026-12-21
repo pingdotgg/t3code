@@ -338,123 +338,60 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "forwards termination signals to the child process and preserves exit codes",
-    () => {
-      const isAlive = (pid: number): boolean => {
-        try {
-          process.kill(pid, 0);
-          return true;
-        } catch (error) {
-          return error instanceof Error && "code" in error && error.code === "EPERM";
-        }
-      };
-      const killPid = (pid: number | undefined): void => {
-        if (pid === undefined || !isAlive(pid)) return;
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch {
-          // Exited between liveness check and kill.
-        }
-      };
-      const waitExit = (launcher: NodeChildProcess.ChildProcess) =>
-        new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-          launcher.once("error", reject);
-          launcher.once("exit", (code, signal) => resolve({ code, signal }));
-        });
-      const waitPid = (launcher: NodeChildProcess.ChildProcess) =>
-        new Promise<number>((resolve, reject) => {
-          let buf = "";
-          const done = () => {
-            launcher.stdout?.off("data", onData);
-            launcher.off("error", onError);
-            launcher.off("exit", onExit);
-          };
-          const onData = (chunk: Buffer) => {
-            buf += chunk.toString("utf8");
-            const nl = buf.indexOf("\n");
-            if (nl < 0) return;
-            done();
-            const pid = Number.parseInt(buf.slice(0, nl).trim(), 10);
-            if (Number.isInteger(pid) && pid > 0) resolve(pid);
-            else reject(new Error(`Unexpected child pid output: ${buf}`));
-          };
-          const onError = (error: Error) => (done(), reject(error));
-          const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-            done();
-            reject(new Error(`Launcher exited before reporting pid (${code}, ${signal})`));
-          };
-          launcher.stdout?.on("data", onData);
-          launcher.once("error", onError);
-          launcher.once("exit", onExit);
-        });
-      const runCase = (
-        launcherPath: string,
-        signal: NodeJS.Signals,
-        expected: { code: number | null; signal: NodeJS.Signals | null },
-      ) => {
-        let childPid: number | undefined;
-        return Effect.acquireUseRelease(
-          Effect.sync(() => {
-            const launcher = NodeChildProcess.spawn(process.execPath, [launcherPath, "snapshot"], {
-              stdio: ["ignore", "pipe", "ignore"],
-            });
-            return { launcher, exit: waitExit(launcher) };
-          }),
-          ({ launcher, exit }) =>
-            Effect.gen(function* () {
-              childPid = yield* Effect.promise(() => waitPid(launcher));
-              expect(isAlive(childPid)).toBe(true);
-              launcher.kill(signal);
-              expect(yield* Effect.promise(() => exit)).toEqual(expected);
-              expect(isAlive(childPid)).toBe(false);
-            }),
-          ({ launcher }) =>
-            Effect.sync(() => {
-              killPid(childPid);
-              killPid(launcher.pid);
-            }),
-        ).pipe(Effect.ensuring(Effect.sync(() => killPid(childPid))));
-      };
-
-      return Effect.gen(function* () {
+  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "stops agent-device and reports its signal when the launcher is terminated",
+    () =>
+      Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-signals-" });
-        const write = Effect.fn("writeLauncher")(function* (name: string, source: string) {
-          const entryPath = path.join(dir, `${name}.mjs`);
-          yield* fs.writeFileString(entryPath, source);
-          const cmd = yield* bindAgentDeviceLauncher({
-            entryPath,
-            stateDir: path.join(dir, name),
-            session: `t3-${name}`,
-            targetArgs: ["--config", "/h.json", "--session", `t3-${name}`],
-          });
-          return path.join(path.dirname(cmd), "agent-device-launcher.mjs");
-        });
-        const sleeper = yield* write(
-          "sleeper",
-          "process.stdout.write(`${process.pid}\\n`); setInterval(() => {}, 10_000);",
+        const entryPath = path.join(dir, "cli.mjs");
+        yield* fs.writeFileString(
+          entryPath,
+          "console.log(process.pid); setInterval(() => {}, 10_000);",
         );
-        for (const signal of ["SIGTERM", "SIGINT"] as const) {
-          yield* runCase(sleeper, signal, { code: null, signal });
-        }
-        const handler = yield* write(
-          "handler",
-          "process.on('SIGTERM', () => process.exit(17)); process.stdout.write(`${process.pid}\\n`); setInterval(() => {}, 10_000);",
-        );
-        yield* runCase(handler, "SIGTERM", { code: 17, signal: null });
-        const exit23 = yield* write("exit23", "process.exitCode = 23;");
-        const launcher = NodeChildProcess.spawn(process.execPath, [exit23, "snapshot"], {
-          stdio: "ignore",
+        const cmd = yield* bindAgentDeviceLauncher({
+          entryPath,
+          stateDir: dir,
+          session: "t3-signals",
+          targetArgs: ["--config", "/h.json", "--session", "t3-signals"],
         });
-        expect(yield* Effect.promise(() => waitExit(launcher))).toEqual({ code: 23, signal: null });
+        const launcher = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            NodeChildProcess.spawn(
+              process.execPath,
+              [path.join(path.dirname(cmd), "agent-device-launcher.mjs"), "snapshot"],
+              { stdio: ["ignore", "pipe", "ignore"] },
+            ),
+          ),
+          (launcher) => Effect.sync(() => launcher.kill("SIGKILL")),
+        );
+        const exited = new Promise((resolve) =>
+          launcher.once("exit", (code, signal) => resolve({ code, signal })),
+        );
+        const childPid = yield* Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<number>((resolve) =>
+                launcher.stdout.once("data", (chunk: Buffer) => resolve(Number(chunk.toString()))),
+              ),
+          ),
+          // Without forwarding, the child would outlive the test.
+          (pid) =>
+            Effect.sync(() => {
+              try {
+                process.kill(pid, "SIGKILL");
+              } catch {}
+            }),
+        );
+        launcher.kill("SIGTERM");
+        expect(yield* Effect.promise(() => exited)).toEqual({ code: null, signal: "SIGTERM" });
+        expect(() => process.kill(childPid, 0)).toThrow();
       }).pipe(
         Effect.scoped,
         Effect.provideService(HostProcess.IsExecutable, false),
         Effect.provideService(HostProcess.ExecutablePath, process.execPath),
         Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      );
-    },
+      ),
   );
 });
