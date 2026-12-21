@@ -531,9 +531,15 @@ export function createManagedRelayQueryManager(
     return Atom.transform(list, (get) => {
       const result = get(list);
       if (result.waiting) return result;
+      const recent = secondTick.getSnapshot() - 30 * 60_000;
       const linking =
         pollsLeft.size > 0 ||
-        AsyncResult.getOrElse(result, () => []).some((item) => item.status === "approved");
+        AsyncResult.getOrElse(result, () => []).some(
+          (item) =>
+            item.status === "approved" &&
+            item.decidedAt !== null &&
+            Date.parse(item.decidedAt) > recent,
+        );
       return get(linking ? fast : idle);
     });
   });
