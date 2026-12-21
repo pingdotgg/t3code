@@ -146,6 +146,13 @@ describe("isBareGitConfig", () => {
     }
     expect(isBareGitConfig("[core]\nbare = 2\nbare = 0\n")).toBe(false);
     expect(isBareGitConfig("[core]\nbare = false\nbare = -2\n")).toBe(true);
+    expect(isBareGitConfig('[core]\nbare = " 1"\n')).toBe(true);
+    expect(isBareGitConfig('[core]\nbare = "1 "\n')).toBe(false);
+  });
+
+  it("keeps reading past U+2028 and U+2029 inside comments", () => {
+    expect(isBareGitConfig("[core] # note\u2028more\nbare = true\n")).toBe(true);
+    expect(isBareGitConfig("[core]\nbare # note\u2029more\n")).toBe(true);
   });
 });
 
@@ -187,6 +194,33 @@ describe("parseOriginUrlFromGitConfig", () => {
     expect(parseOriginUrlFromGitConfig(`${moved}\nurl = "" # clear`)).toBe(
       "https://example.com/acme/upstream.git",
     );
+  });
+
+  it("decodes the escapes Git writes into config values", () => {
+    const config = '[remote "origin"]\n\turl = "/srv/a\\tb\\nc\\bd\\\\e\\"f.git"';
+    expect(parseOriginUrlFromGitConfig(config)).toBe('/srv/a\tb\nc\bd\\e"f.git');
+  });
+
+  it("handles whitespace around quotes as Git does", () => {
+    for (const [value, expected] of [
+      ['" /srv/a b "', " /srv/a b "],
+      ['"" /srv/y', "/srv/y"],
+      ['/srv/z ""', "/srv/z "],
+      ["/srv/a\tb", "/srv/a b"],
+      ['/srv/a   "" b', "/srv/a    b"],
+      ['"\\t/srv/t" # note', "\t/srv/t"],
+      ["/srv/q   # note", "/srv/q"],
+    ]) {
+      const config = `[remote "origin"]\n\turl = ${value}`;
+      expect(parseOriginUrlFromGitConfig(config), value).toBe(expected);
+    }
+  });
+
+  it("reads no origin from a whitespace-only first URL", () => {
+    for (const value of ['" "', '"\\t"']) {
+      const config = `[remote "origin"]\n\turl = ${value}\n\turl = https://github.com/example/second.git`;
+      expect(parseOriginUrlFromGitConfig(config), value).toBeNull();
+    }
   });
 
   it("reads a remote header that follows a UTF-8 BOM", () => {

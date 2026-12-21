@@ -2684,6 +2684,12 @@
   "b069ded57ef01684": "Relire les textes d'accueil",
   "01f591cca48d38b4": "Passer l'éditeur à la nouvelle API",
   "10205cfa484b5416": "Comprendre pourquoi la barre latérale saute quand on redimensionne la fenêtre en vue partagée",
+  "cbf47c59b0ae22c4": "Connecté",
+  "a41f942a5d5544d7": "Connexion requise",
+  "c7b3ae5f93e6f973": "Autres serveurs",
+  "e68dd637d9cfef4e": "La passerelle MCP est désactivée, vous ne pouvez donc pas vous connecter ici.",
+  "ebdbdde697bb064d": "La passerelle MCP est désactivée, les agents n'utilisent donc pas ces connexions.",
+  "8fe865d8891b046f": "La passerelle MCP est désactivée. Activez-la dans Labs pour utiliser les connexions ici.",
   "d6064ab3de2ceb9b": "Oublier cette tentative d’envoi ?",
   "95f6e6eb39eb739a": "La remise n’est pas confirmée. Le message d’origine peut encore arriver.",
   "5862b59a59f2ffb3": "Votre brouillon restera ici. Si vous oubliez cette tentative, un nouvel envoi ouvrira une autre discussion parallèle.",
@@ -6169,7 +6175,7 @@
   "6201064c845571c1": "Reconnectez-vous à l’environnement et réessayez.",
   "973ddef4f49f2163": "Appareil",
   "8d7d4c2cb1e435e6": ["Nouvelle tentative auprès du fournisseur (", ["progress"], ")"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
@@ -6179,7 +6185,7 @@
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
@@ -6189,7 +6195,7 @@
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
@@ -20891,6 +20897,8 @@
   "cc1a9b02fe13c9a9": "S'exécute sur cette machine. T3 Code conserve sa connexion.",
   "4fb23f60717d69d3": "HTTP simple",
   "507dc2d8e54de112": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion. T3 Code conserve sa connexion.",
+  "500ee9f256ddaf2f": "Certificat non approuvé",
+  "75bda118b81be0be": "T3 Code n'a pas pu vérifier le certificat TLS du serveur MCP lors de la vérification des options de connexion. Si vous utilisez une autorité de certification privée, définissez NODE_EXTRA_CA_CERTS sur le chemin de son fichier PEM et redémarrez le serveur T3 Code.",
   "eb18941d08cbd941": "Injoignable",
   "56f2dbd498ad43c7": "Impossible de le joindre pour vérifier s’il demande une connexion.",
   "6e26e63dc5feafca": "Utilise des en-têtes",
@@ -20909,13 +20917,7 @@
   "dd2e77252c30ab9d": "Aucun serveur MCP configuré sur cet environnement.",
   "d2186474e9a34805": "Serveur",
   "e0f1789c4964d62c": "Adresse ou commande",
-  "27e7ad8e58037a82": "La passerelle MCP est désactivée, vous ne pouvez donc pas vous connecter ici.",
-  "19eb5d33bba23381": "La passerelle MCP est désactivée, les agents n'utilisent donc pas ces connexions.",
-  "412211be51fc42c1": "La passerelle MCP est désactivée. Activez-la dans Labs pour utiliser les connexions ici.",
   "96a93da2b0cbb58c": "Ouvrir Labs",
-  "1513719fec2eab1c": "Connecté",
-  "09699211838572a5": "Connexion requise",
-  "4cfc9c05b5b568d7": "Autres serveurs",
   "ce3e67b64d87bb9c": "Déconnexion…",
   "1982fcdabf3508e7": "T3 Code vous déconnecte sauf si une autre configuration utilise cette connexion.",
   "e1c877654d08f0ac": "Les agents ne le reçoivent plus de T3 Code.",
@@ -22520,17 +22522,31 @@
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Rapide",
   "b451c62a2d45932a": "Ultrarapide",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " fait correspondre ce modèle. Retirez-le de « Appliquer à » ou effacez d’abord sa correspondance."
-  ],
   "bb2db27d3ed868e3": "Faites correspondre à un autre modèle.",
-  "71d97f138542bbf4": [["field"], " est requis sur ", ["target"], "."],
+  "71d97f138542bbf4": [["field"], " est requise sur ", ["target"], "."],
+  "49a7a4ee4cebf518": "Les correspondances de modèles ne peuvent pas former de cycle.",
   "e54f751c41b4342b": "Utilisez des nombres positifs ou nuls pour les prix.",
+  "479fd7841e2bcf7c": [["field"], " est requise."],
   "ffcc98184d347eb2": [
     "Les correspondances de modèles ne peuvent pas former de cycle sur ",
     ["target"],
     "."
+  ],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " fait correspondre ce modèle. Retirez-le de « Appliquer à » ou effacez d’abord sa correspondance."
+        ],
+        "other": [
+          ["target"],
+          " font correspondre ce modèle. Retirez-les de « Appliquer à » ou effacez d’abord leurs correspondances."
+        ]
+      }
+    ]
   ],
   "bb73dd0d9c91a45a": "Mettez à jour le serveur pour faire correspondre des modèles",
   "00933e00ea3ba26b": "Impossible d’enregistrer. Réessayez.",
@@ -24012,5 +24028,11 @@
     ]
   ],
   "945d51eefb352167": "Un invité a envoyé un message à ce fil. Consultez-le avant de reporter le fil.",
-  "1e7db752035af50b": "Ce fil est encore en train de démarrer un tour. Réessayez une fois qu’il est en cours."
+  "1e7db752035af50b": "Ce fil est encore en train de démarrer un tour. Réessayez une fois qu’il est en cours.",
+  "0a3aced20df43c2c": "Ajouter une machine à T3 Connect ?",
+  "a45e9ac0fee48bf8": "Vérifier",
+  "c92bbabf1eecd3d7": "Demandes d’accès à T3 Connect",
+  "af82430ae1f4707a": "Afficher une notification lorsqu’une machine demande à rejoindre T3 Connect. Fermer la notification ou refuser la demande suspend les notifications pendant 24 heures.",
+  "01a419e11bbdf6df": "Ajouter une machine",
+  "db97f5806fa2df30": "Nom déclaré"
 }

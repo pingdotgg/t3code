@@ -2675,6 +2675,12 @@
   "b069ded57ef01684": "Revisar los textos de bienvenida",
   "01f591cca48d38b4": "Actualizar el editor a la nueva API",
   "10205cfa484b5416": "Averiguar por qué la barra lateral salta al cambiar el tamaño de la ventana en vista dividida",
+  "cbf47c59b0ae22c4": "Sesión iniciada",
+  "a41f942a5d5544d7": "Requiere inicio de sesión",
+  "c7b3ae5f93e6f973": "Otros servidores",
+  "e68dd637d9cfef4e": "La pasarela MCP está desactivada, así que no puedes iniciar sesión aquí.",
+  "ebdbdde697bb064d": "La pasarela MCP está desactivada, así que los agentes no usan estos inicios de sesión.",
+  "8fe865d8891b046f": "La pasarela MCP está desactivada. Actívala en Experimentos para usar los inicios de sesión aquí.",
   "d6064ab3de2ceb9b": "¿Olvidar este intento de envío?",
   "95f6e6eb39eb739a": "No se ha confirmado la entrega. El mensaje original aún podría llegar.",
   "5862b59a59f2ffb3": "Tu borrador se conservará aquí. Si olvidas este intento, al volver a enviar se iniciará un chat lateral aparte.",
@@ -6142,32 +6148,32 @@
   "6201064c845571c1": "Vuelve a conectarte al entorno e inténtalo de nuevo.",
   "973ddef4f49f2163": "Dispositivo",
   "8d7d4c2cb1e435e6": ["Reintentando con el proveedor (", ["progress"], ")"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
       {
-        "one": ["El proveedor se recuperó (", ["progress"], " reintentos)"],
+        "one": ["El proveedor se recuperó (", ["progress"], " reintento)"],
         "other": ["El proveedor se recuperó (", ["progress"], " reintentos)"]
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Límite de uso alcanzado tras ", ["progress"], " reintentos"],
+        "one": ["Límite de uso alcanzado tras ", ["progress"], " reintento"],
         "other": ["Límite de uso alcanzado tras ", ["progress"], " reintentos"]
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Error del proveedor tras ", ["progress"], " reintentos"],
+        "one": ["Error del proveedor tras ", ["progress"], " reintento"],
         "other": ["Error del proveedor tras ", ["progress"], " reintentos"]
       }
     ]
@@ -20767,6 +20773,8 @@
   "cc1a9b02fe13c9a9": "Se ejecuta en esta máquina. T3 Code mantiene su inicio de sesión.",
   "4fb23f60717d69d3": "HTTP sin cifrar",
   "507dc2d8e54de112": "HTTP sin cifrar a otra máquina; T3 Code no le enviará un inicio de sesión. T3 Code mantiene su inicio de sesión.",
+  "500ee9f256ddaf2f": "Certificado no confiable",
+  "75bda118b81be0be": "T3 Code no pudo verificar el certificado TLS del servidor MCP al comprobar las opciones de inicio de sesión. Si usas una autoridad de certificación privada, asigna la ruta de su archivo PEM a NODE_EXTRA_CA_CERTS y reinicia el servidor de T3 Code.",
   "eb18941d08cbd941": "Inaccesible",
   "56f2dbd498ad43c7": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
   "6e26e63dc5feafca": "Usa encabezados",
@@ -20785,13 +20793,7 @@
   "dd2e77252c30ab9d": "No hay servidores MCP configurados en este entorno.",
   "d2186474e9a34805": "Servidor",
   "e0f1789c4964d62c": "Dirección o comando",
-  "27e7ad8e58037a82": "La pasarela MCP está desactivada, así que no puedes iniciar sesión aquí.",
-  "19eb5d33bba23381": "La pasarela MCP está desactivada, así que los agentes no usan estos inicios de sesión.",
-  "412211be51fc42c1": "La pasarela MCP está desactivada. Actívala en Experimentos para usar los inicios de sesión aquí.",
   "96a93da2b0cbb58c": "Abrir Experimentos",
-  "1513719fec2eab1c": "Con sesión iniciada",
-  "09699211838572a5": "Requiere inicio de sesión",
-  "4cfc9c05b5b568d7": "Otros servidores",
   "ce3e67b64d87bb9c": "Cerrando sesión…",
   "1982fcdabf3508e7": "T3 Code cierra la sesión a menos que otra configuración la use.",
   "e1c877654d08f0ac": "Los agentes dejan de recibirlo de T3 Code.",
@@ -22404,17 +22406,31 @@
   "d1d1a52cef61e4ec": "Estándar",
   "713e62905a105d79": "Rápida",
   "b451c62a2d45932a": "Ultrarrápida",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " asigna este modelo. Quítalo de \"Aplicar a\" o borra antes su asignación."
-  ],
   "bb2db27d3ed868e3": "Asígnalo a un modelo distinto.",
-  "71d97f138542bbf4": [["field"], " es obligatorio en ", ["target"], "."],
+  "71d97f138542bbf4": [["field"], " es obligatoria en ", ["target"], "."],
+  "49a7a4ee4cebf518": "Las asignaciones de modelos no pueden formar un ciclo.",
   "e54f751c41b4342b": "Usa números no negativos para los precios.",
+  "479fd7841e2bcf7c": [["field"], " es obligatoria."],
   "ffcc98184d347eb2": [
     "Las asignaciones de modelos no pueden formar un ciclo en ",
     ["target"],
     "."
+  ],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " asigna este modelo. Quítalo de \"Aplicar a\" o borra antes su asignación."
+        ],
+        "other": [
+          ["target"],
+          " asignan este modelo. Quítalos de \"Aplicar a\" o borra antes sus asignaciones."
+        ]
+      }
+    ]
   ],
   "bb73dd0d9c91a45a": "Actualiza el servidor para asignar modelos",
   "00933e00ea3ba26b": "No se pudo guardar. Inténtalo de nuevo.",
@@ -23904,5 +23920,11 @@
     ]
   ],
   "945d51eefb352167": "Un invitado envió un mensaje a este hilo. Revísalo antes de posponer el hilo.",
-  "1e7db752035af50b": "Este hilo aún está iniciando un turno. Vuelve a intentarlo cuando esté en ejecución."
+  "1e7db752035af50b": "Este hilo aún está iniciando un turno. Vuelve a intentarlo cuando esté en ejecución.",
+  "0a3aced20df43c2c": "¿Añadir máquina a T3 Connect?",
+  "a45e9ac0fee48bf8": "Revisar",
+  "c92bbabf1eecd3d7": "Solicitudes de acceso a T3 Connect",
+  "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
+  "01a419e11bbdf6df": "Añadir máquina",
+  "db97f5806fa2df30": "Nombre declarado"
 }
