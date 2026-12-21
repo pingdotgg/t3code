@@ -1187,7 +1187,7 @@ describe("document preview contents", () => {
         "nav.xhtml",
         `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
           <li><a href="a.xhtml">Water is H<sub>2</sub>O</a></li>
-          <li><a href="b.xhtml">Area in m<sup>2</sup> and Na<sup>+</sup></a></li>
+          <li><a href="b.xhtml">Area in m<sup>2</sup> and Na<sup>+</sup>, 10<sup>6 </sup>rows</a></li>
         </ol></nav></body></html>`,
       )
       .file("a.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One.</p></body></html>')
@@ -1198,7 +1198,7 @@ describe("document preview contents", () => {
     const book = await openEpub(archive);
     expect(book.contents).toEqual([
       { index: 0, title: "Water is H₂O" },
-      { index: 1, title: "Area in m² and Na⁺" },
+      { index: 1, title: "Area in m² and Na⁺, 10⁶ rows" },
     ]);
     expect((await book.page(1)).title).toBe("Area in m²");
   });
