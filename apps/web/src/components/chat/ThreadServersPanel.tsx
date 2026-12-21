@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -50,7 +49,6 @@ import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./threadDetailsPanelStyles";
 
 const SERVER_PAGE_COUNT = 4;
-const NO_PRESENTATION_ATOM = Atom.make<null>(null);
 
 const serverKey = (server: DiscoveredLocalServer) => `${server.pid}:${server.port}`;
 
@@ -77,17 +75,15 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const canStop = useAtomValue(
     previewEnvironment.stopLocalServer.permissionAtom(props.environmentId),
   );
-  const presentationAtom =
-    servers.length > 0
-      ? environmentPresentations.presentationAtom(props.environmentId)
-      : NO_PRESENTATION_ATOM;
+  const presentationAtom = environmentPresentations.presentationAtom(props.environmentId);
   const supportsStop = useAtomValue(
     presentationAtom,
-    (p) => p?.serverConfig?.environment.capabilities.localServerStop === true,
+    (presentation) => presentation?.serverConfig?.environment.capabilities.localServerStop === true,
   );
   const canForwardEnv = useAtomValue(
     presentationAtom,
-    (p) => p !== null && p.connection.phase === "connected" && canForwardPorts(p),
+    (presentation) =>
+      presentation?.connection.phase === "connected" && canForwardPorts(presentation),
   );
   const forwards = usePortForwards();
   const forwardable =
@@ -103,7 +99,6 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const [visibleCount, setVisibleCount] = useState(SERVER_PAGE_COUNT);
 
   if (servers.length === 0) return null;
-
   const externalClickLabel = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl-click";
   const threadRef = scopeThreadRef(props.environmentId, props.threadId);
   const hiddenCount = Math.max(0, servers.length - visibleCount);
