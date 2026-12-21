@@ -3881,6 +3881,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   )
                 : now,
           };
+          if (
+            Equal.equals(
+              { ...knownProviderThread, updatedAt: providerThread.updatedAt },
+              providerThread,
+            )
+          ) {
+            return;
+          }
           yield* Ref.update(providerThreadByNativeSessionId, (current) =>
             new Map(current).set(sessionId, providerThread),
           );

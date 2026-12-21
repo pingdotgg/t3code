@@ -2728,4 +2728,49 @@ describe("AcpRegistryAdapter", () => {
         });
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("skips semantically unchanged usage and session info provider-thread updates", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/other-agent" },
+        runtime: {
+          initializeResult: defaultAcpInitializeResult(),
+          onPrompt: emitPrompt(
+            u.usage(1200, 100_000, { amount: 0.01, currency: "USD" }),
+            u.usage(1200, 100_000, { amount: 0.01, currency: "USD" }),
+            u.usage(2400, 100_000, { amount: 0.02, currency: "USD" }),
+            u.info("First title"),
+            u.info("First title"),
+            u.info("Second title"),
+          ),
+        },
+      });
+      yield* reg.thread.turn("test prompt");
+      yield* emit(
+        reg.controller(),
+        u.usage(2400, 100_000, { amount: 0.02, currency: "USD" }),
+        u.usage(2400, 100_000, { amount: 0.02, currency: "USD" }),
+      );
+      yield* reg.awaitMarker("done");
+      assert.deepEqual(
+        reg.harness
+          .eventsOf("provider_thread.updated")
+          .map((e) => [
+            e.providerThread.status,
+            e.providerThread.contextUsage?.usedTokens ?? null,
+            e.providerThread.nativeMetadata?.title ?? null,
+          ]),
+        [
+          ["active", null, null],
+          ["active", 1200, null],
+          ["active", 2400, null],
+          ["active", 2400, "First title"],
+          ["active", 2400, "Second title"],
+          ["active", 2400, "Second title"],
+          ["idle", 2400, "Second title"],
+          ["idle", 2400, "done"],
+        ],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
