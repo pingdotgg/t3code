@@ -20,6 +20,7 @@ import {
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import {
+  failedCommandExitCode,
   isJsonToolText,
   threadReadTarget,
   toolCallLines,
@@ -1389,8 +1390,7 @@ function WorkRowDetail(props: {
               ? m(msg("Output is no longer available."))
               : m(msg("Loading output…"))
             : null;
-  const exitCode =
-    call && shown.type === "command_execution" && shown.exitCode ? shown.exitCode : null;
+  const exitCode = call ? failedCommandExitCode(shown) : null;
   const lines = call
     ? [
         call.command,

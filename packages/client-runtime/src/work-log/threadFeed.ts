@@ -48,6 +48,7 @@ import {
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
+  workLogItemLifecycleStatus,
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
@@ -580,34 +581,17 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
   );
 }
 
-function itemStatus(item: OrchestrationV2TurnItem): ThreadFeedActivity["status"] {
-  if (item.type === "notification") return item.outcome === "failed" ? "failure" : null;
-  if (item.type === "error") {
-    if (item.status === "failed")
-      return item.failure.class === "usage_limit" ? "neutral" : "failure";
+function itemStatus(
+  item: OrchestrationV2TurnItem,
+  workEntry: WorkLogPresentationEntry,
+): ThreadFeedActivity["status"] {
+  if (item.type === "error" && item.failure.class === "usage_limit") {
     return item.status === "completed" ? "success" : "neutral";
   }
-  if (!itemIsToolLike(item)) return null;
-  if (item.status === "failed") return "failure";
-  return item.status === "completed" ? "success" : "neutral";
-}
-
-function itemLifecycleStatus(item: OrchestrationV2TurnItem): WorkLogToolLifecycleStatus {
-  switch (item.status) {
-    case "pending":
-    case "running":
-    case "waiting":
-      return "inProgress";
-    case "idle":
-      return "idle";
-    case "completed":
-      return "completed";
-    case "failed":
-      return "failed";
-    case "cancelled":
-    case "interrupted":
-      return item.toolNonExecutionKind === "declined" ? "declined" : "stopped";
-  }
+  if (workEntryDisplayIndicatesToolFailure(workEntry)) return "failure";
+  if (item.type === "notification") return item.outcome === "failed" ? "failure" : null;
+  if (item.type !== "error" && !itemIsToolLike(item)) return null;
+  return workEntry.toolLifecycleStatus === "completed" ? "success" : "neutral";
 }
 
 function itemWorkLogTone(item: OrchestrationV2TurnItem): WorkLogPresentationEntry["tone"] {
@@ -890,7 +874,7 @@ function toWorkLogEntry(
   summary: string,
   detail: string | null,
   resolve: M,
-): WorkLogPresentationEntry {
+): WorkLogPresentationEntry & { readonly toolLifecycleStatus: WorkLogToolLifecycleStatus } {
   const title = item.title?.trim() || null;
   const common = {
     ...extractToolActivityPresentation(item),
@@ -899,7 +883,7 @@ function toWorkLogEntry(
     label: summary,
     tone: itemWorkLogTone(item),
     itemType: item.type,
-    toolLifecycleStatus: itemLifecycleStatus(item),
+    toolLifecycleStatus: workLogItemLifecycleStatus(item),
     structuredPayload: item,
     ...(item.type === "user_input_request" && item.questionAnswer
       ? { questionAnswer: item.questionAnswer }
@@ -1210,13 +1194,8 @@ function toFeedActivity(
     logo: toolPresentation?.logo ?? null,
     toolLike: itemIsToolLike(item),
     prominent: itemIsProminent(item) || (item.type === "error" && item.status === "failed"),
-    status:
-      item.type === "error" && item.failure.class === "usage_limit"
-        ? itemStatus(item)
-        : workEntryDisplayIndicatesToolFailure(workEntry)
-          ? "failure"
-          : itemStatus(item),
-    lifecycleStatus: itemLifecycleStatus(item),
+    status: itemStatus(item, workEntry),
+    lifecycleStatus: workEntry.toolLifecycleStatus,
     workEntry,
     projectedItem: row,
   };

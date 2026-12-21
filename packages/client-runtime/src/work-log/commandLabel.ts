@@ -2124,6 +2124,37 @@ export function commandDisplayText(command: string): string {
   return withVisibleControlCharacters(withoutShellWrapper(command));
 }
 
+function simpleCommandTokens(command: string): string[] | null {
+  const { firstCommand, separator } = splitFirstShellCommand(command);
+  if (separator !== null) return null;
+  const syntax = { redirections: new Map<number, boolean>(), hasCommandSubstitution: false };
+  const tokens = tokenizeShellCommand(firstCommand, syntax);
+  return syntax.hasCommandSubstitution || syntax.redirections.size > 0 ? null : tokens;
+}
+
+export function commandExitedWithNoMatches(command: {
+  readonly input: string;
+  readonly exitCode?: number | undefined;
+}): boolean {
+  if (command.exitCode !== 1) return false;
+  let tokens = simpleCommandTokens(command.input);
+  if (
+    tokens?.length === 3 &&
+    SHELL_PROGRAMS.has(tokens[0]!.split("/").at(-1)!) &&
+    (tokens[1] === "-c" || tokens[1] === "-lc")
+  ) {
+    tokens = simpleCommandTokens(tokens[2]!);
+  }
+  const program = tokens?.[0]?.split("/").at(-1);
+  return (
+    program === "rg" ||
+    program === "grep" ||
+    program === "egrep" ||
+    program === "fgrep" ||
+    (program === "git" && tokens?.[1] === "grep")
+  );
+}
+
 export function withVisibleControlCharacters(text: string): string {
   return text.replace(CONTROL_CHARACTERS, (character) =>
     character === "\u007f" ? "␡" : String.fromCharCode(0x2400 + character.charCodeAt(0)),

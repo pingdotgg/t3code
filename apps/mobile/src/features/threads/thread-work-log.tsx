@@ -90,6 +90,7 @@ import {
   workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
+  failedCommandExitCode,
   isJsonToolText,
   threadReadTarget,
   toolArgumentLanguage,
@@ -1259,10 +1260,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           : expanded && shownItem.type === "web_search"
             ? toolCallLines({ args: { query: shownItem.patterns?.join(", ") } })
             : null;
-  const failedExitCode =
-    call && shownItem.type === "command_execution" && shownItem.exitCode
-      ? shownItem.exitCode
-      : null;
+  const failedExitCode = call ? failedCommandExitCode(shownItem) : null;
   const fullDetail =
     expanded &&
     !reasoning &&

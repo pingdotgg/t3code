@@ -21,6 +21,7 @@ import {
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
+import { commandExitedWithNoMatches } from "./commandLabel.ts";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
 
@@ -659,6 +660,13 @@ export function turnItemOutputImages(
   }));
 }
 
+export function failedCommandExitCode(item: OrchestrationV2TurnItem): number | null {
+  if (item.type !== "command_execution" || !item.exitCode || commandExitedWithNoMatches(item)) {
+    return null;
+  }
+  return item.exitCode;
+}
+
 export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
     case "reasoning":
@@ -668,7 +676,7 @@ export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
         toolCallLines({ command: item.input }).command !== null ||
         item.outputOmitted === true ||
         Boolean(item.output?.trim()) ||
-        (item.exitCode !== undefined && item.exitCode !== 0)
+        failedCommandExitCode(item) !== null
       );
     case "file_change":
     case "checkpoint":

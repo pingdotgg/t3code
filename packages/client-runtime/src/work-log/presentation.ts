@@ -39,8 +39,30 @@ import {
 import { mSource, msg, plural, part } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
+import { commandExitedWithNoMatches } from "./commandLabel.ts";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
+
+export function workLogItemLifecycleStatus(
+  item: OrchestrationV2TurnItem,
+): WorkLogToolLifecycleStatus {
+  switch (item.status) {
+    case "pending":
+    case "running":
+    case "waiting":
+      return "inProgress";
+    case "idle":
+    case "completed":
+      return item.status;
+    case "failed":
+      return item.type === "command_execution" && commandExitedWithNoMatches(item)
+        ? "completed"
+        : "failed";
+    case "cancelled":
+    case "interrupted":
+      return item.toolNonExecutionKind === "declined" ? "declined" : "stopped";
+  }
+}
 
 export function toolItemForDisplay(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
@@ -377,13 +399,10 @@ function workEntryIndicatesToolFailureFromOutput(
   entry: WorkLogPresentationEntry,
   includeCommand: boolean,
 ): boolean {
-  if (
-    entry.tone === "error" ||
-    entry.toolLifecycleStatus === "failed" ||
-    entry.toolLifecycleStatus === "declined"
-  ) {
-    return true;
-  }
+  if (entry.tone === "error" || entry.toolLifecycleStatus === "declined") return true;
+  const item = entry.structuredPayload;
+  if (item?.type === "command_execution" && commandExitedWithNoMatches(item)) return false;
+  if (entry.toolLifecycleStatus === "failed") return true;
   // Reasoning detail is the model's own prose (often tens of KB), not tool
   // output: scanning it is slow on long threads and misreads phrases like
   // "that exit code 2 is expected" as a failed tool.
@@ -394,7 +413,6 @@ function workEntryIndicatesToolFailureFromOutput(
   ) {
     return true;
   }
-  const item = entry.structuredPayload;
   if (item?.type === "command_execution") {
     // The exit code outranks text in the output or the command itself.
     if (item.exitCode !== undefined) return item.exitCode !== 0;

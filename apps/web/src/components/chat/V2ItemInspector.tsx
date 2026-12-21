@@ -7,6 +7,7 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
+  failedCommandExitCode,
   fileReadExcerpt,
   fileSearchFailureText,
   isJsonToolText,
@@ -417,7 +418,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         <ShellCommandBlock
           command={item.input}
           status={
-            item.exitCode !== undefined && item.exitCode !== 0 ? (
+            failedCommandExitCode(item) !== null ? (
               <span className="shrink-0 font-mono text-destructive">
                 <T>
                   exit <Var>{item.exitCode}</Var>
