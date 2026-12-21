@@ -186,6 +186,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 }));
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
@@ -614,15 +615,23 @@ describe("source file scroll", () => {
       await mouse("mousePressed", startX, startRect.top + 5);
       await anchored;
       await mouse("mouseMoved", startRect.left + 80, nearEdgeY);
-      await mouse("mouseMoved", startRect.left + 80, outsideEdgeY);
-      await vi.waitFor(() => {
+      // Native drag autoscroll moves one step per frame, so a slow runner can take seconds to
+      // cross a window. Scroll a few rows at a time instead, extending the drag after each step.
+      const reachedTarget = () => {
         const firstMounted = Number(rows()[0]?.getAttribute("data-line"));
-        if (direction === "down") {
-          expect(firstMounted).toBeGreaterThanOrEqual(targetFirstMounted);
-        } else {
-          expect(firstMounted).toBeLessThanOrEqual(targetFirstMounted);
-        }
-      });
+        return direction === "down"
+          ? firstMounted >= targetFirstMounted
+          : firstMounted <= targetFirstMounted;
+      };
+      for (let step = 0; step < 20 && !reachedTarget(); step++) {
+        scroller.scrollTop += (direction === "down" ? 20 : -20) * startRect.height;
+        await vi.waitFor(() => {
+          const topLine = String(Math.floor(scroller.scrollTop / startRect.height) + 1);
+          expect([...rows()].some((row) => row.getAttribute("data-line") === topLine)).toBe(true);
+        });
+        await mouse("mouseMoved", startRect.left + 80, outsideEdgeY);
+      }
+      expect(reachedTarget()).toBe(true);
       await mouse("mouseReleased", startRect.left + 80, outsideEdgeY);
 
       const overlayRanges = shadowRoot()!.querySelectorAll("[data-selection-range]");
@@ -718,6 +727,29 @@ describe("workspace document previews", () => {
     await screen.rerender(documentPreview("mutation-2", "revision-2"));
 
     await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=2");
+  });
+});
+
+describe("workspace image previews", () => {
+  it("keeps an unchanged image loaded across commands and reloads it on refresh", async () => {
+    using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    state.assetUrl = {
+      _tag: "Success",
+      url: "/favicon-16x16.png",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      fileRevision: "revision-1",
+    };
+    const image = () => screen.container.querySelector("img[src^='/favicon-16x16.png']");
+    await using screen = await render(filePreview("diagram.png", "mutation-1"));
+    await vi.waitFor(() => expect(image()).not.toBeNull(), { timeout: 5_000 });
+    const loaded = image();
+
+    await screen.rerender(filePreview("diagram.png", "mutation-2"));
+    expect(image(), "an unchanged image was remounted").toBe(loaded);
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+    await vi.waitFor(() => expect(image()).not.toBe(loaded));
   });
 });
 
@@ -823,6 +855,34 @@ describe("rendered Markdown select all", () => {
   });
 });
 
+describe("rendered Markdown fragment links", () => {
+  it("scrolls to a heading in a piece the list has not mounted yet", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const sections = Array.from(
+      { length: 40 },
+      (_, index) => `## Part ${index}\n\n${"Words. ".repeat(80)}`,
+    );
+    const contents = `[Jump](#bottom-section)\n\n## Setup\n\n${sections.join("\n\n")}\n\n## Bottom Section\n\n<a id="setup">Explicit</a> [Back](#setup-1)\n`;
+    await using screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, contents, "long.md")}
+      </div>,
+    );
+    const link = screen.getByRole("link", { name: "Jump" });
+    await expect.element(link).toBeVisible();
+    expect(document.getElementById("user-content-bottom-section")).toBeNull();
+    await userEvent.click(link);
+    await expect.element(screen.getByRole("heading", { name: "Bottom Section" })).toBeInViewport();
+    // The later explicit id="setup" takes the slug, so the earlier heading is setup-1.
+    await userEvent.click(screen.getByRole("link", { name: "Back" }));
+    await expect.element(screen.getByRole("heading", { name: "Setup" })).toBeInViewport();
+  });
+});
+
 describe("rendered Markdown relative images", () => {
   it.each([["2026-11-23T14:05/README.md", "/workspace/2026-11-23T14:05/diagram.png"]])(
     "resolves relative images in %s against its folder",
@@ -837,4 +897,180 @@ describe("rendered Markdown relative images", () => {
       );
     },
   );
+});
+
+describe("source file highlight quoting", () => {
+  it("quotes a multi-line highlighted selection into the composer and opens comment form from the floating toolbar", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const quoteThread = {
+      environmentId,
+      threadId: ThreadId.make("quote-highlight-thread"),
+    };
+    const contents = [
+      "const alpha = 1;",
+      "const beta = 2;",
+      "const gamma = 3;",
+      "const delta = 4;",
+    ].join("\n");
+    state.file = {
+      relativePath: "src/sample.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+
+    await using screen = await render(
+      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+        {filePreview("src/sample.ts", null, null, quoteThread)}
+      </div>,
+    );
+
+    const root = await vi.waitFor(() => {
+      const shadowRoot = screen.container.querySelector("diffs-container")?.shadowRoot;
+      expect(shadowRoot?.querySelector("[data-content]")).not.toBeNull();
+      return shadowRoot!;
+    });
+    const firstLine = root.querySelector<HTMLElement>('[data-line="1"]')!;
+    await userEvent.click(firstLine);
+    await vi.waitFor(() => {
+      expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
+      expect(root.querySelector("[data-caret]")).not.toBeNull();
+    });
+
+    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{ArrowRight}{/Shift}");
+    const quoteButton = await vi.waitFor(() => {
+      const toolbar = document.querySelector("[data-file-selection-toolbar]");
+      expect(toolbar).not.toBeNull();
+      const button = toolbar!.querySelector<HTMLButtonElement>(
+        'button[aria-label="Quote selection in composer"]',
+      );
+      expect(button).not.toBeNull();
+      return button!;
+    });
+
+    await userEvent.click(quoteButton);
+    await vi.waitFor(() => {
+      const comments =
+        useComposerDraftStore.getState().getComposerDraft(quoteThread)?.reviewComments ?? [];
+      expect(comments).toHaveLength(1);
+      expect(comments[0]).toMatchObject({
+        filePath: "src/sample.ts",
+        sectionId: "file:src/sample.ts",
+        sectionTitle: "File excerpt",
+        rangeLabel: "L1 to L3",
+        text: "",
+        fenceLanguage: "ts",
+        diff: "const alpha = 1;\nconst beta = 2;\nconst gamma = 3;",
+      });
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
+    );
+
+    // Highlight again and click Comment -> inline form exposes zero-note Quote action.
+    await userEvent.click(firstLine);
+    await vi.waitFor(() => {
+      expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
+      expect(root.querySelector("[data-caret]")).not.toBeNull();
+    });
+    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+    const commentButton = await vi.waitFor(() => {
+      const button = document.querySelector<HTMLButtonElement>(
+        '[data-file-selection-toolbar] button[aria-label="Comment on selection"]',
+      );
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    await userEvent.click(commentButton);
+    const inlineQuoteButton = await vi.waitFor(() => {
+      const annotation = screen.container.querySelector("[data-diff-comment-annotation]");
+      expect(annotation).not.toBeNull();
+      const button = Array.from(annotation!.querySelectorAll("button")).find(
+        (candidate) => candidate.textContent?.trim() === "Quote",
+      );
+      expect(button).toBeDefined();
+      return button!;
+    });
+    await userEvent.click(inlineQuoteButton);
+    await vi.waitFor(() => {
+      const comments =
+        useComposerDraftStore.getState().getComposerDraft(quoteThread)?.reviewComments ?? [];
+      expect(comments).toHaveLength(2);
+      expect(comments[1]).toMatchObject({
+        rangeLabel: "L1 to L2",
+        sectionTitle: "File excerpt",
+        text: "",
+      });
+      expect(screen.container.querySelector("[data-diff-comment-annotation]")).toBeNull();
+    });
+  });
+
+  it("dismisses the floating toolbar on Escape and when the file reloads from disk", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const dismissThread = {
+      environmentId,
+      threadId: ThreadId.make("quote-dismiss-thread"),
+    };
+    const renderFile = (contents: string) => {
+      state.file = {
+        relativePath: "src/dismiss.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return (
+        <div className="flex h-[500px] w-[800px] flex-col">
+          {filePreview("src/dismiss.ts", null, null, dismissThread)}
+        </div>
+      );
+    };
+
+    await using screen = await render(renderFile("const one = 1;\nconst two = 2;\n"));
+    const root = await vi.waitFor(() => {
+      const shadowRoot = screen.container.querySelector("diffs-container")?.shadowRoot;
+      expect(shadowRoot?.querySelector("[data-content]")).not.toBeNull();
+      return shadowRoot!;
+    });
+    const firstLine = root.querySelector<HTMLElement>('[data-line="1"]')!;
+    await userEvent.click(firstLine);
+    await vi.waitFor(() => {
+      expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
+      expect(root.querySelector("[data-caret]")).not.toBeNull();
+    });
+
+    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
+    );
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
+    );
+
+    await userEvent.click(firstLine);
+    await vi.waitFor(() => {
+      expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
+      expect(root.querySelector("[data-caret]")).not.toBeNull();
+    });
+    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
+    );
+
+    await screen.rerender(renderFile("const one = 10;\nconst two = 20;\n"));
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
+    );
+  });
 });

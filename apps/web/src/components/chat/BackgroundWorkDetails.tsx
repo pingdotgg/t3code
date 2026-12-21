@@ -6,6 +6,7 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -60,11 +61,16 @@ export function BackgroundWorkDetails(props: {
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
-  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenThread: (
+    threadId: ThreadId,
+    environmentId?: EnvironmentId,
+    intent?: SideThreadOpenIntent,
+  ) => void;
   /** The single task's text as the line shows it; without it, Details is always offered. */
   readonly lineLabel: string | undefined;
 }) {
   const gt = useGT();
+  const trigger = useSideThreadTrigger();
   const kindLabel = (kind: string) => {
     switch (kind) {
       case "subagent":
@@ -188,10 +194,10 @@ export function BackgroundWorkDetails(props: {
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => {
+                      {...trigger((intent) => {
                         setOpen(false);
-                        props.onOpenThread(childThreadId);
-                      }}
+                        props.onOpenThread(childThreadId, undefined, intent);
+                      })}
                     >
                       <T>Open subagent</T>
                     </Button>

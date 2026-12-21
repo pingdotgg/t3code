@@ -236,11 +236,17 @@ export function useThreadHandoffBannerItem(
             }
           : {}),
         dismissLabel: gt`Dismiss`,
-        onDismiss: () =>
+        onDismiss: () => {
+          // Hidden here at once; clearing it on the environment closes it on every client.
           appAtomRegistry.set(
             dismissedThreadHandoffsAtom,
             new Set([...dismissed, handoff.handoffId]),
-          ),
+          );
+          void cancel({
+            environmentId: shell.environmentId,
+            input: { threadId: shell.id, handoffId: handoff.handoffId },
+          });
+        },
       };
   }
 }

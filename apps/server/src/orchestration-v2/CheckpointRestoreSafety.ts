@@ -47,13 +47,27 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
     let shared = worktreePath == null;
     if (!shared && worktreePath !== null) {
       // Storage cleanup may have removed the worktree; rollback recreates it.
-      const resolve = (target: string) =>
-        fileSystem.realPath(target).pipe(
-          Effect.catchIf(
-            (error) => error.reason._tag === "NotFound",
-            (_error) => Effect.succeed(path.resolve(target)),
-          ),
-        );
+      const resolve = Effect.fnUntraced(function* (target: string) {
+        let cursor = path.resolve(target);
+        const trailing: Array<string> = [];
+        for (;;) {
+          const resolved = yield* fileSystem.realPath(cursor).pipe(
+            Effect.catchIf(
+              (error) => error.reason._tag === "NotFound",
+              (_error) => Effect.succeed(null),
+            ),
+          );
+          if (resolved !== null) {
+            return trailing.length === 0 ? resolved : path.join(resolved, ...trailing.toReversed());
+          }
+          const parent = path.dirname(cursor);
+          if (parent === cursor) {
+            return trailing.length === 0 ? cursor : path.join(cursor, ...trailing.toReversed());
+          }
+          trailing.push(path.basename(cursor));
+          cursor = parent;
+        }
+      });
       const cwd = yield* resolve(scope.cwd);
       const worktreeCwd = yield* resolve(worktreePath);
       shared = cwd !== worktreeCwd;
@@ -201,14 +215,8 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           for (const candidate of paths) {
             if (checkedPaths.has(candidate)) continue;
             checkedPaths.add(candidate);
-            const otherCwd = yield* fileSystem.realPath(candidate).pipe(
-              Effect.catchIf(
-                (error) => error.reason._tag === "NotFound",
-                (_error) => Effect.succeed(null),
-              ),
-            );
+            const otherCwd = yield* resolve(candidate);
             if (
-              otherCwd !== null &&
               restored.some((folder) => contains(folder, otherCwd) || contains(otherCwd, folder))
             ) {
               shared = true;

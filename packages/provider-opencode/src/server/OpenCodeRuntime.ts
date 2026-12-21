@@ -275,6 +275,9 @@ export interface ParsedOpenCodeModelSlug {
 export interface OpenCodeCatalogModel {
   readonly variants: ReadonlySet<string>;
   readonly contextWindow: number | undefined;
+  readonly limit:
+    | { readonly context: number; readonly input?: number; readonly output: number }
+    | undefined;
 }
 
 export type OpenCodeVariantCache = Map<string, OpenCodeCatalogModel | undefined>;
@@ -304,6 +307,7 @@ export const readOpenCodeCatalogModel = Effect.fnUntraced(function* (
   const entry: OpenCodeCatalogModel | undefined = catalogModel && {
     variants: new Set(Object.keys(catalogModel.variants ?? {})),
     contextWindow: catalogModel.limit?.input ?? catalogModel.limit?.context,
+    limit: catalogModel.limit,
   };
   // Keep only what this model needs; provider.list can return several megabytes.
   cache?.set(key, entry);
@@ -650,6 +654,10 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
 
     // Scopes close in reverse order. Forking this before the group kill is
     // registered forgets the ledger entry only once the group is stopped.
+    // Finalizers run in reverse order: reap detached work after terminating the server.
+    if (launch.unit !== undefined) {
+      yield* Scope.addFinalizer(runtimeScope, agentScope.stop(launch.unit));
+    }
     const ledgerScope = yield* Scope.fork(runtimeScope);
     const child = yield* spawner
       .spawn(
@@ -686,6 +694,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
     // Registered before recording, so an interrupt while the ledger writes
     // still stops the group.
     yield* Scope.addFinalizer(runtimeScope, terminateChild);
+    if (launch.unit !== undefined) yield* agentScope.hold(launch.unit, Number(child.pid));
     const forgetServer = yield* serverLedger.track({ pid: Number(child.pid), port, args });
     yield* Scope.addFinalizer(ledgerScope, forgetServer);
 
@@ -826,9 +835,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
         const attemptScope = yield* Scope.fork(ownerScope);
         return yield* startServerAttempt(input).pipe(
           Effect.provideService(Scope.Scope, attemptScope),
-          Effect.onExit((exit) =>
-            Exit.isFailure(exit) ? Scope.close(attemptScope, exit) : Effect.void,
-          ),
+          Effect.onError((cause) => Scope.close(attemptScope, Exit.failCause(cause))),
         );
       });
       // Shared opencode.db locks are transient; retry those, not configuration/executable errors.
@@ -931,5 +938,5 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(OpenCodeRuntime, makeOpenCodeRuntime).pipe(
-  Layer.provide(Layer.merge(NetService.layer, SecureRandom.layerWebCrypto)),
+  Layer.provide(NetService.layer),
 );

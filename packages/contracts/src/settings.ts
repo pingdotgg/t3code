@@ -442,6 +442,7 @@ export const ClientSettingsSchema = Schema.Struct({
   htmlPreviewWidth: HtmlPreviewWidth.pipe(
     Schema.withDecodingDefault(Effect.succeed("chat" as const)),
   ),
+  usageLimitsShowUsed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
@@ -565,6 +566,9 @@ export const ClientSettingsSchema = Schema.Struct({
   showSkillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   boringSidebarMultilineRows: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  threadPopoutWindowsEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   toolCallVisibility: ToolCallVisibility.pipe(
@@ -1037,6 +1041,10 @@ export const TextGeneratorConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type TextGeneratorConfig = typeof TextGeneratorConfig.Type;
+
+/** Replaces a generator only while it exists, so an edit cannot bring back one removed meanwhile. */
+export const TextGeneratorUpdate = Schema.Struct({ update: TextGeneratorConfig });
+export type TextGeneratorUpdate = typeof TextGeneratorUpdate.Type;
 
 export const TextGeneratorModel = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -1570,20 +1578,32 @@ export const ServerSettings = Schema.Struct({
   /** Beta: guest links for this machine's threads. Off refuses new links and pauses existing ones. */
   guestSharingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
-   * Beta: links to the user's other machines, both ways. Off refuses new links, calls over links
-   * and tasks on another machine; tasks already running there finish.
+   * Beta: thread groups, for this machine's threads on every client and for its agents. Off hides
+   * groups and refuses agent edits; threads keep their group.
    */
-  linkedEnvironmentsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),
   ),
-  /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
-  promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Claude and Codex predict the next prompt after completed turns. On unless stored false; see `ServerSettingsFullWire`. Codex follows a change at once; open Claude threads after they restart. */
+  promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Beta: harnesses compact a thread's context beside the turn. Codex threads follow a change at their next turn. */
+  backgroundCompactionEnabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
   /** Beta: agents reach HTTP MCP servers T3 signed in to through T3, which adds the sign-in. */
   mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** MCP servers whose sign-in notice the user turned off; new threads no longer show it. */
+  dismissedMcpSignIns: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /** MCP servers from the agents' own configs that T3's agent sessions skip, by name. */
+  disabledAgentMcpServers: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -1713,6 +1733,15 @@ export const ServerSettings = Schema.Struct({
 export type ServerSettings = typeof ServerSettings.Type;
 
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerSettings)({});
+
+/**
+ * Full settings as a server sends them. Servers older than prompt suggestions omit that key and
+ * lack its RPC, so a missing key stays off. Sparse settings keep the `ServerSettings` default.
+ */
+export const ServerSettingsFullWire = ServerSettings.mapFields((fields) => ({
+  ...fields,
+  promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+}));
 
 export const SparseServerSettings = Schema.Record(Schema.String, Schema.Unknown);
 export type SparseServerSettings = typeof SparseServerSettings.Type;
@@ -1858,7 +1887,11 @@ function stripDefaultEncodedServerSettings(
 
 function hydrateSparseEncodedServerSettings(sparse: SparseServerSettings): Record<string, unknown> {
   const derivedLegacy = deriveLegacyProjectOverridesEncoded(sparse.projectSettingsOverrides);
-  const hydrated: Record<string, unknown> = { ...sparse };
+  // Sparse replies decode through `ServerSettingsFullWire`, whose missing key means an old server.
+  const hydrated: Record<string, unknown> = {
+    promptSuggestionsEnabled: DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled,
+    ...sparse,
+  };
   for (const key of LEGACY_PROJECT_OVERRIDE_KEYS) {
     if (!Object.hasOwn(hydrated, key) && Object.keys(derivedLegacy[key]).length > 0) {
       hydrated[key] = derivedLegacy[key];
@@ -1919,7 +1952,7 @@ const ParsedJsonSettings = Schema.declare((_: unknown): _ is unknown => true, {
   toCodecJson: () => undefined,
 });
 
-const ServerSettingsWireSchema = ServerSettings.mapFields((fields) => ({
+const ServerSettingsWireSchema = ServerSettingsFullWire.mapFields((fields) => ({
   ...fields,
   sparseWire: Schema.optionalKey(Schema.Literal(true)),
 }));
@@ -2266,11 +2299,14 @@ export const ServerSettingsPatch = Schema.Struct({
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
-  linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
+  threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
+  backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
+  dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
+  disabledAgentMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({
       schemaVersion: Schema.optionalKey(Schema.Literal(1)),
@@ -2329,7 +2365,10 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   // Merge per entry like usageLimitSources; null removes an entry.
   textGenerators: Schema.optionalKey(
-    Schema.Record(ProviderInstanceId, Schema.NullOr(TextGeneratorConfig)),
+    Schema.Record(
+      ProviderInstanceId,
+      Schema.NullOr(Schema.Union([TextGeneratorConfig, TextGeneratorUpdate])),
+    ),
   ),
   secretProviders: Schema.optionalKey(
     Schema.Record(SecretProviderId, Schema.NullOr(SecretProviderConfigWrite)),
@@ -2437,6 +2476,7 @@ export const ClientSettingsPatch = Schema.Struct({
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
   chatWidth: Schema.optionalKey(ChatWidth),
   htmlPreviewWidth: Schema.optionalKey(HtmlPreviewWidth),
+  usageLimitsShowUsed: Schema.optionalKey(Schema.Boolean),
   effortDisplay: Schema.optionalKey(EffortDisplay),
   loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),
   loadBalancingWeights: Schema.optionalKey(LoadBalancingWeights),
@@ -2490,6 +2530,7 @@ export const ClientSettingsPatch = Schema.Struct({
   showSkillsInSlashMenu: Schema.optionalKey(Schema.Boolean),
   boringSidebarEnabled: Schema.optionalKey(Schema.Boolean),
   boringSidebarMultilineRows: Schema.optionalKey(Schema.Boolean),
+  threadPopoutWindowsEnabled: Schema.optionalKey(Schema.Boolean),
   toolCallVisibility: Schema.optionalKey(ToolCallVisibility),
   screenReaderAnnouncements: Schema.optionalKey(ScreenReaderAnnouncements),
   screenReaderWindowTitle: Schema.optionalKey(Schema.Boolean),

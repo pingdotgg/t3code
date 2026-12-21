@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Digest is effectful; a sync hash keeps credential fingerprinting pure without adding a Digest dependency.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest keeps credential fingerprinting pure.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -105,6 +105,9 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
+const decodeTokenEmail = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
+);
 
 const CliUsageBucket = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -501,19 +504,25 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
-    if (!(yield* fs.exists(tokenPath))) {
+    const hasToken = yield* fs.exists(tokenPath);
+    if (!hasToken) {
       yield* fs.remove(usageTokenPath, { force: true });
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
+      // Personal sign-ins only: for Gemini Enterprise, agy reports buckets that ignore the shared quota pool.
+      if (input.authMethod !== "oauth-personal") {
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: SIGN_IN_MESSAGE,
+        });
+      }
     }
-    const tokenText = yield* fs.readFileString(tokenPath);
-    const credentialFingerprint = computeCredentialFingerprint(tokenText);
+    const tokenText = hasToken ? yield* fs.readFileString(tokenPath) : undefined;
+    const credentialFingerprint =
+      tokenText === undefined ? undefined : computeCredentialFingerprint(tokenText);
     const executable = yield* input.executable;
 
     if (
+      tokenText !== undefined &&
       executable.version !== null &&
       compareSemverVersions(executable.version, ANTIGRAVITY_USAGE_MIN_VERSION) < 0
     ) {
@@ -525,11 +534,19 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
 
-    // Copy each time so the read follows the instance's current sign-in, not an older account.
     yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-    yield* fs.copyFile(tokenPath, usageTokenPath);
-    yield* fs.chmod(usageTokenPath, 0o600);
-    const env = antigravityUsageEnvironment(input.environment, usageHome, caBundlePath);
+    if (hasToken) {
+      // Copy each time so the read follows the instance's current sign-in, not an older account.
+      yield* fs.copyFile(tokenPath, usageTokenPath);
+      yield* fs.chmod(usageTokenPath, 0o600);
+    }
+    // No token file means the CLI keeps the sign-in itself (the 1.5 CLI prefers an unlocked macOS
+    // Keychain), so it reads from the real home. A signed-out CLI answers "Please sign in".
+    const env = antigravityUsageEnvironment(
+      input.environment,
+      hasToken ? usageHome : undefined,
+      caBundlePath,
+    );
     const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
       env,
     });
@@ -564,7 +581,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
     // Unversioned or older CLIs reject `agy usage`; fall back to `-p /usage`.
-    if (/unexpected argument "usage"/.test(stderr.text)) {
+    if (tokenText !== undefined && /unexpected argument "usage"/.test(stderr.text)) {
       return yield* probeLegacyPrintUsage({
         executablePath: executable.executablePath,
         tokenText,
@@ -599,6 +616,17 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       }),
       Effect.catch(() => probeFailedLimits(FAILED_MESSAGE)),
     ),
+    // Only the address is decoded, so the same account merges across machines and instances.
+    accountEmail:
+      input.authMethod === "oauth-personal" || input.authMethod === "oauth-business"
+        ? fs.readFileString(tokenPath).pipe(
+            Effect.map(
+              (text) =>
+                Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : Effect.undefined,
     // Sign-out removes the copied credential with the instance's own.
     clear: fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore),
   };

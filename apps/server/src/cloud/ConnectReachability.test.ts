@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the user guide to check its anchors.
 import * as NodeNet from "node:net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@t3tools/shared/shell";
@@ -6,6 +5,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -171,6 +171,32 @@ describe("ConnectReachability stale connector recovery", () => {
         yield* reachability.check;
         yield* TestClock.adjust(Duration.minutes(2));
         expect(yield* Queue.take(restarts)).toBe(connected.pid);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+});
+
+describe("ConnectReachability latest result", () => {
+  // Turning T3 Connect off and on stores the same config but starts a new connector.
+  it.effect("hides a result checked against a connector that has since been replaced", () =>
+    Effect.gen(function* () {
+      using _connect = mockEdgeConnect();
+      const layer = reachabilityLayer(Effect.succeed({ status: 200, body: "" }), () =>
+        Effect.succeed(false),
+      );
+      yield* Effect.gen(function* () {
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        yield* reachability.check;
+        const running = { configured: true, connectorPid: connected.pid };
+        expect(Option.isSome(yield* reachability.latest(running))).toBe(true);
+        expect(
+          Option.isNone(yield* reachability.latest({ configured: true, connectorPid: null })),
+        ).toBe(true);
+        expect(
+          Option.isNone(
+            yield* reachability.latest({ configured: true, connectorPid: connected.pid + 1 }),
+          ),
+        ).toBe(true);
       }).pipe(Effect.provide(layer));
     }),
   );

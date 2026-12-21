@@ -30,6 +30,13 @@ describe("recallableComposerPrompt", () => {
     expect(recallableComposerPrompt(sent)).toBe("Look at please\n    indented  code");
     expect(recallableComposerPrompt("![image](t3-context://v1/image/img-1)")).toBe("");
   });
+
+  it("keeps the first line's indentation", () => {
+    const code = '    if ready:\n        print("go")';
+    expect(recallableComposerPrompt(code)).toBe(code);
+    expect(recallableComposerPrompt(`Ultrathink:\n${code}`)).toBe(code);
+    expect(recallableComposerPrompt(`![image](t3-context://v1/image/img-1)\n${code}`)).toBe(code);
+  });
 });
 
 describe("buildComposerPromptHistoryEntries", () => {

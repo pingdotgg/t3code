@@ -2104,6 +2104,29 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("rewrites an open thread's cache at most every two minutes", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION));
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      yield* TestClock.adjust("500 millis");
+      expect(yield* Ref.get(harness.savedThreads)).toHaveLength(1);
+
+      yield* Queue.offer(harness.inputs, titleUpdated("Settled later"));
+      yield* awaitThreadState(
+        harness.observed,
+        (value) => Option.isSome(value.data) && value.data.value.thread.title === "Settled later",
+      );
+      yield* TestClock.adjust("119 seconds");
+      expect(yield* Ref.get(harness.savedThreads)).toHaveLength(1);
+
+      yield* TestClock.adjust("1 second");
+      const saved = yield* Ref.get(harness.savedThreads);
+      expect(saved).toHaveLength(2);
+      expect(saved[1]?.projection.thread.title).toBe("Settled later");
+    }),
+  );
+
   it.effect("caches a running thread once when its view closes, not on each update", () =>
     Effect.gen(function* () {
       const scope = yield* Scope.make();

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- the fake OAuth server is a plain node:http server the client reaches over a real socket
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -6,7 +6,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import { FetchHttpClient } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -46,6 +48,8 @@ const oauthServer = (
           readonly tokenRequests: Array<TokenRequest>;
           /** What the next refresh answers; a normal grant when unset. */
           refresh: { readonly status: number; readonly body: unknown } | undefined;
+          /** A refresh with a set answer says it arrived, and sends it once released. */
+          held: { readonly arrived: () => void; readonly release: Promise<void> } | undefined;
           readonly close: () => void;
         }>((resolve) => {
           const discovery = options.discovery ?? "standard";
@@ -108,8 +112,12 @@ const oauthServer = (
                 if (options.tokenError !== undefined) {
                   return json(400, { error: options.tokenError });
                 }
-                if (form.get("grant_type") === "refresh_token" && mock.refresh !== undefined) {
-                  return json(mock.refresh.status, mock.refresh.body);
+                const refresh = mock.refresh;
+                if (form.get("grant_type") === "refresh_token" && refresh !== undefined) {
+                  const answer = () => json(refresh.status, refresh.body);
+                  if (mock.held === undefined) return answer();
+                  mock.held.arrived();
+                  return void mock.held.release.then(answer);
                 }
                 return form.get("grant_type") === "refresh_token"
                   ? json(200, { access_token: "second", expires_in: 3600 })
@@ -124,6 +132,9 @@ const oauthServer = (
             grants,
             tokenRequests,
             refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
+            held: undefined as
+              | { readonly arrived: () => void; readonly release: Promise<void> }
+              | undefined,
             close: () => server.close(),
           };
           server.listen(0, "127.0.0.1", () => {
@@ -148,7 +159,7 @@ const approve = (authorizationUrl: string) => {
 const layer = McpClientOAuth.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-oauth-test-" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
 
 it.effect("signs a server in, hands sessions its token and refreshes it before it expires", () =>
@@ -385,6 +396,41 @@ it.effect("keeps a grant through a token-endpoint outage, and forgets one the is
     mock.refresh = { status: 400, body: { error: "invalid_grant" } };
     assert.isUndefined(yield* oauth.accessToken(server, "third"));
     assert.isFalse(yield* oauth.holdsToken(server));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("keeps a rotated grant when the request that started its refresh is cancelled", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const server: ResolvedMcpServer = {
+      name: "rotating",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const oauth = yield* signedIn(server);
+
+    // The issuer retires "r" as it answers, and the caller stops before that answer lands.
+    const arrived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    mock.refresh = {
+      status: 200,
+      body: { access_token: "second", refresh_token: "r2", expires_in: 3600 },
+    };
+    mock.held = { arrived: arrived.resolve, release: release.promise };
+    const request = yield* oauth.accessToken(server).pipe(Effect.forkChild);
+    yield* Effect.promise(() => arrived.promise);
+    const waiting = yield* oauth.accessToken(server).pipe(Effect.forkChild);
+    const cancelling = yield* Fiber.interrupt(request).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    mock.held = undefined;
+    mock.refresh = { status: 400, body: { error: "invalid_grant" } };
+    release.resolve();
+    yield* Fiber.join(cancelling);
+
+    // The refresh finished and saved: a caller waiting behind it never presents "r" again.
+    assert.strictEqual(yield* Fiber.join(waiting), "second");
+    assert.strictEqual(yield* oauth.accessToken(server), "second");
+    assert.deepStrictEqual(mock.grants, ["authorization_code", "refresh_token"]);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 

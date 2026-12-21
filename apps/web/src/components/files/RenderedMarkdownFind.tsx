@@ -51,6 +51,8 @@ interface RowMatches {
   readonly runs: readonly FindRun[];
   /** Each match's offset in the text of its run. */
   readonly offsets: Int32Array;
+  /** Each match's length, as whitespace in the query matches any run of it. */
+  readonly lengths: Int32Array;
   /** The index of each run's first match, then the row's match count. */
   readonly runStarts: Int32Array;
   /** The registered ranges of the row's matches; none when there are too many. */
@@ -58,9 +60,8 @@ interface RowMatches {
 }
 
 function matchRange(
-  matches: Pick<RowMatches, "runs" | "offsets" | "runStarts">,
+  matches: Pick<RowMatches, "runs" | "offsets" | "lengths" | "runStarts">,
   index: number,
-  length: number,
 ): Range | null {
   const { runStarts } = matches;
   // The last run that starts at or before the match.
@@ -72,45 +73,61 @@ function matchRange(
     else high = mid - 1;
   }
   const run = matches.runs[low];
-  return run ? findRunRange(run, matches.offsets[index]!, length) : null;
+  return run ? findRunRange(run, matches.offsets[index]!, matches.lengths[index]!) : null;
 }
 
 function indexRowMatches(row: Element, query: string): RowMatches {
-  const runs = collectFindRuns(row);
-  const found = runs.map((run) => findThreadSearchOccurrences(run.text, query));
+  const runs = collectFindRuns(row, true);
+  const foundLengths = runs.map((): number[] => []);
+  const found = runs.map((run, index) =>
+    findThreadSearchOccurrences(run.text, query, foundLengths[index]),
+  );
   const runStarts = new Int32Array(runs.length + 1);
   for (const [index, offsets] of found.entries()) {
     runStarts[index + 1] = runStarts[index]! + offsets.length;
   }
   const offsets = new Int32Array(runStarts[runs.length]!);
-  for (const [index, runOffsets] of found.entries()) offsets.set(runOffsets, runStarts[index]!);
+  const lengths = new Int32Array(offsets.length);
+  for (const [index, runOffsets] of found.entries()) {
+    offsets.set(runOffsets, runStarts[index]!);
+    lengths.set(foundLengths[index]!, runStarts[index]!);
+  }
   const painted: Range[] = [];
   if (offsets.length <= MAX_PAINTED_PER_ROW) {
     for (let index = 0; index < offsets.length; index++) {
-      const range = matchRange({ runs, offsets, runStarts }, index, query.length);
+      const range = matchRange({ runs, offsets, lengths, runStarts }, index);
       if (range) painted.push(range);
     }
   }
-  return { runs, offsets, runStarts, painted };
+  return { runs, offsets, lengths, runStarts, painted };
 }
 
 /** The first match whose bottom is below `top`, or the match count when there is none. */
-function firstMatchBelow(matches: RowMatches, top: number, length: number): number {
+function firstMatchBelow(matches: RowMatches, top: number): number {
   const count = matches.offsets.length;
   const isBelow = (index: number) =>
-    (matchRange(matches, index, length)?.getBoundingClientRect().bottom ?? 0) > top;
+    (matchRange(matches, index)?.getBoundingClientRect().bottom ?? 0) > top;
   if (count <= MAX_SCANNED_FOR_VIEW) {
     for (let index = 0; index < count; index++) if (isBelow(index)) return index;
     return count;
   }
+  // A hidden match, such as one in a diagram's searchable source, has an empty box out of order.
+  const firstShown = (index: number, end: number): [number, DOMRect | null] => {
+    for (; index < end; index++) {
+      const rect = matchRange(matches, index)?.getBoundingClientRect();
+      if (rect?.height) return [index, rect];
+    }
+    return [end, null];
+  };
   let low = 0;
   let high = count;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    if (isBelow(mid)) high = mid;
-    else low = mid + 1;
+    const [probe, rect] = firstShown(mid, high);
+    if (!rect || rect.bottom > top) high = mid;
+    else low = probe + 1;
   }
-  return low;
+  return firstShown(low, count)[0];
 }
 
 let fileHighlights: { readonly all: Highlight; readonly active: Highlight } | null = null;
@@ -191,6 +208,7 @@ export function RenderedMarkdownFind(props: {
   const loading = props.loading === true;
   const searching = open && query.length > 0 && !loading;
   const indexes = props.rowText !== undefined;
+  const findBarRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const previousFocus = useRef<Element | null>(null);
   // Set by the reader's own searches and steps; text that only changes must not scroll.
@@ -234,7 +252,7 @@ export function RenderedMarkdownFind(props: {
       if (!row || !matches || index < 0) clearActive();
       else if (active?.row !== row || active.index !== index) {
         clearActive();
-        const range = matchRange(matches, index, query.length);
+        const range = matchRange(matches, index);
         if (range) {
           active = { row, index, range };
           highlights?.active.add(range);
@@ -269,7 +287,7 @@ export function RenderedMarkdownFind(props: {
         last = rowIndex(row);
         if (row.getBoundingClientRect().bottom <= top) continue;
         const matches = rows.get(row)!;
-        const occurrence = firstMatchBelow(matches, top, query.length);
+        const occurrence = firstMatchBelow(matches, top);
         if (occurrence < matches.offsets.length) return { row: last, occurrence };
       }
       return { row: last + 1, occurrence: 0 };
@@ -396,7 +414,10 @@ export function RenderedMarkdownFind(props: {
   const openFind = () => {
     // A jump of a list that is gone, such as the last file's, never ends.
     jump.current = null;
-    if (document.activeElement !== inputRef.current) previousFocus.current = document.activeElement;
+    // The bar unmounts on close, so focus in it (a step button) is never the place to return to.
+    if (!findBarRef.current?.contains(document.activeElement)) {
+      previousFocus.current = document.activeElement;
+    }
     setFind((current) => ({ ...current, open: true, focusId: current.focusId + 1 }));
   };
   const closeFind = () => {
@@ -480,7 +501,7 @@ export function RenderedMarkdownFind(props: {
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" onKeyDown={handleKeyDown}>
       {open ? (
         // In the layout, not over it: a narrow panel's bar would cover matches in the first lines.
-        <div className="flex shrink-0 justify-end px-3 pt-2">
+        <div ref={findBarRef} className="flex shrink-0 justify-end px-3 pt-2">
           <InputGroup
             variant="popover"
             size="lg"
@@ -560,7 +581,12 @@ export function RenderedMarkdownFind(props: {
           </InputGroup>
         </div>
       ) : null}
-      <div ref={setSurface} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        ref={setSurface}
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        // Turns on the file find highlight styles under this surface only; see index.css.
+        data-file-find-highlights={searching ? "" : undefined}
+      >
         <MarkdownFindContext value={searching}>{props.children}</MarkdownFindContext>
       </div>
     </div>

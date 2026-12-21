@@ -42,6 +42,7 @@ import {
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -59,7 +60,7 @@ const persistence = Layer.mergeAll(
   ProviderSessionRuntime.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
   IdAllocator.layer,
   ProjectionMaintenance.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-);
+).pipe(Layer.provideMerge(NodeCrypto.layerSecureRandom));
 
 function candidate(
   modelSelection: typeof CODEX_MODEL_SELECTION,
@@ -606,6 +607,36 @@ it.effect("re-import leaves an import thread that has runs at its stored message
         (message) => message.text,
       ),
     ).toEqual(["Fix it", "Fixed"]);
+
+    // A turn run here, then a transcript window that no longer reaches back to "Fixed".
+    const turn = [
+      { role: "user" as const, text: "Continue here", createdAt: timestamp },
+      { role: "assistant" as const, text: "Continued here", createdAt: timestamp },
+    ];
+    yield* sink.write({
+      events: turn.flatMap((message, index) =>
+        ImportedHistory.importedMessageEvents({
+          prefix: "turn",
+          threadId,
+          index: index + 2,
+          message,
+        }),
+      ),
+    });
+    const windowed = candidate(CODEX_MODEL_SELECTION, first.source.providerSessionId);
+    windowed.source.size = 300;
+    windowed.source.mtimeMs = 4;
+    windowed.thread.messages.splice(1, 1, ...turn);
+
+    expect(yield* (yield* makeImporter([windowed])).run).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+    });
+    expect(
+      (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
+        (message) => message.text,
+      ),
+    ).toEqual(["Fix it", "Fixed", "Continue here", "Continued here"]);
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 

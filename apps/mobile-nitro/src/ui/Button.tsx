@@ -4,7 +4,7 @@ import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
 
-export type ButtonTone = "primary" | "secondary" | "danger" | "text";
+export type ButtonTone = "primary" | "secondary" | "danger" | "text" | "contrast";
 
 function toneColors(theme: Theme, tone: ButtonTone) {
   switch (tone) {
@@ -16,6 +16,8 @@ function toneColors(theme: Theme, tone: ButtonTone) {
       return { background: theme.dangerBackground, foreground: theme.danger };
     case "text":
       return { background: undefined, foreground: theme.primaryText };
+    case "contrast":
+      return { background: theme.foreground, foreground: theme.screen };
   }
 }
 

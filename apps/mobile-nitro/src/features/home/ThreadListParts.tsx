@@ -23,6 +23,7 @@ const SHELF_LABELS = {
 
 // apps/mobile's sidebar pane: an 8 pt list gutter plus 0.75 rem (10.5 pt) of row padding.
 const SIDEBAR_EDGE_INSET = 18.5;
+export const SHELF_MIN_HEIGHT = 32;
 
 /** apps/mobile's ThreadListV2ShelfHeader: a label, the shelf's count, and a disclosure chevron. */
 export function ShelfHeader(props: {
@@ -43,7 +44,7 @@ export function ShelfHeader(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        minHeight: 32,
+        minHeight: SHELF_MIN_HEIGHT,
         paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
         paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
       }}
@@ -69,7 +70,7 @@ export function ShelfHeader(props: {
 const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
   attention: (theme) => theme.warningForeground,
   failed: (theme) => theme.danger,
-  unread: (theme) => theme.done,
+  unread: (theme) => theme.online,
   working: (theme) => theme.working,
 };
 

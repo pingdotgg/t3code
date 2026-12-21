@@ -7,12 +7,17 @@ import { useEffect, useState, type RefObject } from "react";
 
 import { m } from "~/i18n/messages";
 
-import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
+import {
+  TextFieldDictationCover,
+  TextFieldSpeechControls,
+  useTextFieldSpeech,
+} from "~/speech/useTextFieldSpeech";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { PullRequestGlyph } from "./pullRequestIcons";
+import { trimCommentBody } from "./pullRequestDetail.logic";
 import {
   PullRequestMarkdownTextarea,
   pullRequestCompletionScope,
@@ -86,7 +91,7 @@ export function PullRequestCommentForm({
         : null;
 
   const submit = async (action: "comment" | "close" | "reopen", text: string) => {
-    const trimmed = text.trim();
+    const trimmed = trimCommentBody(text);
     if (trimmed.length === 0 || submitting !== null || actionPending) return;
     setSubmitting(action);
     if (action !== "comment") {
@@ -122,38 +127,42 @@ export function PullRequestCommentForm({
 
   return (
     <div className="space-y-2">
-      <PullRequestMarkdownTextarea
-        ref={textareaRef}
-        completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
-        // Lock while posting because success clears the draft.
-        disabled={locked}
-        readOnly={speech.freezesEditor}
-        value={body}
-        rows={3}
-        placeholder={gt`Leave a comment`}
-        aria-label={gt`Comment on this ${select(
-          { term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) },
-          {
-            mr: "merge request",
-            cr: "change request",
-            other: "pull request",
-          },
-        )}`}
-        onValueChange={setBody}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (
-            event.key === "Enter" &&
-            (event.metaKey || event.ctrlKey) &&
-            !event.shiftKey &&
-            !event.altKey
-          ) {
-            event.preventDefault();
-            event.stopPropagation();
-            if (!event.repeat) submitAfterDictation("comment");
-          }
-        }}
-      />
+      <TextFieldDictationCover speech={speech}>
+        <PullRequestMarkdownTextarea
+          ref={textareaRef}
+          completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
+          // Lock while posting because success clears the draft.
+          disabled={locked}
+          readOnly={speech.freezesEditor}
+          value={body}
+          rows={3}
+          placeholder={gt`Leave a comment`}
+          aria-label={gt`Comment on this ${select(
+            {
+              term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest),
+            },
+            {
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
+            },
+          )}`}
+          onValueChange={setBody}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (
+              event.key === "Enter" &&
+              (event.metaKey || event.ctrlKey) &&
+              !event.shiftKey &&
+              !event.altKey
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!event.repeat) submitAfterDictation("comment");
+            }
+          }}
+        />
+      </TextFieldDictationCover>
       <div className="flex flex-wrap items-center justify-end gap-2">
         <TextFieldSpeechControls speech={speech} disabled={locked} />
         {followUpAction === null ? null : (

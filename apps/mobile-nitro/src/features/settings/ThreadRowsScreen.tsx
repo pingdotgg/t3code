@@ -337,8 +337,8 @@ export function ThreadRowsScreen() {
             onPress={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
             layout={{ flexDirection: "row", alignItems: "center", gap: 4, padding: 8 }}
           >
-            <Icon name="arrow.clockwise" size={13} color={theme.primary} />
-            <Text fontSize={14} fontWeight="medium" color={theme.primary}>
+            <Icon name="arrow.clockwise" size={13} color={theme.primaryText} />
+            <Text fontSize={14} fontWeight="medium" color={theme.primaryText}>
               {randomizeLabel}
             </Text>
           </Pressable>
@@ -526,8 +526,8 @@ export function ThreadRowsScreen() {
             paddingRight: 18,
           }}
         >
-          <Icon name="plus" size={14} color={theme.primary} />
-          <Text fontSize={15} fontWeight="medium" color={theme.primary}>
+          <Icon name="plus" size={14} color={theme.primaryText} />
+          <Text fontSize={15} fontWeight="medium" color={theme.primaryText}>
             {m(msg("Add spacer"))}
           </Text>
         </Pressable>

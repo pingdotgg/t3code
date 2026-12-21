@@ -176,6 +176,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     return () => {
       if (released) return;
       released = true;
+      if (!registry.getNodes().has(atom)) return;
       const next = new Map(registry.get(atom));
       const entry = next.get(key);
       if (entry !== undefined && entry.count > 1)
@@ -199,6 +200,15 @@ export function createThreadFamilyAtoms<R, ER, E>(
     }
     return release;
   };
+
+  const mountAtom = Atom.family((key: string) => {
+    const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId, string];
+    return Atom.make((get) => {
+      const release = mount(get.registry, environmentId, threadId);
+      get.addFinalizer(release);
+      return null;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-family-mount:${key}`));
+  });
 
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: {
@@ -254,6 +264,9 @@ export function createThreadFamilyAtoms<R, ER, E>(
     /** The current generation's family read, for decisions that need a settled answer. */
     familyAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
       familyAtom(familyKey(environmentId, threadId)),
+    /** Atom that mounts a thread's family for as long as it has a subscriber (for `useAtomMount`). */
+    mountAtom: (environmentId: EnvironmentId, threadId: ThreadId, scope = "default") =>
+      mountAtom(JSON.stringify([environmentId, threadId, scope])),
     mount,
     mountRows,
     refresh,

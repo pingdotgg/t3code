@@ -7,7 +7,14 @@ import {
   type Selection,
 } from "@betteroffice/xlsx/headless";
 
-import { lastCell, selectCell, settleMerges, skipHidden, type Span } from "./sheet-cells";
+import {
+  extendSelection,
+  lastCell,
+  selectCell,
+  settleMerges,
+  skipHidden,
+  type Span,
+} from "./sheet-cells";
 
 describe("selectCell", () => {
   it("resolves the merged cell reached after stepping off hidden rows or columns", () => {
@@ -123,6 +130,21 @@ describe("settleMerges", () => {
     expect(press(toE1, ["ArrowRight"], a1c1e1g1, { shiftKey: false })).toEqual(
       selectionAt(cell(0, 7)),
     );
+  });
+
+  it("leaves a merged cell after a drag or Shift+click inside it", () => {
+    const b1d1 = [box(0, 1, 0, 3)];
+    const b1 = selectionAt(cell(0, 1));
+    const dragged = extendSelection(b1, cell(0, 2), b1d1);
+    expect(dragged).toEqual(b1);
+    expect(press(dragged, ["ArrowLeft"], b1d1, { shiftKey: false })).toEqual(
+      selectionAt(cell(0, 0)),
+    );
+    expect(press(dragged, ["ArrowLeft"], b1d1)).toEqual({ anchor: cell(0, 1), focus: cell(0, 0) });
+    expect(extendSelection(b1, cell(0, 4), b1d1)).toEqual({
+      anchor: cell(0, 1),
+      focus: cell(0, 4),
+    });
   });
 
   it("keeps Ctrl+Shift+Arrow jumps as the engine makes them", () => {

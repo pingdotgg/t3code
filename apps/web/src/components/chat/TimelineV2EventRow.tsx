@@ -30,7 +30,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       ? item.runId
       : null;
   if (item.type === "subagent" && (row.subagents?.length ?? 1) > 1) {
-    return <V2SubagentGroup key={row.id} row={row} />;
+    return <V2SubagentGroup key={`${ctx.routeThreadKey}:${row.id}`} row={row} />;
   }
   if (item.type === "secret_request") {
     return (
@@ -68,7 +68,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       />
     );
   }
-  return (
+  const lifecycleRow = (
     <V2LifecycleRow
       environmentId={ctx.activeThreadEnvironmentId}
       item={item}
@@ -79,6 +79,11 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         retryRunId === null ? undefined : () => ctx.onRetryWorkspacePreparation?.(retryRunId)
       }
     />
+  );
+  return item.type === "run_interrupt_result" ? (
+    <WorkLogBlock continues={row.continuesWorkLog}>{lifecycleRow}</WorkLogBlock>
+  ) : (
+    lifecycleRow
   );
 }
 

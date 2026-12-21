@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the isolated parser process is an external runtime boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- the isolated parser process is an external runtime boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 import * as Cache from "effect/Cache";

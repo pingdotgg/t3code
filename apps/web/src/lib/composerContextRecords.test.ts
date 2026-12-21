@@ -3,6 +3,7 @@ import {
   MessageId,
   OrchestrationMessageContext,
   ThreadId,
+  type PreviewAnnotationContextRecord,
   type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -311,6 +312,17 @@ describe("composerContextRecords", () => {
       "1 selected element, 2 marked regions, 3 drawings",
     );
     expect(targetText("1 marked region, 1 drawing.")).toBe("1 marked region, 1 drawing");
+
+    const { elements: _e, elementIds: _ids, ...older } = previewAnnotationContextRecord(annotation);
+    const pasted = (fields: Partial<PreviewAnnotationContextRecord>) =>
+      previewAnnotationContextRecord(previewAnnotationFromRecord({ ...older, ...fields }))
+        .targetSummary;
+    expect(pasted({ targetSummary: "1 selected element, 2 marked regions, 3 drawings." })).toBe(
+      "2 marked regions, 3 drawings",
+    );
+    expect(
+      pasted({ targetSummary: `${"9".repeat(400)} marked regions`, strokeCount: 2 ** 31 }),
+    ).toBe("500 marked regions, 500 drawings");
   });
 
   it("resolves structured context directly and upgrades legacy text otherwise", () => {

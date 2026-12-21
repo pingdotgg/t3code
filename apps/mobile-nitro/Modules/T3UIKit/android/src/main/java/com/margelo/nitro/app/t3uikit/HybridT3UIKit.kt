@@ -847,6 +847,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   override fun showToast(
     message: String,
     actionTitle: String,
+    inSidebar: Boolean,
     onAction: Callback<() -> Unit>,
     onDismiss: Callback<() -> Unit>,
   ) {

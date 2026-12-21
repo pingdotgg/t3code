@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Pure helpers; the index checksum is SHA-1 over bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- Pure helpers; the index checksum is SHA-1 over bytes.
 import * as NodeCrypto from "node:crypto";
 
 /** What Git compares in an index entry's stat data. Numbers are already truncated to 32 bits. */

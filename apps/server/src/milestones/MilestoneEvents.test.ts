@@ -1,4 +1,5 @@
 import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -11,7 +12,6 @@ import {
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Mac from "effect/crypto/Mac";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Base64 from "effect/encoding/Base64";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -290,7 +290,8 @@ const serve = serveWith({ workflowsEnabled: true });
 const layerTest = Layer.mergeAll(
   MilestoneHub.layer,
   NodeHttpServer.layerTest,
-  Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
+  NodeCrypto.layerMac,
+  NodeCrypto.layerDigest,
 );
 
 it.effect("polls from now, then pages forward and says when a cursor fell behind", () =>

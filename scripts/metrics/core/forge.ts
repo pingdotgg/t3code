@@ -1,7 +1,7 @@
 // A fake GitHub Enterprise host for the server-metrics soak: the GitHub API the server polls for a
 // web client, and a git remote it fetches from, both over HTTPS on loopback. client-metrics also
 // gives the branch PR a body, files, commits and comments, so its panel renders real content.
-// @effect-diagnostics nodeBuiltinImport:off - NodeHttpServer takes a node:http2 server; the proxy is raw.
+// oxlint-disable effecttsgo/node-builtin-import -- NodeHttpServer takes a node:http2 server; the proxy is raw.
 import * as NodeHttp from "node:http";
 import * as NodeHttp2 from "node:http2";
 import * as NodeNet from "node:net";

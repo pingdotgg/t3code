@@ -251,6 +251,93 @@ export const make = (
   });
 
   /**
+   * Of captured paths HEAD lacks, the ones no longer spelled as on disk. Where the filesystem
+   * ignores case or Unicode normalization, `git add -A` matches a renamed file to the kept entry
+   * and keeps its old spelling; a rebuilt index records the new one.
+   */
+  const respelled = Effect.fn("GitVcsDriver.checkpoints.respelledCapturePaths")(function* (
+    topLevel: string,
+    paths: ReadonlyArray<string>,
+    fingerprint: string,
+    head: string,
+  ) {
+    // The fingerprint starts with the capture's Git config.
+    const ignoreCase = lastConfigValue(fingerprint, "core.ignorecase");
+    const precompose = lastConfigValue(fingerprint, "core.precomposeunicode");
+    const ignoresCase = ignoreCase !== undefined && gitBool(ignoreCase);
+    if (!ignoresCase && precompose === undefined) {
+      return new Set<string>();
+    }
+    // Git reads names from disk as NFC then, so only a change beyond normalization respells.
+    const normalize =
+      precompose !== undefined && gitBool(precompose)
+        ? (name: string) => name.normalize("NFC")
+        : (name: string) => name;
+    const directories = new Set([""]);
+    for (const entryPath of paths) {
+      for (let end = entryPath.indexOf("/"); end !== -1; end = entryPath.indexOf("/", end + 1)) {
+        directories.add(entryPath.slice(0, end));
+      }
+    }
+    const listings = new Map<string, Set<string>>();
+    yield* Effect.forEach(
+      directories,
+      (directory) =>
+        fileSystem.readDirectory(path.join(topLevel, directory)).pipe(
+          Effect.map((names) => {
+            listings.set(directory, new Set(names.map(normalize)));
+          }),
+          Effect.ignore,
+        ),
+      { concurrency: 64, discard: true },
+    );
+    const misspelled = (names: ReadonlyArray<string>, index: number) =>
+      !listings.get(names.slice(0, index).join("/"))?.has(normalize(names[index] ?? ""));
+    const suspects = paths.filter((entryPath) =>
+      entryPath.split("/").some((_name, index, names) => misspelled(names, index)),
+    );
+    const folders = new Set<string>();
+    for (const entryPath of suspects) {
+      const names = entryPath.split("/");
+      for (let index = 0; index < names.length - 1; index += 1) {
+        if (misspelled(names, index)) folders.add(names.slice(0, index + 1).join("/"));
+      }
+    }
+    if (folders.size === 0 || !ignoresCase) return new Set(suspects);
+    // With core.ignorecase, Git spells a new file's folders as HEAD does, whatever the disk
+    // says, so a folder HEAD tracks under this spelling is not a rename.
+    const listed = yield* execute({
+      operation,
+      cwd: topLevel,
+      args: ["ls-tree", "-d", "--name-only", "-z", head, "--", ...folders],
+      env: { GIT_LITERAL_PATHSPECS: "1" },
+      allowNonZeroExit: true,
+      maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
+      outputMode: "truncate",
+    });
+    const tracked = new Set<string>();
+    if (listed.exitCode === 0 && !listed.stdoutTruncated) {
+      // A folder listed with one beneath it is reported only through the deeper one.
+      for (const folder of listed.stdout.split("\0")) {
+        for (let end = folder.length; end > 0; end = folder.lastIndexOf("/", end - 1)) {
+          tracked.add(folder.slice(0, end));
+        }
+      }
+    }
+    return new Set(
+      suspects.filter((entryPath) =>
+        entryPath
+          .split("/")
+          .some(
+            (_name, index, names) =>
+              misspelled(names, index) &&
+              (index === names.length - 1 || !tracked.has(names.slice(0, index + 1).join("/"))),
+          ),
+      ),
+    );
+  });
+
+  /**
    * Moves the scope's index to `indexFile` and makes it hold exactly what a rebuilt index would
    * before `git add`: HEAD outside the staged pathspec, and inside it every previously captured
    * path that `git add -A` would still stage, except a nested checkout HEAD does not track.
@@ -335,13 +422,17 @@ export const make = (
       }
 
       if (candidates.length > 0) {
-        const dropped = yield* noLongerStaged(
-          input.topLevel,
-          candidates.map((entry) => entry.path),
-        );
+        const candidatePaths = candidates.map((entry) => entry.path);
+        const dropped = yield* noLongerStaged(input.topLevel, candidatePaths);
         if (dropped === undefined) return undefined;
+        const renamed = yield* respelled(
+          input.topLevel,
+          candidatePaths,
+          input.fingerprint,
+          input.head,
+        );
         for (const entry of candidates) {
-          if (dropped.has(entry.path)) {
+          if (dropped.has(entry.path) || renamed.has(entry.path)) {
             updates.push(`0 ${entry.oid}\t${entry.path}`);
           } else {
             kept.add(entry.oid);
@@ -493,6 +584,8 @@ export const make = (
       );
       if (restored.includes(true)) return false;
       if (added.length === 0) return true;
+      if ((yield* respelled(input.topLevel, added, meta.fingerprint, input.head)).size > 0)
+        return false;
       return (yield* noLongerStaged(input.topLevel, added))?.size === 0;
     },
     Effect.orElseSucceed(() => false),

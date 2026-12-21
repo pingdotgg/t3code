@@ -7,6 +7,7 @@ import {
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   installEnvironmentSpeechModel,
+  prewarmEnvironmentSpeech,
   requireCloudSpeechKey,
   selectEnvironmentSpeechModel,
   setCloudSpeechKey,
@@ -131,6 +132,19 @@ export const voiceConnectionAtom = makeVoiceConnections("voiceTranscription");
 
 /** The environment's prepared connection while it can proxy cloud speech transcription. */
 export const cloudVoiceConnectionAtom = makeVoiceConnections("cloudVoiceTranscription");
+
+/** The granted environment's connection while it can load a local speech model. */
+export const voicePrewarmConnectionAtom = Atom.make((get) => {
+  const grant = get(voiceGrantAtom);
+  return grant?.destination.kind === "environment"
+    ? get(voiceConnectionAtom(grant.destination.environmentId))
+    : null;
+}).pipe(Atom.withLabel("nitro:voice-prewarm-connection"));
+
+/** Loads the granted environment's model while a composer's mic is on screen. */
+export function prewarmVoiceDestination(prepared: PreparedConnection) {
+  prewarmEnvironmentSpeech(prepared, (effect) => runSpeech(effect));
+}
 
 export function runSpeech<A, E>(
   effect: Effect.Effect<A, E, HttpClient.HttpClient>,
@@ -259,6 +273,16 @@ export const voiceModelsAtom = Atom.family((environmentId: EnvironmentId) =>
       return prepared === null ? Effect.succeed(null) : getEnvironmentSpeechModels(prepared);
     })
     .pipe(Atom.withLabel(`nitro:voice-models:${environmentId}`)),
+);
+
+// Fetched only to recommend a model; download progress polls the lighter list above.
+export const voiceBenchmarksAtom = Atom.family((environmentId: EnvironmentId) =>
+  connectionAtomRuntime
+    .atom((get) => {
+      const prepared = get(voiceConnectionAtom(environmentId));
+      return prepared === null ? Effect.succeed(null) : getEnvironmentSpeechModels(prepared, true);
+    })
+    .pipe(Atom.withLabel(`nitro:voice-benchmarks:${environmentId}`)),
 );
 
 export const cloudVoiceKeysAtom = Atom.family((environmentId: EnvironmentId) =>

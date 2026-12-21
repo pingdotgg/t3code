@@ -1,4 +1,5 @@
 import {
+  chunkTerminalWrite,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   type EnvironmentId,
   type TerminalAttachInput,
@@ -8,6 +9,7 @@ import {
   type TerminalResizeInput,
   type TerminalSummary,
   type TerminalWriteInput,
+  terminalWritePhase,
   type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -432,6 +434,26 @@ export function createTerminalSession(
   // Only a successful resize of the current measured grid may release initial input.
   let shellResized: ReturnType<typeof runAtomCommand> | null = null;
 
+  const writeInitialInput = async (registry: AtomRegistry.AtomRegistry, data: string) => {
+    const chunks = chunkTerminalWrite(data);
+    for (const [index, chunk] of chunks.entries()) {
+      const phase = terminalWritePhase(index, chunks.length);
+      const result = await runAtomCommand(registry, atoms.write, {
+        environmentId,
+        input: { threadId, terminalId, data: chunk, ...(phase ? { plainWrite: phase } : {}) },
+      });
+      if (result._tag === "Success") continue;
+      // A split write the server may have started must be closed, or later input waits behind it.
+      if (phase) {
+        void runAtomCommand(registry, atoms.write, {
+          environmentId,
+          input: { threadId, terminalId, data: "", plainWrite: "abort" },
+        });
+      }
+      return;
+    }
+  };
+
   const sendResize = (retry = false) => {
     const registry = commandRegistry;
     if (generation === null || registry === null || !options.canOperate()) return;
@@ -464,10 +486,7 @@ export function createTerminalSession(
       )
         return;
       initialInputPending = false;
-      void runAtomCommand(registry, atoms.write, {
-        environmentId,
-        input: { threadId, terminalId, data },
-      });
+      void writeInitialInput(registry, data);
     });
   };
 

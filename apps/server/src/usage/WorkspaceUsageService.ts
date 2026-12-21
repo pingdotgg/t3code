@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- Parses stored SQLite ISO timestamps into epoch millis for timezone day bucketing.
 import {
   type UsageDay,
   type WorkspaceUsageDailyTotals,

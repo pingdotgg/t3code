@@ -35,14 +35,15 @@ export function nextScheduledRunAt(
   if (time === null) return null;
   const weekdays =
     schedule.weekdays && schedule.weekdays.length > 0 ? new Set(schedule.weekdays) : null;
-  for (let offset = 0; offset <= 7; offset += 1) {
+  for (let offset = -1; offset <= 7; offset += 1) {
+    const targetDay = DateTime.add(from, { days: offset });
+    if (weekdays !== null && !weekdays.has(DateTime.toParts(targetDay).weekDay)) continue;
     // Resolve the wall time afresh: keeping the offset of `from` would pick the
     // repeated fall-back hour once `from` is in it, scheduling the slot twice.
-    const candidate = DateTime.mutate(DateTime.add(from, { days: offset }), (date) =>
+    const candidate = DateTime.mutate(targetDay, (date) =>
       date.setUTCHours(time.hour, time.minute, 0, 0),
     );
     if (DateTime.toEpochMillis(candidate) <= DateTime.toEpochMillis(from)) continue;
-    if (weekdays !== null && !weekdays.has(DateTime.toParts(candidate).weekDay)) continue;
     return candidate;
   }
   return null;

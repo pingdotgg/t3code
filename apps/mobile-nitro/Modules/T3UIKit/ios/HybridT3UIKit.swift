@@ -367,6 +367,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
             guard field.secure else { return }
             let reveal = UIButton(type: .system)
             reveal.setImage(UIImage(systemName: "eye"), for: .normal)
+            reveal.tintColor = .secondaryLabel
             reveal.accessibilityLabel = "Show"
             reveal.addAction(
               UIAction { [weak textField, weak reveal] _ in
@@ -415,15 +416,16 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   }
 
   func showToast(
-    message: String, actionTitle: String, onAction: any Callback<(), Void>,
+    message: String, actionTitle: String, inSidebar: Bool, onAction: any Callback<(), Void>,
     onDismiss: any Callback<(), Void>
   ) throws {
     DispatchQueue.main.async {
       MainActor.assumeIsolated {
-        guard let host = topViewController()?.view else { return }
+        guard let top = topViewController(), let screen = top.view else { return }
+        let sidebar = inSidebar ? ToastView.sidebarScreenView(over: top) : nil
         ToastView.show(
-          in: host, message: message, actionTitle: actionTitle, onAction: onAction,
-          onDismiss: onDismiss)
+          in: sidebar ?? screen, clearingBottomSearch: sidebar != nil, message: message,
+          actionTitle: actionTitle, onAction: onAction, onDismiss: onDismiss)
       }
     }
   }
@@ -614,7 +616,7 @@ private final class DatePickerController: UIViewController,
     super.init(nibName: nil, bundle: nil)
     self.title = title
     picker.datePickerMode = .dateAndTime
-    picker.preferredDatePickerStyle = .inline
+    picker.preferredDatePickerStyle = .wheels
     picker.minimumDate = minimum
     picker.date = max(initial, minimum ?? initial)
   }
@@ -636,8 +638,10 @@ private final class DatePickerController: UIViewController,
     navigationItem.leftBarButtonItem = UIBarButtonItem(
       systemItem: .cancel,
       primaryAction: UIAction { [weak self] _ in self?.finish(nil) })
-    navigationItem.rightBarButtonItem = UIBarButtonItem(
+    let done = UIBarButtonItem(
       title: confirmTitle, style: .done, target: self, action: #selector(confirm))
+    done.tintColor = SheetController.confirmTint
+    navigationItem.rightBarButtonItem = done
   }
 
   @objc private func confirm() { finish(picker.date) }
@@ -862,7 +866,7 @@ private final class WorkspaceTabBar: UITabBar {
 
 /// apps/mobile's T3SidebarTabBarView / WorkspaceTabDock: a real native UITabBar (genuine iOS 26
 /// Liquid Glass chrome, lensing, and sizing) with a separate .glass() compose circle beside it
-/// on compact phone tabs, and full-sidebar width without compose on iPad Split View.
+/// on phones and inside the sidebar on iPad Split View and the unfolded Duo in portrait.
 @MainActor
 final class ComposeTab: UIView, UITabBarDelegate {
   static let splitLayoutChanged = Notification.Name("T3SplitDisplayModeChanged")
@@ -878,6 +882,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
   private var trailingConstraint: NSLayoutConstraint?
   private var widthConstraint: NSLayoutConstraint?
   private var bottomConstraint: NSLayoutConstraint?
+  private var lastTabRootBottomInset: CGFloat?
   private lazy var tabBarTrailing = tabBar.trailingAnchor.constraint(equalTo: trailingAnchor)
   private var appliedSidebarWidth: CGFloat?
   private var appliedShowsCompose: Bool?
@@ -904,14 +909,6 @@ final class ComposeTab: UIView, UITabBarDelegate {
 
   static var isDuoDevice: Bool {
     UIDevice.current.userInterfaceIdiom != .pad && hasHinge
-  }
-
-  static var showsFloatingCompose: Bool {
-    if let current, let shows = current.appliedShowsCompose {
-      return shows
-    }
-    return !hasVerticalRail() && !isDuoDevice
-      && rootTraitCollection()?.horizontalSizeClass != .regular
   }
 
   static func rootTraitCollection() -> UITraitCollection? {
@@ -1042,7 +1039,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
   }
 
   /// T3 Code's primary accent (#1b4ed8 light / #346bf1 dark), matching apps/mobile's tab bar tint.
-  private static let primaryTintColor = UIColor { traits in
+  static let primaryTintColor = UIColor { traits in
     traits.userInterfaceStyle == .dark
       ? UIColor(red: 0x34 / 255.0, green: 0x6b / 255.0, blue: 0xf1 / 255.0, alpha: 1)
       : UIColor(red: 0x1b / 255.0, green: 0x4e / 255.0, blue: 0xd8 / 255.0, alpha: 1)
@@ -1131,10 +1128,13 @@ final class ComposeTab: UIView, UITabBarDelegate {
     if !lastTabRowFrameInBar.isNull, tabBar.window != nil {
       let rowInController = tabBar.convert(lastTabRowFrameInBar, to: controller.view)
       let barTopFromBottom = controller.view.bounds.maxY - (rowInController.minY - 8)
-      return max(0, barTopFromBottom - windowBottom + 8)
+      let inset = max(0, barTopFromBottom - windowBottom + 8)
+      lastTabRootBottomInset = inset
+      return inset
     }
-    // Fallback before first UITabBar layout pass: matches apps/mobile's workspaceDockBottomClearance.
-    return 64 + 8
+    // The bar leaves the window with a hidden sidebar; keep the list's inset for its return.
+    // Before the first UITabBar layout pass: apps/mobile's workspaceDockBottomClearance.
+    return lastTabRootBottomInset ?? 64 + 8
   }
 
   /// Applies the floating bar's clearance ONLY to each tab's root list screen, never to pushed
@@ -1192,8 +1192,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
     guard controller.traitCollection.horizontalSizeClass == .regular,
       controller.view.bounds.width >= 640
     else { return nil }
-    let maxReasonable = min(440, controller.view.bounds.width * 0.5)
     let isDuoPortrait = posture == "duo-unfolded-portrait"
+    let maxReasonable = isDuoPortrait ? 440 : min(440, controller.view.bounds.width * 0.5)
     if let selected = controller.selectedViewController,
       let split = Self.firstSplitViewController(in: selected),
       !split.isCollapsed
@@ -1208,17 +1208,44 @@ final class ComposeTab: UIView, UITabBarDelegate {
       } else {
         measured = isDuoPortrait ? 350 : 336
       }
-      let columnWidth = max(280, min(maxReasonable, measured))
-      if isDuoPortrait {
-        // Matches apps/mobile's WorkspaceTabDock on Duo portrait (maxWidth: 280 centered in sidebar).
-        let barWidth = min(280, columnWidth)
-        return (leading: max(0, floor((columnWidth - barWidth) / 2)), width: barWidth)
-      }
-      return (leading: 0, width: columnWidth)
+      return (leading: 0, width: max(280, min(maxReasonable, measured)))
     }
-    // Keep the floating dock anchored at bottom-left on regular widths even on full-width tabs like Usage.
-    let fallbackWidth: CGFloat = isDuoPortrait ? 280 : min(maxReasonable, 336)
-    return (leading: isDuoPortrait ? 8 : 0, width: fallbackWidth)
+    // Full-width tabs like Usage keep the dock where the sidebar tabs have it.
+    return (leading: 0, width: min(maxReasonable, isDuoPortrait ? 350 : 336))
+  }
+
+  /// Compose sits beside the tab bar wherever this bar draws: full width on phones, in the
+  /// sidebar on iPad and the unfolded Duo in portrait. The Duo's rail postures place it elsewhere.
+  private func wantsCompose(compact: Bool, posture: String) -> Bool {
+    compact ? !Self.isDuoDevice : posture == "duo-unfolded-portrait" || posture == "pad"
+  }
+
+  /// The selected tab's sidebar column, which holds the bar on iPad and Duo unfolded portrait so
+  /// it slides, dims and hides with the sidebar like apps/mobile's. Tabs without a sidebar
+  /// (Usage) and compact layouts keep the bar on the tab bar controller's own view.
+  private func sidebarColumnView(in controller: UITabBarController) -> UIView? {
+    guard let selected = controller.selectedViewController,
+      let split = Self.firstSplitViewController(in: selected),
+      !split.isCollapsed
+    else { return nil }
+    return split.viewController(for: .primary)?.viewIfLoaded
+  }
+
+  private func attach(to host: UIView) {
+    guard superview !== host else { return }
+    // Moving re-enters applyPlacement (didMoveToWindow); it must not touch the old host's constraints.
+    (leadingConstraint, trailingConstraint, widthConstraint, bottomConstraint) = (nil, nil, nil, nil)
+    removeFromSuperview()
+    host.addSubview(self)
+    let leading = leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 8)
+    let trailing = trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -12)
+    let width = widthAnchor.constraint(equalToConstant: 336)
+    let bottom = bottomAnchor.constraint(equalTo: host.bottomAnchor)
+    leadingConstraint = leading
+    trailingConstraint = trailing
+    widthConstraint = width
+    bottomConstraint = bottom
+    NSLayoutConstraint.activate([leading, trailing, bottom])
   }
 
   private func isActiveSplitSidebarHidden(in controller: UITabBarController) -> Bool {
@@ -1235,8 +1262,12 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let posture = Self.currentPosture()
     Self.publishPostureIfNeeded()
     appliedRail = rail
-    let sidebarHidden = !rail && isActiveSplitSidebarHidden(in: controller)
-    let hidden = rail || Self.pushed || sidebarHidden
+    let sidebarPlacement = rail ? nil : expandedSidebarPlacement(for: controller, posture: posture)
+    let column = sidebarPlacement == nil ? nil : sidebarColumnView(in: controller)
+    attach(to: column ?? controller.view)
+    // Inside the sidebar column the bar leaves with the sidebar; only the window-level bar fades.
+    let hidden =
+      rail || (column == nil && (Self.pushed || isActiveSplitSidebarHidden(in: controller)))
     if #available(iOS 18.0, *) {
       if controller.isTabBarHidden != !rail {
         controller.setTabBarHidden(!rail, animated: false)
@@ -1248,16 +1279,14 @@ final class ComposeTab: UIView, UITabBarDelegate {
       controller.additionalSafeAreaInsets.bottom = 0
     }
 
-    let sidebarPlacement = rail ? nil : expandedSidebarPlacement(for: controller, posture: posture)
     let sidebarWidth = sidebarPlacement?.width
     let isCompact = sidebarWidth == nil
-    let showsCompose = isCompact && !Self.isDuoDevice
-    let showsComposeChanged = appliedShowsCompose != showsCompose
+    let showsCompose = wantsCompose(compact: isCompact, posture: posture)
     appliedSidebarWidth = sidebarWidth
     appliedShowsCompose = showsCompose
 
     composeButton.isHidden = !showsCompose
-    tabBarTrailing.constant = showsCompose ? -64 : 0
+    tabBarTrailing.constant = showsCompose ? (isCompact ? -64 : -74) : 0
 
     if let leadingConstraint, let trailingConstraint, let widthConstraint {
       if let sidebarPlacement {
@@ -1291,12 +1320,10 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let action: WorkspaceComposeAction.Action = (
       title, systemImage, { [onPress] in onPress.callAndForget(()) }
     )
-    let wasNil = WorkspaceComposeAction.action == nil
+    let previous = WorkspaceComposeAction.action
     WorkspaceComposeAction.action = action
-    if wasNil {
+    if previous?.title != title || previous?.systemImage != systemImage {
       NotificationCenter.default.post(name: WorkspaceComposeAction.changed, object: nil)
-    } else if showsComposeChanged {
-      NotificationCenter.default.post(name: Self.chromePostureChanged, object: nil)
     }
   }
 
@@ -1335,7 +1362,12 @@ final class ComposeTab: UIView, UITabBarDelegate {
       controller: controller, title: title, systemImage: systemImage,
       selectedSystemImages: selectedSystemImages, onPress: onPress)
     current = bar
-    controller.view.addSubview(bar)
+    // A sidebar column reports a compact width to the bar inside it, whatever the window's is.
+    if #available(iOS 17.0, *) {
+      controller.registerForTraitChanges([UITraitHorizontalSizeClass.self]) {
+        [weak bar] (_: UITabBarController, _: UITraitCollection) in bar?.applyPlacement()
+      }
+    }
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
       controller.registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
@@ -1343,15 +1375,6 @@ final class ComposeTab: UIView, UITabBarDelegate {
       }
     }
     #endif
-    let leading = bar.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor, constant: 8)
-    let trailing = bar.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor, constant: -12)
-    let width = bar.widthAnchor.constraint(equalToConstant: 336)
-    let bottom = bar.bottomAnchor.constraint(equalTo: controller.view.bottomAnchor)
-    bar.leadingConstraint = leading
-    bar.trailingConstraint = trailing
-    bar.widthConstraint = width
-    bar.bottomConstraint = bottom
-    NSLayoutConstraint.activate([leading, trailing, bottom])
     bar.applyPlacement()
   }
 
@@ -1427,8 +1450,12 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let posture = Self.currentPosture()
     Self.publishPostureIfNeeded()
     let expectedSidebar = rail ? nil : controller.flatMap { expandedSidebarPlacement(for: $0, posture: posture)?.width }
-    let expectedCompose = !rail && !Self.isDuoDevice && expectedSidebar == nil
+    let expectedCompose = !rail && wantsCompose(compact: expectedSidebar == nil, posture: posture)
+    let expectedHost =
+      controller.flatMap { expectedSidebar == nil ? nil : sidebarColumnView(in: $0) }
+      ?? controller?.view
     if appliedRail != rail
+      || superview !== expectedHost
       || appliedSidebarWidth != expectedSidebar
       || appliedShowsCompose != expectedCompose
     {
@@ -1460,7 +1487,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
 }
 
 /// Shared compose action provided by TabsScreen; NavigationBarItemsView places it per device posture
-/// (Duo folded list rail, Duo unfolded detail trailing bar, or iPad detail leading bar).
+/// (Duo folded list rail, Duo unfolded landscape sidebar toolbar or hidden-sidebar detail bar,
+/// or iPad detail leading bar).
 @MainActor
 enum WorkspaceComposeAction {
   typealias Action = (title: String, systemImage: String, run: () -> Void)

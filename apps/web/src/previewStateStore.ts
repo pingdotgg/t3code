@@ -225,6 +225,8 @@ export function applyPreviewServerEvent(ref: ScopedThreadRef, event: PreviewEven
               description: event.description,
               ...(event.download === undefined ? {} : { download: event.download }),
             },
+            canGoBack: event.canGoBack ?? existing.canGoBack,
+            canGoForward: event.canGoForward ?? existing.canGoForward,
             updatedAt: event.createdAt,
           };
           const sessions = { ...current.sessions, [event.tabId]: failedSnapshot };

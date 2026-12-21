@@ -34,6 +34,7 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentSession } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -138,7 +139,7 @@ function linkedThreadRef(link: ThreadLink, messageEnvironmentId: EnvironmentId):
  * apps/mobile's useOpenThreadLink: the thread a link names opens in place where this app is
  * connected to its environment, else read-only through the linking thread's environment.
  */
-function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: ThreadLink) {
+export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: ThreadLink) {
   const ref = linkedThreadRef(link, via.environmentId);
   const state = navigation.getState();
   const step = threadLinkStep(state.routes, state.index, ref);
@@ -253,6 +254,14 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
   );
 }
 
+// The environment's own server serves T3 Code, so its thread routes open in the app.
+function readEnvironmentAppOrigins(environmentId: EnvironmentId): ReadonlyArray<string> {
+  const connection = appAtomRegistry.get(
+    environmentSession.preparedConnectionValueAtom(environmentId),
+  );
+  return connection._tag === "Some" ? [connection.value.httpBaseUrl] : [];
+}
+
 /**
  * apps/mobile's message link handling: thread links open their thread, change request links
  * their PR screen when a project here reads them, files the file viewer, other links the browser.
@@ -264,10 +273,17 @@ function openMessageLink(
   directory: string | null,
   openInspectorPreview: ((target: ThreadInspectorPreviewTarget) => void) | null,
 ) {
-  const target = messageLinkTarget(href, readEnvironmentPreviewTunnelOff(threadRef.environmentId));
+  const target = messageLinkTarget(
+    href,
+    readEnvironmentPreviewTunnelOff(threadRef.environmentId),
+    readEnvironmentAppOrigins(threadRef.environmentId),
+  );
   switch (target.kind) {
     case "thread":
       openThreadLink(navigation, threadRef, target.link);
+      return;
+    case "workflowRun":
+      navigation.push("WorkflowRun", { ...target.run, title: m(msg("Workflow")) });
       return;
     case "loopback":
       // Safari would open the phone's own localhost, so these open through the environment's tunnel.
@@ -404,9 +420,10 @@ function threadLinkMenusJson(
   }
   if (urls.size === 0) return "";
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
+  const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
   const menus = [];
   for (const [url, kindUrl] of urls) {
-    const target = messageLinkTarget(kindUrl, tunnelOff);
+    const target = messageLinkTarget(kindUrl, tunnelOff, appOrigins);
     const ids = messageLinkMenuItems(target, fileLinkPaths(target, directory, workspaceRoot));
     if (ids.length === 0) continue;
     menus.push({
@@ -425,12 +442,15 @@ function runLinkMenuAction(
   open: (url: string) => void,
 ) {
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
+  const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
   // A bare thread URL can arrive with the sentence's punctuation still on it (see the menus).
   const trimmed = url.replace(/[.,;:!?]+$/, "");
-  const written = messageLinkTarget(url, tunnelOff);
+  const written = messageLinkTarget(url, tunnelOff, appOrigins);
   const target =
-    written.kind !== "thread" && trimmed !== url && parseThreadLinkHref(trimmed) !== null
-      ? messageLinkTarget(trimmed, tunnelOff)
+    written.kind !== "thread" &&
+    trimmed !== url &&
+    parseThreadLinkHref(trimmed, appOrigins) !== null
+      ? messageLinkTarget(trimmed, tunnelOff, appOrigins)
       : written;
   switch (id as MessageLinkMenuItemId) {
     case "open-thread":
@@ -886,7 +906,7 @@ function MessageImage(props: {
   if (resolved.kind === "file-link") {
     return (
       <Pressable onPress={() => onLinkPress(resolved.href)}>
-        <Text fontSize={15} lineHeight={22} color={theme.primary}>
+        <Text fontSize={15} lineHeight={22} color={theme.variables["--color-md-link"]}>
           {resolved.label}
         </Text>
       </Pressable>
@@ -899,7 +919,7 @@ function MessageImage(props: {
 
   if (resolved.kind === "direct-video") {
     return (
-      <View layout={IMAGE_BLOCK_LAYOUT}>
+      <View layout={{ gap: IMAGE_BLOCK_LAYOUT.gap, width }}>
         <VideoFilePreview
           url={resolved.uri}
           inline
@@ -919,6 +939,7 @@ function MessageImage(props: {
         name={resolved.name}
         mimeType={resolved.mimeType}
         alt={resolved.alt}
+        width={width}
       />
     );
   }
@@ -963,11 +984,12 @@ function EnvironmentVideoEmbed(props: {
   readonly name: string;
   readonly mimeType: string;
   readonly alt: string;
+  readonly width: number;
 }) {
   const state = useAssetUrlState(props.environmentId, props.resource);
   const url = state._tag === "Success" ? state.url + props.srcFragment : null;
   return (
-    <View layout={IMAGE_BLOCK_LAYOUT}>
+    <View layout={{ gap: IMAGE_BLOCK_LAYOUT.gap, width: props.width }}>
       <VideoFilePreview url={url} inline media={{ name: props.name, mimeType: props.mimeType }} />
       <ImageCaption alt={props.alt} />
     </View>

@@ -62,27 +62,17 @@ const MODEL_MENTION_PATTERN = /(?<![^\s,(["'])model:([a-zA-Z][a-zA-Z0-9_-]*)\/([
 const SENTENCE_PUNCTUATION = ".;:!?";
 const CLOSING_BRACKETS: Readonly<Record<string, string>> = { ")": "(", "]": "[" };
 
-function countOf(text: string, char: string): number {
-  return text.split(char).length - 1;
-}
-
 // Slugs like `foo(bar)` or `GPT-6.1-Sol[1m]` keep balanced brackets; prose wrapping them does not.
 function trimModelSlug(slug: string): string {
   let end = slug.length;
-  const unmatched = new Map<string, number>();
-  while (end > 0) {
-    const last = slug[end - 1]!;
-    if (SENTENCE_PUNCTUATION.includes(last)) {
-      end -= 1;
-      continue;
-    }
-    const opening = CLOSING_BRACKETS[last];
-    if (opening === undefined) break;
-    const excess = unmatched.get(last) ?? countOf(slug, last) - countOf(slug, opening);
-    if (excess <= 0) break;
-    unmatched.set(last, excess - 1);
-    end -= 1;
+  const open: string[] = [];
+  for (let index = 0; index < end; index += 1) {
+    const char = slug[index]!;
+    const opening = CLOSING_BRACKETS[char];
+    if (char === "(" || char === "[") open.push(char);
+    else if (opening !== undefined && open.pop() !== opening) end = index;
   }
+  while (end > 0 && SENTENCE_PUNCTUATION.includes(slug[end - 1]!)) end -= 1;
   return slug.slice(0, end);
 }
 

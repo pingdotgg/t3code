@@ -29,10 +29,7 @@ const state = vi.hoisted(() => ({
   prepare: vi.fn(),
   checkout: vi.fn(),
   removeStoredMessage: vi.fn(async () => {}),
-  pendingTaskAlert:
-    vi.fn<
-      (title: string, message: string, buttons: { text: string; onPress?: () => void }[]) => void
-    >(),
+  pendingTaskConfirm: vi.fn<(request: { onConfirm: () => void }) => void>(),
   // Delivery runs commands as Effects; tests steer them with the settled results the mocks return.
   command: (Effect: typeof import("effect/Effect"), settle: (input: unknown) => unknown) => ({
     label: "command",
@@ -69,7 +66,7 @@ const state = vi.hoisted(() => ({
   },
 }));
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
-vi.mock("../components/ui/Dialog", () => ({ alert: state.pendingTaskAlert }));
+vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn(), confirm: state.pendingTaskConfirm }));
 vi.mock("./shell", () => ({ environmentShell: {} }));
 vi.mock("./session", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -206,6 +203,33 @@ const message = (overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMess
 });
 const remaining = () =>
   Object.values(appAtomRegistry.get(state.manager.queuedMessagesByThreadKeyAtom)).flat();
+const environments = workspaceConnections.environmentsAtom as unknown as Atom.Writable<
+  ReadonlyArray<{ environmentId: string; connectionState: string }>
+>;
+
+/** Opens a queued task's Delete confirmation from the pending task list and returns its Delete action. */
+function openDeleteConfirmation(queued: QueuedThreadMessage): () => void {
+  const [task] = buildPendingNewTasks({
+    queuedMessages: [queued],
+    drafts: {},
+    sendGate: {
+      connectedEnvironmentIds: new Set(),
+      operableEnvironmentIds: new Set(),
+      shellStatuses: new Map(),
+      retryingMessageIds: {},
+      heldMessageIds: {},
+    },
+  });
+  if (!task) throw new Error("Missing pending task");
+  function PendingTaskActions() {
+    usePendingTaskListActions(() => {}).confirmDeletePendingTask(task!);
+    return null;
+  }
+  renderToStaticMarkup(createElement(PendingTaskActions));
+  const confirmDeletion = state.pendingTaskConfirm.mock.lastCall?.[0].onConfirm;
+  if (!confirmDeletion) throw new Error("Missing confirmation action");
+  return confirmDeletion;
+}
 
 function setOperateGrant(environmentId: string, granted: boolean): void {
   // The mocked session atom holds the grant itself (see the ./session mock).
@@ -329,11 +353,8 @@ describe("queued PR checkout", () => {
     expect(remaining()).toEqual([queued]);
   });
 
-  it("does not deliver a pending PR task confirmed for deletion while checkout is running", async () => {
+  it("does not deliver a pending PR task deleted while checkout is running", async () => {
     const queued = queuedPullRequest();
-    const environments = workspaceConnections.environmentsAtom as unknown as Atom.Writable<
-      ReadonlyArray<{ environmentId: string; connectionState: string }>
-    >;
     const connected = [{ environmentId: "secondary", connectionState: "connected" }];
     appAtomRegistry.set(environments, [
       { environmentId: "secondary", connectionState: "disconnected" },
@@ -341,33 +362,6 @@ describe("queued PR checkout", () => {
     state.cleanups.push(() => appAtomRegistry.set(environments, connected));
     setOperateGrant("secondary", true);
     await state.manager.enqueue(queued);
-    const [task] = buildPendingNewTasks({
-      queuedMessages: remaining(),
-      drafts: {},
-      sendGate: {
-        connectedEnvironmentIds: new Set(),
-        operableEnvironmentIds: new Set(),
-        shellStatuses: new Map(),
-        retryingMessageIds: {},
-      },
-    });
-    if (!task) throw new Error("Missing pending task");
-
-    let openDeleteDialog: () => void = () => {
-      throw new Error("Pending task actions did not render");
-    };
-    function PendingTaskActions({ pendingTask }: { pendingTask: NonNullable<typeof task> }) {
-      const { confirmDeletePendingTask } = usePendingTaskListActions(() => {});
-      openDeleteDialog = () => confirmDeletePendingTask(pendingTask);
-      return null;
-    }
-    renderToStaticMarkup(createElement(PendingTaskActions, { pendingTask: task }));
-    openDeleteDialog();
-    const confirmDeletion = state.pendingTaskAlert.mock.lastCall?.[2].find(
-      ({ text }) => text === "Delete",
-    )?.onPress;
-    if (!confirmDeletion) throw new Error("Missing confirmation action");
-
     const checkoutStarted = Promise.withResolvers<void>();
     const checkout =
       Promise.withResolvers<AsyncResult.AsyncResult<typeof preparedCheckout, Error>>();
@@ -384,7 +378,7 @@ describe("queued PR checkout", () => {
     const drained = runDrain();
     appAtomRegistry.set(environments, connected);
     await checkoutStarted.promise;
-    confirmDeletion();
+    openDeleteConfirmation(queued)();
     const removed = Promise.withResolvers<void>();
     const unsubscribe = appAtomRegistry.subscribe(editingQueuedMessageIdsAtom, (ids) => {
       if (!ids[queued.messageId]) removed.resolve();
@@ -449,7 +443,7 @@ describe("queued task operation access", () => {
   });
 });
 
-describe("queued task whose launch reply is lost", () => {
+describe("queued task launches", () => {
   const queuedTask = (creation: Partial<NonNullable<QueuedThreadMessage["creation"]>> = {}) =>
     message({
       threadId: ThreadId.make("new-thread"),
@@ -464,6 +458,46 @@ describe("queued task whose launch reply is lost", () => {
         ...creation,
       },
     });
+
+  it("deletes an unsent task when the host reconnects while confirmation is open", async () => {
+    const queued = queuedTask();
+    const environment = {
+      environmentId: queued.environmentId,
+      connectionState: "connected",
+    } as const;
+    appAtomRegistry.set(environments, [{ ...environment, connectionState: "reconnecting" }]);
+    state.cleanups.push(() => appAtomRegistry.set(environments, [environment]));
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(queued);
+    const confirm = openDeleteConfirmation(queued);
+
+    // A second queued message lets us wait for the real delivery drain even if the task is held.
+    await state.manager.enqueue(
+      message({
+        messageId: MessageId.make("control"),
+        commandId: CommandId.make("control"),
+      }),
+    );
+    startDelivery();
+    const drained = runDrain();
+    appAtomRegistry.set(environments, [environment]);
+    await drained;
+
+    const deleted = Promise.withResolvers<void>();
+    const unsubscribe = appAtomRegistry.subscribe(
+      state.manager.queuedMessagesByThreadKeyAtom,
+      () => {
+        if (!remaining().includes(queued)) deleted.resolve();
+      },
+      { immediate: true },
+    );
+    confirm();
+    await deleted.promise.finally(unsubscribe);
+
+    expect(
+      appAtomRegistry.get(pendingThreadCreationOutcomesAtom)["secondary:new-thread"]?.kind,
+    ).toBeUndefined();
+  });
 
   /** The server creates the thread, but the launch reply is lost; the thread then shows up. */
   async function loseLaunchReply(queued: QueuedThreadMessage, edit?: string): Promise<void> {
@@ -638,9 +672,6 @@ describe("queued delivery timing", () => {
     setOperateGrant("secondary", true);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     state.cleanups.push(() => vi.useRealTimers());
-    const environments = workspaceConnections.environmentsAtom as unknown as Atom.Writable<
-      ReadonlyArray<{ environmentId: string; connectionState: string }>
-    >;
     const connected = [{ environmentId: "secondary", connectionState: "connected" }];
     state.cleanups.push(() => appAtomRegistry.set(environments, connected));
     await state.manager.enqueue(message());

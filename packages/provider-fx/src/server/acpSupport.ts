@@ -193,6 +193,7 @@ export function withFxSessionMode(
   return {
     ...runtime,
     start: () => activated(runtime.start()),
+    newSession: (options) => activated(runtime.newSession(options)),
     loadSession: (sessionId, options) => activated(runtime.loadSession(sessionId, options)),
     resumeSession: (sessionId, options) => activated(runtime.resumeSession(sessionId, options)),
     forkSession: (sessionId, options) => activated(runtime.forkSession(sessionId, options)),
@@ -229,7 +230,7 @@ export function withFxSessionMode(
   };
 }
 
-/** A model on one fx backend (`gateway`, `codex`, `grok`, or a configured endpoint's id). */
+/** A model on one fx backend (`gateway`, `google`, `codex`, `grok`, or a configured endpoint's id). */
 export interface FxModelChoice {
   readonly backend: string | undefined;
   readonly model: string;

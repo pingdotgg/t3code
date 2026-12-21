@@ -74,6 +74,23 @@ const isKiroIdeLauncher = Effect.fn("editor.isKiroIdeLauncher")(function* (comma
     .pipe(Effect.orElseSucceed(() => false));
 });
 
+// IDE installers put bin (idea.bat beside idea64.exe) on PATH. Launched detached, each piped
+// line of the .bat opens its own console window, so start the executable instead.
+const resolveJetBrainsWindowsLauncher = Effect.fn("editor.resolveJetBrainsWindowsLauncher")(
+  function* (command: string, env: NodeJS.ProcessEnv) {
+    const resolved = yield* resolveCommandPath(command, { env });
+    if (resolved === null) return null;
+    if (!/\.(bat|cmd)$/i.test(resolved)) return command;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    for (const name of [`${command}64.exe`, `${command}.exe`]) {
+      const executable = path.join(path.dirname(resolved), name);
+      if (yield* fs.exists(executable).pipe(Effect.orElseSucceed(() => false))) return executable;
+    }
+    return command;
+  },
+);
+
 export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(function* (
   editor: Editor,
   env: NodeJS.ProcessEnv,
@@ -108,6 +125,11 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         const resolved = (yield* Path.Path).resolve(match);
         const ide = yield* isKiroIdeLauncher(resolved);
         return Option.some({ command: resolved, baseArgs: ide ? [] : baseArgs });
+      }
+      if (platform === "win32" && editor.launchStyle === "line-column") {
+        const launcher = yield* resolveJetBrainsWindowsLauncher(command, env);
+        if (launcher !== null) return Option.some({ command: launcher, baseArgs });
+        continue;
       }
       if (yield* isCommandAvailable(command, { env })) return Option.some({ command, baseArgs });
     }

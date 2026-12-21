@@ -284,7 +284,11 @@ export function NotificationsScreen() {
           disabled={!accountLoaded || !preferencesLoaded || liveActivityUpdating}
           onChange={(value) => void onLiveActivitiesChange(value)}
         />
-        {!isSignedIn && accountLoaded && preferencesLoaded && preferences.liveActivitiesEnabled ? (
+        {/* The switch reads off until this device registers, so it cannot turn a saved preference off. */}
+        {(!isSignedIn || !deviceRegistered) &&
+        accountLoaded &&
+        preferencesLoaded &&
+        preferences.liveActivitiesEnabled ? (
           <ActionRow
             icon="bolt.circle"
             title={m(msg("Turn off Live Activity preference"))}

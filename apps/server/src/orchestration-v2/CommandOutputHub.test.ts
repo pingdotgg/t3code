@@ -43,7 +43,7 @@ const layerTest = Layer.mergeAll(
   layerTestEventSink,
   IdAllocator.layer,
   CommandOutputHub.layer.pipe(Layer.provide(Layer.merge(layerTestEventSink, layerTestStores))),
-);
+).pipe(Layer.provide(NodeCrypto.layerSecureRandom));
 
 const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),

@@ -116,6 +116,9 @@ private constructor(
   // The document already measures to its content when offered more width than it needs.
   override var hugsContent: Boolean = false
 
+  // This renderer never typesets math, so the source already shows.
+  override var literalMath: Boolean = false
+
   override var preserveSoftBreaks: Boolean = false
     set(value) {
       if (field == value) return
