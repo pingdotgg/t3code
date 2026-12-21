@@ -1290,6 +1290,16 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         const reply = Queue.take(output).pipe(
           Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))),
         );
+        yield* Queue.offer(
+          input,
+          yield* encodeJsonl(Schema.Unknown, {
+            jsonrpc: "2.0",
+            id: true,
+            method: "mcp/message",
+            params,
+          }),
+        );
+        assert.property(yield* reply, "error");
         yield* Queue.offer(input, yield* encodeMcpMessage("outer-1", params));
         assert.deepEqual(yield* reply, {
           jsonrpc: "2.0",
@@ -1335,13 +1345,14 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
           );
           yield* Queue.take(started);
         }
+        const malformed = { method: "$/cancel_request", params: { requestId: "7" } };
+        yield* Queue.offer(input, yield* encodeJsonl(Schema.Unknown, malformed));
         yield* Queue.offer(
           input,
-          yield* encodeJsonl(jsonRpcNotification("$/cancel_request", Schema.Unknown), {
-            jsonrpc: "2.0",
-            method: "$/cancel_request",
-            params: { requestId: 7 },
-          }),
+          yield* encodeJsonl(Schema.Unknown, [
+            { ...malformed, jsonrpc: "2.0", id: null },
+            { jsonrpc: "2.0", method: "$/cancel_request", params: { requestId: 7 } },
+          ]),
         );
         const reply = Queue.take(output).pipe(
           Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))),
