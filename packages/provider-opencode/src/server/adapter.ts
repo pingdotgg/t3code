@@ -23,6 +23,7 @@ import {
   type OrchestrationV2PlanStep,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRef,
+  type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
@@ -75,7 +76,10 @@ import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import {
+  makeProviderFailure,
+  makeProviderRetryTurnItem,
+} from "@t3tools/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -121,6 +125,117 @@ type TerminalTurnStatus = Extract<
   OrchestrationV2ProviderTurn["status"],
   "completed" | "interrupted" | "failed" | "cancelled"
 >;
+
+type OpenCodeRetryStatus = Extract<
+  Extract<OpenCodeEvent, { type: "session.status" }>["properties"]["status"],
+  { type: "retry" }
+>;
+
+interface ActiveOpenCodeRetry {
+  readonly retry: OrchestrationV2ProviderRetry;
+  readonly failure: OrchestrationV2ProviderFailure;
+  readonly startedAt: DateTime.Utc;
+}
+
+// OpenCode's claude-agent reports a spent Claude plan as provider.unknown with Claude's own text.
+const claudeUsageLimit = (message: string | undefined) =>
+  message !== undefined && /^You've hit your [^\n·]*\blimit\b/.test(message)
+    ? { resetAt: /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/.exec(message)?.[1] ?? null }
+    : undefined;
+
+const FREE_TIER_MONTHS: Readonly<Record<string, number>> = {
+  Jan: 1,
+  Feb: 2,
+  Mar: 3,
+  Apr: 4,
+  May: 5,
+  Jun: 6,
+  Jul: 7,
+  Aug: 8,
+  Sep: 9,
+  Oct: 10,
+  Nov: 11,
+  Dec: 12,
+};
+
+// OpenCode formats the daily free-message reset in the host's local time (for example
+// "Dec 19, 2026, 10:21 PM"), not as an epoch. The CLI can relay the same notice.
+const freeTierUsageLimit = (message: string | undefined) => {
+  if (message === undefined || !/You've used today's free messages\./iu.test(message)) {
+    return undefined;
+  }
+  const match =
+    /\bThey reset at ([A-Z][a-z]{2}) (\d{1,2}), (\d{4}), (\d{1,2}):(\d{2}) (AM|PM)\.?(?:\s|$)/u.exec(
+      message,
+    );
+  if (match === null) return { resetAt: null };
+  const month = FREE_TIER_MONTHS[match[1]!];
+  if (month === undefined) return { resetAt: null };
+  const hour = (Number(match[4]) % 12) + (match[6] === "PM" ? 12 : 0);
+  const reset = DateTime.makeZoned(
+    {
+      year: Number(match[3]),
+      month,
+      day: Number(match[2]),
+      hour,
+      minute: Number(match[5]),
+    },
+    { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+  );
+  return {
+    resetAt: Option.match(reset, {
+      onNone: () => null,
+      onSome: (date) => DateTime.formatIso(date),
+    }),
+  };
+};
+
+const withRetryResetAt = (
+  failure: OrchestrationV2ProviderFailure | undefined,
+  retryFailure: OrchestrationV2ProviderFailure | undefined,
+): OrchestrationV2ProviderFailure | undefined =>
+  failure?.class === "usage_limit" &&
+  failure.resetAt === undefined &&
+  retryFailure?.resetAt !== undefined
+    ? { ...failure, resetAt: retryFailure.resetAt }
+    : failure;
+
+const openCodeRetryFailure = (
+  status: OpenCodeRetryStatus,
+  nowMs: number,
+): Pick<ActiveOpenCodeRetry, "failure"> & { readonly retryDelayMs: number } => {
+  const message = readableProviderErrorMessage(status.message);
+  const reason = status.action?.reason;
+  const claudeLimit = claudeUsageLimit(message);
+  const freeTierLimit = freeTierUsageLimit(message);
+  const usageLimit =
+    reason === "account_rate_limit" ||
+    reason === "free_tier_limit" ||
+    claudeLimit !== undefined ||
+    freeTierLimit !== undefined ||
+    /\b(?:usage|rate)[ -]?limit\b|\btoo many requests\b|\bquota\b|\busage exceeded\b/iu.test(
+      message ?? "",
+    );
+  const next = Number.isFinite(status.next) ? status.next : nowMs;
+  const resetAt =
+    claudeLimit?.resetAt ??
+    freeTierLimit?.resetAt ??
+    (reason === "account_rate_limit" &&
+    /\b(?:will )?reset(?:s)? in\b/iu.test(message ?? "") &&
+    next > nowMs
+      ? DateTime.formatIso(DateTime.makeUnsafe(next))
+      : null);
+  return {
+    failure: makeProviderFailure({
+      message,
+      code: reason ?? null,
+      class: usageLimit ? "usage_limit" : "provider_error",
+      retryable: true,
+      resetAt,
+    }),
+    retryDelayMs: Math.max(0, Math.trunc(next - nowMs)),
+  };
+};
 
 type OpenCodeStepUsage = Pick<
   Extract<OpenCodePart, { readonly type: "step-finish" }>,
@@ -400,6 +515,7 @@ interface ActiveOpenCodeTurn {
   admissionStatusSequence: number;
   admissionSettled: Deferred.Deferred<void>;
   admissionAbortController: AbortController | null;
+  retry: ActiveOpenCodeRetry | null;
 }
 
 type OpenCodeAdmissionSignal =
@@ -1544,6 +1660,67 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           });
         });
 
+        const emitRetry = Effect.fnUntraced(function* (
+          state: OpenCodeThreadState,
+          turn: ActiveOpenCodeTurn,
+          status: "running" | TerminalTurnStatus,
+          failure?: OrchestrationV2ProviderFailure,
+        ) {
+          const retry = turn.retry;
+          const reason = failure ?? retry?.failure;
+          if (retry === null || reason === undefined) return;
+          const now = yield* DateTime.now;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: OPENCODE_PROVIDER,
+            turnItem: makeProviderRetryTurnItem({
+              driver: OPENCODE_PROVIDER,
+              failure: reason,
+              threadId: turn.threadId,
+              runId: turn.runId,
+              nodeId: turn.rootNodeId,
+              providerThreadId: state.providerThread.id,
+              providerTurnId: turn.providerTurnId,
+              itemOrdinal: itemOrdinal(turn, `terminal-failure:${turn.providerTurnId}`),
+              retry: retry.retry,
+              status,
+              startedAt: retry.startedAt,
+              updatedAt: now,
+            }),
+          });
+        });
+
+        const updateRetry = Effect.fnUntraced(function* (
+          state: OpenCodeThreadState,
+          turn: ActiveOpenCodeTurn,
+          status: OpenCodeRetryStatus,
+        ) {
+          const now = yield* DateTime.now;
+          const nowMs = DateTime.toEpochMillis(now);
+          const { failure, retryDelayMs } = openCodeRetryFailure(status, nowMs);
+          turn.retry = {
+            retry: {
+              attempt: Number.isFinite(status.attempt)
+                ? Math.max(1, Math.trunc(status.attempt))
+                : 1,
+              maxAttempts: null,
+              retryDelayMs,
+            },
+            failure,
+            startedAt: turn.retry?.startedAt ?? now,
+          };
+          yield* emitRetry(state, turn, "running");
+        });
+
+        const settleRetry = Effect.fnUntraced(function* (
+          state: OpenCodeThreadState,
+          turn: ActiveOpenCodeTurn,
+        ) {
+          if (turn.retry === null) return;
+          yield* emitRetry(state, turn, "completed");
+          turn.retry = null;
+        });
+
         // Background compaction starts from usage a running turn reports after each step.
         const reportRunningUsage = Effect.fnUntraced(function* (
           state: OpenCodeThreadState,
@@ -2522,6 +2699,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 terminal = { failure: turn.contextOverflow };
                 lastError = turn.contextOverflow.message;
               }
+              if (status === "failed" && terminal?.failure !== undefined) {
+                const failure = withRetryResetAt(terminal.failure, turn.retry?.failure);
+                if (failure !== undefined) terminal = { ...terminal, failure };
+              }
               turn.finalized = true;
               if (turn.priorWakeSettled !== null)
                 yield* Deferred.succeed(turn.priorWakeSettled, undefined);
@@ -2553,6 +2734,12 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               }
               // OpenCode can save a submitted prompt after acknowledging Stop.
               const promptDropped = status === "interrupted" && turn.unsentRootPromptId !== null;
+              yield* emitRetry(
+                state,
+                turn,
+                status,
+                status === "failed" ? terminal?.failure : undefined,
+              );
               yield* emitProviderTurn(state, turn, status, completedAt, promptDropped);
               const threadDisposition = terminal?.threadDisposition ?? "reusable";
               yield* updateProviderThread(state, {
@@ -2613,6 +2800,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                           message: sessionEntity.lastError ?? undefined,
                           class: "provider_error",
                         }),
+                      ...(turn.retry === null
+                        ? {}
+                        : { retry: turn.retry.retry, retryStartedAt: turn.retry.startedAt }),
                       threadDisposition,
                     }
                   : {
@@ -2788,6 +2978,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             admissionStatusSequence: 0,
             admissionSettled: Deferred.makeUnsafe<void>(),
             admissionAbortController: null,
+            retry: null,
           };
           state.activeTurn = turn;
           state.providerTurns.set(String(providerTurnId), providerTurn);
@@ -2985,6 +3176,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             if (!turn.isRoot) yield* projectChildUserPart(state, turn, part);
             return;
           }
+          if (part.type === "text" || part.type === "reasoning" || part.type === "tool") {
+            yield* settleRetry(state, turn);
+          }
           if (part.type === "step-finish") {
             const usage = turn.usage;
             const ownership = usage.assistantOwnershipByMessageId.get(part.messageID);
@@ -3041,6 +3235,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           ) {
             return;
           }
+          yield* settleRetry(state, turn);
           const updated = { ...current, text: current.text + event.properties.delta };
           turn.parts.set(updated.id, updated);
           yield* emitTextPart(state, turn, updated);
@@ -3372,6 +3567,13 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               }
               if (event.properties.status.type === "busy") {
                 yield* updateProviderThread(state, { status: "active" });
+                return;
+              }
+              if (event.properties.status.type === "retry") {
+                if (state.activeTurn !== null) {
+                  yield* updateProviderThread(state, { status: "active" });
+                  yield* updateRetry(state, state.activeTurn, event.properties.status);
+                }
                 return;
               }
               if (event.properties.status.type === "idle" && state.activeTurn !== null) {
@@ -4734,6 +4936,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   ? null
                   : // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Turn interruption owns prompt admission cancellation.
                     new AbortController(),
+                retry: null,
               };
               if (turn.admissionMessageId !== null)
                 turn.usage.promptMessageIds.add(turn.admissionMessageId);
