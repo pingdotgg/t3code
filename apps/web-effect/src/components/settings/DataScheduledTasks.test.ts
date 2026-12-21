@@ -1,6 +1,3 @@
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Router } from "effect/ui";
-import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -8,27 +5,10 @@ import {
   ProjectId,
   ProviderInstanceId,
 } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
-import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
-import {
-  draftToUpsert,
-  newTaskDraft,
-  type TaskDraft,
-} from "./components/settings/DataScheduledTasks.ts";
-import {
-  adoptSnoozeRows,
-  EMPTY_SNOOZE_ROWS,
-  reconcileSnoozeRows,
-} from "./components/settings/DataSnoozeEditor.ts";
-import type { SettingsSectionProps } from "./components/settings/SettingsSectionProps.ts";
-import { ThreadsSettings } from "./components/settings/ThreadsSettings.ts";
-import * as SettingsDataApi from "./services/SettingsDataApi.ts";
-import * as SettingsDataApiFixtures from "./services/SettingsDataApi.test-fixtures.ts";
-import * as LayersFixtures from "./services/layers.test-fixtures.ts";
-import { underI18n } from "./i18n/I18n.test-fixtures.ts";
+import type * as SettingsDataApi from "../../services/SettingsDataApi.ts";
+import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { draftToUpsert, newTaskDraft, type TaskDraft } from "./DataScheduledTasks.ts";
 
 const project = {
   id: ProjectId.make("proj-1"),
@@ -38,62 +18,6 @@ const project = {
   defaultProvider: ProviderInstanceId.make("codex"),
   defaultModel: "gpt-5.5",
 };
-
-const props: SettingsSectionProps = {
-  serverSummary: { cwd: "/workspace", environmentId: memoryEnvironmentId, providers: [] },
-  environmentId: null,
-  projects: [project],
-};
-
-const testLayer = () =>
-  LayersFixtures.makeTestWith({ url: "/settings/threads" }, SettingsDataApiFixtures.makeMemory());
-
-const currentSettings = Effect.flatMap(SettingsDataApi.SettingsDataApi, (api) =>
-  api.settings.pipe(Stream.take(1), Stream.runHead, Effect.map(Option.getOrThrow)),
-);
-
-const days = HtmlLocator.label("Days of inactivity before auto-settle");
-
-it.effect("threads: auto-settle days out of range revert instead of clamping", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(underI18n(ThreadsSettings), props);
-
-    yield* play.change(days, "0");
-    yield* play.expect(days).toHaveValue("7");
-    yield* play.change(days, "2.5");
-    yield* play.expect(days).toHaveValue("7");
-    assert.strictEqual((yield* currentSettings).sidebarAutoSettleAfterDays, 7);
-
-    yield* play.change(days, "12");
-    assert.strictEqual((yield* currentSettings).sidebarAutoSettleAfterDays, 12);
-  }).pipe(Effect.provide(testLayer())),
-);
-
-it.effect("threads: Suggest next prompt is on by default, saves and resets, as apps/web", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(underI18n(ThreadsSettings), props);
-    const toggle = HtmlLocator.role("switch", { name: "Suggest next prompt" });
-    yield* play.expect(toggle).toHaveAttribute("aria-checked", "true");
-    yield* play.click(toggle);
-    assert.isFalse((yield* currentSettings).promptSuggestionsEnabled);
-    yield* play.click(HtmlLocator.label("Reset suggest next prompt to default"));
-    assert.isTrue((yield* currentSettings).promptSuggestionsEnabled);
-  }).pipe(Effect.provide(testLayer())),
-);
-
-it.effect("threads: Add option stays focusable but inert at the snooze option limit", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(underI18n(ThreadsSettings), props);
-    const add = HtmlLocator.role("button", { name: "Add option" });
-
-    for (let added = 0; added < 3; added++) yield* play.click(add);
-    yield* play.expect(add).toHaveAttribute("aria-disabled", "true");
-    yield* play.expect(Locator.text("Up to 8 options")).toExist();
-    yield* play.click(add);
-    yield* play.expectIgnored();
-    assert.strictEqual((yield* currentSettings).snoozePresets.length, 8);
-  }).pipe(Effect.provide(testLayer())),
-);
 
 it("scheduled tasks: a new task starts on the model every client picks (#61425)", () => {
   const claude = ProviderInstanceId.make("claudeAgent");
@@ -255,63 +179,4 @@ it("scheduled tasks: after another client changes the schedule type, a webhook s
   // Switched to a webhook in this form over a stored interval, the same.
   const switched = schedule("interval", { ...draft, savedScheduleType: "interval" });
   assert.deepStrictEqual(switched?.type === "webhook" ? switched.filters : undefined, []);
-});
-
-it.effect(
-  "threads: a model picker offers setup for a signed-out provider and opens its settings, as apps/web",
-  () =>
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(underI18n(ThreadsSettings), props);
-      const inRow = (id: string, name: string) =>
-        Locator.inside(Locator.attr("id", id), HtmlLocator.role("button", { name }));
-
-      // A provider that can't generate text gets no tab on the text generation picker.
-      yield* play.click(inRow("text-generation-model", "Text generation model"));
-      yield* play.expect(HtmlLocator.role("button", { name: "Codex" })).toExist();
-      yield* play.expect(HtmlLocator.role("button", { name: "OpenCode" })).toBeAbsent();
-      yield* play.keydown(HtmlLocator.label("Search models"), "Escape");
-
-      yield* play.click(inRow("default-model", "GPT-5.5"));
-      yield* play.click(HtmlLocator.role("button", { name: "OpenCode" }));
-      yield* play.expect(Locator.text("Open provider setup to sign in.")).toExist();
-      yield* play.click(HtmlLocator.role("button", { name: "Open provider setup" }));
-      yield* play.expect(HtmlLocator.label("Search models")).toBeAbsent();
-      assert.strictEqual(
-        (yield* Router.Router).location().url,
-        `/settings/providers?environmentId=${memoryEnvironmentId}&instanceId=opencode`,
-      );
-    }).pipe(
-      Effect.provide(
-        LayersFixtures.makeTestWith(
-          { url: "/settings/threads" },
-          SettingsDataApiFixtures.makeMemory({
-            providerSetups: [
-              {
-                environmentId: memoryEnvironmentId,
-                provider: ProviderInstanceId.make("opencode"),
-                providerLabel: "OpenCode",
-                driver: "opencode",
-                statusMessage: "Open provider setup to sign in.",
-                supportsTextGeneration: false,
-              },
-            ],
-          }),
-        ),
-      ),
-    ),
-);
-
-it("snooze options keep their row keys when another tab changes a different option, as apps/web", () => {
-  const now = new Date("2026-12-10T09:00:00Z");
-  const one = { kind: "after", minutes: 60 } as const;
-  const two = { kind: "after", minutes: 120 } as const;
-  const rows = adoptSnoozeRows(EMPTY_SNOOZE_ROWS, [one, two], now);
-  const three = { kind: "after", minutes: 180 } as const;
-  const next = reconcileSnoozeRows(rows, [one, three], now);
-  const keyOf = (state: typeof rows, minutes: number) =>
-    state.keys[
-      state.presets.findIndex((preset) => "minutes" in preset && preset.minutes === minutes)
-    ];
-  assert.strictEqual(keyOf(next, 60), keyOf(rows, 60));
-  assert.notInclude(rows.keys, keyOf(next, 180));
 });

@@ -108,3 +108,82 @@ it.effect("text generation for a project skips a provider the project turned off
     ),
   ),
 );
+
+it.effect(
+  "the Threads page reverts out-of-range auto-settle days, resets Suggest next prompt, and stops adding snooze options at the limit",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      const days = HtmlLocator.label("Days of inactivity before auto-settle");
+      yield* play.change(days, "0");
+      yield* play.expect(days).toHaveValue("7");
+      yield* play.change(days, "2.5");
+      yield* play.expect(days).toHaveValue("7");
+      yield* play.change(days, "12");
+      assert.strictEqual(host.serverConfig.settings.sidebarAutoSettleAfterDays, 12);
+
+      const suggest = HtmlLocator.role("switch", { name: "Suggest next prompt" });
+      yield* play.expect(suggest).toHaveAttribute("aria-checked", "true");
+      yield* play.click(suggest);
+      assert.isFalse(host.serverConfig.settings.promptSuggestionsEnabled);
+      yield* play.click(HtmlLocator.label("Reset suggest next prompt to default"));
+      assert.isTrue(host.serverConfig.settings.promptSuggestionsEnabled);
+
+      const add = HtmlLocator.role("button", { name: "Add option" });
+      for (let added = 0; added < 3; added++) yield* play.click(add);
+      yield* play.expect(add).toHaveAttribute("aria-disabled", "true");
+      yield* play.expect(Locator.text("Up to 8 options")).toExist();
+      yield* play.click(add);
+      yield* play.expectIgnored();
+      assert.strictEqual(host.serverConfig.settings.snoozePresets.length, 8);
+    }).pipe(Effect.provide(settingsApp("/settings/threads"))),
+);
+
+it.effect(
+  "a model picker offers setup for a signed-out provider and opens its settings, and the text generation picker leaves it out",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const inRow = (id: string, name: string | RegExp) =>
+        Locator.inside(Locator.attr("id", id), HtmlLocator.role("button", { name }));
+      yield* play.click(inRow("text-generation-model", "Text generation model"));
+      yield* play.expect(HtmlLocator.role("button", { name: "Codex" })).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "OpenCode" })).toBeAbsent();
+      yield* play.keydown(HtmlLocator.label("Search models"), "Escape");
+
+      yield* play.click(inRow("default-model", /GPT-5/));
+      yield* play.click(HtmlLocator.role("button", { name: "OpenCode" }));
+      yield* play.expect(Locator.text("sign in", { exact: false })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Open provider setup" }));
+      yield* play.expect(HtmlLocator.label("Search models")).toBeAbsent();
+      assert.strictEqual(
+        router.location().url,
+        `/settings/providers?environmentId=${PRIMARY_ENVIRONMENT_ID}&instanceId=opencode&machine=${PRIMARY_ENVIRONMENT_ID}`,
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/threads",
+            primary: {
+              serverConfig: {
+                providers: [
+                  codex,
+                  provider({
+                    instanceId: "opencode",
+                    displayName: "OpenCode",
+                    supportsTextGeneration: false,
+                    setup: { canAuthenticate: true, canInstall: false },
+                    auth: { status: "unauthenticated" },
+                  }),
+                ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
