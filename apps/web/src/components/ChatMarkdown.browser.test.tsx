@@ -241,6 +241,9 @@ vi.mock(import("../speech/readAloud"), async () => {
 });
 
 import ChatMarkdown from "./ChatMarkdown";
+import { collectThreadFindRanges } from "./chat/threadFindHighlights";
+import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
+import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
 import {
   chatMarkdownClipboardPayload,
@@ -2064,4 +2067,28 @@ it("follows a link to a heading in a separate reply in the same pop-out", async 
   doc.querySelector("a")!.click();
   expect(popoutScroll).toHaveBeenCalledOnce();
   expect(mainScroll).not.toHaveBeenCalled();
+});
+
+it("highlights every match find counts in a reply with a rendered formula, in order", async () => {
+  setup();
+  settingsOverrides.mathRenderingEnabled = true;
+  const text = "$x^2$ then x^2.";
+  await using screen = await render(
+    <div data-timeline-row-id="row">
+      <div data-thread-find-text>
+        <ChatMarkdown cwd="/tmp/project" text={text} />
+      </div>
+    </div>,
+  );
+  await vi.waitFor(() => expect(screen.container.querySelector("svg")).not.toBeNull());
+  const counted = (searchableMessageSegments({ role: "assistant", text, streaming: false }) ?? [])
+    .map((segment) => countThreadSearchOccurrences(segment, "x^2"))
+    .reduce((sum, count) => sum + count, 0);
+  const ranges = collectThreadFindRanges(screen.container, "x^2");
+  expect(counted).toBe(2);
+  expect(ranges.map((match) => match.occurrence)).toEqual([0, 1]);
+  const formula = screen.container.querySelector("[data-markdown-math]")!;
+  expect(ranges[0]!.range.intersectsNode(formula)).toBe(true);
+  expect(ranges[1]!.range.intersectsNode(formula)).toBe(false);
+  expect(ranges[1]!.range.toString()).toBe("x^2");
 });
