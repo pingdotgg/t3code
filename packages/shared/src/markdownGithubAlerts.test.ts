@@ -44,4 +44,23 @@ describe("remarkGithubAlerts", () => {
     expect(html).not.toContain("[!NOTE]");
     expect(html).not.toContain("<br>");
   });
+
+  it("leaves escaped markers literal and still tags an ordinary alert", () => {
+    for (const markdown of [
+      "> \\[!WARNING\\]\n> Body text.",
+      "> &#91;!WARNING&#93;\n> Body text.",
+    ]) {
+      const html = renderMarkdown(markdown);
+
+      expect(html).not.toContain("data-alert");
+      expect(html).toContain("[!WARNING]");
+    }
+    expect(renderMarkdown("> [!CAUTION]\n> Body text.")).toContain('data-alert="caution"');
+    expect(renderMarkdown("- ```md\n  > \\[!WARNING\\]\n  ```\n\n> [!WARNING]\n> Real")).toContain(
+      'data-alert="warning"',
+    );
+    expect(renderMarkdown("- > ordinary\n- > &#91;!WARNING&#93;\n  > Literal")).not.toContain(
+      "data-alert",
+    );
+  });
 });

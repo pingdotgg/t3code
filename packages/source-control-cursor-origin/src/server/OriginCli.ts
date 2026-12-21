@@ -17,7 +17,10 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
-import { CURSOR_ORIGIN_GIT_HOST } from "../shared/definition.ts";
+import {
+  CURSOR_ORIGIN_GIT_HOST,
+  CURSOR_ORIGIN_REPOSITORY_PAGE_PATH,
+} from "../shared/definition.ts";
 import { retryAtFromHeader } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -91,8 +94,6 @@ export function originRepositoryPath(repository: string): string {
   return `/v1/origin/repos/${repository.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-const ORIGIN_WEB_REPOSITORY_PATH = /^\/codebase\/([^/]+\/[^/]+?)(?:\/(?:tree|blob)\/.+)?\/?$/u;
-
 const INVALID_REPOSITORY_SEGMENT = /[\s:@?#\\]/u;
 
 function normalizeOriginRepositoryPath(path: string): string | null {
@@ -132,7 +133,7 @@ export function parseOriginRepository(input: string): string | null {
     ) {
       return null;
     }
-    const webPath = ORIGIN_WEB_REPOSITORY_PATH.exec(url.pathname)?.[1];
+    const webPath = CURSOR_ORIGIN_REPOSITORY_PAGE_PATH.exec(url.pathname)?.[1];
     return webPath === undefined ? null : normalizeOriginRepositoryPath(webPath);
   }
   return normalizeOriginRepositoryPath(trimmed);
