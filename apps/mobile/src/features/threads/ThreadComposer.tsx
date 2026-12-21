@@ -5,7 +5,10 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
-import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import {
+  isSkillReloadCommand,
+  providerRunsSkillCommands,
+} from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { saveMobilePreferences } from "../../state/preferences";
@@ -1186,6 +1189,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onContextPasteStart={nativePasteSubmit.beginContextPaste}
                   acceptPendingContextPaste={voiceInput.sendPending && !composerLocked}
                   skills={composerMenu.skills}
+                  skillCommandAtStart={providerRunsSkillCommands(selectedProviderStatus?.driver)}
                   selection={composerMenu.selection}
                   dictationEdit={voiceInput.dictationEdit}
                   onChangeText={(text) => {

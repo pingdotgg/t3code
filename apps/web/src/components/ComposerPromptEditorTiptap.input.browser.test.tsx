@@ -78,6 +78,7 @@ function Composer({
   editorRef = createRef<ComposerPromptEditorHandle>(),
   placeholder = "",
   placeholderSuffix,
+  skillCommandAtStart = false,
 }: {
   value: string;
   richTextEnabled: boolean;
@@ -90,6 +91,7 @@ function Composer({
   editorRef?: ComposerPromptEditorProps["editorRef"];
   placeholder?: string;
   placeholderSuffix?: ComposerPromptEditorProps["placeholderSuffix"];
+  skillCommandAtStart?: boolean;
 }) {
   const [prompt, setPrompt] = useState({ value, cursor: value.length });
   return (
@@ -100,6 +102,7 @@ function Composer({
       richTextEnabled={richTextEnabled}
       contextRecords={new Map()}
       skills={skills}
+      skillCommandAtStart={skillCommandAtStart}
       disabled={disabled}
       placeholder={placeholder}
       placeholderSuffix={placeholderSuffix}
@@ -493,6 +496,34 @@ it("keeps unknown dollar names editable when restoring and pasting a draft", asy
   });
   expect(editor.state.doc.textContent).toBe(value.replace("$babysit", ""));
   expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
+});
+
+// regression: #58719 a leading skill command showed as text, and stayed a chip once text was typed before it
+it("chips a pasted leading skill command and unchips it once typing moves it off the start", async () => {
+  await using screen = await render(
+    <Composer value="" richTextEnabled skills={[babysit]} skillCommandAtStart />,
+  );
+  const editor = editorIn(screen.container);
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "/babysit please");
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  const skillChips = () => {
+    let count = 0;
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === "composer-skill") count += 1;
+    });
+    return count;
+  };
+  expect(skillChips()).toBe(1);
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("/babysit please");
+  await act(async () => {
+    typeText(editor, 1, 1, "Hi ");
+  });
+  expect(skillChips()).toBe(0);
+  expect(editor.state.doc.textContent).toBe("Hi /babysit please");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("Hi /babysit please");
 });
 
 // regression: #25180 Tiptap's paste rules styled the pasted text a second time

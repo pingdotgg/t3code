@@ -115,6 +115,7 @@ import {
   serializeEditorDoc,
   serializedMarkdownOffset,
   serializeSelection,
+  hasMisplacedSkillCommandChip,
   skillChipReplacements,
   splitOrLiftListItem,
   surroundSelectionWithMark,
@@ -232,6 +233,8 @@ export interface ComposerPromptEditorProps {
     | ((fragment: ComposerContextClipboardFragment) => ReadonlyMap<string, string>)
     | undefined;
   skills: ReadonlyArray<ServerProviderSkill>;
+  /** The provider runs a prompt's leading `/name` as its skill, so that command shows as a chip. */
+  skillCommandAtStart?: boolean;
   disabled: boolean;
   workspaceUnavailable?: boolean;
   placeholder: string;
@@ -481,6 +484,7 @@ const ComposerSkillExtension = Node.create({
       skillName: { default: "" },
       skillLabel: { default: "" },
       skillDescription: { default: null },
+      source: { default: null },
     };
   },
   parseHTML() {
@@ -1373,6 +1377,7 @@ function ComposerPromptEditorTiptapInner(
     buildContextClipboardFragment,
     importContextFragment,
     skills,
+    skillCommandAtStart = false,
     disabled,
     workspaceUnavailable = false,
     placeholder,
@@ -1413,6 +1418,7 @@ function ComposerPromptEditorTiptapInner(
     onPageScrollRelease,
     isPathQueryActive,
     importContextFragment,
+    skillCommandAtStart,
   }));
 
   const { environmentId } = use(ComposerContextActionsContext);
@@ -1615,7 +1621,12 @@ function ComposerPromptEditorTiptapInner(
       return true;
     }
     let text = importPastedComposerText(paste, readCallbacks().importContextFragment);
-    const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
+    // Text pasted at the prompt's start can begin with a command its provider runs as a skill.
+    const skillCommandAtStart =
+      readCallbacks().skillCommandAtStart && !onNewLine && view.state.selection.from === 1;
+    const tokens = literalText
+      ? []
+      : collectComposerPromptInlineTokens(`${text}\n`, undefined, { skillCommandAtStart });
     const isChip = (token: (typeof tokens)[number] | undefined) =>
       token?.type === "secret" ||
       token?.type === "mention" ||
@@ -1658,7 +1669,14 @@ function ComposerPromptEditorTiptapInner(
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
-        { styling: richText, blocks: !nested, literalText, literalLength, isKnownModel },
+        {
+          styling: richText,
+          blocks: !nested,
+          literalText,
+          literalLength,
+          isKnownModel,
+          skillCommandAtStart,
+        },
         (content) => {
           editorInstance
             .chain()
@@ -2130,12 +2148,20 @@ function ComposerPromptEditorTiptapInner(
         },
       },
       onUpdate: ({ editor: updated, transaction }) => {
-        // Undo can restore a chip for a skill or model the environment no longer offers.
-        if (!literalText && isHistoryTransaction(transaction)) {
+        // Undo can restore a chip for a skill or model the environment no longer offers, and any
+        // edit can move a command chip off the prompt's start, where its provider would not run it.
+        const { skillCommandAtStart } = readCallbacks();
+        if (
+          !literalText &&
+          (isHistoryTransaction(transaction) ||
+            (transaction.docChanged &&
+              hasMisplacedSkillCommandChip(updated.state.doc, skillCommandAtStart)))
+        ) {
           const stale = skillChipReplacements(
             updated.state.doc,
             skillLabelFor,
             isKnownModel,
+            skillCommandAtStart,
           ).filter(({ node }) => node.isText);
           if (stale.length > 0) {
             replaceSkillChips(updated, stale);
@@ -2336,7 +2362,12 @@ function ComposerPromptEditorTiptapInner(
       editor.view.updateState(restoredState);
       // Edits from another draft or answer were grouped last, so the next edit starts its own step.
       editor.view.dispatch(closeHistory(editor.state.tr));
-      const replacements = skillChipReplacements(editor.state.doc, skillLabelFor, isKnownModel);
+      const replacements = skillChipReplacements(
+        editor.state.doc,
+        skillLabelFor,
+        isKnownModel,
+        skillCommandAtStart,
+      );
       if (replacements.length > 0) replaceSkillChips(editor, replacements);
     };
 
@@ -2373,6 +2404,7 @@ function ComposerPromptEditorTiptapInner(
                 styling: richText,
                 literalText,
                 isKnownModel,
+                skillCommandAtStart,
               }),
             ),
             plugins: editor.state.plugins,
@@ -2392,6 +2424,7 @@ function ComposerPromptEditorTiptapInner(
                 styling: richText,
                 literalText,
                 isKnownModel,
+                skillCommandAtStart,
               }),
             ),
             plugins: editor.state.plugins,
@@ -2401,7 +2434,12 @@ function ComposerPromptEditorTiptapInner(
     } else if (previousSnapshot.value !== value) {
       saveCitationDraft(editor, previousSnapshot.value, draftKey);
       editor.commands.setContent(
-        buildDocJson(value, skillLabelFor, { styling: richText, literalText, isKnownModel }),
+        buildDocJson(value, skillLabelFor, {
+          styling: richText,
+          literalText,
+          isKnownModel,
+          skillCommandAtStart,
+        }),
         {
           emitUpdate: false,
         },
@@ -2452,6 +2490,7 @@ function ComposerPromptEditorTiptapInner(
     richText,
     skillLabelFor,
     isKnownModel,
+    skillCommandAtStart,
     value,
   ]);
 
@@ -2502,9 +2541,10 @@ function ComposerPromptEditorTiptapInner(
       editor.state.doc,
       (name) => composerSkillMeta(skills, name),
       (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
+      skillCommandAtStart,
     );
     if (replacements.length > 0) replaceSkillChips(editor, replacements);
-  }, [editor, literalText, modelKeys, skills]);
+  }, [editor, literalText, modelKeys, skillCommandAtStart, skills]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the mounted editor's visible text anchored while its DOM width changes
   useLayoutEffect(() => {
@@ -2768,6 +2808,7 @@ function insertMarkdownParagraphs(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
+    skillCommandAtStart?: boolean;
   },
   insertContent: (content: JSONContent[] | JSONContent) => void,
 ): void {

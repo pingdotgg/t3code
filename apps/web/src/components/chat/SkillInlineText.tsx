@@ -21,9 +21,12 @@ function SkillInlineText(props: {
   skills: ReadonlyArray<ProviderMentionSkill>;
   threadRef: ScopedThreadRef | undefined;
   environmentId: EnvironmentId | null;
+  skillCommandAtStart?: boolean | undefined;
 }) {
   const chips: Array<{ start: number; end: number; node: ReactNode }> = [];
-  for (const { start, end, skill, rawText } of matchInlineSkills(props.text, props.skills)) {
+  for (const { start, end, skill, rawText } of matchInlineSkills(props.text, props.skills, {
+    skillCommandAtStart: props.skillCommandAtStart,
+  })) {
     chips.push({
       start,
       end,
@@ -78,8 +81,10 @@ export function renderSkillInlineMarkdownChildren(
   skills: ReadonlyArray<ProviderMentionSkill>,
   threadRef: ScopedThreadRef | undefined,
   environmentId: EnvironmentId | null,
+  /** These children start the message, whose provider runs a leading `/name` as its skill. */
+  skillCommandAtStart = false,
 ): ReactNode {
-  return Children.map(children, (child) => {
+  return Children.map(children, (child, index) => {
     if (typeof child === "string") {
       return (
         <SkillInlineText
@@ -87,6 +92,7 @@ export function renderSkillInlineMarkdownChildren(
           skills={skills}
           threadRef={threadRef}
           environmentId={environmentId}
+          skillCommandAtStart={skillCommandAtStart && index === 0}
         />
       );
     }

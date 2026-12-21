@@ -361,6 +361,7 @@ interface MessagesTimelineProps {
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
   skills?: ReadonlyArray<ProviderMentionSkill>;
+  skillCommandAtStart?: boolean;
   runs: ReadonlyArray<HandoffTimelineRun>;
   anchorMessageId: MessageId | null;
   onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
@@ -484,6 +485,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   timestampFormat,
   workspaceRoot,
   skills = EMPTY_TIMELINE_SKILLS,
+  skillCommandAtStart = false,
   runs: runsProp,
   anchorMessageId,
   onAnchorReady,
@@ -1523,6 +1525,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     windowsHost,
     windowsDrivePaths,
     skills,
+    skillCommandAtStart,
     runs,
     activeThreadEnvironmentId,
     onRevertToTurnCount,
