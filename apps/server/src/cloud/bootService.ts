@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import { CliError } from "effect/cli";
 import { HttpClient } from "effect/http";
@@ -206,6 +207,69 @@ export function renderBootServicePlist(
     `  <string>${escapeXmlText(plan.logPath)}</string>`,
     `  <key>StandardErrorPath</key>`,
     `  <string>${escapeXmlText(plan.logPath)}</string>`,
+    `</dict>`,
+    `</plist>`,
+    ``,
+  ].join("\n");
+}
+
+const LAUNCHD_INSTALL_HANDOFF_SCRIPT =
+  'plist=$1; target=$2; shift 2; "$@"; status=$?; rm -f "$plist"; launchctl bootout "$target" >/dev/null 2>&1 || true; exit "$status"';
+
+function renderLaunchdInstallHandoffPlist(input: {
+  readonly label: string;
+  readonly target: string;
+  readonly plistPath: string;
+  readonly program: ReadonlyArray<string>;
+  readonly homeDir: string;
+  readonly environmentPath: string;
+  readonly logPath: string;
+  readonly installBinDir?: string | undefined;
+}): string {
+  return [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
+    `<plist version="1.0">`,
+    `<dict>`,
+    `  <key>Label</key>`,
+    `  <string>${escapeXmlText(input.label)}</string>`,
+    `  <key>ProgramArguments</key>`,
+    `  <array>`,
+    ...[
+      "/bin/sh",
+      "-c",
+      LAUNCHD_INSTALL_HANDOFF_SCRIPT,
+      "_",
+      input.plistPath,
+      input.target,
+      ...input.program,
+    ].map((argument) => `    <string>${escapeXmlText(argument)}</string>`),
+    `  </array>`,
+    `  <key>EnvironmentVariables</key>`,
+    `  <dict>`,
+    `    <key>HOME</key>`,
+    `    <string>${escapeXmlText(input.homeDir)}</string>`,
+    `    <key>PATH</key>`,
+    `    <string>${escapeXmlText(input.environmentPath)}</string>`,
+    ...(input.installBinDir === undefined
+      ? []
+      : [
+          `    <key>T3CODE_INSTALL_BIN_DIR</key>`,
+          `    <string>${escapeXmlText(input.installBinDir)}</string>`,
+        ]),
+    `    <key>${SERVICE_UNIT_ENV}</key>`,
+    `    <string></string>`,
+    `  </dict>`,
+    `  <key>WorkingDirectory</key>`,
+    `  <string>${escapeXmlText(input.homeDir)}</string>`,
+    `  <key>RunAtLoad</key>`,
+    `  <true/>`,
+    `  <key>KeepAlive</key>`,
+    `  <false/>`,
+    `  <key>StandardOutPath</key>`,
+    `  <string>${escapeXmlText(input.logPath)}</string>`,
+    `  <key>StandardErrorPath</key>`,
+    `  <string>${escapeXmlText(input.logPath)}</string>`,
     `</dict>`,
     `</plist>`,
     ``,
@@ -460,8 +524,7 @@ function launchdManager(input: {
       },
     ],
     // Stopping the agent from inside it kills the caller before bootstrap runs.
-    // `kickstart -k` replaces the loaded agent atomically inside launchd without unloading it.
-    // It keeps the loaded definition, so a rewritten plist (e.g. PATH) applies at the next load.
+    // `restart` does not change the plist, so `kickstart -k` replaces the loaded agent atomically.
     handoff: {
       prepare: [enable],
       restart: [
@@ -1546,14 +1609,67 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       );
       return { ...planForUnit(unit), handedOff: true };
     }
-    // Task Scheduler and launchd restart the installed service in place, so write the files as for
-    // a deferred restart while this launcher keeps running, then hand the restart to the manager.
-    const handoff =
+    if (
       installed &&
       start &&
       runningInsideService &&
-      manager.handoff !== undefined &&
-      (manager.kind === "schtasks" || (manager.kind === "launchd" && (yield* launchdJobLoaded)))
+      manager.kind === "launchd" &&
+      uid !== undefined &&
+      (yield* launchdJobLoaded)
+    ) {
+      // Stopping the agent from inside it kills this process before bootstrap runs.
+      // A one-shot launch agent runs the full install outside the service so a rewritten plist is loaded.
+      const domainTarget = `gui/${uid}`;
+      const runtimeDir = path.join(input.baseDir, "runtime");
+      const handoffId = (yield* Random.nextIntBetween(0, 0xffffffff)).toString(16).padStart(8, "0");
+      const handoffLabel = `${BOOT_SERVICE_LAUNCHD_LABEL}.install-handoff.${handoffId}`;
+      const handoffPlistPath = path.join(runtimeDir, `.install-handoff-${handoffId}.plist`);
+      yield* fs
+        .makeDirectory(runtimeDir, { recursive: true })
+        .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
+      const handoffProgram = [
+        runtimePaths.entryPath,
+        "service",
+        "install",
+        "--base-dir",
+        input.baseDir,
+        ...(options?.allowDowngrade === true ? ["--allow-downgrade"] : []),
+      ];
+      yield* fs
+        .writeFileString(
+          handoffPlistPath,
+          renderLaunchdInstallHandoffPlist({
+            label: handoffLabel,
+            target: `${domainTarget}/${handoffLabel}`,
+            plistPath: handoffPlistPath,
+            program: handoffProgram,
+            homeDir,
+            environmentPath,
+            logPath,
+            installBinDir,
+          }),
+          { mode: 0o600 },
+        )
+        .pipe(
+          Effect.mapError((cause) => new BootServiceInstallError({ cause })),
+          Effect.andThen(
+            runStep("handing the install to a one-shot launch agent", "launchctl", [
+              "bootstrap",
+              domainTarget,
+              handoffPlistPath,
+            ]),
+          ),
+          Effect.onError(() => fs.remove(handoffPlistPath, { force: true }).pipe(Effect.ignore)),
+        );
+      const unit = yield* readUnit().pipe(
+        Effect.mapError((cause) => new BootServiceInstallError({ cause })),
+      );
+      return { ...planForUnit(unit), handedOff: true };
+    }
+    // Task Scheduler restarts the task itself, so the files are written as for a deferred
+    // restart while this launcher keeps running, then the restart is handed to the manager.
+    const handoff =
+      installed && start && runningInsideService && manager.kind === "schtasks"
         ? manager.handoff
         : undefined;
     if (installed && start && handoff === undefined) {

@@ -1317,6 +1317,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         baseDir,
         statePath,
         commands,
+        invocations,
         control,
         makeService,
         markersAtStop,
@@ -1324,36 +1325,52 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       } = yield* makeHarness("darwin");
       const path = yield* Path.Path;
       const plan = yield* service.install();
+      const state = yield* fs.readFileString(statePath);
+      const unit = yield* fs.readFileString(plan.unitPath);
       const inside = yield* makeService(undefined, "1.2.4", undefined, true);
       const target = `gui/501/${BootService.BOOT_SERVICE_LAUNCHD_LABEL}`;
       const relayMarker = path.join(plan.baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
-      const handoff = [
+      commands.length = 0;
+      invocations.length = 0;
+
+      const result = yield* inside.install({ allowDowngrade: true });
+      expect(result).toMatchObject({ handedOff: true, logPath: plan.logPath });
+      expect(yield* fs.readFileString(statePath)).toBe(state);
+      expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
+      expect(commands).not.toContain(`launchctl bootout --wait ${target}`);
+      const bootstraps = invocations.filter(
+        ({ command, args }) => command === "launchctl" && args[0] === "bootstrap",
+      );
+      expect(bootstraps).toHaveLength(1);
+      const handoffPlistPath = bootstraps[0]!.args[2]!;
+      expect(handoffPlistPath).toContain(".install-handoff-");
+      const handoffPlist = yield* fs.readFileString(handoffPlistPath);
+      expect(handoffPlist).toContain(
+        `<string>${BootService.BOOT_SERVICE_LAUNCHD_LABEL}.install-handoff.`,
+      );
+      expect(handoffPlist).toContain(`<key>T3_BOOT_SERVICE_UNIT</key>\n    <string></string>`);
+      expect(handoffPlist).toContain(
+        `<string>${pinnedRuntimePaths(path, baseDir, "1.2.4", "darwin").entryPath}</string>`,
+      );
+      expect(handoffPlist).toContain(
+        `<string>--base-dir</string>\n    <string>${baseDir}</string>`,
+      );
+      expect(handoffPlist).toContain(`<string>--allow-downgrade</string>`);
+      expect(handoffPlist).toContain(`<key>KeepAlive</key>\n  <false/>`);
+      expect(handoffPlist).toContain(
+        `<key>StandardOutPath</key>\n  <string>${plan.logPath}</string>`,
+      );
+      yield* fs.remove(handoffPlistPath);
+
+      const restartHandoff = [
         `launchctl print ${target}`,
         `launchctl enable ${target}`,
         `launchctl kickstart -k ${target}`,
       ];
       commands.length = 0;
-
-      expect(yield* inside.install()).toMatchObject({ handedOff: true, logPath: plan.logPath });
-      expect(commands.filter((command) => command.startsWith("launchctl "))).toEqual(handoff);
-      expect(parseServiceState(yield* fs.readFileString(statePath))?.activeVersion).toBe("1.2.4");
-      expect(
-        (yield* fs.readFileString(
-          path.join(baseDir, "runtime", "launcher", ".install-complete"),
-        )).trim(),
-      ).toBe("1.2.4");
-      expect(
-        yield* fs.readFileString(path.join(plan.baseDir, "runtime", SERVICE_RESTART_PENDING_FILE)),
-      ).toBe("1.2.4\n");
-
-      expect(markersAtStop).toEqual([true]);
-      expect(yield* fs.exists(relayMarker)).toBe(true);
-      yield* fs.remove(relayMarker);
-
-      commands.length = 0;
       expect(yield* inside.restart).toBe("queued");
-      expect(commands).toEqual(handoff);
-      expect(markersAtStop).toEqual([true, true]);
+      expect(commands).toEqual(restartHandoff);
+      expect(markersAtStop).toEqual([true]);
       expect(yield* fs.exists(relayMarker)).toBe(true);
       yield* fs.remove(relayMarker);
       expect(markersAtPreparation).not.toContain(true);
@@ -1373,6 +1390,13 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         `launchctl enable ${target}`,
         `launchctl bootstrap gui/501 ${plan.unitPath}`,
       ]);
+      expect(control.active).toBe(true);
+
+      control.active = false;
+      commands.length = 0;
+      const fallbackInstall = yield* inside.install();
+      expect(fallbackInstall.handedOff).toBeUndefined();
+      expect(parseServiceState(yield* fs.readFileString(statePath))?.activeVersion).toBe("1.2.4");
       expect(control.active).toBe(true);
     }),
   );
