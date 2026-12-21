@@ -101,8 +101,12 @@ export function inspectorRepeatsLabel(item: OrchestrationV2TurnItem, label: stri
       return item.prompt?.trim() === text;
     case "file_search":
       return !item.results?.length && item.pattern?.trim() === text;
-    case "web_search":
-      return !item.results?.length && item.patterns?.join(", ").trim() === text;
+    case "web_search": {
+      const patterns = item.patterns ?? [];
+      // The label joins queries with ", "; the panel's one-per-line list is the only unambiguous view.
+      if (patterns.length > 1 && patterns.some((pattern) => pattern.includes(","))) return false;
+      return !item.results?.length && patterns.join(", ").trim() === text;
+    }
     default:
       return false;
   }
