@@ -559,17 +559,18 @@ export function isRelativeFilePath(path: string): boolean {
   );
 }
 
-function looksLikePosixFilesystemPath(path: string): boolean {
+function looksLikePosixFilesystemPath(path: string, hasLinePosition = false): boolean {
   if (!path.startsWith("/")) return false;
   if (POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
   if (POSITION_SUFFIX_PATTERN.test(path)) return true;
   const basename = path.slice(path.lastIndexOf("/") + 1);
+  if (hasLinePosition && basename.length > 0) return true;
   return EXTENSIONLESS_FILE_NAMES.has(basename) || FILE_EXTENSION_PATTERN.test(basename.trimEnd());
 }
 
-function looksLikeFilePath(path: string, authoredPath: string): boolean {
+function looksLikeFilePath(path: string, authoredPath: string, hasLinePosition = false): boolean {
   if (isWindowsAbsolutePath(path) || RELATIVE_PATH_PREFIX_PATTERN.test(path)) return true;
-  if (path.startsWith("/")) return looksLikePosixFilesystemPath(authoredPath);
+  if (path.startsWith("/")) return looksLikePosixFilesystemPath(authoredPath, hasLinePosition);
   if (EXTENSIONLESS_FILE_NAMES.has(path) || DOTFILE_NAME_PATTERN.test(path)) return true;
   return RELATIVE_FILE_PATH_PATTERN.test(authoredPath) || RELATIVE_FILE_NAME_PATTERN.test(path);
 }
@@ -644,7 +645,7 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
 function parseFilePathLink(path: string, hash: string, isFileUrl = false): FilePathPosition | null {
   const position = splitFilePathPosition(path, hash);
   return !ELIDED_PATH_SEGMENT_PATTERN.test(position.path) &&
-    (isFileUrl || looksLikeFilePath(position.path, path))
+    (isFileUrl || looksLikeFilePath(position.path, path, position.line !== undefined))
     ? position
     : null;
 }
@@ -1305,20 +1306,16 @@ function bareFilePath(source: string): string | null {
   // Trimming `/tmp/a/....` to `/tmp/a/` would hide its elided segment.
   if (path.endsWith("/") && source.startsWith("...", end)) return null;
   const drive = isWindowsDrivePath(path);
-  if (
-    !drive &&
-    !POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix)) &&
-    !POSITION_SUFFIX_PATTERN.test(path)
-  )
+  const hashPosition = HASH_POSITION_PATTERN.exec(path)?.[0];
+  const position = hashPosition ?? POSITION_SUFFIX_PATTERN.exec(path)?.[0];
+  if (!drive && !position && !POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix)))
     return null;
   // Prose ends a path at whitespace, so `/Users/me/Library/Application Support/...` must not link.
-  const hashPosition = HASH_POSITION_PATTERN.exec(path)?.[0];
-  const filePath = hashPosition ? path.slice(0, -hashPosition.length) : path;
+  const filePath = position ? path.slice(0, -position.length) : path;
   const basename = filePath.slice(nameStart(filePath, drive));
   if (
-    !POSITION_SUFFIX_PATTERN.test(path) &&
-    !FILE_EXTENSION_PATTERN.test(basename) &&
-    !EXTENSIONLESS_FILE_NAMES.has(basename)
+    basename.length === 0 ||
+    (!position && !FILE_EXTENSION_PATTERN.test(basename) && !EXTENSIONLESS_FILE_NAMES.has(basename))
   )
     return null;
   if (/[?#]/.test(filePath)) return null;

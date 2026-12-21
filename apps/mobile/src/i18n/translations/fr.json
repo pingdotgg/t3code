@@ -696,6 +696,7 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "En cours",
+  "7a5fe3b80532692e": "Mettre le groupe en veille",
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -707,6 +708,10 @@
     ]
   ],
   "9b51a3499fc09585": "Personnalisé…",
+  "41a56c46e2dd681d": "Désépingler le groupe",
+  "4da8560a17b4d404": "Épingler le groupe",
+  "11808094777900f8": "Rouvrir le groupe",
+  "6e8a03b314b28718": "Clore le groupe",
   "9f6b439458af058c": "Connexion",
   "6709f3d2bb833134": "Reconnexion",
   "7ca97056e5a14fad": "Hors ligne",
@@ -821,11 +826,6 @@
   "97be0bc26acbaf9b": "Impossible de déplacer le fil",
   "81e765a9d8205e0d": "Le serveur de cet environnement ne permet pas de réordonner ces fils. Mettez à jour le serveur pour les organiser.",
   "a43197fc01c3931b": "Le fil n’a pas pu être déplacé.",
-  "2c48d0c6ee3cc9ec": "maintenant",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " j"],
-  "740d0e527a516259": [["count"], " sem."],
   "b4ccae094c938f64": "Fil clos",
   "a8fc51f0b2663813": "Fil reporté",
   "01d4c303ea0528cd": "Fil désépinglé",
@@ -853,8 +853,6 @@
   "49e9fd60a80f16b4": ["État du ticket, ", ["state"]],
   "10970e64555d9978": "État du ticket",
   "dba9c00ab2c89e1a": "Auteur inconnu",
-  "1f2a1a01291a134d": ["Fermé il y a ", ["time"]],
-  "e6b4b5bdcd6e1fdd": ["Ouvert il y a ", ["time"]],
   "da726a0e478a93bd": "Modifier",
   "c250e7baa84197cf": "Ajouter des libellés",
   "f44329dc97a47c84": "aucune",
@@ -1327,7 +1325,6 @@
     " qui annule ces modifications ?"
   ],
   "f1a92226021b1db2": "Privé",
-  "635cf59a04929016": ["Mis à jour il y a ", ["time"]],
   "d87f14c8d9a1e099": "Vue d’ensemble",
   "bbb056dfb2f5537f": "Artefacts",
   "1fbb9b3b758e0d32": "Guide",
@@ -2461,6 +2458,8 @@
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "bfe8496c33b2169d": "Compactage en arrière-plan",
+  "889c35cc22f62748": "Passerelle MCP",
+  "4674823505f89562": "Les agents accèdent aux serveurs MCP HTTP via T3 Code, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
   "6bcab932555ed08c": "Les rapports sont envoyés à l'équipe T3. Un rapport demandé vous est d'abord présenté dans une carte, avec un résumé des derniers tours. Activez « Inclure la conversation » dans cette carte pour ajouter les messages des tours concernés par le rapport.",
   "e16a9dad2a2b646f": "Connectez un environnement pour essayer ses bêtas.",
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
@@ -2683,6 +2682,7 @@
   "ee3624f690dee81b": "Exécuter maintenant",
   "fd18f42dccbb6610": "Supprimer la tâche ?",
   "323911d52a848a99": "Nouvelle tâche planifiée",
+  "6c58d7f5133ae3a8": "Partir d’un exemple",
   "151c342d587d346a": "Cette tâche n’existe plus.",
   "acd51e3666266cfb": "Choisir un modèle",
   "a24d19fb446705f6": "Aucun modèle disponible",
@@ -2865,6 +2865,8 @@
   "8a0d63098b57730b": "Espace de travail par défaut",
   "87116d3aa4641da2": "Autorisations par défaut",
   "6e01051c277edcf0": "Affichage progressif des réponses",
+  "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
+  "8c876bf61f962449": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour, pour les fournisseurs qui le prennent en charge. Tab l’utilise sur le web et le bureau, Espace sur mobile. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Les fils ouverts peuvent nécessiter un redémarrage pour appliquer un changement.",
   "080216bcb7953282": "Navigateur d’aperçu",
   "cc274ca68179cb42": "Accès des agents au navigateur",
   "f10b70ce3d236ea6": "Autorise les agents à utiliser le navigateur d’aperçu intégré.",
@@ -2992,6 +2994,9 @@
   "732ee0e54c1a3a7a": "autorisations par défaut",
   "be92b27f88d00bca": "affichage progressif des réponses",
   "1bc077d73c9484de": "accès au navigateur",
+  "df8a013dbb54d56e": "suggérer le prochain prompt",
+  "a68b70b8c6e78dfc": "complétion par tab",
+  "04e194d3cc7ae81e": "saisie semi-automatique",
   "9ee8326c8132871d": "clôture automatique",
   "e3e59889b55da4b1": "automatisations",
   "d1b6ae22b856c2b1": "planification",
@@ -3215,6 +3220,12 @@
     ["environment"]
   ],
   "a30f97d7f85ecb99": "Selected",
+  "eeb001ea5e6cefc8": "Impossible de décharger le modèle",
+  "dc6f407ba5e69d41": "Modèle en mémoire",
+  "64b7380f4187297c": "Le moteur de reconnaissance vocale est occupé.",
+  "0f9626425493a0bf": "Aucun modèle vocal n’est chargé.",
+  "7a04546cd84a02fd": "Le modèle se rechargera lors de la prochaine transcription.",
+  "4e571ddcd370f1fc": "Décharger maintenant",
   "de8c535b20542f32": "Oublier",
   "c067130b3f0daf9d": ["Oublier ", ["title"]],
   "7fd64dbb5d3ef423": "Fournisseur cloud",
@@ -3552,6 +3563,7 @@
   "dd49d96a064a7fc3": "Citer dans la réponse",
   "9291d0f6e8eeb956": "Photothèque",
   "bff221736dc3a885": "Choisir des fichiers",
+  "bb79a7ca8beeecaf": "Ajouter un secret",
   "cfa7bb72203c70a8": "Ajouter une pièce jointe",
   "d6515e16e908a762": "Prendre une photo ou une vidéo",
   "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
@@ -3570,6 +3582,7 @@
   "d373676784a91203": "fermée",
   "24b2406e0c651daa": "fusionnée",
   "4dd0ee6dfdf759be": "Changer de modèle",
+  "d081e3732b61a373": "Ajouter une clé ou un mot de passe, gardé hors du chat",
   "7622fc5f36567f48": "Poser une question annexe dans une nouvelle discussion annexe",
   "fc03ea4f0b8998b7": "Identique à /side",
   "18617c48ad63b6fb": "Créer un fork depuis la dernière réponse",
@@ -4053,6 +4066,17 @@
   "e83195b8efce45d6": "La discussion annexe n’est plus disponible.",
   "9f2c6d51d49ab51c": "Impossible de définir le mode d’autorisation de la discussion annexe.",
   "ca4a81232e0343af": "Impossible d’envoyer le message de la discussion annexe.",
+  "cc40fa7b1a0a2f5b": "Enregistrer cette clé en privé ?",
+  "2cb9e12025a5b275": "Enregistrer ces clés en privé ?",
+  "be73d131bed13c80": [
+    ["names"],
+    " ressemble à une clé d’API. Enregistrez-la dans un fichier privé : le chat n’affichera que son nom. Les commandes de l’agent pourront la lire pendant 24 heures."
+  ],
+  "fc14e544fd463669": [
+    ["names"],
+    " ressemblent à des clés d’API. Enregistrez-les dans des fichiers privés : le chat n’affichera que leurs noms. Les commandes de l’agent pourront les lire pendant 24 heures."
+  ],
+  "701a74d85479226f": "Ajouter un secret",
   "f79e35cb72c72980": "Mettre en file d’attente",
   "106be1e8dc6f2be8": "Réorienter",
   "c09ec4b564598a2f": "Redémarrer",
@@ -4200,7 +4224,6 @@
   "71c5c59d780cc21a": "La transcription vocale a échoué.",
   "d5c3087874b4aaba": "Impossible d’envoyer la réponse",
   "a39bd5adbd093b60": "Vous attendent",
-  "d468c34ed4d4c170": ["demandé ", ["time"]],
   "b309ef79a47395cb": "Pourquoi, en une phrase. Elle accompagne la réponse que vous choisissez.",
   "2aba4111ef8b63ea": [["choice"], " nécessite une raison."],
   "c1b3a8d67bf48697": "Demander d’abord à l’agent",
@@ -4216,7 +4239,6 @@
   "c5b5baa12282ba8b": "Elle ne peut pas continuer tant que sa version du workflow n’est pas de nouveau enregistrée.",
   "3c1a42111c032ddc": "Elle attend que vous la repreniez.",
   "a5c7dbc7c3a4452d": "Elle réessaie d’elle-même, ou reprenez-la maintenant.",
-  "9c37dfce9fdbb448": [["workflow"], " · démarré ", ["time"]],
   "cc1e7cb932c643db": "Chargement des étapes de l’exécution…",
   "2f5a7fc2b59e90be": "Chargement de l’exécution…",
   "1560ba9b106abab6": "Impossible de charger l’exécution",
@@ -4229,9 +4251,6 @@
   "6f9212ed860d178f": "Terminé",
   "8594db67359d5fac": ["A répondu ", ["choice"]],
   "65ce18ed9e68a629": ["A répondu ", ["choice"], " : ", ["reason"]],
-  "366e81c3514df129": ["par vous, ", ["time"]],
-  "71c95a5976a3f601": ["répondu ", ["time"]],
-  "2f09590a7f4f03e3": ["par ", ["who"], ", ", ["time"]],
   "cd29db2808e23bcb": ["Retirée par ", ["by"], "."],
   "f6f26af74f5e9ec3": ["Retirée par ", ["by"], " : ", ["reason"]],
   "5cf1711f75abaf49": "Suivre en direct",
@@ -5007,6 +5026,14 @@
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
   "a5d0450a81e31cfa": "Collez le secret",
+  "2006d0a0a9f8ebcb": "Nom",
+  "8952c7b5414527c2": "Ajouter au message",
+  "6ea1dcffff0db492": "Ce message contient déjà une clé portant ce nom.",
+  "f5a4f5ff72463432": "Utilisez des lettres, des chiffres et des tirets bas, en commençant par une lettre ou un tiret bas.",
+  "045c9363e47784ef": "Impossible d’enregistrer le secret. Réessayez.",
+  "3e18133e696d7e8c": "Coller comme texte",
+  "f68ff0d3f701cb10": "Enregistrer en privé",
+  "be8d454af1a073e6": "La clé a été retirée de votre brouillon. Collez-la à nouveau pour réessayer.",
   "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
   "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
   "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
@@ -7211,6 +7238,9 @@
   "b069ded57ef01684": "Relire les textes d’accueil",
   "01f591cca48d38b4": "Passer l’éditeur à la nouvelle API",
   "10205cfa484b5416": "Comprendre pourquoi la barre latérale saute quand on redimensionne la fenêtre en vue partagée",
+  "d6064ab3de2ceb9b": "Oublier cette tentative d’envoi ?",
+  "95f6e6eb39eb739a": "La remise n’est pas confirmée. Le message d’origine peut encore arriver.",
+  "5862b59a59f2ffb3": "Votre brouillon restera ici. Si vous oubliez cette tentative, un nouvel envoi ouvrira une autre discussion parallèle.",
   "df4fdf30955a7955": "Compactage avant l’expiration du cache…",
   "01072a167f10eb08": "Compactage…",
   "cd7b04b6cf312a8e": "Compacté automatiquement avant l’expiration du cache",
@@ -8200,8 +8230,8 @@
   "dd07bcf545851ad4": "Impossible d’envoyer les commentaires à OpenAI",
   "b194c0c461e28712": ["Commentaires envoyés à OpenAI.\n\nID du fil : `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Impossible d’envoyer les commentaires à OpenAI.\n\n", ["errorMessage"]],
-  "7c3356f5c9b20257": "<1 min",
   "99176868269d7231": "Plus",
+  "945d51eefb352167": "Un invité a envoyé un message à ce fil. Consultez-le avant de reporter le fil.",
   "9d8419ae066f8832": "Réordonner",
   "912fa18b4e5bb780": "Rouvrir",
   "1fd83569bffef27c": "Annuler le report",
@@ -10728,6 +10758,8 @@
   "fd9d2ae3840573a0": "L’enregistrement et le partage de fichiers ne sont pas disponibles sur cet appareil.",
   "5190febb53736f24": "Impossible d’ouvrir la feuille de partage. Réessayez.",
   "b90994319a7ac242": "Aucune app de cet appareil ne peut afficher ce format. Enregistrez-le ou partagez-le pour l’ouvrir ailleurs.",
+  "624eea0e74492d5d": "Ce fichier s’ouvre dans la visionneuse de fichiers.",
+  "6d55f7af5d5b5d2c": "Ouvrir",
   "cca98c0d56cffc58": "Le fichier n’a pas pu être ouvert. Vérifiez la connexion et réessayez.",
   "4d258e6c91caf3af": "Impossible de télécharger la pièce jointe. Vérifiez la connexion et réessayez.",
   "9767cd85f2cdc1fd": "Impossible de préparer la pièce jointe pour le partage.",
@@ -10850,6 +10882,7 @@
   "3326a14ee3ac5341": "Ajouter à la discussion",
   "3751256d2cd6d469": "Copier le chemin complet",
   "a8d56811af708de0": "Copier le chemin relatif",
+  "0a669d9783403000": "Ouvrir le diff",
   "e3c66e03f487e479": "Copier l’URL",
   "dc739255cb39d311": "Ouvrir dans la visionneuse de fichiers",
   "bfea4e1c08096661": "Enregistrement de la vidéo…",
@@ -11597,22 +11630,6 @@
   "c8d9ad531533cb32": ["Pull request ", ["number"], " ", ["status"], ", ", ["title"]],
   "ef739f0494c3851b": ["Ouvrir le fil ", ["title"]],
   "ccb1bd8c7385aa66": "Chargement du ticket",
-  "dd9fcfe87ea82d44": [
-    "Fermé il y a",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "a2660cb34c30e67d": [
-    "Ouvert il y a",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "115e0df4e8da2704": "Assignés",
   "7dd58ad67a6de5ba": "personne",
   "325276a3fe4e9d12": "Pull requests associées",
@@ -11928,14 +11945,6 @@
   ],
   "14ef7f4326f2df8f": "Recharger les fichiers restants",
   "129a5cce3c991555": "Aucune activité ne correspond à ces filtres.",
-  "eee7d2e73ea2c1eb": [
-    "Mis à jour il y a",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "624da266e73f125b": "Sélectionnez une ligne actuelle, puis choisissez « Déplacer le brouillon sur cette ligne » dans son menu.",
   "8731a3896978fa9f": "La branche a changé. Rechargez avant d’ajouter des commentaires de ligne.",
   "099f09dc56979b98": "Chargement d’autres fichiers…",
@@ -12378,6 +12387,7 @@
       "v": "v"
     }
   ],
+  "a36c546f930bd744": "Partir d’un exemple",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Utilisez le filtre ci-dessus pour sélectionner un environnement connecté.",
   "5debd2174f396089": "Les checkouts de projet sélectionnés utilisent des valeurs différentes",
@@ -12573,6 +12583,7 @@
   ],
   "43c5fbd02c6f330a": "Afficher moins",
   "918cd5477d0c0e9b": "Afficher le message complet",
+  "8d152cc8a5489b5d": "Valeur",
   "4be158f9c86c2b99": "Aucune mention correspondante.",
   "9202658afc17a39b": "Aucun skill trouvé.",
   "4381c94345c4140e": "Aucune commande correspondante.",
@@ -13488,14 +13499,6 @@
   "136e886dfbe5951a": "L’enregistreur vocal n’est pas prêt. Réessayez.",
   "8aa3e3ac3bbc5255": "Mettez à jour T3 Code pour transcrire dans un environnement.",
   "60fbd9ca94b40a70": ["Raison pour ", ["title"]],
-  "5609160185fd6322": [
-    "question posée",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "15cf3d003cde7ed7": [
     {
       "i": 1,
@@ -13504,47 +13507,6 @@
     " nécessite une raison."
   ],
   "9de4e24c9273b496": "Cette connexion peut lire les exécutions, mais pas y répondre.",
-  "de0fac3298075778": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · démarrée",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4706e84535c91ec9": [
-    "par vous,",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "182751b6ee839a4a": [
-    "répondue",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "9697d26849df3c8d": [
-    "par ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f86e230035fbc5eb": "Filtrer les tickets",
   "34bb3200495d37ad": "Filtrer les pull requests",
   "51e4c77f8ed218f0": [
@@ -13751,7 +13713,6 @@
     ["version"]
   ],
   "e126665a344fb619": ["Vu depuis ", ["observed"]],
-  "ae12614ead202764": ["Demandé ", ["time"]],
   "7edc09b5a4d33940": "Ajoutez-la uniquement si la machine affiche ce code.",
   "e302302d2510a1fc": "En attente de la connexion de la machine",
   "b62ac288a6997417": "La clé de cette demande ne correspond pas. Refusez-la.",
@@ -13781,6 +13742,9 @@
   "2538540e3b2f58ed": "Activer la barre latérale classique",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "016a8894ec3445da": "Dissocier les fils",
+  "dabce79473702a2b": "Réactiver le groupe",
+  "eb14d290369ac632": "Mettre le groupe en veille…",
+  "4c8a1ee83d5e3939": "Impossible de mettre le groupe en veille",
   "0d3c18666db35887": ["Actions du groupe ", ["name"]],
   "f5deed8066f7edd5": "Déplacer vers le groupe",
   "56b266bf0bdd0a1c": "Ajouter au groupe",
@@ -13911,6 +13875,135 @@
   "e86e515f1ecc08b7": "Cette session d’environnement a été révoquée. Appairez cet appareil à nouveau pour rétablir l’accès.",
   "efe351f7ec99eea8": "Impossible de lire cette réponse.",
   "15dd6ee655517763": "Impossible de reprendre la lecture.",
+  "e91952ce5869d80c": "maintenant",
+  "a97d902d2ae15d65": [["count"], " min"],
+  "0cb3ef0a31d378bd": [["count"], " h"],
+  "1c5bbc27975de5fd": [["count"], " j"],
+  "b14f3ea04823081f": "à l’instant",
+  "e8218ab1e3f848fe": ["il y a ", ["count"], " min"],
+  "2ca22ce96f00d9a1": ["il y a ", ["count"], " h"],
+  "fa500368c74b6c98": ["il y a ", ["count"], " j"],
+  "72cd46bcad05b934": "il y a",
+  "9f42ea1a264a99bd": [
+    "Ouvert ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Fermé ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Mis à jour ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Demandé ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "demandé ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "répondu ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "par vous, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "par ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · démarré ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
   "a64fc1719e73c34e": "Lire à partir d'ici",
   "96596a9c1cf43dcc": "Impossible de lire à voix haute",
   "728880184d08afe6": [["speed"], "×"],
@@ -14346,6 +14439,15 @@
   "a49146194dd37d55": "Attend la fin du tour en cours, puis démarre un nouveau tour.",
   "db00c929f2ff47c0": "Réorienter ou démarrer",
   "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
+  "e28153207f21dbf5": "Tous les jours à 02:00",
+  "c7ad0565a997b609": "Vérification nocturne des dépendances",
+  "a9578aef80c2bf95": "Mettre à jour les dépendances obsolètes et ouvrir une PR si les tests passent.",
+  "e8026bc1ecebaeb9": "En semaine à 09:30",
+  "6e3e60deba762662": "Trier les nouvelles issues",
+  "4d9fd9a664938601": "Étiqueter et résumer les issues ouvertes depuis hier.",
+  "3a213909e52af774": "Toutes les 6 heures",
+  "6cb54d08789d796f": "Surveiller les tests instables",
+  "0b56144cfba079e9": "Relancer la suite instable et signaler les tests qui ont échoué deux fois.",
   "ed38905fcb789a13": [
     "Votre session sur ",
     ["targetName"],
@@ -14595,5 +14697,6 @@
   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
-  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+  "69b9a667f6add019": ["Référence dans ", ["source"]]
 }

@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
+  branchChangesStatusRevision,
   revisionedQuery,
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -89,17 +90,16 @@ export function useReviewSections(input: {
       ? vcsEnvironment.status({ environmentId, input: { cwd: selectedThreadCwd } })
       : null,
   );
-  const workingTreeQuery = diffPreviewQuery("working-tree");
-  const statusRevision = workingTreeStatusRevision(gitStatus.data);
-  const workingTreePreview = useEnvironmentQuery(
-    workingTreeQuery &&
-      revisionedQuery(
-        workingTreeQuery,
-        null,
-        statusRevision === undefined ? {} : { detail: statusRevision },
-      ),
-  );
-  const branchPreview = useEnvironmentQuery(diffPreviewQuery("branch-range"));
+  const statusRevisionedPreview = (kind: ReviewGitSectionKind) => {
+    const query = diffPreviewQuery(kind);
+    const detail =
+      kind === "working-tree"
+        ? workingTreeStatusRevision(gitStatus.data)
+        : branchChangesStatusRevision(gitStatus.data);
+    return query && revisionedQuery(query, null, detail === undefined ? {} : { detail });
+  };
+  const workingTreePreview = useEnvironmentQuery(statusRevisionedPreview("working-tree"));
+  const branchPreview = useEnvironmentQuery(statusRevisionedPreview("branch-range"));
   const lastGitSections = useAtomValue(
     environmentId !== undefined && selectedThreadCwd !== null
       ? lastReviewGitSectionsAtom(environmentId, selectedThreadCwd)
