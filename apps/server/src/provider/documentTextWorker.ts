@@ -2088,7 +2088,7 @@ function xml(
     ) {
       const mark =
         node.name === "checkbox"
-          ? (node.attrs["current-state"] ?? node.attrs.state) === "checked"
+          ? node.attrs["current-state"] === "checked"
             ? "☒"
             : "☐"
           : XML_SCHEMA_TRUE.test(node.attrs["current-selected"] ?? "")
