@@ -11,13 +11,12 @@ export interface ConnectionsOptions {
 
 /**
  * The page's other live state, held open with nothing to report (server lifecycle, device state,
- * terminals, auth access, scheduled tasks), terminal closes, and the server's peer links.
+ * terminals, scheduled tasks), terminal closes, and the server's peer links.
  */
 export const install = (ctx: ServerContext, options: ConnectionsOptions = {}) => {
   subscription(ctx.host, WS_METHODS.subscribeServerLifecycle);
   subscription(ctx.host, WS_METHODS.subscribeDeviceState);
   subscription(ctx.host, WS_METHODS.subscribeTerminalMetadata);
-  subscription(ctx.host, WS_METHODS.subscribeAuthAccess);
   const terminalCloses = answer(ctx.host, WS_METHODS.terminalClose, () => undefined);
   subscription(ctx.host, WS_METHODS.scheduledTasksSubscribe, () => [{ tasks: [] }]);
   const peerLinkNameReads = answer(ctx.host, WS_METHODS.peerLinksNames, () => ({

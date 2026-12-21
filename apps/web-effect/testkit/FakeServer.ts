@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/testkit/Wire";
 import type * as Effect from "effect/Effect";
 
+import * as Access from "./server/Access.ts";
 import * as Attachments from "./server/Attachments.ts";
 import * as Commands from "./server/Commands.ts";
 import * as Connections from "./server/Connections.ts";
@@ -70,6 +71,7 @@ export interface FakeServerOptions {
   readonly issues?: Issues.IssuesOptions;
   readonly workflows?: Workflows.WorkflowsOptions;
   readonly projects?: Projects.ProjectsOptions;
+  readonly access?: Access.AccessOptions;
   readonly diagnostics?: Diagnostics.DiagnosticsOptions;
   readonly connections?: Connections.ConnectionsOptions;
   readonly previews?: Previews.PreviewsOptions;
@@ -203,6 +205,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     workflows: Workflows.install(ctx, options.workflows),
     diagnostics: Diagnostics.install(ctx, options.diagnostics),
     projects: Projects.install(ctx, shell, options.projects),
+    access: Access.install(ctx, options.access),
     connections: Connections.install(ctx, options.connections),
     previews: Previews.install(ctx, options.previews),
     guests: Guests.install(ctx, shell, threads),
