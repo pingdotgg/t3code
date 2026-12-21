@@ -190,18 +190,18 @@ export const pinnedRemoteConfig = Effect.fnUntraced(function* (
   alias: string,
   remote:
     | { readonly name: string; readonly key: "url" | "pushurl" }
-    | { readonly uploadPack: string | null },
+    | { readonly settings: ReadonlyMap<string, string> },
 ) {
   const entries: Array<readonly [string, string]> = [[`url.${url}.insteadOf`, alias]];
-  if ("uploadPack" in remote && remote.uploadPack !== null) {
-    entries.push([`remote.${alias}.uploadpack`, remote.uploadPack]);
+  if ("settings" in remote) {
+    for (const [key, value] of remote.settings) entries.push([`remote.${alias}.${key}`, value]);
   }
   const env = gitConfigEntriesEnv(
     yield* HostProcess.Environment,
     entries,
     yield* HostProcess.Platform,
   );
-  if ("uploadPack" in remote) return { env, args: [] };
+  if ("settings" in remote) return { env, args: [] };
   const key = `remote.${remote.name}.${remote.key}`;
   return {
     env: { ...env, T3_REMOTE_RESET: "", T3_REMOTE_ALIAS: alias },

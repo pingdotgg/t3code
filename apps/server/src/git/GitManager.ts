@@ -61,6 +61,7 @@ import {
   sanitizeBranchFragment,
   sanitizeFeatureBranchName,
 } from "@t3tools/shared/git";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import {
   type ChangeRequestTerminology,
@@ -3161,25 +3162,42 @@ export const make = Effect.gen(function* () {
     return url;
   });
 
-  const readRemoteUploadPack = Effect.fn("GitManager.readRemoteUploadPack")(function* (
+  const readRemoteTransport = Effect.fn("GitManager.readRemoteTransport")(function* (
     cwd: string,
     remote: string,
+    url: string,
   ) {
-    const result = yield* gitCore.execute({
-      operation: "GitManager.readRemoteUploadPack",
-      cwd,
-      args: ["config", "-z", "--get", `remote.${remote}.uploadpack`],
-      allowNonZeroExit: true,
-    });
-    if (result.exitCode === 1) return null;
-    if (result.exitCode !== 0 || result.stdoutTruncated || !result.stdout.endsWith("\0")) {
-      return yield* new GitManagerError({
-        operation: "createPullRequest",
-        cwd,
-        detail: "Could not read the selected remote's upload-pack command.",
-      });
+    // Only git config honors GIT_CONFIG. Read the same settings as ls-remote.
+    const env: NodeJS.ProcessEnv = { GIT_CONFIG: undefined };
+    if ((yield* HostProcess.Platform) === "win32") {
+      for (const name in yield* HostProcess.Environment) {
+        if (name.toUpperCase() === "GIT_CONFIG") env[name] = undefined;
+      }
     }
-    return result.stdout.slice(0, -1);
+    const settings = new Map<string, string>();
+    const keys = /^https?:\/\//i.test(url)
+      ? ["uploadpack", "proxy", "proxyauthmethod"]
+      : ["uploadpack"];
+    for (const key of keys) {
+      const result = yield* gitCore.execute({
+        operation: "GitManager.readRemoteTransport",
+        cwd,
+        env,
+        args: ["config", "-z", "--get", `remote.${remote}.${key}`],
+        allowNonZeroExit: true,
+      });
+      if (result.exitCode === 1) continue;
+      if (result.exitCode !== 0 || result.stdoutTruncated || !result.stdout.endsWith("\0")) {
+        return yield* new GitManagerError({
+          operation: "createPullRequest",
+          cwd,
+          detail: "Could not read the selected remote's transport settings.",
+        });
+      }
+      // An explicitly empty proxy disables the inherited HTTP proxy.
+      settings.set(key, result.stdout.slice(0, -1));
+    }
+    return settings;
   });
 
   const verifyPublishedPrHead = Effect.fn("GitManager.verifyPublishedPrHead")(function* (
@@ -3205,7 +3223,7 @@ export const make = Effect.gen(function* () {
           alias,
           named
             ? { name: remote, key: "url" }
-            : { uploadPack: yield* readRemoteUploadPack(cwd, remote) },
+            : { settings: yield* readRemoteTransport(cwd, remote, url) },
         );
         if (!named) remote = alias;
       }
