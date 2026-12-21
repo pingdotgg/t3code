@@ -2868,7 +2868,7 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
       const xhtmlHeading = /^h[1-6]$/.test(child.name);
       const level =
         child.name === "h"
-          ? Number(child.attrs["outline-level"]) || 1
+          ? Math.max(1, Number(child.attrs["outline-level"]) || 1)
           : xhtmlHeading
             ? Number(child.name[1])
             : (child.wordOutlineHeadingLevel ??
