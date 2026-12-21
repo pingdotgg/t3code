@@ -652,6 +652,21 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     [
+      '  /w/my dir/l.py:2:10 - error: Type "Literal[\'a\']" is not assignable to declared type "int"',
+      "/w/my dir/l.py:2:10",
+    ],
+    [
+      '  /w/my dir/l.py:1:8 - warning: Import "yaml" could not be resolved from source',
+      "/w/my dir/l.py:1:8",
+    ],
+  ])("opens the spaced file of the pyright diagnostic %j at its position", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 2, end: 2 + text.length }]);
+  });
+
+  it.each([
+    [
       "my dir/Dockerfile:1 DL3006 warning: Always tag the version of an image explicitly",
       "my dir/Dockerfile:1",
       ["dir/Dockerfile:1"],
