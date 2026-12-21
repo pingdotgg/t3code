@@ -255,7 +255,7 @@ export function ThreadWorkspaceSheet() {
                 paddingBottom: 12,
               }}
             >
-              <Icon name="folder" size={18} color={theme.iconMuted} />
+              <Icon name="text.bubble" size={18} color={theme.iconMuted} />
               <Text fontSize={15} fontWeight="medium" color={theme.foreground} layout={{ flex: 1 }}>
                 {m(msg("No project"))}
               </Text>

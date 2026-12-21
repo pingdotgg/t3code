@@ -307,6 +307,16 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("hides media in a comment after many short paragraphs with any line ending", () => {
+    const old = "https://example.org/old.mp4";
+    for (const eol of ["\n", "\r"]) {
+      const paragraphs = Array.from({ length: 400 }, () => "text <!").join(eol + eol);
+      const body = `${paragraphs}${eol}${eol}Prose <!--${eol}${old}${eol}-->`;
+      const media = split(body).filter((segment) => segment.kind === "attachment");
+      expect(media, JSON.stringify(eol)).toEqual([]);
+    }
+  });
+
   it("settles a comment without spending the parse budget of a later code span", () => {
     const old = "https://example.org/old.mp4";
     const opener = String.raw`Preview \<!--`;
@@ -511,8 +521,43 @@ describe("change request media urls", () => {
     ["/api/attachments/attach_1", "https://git.cafe/api/attachments/attach_1"],
     ["docs/a.png", "docs/a.png"],
   ])("resolves %s against the forge", (url, expected) => {
-    expect(resolveChangeRequestMediaUrl(url, "https://git.cafe/pingdotgg/t3code/pulls/31251")).toBe(
-      expected,
-    );
+    const changeRequest = {
+      provider: "gitcafe",
+      url: "https://git.cafe/pingdotgg/t3code/pulls/31251",
+    };
+    expect(resolveChangeRequestMediaUrl(url, changeRequest)).toBe(expected);
+  });
+
+  // regression: GitLab's project-relative `/uploads/<secret>/<name>` resolved against the origin
+  it.each([
+    [
+      `/uploads/${"0".repeat(32)}/shot.png`,
+      `https://gitlab.example.com/group/Sub/app/uploads/${"0".repeat(32)}/shot.png`,
+    ],
+    ["/-/project/42/uploads/x/a.png", "https://gitlab.example.com/-/project/42/uploads/x/a.png"],
+  ])("resolves GitLab's %s against the project", (url, expected) => {
+    const changeRequest = {
+      provider: "gitlab",
+      url: "https://gitlab.example.com/group/Sub/app/-/merge_requests/7",
+    };
+    expect(resolveChangeRequestMediaUrl(url, changeRequest)).toBe(expected);
+  });
+
+  it("lifts a video GitLab writes as an image, for clients whose image view cannot play it", () => {
+    const upload = (name: string) => `/uploads/${"0".repeat(32)}/${name}`;
+    const project = "https://gitlab.example.com/group/app";
+    const changeRequest = { provider: "gitlab", url: `${project}/-/merge_requests/7` };
+    const body = `![clip](${upload("clip.mp4")})\n\n![shot](${upload("shot.png")})`;
+    expect(
+      splitPullRequestBody(
+        body,
+        () => [],
+        (url) => resolveChangeRequestMediaUrl(url, changeRequest),
+      ),
+    ).toMatchObject([
+      { kind: "attachment", media: "video", label: "clip", url: project + upload("clip.mp4") },
+      { kind: "markdown", text: `![shot](${upload("shot.png")})` },
+    ]);
+    expect(splitPullRequestBody(body, () => [])).toMatchObject([{ kind: "markdown", text: body }]);
   });
 });

@@ -24,7 +24,8 @@ const CHANGE_REQUEST_REFERENCE =
 // Forgejo and Gitea run on any hostname, possibly mounted below a path.
 const CHANGE_REQUEST_PATH = /^\/([^/]+(?:\/[^/]+)+)\/pulls\/(\d+)(?:\/|$)/u;
 // Forgejo reserves `-` as a repository name, and GitLab ends a project path with `/-/commit/`.
-const COMMIT_PATH = /^\/([^/]+(?:\/[^/]+)*\/(?!-\/)[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
+const COMMIT_PATH =
+  /^\/([^/]+(?:\/[^/]+)*\/(?!-\/)[^/]+)\/(?:commit|pulls\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+(?:\/[^/]+)+)\/issues\/(\d+)(?:\/|$)/u;
 const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u;
 
@@ -116,6 +117,8 @@ export const definition = defineSourceControl({
   },
   changeRequestActions: new Set([
     "merge",
+    "ready",
+    "draft",
     "close",
     "reopen",
     "update-branch",

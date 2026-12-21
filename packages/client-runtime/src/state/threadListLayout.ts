@@ -8,6 +8,8 @@ import {
   threadGroupCollapsed,
   threadGroups,
   threadGroupPullRequestCount,
+  pinnedThreadsByGroup,
+  threadGroupPinTargets,
 } from "./threadGroups.ts";
 import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
 import {
@@ -20,6 +22,7 @@ import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
+import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
@@ -88,41 +91,6 @@ export type ThreadListMenuGroup<A> =
       image: string;
       subactions: ThreadListMenuGroup<A>[];
     };
-
-type ElapsedTime = { readonly unit: "now" | "minutes" | "hours" | "days"; readonly count: number };
-
-function elapsedTime(timestamp: number, nowMs: number): ElapsedTime {
-  if (Number.isNaN(timestamp)) return { unit: "now", count: 0 };
-  const deltaSeconds = Math.max(0, Math.floor((nowMs - timestamp) / 1000));
-  if (deltaSeconds < 60) return { unit: "now", count: 0 };
-  const deltaMinutes = Math.floor(deltaSeconds / 60);
-  if (deltaMinutes < 60) return { unit: "minutes", count: deltaMinutes };
-  const deltaHours = Math.floor(deltaMinutes / 60);
-  if (deltaHours < 24) return { unit: "hours", count: deltaHours };
-  return { unit: "days", count: Math.floor(deltaHours / 24) };
-}
-
-function formatElapsedTime({ unit, count }: ElapsedTime, resolve: M): string {
-  switch (unit) {
-    case "now":
-      return resolve(msg({ context: "compact elapsed time, under one minute" })`<1m`);
-    case "minutes":
-      return resolve(msg({ context: "compact elapsed minutes" })`${{ count: String(count) }}m`);
-    case "hours":
-      return resolve(msg({ context: "compact elapsed hours" })`${{ count: String(count) }}h`);
-    case "days":
-      return resolve(msg({ context: "compact elapsed days" })`${{ count: String(count) }}d`);
-  }
-}
-
-/** Compact elapsed time for list rows: "<1m", "5m", "3h", "2d". */
-export function relativeTime(
-  input: string,
-  nowMs: number = Date.now(),
-  resolve: M = mSource,
-): string {
-  return formatElapsedTime(elapsedTime(Date.parse(input), nowMs), resolve);
-}
 
 export const threadListInboxReturns = createInboxReturnTracker();
 
@@ -613,6 +581,103 @@ export interface ThreadListGroupHeading {
   readonly sharedWakeAt: string | null;
   /** The machines of the threads under the heading, sorted. */
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  /** `<environment id>:<thread id>` of the threads under the heading, also while collapsed. */
+  readonly threadKeys: ReadonlyArray<string>;
+}
+
+export type ThreadGroupHeadingAction = "pin" | "settle" | "snooze" | "wake";
+
+export type ThreadGroupHeadingActionPlan =
+  | {
+      readonly kind: "pin" | "unpin" | "settle" | "unsettle" | "snooze" | "unsnooze";
+      readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+    }
+  /** A thread under the heading cannot snooze yet, so the group keeps its threads together. */
+  | {
+      readonly kind: "cannot-snooze";
+      readonly thread: EnvironmentThreadShell;
+      /** Why, for the alert. */
+      readonly reason: string;
+    };
+
+// The order canSnooze checks in: what waits on the user, then a guest's message, then a turn starting.
+function snoozeBlockedReason(thread: EnvironmentThreadShell) {
+  const request = thread.source?.pendingRuntimeRequest;
+  if (
+    thread.hasPendingApprovals ||
+    thread.pendingSubagentRequest != null ||
+    (request != null && request.kind !== "user_input")
+  ) {
+    return msg("This thread is waiting on you. Respond to the pending request before snoozing it.");
+  }
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
+    return msg("A guest sent this thread a message. Review it before snoozing the thread.");
+  }
+  return msg("This thread is still starting a turn. Try again once it's running.");
+}
+
+/** Which of a group heading's menu items this connection may use on every machine under it. */
+export function threadGroupHeadingPermissions(input: {
+  readonly heading: Pick<ThreadListGroupHeading, "environmentIds">;
+  readonly canOperate: (environmentId: EnvironmentId) => boolean;
+  /** Settle, snooze and their undo, which a triage-only connection may also do. */
+  readonly canTriage: (environmentId: EnvironmentId) => boolean;
+  readonly pinningEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
+}) {
+  const every = (allowed: (environmentId: EnvironmentId) => boolean) =>
+    input.heading.environmentIds.every(allowed);
+  return {
+    canEdit: every(input.canOperate),
+    canPin: every((id) => input.canOperate(id) && input.pinningEnvironmentIds.has(id)),
+    canSettle: every((id) => input.canTriage(id) && input.settlementEnvironmentIds.has(id)),
+    canSnooze: every((id) => input.canTriage(id) && input.snoozeEnvironmentIds.has(id)),
+  };
+}
+
+/**
+ * What a group heading's menu item does to the current threads under it, as the web sidebar's
+ * group menu does: Pin and Settle turn into Unpin and Reopen in their own sections.
+ */
+export function resolveThreadGroupHeadingAction(input: {
+  readonly heading: Pick<ThreadListGroupHeading, "section" | "group" | "threadKeys">;
+  readonly action: ThreadGroupHeadingAction;
+  /** Every loaded thread shell. */
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly now: string;
+}): ThreadGroupHeadingActionPlan {
+  const { heading, action } = input;
+  const byKey = new Map<string, EnvironmentThreadShell>(
+    input.threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread]),
+  );
+  // In the heading's order, so pinning keeps the group's order. The keys date from the last
+  // render, so a thread that has since left the group is dropped.
+  const members = heading.threadKeys.flatMap((key) => {
+    const thread = byKey.get(key);
+    return thread?.group?.id === heading.group.id ? [thread] : [];
+  });
+  switch (action) {
+    case "pin":
+      return {
+        kind: heading.section === "pinned" ? "unpin" : "pin",
+        threads: threadGroupPinTargets(
+          { section: heading.section, groupId: heading.group.id },
+          members,
+          pinnedThreadsByGroup(input.threads),
+        ),
+      };
+    case "settle":
+      return { kind: heading.section === "settled" ? "unsettle" : "settle", threads: members };
+    case "wake":
+      return { kind: "unsnooze", threads: members };
+    case "snooze": {
+      const blocked = members.find((thread) => !canSnooze(thread, { now: input.now }));
+      return blocked
+        ? { kind: "cannot-snooze", thread: blocked, reason: snoozeBlockedReason(blocked) }
+        : { kind: "snooze", threads: members };
+    }
+  }
 }
 
 export interface ThreadListGroupHeadingPlacement {
@@ -632,7 +697,8 @@ export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadLis
     a.dot === b.dot &&
     a.pullRequestCount === b.pullRequestCount &&
     a.sharedWakeAt === b.sharedWakeAt &&
-    a.environmentIds.join("\n") === b.environmentIds.join("\n")
+    a.environmentIds.join("\n") === b.environmentIds.join("\n") &&
+    a.threadKeys.join("\n") === b.threadKeys.join("\n")
   );
 }
 
@@ -699,6 +765,7 @@ export function layoutThreadGroupSection(input: {
               ? wake
               : null,
           environmentIds: [...new Set(members.map((member) => member.environmentId))].sort(),
+          threadKeys: members.map((member) => `${member.environmentId}:${member.id}`),
         },
       });
     }
@@ -1002,6 +1069,27 @@ function threadTimeLabelTimestamp(
   return timestamp;
 }
 
+/**
+ * Resolves row time labels for one list build. Rows share few distinct elapsed times, so each
+ * is translated once per resolver; make a new one per build so the clock and language stay current.
+ */
+export function createThreadListTimeLabelResolver(resolve: M) {
+  const elapsedLabels = new Map<number, string>();
+  return (item: ThreadListItem, showSnoozeWakeLabel: boolean): string => {
+    if (showSnoozeWakeLabel || (item.variant !== "slim" && item.wokeAt !== null)) return "";
+    const timestamp = threadTimeLabelTimestamp(item.thread, item.variant, item.snoozed);
+    if (timestamp === null) return "";
+    const elapsedMs = relativeTimeElapsedMs(timestamp);
+    if (elapsedMs === null) return "";
+    let label = elapsedLabels.get(elapsedMs);
+    if (label === undefined) {
+      label = formatCompactRelativeElapsed(elapsedMs, resolve);
+      elapsedLabels.set(elapsedMs, label);
+    }
+    return label;
+  };
+}
+
 export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: {
   readonly items: ReadonlyArray<ThreadListItem>;
   readonly pendingTasks: ReadonlyArray<P>;
@@ -1030,21 +1118,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   const sharedWakeGroups = new Set(
     headings.flatMap(({ heading }) => (heading.sharedWakeAt !== null ? [heading.group.id] : [])),
   );
-  // Rows share few distinct elapsed times; translate each once per build, never across builds.
-  const elapsedLabels = new Map<string, string>();
-  const timeLabel = (item: ThreadListItem, showSnoozeWakeLabel: boolean) => {
-    if (showSnoozeWakeLabel || (item.variant !== "slim" && item.wokeAt !== null)) return "";
-    const timestamp = threadTimeLabelTimestamp(item.thread, item.variant, item.snoozed);
-    if (timestamp === null) return "";
-    const elapsed = elapsedTime(timestamp, Date.now());
-    const key = `${elapsed.unit}:${elapsed.count}`;
-    let label = elapsedLabels.get(key);
-    if (label === undefined) {
-      label = formatElapsedTime(elapsed, resolve);
-      elapsedLabels.set(key, label);
-    }
-    return label;
-  };
+  const timeLabel = createThreadListTimeLabelResolver(resolve);
   const threadItems = input.items.map((item): ThreadListRowItem<P> => {
     const snoozeWakeLabelText =
       item.snoozed &&
