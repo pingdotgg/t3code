@@ -707,6 +707,44 @@ function command(updatedAt = "2026-06-20T00:00:02.000Z") {
   };
 }
 
+it.each([
+  ['rg -n "x|y" src', 1, "completed"],
+  ['/bin/bash -lc "rg x src"', 1, "completed"],
+  ["grep x src/file", 1, "completed"],
+  ["egrep x src/file", 1, "completed"],
+  ["fgrep x src/file", 1, "completed"],
+  ["git grep x", 1, "completed"],
+  ["rg x missing", 2, "failed"],
+  ["cat a; rg x", 1, "failed"],
+  ["rg x && ls", 1, "failed"],
+  ["rg x || false", 1, "failed"],
+  ["zsh -c 'rg x | sort'", 1, "failed"],
+  ["rg x\nfalse", 1, "failed"],
+  ['rg "$(cat pattern)" src', 1, "failed"],
+  ["rg `cat pattern` src", 1, "failed"],
+  ["ls missing", 1, "failed"],
+] as const)("shows command %j with exit code %i as %s", (input, exitCode, expected) => {
+  const item = {
+    ...command(),
+    input,
+    output: "",
+    exitCode,
+    status: "failed" as const,
+    outputIndicatesFailure: true,
+  };
+  const [group] = buildThreadFeed([projected(item, 0)]);
+  expect(group).toMatchObject({
+    type: "activity-group",
+    activities: [
+      {
+        status: expected === "completed" ? "success" : "failure",
+        lifecycleStatus: expected,
+        workEntry: { toolLifecycleStatus: expected },
+      },
+    ],
+  });
+});
+
 function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
   return {
     ...base("item-assistant", updatedAt, 2),
