@@ -20,6 +20,38 @@ const CHUNK_WRITE_LENGTH = 1 << 20;
 
 export const ATOMIC_WRITE_TEMP_PREFIX = "t3-write-";
 
+// A killed process never runs the temp folder's finalizer. Folders idle this long belong to no
+// live write, so the first write to each folder per process removes them.
+const ABANDONED_TEMP_DIRECTORY_IDLE_MS = 60 * 60 * 1000;
+const sweptDirectories = new Set<string>();
+
+// Idle time is measured against our own new temp folder so both mtimes come from one filesystem clock.
+const removeAbandonedTempDirectories = Effect.fn("atomicWrite.removeAbandonedTempDirectories")(
+  function* (directory: string, ownTempDirectory: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const ownMtime = Option.getOrUndefined((yield* fs.stat(ownTempDirectory)).mtime);
+    if (ownMtime === undefined) return;
+    const staleBeforeMs = ownMtime.getTime() - ABANDONED_TEMP_DIRECTORY_IDLE_MS;
+    for (const name of yield* fs.readDirectory(directory)) {
+      if (!name.startsWith(ATOMIC_WRITE_TEMP_PREFIX)) continue;
+      const tempPath = path.join(directory, name);
+      if (tempPath === ownTempDirectory) continue;
+      yield* fs.stat(tempPath).pipe(
+        Effect.flatMap((info) => {
+          const modifiedMs = Option.getOrUndefined(info.mtime)?.getTime();
+          return info.type === "Directory" &&
+            modifiedMs !== undefined &&
+            modifiedMs <= staleBeforeMs
+            ? fs.remove(tempPath, { recursive: true })
+            : Effect.void;
+        }),
+        Effect.ignore,
+      );
+    }
+  },
+);
+
 // Saves keep the replaced file's mode and create new files owner-only; chmod, since the umask narrows an open mode.
 const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
   fs.stat(targetPath).pipe(
@@ -52,6 +84,10 @@ export const writeFileStringAtomically = (input: {
         }),
         (directory) => fs.remove(directory, { recursive: true }).pipe(Effect.ignore({ log: true })),
       );
+      if (!sweptDirectories.has(targetDirectory)) {
+        sweptDirectories.add(targetDirectory);
+        yield* removeAbandonedTempDirectories(targetDirectory, tempDirectory).pipe(Effect.ignore);
+      }
       const tempPath = path.join(tempDirectory, "contents.tmp");
 
       // One write-only handle: a reopen fails when the umask or the chmod drops access.

@@ -29,6 +29,24 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     }),
   );
 
+  it.effect("removes idle temp folders a killed writer left and spares recent ones", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
+      yield* fs.makeDirectory(path.join(root, "t3-write-abandoned"));
+      yield* fs.utimes(path.join(root, "t3-write-abandoned"), 0, 0);
+      yield* fs.makeDirectory(path.join(root, "t3-write-live"));
+
+      yield* writeFileStringAtomically({ filePath: path.join(root, "cache.json"), contents: "{}" });
+
+      assert.deepStrictEqual((yield* fs.readDirectory(root)).toSorted(), [
+        "cache.json",
+        "t3-write-live",
+      ]);
+    }),
+  );
+
   it.effect("keeps a symlinked file linked and rewrites its destination", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
