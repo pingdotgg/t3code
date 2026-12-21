@@ -2093,7 +2093,6 @@ function CheckoutGitActionsControl({
                 <T>Commit message (optional)</T>
               </p>
               <Textarea
-                dir="auto"
                 value={dialogCommitMessage}
                 onChange={(event) => setDialogCommitMessage(event.target.value)}
                 placeholder={gt`Leave empty to auto-generate`}

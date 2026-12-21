@@ -434,6 +434,19 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Cut-off text runs in the direction of its first letter, so a right-to-left title keeps its
+   opening words. A `dir` on the element or above it decides instead. */
+@utility truncate {
+  &:not([dir], body [dir] *) {
+    unicode-bidi: plaintext;
+  }
+}
+@layer base {
+  [class*="line-clamp-"]:not([dir], body [dir] *) {
+    unicode-bidi: plaintext;
+  }
+}
+
 @utility glass-backdrop {
   -webkit-backdrop-filter: var(
     --glass-backdrop-filter,

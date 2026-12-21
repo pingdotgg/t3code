@@ -24,6 +24,24 @@ Style with Tailwind classes in the component that renders the element.
   runtime are fine.
 - Theme-only rules use `@variant dark` and `@variant light`, not `.dark` selectors.
 
+## Text direction
+
+Names, titles and comments can be right to left in any interface language. `truncate`,
+`line-clamp-*`, tooltips, `Input` and `Textarea` already follow the first letter of their text, so a
+call site needs nothing. Do not add `dir` only to repeat that.
+
+Set `dir={textDirection(text)}` where the first letter is a poor guide or the default does not reach:
+
+- Thread, issue and pull request titles, which often open with an English term. `textDirection` goes
+  by most of the words.
+- A name inside a longer line, as in "project · machine". Wrap it in `<bdi>` so it cannot reorder
+  the text around it.
+- Prose that wraps without a clamp.
+
+A `dir` on the element or an ancestor turns the default off. Firefox and Safari follow the default
+too, but Firefox shows no ellipsis and Safari draws it over the first letters; with `dir` both are
+right.
+
 ## Composition
 
 The composer banners are the reference.
