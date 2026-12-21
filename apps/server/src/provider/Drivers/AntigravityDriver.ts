@@ -78,7 +78,6 @@ import {
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
-  syncAntigravityUserSkillsConfig,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
 import type { AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts";
@@ -124,6 +123,9 @@ const RememberedRuntimeModes = Schema.fromJsonString(
 );
 const decodeRememberedRuntimeModes = Schema.decodeUnknownOption(RememberedRuntimeModes);
 const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);
+const encodeSkillFilterConfig = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Struct({ exclude: Schema.Array(Schema.String) })),
+);
 const REFRESH_FAILED =
   "Could not refresh Antigravity models. The previous model list is unchanged.";
 const PYTHON_SOCKS_REQUIRED = "python-socks is required to use a SOCKS proxy";
@@ -641,31 +643,56 @@ export const AntigravityDriver: ProviderDriver<
         Effect.provideService(Path.Path, path),
       );
 
-    /** agy's `exclude` matches skill folders, while T3 turns skills off by name. */
-    const excludedSkills = Effect.fn("AntigravityDriver.excludedSkills")(function* (
-      threadId: string | undefined,
-      cwd: string,
-    ) {
-      if (threadId === undefined) return undefined;
-      const session = yield* mcpSessions.read(ThreadId.make(threadId));
-      const disabled = session?.tools?.disabledSkills ?? [];
-      if (disabled.length === 0) return disabled;
-      const skills = yield* discoverSkills(cwd).pipe(
-        Effect.orElseSucceed((): ReadonlyArray<ServerProviderSkill> => []),
-      );
-      return [
-        ...disabled,
-        ...skills.flatMap((skill) =>
-          isSkillDisabled(disabled, skill.name) ? [path.basename(path.dirname(skill.path))] : [],
-        ),
-      ];
-    });
+    /**
+     * agy has no per-session skill switch, but a workspace's `.agents/skills.json` `exclude` hides
+     * skills by folder name. A workspace added for this process alone keeps threads apart; a
+     * thread's tools are fixed when its session opens, so writing it once at spawn is enough.
+     */
+    const makeSkillFilterDirectory = Effect.fn("AntigravityDriver.makeSkillFilterDirectory")(
+      function* (threadId: string | undefined, cwd: string) {
+        if (threadId === undefined) return undefined;
+        const session = yield* mcpSessions.read(ThreadId.make(threadId));
+        const disabled = session?.tools?.disabledSkills ?? [];
+        if (disabled.length === 0) return undefined;
+        const skills = yield* discoverSkills(cwd).pipe(
+          Effect.orElseSucceed((): ReadonlyArray<ServerProviderSkill> => []),
+        );
+        const exclude = [
+          ...new Set([
+            ...disabled,
+            ...skills.flatMap((skill) =>
+              isSkillDisabled(disabled, skill.name)
+                ? [path.basename(path.dirname(skill.path))]
+                : [],
+            ),
+          ]),
+        ].toSorted();
+        const directory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-skills-",
+        });
+        yield* fileSystem.makeDirectory(path.join(directory, ".agents"));
+        yield* fileSystem.writeFileString(
+          path.join(directory, ".agents", "skills.json"),
+          `${encodeSkillFilterConfig({ exclude })}\n`,
+        );
+        return directory;
+      },
+      Effect.mapError(
+        (cause) =>
+          new ProviderSetupError({
+            instanceId,
+            operation: "start",
+            detail: "Could not apply this thread's turned-off skills to Antigravity.",
+            cause,
+          }),
+      ),
+    );
 
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
-      skillsExcluded?: ReadonlyArray<string>,
+      skillFilterDirectory?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -699,7 +726,6 @@ export const AntigravityDriver: ProviderDriver<
         baseEnv: processEnvironment,
         auth,
         userHome,
-        ...(skillsExcluded === undefined ? {} : { excludedSkills: skillsExcluded }),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -741,6 +767,7 @@ export const AntigravityDriver: ProviderDriver<
           baseEnv,
           auth,
           logFile,
+          skillFilterDirectory,
         }),
       };
     });
@@ -806,14 +833,13 @@ export const AntigravityDriver: ProviderDriver<
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
       const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
-      const threadId = yield* AgentScopeThreadId;
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
-        yield* excludedSkills(threadId, runtimeInput.cwd),
+        yield* makeSkillFilterDirectory(yield* AgentScopeThreadId, runtimeInput.cwd),
       );
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
       const runtime = yield* makeAntigravityAcpRuntime({
@@ -842,24 +868,8 @@ export const AntigravityDriver: ProviderDriver<
         }
         return yield* runtime.start();
       });
-      // Every thread on this instance shares the profile's skills.json, and agy rereads it per prompt.
-      const syncExcludedSkills = excludedSkills(threadId, runtimeInput.cwd).pipe(
-        Effect.flatMap((excluded) =>
-          excluded === undefined
-            ? Effect.void
-            : syncAntigravityUserSkillsConfig({
-                profileDirectory,
-                userHome,
-                excludedSkills: excluded,
-              }).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
-              ),
-        ),
-      );
       return {
         ...runtime,
-        prompt: (...args) => syncExcludedSkills.pipe(Effect.andThen(runtime.prompt(...args))),
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>

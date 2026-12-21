@@ -707,6 +707,79 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "hides a thread's turned-off skills from its own agent process only",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.refresh();
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const off = ThreadId.make("thread-antigravity-skills-off");
+        const on = ThreadId.make("thread-antigravity-skills-on");
+        for (const [threadId, disabledSkills] of [
+          [off, ["zebra"]],
+          [on, []],
+        ] as const) {
+          yield* sessions.set({
+            environmentId: EnvironmentId.make("environment-antigravity-skills"),
+            threadId,
+            providerSessionId: `mcp-session-${threadId}`,
+            providerInstanceId: h.instance.instanceId,
+            endpoint: "http://127.0.0.1:43127/mcp",
+            authorizationHeader: "Bearer antigravity-skills-token",
+            browserToolsAvailable: false,
+            tools: { servers: [], disabledSkills, fingerprint: disabledSkills.join() },
+          });
+        }
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-skills-" });
+            // agy's exclude matches the folder, which need not match the skill's name.
+            const skillDirectory = h.path.join(workspace, ".agents", "skills", "zebra-folder");
+            yield* h.fs.makeDirectory(skillDirectory, { recursive: true });
+            yield* h.fs.writeFileString(
+              h.path.join(skillDirectory, "SKILL.md"),
+              "---\nname: zebra\ndescription: Probe skill.\n---\nBody\n",
+            );
+            const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: workspace,
+            });
+            const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+            yield* Effect.forEach(
+              [off, on],
+              (threadId) =>
+                Effect.gen(function* () {
+                  const session = yield* h.instance.orchestrationAdapter.openSession({
+                    threadId,
+                    providerSessionId: ProviderSessionId.make(`provider-session-${threadId}`),
+                    modelSelection,
+                    runtimePolicy,
+                  });
+                  yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+                }),
+              { concurrency: "unbounded" },
+            );
+
+            const threadLaunches = h.launches.filter(
+              (launch) => launch.agent && launch.environment.T3CODE_THREAD_ID !== undefined,
+            );
+            const filtered = threadLaunches.filter((launch) => launch.args.includes("--add-dir"));
+            expect(threadLaunches).toHaveLength(2);
+            expect(filtered.map((launch) => launch.environment.T3CODE_THREAD_ID)).toEqual([off]);
+            const filterDirectory = filtered[0]!.args[filtered[0]!.args.indexOf("--add-dir") + 1]!;
+            expect(
+              JSON.parse(
+                yield* h.fs.readFileString(h.path.join(filterDirectory, ".agents", "skills.json")),
+              ),
+            ).toEqual({ exclude: ["zebra", "zebra-folder"] });
+          }),
+        );
+        yield* h.assertClosed;
+      }),
+  );
+
   // 1.5.0 offers Claude and GPT only to allowlisted editors such as Zed, so the manifest rates it broken.
   for (const agentVersion of ["1.4.5", "1.5.0"] as const) {
     it.effect.skipIf(windowsHost)(
