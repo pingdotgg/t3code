@@ -1,4 +1,5 @@
-import { parseMarkdownDocument, type MarkdownNode } from "./markdownDocument";
+import { type MarkdownNode } from "@t3tools/client-runtime/markdown-html";
+import { parseMarkdownDocument } from "./markdownDocument";
 
 export function markdownImageSources(markdown: string): string[] {
   if (!markdown.includes("![") && !/<img[\s>]/i.test(markdown)) return [];

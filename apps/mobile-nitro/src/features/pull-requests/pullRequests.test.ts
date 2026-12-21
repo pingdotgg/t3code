@@ -30,7 +30,6 @@ import {
 } from "./pullRequestList.ts";
 import type { PullRequestActionSubject } from "@t3tools/client-runtime/pull-request-actions";
 import { pullRequestReviewSummary, resolveMergeMethod } from "./pullRequestPresentation.ts";
-import { commentPreviewMarkdown, isLongCommentBody } from "./pullRequestTimeline.ts";
 
 const projectId = ProjectId.make("project");
 
@@ -328,23 +327,5 @@ describe("pull request merge method", () => {
     expect(resolveMergeMethod(detail, null, "rebase", "merge")).toBe("rebase");
     expect(resolveMergeMethod(detail, null, "squash", "rebase")).toBe("rebase");
     expect(resolveMergeMethod(detail, null, null, null)).toBe("merge");
-  });
-});
-
-describe("commentPreviewMarkdown", () => {
-  it("strips leading bot HTML comments and converts HTML before collapsing", () => {
-    const padding = "<!-- " + "x".repeat(700) + " -->\n";
-    const body = `${padding}<a href="https://example.com"><picture><img src="https://example.com/btn.svg" alt="Explain Change →" height="32"></picture></a>\n\n${"Summary line.\n".repeat(40)}`;
-    const preview = commentPreviewMarkdown(body);
-    expect(preview.startsWith("[Explain Change →](<https://example.com>)")).toBe(true);
-    expect(preview).not.toContain("<!--");
-    expect(preview).not.toContain("<picture>");
-    expect(isLongCommentBody(body)).toBe(true);
-  });
-
-  it("does not treat a short bot comment with large hidden metadata as long", () => {
-    const body = `<!-- ${"meta".repeat(120)} -->\n#### Approvability\n\n**Verdict:** Approved`;
-    expect(isLongCommentBody(body)).toBe(false);
-    expect(commentPreviewMarkdown(body)).toBe("#### Approvability\n\n**Verdict:** Approved");
   });
 });

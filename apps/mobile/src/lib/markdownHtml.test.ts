@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import {
-  markdownForNativeParsing,
-  markdownForNativeRendering,
   markdownHtmlContent,
   markdownWithHtml,
+  type MarkdownNode,
+} from "@t3tools/client-runtime/markdown-html";
+import {
+  markdownForNativeParsing,
+  markdownForNativeRendering,
   markdownWithFileEmbeds,
   parseMarkdownDocument,
-  type MarkdownNode,
 } from "./markdownDocument";
 import { markdownImageSources } from "./markdownImageSources";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "./markdownMedia";

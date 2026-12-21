@@ -15,6 +15,7 @@ import { StackActions, type NavigationProp } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
+import { markdownWithoutHtmlComments } from "@t3tools/client-runtime/markdown-html";
 import { parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -93,7 +94,8 @@ function TimelineComment({
   const gt = useGT();
   const messages = useMessages();
   const { themeVariables: colors } = useAppearancePreferences();
-  const long = comment.body.length > 450 || comment.body.split("\n").length > 8;
+  const readable = useMemo(() => markdownWithoutHtmlComments(comment.body), [comment.body]);
+  const long = readable.length > 450 || readable.split("\n").length > 8;
   const content = useMemo(
     () => pullRequestDescriptionContent(parseMarkdownDocument(comment.body), [], messages),
     [comment.body, messages],
@@ -164,7 +166,7 @@ function TimelineComment({
         >
           <View style={collapsed ? { maxHeight: 240, overflow: "hidden" } : undefined}>
             <PullRequestMarkdown
-              markdown={collapsed ? collapsedTimelineCommentMarkdown(comment.body) : comment.body}
+              markdown={collapsed ? collapsedTimelineCommentMarkdown(readable) : comment.body}
               imageGroupMarkdown={comment.body}
             />
           </View>

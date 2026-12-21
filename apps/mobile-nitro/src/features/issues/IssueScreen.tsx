@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { markdownWithoutHtmlComments } from "@t3tools/client-runtime/markdown-html";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -45,7 +46,6 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl } from "../../ui/uikit.ts";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
-import { hasVisibleForgeMarkdown } from "../markdown/markdownHtml.ts";
 import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
 import {
@@ -580,6 +580,10 @@ function CommentRow(props: Rows["comment"]) {
   const m = useMessages();
   const theme = useTheme();
   const { comment } = props;
+  const hasBody = useMemo(
+    () => markdownWithoutHtmlComments(comment.body).trim() !== "",
+    [comment.body],
+  );
   return (
     <View layout={{ paddingBottom: 12 }}>
       <View
@@ -602,7 +606,7 @@ function CommentRow(props: Rows["comment"]) {
             {formatCompactRelativeTime(comment.createdAt, m, props.nowMs)}
           </Text>
         </View>
-        {!hasVisibleForgeMarkdown(comment.body) ? null : <ForgeMarkdown text={comment.body} />}
+        {hasBody ? <ForgeMarkdown text={comment.body} /> : null}
         {comment.reactions !== undefined ? (
           <Reactions
             reactions={comment.reactions}

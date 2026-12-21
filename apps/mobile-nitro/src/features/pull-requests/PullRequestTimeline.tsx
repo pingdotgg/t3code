@@ -8,7 +8,9 @@ import type {
   PullRequestReaction,
   PullRequestReactionContent,
 } from "@t3tools/contracts";
-import { memo, type ReactNode } from "react";
+import { markdownWithoutHtmlComments } from "@t3tools/client-runtime/markdown-html";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { memo, useMemo, type ReactNode } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import { msg, plural, part } from "gt-i18n";
@@ -20,21 +22,26 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
-import { hasVisibleForgeMarkdown } from "../markdown/markdownHtml.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
-import {
-  commentPreviewMarkdown,
-  isLongCommentBody,
-  type ActivityEvent,
-} from "./pullRequestTimeline.ts";
+import type { ActivityEvent } from "./pullRequestTimeline.ts";
 import { Avatar } from "./PullRequestUI.tsx";
 
 const normalizedReviewState = (state: string | null) => state?.toUpperCase().replaceAll("-", "_");
+
+function hasMoreLines(text: string, limit: number): boolean {
+  let count = 0;
+  let idx = -1;
+  while ((idx = text.indexOf("\n", idx + 1)) !== -1) {
+    count += 1;
+    if (count > limit) return true;
+  }
+  return false;
+}
 
 const TIMELINE_EVENT_LAYOUT = {
   flexDirection: "row" as const,
@@ -270,6 +277,19 @@ function EventHeader(props: {
   );
 }
 
+const COLLAPSED_LENGTH = 1200;
+
+const isLongComment = (readable: string) => readable.length > 450 || hasMoreLines(readable, 8);
+
+export function commentPreviewMarkdown(body: string): string {
+  const readable = markdownWithoutHtmlComments(body);
+  if (!isLongComment(readable)) return body;
+  return readable.slice(
+    0,
+    splitsSurrogatePair(readable, COLLAPSED_LENGTH) ? COLLAPSED_LENGTH - 1 : COLLAPSED_LENGTH,
+  );
+}
+
 export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
   readonly comment: PullRequestComment;
   readonly params: PullRequestParams;
@@ -283,8 +303,9 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
   const m = useMessages();
   const styles = timelineStyles(theme);
   const { comment, expanded } = props;
-  const hasBody = hasVisibleForgeMarkdown(comment.body);
-  const long = hasBody && isLongCommentBody(comment.body);
+  const readable = useMemo(() => markdownWithoutHtmlComments(comment.body), [comment.body]);
+  const hasBody = readable.trim() !== "";
+  const long = hasBody && isLongComment(readable);
   const collapsed = long && !expanded;
   const state = normalizedReviewState(comment.reviewState);
   const approved = state === "APPROVED";

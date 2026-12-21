@@ -1,5 +1,6 @@
 import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
+import { markdownWithHtml } from "@t3tools/client-runtime/markdown-html";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import {
   expandGithubEmojiAliases,
@@ -38,7 +39,6 @@ import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
-import { forgeMarkdownWithHtml } from "../markdown/markdownHtml.ts";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
@@ -53,7 +53,21 @@ import { openImagePreview } from "../files/openImagePreview.ts";
 const WEB_URL = /^(?:https?:)?\/\//i;
 const pullRequestMediaKind = makePullRequestMediaKindAtom(fetch);
 
-/** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
+/** The native renderer shows raw HTML as text, so bot markup (links, images, details) becomes Markdown. */
+function withHtmlAsMarkdown(
+  segments: ReadonlyArray<PullRequestBodySegment>,
+): ReadonlyArray<PullRequestBodySegment> {
+  return segments.map((segment) => {
+    if (segment.kind === "markdown") return { ...segment, text: markdownWithHtml(segment.text) };
+    if (segment.kind !== "table") return segment;
+    const rows = segment.rows.map((row) =>
+      row.map((cell) => ({ ...cell, segments: withHtmlAsMarkdown(cell.segments) })),
+    );
+    return { ...segment, rows };
+  });
+}
+
+/** Collects Markdown link reference definitions outside fenced code blocks. */
 function findMarkdownReferenceDefinitions(markdown: string): string[] {
   if (!markdown.includes("]:")) return [];
   const definitions: string[] = [];
@@ -341,7 +355,10 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
 
   const expanded = useMemo(() => expandGithubEmojiAliases(props.text), [props.text]);
   const segments = useMemo(
-    () => splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, resolveUrl),
+    () =>
+      withHtmlAsMarkdown(
+        splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, resolveUrl),
+      ),
     [expanded, resolveUrl],
   );
   const gallery = useMemo(() => collectGalleryItems(segments, location), [segments, location]);
@@ -368,7 +385,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
         return (
           <Markdown
             key={segment.id}
-            text={forgeMarkdownWithHtml(segment.text)}
+            text={segment.text}
             onLinkPress={onLinkPress}
             onTaskListItemPress={props.onTaskListItemPress}
             renderImage={renderImage}
@@ -413,7 +430,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   if (segments.length === 1 && segments[0]?.kind === "markdown") {
     return (
       <Markdown
-        text={forgeMarkdownWithHtml(segments[0].text)}
+        text={segments[0].text}
         onLinkPress={onLinkPress}
         onTaskListItemPress={props.onTaskListItemPress}
         renderImage={renderImage}

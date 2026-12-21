@@ -12,6 +12,7 @@ import {
   maintainerEditsChoiceInForce,
   type MaintainerEditsChoice,
 } from "@t3tools/client-runtime/pull-request-editing";
+import { markdownWithoutHtmlComments } from "@t3tools/client-runtime/markdown-html";
 import { reviewGuideState, stopFilePaths } from "@t3tools/client-runtime/review-guide-tour";
 import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
 import {
@@ -130,9 +131,10 @@ import {
 import { usePullRequestStack } from "./pullRequestStack.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
-import { commentPreviewMarkdown, pullRequestActivityEvents } from "./pullRequestTimeline.ts";
+import { pullRequestActivityEvents } from "./pullRequestTimeline.ts";
 import {
   ActivityFilters,
+  commentPreviewMarkdown,
   TimelineCommentRow,
   TimelineCommitRow,
   TimelineDiscussionRow,
@@ -140,7 +142,6 @@ import {
 import { PullRequestAgentCard } from "./PullRequestAgentCard.tsx";
 import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
-import { hasVisibleForgeMarkdown } from "../markdown/markdownHtml.ts";
 import { CardGroup, CardRow, DiffStats, PrimaryButton, SectionHeading } from "./PullRequestUI.tsx";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import {
@@ -1172,7 +1173,7 @@ export function PullRequestScreen() {
       let prewarmed = 0;
       for (const event of events) {
         if (event.kind !== "comment") continue;
-        if (!hasVisibleForgeMarkdown(event.comment.body)) continue;
+        if (markdownWithoutHtmlComments(event.comment.body).trim() === "") continue;
         prewarmMarkdown(commentPreviewMarkdown(event.comment.body), theme, m, {
           width: commentWidth,
         });

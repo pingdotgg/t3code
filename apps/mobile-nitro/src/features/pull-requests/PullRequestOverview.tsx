@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { markdownWithoutHtmlComments } from "@t3tools/client-runtime/markdown-html";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -10,7 +11,7 @@ import type {
   PullRequestSummary,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { createContext, memo, useContext, useRef, useState } from "react";
+import { createContext, memo, useContext, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import { msg, select, plural, part } from "gt-i18n";
@@ -1096,7 +1097,8 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
   const open = expanded.has("description");
   // Nitro cannot measure the markdown before layout, so length stands in for its height.
   const hasBody = body.trim() !== "";
-  const long = hasBody && (body.length > 600 || hasMoreLines(body, 12));
+  const readable = useMemo(() => markdownWithoutHtmlComments(body), [body]);
+  const long = hasBody && (readable.length > 600 || hasMoreLines(readable, 12));
   const collapsed = long && !open;
   return (
     <View layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
