@@ -1,8 +1,10 @@
 import type { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import {
+  listContinuationForEnter,
   listIndentForTab,
   listOutdentForTab,
 } from "@t3tools/client-runtime/composer-editor/list-continuation";
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   dedupeProviderSkillsByName,
   getProviderSkillsForSlashMenu,
@@ -30,7 +32,6 @@ import type {
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
-  isInsideMarkdownCode,
   parseComposerContextHref,
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
@@ -603,8 +604,6 @@ interface PromptEdit {
   readonly cursor: number;
 }
 
-const LIST_MARKER = /^([ \t]*)(?:(\d{1,9})([.)])|([-*+])(?: \[[ xX]\])?)([ \t]+)/;
-
 const lineBounds = (text: string, index: number) => {
   const start = text.lastIndexOf("\n", index - 1) + 1;
   const nextBreak = text.indexOf("\n", index);
@@ -619,7 +618,6 @@ export function editForEnter(text: string, selStart: number, selEnd: number): Pr
   if (selStart !== selEnd) return null;
   const { start, end } = lineBounds(text, selStart);
   const line = text.slice(start, end);
-  const beforeCaret = text.slice(start, selStart);
   const fence = /^([ \t]*)(```+|~~~+)([\w+-]*)\s*$/.exec(line);
   if (fence && selStart === end) {
     const fencesBefore = (text.slice(0, start).match(/^[ \t]*(```|~~~)/gm) ?? []).length;
@@ -633,27 +631,15 @@ export function editForEnter(text: string, selStart: number, selEnd: number): Pr
     }
     return null;
   }
-  const match = LIST_MARKER.exec(line);
-  if (!match || beforeCaret.length < match[0].length) return null;
-  const indent = match[1] ?? "";
-  const content = line.slice(match[0].length);
-  if (content.trim().length === 0) {
-    // An empty item leaves the list: drop its marker.
-    return {
-      text: `${text.slice(0, start)}${indent}${text.slice(end)}`,
-      cursor: start + indent.length,
-    };
-  }
-  const isTask = /^[ \t]*[-*+] \[[ xX]\]/.test(line);
-  const marker =
-    match[2] !== undefined
-      ? `${indent}${String(Number.parseInt(match[2], 10) + 1)}${match[3] ?? "."} `
-      : `${indent}${match[4] ?? "-"} ${isTask ? "[ ] " : ""}`;
-  const insert = `\n${marker}`;
-  return {
-    text: `${text.slice(0, selStart)}${insert}${text.slice(selEnd)}`,
-    cursor: selStart + insert.length,
-  };
+  // apps/web's listContinuationForEnter: continues the list, or lifts an empty item out of it
+  // and renumbers what follows.
+  const edit = listContinuationForEnter(text, selStart);
+  return edit === null
+    ? null
+    : {
+        text: text.slice(0, edit.start) + edit.replacement + text.slice(edit.end),
+        cursor: edit.cursorAfter,
+      };
 }
 
 /**
@@ -786,23 +772,6 @@ export function insertAttachmentReferences(
     at,
     `${leadingBoundary(text, at)}${attachments.map(attachmentReference).join(" ")} `,
   );
-}
-
-const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;
-
-/**
- * apps/web's leadingBoundary: what goes before a reference inserted at `start`. Text after a
- * closing fence on its line keeps the code block open and would swallow the chip, so it starts a
- * new line there; elsewhere it is a space unless whitespace is already there.
- */
-export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" {
-  const line = prompt.slice(prompt.lastIndexOf("\n", start - 1) + 1, start);
-  if (FENCE_LINE.test(line)) {
-    // A closing fence's code range also covers its trailing whitespace.
-    const fenceEnd = start + prompt.slice(start).search(/[^ \t\r]|$/);
-    if (!isInsideMarkdownCode(prompt, fenceEnd)) return "\n";
-  }
-  return /\s/.test(prompt[start - 1] ?? " ") ? "" : " ";
 }
 
 /**

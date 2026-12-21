@@ -1,3 +1,4 @@
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { isTriggerAtPromptStart } from "@t3tools/shared/composerTrigger";
 import { assert, it } from "@effect/vitest";
 
@@ -8,7 +9,6 @@ import {
   buildMenuItems,
   editForEnter,
   editForTab,
-  leadingBoundary,
   menuEmptyState,
   triggerKey,
   triggerStateAfterCaretMove,
@@ -283,6 +283,46 @@ it("a reference after a closing code fence starts a new line, as apps/web", () =
   assert.strictEqual(leadingBoundary("see", 3), " ");
   assert.strictEqual(leadingBoundary("see ", 4), "");
   assert.strictEqual(leadingBoundary("", 0), "");
+});
+
+it("a reference after a styled run's opener joins it, even after punctuation, as apps/web", () => {
+  for (const [prompt, start] of [
+    ["**bold**", 2],
+    ["(**bold**)", 3],
+    ["—**bold**—", 3],
+    ["(`code`)", 2],
+    ["😀**bold**", 4],
+    ["重要**bold**", 4],
+  ] as const) {
+    assert.strictEqual(leadingBoundary(prompt, start), "", JSON.stringify([prompt, start]));
+  }
+  for (const [prompt, start] of [
+    ["a**", 3],
+    ["2*3", 2],
+    ["**bold**", 8],
+    ["hi**bold**", 4],
+    ["\uFFFC**bold**", 3],
+    ["```md\n**bold**\n```", 8],
+    ["**` x ` bar**", 7],
+  ] as const) {
+    assert.strictEqual(leadingBoundary(prompt, start), " ", JSON.stringify([prompt, start]));
+  }
+});
+
+it("Enter on an empty nested item lifts it and restarts the items it adopts, as apps/web", () => {
+  for (const [value, expected] of [
+    [
+      "1. Plan\n   1. First\n   2. \n   3. Third\n2. Next",
+      "1. Plan\n   1. First\n2. \n   1. Third\n3. Next",
+    ],
+    [
+      "9. Plan\n   1. First\n   2. \n   3. Third\n      - Deep",
+      "9. Plan\n   1. First\n10. \n    1. Third\n       - Deep",
+    ],
+  ] as const) {
+    const cursor = value.indexOf(" \n   3") + 1;
+    assert.strictEqual(editForEnter(value, cursor, cursor)?.text, expected);
+  }
 });
 
 it("offers T3's /fork at the message start in place of the provider's, as apps/web (#56335)", () => {
