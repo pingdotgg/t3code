@@ -13,6 +13,7 @@ import {
   RunAttemptId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2ExecutionNode,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
@@ -839,6 +840,75 @@ describe("buildThreadFeed", () => {
     const feed = buildThreadFeed(rows, { cache });
     expect(buildThreadFeed(rows, { cache })).toBe(feed);
     expect(buildThreadFeed([...rows], { cache })).not.toBe(feed);
+  });
+
+  it("keeps the settled prefix when a tool node starts and completes", () => {
+    let settledReads = 0;
+    const settled = [0, 1, 2].flatMap((turn) => {
+      const run = RunId.make(`settled-${turn}`);
+      const at = `2026-06-20T00:0${turn}:00.000Z`;
+      const turnItems: OrchestrationV2TurnItem[] = [
+        { ...userMessage(at), id: TurnItemId.make(`user-${turn}`), runId: run },
+        { ...command(at), id: TurnItemId.make(`command-${turn}`), runId: run },
+        { ...assistantMessage(at), id: TurnItemId.make(`reply-${turn}`), runId: run },
+      ];
+      return turnItems.map((item, index) => {
+        const row = projected(item, turn * 3 + index);
+        return {
+          ...row,
+          get item() {
+            settledReads += 1;
+            return row.item;
+          },
+        };
+      });
+    });
+    const toolNodeId = NodeId.make("live-tool");
+    const live = (status: "running" | "completed") => [
+      projected({ ...userMessage("2026-06-20T00:05:00.000Z"), id: TurnItemId.make("live") }, 9),
+      projected(
+        {
+          ...command("2026-06-20T00:05:01.000Z"),
+          id: TurnItemId.make("live-command"),
+          nodeId: toolNodeId,
+          status,
+        },
+        10,
+      ),
+    ];
+    const node = (status: "running" | "completed"): OrchestrationV2ExecutionNode => ({
+      id: toolNodeId,
+      threadId,
+      runId,
+      parentNodeId: null,
+      rootNodeId: toolNodeId,
+      kind: "tool_call",
+      status,
+      countsForRun: true,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      runtimeRequestId: null,
+      checkpointScopeId: null,
+      startedAt: DateTime.makeUnsafe("2026-06-20T00:05:01.000Z"),
+      completedAt: null,
+    });
+    const cache = createThreadFeedCache();
+    buildThreadFeed([...settled, live("running").slice(0, 1)[0]!], { cache, nodes: [] });
+    settledReads = 0;
+    const started = buildThreadFeed([...settled, ...live("running")], {
+      cache,
+      nodes: [node("running")],
+    });
+    const completedRows = [...settled, ...live("completed")];
+    const completed = buildThreadFeed(completedRows, { cache, nodes: [node("completed")] });
+    // One pass for thread-wide facts and one for new node names; grouping skips settled rows.
+    expect(settledReads, "settled rows regrouped").toBeLessThanOrEqual(settled.length * 3);
+    const values = (rows: ReadonlyArray<ThreadFeedEntry>) => JSON.parse(JSON.stringify(rows));
+    expect(values(completed)).toEqual(
+      values(buildThreadFeed(completedRows, { nodes: [node("completed")] })),
+    );
+    expect(started.length).toBe(completed.length);
   });
 
   it.each([false, true])(

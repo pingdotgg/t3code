@@ -1197,3 +1197,33 @@ export function notificationChildThreadId(
       return undefined;
   }
 }
+
+/**
+ * Whether attempts resolved from `rows` through `previous` nodes still hold with `next`.
+ * Resolution reads only node links, so status updates keep them; a new node that a row or
+ * node already names can change an attempt.
+ */
+export function sameExecutionNodeLinks(
+  previous: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined,
+  next: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined,
+  rows: ReadonlyArray<{
+    readonly item: { readonly nodeId: OrchestrationV2ExecutionNode["id"] | null };
+  }>,
+): boolean {
+  if (previous === next) return true;
+  const nextById = new Map((next ?? []).map((node) => [node.id, node] as const));
+  const named = new Set<OrchestrationV2ExecutionNode["id"]>();
+  for (const node of previous ?? []) {
+    const after = nextById.get(node.id);
+    if (after?.parentNodeId !== node.parentNodeId || after.rootNodeId !== node.rootNodeId) {
+      return false;
+    }
+    nextById.delete(node.id);
+    if (node.parentNodeId !== null) named.add(node.parentNodeId);
+    named.add(node.rootNodeId);
+  }
+  if (nextById.size === 0) return true;
+  for (const { item } of rows) if (item.nodeId !== null) named.add(item.nodeId);
+  for (const id of nextById.keys()) if (named.has(id)) return false;
+  return true;
+}
