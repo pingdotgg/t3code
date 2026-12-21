@@ -257,7 +257,8 @@ function remarkBreakAroundImageLines() {
   return (tree: Root) => {
     const visit = (node: Root | RootContent) => {
       if (node.type === "paragraph") breakLinesAroundImages(node);
-      else if ("children" in node) node.children.forEach(visit);
+      else if (node.type !== "heading" && node.type !== "table" && "children" in node)
+        node.children.forEach(visit);
     };
     visit(tree);
   };
@@ -358,6 +359,7 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
 function remarkPreserveCodeMeta() {
   return (tree: MarkdownAstNode) => {
     const visit = (node: MarkdownAstNode) => {
+      if (node.type === "paragraph" || node.type === "heading" || node.type === "table") return;
       if (node.type === "code" && typeof node.meta === "string" && node.meta.trim().length > 0) {
         node.data = {
           ...node.data,

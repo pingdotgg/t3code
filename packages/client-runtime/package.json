@@ -244,6 +244,10 @@
       "types": "./src/hostPressureDismissals.ts",
       "default": "./src/hostPressureDismissals.ts"
     },
+    "./host-storage": {
+      "types": "./src/hostStorage.ts",
+      "default": "./src/hostStorage.ts"
+    },
     "./github-star-prompt": {
       "types": "./src/githubStarPrompt.ts",
       "default": "./src/githubStarPrompt.ts"
