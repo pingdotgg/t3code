@@ -119,7 +119,7 @@ function hasLineMarker(prefix: string, name: string, after: string) {
     return DASH_LINE_AFTER_PATH_PATTERN.test(after) || GROOVY_LINE_AFTER_PATH_PATTERN.test(after);
   if (/[\\/]/u.test(name)) return true;
   if (!FILE_NAME.test(name) && !(prefix && /^\w+$/u.test(name))) return false;
-  if (name.includes(" ")) return after.startsWith(": ");
+  if (name.includes(" ") && !prefix.endsWith(" file ")) return after.startsWith(": ");
   if (after.startsWith(", line "))
     return prefix.endsWith(" file ") && /^, line \d+\.?$/u.test(after);
   if (after.startsWith(" on line ")) return prefix.includes(": ");
@@ -305,12 +305,13 @@ function adjacentPosition(before: string, after: string, continues: boolean) {
     if (leading && leading.index + leading[0].length === before.length)
       return leading[1] ?? leading[2];
   }
-  if (isBabelPrefix(before)) return BABEL_POSITION_AFTER_PATH_PATTERN.exec(after)?.[1];
-  if (before === "[error] ") return PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(after)?.[1];
-  if (before === "Error: ") return GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(after)?.[1];
-  if (/^(?:ERROR|WARNING) in $/u.test(before))
-    return WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(after)?.[1];
   return (
+    (isBabelPrefix(before) ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
+    (before === "[error] " ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
+    (before === "Error: " ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(after) : null) ??
+    (/^(?:ERROR|WARNING) in $/u.test(before)
+      ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(after)
+      : null) ??
     DASH_LINE_AFTER_PATH_PATTERN.exec(after) ??
     GROOVY_LINE_AFTER_PATH_PATTERN.exec(after) ??
     ROLLUP_POSITION_AFTER_PATH_PATTERN.exec(after)
