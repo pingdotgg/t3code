@@ -27,6 +27,7 @@ import {
   BOT_SETTLED_AGENT_LIMIT,
   BOT_SETTLED_AGENT_MAX_AGE_MS,
   BOT_TODOS_MARKER,
+  BOT_TODO_MAX_REVIEW_GROUP_DEPTH,
   BOT_TODO_SUMMARY_ORDER,
   applyPendingBotTodoCloses,
   applyPendingBotTodoDeletes,
@@ -50,6 +51,7 @@ import {
   collectReopenedRemoteTaskIds,
   collectStagedBotTodoCloseIds,
   countBotTodos,
+  countBotTodoSummary,
   countClosedBotTodosInTrees,
   countReviewBotTodos,
   countReviewBotTodosInTrees,
@@ -77,6 +79,8 @@ import {
   parseBotTodoTree,
   partitionBotSettledAgents,
   partitionBotTodoChildren,
+  resolveBotTodoRowPresentation,
+  resolveClosedTodoGroupRowPresentation,
   reviewBotTodoCount,
   reviewBotTodoIds,
   reviewGroupItemCount,
@@ -541,6 +545,177 @@ describe("parseBotTodoTree", () => {
     ]);
     expect(reviewGroupItemCount(afterOneChildClose.review[0]!)).toBe(2);
     expect(countReviewBotTodos(afterOneChildClose)).toBe(6);
+  });
+
+  it("supports up to 3 levels of nested reviewGroups, clamps deeper groups safely, and bubbles auto-close", () => {
+    const tree = parseBotTodoTree(
+      JSON.stringify([
+        todo("rg-l1", "review", null, { title: "1단계 묶음", reviewGroup: true }),
+        todo("rg-l2-a", "review", "rg-l1", { title: "2단계 묶음 A", reviewGroup: true }),
+        todo("rg-l3-a", "review", "rg-l2-a", { title: "3단계 묶음 A", reviewGroup: true }),
+        todo("item-3a-1", "review", "rg-l3-a", { title: "세부 항목 1" }),
+        todo("item-3a-2", "review", "rg-l3-a", { title: "세부 항목 2" }),
+        todo("item-2a-direct", "review", "rg-l2-a", { title: "2단계 직접 항목" }),
+        todo("rg-l2-b", "review", "rg-l1", { title: "2단계 묶음 B", reviewGroup: true }),
+        todo("item-2b-1", "review", "rg-l2-b", { title: "항목 B1" }),
+        todo("rg-l2-done", "done", "rg-l1", { title: "완료된 2단계 묶음", reviewGroup: true }),
+        todo("item-done-1", "done", "rg-l2-done", { title: "완료 1" }),
+        todo("item-done-2", "done", "rg-l2-done", { title: "완료 2" }),
+        // Deeper than 3 levels: preserved safely without breaking counts, closing, or layout bounds.
+        todo("rg-over-1", "review", null, { title: "깊은 1단계", reviewGroup: true }),
+        todo("rg-over-2", "review", "rg-over-1", { title: "깊은 2단계", reviewGroup: true }),
+        todo("rg-over-3", "review", "rg-over-2", { title: "깊은 3단계", reviewGroup: true }),
+        todo("rg-over-4", "review", "rg-over-3", { title: "깊은 4단계", reviewGroup: true }),
+        todo("item-over-4", "review", "rg-over-4", { title: "4단계 아래 항목" }),
+        todo("rg-over-5", "review", "rg-over-4", { title: "깊은 5단계", reviewGroup: true }),
+        todo("item-over-5", "review", "rg-over-5", { title: "5단계 아래 항목" }),
+      ]),
+    )!;
+
+    expect(BOT_TODO_MAX_REVIEW_GROUP_DEPTH).toBe(3);
+    const l1 = tree.review[0]!;
+    const l2a = l1.children[0]!;
+    const l3a = l2a.children[0]!;
+    const l2b = l1.children[1]!;
+    const over1 = tree.review[1]!;
+
+    // Nested reviewGroup headers are never double-counted in item counts, section totals, folded
+    // completed counts, collapsed summaries, or delete confirmation counts.
+    expect(reviewGroupItemCount(l1)).toBe(4);
+    expect(reviewGroupItemCount(l2a)).toBe(3);
+    expect(reviewGroupItemCount(l3a)).toBe(2);
+    expect(reviewGroupItemCount(l2b)).toBe(1);
+    expect(reviewGroupItemCount(over1)).toBe(2);
+    expect(countReviewBotTodosInTrees(tree.review)).toBe(6);
+    expect(partitionBotTodoChildren(l1).closedCount).toBe(2);
+    expect(countBotTodoSummary(l1.children)).toEqual({
+      open: 0,
+      doing: 0,
+      waiting: 0,
+      review: 4,
+      done: 2,
+      cancelled: 0,
+      unknown: 0,
+    });
+    expect(botTodoOpenDescendantCount(l1)).toBe(4);
+    expect(collectBotTodosToDelete(l1).map((item) => item.id)).toEqual([
+      "rg-l1",
+      "rg-l2-a",
+      "rg-l3-a",
+      "item-3a-1",
+      "item-3a-2",
+      "item-2a-direct",
+      "rg-l2-b",
+      "item-2b-1",
+    ]);
+
+    // Levels 1-3 start collapsed by default; groups past level 3 stay expanded by default and clamp
+    // visual indentation at level 3 with a parent breadcrumb.
+    const rowShape = (row: BotTodoRow) => {
+      if (row.kind === "closed-group") {
+        const presentation = resolveClosedTodoGroupRowPresentation({
+          parent: row.parent,
+          depth: row.depth,
+          insideReviewGroup: row.insideReviewGroup,
+          maxIndentLevels: 5,
+        });
+        return `closed:${row.parent.id}:${row.count}@indent=${presentation.indentLevel}`;
+      }
+      const presentation = resolveBotTodoRowPresentation({
+        todo: row.todo,
+        depth: row.depth,
+        parent: row.parent,
+        reviewGroupDepth: row.reviewGroupDepth,
+        insideReviewGroup: row.insideReviewGroup,
+        maxIndentLevels: 5,
+      });
+      return [
+        row.todo.id,
+        `indent=${presentation.indentLevel}`,
+        `tier=${presentation.reviewGroupLevel ?? "-"}`,
+        presentation.depthClamped ? `under=${presentation.parentLabel}` : "clamped=no",
+      ].join("|");
+    };
+
+    expect(visibleBotTodoRows([l1], new Set()).map(rowShape)).toEqual([
+      "rg-l1|indent=0|tier=1|clamped=no",
+    ]);
+    expect(
+      visibleBotTodoRows([l1], new Set(), new Set(), new Set(["rg-l1", "rg-l2-a", "rg-l3-a"])).map(
+        rowShape,
+      ),
+    ).toEqual([
+      "rg-l1|indent=0|tier=1|clamped=no",
+      "rg-l2-a|indent=1|tier=2|clamped=no",
+      "rg-l3-a|indent=2|tier=3|clamped=no",
+      "item-3a-1|indent=3|tier=-|clamped=no",
+      "item-3a-2|indent=3|tier=-|clamped=no",
+      "item-2a-direct|indent=2|tier=-|clamped=no",
+      "rg-l2-b|indent=1|tier=2|clamped=no",
+      "closed:rg-l1:2@indent=1",
+    ]);
+
+    // Opening levels 1-3 of the 5-level tree immediately reveals overflow groups 4 and 5 clamped at
+    // indent 3, with parent breadcrumbs on rows past the indent cap.
+    expect(
+      visibleBotTodoRows(
+        [over1],
+        new Set(),
+        new Set(),
+        new Set(["rg-over-1", "rg-over-2", "rg-over-3"]),
+      ).map(rowShape),
+    ).toEqual([
+      "rg-over-1|indent=0|tier=1|clamped=no",
+      "rg-over-2|indent=1|tier=2|clamped=no",
+      "rg-over-3|indent=2|tier=3|clamped=no",
+      "rg-over-4|indent=3|tier=3|clamped=no",
+      "item-over-4|indent=3|tier=-|under=깊은 4단계",
+      "rg-over-5|indent=3|tier=3|under=깊은 4단계",
+      "item-over-5|indent=3|tier=-|under=깊은 5단계",
+    ]);
+    // Overflow groups remain manually collapsible via the normal collapsed set.
+    expect(
+      visibleBotTodoRows(
+        [over1],
+        new Set(["rg-over-4"]),
+        new Set(),
+        new Set(["rg-over-1", "rg-over-2", "rg-over-3"]),
+      ).map(rowShape),
+    ).toEqual([
+      "rg-over-1|indent=0|tier=1|clamped=no",
+      "rg-over-2|indent=1|tier=2|clamped=no",
+      "rg-over-3|indent=2|tier=3|clamped=no",
+      "rg-over-4|indent=3|tier=3|clamped=no",
+    ]);
+
+    // Closing a level-2 subgroup cascades down to level 3 and leaf items without closing level 1.
+    const afterSubgroupClose = applyPendingBotTodoCloses(tree, new Set(["rg-l2-a"]));
+    const l1AfterSubgroup = afterSubgroupClose.review[0]!;
+    expect(reviewGroupItemCount(l1AfterSubgroup)).toBe(1);
+    expect(partitionBotTodoChildren(l1AfterSubgroup).closedCount).toBe(5);
+
+    // Closing both items inside level-3 group bubbles done up to rg-l3-a so it folds cleanly.
+    const afterL3ItemsClose = applyPendingBotTodoCloses(tree, new Set(["item-3a-1", "item-3a-2"]));
+    const l2aAfterL3Close = afterL3ItemsClose.review[0]!.children[0]!;
+    expect(l2aAfterL3Close.children[0]?.status).toBe("done");
+    expect(partitionBotTodoChildren(l2aAfterL3Close).closedCount).toBe(2);
+    expect(reviewGroupItemCount(l2aAfterL3Close)).toBe(1);
+
+    // Closing every remaining review item under rg-l1 bubbles done all the way up to rg-l1.
+    const afterAllL1LeavesClose = applyPendingBotTodoCloses(
+      tree,
+      new Set(["item-3a-1", "item-3a-2", "item-2a-direct", "item-2b-1"]),
+    );
+    expect(ids(afterAllL1LeavesClose.review)).toEqual(["rg-over-1"]);
+    expect(afterAllL1LeavesClose.closed[0]?.id).toBe("rg-l1");
+    expect(afterAllL1LeavesClose.closed[0]?.status).toBe("done");
+    expect(countClosedBotTodosInTrees(afterAllL1LeavesClose.closed)).toBe(6);
+
+    // Deleting every item under rg-l3-a bubbles cancelled up to rg-l3-a and detaches it to closed.
+    const afterL3Delete = applyPendingBotTodoDeletes(tree, new Set(["item-3a-1", "item-3a-2"]));
+    expect(afterL3Delete.closed[0]?.id).toBe("rg-l3-a");
+    expect(afterL3Delete.closed[0]?.status).toBe("cancelled");
+    expect(reviewGroupItemCount(afterL3Delete.review[0]!)).toBe(2);
   });
 });
 
@@ -1689,6 +1864,83 @@ describe("bot review to-do closing", () => {
     closer.toggleDraft(environmentId, tree, solo);
     closer.prune(environmentId, new Set(["rg-1"]));
     expect(registry.get(botTodoCloseDraftsAtom(environmentId)).size).toBe(0);
+  });
+
+  it("splits and re-promotes staged closes cleanly across 2-, 3-, and >3-level nested reviewGroups", () => {
+    const tree = parseBotTodoTree(
+      JSON.stringify([
+        todo("rg-l1", "review", null, { title: "1단계", reviewGroup: true }),
+        todo("rg-l2-a", "review", "rg-l1", { title: "2단계 A", reviewGroup: true }),
+        todo("rg-l3-a", "review", "rg-l2-a", { title: "3단계 A", reviewGroup: true }),
+        todo("item-3a-1", "review", "rg-l3-a", { title: "항목 1" }),
+        todo("item-3a-2", "review", "rg-l3-a", { title: "항목 2" }),
+        todo("item-2a-direct", "review", "rg-l2-a", { title: "직접 항목" }),
+        todo("rg-l2-b", "review", "rg-l1", { title: "2단계 B", reviewGroup: true }),
+        todo("item-2b-1", "review", "rg-l2-b", { title: "항목 B1" }),
+        todo("rg-over-1", "review", null, { title: "깊은 1", reviewGroup: true }),
+        todo("rg-over-2", "review", "rg-over-1", { title: "깊은 2", reviewGroup: true }),
+        todo("rg-over-3", "review", "rg-over-2", { title: "깊은 3", reviewGroup: true }),
+        todo("rg-over-4", "review", "rg-over-3", { title: "깊은 4", reviewGroup: true }),
+        todo("item-over-4", "review", "rg-over-4", { title: "깊은 항목 4" }),
+        todo("item-over-4b", "review", "rg-over-4", { title: "깊은 항목 4b" }),
+      ]),
+    )!;
+
+    const l1 = tree.review[0]!;
+    const l2a = l1.children[0]!;
+    const l3a = l2a.children[0]!;
+    const item3a1 = l3a.children[0]!;
+    const over1 = tree.review[1]!;
+    const over4 = over1.children[0]!.children[0]!.children[0]!;
+    const itemOver4 = over4.children[0]!;
+
+    // Stage top-level group: sends only rg-l1 and marks every nested group and leaf as checked.
+    const stagedL1 = toggleBotTodoCloseDraft(tree, new Set(), l1);
+    expect(stagedL1).toEqual(new Set(["rg-l1"]));
+    expect(collectStagedBotTodoCloseIds(tree, stagedL1)).toEqual(["rg-l1"]);
+    expect(countStagedBotTodosToClose(tree, stagedL1)).toBe(4);
+    expect(stagedBotTodoCloseDisplayIds(tree, stagedL1)).toEqual(
+      new Set([
+        "rg-l1",
+        "rg-l2-a",
+        "rg-l3-a",
+        "item-3a-1",
+        "item-3a-2",
+        "item-2a-direct",
+        "rg-l2-b",
+        "item-2b-1",
+      ]),
+    );
+
+    // Unchecking a depth-3 leaf unchecks its ancestor groups (rg-l1, rg-l2-a, rg-l3-a) and leaves
+    // only the remaining sibling items and untouched sibling subgroups staged.
+    const splitDeep = toggleBotTodoCloseDraft(tree, stagedL1, item3a1);
+    expect(splitDeep).toEqual(new Set(["item-3a-2", "item-2a-direct", "rg-l2-b"]));
+    expect(collectStagedBotTodoCloseIds(tree, splitDeep)).toEqual([
+      "item-3a-2",
+      "item-2a-direct",
+      "rg-l2-b",
+    ]);
+    expect(countStagedBotTodosToClose(tree, splitDeep)).toBe(3);
+    expect(stagedBotTodoCloseDisplayIds(tree, splitDeep)).toEqual(
+      new Set(["item-3a-2", "item-2a-direct", "rg-l2-b", "item-2b-1"]),
+    );
+
+    // Checking that leaf back promotes all the way back up rg-l3-a -> rg-l2-a -> rg-l1.
+    expect(toggleBotTodoCloseDraft(tree, splitDeep, item3a1)).toEqual(new Set(["rg-l1"]));
+
+    // Unchecking a level-2 subgroup under staged rg-l1 keeps only sibling subgroup rg-l2-b.
+    const splitL2 = toggleBotTodoCloseDraft(tree, stagedL1, l2a);
+    expect(splitL2).toEqual(new Set(["rg-l2-b"]));
+    expect(countStagedBotTodosToClose(tree, splitL2)).toBe(1);
+
+    // Unchecking a leaf inside a 4-level overflow group splits cleanly without re-promoting.
+    const stagedOver = toggleBotTodoCloseDraft(tree, new Set(), over1);
+    expect(stagedOver).toEqual(new Set(["rg-over-1"]));
+    const splitOver = toggleBotTodoCloseDraft(tree, stagedOver, itemOver4);
+    expect(splitOver).toEqual(new Set(["item-over-4b"]));
+    expect(countStagedBotTodosToClose(tree, splitOver)).toBe(1);
+    expect(toggleBotTodoCloseDraft(tree, splitOver, itemOver4)).toEqual(new Set(["rg-over-1"]));
   });
 });
 

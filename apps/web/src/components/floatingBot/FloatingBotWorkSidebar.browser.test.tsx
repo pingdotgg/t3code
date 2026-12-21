@@ -355,16 +355,43 @@ const SAMPLE_TODOS_JSON = JSON.stringify([
     dueAt: null,
   },
   {
-    id: "todo-review-1",
+    id: "todo-review-sub-group",
     parentId: "todo-review-group",
+    title: "Client runtime refactors",
+    text: "Bot work state and token helpers.",
+    status: "review",
+    reviewGroup: true,
+    dueAt: null,
+  },
+  {
+    id: "todo-review-sub-sub-group",
+    parentId: "todo-review-sub-group",
+    title: "Bot state extraction",
+    text: "Shared tree and rollup logic.",
+    status: "review",
+    reviewGroup: true,
+    dueAt: null,
+  },
+  {
+    id: "todo-review-1",
+    parentId: "todo-review-sub-sub-group",
     title: "Extract shared bot state helpers",
     text: "PR #137 merged into main.",
     status: "review",
     dueAt: null,
   },
   {
+    id: "todo-review-overflow-group",
+    parentId: "todo-review-sub-sub-group",
+    title: "Overflow subgroup",
+    text: "Level 4 group clamped safely.",
+    status: "review",
+    reviewGroup: true,
+    dueAt: null,
+  },
+  {
     id: "todo-review-2",
-    parentId: "todo-review-group",
+    parentId: "todo-review-overflow-group",
     title: "Unify bot token rollup helpers",
     text: "Shared across web and mobile.",
     status: "review",
@@ -683,12 +710,43 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
     .toBeVisible();
   await expect.element(screen.getByRole("button", { name: /Send 1 answer/ })).toBeVisible();
 
-  // To-dos tab shows Open, Waiting for review (review group + Close all), and auto-closed badge in Closed
+  // To-dos tab shows Open, Waiting for review (3-level nested review group + Close all), and auto-closed badge in Closed
   await userEvent.click(screen.getByRole("tab", { name: /To-dos · 2/ }));
   await expect.element(screen.getByText("Verify Windows glass fallback")).toBeVisible();
   await expect.element(screen.getByText("PR #137 cleanup items")).toBeVisible();
   await expect.element(screen.getByText("2 items")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Close all" })).toBeVisible();
+
+  // Expanding levels 1 -> 2 -> 3 reveals nested groups, leaf items, and an auto-expanded level-4
+  // overflow group clamped at indent 3; unchecking a deep leaf under a staged level-1 group splits
+  // the batch down to the remaining sibling.
+  await userEvent.click(screen.getByRole("button", { name: /^PR #137 cleanup items/ }));
+  await expect.element(screen.getByText("Client runtime refactors")).toBeVisible();
+  expect(document.querySelector('[data-review-group-level="2"]')).not.toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: /^Client runtime refactors/ }));
+  await expect.element(screen.getByText("Bot state extraction")).toBeVisible();
+  expect(document.querySelector('[data-review-group-level="3"]')).not.toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: /^Bot state extraction/ }));
+  await expect.element(screen.getByText("Extract shared bot state helpers")).toBeVisible();
+  await expect.element(screen.getByText("Unify bot token rollup helpers")).toBeVisible();
+  const maxIndent = Math.max(
+    ...Array.from(document.querySelectorAll<HTMLElement>("[data-indent-level]"), (el) =>
+      Number(el.dataset.indentLevel ?? "0"),
+    ),
+  );
+  expect(maxIndent).toBe(3);
+  await userEvent.click(
+    screen.getByRole("button", { name: /Close group “PR #137 cleanup items”/ }),
+  );
+  await expect.element(screen.getByRole("button", { name: "Send 2" })).toBeVisible();
+  await userEvent.click(
+    screen.getByRole("button", {
+      name: "Keep Unify bot token rollup helpers waiting for review",
+    }),
+  );
+  await expect.element(screen.getByRole("button", { name: "Send 1" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Don't send" }));
+
   await userEvent.click(screen.getByRole("button", { name: /Closed to-dos/ }));
   await expect.element(screen.getByText("Auto-closed")).toBeVisible();
   await expect.element(screen.getByText("Confirmed complete in thread.")).toBeVisible();

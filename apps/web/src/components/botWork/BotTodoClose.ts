@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   BOT_TODO_FILE,
@@ -15,6 +15,8 @@ import {
   parseBotTodoTree,
   reviewBotTodoIds,
   stagedBotTodoCloseDisplayIds,
+  toggleAllReviewBotTodoCloseDrafts,
+  toggleBotTodoCloseDraft,
   type BotTodo,
   type BotTodoTree,
 } from "@t3tools/client-runtime/state/bot-work";
@@ -82,35 +84,27 @@ export function useBotTodos(botRef: ScopedThreadRef) {
   };
 }
 
-/** Reads staged review-close selections for `environmentId`, scoped to views that render them. */
+/** Reads and updates staged review-close selections for `environmentId`, scoped to views that render them. */
 export function useWebBotTodoCloseDrafts(environmentId: EnvironmentId, todos: BotTodoTree | null) {
-  const drafts = useAtomValue(botTodoCloseDraftsAtom(environmentId));
+  const draftsAtom = botTodoCloseDraftsAtom(environmentId);
+  const drafts = useAtomValue(draftsAtom);
+  const setDrafts = useAtomSet(draftsAtom);
   const sending = useAtomValue(botTodoCloseSendingAtom(environmentId));
   return {
     stagedDisplayIds: stagedBotTodoCloseDisplayIds(todos, drafts),
     stagedCount: countStagedBotTodosToClose(todos, drafts),
     allReviewStaged: areAllReviewBotTodosStaged(todos, drafts),
     sending,
+    toggleDraft: (tree: BotTodoTree, todo: BotTodo) => {
+      setDrafts((current) => toggleBotTodoCloseDraft(tree, current, todo));
+    },
+    toggleAllReviewDrafts: (tree: BotTodoTree) => {
+      setDrafts((current) => toggleAllReviewBotTodoCloseDrafts(tree, current));
+    },
+    discardDrafts: () => {
+      setDrafts((current) => (current.size > 0 ? new Set<string>() : current));
+    },
   };
-}
-
-export function toggleWebBotTodoCloseDraft(
-  environmentId: EnvironmentId,
-  todos: BotTodoTree,
-  todo: BotTodo,
-): void {
-  webBotTodoCloser.toggleDraft(environmentId, todos, todo);
-}
-
-export function toggleAllWebBotTodoCloseDrafts(
-  environmentId: EnvironmentId,
-  todos: BotTodoTree,
-): void {
-  webBotTodoCloser.toggleAllReviewDrafts(environmentId, todos);
-}
-
-export function discardWebBotTodoCloseDrafts(environmentId: EnvironmentId): void {
-  webBotTodoCloser.discardDrafts(environmentId);
 }
 
 /**
