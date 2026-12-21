@@ -12,6 +12,7 @@ import type * as Effect from "effect/Effect";
 import * as Attachments from "./server/Attachments.ts";
 import * as Commands from "./server/Commands.ts";
 import * as Connections from "./server/Connections.ts";
+import * as Feedback from "./server/Feedback.ts";
 import * as Guests from "./server/Guests.ts";
 import type { RoutedRequest, RouteReply, ServerContext } from "./server/Context.ts";
 import * as PullRequests from "./server/PullRequests.ts";
@@ -178,6 +179,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     threads,
     commands: Commands.install(ctx, { shell, threads }, options.commands),
     secrets: Secrets.install(ctx, threads),
+    feedback: Feedback.install(ctx, threads),
     workspace: Workspace.install(ctx, options.workspace),
     attachments: Attachments.install(ctx, options.attachments),
     voice: Voice.install(ctx, options.voice),

@@ -132,6 +132,8 @@ const DEFAULT_CAPABILITIES = {
 export interface PlayAppOptions {
   /** Where `Router.memory` starts; `/` when omitted. */
   readonly url?: string;
+  /** The memory history the Router keeps, for a story that reads what it saved. */
+  readonly history?: ReturnType<typeof Router.memoryHistory>;
   /** The page's own server. */
   readonly primary?: Omit<PlayHost, "environmentId">;
   /** Machines this browser saved a connection to before, connected over bearer tokens. */
@@ -294,7 +296,13 @@ const testHost = Layer.merge(TestHost.layer(), TestHtmlHost.layer());
  */
 export const makePlayApp = (options: PlayAppOptions = {}) =>
   Layer.unwrap(servers(options)).pipe(
-    Layer.merge(Router.memory({ routes: AppRoute, url: options.url ?? "/" })),
+    Layer.merge(
+      Router.memory({
+        routes: AppRoute,
+        url: options.url ?? "/",
+        ...(options.history === undefined ? {} : { history: options.history }),
+      }),
+    ),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(
       Layer.mergeAll(
