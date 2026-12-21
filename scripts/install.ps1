@@ -7,7 +7,7 @@
 #   T3CODE_CHANNEL           release train to follow: stable, nightly, or preview
 #                            (default: stable; preview is a maintainers' test train)
 #   T3CODE_VERSION           exact version to install (overrides T3CODE_CHANNEL)
-#   T3CODE_HOME              T3 home directory (default: ~\.trucode)
+#   T3CODE_HOME              T3 home directory (default: ~\.thehub)
 #   T3CODE_INSTALL_BIN_DIR   where t3.exe is linked (default: ~\.local\bin)
 #   T3CODE_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
 #
@@ -18,9 +18,10 @@ $ErrorActionPreference = "Stop"
 
 # Mirrors packages/shared/src/installIdentity.ts; keep in sync.
 $repo = "Truly-Free-Inc/t3code"
-$cliName = "trucode"
+$cliName = "thehub"
+$legacyCliName = "trucode"
 $baseUrl = if ($env:T3CODE_RELEASE_BASE_URL) { $env:T3CODE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }
-$t3Home = if ($env:T3CODE_HOME) { $env:T3CODE_HOME } else { Join-Path $HOME ".trucode" }
+$t3Home = if ($env:T3CODE_HOME) { $env:T3CODE_HOME } else { Join-Path $HOME ".thehub" }
 $binDir = if ($env:T3CODE_INSTALL_BIN_DIR) { $env:T3CODE_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
 # Absolute, so PATH never gets a folder that changes with the working directory.
 $binDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($binDir)
@@ -264,6 +265,19 @@ $launchers = Join-Path $t3Home "runtime\launchers"
 $shimPath = (Resolve-Path -LiteralPath $shim).Path
 if (-not ((Test-Path $launchers) -and ((Get-Content $launchers) -contains $shimPath))) {
   [System.IO.File]::AppendAllText($launchers, "$shimPath`r`n", (New-Object System.Text.UTF8Encoding $false))
+}
+# The name before The Hub keeps working for one release cycle, unless something else owns it.
+$legacyShim = Join-Path $binDir "$legacyCliName.cmd"
+$legacyOwned = -not (Test-Path -LiteralPath $legacyShim)
+if (-not $legacyOwned) {
+  $legacyOwned = [System.IO.File]::ReadAllText($legacyShim, [System.Text.Encoding]::UTF8) -match '^@echo off\r?\n"([^"]+)" %\*\s*$'
+}
+if ($legacyOwned) {
+  [System.IO.File]::WriteAllText($legacyShim, "@echo off`r`n`"$(Join-Path $targetDir 't3.exe')`" %*", (New-Object System.Text.UTF8Encoding $false))
+  $legacyShimPath = (Resolve-Path -LiteralPath $legacyShim).Path
+  if (-not ((Get-Content $launchers) -contains $legacyShimPath)) {
+    [System.IO.File]::AppendAllText($launchers, "$legacyShimPath`r`n", (New-Object System.Text.UTF8Encoding $false))
+  }
 }
 if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
 [Console]::Error.WriteLine("  ${green}Installed T3 Code $version$reset`n")

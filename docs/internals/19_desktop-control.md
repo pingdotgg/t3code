@@ -72,7 +72,7 @@ later keeps its notice in the file that holds it.
   hand a `CGColor` to a layer, and its animation callbacks crashed `osascript`. The helper also
   needs an event tap and ScreenCaptureKit.
 - **Permissions follow the responsible app.** macOS checks Screen Recording and Accessibility
-  against TruHub when the desktop app started the server, or the terminal otherwise. The helper
+  against The Hub when the desktop app started the server, or the terminal otherwise. The helper
   inherits them; it needs no grants of its own.
 - **Screenshots include the overlay on purpose**, so the agent sees its own cursor and ink; the
   observe result also lists the marks with their ids. The pill, its sibling shadow panel, the

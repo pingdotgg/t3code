@@ -14,7 +14,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Argument, Command, Flag } from "effect/cli";
 
-import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import { INSTALL_IDENTITY, LEGACY_INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 export const SqliteStateOperation = Schema.Literals(["query", "exec"]);
@@ -63,7 +63,7 @@ export class SqliteStateSharedHomeMutationError extends Schema.TaggedError<Sqlit
   {},
 ) {
   override get message(): string {
-    return "Refusing to mutate a shared ~/.trucode or ~/.t3 database. Use an isolated --base-dir.";
+    return "Refusing to mutate a shared ~/.thehub, ~/.trucode or ~/.t3 database. Use an isolated --base-dir.";
   }
 }
 
@@ -187,7 +187,9 @@ export const runSqliteState = Effect.fn("runSqliteState")(function* (
   const baseDir = path.resolve(input.baseDir);
   const sharedHomes = (
     options.sharedHome === undefined
-      ? [INSTALL_IDENTITY.homeDirName, ".t3"].map((name) => path.join(NodeOS.homedir(), name))
+      ? [INSTALL_IDENTITY.homeDirName, LEGACY_INSTALL_IDENTITY.homeDirName, ".t3"].map((name) =>
+          path.join(NodeOS.homedir(), name),
+        )
       : [options.sharedHome]
   ).map((home) => path.resolve(home));
   const databasePath = path.join(baseDir, "userdata", "statev2.sqlite");

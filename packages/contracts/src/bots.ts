@@ -97,7 +97,7 @@ export const LEGACY_BOT_OWNER_GATEWAY: BotOwnerGateway = {
 };
 
 /**
- * Whether a Personal bot may change TruHub's settings, connections, bots and keybindings for its
+ * Whether a Personal bot may change The Hub's settings, connections, bots and keybindings for its
  * owner, on the owner's own turns and routines only. Every change is audited and can be undone.
  */
 export const BotConfigureTruHub = Schema.Struct({
@@ -694,7 +694,7 @@ export const BotAuditListResult = Schema.Struct({
 });
 export type BotAuditListResult = typeof BotAuditListResult.Type;
 
-/** What a bot changed in TruHub for its owner. */
+/** What a bot changed in The Hub for its owner. */
 export const BotConfigArea = Schema.Literals([
   "settings",
   "mcp-server",

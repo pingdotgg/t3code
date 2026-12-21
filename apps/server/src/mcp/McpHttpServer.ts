@@ -1791,7 +1791,7 @@ const layerBotConfigureToolkit = toolkitRegistration(
   ),
 );
 
-/** TruHub Messaging as the environment's person, for their own threads only. */
+/** The Hub Messaging as the environment's person, for their own threads only. */
 const layerMessagingToolkit = toolkitRegistration(MessagingToolkit, MessagingHandlers.layer);
 
 const layerDeviceStandardToolkitRegistration = servedToolkitRegistration(
@@ -2162,7 +2162,7 @@ const layerBotToolFence = McpServer.visibility(
       const bot = yield* bots.value.forThread(threadId).pipe(Effect.orElseSucceed(() => null));
       // An unreadable policy hides everything rather than nothing.
       if (bot === null) return false;
-      // A bot's own routines and TruHub tools mean nothing outside a bot's thread.
+      // A bot's own routines and The Hub tools mean nothing outside a bot's thread.
       if (bot === undefined) return !BOT_ONLY_TOOLS.has(target);
       if (
         target === McpToolExposure.TOOL_CALL ||
@@ -2171,7 +2171,7 @@ const layerBotToolFence = McpServer.visibility(
         return false;
       const currentScope = Option.getOrUndefined(scope);
       const caller = currentScope?.thread;
-      // Changing TruHub, or messaging the owner's other threads, is for the owner's own turns of
+      // Changing The Hub, or messaging the owner's other threads, is for the owner's own turns of
       // their enabled personal bot, never a helper's.
       const qualified = mcpToolName(T3_MCP_SERVER_NAME, target);
       if (BOT_OWNER_CONFIGURE_TOOLS.has(qualified) || qualified === BOT_THREAD_SEND_TOOL) {

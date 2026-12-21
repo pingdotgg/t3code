@@ -618,7 +618,7 @@ export const PRIVATE_STATE_D_TAGS = [
 
 /**
  * Version 2 private state: the inner JSON NIP-44-encrypted once per active device key of the
- * person, so each of their TruHub servers can read it. Revoked keys are dropped on the next
+ * person, so each of their servers running The Hub can read it. Revoked keys are dropped on the next
  * write.
  */
 export const PrivateStateEnvelope = Schema.fromJsonString(

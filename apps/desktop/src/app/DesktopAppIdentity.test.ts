@@ -154,7 +154,7 @@ describe("DesktopAppIdentity", () => {
         const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
         const userDataPath = yield* identity.resolveUserDataPath;
 
-        assert.equal(userDataPath, "/Users/alice/Library/Application Support/trucode");
+        assert.equal(userDataPath, "/Users/alice/Library/Application Support/thehub");
       }),
       { legacyPathExists: true },
     ),
@@ -176,9 +176,9 @@ describe("DesktopAppIdentity", () => {
 
           const runtimeName = calls.setName[0];
           assert.isDefined(runtimeName);
-          assert.equal(runtimeName, `TruHub ${stage}`);
+          assert.equal(runtimeName, `The Hub ${stage}`);
           assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `TruHub (${stage})`);
+          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `The Hub (${stage})`);
         }),
         { calls, environment },
       );

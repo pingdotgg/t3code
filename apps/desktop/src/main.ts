@@ -54,6 +54,7 @@ import * as DesktopEnvironment from "./app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "./app/DesktopManagedPolicy.ts";
 import * as DesktopLifecycle from "./app/DesktopLifecycle.ts";
 import * as DesktopLinuxUrlHandler from "./app/DesktopLinuxUrlHandler.ts";
+import * as LegacyInstallMigration from "./app/LegacyInstallMigration.ts";
 import * as DesktopShutdown from "./app/DesktopShutdown.ts";
 import * as DesktopObservability from "./app/DesktopObservability.ts";
 import * as DesktopServerExposure from "./backend/DesktopServerExposure.ts";
@@ -95,6 +96,18 @@ if (process.argv.includes("--version")) {
     if (!(error instanceof Error) || !("code" in error) || error.code !== "EPIPE") throw error;
   }
   Electron.app.exit(0);
+}
+
+// Before anything resolves the home or profile, and synchronously, before Electron is ready.
+if (Electron.app.isPackaged && !process.env.T3CODE_HOME?.trim()) {
+  const migration = LegacyInstallMigration.migrateLegacyInstall(
+    LegacyInstallMigration.makeNodeMigrationHost({
+      homeDirectory: NodeOS.homedir(),
+      appDataDirectory: Electron.app.getPath("appData"),
+    }),
+    LegacyInstallMigration.parseMigrationArgs(process.argv),
+  );
+  if (migration.homeOverride !== undefined) process.env.T3CODE_HOME = migration.homeOverride;
 }
 
 const layerDesktopEnvironment = Layer.unwrap(

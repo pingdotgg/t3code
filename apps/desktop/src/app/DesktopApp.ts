@@ -31,6 +31,7 @@ import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLegacyLocalStorage from "./DesktopLegacyLocalStorage.ts";
+import * as DesktopLegacyServiceRestore from "./DesktopLegacyServiceRestore.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
 import * as DesktopLinuxUrlHandler from "./DesktopLinuxUrlHandler.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
@@ -345,6 +346,8 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
       ),
     ),
   );
+
+  yield* Effect.forkScoped(DesktopLegacyServiceRestore.restoreOnStartup);
 
   if (!settings.localEnvironmentEnabled) {
     // The backend config refreshes the launcher when the local environment runs; an update may move the app.

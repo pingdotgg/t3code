@@ -282,7 +282,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
   const shellOf = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
   const couldNot = (what: string) => () =>
-    unavailable(`TruHub could not ${what} the request from the pill.`);
+    unavailable(`The Hub could not ${what} the request from the pill.`);
   // Pill threads work in the background: snoozed, so they never notify. Each message wakes one.
   const snooze = Effect.fn("Turns.snooze")(function* (threadId: ThreadId) {
     yield* threads
@@ -345,7 +345,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
         model?.modelSelection;
       if (modelSelection === undefined) {
         return yield* unavailable(
-          "Start a thread in TruHub once so the pill knows which model to use.",
+          "Start a thread in The Hub once so the pill knows which model to use.",
         );
       }
       const id = yield* random.uuidV4();
@@ -422,7 +422,7 @@ export class DesktopControl extends Context.Service<
       input: { readonly display?: number | undefined; readonly commands: string },
       caller: Caller,
     ) => Effect.Effect<DesktopActResult, DesktopControlError>;
-    /** Opens the pill's composer on the Mac, for TruHub's own button. */
+    /** Opens the pill's composer on the Mac, for The Hub's own button. */
     readonly openLauncher: Effect.Effect<void, DesktopControlError>;
   }
 >()("t3/desktopControl/DesktopControl") {}
@@ -518,7 +518,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const permissionHolder =
     config.mode === "desktop"
       ? INSTALL_IDENTITY.productName
-      : "the app that started the TruHub server (for example your terminal)";
+      : "the app that started The Hub server (for example your terminal)";
 
   // The thread that last used the desktop, and per stopped thread the run the user stopped.
   const owner = yield* Ref.make<ThreadId | undefined>(undefined);
@@ -637,15 +637,15 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   const ready = Effect.gen(function* () {
     if (platform !== "darwin") {
-      return yield* unavailable("Desktop control works only when the TruHub server runs on macOS.");
+      return yield* unavailable("Desktop control works only when The Hub server runs on macOS.");
     }
     const current = yield* settings.getSettings.pipe(
-      Effect.mapError(() => unavailable("Could not read TruHub's settings.")),
+      Effect.mapError(() => unavailable("Could not read The Hub's settings.")),
     );
     if (!current.enableDesktopControl) {
       yield* helper.stop;
       return yield* unavailable(
-        "Tandem is turned off in TruHub Settings > Labs. Ask the user to turn it on.",
+        "Tandem is turned off in The Hub Settings > Labs. Ask the user to turn it on.",
       );
     }
     return yield* helper.info;
@@ -1218,7 +1218,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
         const lost = (reason: string) =>
           end(running).pipe(Effect.andThen(Effect.fail(unavailable(reason))));
         const line = yield* encodeRequest({ ...body, id }).pipe(
-          Effect.catch(() => lost("TruHub could not encode a desktop helper request.")),
+          Effect.catch(() => lost("The Hub could not encode a desktop helper request.")),
         );
         yield* Stream.run(Stream.encodeText(Stream.make(`${line}\n`)), running.handle.stdin).pipe(
           Effect.catch(() => lost("The macOS desktop helper stopped.")),
@@ -1234,7 +1234,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
         const value = reply.value.value;
         const header = yield* decodeReply(value).pipe(
           Effect.catch(() =>
-            lost("The macOS desktop helper answered in a form TruHub does not read."),
+            lost("The macOS desktop helper answered in a form The Hub does not read."),
           ),
         );
         if (header.id !== id) {
@@ -1250,7 +1250,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     );
 
   const unreadable = () =>
-    unavailable("The macOS desktop helper answered in a form TruHub does not read.");
+    unavailable("The macOS desktop helper answered in a form The Hub does not read.");
 
   const info = request({ op: "info" }, Duration.seconds(10)).pipe(
     Effect.flatMap((value) => decodeInfo(value).pipe(Effect.mapError(unreadable))),
@@ -1314,7 +1314,7 @@ export const layer = Layer.effect(DesktopControl, make()).pipe(
   Layer.provide(Layer.effect(Turns, makeTurns())),
 );
 
-/** Opens the pill from TruHub's own interface; refuses while the `desktop_control` flag is off. */
+/** Opens the pill from The Hub's own interface; refuses while the `desktop_control` flag is off. */
 export class DesktopLauncher extends Context.Service<
   DesktopLauncher,
   { readonly open: Effect.Effect<void, DesktopControlUnavailableError> }
@@ -1324,7 +1324,7 @@ const toUnavailable = (error: DesktopControlError) =>
   error._tag === "DesktopControlUnavailableError" ? error : unavailable(error.message);
 
 const launcherOff = () =>
-  unavailable("Desktop control is off. Start TruHub with the desktop_control flag.");
+  unavailable("Desktop control is off. Start The Hub with the desktop_control flag.");
 
 /** Opens the pill; servers built without the launcher layer (tests, the CLI) answer as if it were off. */
 export const openLauncher = (launcher: Option.Option<DesktopLauncher["Service"]>) =>

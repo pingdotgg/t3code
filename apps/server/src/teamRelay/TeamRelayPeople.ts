@@ -428,7 +428,7 @@ const make = Effect.gen(function* () {
                 error.reason === "refused" && error.code === "VALIDATION_ERROR"
                   ? "TruSphere didn't accept those details. Check the links are https and the status emoji is a single emoji."
                   : error.reason === "not-configured" || error.reason === "sign-in-required"
-                    ? "TruHub isn't connected to TruSphere. Connect it in Settings → Messaging."
+                    ? "The Hub isn't connected to TruSphere. Connect it in Settings → Messaging."
                     : `TruSphere couldn't save your profile${error.code ? ` (${error.code})` : ""}.`,
               ...(error.status === undefined ? {} : { status: error.status }),
             }),

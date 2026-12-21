@@ -68,7 +68,7 @@ export const SECRET_VALUE_REFUSAL =
 const OWNER_TAP_REFUSAL =
   "Who else may reach this machine is the owner's to change. Ask them to change it in Settings.";
 
-/** The bot changing TruHub for its owner, or none when the caller is not a bot. */
+/** The bot changing The Hub for its owner, or none when the caller is not a bot. */
 export interface ConfiguringBot {
   readonly bot: BotThreads.BotThreadPolicy;
   readonly asker: BotAsker;
@@ -76,7 +76,7 @@ export interface ConfiguringBot {
 }
 
 /**
- * A bot changes TruHub only as its owner's personal bot, enabled, in its owner's own turn or
+ * A bot changes The Hub only as its owner's personal bot, enabled, in its owner's own turn or
  * routine, not as a helper, and only with `configureTruHub`. Callers that aren't bots pass.
  */
 export const configuringBot = Effect.fn("BotConfigure.configuringBot")(function* () {
@@ -94,7 +94,7 @@ export const configuringBot = Effect.fn("BotConfigure.configuringBot")(function*
   if (access.status === "not_bot") return yield* denied("Unable to verify the bot's owner.");
   if (access.bot.toolPolicy.configureTruHub?.enabled !== true) {
     return yield* denied(
-      "This bot may not change TruHub. Its owner can allow it in the bot's settings.",
+      "This bot may not change The Hub. Its owner can allow it in the bot's settings.",
     );
   }
   // Every change a bot makes is logged, so none starts where the log can't be reached.

@@ -1601,7 +1601,7 @@ function timelineItemsWithinBudget(
 
 const encodeBotAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
 
-const BUILTIN_BOTS_ROOT_PATTERN = /(^|[\\/])(?:\.trucode|\.t3)[\\/]bots(?:[\\/]|$)/iu;
+const BUILTIN_BOTS_ROOT_PATTERN = /(^|[\\/])(?:\.thehub|\.trucode|\.t3)[\\/]bots(?:[\\/]|$)/iu;
 const MAX_SYMLINK_HOPS = 16;
 
 // Helpers drop BotMemoryScope fencing (RuntimePolicy omits brainPath; ProviderTurnStartService skips

@@ -1,6 +1,6 @@
 # Runtime add-on
 
-The public TruHub build carries no extension. People allowed to use Work get it as a signed add-on
+The public The Hub build carries no extension. People allowed to use Work get it as a signed add-on
 that the server downloads, verifies and installs after it starts. An add-on is an extension in the
 [build-time slot](18_extension-slot.md)'s layout and API, shipped apart from the app. There is one
 add-on, Work, from one place: no marketplace, no third-party code, no sandbox. It runs with the
@@ -22,8 +22,8 @@ server's and the web app's full privileges, so its integrity is the whole defenc
   (`extensions/addon/hostModules.ts` on each side, tested to match the list and the host's own
   modules). Everything else is bundled. An import of a host package outside the list fails the add-on
   build: a second copy of `effect` or `react` silently breaks services and context. Growing the list
-  needs a TruHub release.
-- **Exact pairing.** An add-on is built from the release's commit for one TruHub version and the
+  needs a new release of The Hub.
+- **Exact pairing.** An add-on is built from the release's commit for one The Hub version and the
   current `EXTENSION_API_VERSION`, and loads into that version only. The web loads the add-on only
   from a server of its own version.
 - **Signed, then checked, on both sides.** The manifest lists every file's SHA-256 and is signed
@@ -41,7 +41,7 @@ server's and the web app's full privileges, so its integrity is the whole defenc
   fsync, rename) before a newly downloaded add-on runs; if it cannot be, the new one does not run.
   No state file is a first install. A state file that is unreadable, a link, too large or malformed
   is damaged: nothing loads from the cache, and only a fresh verified download (the channel serves one
-  immutable add-on per TruHub version) may load and rewrite it. The renderer keeps its own floor per
+  immutable add-on per The Hub version) may load and rewrite it. The renderer keeps its own floor per
   app version in `localStorage` and pins the add-on id (`work`) in its build, so a backend cannot
   hand it an older signed generation either. **To roll back, publish the old code under a higher
   `addonVersion`**; republishing an older one is refused by every client that saw the newer.
@@ -177,7 +177,7 @@ server's and the web app's full privileges, so its integrity is the whole defenc
   download; cached files must be regular files, not links, within the same caps. The renderer checks
   for its compiled key before it fetches anything, loads one generation at a time, and abandons a
   download when the server advertises another.
-- **Failure.** Download, verification, import or registration failing leaves TruHub running without
+- **Failure.** Download, verification, import or registration failing leaves The Hub running without
   the add-on and logs why. Nothing in the loader fails the server. A failed registration's fibers
   are closed with it.
 

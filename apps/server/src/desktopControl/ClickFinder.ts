@@ -138,7 +138,7 @@ const make = Effect.gen(function* () {
     if (target === undefined) {
       return yield* new ClickFinderError({
         reason:
-          "Clicking by description needs a click finder, which the user sets up in TruHub Settings > Labs > Tandem. Use X Y instead.",
+          "Clicking by description needs a click finder, which the user sets up in The Hub Settings > Labs > Tandem. Use X Y instead.",
       });
     }
     const failed = (why: string) =>
@@ -153,14 +153,14 @@ const make = Effect.gen(function* () {
       ),
     );
     if (response.status === 401 || response.status === 403) {
-      return yield* failed("refused TruHub's key");
+      return yield* failed("refused The Hub's key");
     }
     if (response.status < 200 || response.status >= 300) {
       return yield* failed(`answered ${response.status}`);
     }
     const completion = yield* response.json.pipe(
       Effect.flatMap(decodeCompletion),
-      Effect.mapError(() => failed("answered in a form TruHub does not read")),
+      Effect.mapError(() => failed("answered in a form The Hub does not read")),
     );
     const text = completion.choices[0].message.content ?? "";
     const point = parsePoint(text);

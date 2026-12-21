@@ -326,11 +326,11 @@ describe("TeamRelayChatPage", () => {
     await expect.element(page.getByText("End-to-end encrypted")).toBeVisible();
     await expect.element(page.getByText("Confidential", { exact: true })).toBeVisible();
     expect(page.getByRole("button", { name: /Attach files/ }).elements()).toHaveLength(0);
-    await userEvent.click(page.getByRole("button", { name: "Add files or a TruHub thread" }));
+    await userEvent.click(page.getByRole("button", { name: "Add files or a thread from The Hub" }));
     const plus = page.getByRole("menu");
     expect(plus.getByRole("menuitem", { name: /Attach files/ }).elements()).toHaveLength(0);
     await expect
-      .element(plus.getByRole("menuitem", { name: /Invite to TruHub thread/ }))
+      .element(plus.getByRole("menuitem", { name: /Invite to The Hub thread/ }))
       .toHaveAttribute("aria-disabled", "true");
     await expect.element(plus.getByText("Not available in confidential DMs")).toBeVisible();
     await userEvent.keyboard("{Escape}");

@@ -301,7 +301,7 @@ export type TeamRelayChannelKind = typeof TeamRelayChannelKind.Type;
 
 /**
  * A retention rule as the relay lists it, for display only. The org keeps everything forever,
- * so TruHub never writes a finite `keepDays`; a finite one is a legacy rule to supersede.
+ * so The Hub never writes a finite `keepDays`; a finite one is a legacy rule to supersede.
  * `target` is empty for the org.
  */
 export const TeamRelayRetentionPolicy = Schema.Struct({

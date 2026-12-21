@@ -17,7 +17,11 @@ import {
 } from "@electron/asar";
 
 import { fromYaml } from "@t3tools/shared/schemaYaml";
-import { INSTALL_IDENTITY, brandText } from "@t3tools/shared/installIdentity";
+import {
+  INSTALL_IDENTITY,
+  LEGACY_INSTALL_IDENTITY,
+  brandText,
+} from "@t3tools/shared/installIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -69,6 +73,13 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 // Forks signing with their own Apple team set their own bundle ID.
 const DESKTOP_APP_ID = process.env.T3CODE_DESKTOP_APP_ID?.trim() || INSTALL_IDENTITY.appId;
+// trucode:// keeps working for one release cycle, and the page still loads from it.
+const DESKTOP_LINK_SCHEMES = [
+  INSTALL_IDENTITY.urlScheme,
+  INSTALL_IDENTITY.devUrlScheme,
+  LEGACY_INSTALL_IDENTITY.urlScheme,
+  LEGACY_INSTALL_IDENTITY.devUrlScheme,
+];
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -2992,7 +3003,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: `${INSTALL_IDENTITY.productName}-\${version}-\${arch}.\${ext}`,
+    artifactName: `${INSTALL_IDENTITY.artifactBaseName}-\${version}-\${arch}.\${ext}`,
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -3097,7 +3108,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       protocols: [
         {
           name: INSTALL_IDENTITY.productName,
-          schemes: [INSTALL_IDENTITY.urlScheme, INSTALL_IDENTITY.devUrlScheme],
+          schemes: DESKTOP_LINK_SCHEMES,
         },
         {
           name: "Web site URL",
@@ -3153,13 +3164,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       protocols: [
         {
           name: INSTALL_IDENTITY.productName,
-          schemes: [INSTALL_IDENTITY.urlScheme, INSTALL_IDENTITY.devUrlScheme],
+          schemes: DESKTOP_LINK_SCHEMES,
         },
       ],
       desktop: {
         entry: {
           // Match Electron's WM_CLASS from setDesktopName so docks use this launcher.
-          StartupWMClass: "com.trulyfree.TruCode",
+          StartupWMClass: "com.trulyfree.TheHub",
         },
       },
     };
@@ -3168,8 +3179,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       buildConfig.appImage = {
         artifactName:
           updateChannel === "nightly"
-            ? `${INSTALL_IDENTITY.productName}-Nightly-\${arch}.\${ext}`
-            : `${INSTALL_IDENTITY.productName}-\${arch}.\${ext}`,
+            ? `${INSTALL_IDENTITY.artifactBaseName}-Nightly-\${arch}.\${ext}`
+            : `${INSTALL_IDENTITY.artifactBaseName}-\${arch}.\${ext}`,
       };
     }
     buildConfig.deb = {

@@ -21,7 +21,7 @@ import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { rebuildMessageSearch } from "../src/orchestration-v2/messageSearchIndex.ts";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import { INSTALL_IDENTITY, LEGACY_INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 export class MigrateDevDbNotInWorktreeError extends Schema.TaggedError<MigrateDevDbNotInWorktreeError>()(
@@ -38,7 +38,7 @@ export class MigrateDevDbSharedHomeError extends Schema.TaggedError<MigrateDevDb
   {},
 ) {
   override get message(): string {
-    return "Refusing to rebuild a shared ~/.trucode or ~/.t3 database. Use an isolated --base-dir.";
+    return "Refusing to rebuild a shared ~/.thehub, ~/.trucode or ~/.t3 database. Use an isolated --base-dir.";
   }
 }
 
@@ -129,7 +129,11 @@ export interface RunMigrateDevDbInput {
 }
 
 // ~/.t3 stays protected because the official install may share this machine.
-const PROTECTED_HOME_NAMES = [INSTALL_IDENTITY.homeDirName, ".t3"] as const;
+const PROTECTED_HOME_NAMES = [
+  INSTALL_IDENTITY.homeDirName,
+  LEGACY_INSTALL_IDENTITY.homeDirName,
+  ".t3",
+] as const;
 
 export interface RunMigrateDevDbOptions {
   /** Test override for the directory writes must never target. */
@@ -644,8 +648,13 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
       ? PROTECTED_HOME_NAMES.map((name) => path.join(NodeOS.homedir(), name))
       : [options.sharedHome]
   ).map((home) => path.resolve(home));
+  // Until The Hub's first launch moves it, the live data is still under the legacy home.
+  const defaultSources = sharedHomes.map((home) => path.join(home, "userdata", "statev2.sqlite"));
+  const existingSource = yield* Effect.findFirst(defaultSources, (file) =>
+    fs.exists(file).pipe(Effect.orElseSucceed(() => false)),
+  );
   const sourcePath = path.resolve(
-    input.source ?? path.join(sharedHomes[0]!, "userdata", "statev2.sqlite"),
+    input.source ?? Option.getOrElse(existingSource, () => defaultSources[0]!),
   );
 
   const baseDir =
@@ -806,7 +815,9 @@ export const migrateDevDbCommand = Command.make(
     ),
     source: Flag.String("source").pipe(
       Flag.optional,
-      Flag.withDescription("Source database. Defaults to ~/.trucode/userdata/statev2.sqlite."),
+      Flag.withDescription(
+        "Source database. Defaults to ~/.thehub/userdata/statev2.sqlite, else ~/.trucode/userdata/statev2.sqlite.",
+      ),
     ),
     dropResumable: Flag.String("drop-resumable").pipe(
       Flag.optional,
@@ -844,7 +855,7 @@ export const migrateDevDbCommand = Command.make(
     }),
 ).pipe(
   Command.withDescription(
-    "Rebuild the worktree dev database from a pruned snapshot of the real ~/.trucode data, then run migrations.",
+    "Rebuild the worktree dev database from a pruned snapshot of the real ~/.thehub (or ~/.trucode) data, then run migrations.",
   ),
 );
 

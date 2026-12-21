@@ -444,7 +444,7 @@ export const MessagingConversationNotify = Schema.Literals(["all", "mentions", "
 export type MessagingConversationNotify = typeof MessagingConversationNotify.Type;
 
 /**
- * TruHub changes some defaults after people have saved settings. A device saves every client
+ * The Hub changes some defaults after people have saved settings. A device saves every client
  * setting, so a changed default would never reach it: each revision lists the old defaults it
  * replaced, and a stored value still equal to one is dropped once so the new default applies.
  */
@@ -493,7 +493,7 @@ export function migrateClientSettingsDefaults(
 }
 
 /**
- * TruHub titles threads and writes commit text with Claude Haiku. Without Claude, the first
+ * The Hub titles threads and writes commit text with Claude Haiku. Without Claude, the first
  * available text generator is used instead.
  */
 export const DEFAULT_TEXT_GENERATION_SELECTION: ModelSelection = {
@@ -745,7 +745,7 @@ export const ClientSettingsSchema = Schema.Struct({
   workspaceProfile: Schema.NullOr(WorkspaceProfile).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  /** The TruHub defaults these settings were upgraded to; see `migrateClientSettingsDefaults`. */
+  /** The Hub defaults these settings were upgraded to; see `migrateClientSettingsDefaults`. */
   defaultsRevision: Schema.Number.pipe(
     Schema.withDecodingDefault(Effect.succeed(CLIENT_SETTINGS_DEFAULTS_REVISION)),
   ),

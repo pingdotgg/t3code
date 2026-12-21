@@ -183,7 +183,7 @@ export function createBotsEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
     }),
-    /** Puts back what one of a bot's TruHub changes replaced. */
+    /** Puts back what one of a bot's changes to The Hub replaced. */
     undoConfigChange: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:undo-config-change",
       tag: WS_METHODS.botsUndoConfigChange,
