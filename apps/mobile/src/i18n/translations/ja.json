@@ -2086,9 +2086,9 @@
   "db330a304b3c7a17": "未接続",
   "f642a2c310cf519a": "消去しました。",
   "cb3de01825167957": "キャッシュを消去できませんでした。",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "このデバイスは、各環境のスレッド一覧、開いたスレッド、サーバー設定を ",
+  "9e2624f11f648c4c": "このデバイスは、各環境のスレッド一覧、開いたスレッドとその画像、サーバー設定をアプリのキャッシュディレクトリにキャッシュし、読み込み前にスレッドを表示できるようにしています。消去しても環境、サインイン情報、設定は保持され、アプリを使うにつれてキャッシュは再び蓄積されます。ストレージが不足すると Android が消去することもあります。",
+  "e82d9cb4f8739fb0": [
+    "このデバイスは、各環境のスレッド一覧、開いたスレッドとその画像、サーバー設定を ",
     ["path"],
     " にキャッシュし、読み込み前にスレッドを表示できるようにしています。消去しても環境、サインイン情報、設定は保持され、アプリを使うにつれてキャッシュは再び蓄積されます。ストレージが不足すると iOS が消去することもあります。"
   ],
@@ -10976,6 +10976,7 @@
   "4d8592f80d61f581": "ファイルが見つかりません",
   "a8241e5e113bd569": "行を選択",
   "3febc68d653d9a80": "行の範囲を選択",
+  "9e0d01a5e08c6f0a": "この行はスクリーンリーダーには長すぎます。行の折り返しを無効にすると読めます。",
   "bbb646ab4aec078f": "テキストを選択",
   "0894d32c42fe7e31": "プレーンテキスト",
   "f6709876b351298a": "ファイル検索を閉じる",

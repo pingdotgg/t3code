@@ -113,5 +113,8 @@ active connections stay manageable without extending the credential's lifetime.
   and close retiring sockets even if the active route is now LAN. Direct-only hosts
   have no account credentials to discard.
   Subscriptions, activity reports and HTTP origin checks follow the physical socket.
+- Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
+  on a link that drops often, an upload that starts over each time never finishes. Only its start
+  needs the connection.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.
