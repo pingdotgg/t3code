@@ -8,7 +8,7 @@ import { stripInlineContextReferences } from "~/lib/composerContextReferences";
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
-import { scriptNumber } from "~/markdown/markdownText";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";

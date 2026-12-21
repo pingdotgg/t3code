@@ -1,7 +1,7 @@
 import { UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownLinks";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { parseUrl } from "@t3tools/shared/url";
 
-import { scriptNumber } from "./markdown/markdownText";
 import { markdownMathRanges, markdownTree } from "./markdown/wordsHast";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "SCRIPT", "STYLE", "TEMPLATE"]);
