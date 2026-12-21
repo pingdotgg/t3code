@@ -18,7 +18,10 @@ export type HardwareKeyboardCommand =
   | "review"
   | "copyThreadReference"
   | "toggleSidebar"
-  | "cycleHost";
+  | "cycleHost"
+  // Native key capture reports the jump modifier held alone, and let go.
+  | "threadJumpHold"
+  | "threadJumpRelease";
 
 type CommandHandler = (command: HardwareKeyboardCommand) => boolean | void;
 

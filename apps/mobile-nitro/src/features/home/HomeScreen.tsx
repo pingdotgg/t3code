@@ -21,6 +21,7 @@ import {
   type ThreadListThreadRow,
 } from "@t3tools/client-runtime/state/thread-list";
 import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
+import { threadJumpHintLabels } from "@t3tools/client-runtime/thread-jump-hints";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
   areAllVisibleThreadsSelected,
@@ -169,6 +170,7 @@ import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navig
 import {
   type HardwareKeyboardCommand,
   nextEnvironmentId,
+  threadJumpHints,
   threadJumpIndex,
   useHardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands.ts";
@@ -1024,6 +1026,25 @@ function ChatsContent() {
       m,
     ],
   );
+  const jumpRows = useMemo(
+    () => items.filter((entry): entry is ThreadListThreadRow => entry.type === "list-thread"),
+    [items],
+  );
+  const jumpHintsVisible = useSyncExternalStore(
+    threadJumpHints.subscribe,
+    threadJumpHints.getSnapshot,
+    threadJumpHints.getSnapshot,
+  );
+  const jumpHintByKey = useMemo(
+    () =>
+      jumpHintsVisible
+        ? threadJumpHintLabels(
+            threadJumpHints.order(jumpRows.map((entry) => entry.key)),
+            Platform.OS === "ios" ? "ios" : "android",
+          )
+        : null,
+    [jumpHintsVisible, jumpRows],
+  );
 
   const visibleThreads = useMemo(
     () => items.flatMap((item) => (item.type === "list-thread" ? [item.item.thread] : [])),
@@ -1417,7 +1438,11 @@ function ChatsContent() {
         listRows.push({
           type: threadRowCellType(entry.item),
           key: entry.key,
-          data: { item: entry, context: contextFor(entry) },
+          data: {
+            item: entry,
+            context: contextFor(entry),
+            jumpHint: jumpHintByKey?.get(entry.key),
+          },
         });
       } else if (entry.type === "list-group") {
         listRows.push({
@@ -1571,6 +1596,7 @@ function ChatsContent() {
     rowChips,
     gap,
     items,
+    jumpHintByKey,
     contextFor,
     labelByEnvironmentId,
     machineByEnvironmentId,
@@ -1615,22 +1641,19 @@ function ChatsContent() {
 
   useHardwareKeyboardCommand(THREAD_JUMP_KEYBINDING_COMMANDS, (command) => {
     if (deletingSelection) return false;
-    let index = threadJumpIndex(command);
+    const index = threadJumpIndex(command);
     if (index < 0) return false;
-    for (const entry of items) {
-      if (entry.type !== "list-thread") continue;
-      if (index-- === 0) {
-        if (selectionMode) cancelSelection();
-        rememberActiveThreadSearch();
-        openAppLink({
-          kind: "thread",
-          environmentId: entry.item.thread.environmentId,
-          threadId: entry.item.thread.id,
-        });
-        return true;
-      }
-    }
-    return false;
+    const key = threadJumpHints.order(jumpRows.map((entry) => entry.key))[index];
+    const entry = jumpRows.find((row) => row.key === key);
+    if (entry === undefined) return false;
+    if (selectionMode) cancelSelection();
+    rememberActiveThreadSearch();
+    openAppLink({
+      kind: "thread",
+      environmentId: entry.item.thread.environmentId,
+      threadId: entry.item.thread.id,
+    });
+    return true;
   });
 
   useHardwareKeyboardCommand("cycleHost", () => {

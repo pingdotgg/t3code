@@ -380,6 +380,10 @@
       "types": "./src/clock.ts",
       "default": "./src/clock.ts"
     },
+    "./thread-jump-hints": {
+      "types": "./src/threadJumpHints.ts",
+      "default": "./src/threadJumpHints.ts"
+    },
     "./time-order": {
       "types": "./src/timeOrder.ts",
       "default": "./src/timeOrder.ts"

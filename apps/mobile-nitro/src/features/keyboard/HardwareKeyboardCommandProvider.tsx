@@ -31,6 +31,7 @@ import {
   getHardwareKeyboardCommandRegistrationVersion,
   getRegisteredHardwareKeyboardCommands,
   subscribeToHardwareKeyboardCommandRegistrations,
+  threadJumpHints,
   type HardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands.ts";
 
@@ -103,6 +104,10 @@ export function HardwareKeyboardCommandProvider() {
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
+      if (command === "threadJumpHold" || command === "threadJumpRelease") {
+        threadJumpHints.setModifierHeld(command === "threadJumpHold");
+        return;
+      }
       if (handleCommandPaletteKey(command)) return;
       if (command === "commandPalette") {
         openCommandPalette();
