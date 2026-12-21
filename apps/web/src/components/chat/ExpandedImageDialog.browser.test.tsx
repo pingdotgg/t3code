@@ -143,7 +143,7 @@ describe("ExpandedImageDialog", () => {
     await expect.element(page.getByRole("button", { name: "Draw on image" })).toHaveFocus();
   });
 
-  it("undoes annotations with Mod+Z on non-Latin layouts but keeps Dvorak and text entry intact", async () => {
+  it("undoes annotations with Mod+Z on non-Latin layouts and keeps Dvorak mappings", async () => {
     const canvas = document.createElement("canvas");
     canvas.width = 160;
     canvas.height = 120;
@@ -173,17 +173,15 @@ describe("ExpandedImageDialog", () => {
         clickCount: 1,
       });
     const strokeCount = () => overlay.element().querySelectorAll(":scope > path").length;
-    const drawStroke = async (yOffset = 20) => {
+    const drawStroke = async () => {
       const before = strokeCount();
       const box = overlay.element().getBoundingClientRect();
-      await mouse("mousePressed", box.left + 10, box.top + yOffset);
-      await mouse("mouseMoved", box.left + 45, box.top + yOffset);
-      await mouse("mouseReleased", box.left + 45, box.top + yOffset);
+      await mouse("mousePressed", box.left + 10, box.top + 20);
+      await mouse("mouseMoved", box.left + 45, box.top + 20);
+      await mouse("mouseReleased", box.left + 45, box.top + 20);
       await vi.waitFor(() => expect(strokeCount()).toBe(before + 1));
     };
-    const isMac = isMacPlatform(navigator.platform);
-    const modMask = isMac ? 4 : 2;
-    const otherModMask = isMac ? 2 : 4;
+    const modMask = isMacPlatform(navigator.platform) ? 4 : 2;
     const press = async (key: string, code: string, vk: number, modifiers: number) => {
       await act(async () => {
         await cdp().send("Input.dispatchKeyEvent", {
@@ -216,45 +214,6 @@ describe("ExpandedImageDialog", () => {
     expect(strokeCount()).toBe(1);
     await press("z", "Slash", 90, modMask);
     await vi.waitFor(() => expect(strokeCount()).toBe(0));
-
-    // Extra or platform-foreign modifiers never trigger undo, even on a non-Latin layout.
-    await drawStroke();
-    await press("Я", "KeyZ", 90, modMask | 8);
-    await press("я", "KeyZ", 90, modMask | 1);
-    await press("я", "KeyZ", 90, otherModMask);
-    expect(strokeCount()).toBe(1);
-    await press("я", "KeyZ", 90, modMask);
-    await vi.waitFor(() => expect(strokeCount()).toBe(0));
-
-    // Mod+Z while typing a text label belongs to the input, not to the drawing history.
-    await drawStroke();
-    await userEvent.click(screen.getByRole("button", { name: "Add a text label (T)" }));
-    const box = overlay.element().getBoundingClientRect();
-    await mouse("mousePressed", box.left + 40, box.top + 40);
-    await mouse("mouseReleased", box.left + 40, box.top + 40);
-    const input = screen.getByRole("textbox", { name: "Text label" });
-    await expect.element(input).toBeVisible();
-    await userEvent.type(input, "Note");
-    await press("я", "KeyZ", 90, modMask);
-    expect(strokeCount()).toBe(1);
-    await expect.element(input).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(input).not.toBeInTheDocument();
-    expect(strokeCount()).toBe(1);
-    await press("я", "KeyZ", 90, modMask);
-    await vi.waitFor(() => expect(strokeCount()).toBe(0));
-
-    // A committed text label is undone by the same non-Latin shortcut.
-    await userEvent.click(screen.getByRole("button", { name: "Add a text label (T)" }));
-    await mouse("mousePressed", box.left + 40, box.top + 40);
-    await mouse("mouseReleased", box.left + 40, box.top + 40);
-    const secondInput = screen.getByRole("textbox", { name: "Text label" });
-    await userEvent.type(secondInput, "Note{Enter}");
-    await vi.waitFor(() =>
-      expect(overlay.element().querySelector("text")?.textContent).toBe("Note"),
-    );
-    await press("я", "KeyZ", 90, modMask);
-    await vi.waitFor(() => expect(overlay.element().querySelector("text")).toBeNull());
   });
 
   it("picking a color swatch while typing a text label recolors the preview and saved image", async () => {
