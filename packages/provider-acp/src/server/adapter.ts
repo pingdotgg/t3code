@@ -3289,7 +3289,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           flavor.supportsCompaction === true ||
           flavor.compactSession !== undefined ||
           flavor.compactViaAdvertisedCommand === true;
-        const runtimeRestartRequired = yield* Ref.make(false);
+        const runtimeRestartRequired = yield* Ref.make<false | "prompt-failure" | "teardown">(
+          false,
+        );
         const runtimeTeardownState = yield* Ref.make<AcpRuntimeTeardownState>({ _tag: "Idle" });
         const runtimeCallbackGeneration = yield* Ref.make(0);
         const runtimeCallbackGenerationCounter = yield* Ref.make(0);
@@ -3933,7 +3935,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           Effect.void;
         let reportRuntimeGone: Effect.Effect<void> = Effect.void;
         const requireRuntimeRestart = Effect.gen(function* () {
-          yield* Ref.set(runtimeRestartRequired, true);
+          yield* Ref.set(runtimeRestartRequired, "teardown");
           yield* reportRuntimeGone;
         });
         // openSession configures the session itself; a late setup that lands
@@ -12565,9 +12567,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const restartRuntimeAfterTeardownIfRequired = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
+          wakeSessionId?: string,
         ) {
           const restartRequired = yield* Ref.get(runtimeRestartRequired);
           if (!restartRequired) return false;
+          // Only the process that asked can receive the answer. A detached request wakes
+          // the same session without sending a prompt. Keep the restart for the next send.
+          if (
+            restartRequired === "prompt-failure" &&
+            wakeSessionId === (yield* Ref.get(activeSessionId)) &&
+            agentRequests.size > 0 &&
+            (yield* Ref.get(continuationRequested))
+          ) {
+            return false;
+          }
           yield* reportStartupPhase("launch");
           yield* restartAcpRuntime(threadId).pipe(
             Effect.onError(() => reportStartupPhase(undefined)),
@@ -12789,7 +12802,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     return;
                   }
                   if (hiddenFailure !== undefined) {
-                    yield* requireRuntimeRestart;
+                    if (
+                      hiddenFailure.threadDisposition === "reusable" &&
+                      flavor.wakeOnDetachedRequest
+                    ) {
+                      yield* Ref.update(
+                        runtimeRestartRequired,
+                        (reason) => reason || "prompt-failure",
+                      );
+                    } else {
+                      yield* requireRuntimeRestart;
+                    }
                   }
                   const failure =
                     hiddenFailure?.failure ??
@@ -12967,6 +12990,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,
+              acpIsProviderContinuationMessage(turnInput.message) ? requestedSessionId : undefined,
             );
             const needsSessionActivation =
               (yield* Ref.get(activeSessionId)) !== requestedSessionId || restartAfterInterrupt;
@@ -13224,6 +13248,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               });
             }
             yield* Ref.set(activeTurn, context);
+            if (isContinuationTurn && providerSession.startupPhase === "launch") {
+              yield* reportStartupPhase(undefined);
+            }
             yield* Ref.set(lastPromptedTurn, context);
             yield* Ref.set(stoppedRunQuarantine, false);
             const runningTurn = providerTurnPayload(context, "running", null);
@@ -14039,6 +14066,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   });
                   const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
                     threadInput.providerThread.appThreadId,
+                    sessionId,
                   ).pipe(Effect.tapError(() => restorePreviousItemIdentity));
                   if ((yield* Ref.get(activeSessionId)) !== sessionId || restartAfterInterrupt) {
                     yield* Ref.set(snapshot, emptySnapshotState());
