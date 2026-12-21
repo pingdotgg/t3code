@@ -206,6 +206,10 @@ const DOCUTILS_LOCATION_PATTERN = new RegExp(
 );
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
 // The path runs to the line, spaces included.
+const JSHINT_FILE_PATTERN = new RegExp(
+  String.raw`^(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+,)`,
+  "u",
+);
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   String.raw`(?<=^possible bashism in )(?!\s)(?:${BARE_CHAR}|[ /])+?(?= line \d+ \()`,
   "u",
@@ -1118,6 +1122,10 @@ function extractUnframedLinks(
       ? XSLTPROC_FILE_PATTERN.exec(separatedLine)
       : null;
   const codespellFile = CODESPELL_LOCATION_PATTERN.exec(separatedLine);
+  const jshintFile =
+    continues || !separatedLine.includes(": line ")
+      ? null
+      : JSHINT_FILE_PATTERN.exec(separatedLine);
   const chktexFile = separatedLine.includes(" line ")
     ? CHKTEX_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1162,6 +1170,7 @@ function extractUnframedLinks(
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile && roffFile !== spaced ? [roffFile] : []),
       ...(m4File && m4File !== spaced ? [m4File] : []),
+      ...(jshintFile ? [jshintFile] : []),
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
       ...(cSourceFile ? [cSourceFile] : []),

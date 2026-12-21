@@ -2236,6 +2236,12 @@ describe("extractTerminalLinks", () => {
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
   });
+  it("links spaced JSHint error file paths under a folder at their line", () => {
+    const line = "my dir/a.js: line 3, col 5, Missing semicolon.";
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "my dir/a.js:3", start: 0, end: 11 },
+    ]);
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
