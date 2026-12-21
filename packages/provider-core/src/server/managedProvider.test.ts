@@ -640,6 +640,52 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
+  it.effect("keeps Claude event limits only while refreshing the same endpoint", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const native: ServerProvider = {
+          ...refreshedSnapshot,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          usageLimits: {
+            checkedAt: refreshedSnapshot.checkedAt,
+            windows: [{ id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 100 }],
+          },
+        };
+        const gateway = (endpoint: string): ServerProvider => ({
+          ...refreshedSnapshot,
+          driver: native.driver,
+          instanceId: native.instanceId,
+          auth: { status: "authenticated", type: "customEndpoint", endpoint },
+        });
+        const route = yield* Ref.make(native);
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (a, b) => a.enabled !== b.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.get(route),
+          checkUsageLimits: Effect.undefined,
+          refreshInterval: "1 hour",
+        });
+        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+        yield* Ref.set(route, gateway("https://one.example"));
+        assert.isUndefined((yield* provider.refresh).usageLimits);
+        const windows = [
+          { id: "five_hour", kind: "session", label: "Session", usedPercent: 42 },
+        ] as const;
+        yield* provider.applyUsageLimits({ checkedAt: "2026-04-10T00:05:00.000Z", windows });
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
+        yield* Ref.set(route, gateway("https://two.example"));
+        assert.isUndefined((yield* provider.refresh).usageLimits);
+        yield* Ref.set(route, native);
+        yield* provider.refreshUsage!();
+        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, native.usageLimits);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
   it.effect("applies runtime usage updates onto the published snapshot", () =>
     Effect.scoped(
       Effect.gen(function* () {
