@@ -1,4 +1,7 @@
-import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
+import {
+  NO_SKILL_COMMANDS,
+  type ProviderMentionSkill,
+} from "@t3tools/client-runtime/providerSkills";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -361,7 +364,7 @@ interface MessagesTimelineProps {
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
   skills?: ReadonlyArray<ProviderMentionSkill>;
-  skillCommandAtStart?: boolean;
+  skillCommands?: ReadonlySet<string>;
   runs: ReadonlyArray<HandoffTimelineRun>;
   anchorMessageId: MessageId | null;
   onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
@@ -485,7 +488,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   timestampFormat,
   workspaceRoot,
   skills = EMPTY_TIMELINE_SKILLS,
-  skillCommandAtStart = false,
+  skillCommands = NO_SKILL_COMMANDS,
   runs: runsProp,
   anchorMessageId,
   onAnchorReady,
@@ -1525,7 +1528,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     windowsHost,
     windowsDrivePaths,
     skills,
-    skillCommandAtStart,
+    skillCommands,
     runs,
     activeThreadEnvironmentId,
     onRevertToTurnCount,

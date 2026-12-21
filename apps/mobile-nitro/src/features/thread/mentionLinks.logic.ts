@@ -126,7 +126,8 @@ export function mentionLinkPattern(
   command?: { readonly text: string; readonly source: string },
 ): string | null {
   const patterns: string[] = [];
-  if (command) patterns.push(skillCommandLinkPattern(command.text, command.source));
+  const commandPattern = command && skillCommandLinkPattern(command.text, command.source);
+  if (commandPattern) patterns.push(commandPattern);
   if (skills.length > 0) {
     patterns.push(
       `(?<![A-Za-z0-9_-])(?<!\\p{Sc})\\p{Sc}(?:${alternatives(skills.map((skill) => skill.name))})(?![A-Za-z0-9_-])`,
@@ -205,7 +206,7 @@ export function mentionLinksJson(
   const entries: Array<MarkdownLinkEntry | { readonly textLinkPattern: string }> = [
     { textLinkPattern: pattern },
   ];
-  if (command) {
+  if (command && skillCommandLinkPattern(command.text, command.source) !== null) {
     const color = look.color(SKILL_CHIP_ACCENT);
     // The text keeps `/name`, so selecting and copying the message gives the command back.
     entries.push({

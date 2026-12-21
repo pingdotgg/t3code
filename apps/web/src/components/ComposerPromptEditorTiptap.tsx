@@ -234,8 +234,8 @@ export interface ComposerPromptEditorProps {
     | ((fragment: ComposerContextClipboardFragment) => ReadonlyMap<string, string>)
     | undefined;
   skills: ReadonlyArray<ServerProviderSkill>;
-  /** The provider runs a prompt's leading `/name` as its skill, so that command shows as a chip. */
-  skillCommandAtStart?: boolean;
+  /** The skills whose `/name` the provider runs at a prompt's start; that command shows as a chip. */
+  skillCommands?: ReadonlySet<string> | undefined;
   disabled: boolean;
   workspaceUnavailable?: boolean;
   placeholder: string;
@@ -1378,7 +1378,7 @@ function ComposerPromptEditorTiptapInner(
     buildContextClipboardFragment,
     importContextFragment,
     skills,
-    skillCommandAtStart = false,
+    skillCommands,
     disabled,
     workspaceUnavailable = false,
     placeholder,
@@ -1419,7 +1419,7 @@ function ComposerPromptEditorTiptapInner(
     onPageScrollRelease,
     isPathQueryActive,
     importContextFragment,
-    skillCommandAtStart,
+    skillCommands,
   }));
 
   const { environmentId } = use(ComposerContextActionsContext);
@@ -2145,12 +2145,12 @@ function ComposerPromptEditorTiptapInner(
           (mayLeadWithSkillCommand(updated.state.doc) ||
             mayLeadWithSkillCommand(transaction.before));
         if (!literalText && (history || command)) {
-          const { skillCommandAtStart } = readCallbacks();
+          const { skillCommands } = readCallbacks();
           const changed = skillChipReplacements(
             updated.state.doc,
             skillLabelFor,
             isKnownModel,
-            skillCommandAtStart,
+            skillCommands,
           ).filter(
             (replacement) =>
               (history && replacement.node.isText) ||
@@ -2359,7 +2359,7 @@ function ComposerPromptEditorTiptapInner(
         editor.state.doc,
         skillLabelFor,
         isKnownModel,
-        skillCommandAtStart,
+        skillCommands,
       );
       if (replacements.length > 0) replaceSkillChips(editor, replacements);
     };
@@ -2397,7 +2397,7 @@ function ComposerPromptEditorTiptapInner(
                 styling: richText,
                 literalText,
                 isKnownModel,
-                skillCommandAtStart,
+                skillCommands,
               }),
             ),
             plugins: editor.state.plugins,
@@ -2417,7 +2417,7 @@ function ComposerPromptEditorTiptapInner(
                 styling: richText,
                 literalText,
                 isKnownModel,
-                skillCommandAtStart,
+                skillCommands,
               }),
             ),
             plugins: editor.state.plugins,
@@ -2431,7 +2431,7 @@ function ComposerPromptEditorTiptapInner(
           styling: richText,
           literalText,
           isKnownModel,
-          skillCommandAtStart,
+          skillCommands,
         }),
         {
           emitUpdate: false,
@@ -2483,7 +2483,7 @@ function ComposerPromptEditorTiptapInner(
     richText,
     skillLabelFor,
     isKnownModel,
-    skillCommandAtStart,
+    skillCommands,
     value,
   ]);
 
@@ -2534,10 +2534,10 @@ function ComposerPromptEditorTiptapInner(
       editor.state.doc,
       (name) => composerSkillMeta(skills, name),
       (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
-      skillCommandAtStart,
+      skillCommands,
     );
     if (replacements.length > 0) replaceSkillChips(editor, replacements);
-  }, [editor, literalText, modelKeys, skillCommandAtStart, skills]);
+  }, [editor, literalText, modelKeys, skillCommands, skills]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the mounted editor's visible text anchored while its DOM width changes
   useLayoutEffect(() => {

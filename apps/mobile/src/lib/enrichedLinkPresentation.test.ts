@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { ENRICHED_INLINE_FILE_LINK_REGEX, threadChipTargets } from "./enrichedLinkPresentation";
+import {
+  ENRICHED_INLINE_FILE_LINK_REGEX,
+  enrichedSkillReference,
+  enrichedTextLinkRegex,
+  threadChipTargets,
+} from "./enrichedLinkPresentation";
 
 describe("Enriched link presentation", () => {
   it("recognizes file-shaped code without turning commands or URLs into links", () => {
@@ -44,6 +49,18 @@ describe("Enriched link presentation", () => {
     ]) {
       expect(ENRICHED_INLINE_FILE_LINK_REGEX.test(text), text).toBe(false);
     }
+  });
+
+  // regression: #58719 a root path named like a skill opened the skill instead of the file
+  it("reads `/name` as a skill only for the message that ran it as its command", () => {
+    const skills = [{ name: "makefile" }];
+    expect(enrichedSkillReference("$makefile", skills)?.name).toBe("makefile");
+    expect(enrichedSkillReference("/makefile", skills)).toBeUndefined();
+    expect(enrichedSkillReference("/makefile", skills, "/makefile")?.name).toBe("makefile");
+    expect(enrichedSkillReference("/other", skills, "/makefile")).toBeUndefined();
+    const link = enrichedTextLinkRegex(skills, [], "^\\/makefile(?=\\s|$)");
+    expect(link?.exec("/makefile please $makefile")?.[0]).toBe("/makefile");
+    expect(enrichedTextLinkRegex(skills, [])?.exec("/makefile please")).toBeNull();
   });
 
   it("finds each linked thread once and resolves thread records to their own environment", () => {

@@ -45,8 +45,8 @@ export interface CollectComposerInlineTokensOptions {
   readonly findMath?: FindMathRanges;
   /** The text's own `collectComposerContextReferences` result, when the caller already has it. */
   readonly contextReferences?: ReadonlyArray<{ start: number; end: number }>;
-  /** Read a leading `/name` as a skill, for a provider that runs skills as its own commands. */
-  readonly skillCommandAtStart?: boolean | undefined;
+  /** The skills the provider also lists as its own commands: a leading `/name` of one is a skill. */
+  readonly skillCommands?: ReadonlySet<string> | undefined;
 }
 
 export const SKILL_TRAILING_PUNCTUATION = `*~.,;:!?…)]}"'’”»`;
@@ -333,8 +333,8 @@ export function collectComposerInlineTokens(
 ): ReadonlyArray<ComposerInlineToken> {
   const matches = collectMentionTokens(text);
 
-  const command = options.skillCommandAtStart ? DRAFT_SKILL_COMMAND_REGEX.exec(text) : null;
-  if (command) {
+  const command = options.skillCommands?.size ? DRAFT_SKILL_COMMAND_REGEX.exec(text) : null;
+  if (command && options.skillCommands?.has(command[1] ?? "")) {
     matches.push({
       type: "skill",
       value: command[1] ?? "",
@@ -369,7 +369,9 @@ export function collectComposerInlineTokens(
       token.end === text.length &&
       text.slice(token.start, token.end) === token.source &&
       // A command chip read for another provider does not carry over.
-      (options.skillCommandAtStart || token.type !== "skill" || !token.source.startsWith("/")) &&
+      (token.type !== "skill" ||
+        !token.source.startsWith("/") ||
+        options.skillCommands?.has(token.value)) &&
       !matches.some(
         (match) =>
           match.type === token.type && match.start === token.start && match.end === token.end,

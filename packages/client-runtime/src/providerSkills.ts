@@ -96,9 +96,24 @@ export function getProviderSlashCommandsForSlashMenu(
   return slashCommands.filter((command) => !skillNames.has(skillNameKey(command)));
 }
 
-/** Whether a prompt that starts with `/name` runs the provider's skill `name`. */
-export function providerRunsSkillCommands(driver: ServerProvider["driver"] | null | undefined) {
-  return getProviderClient(driver)?.nativeCommandsShadowSkills === true;
+export const NO_SKILL_COMMANDS: ReadonlySet<string> = new Set();
+
+/**
+ * The skills a prompt runs as `/name` at its start: those the provider also lists as its own
+ * command in this folder. A skill without such a command is only ever a `$name` mention.
+ */
+export function providerSkillCommands(
+  provider: ServerProvider | null | undefined,
+  cwd: string | null | undefined,
+): ReadonlySet<string> {
+  if (!provider || !getProviderClient(provider.driver)?.nativeCommandsShadowSkills) {
+    return NO_SKILL_COMMANDS;
+  }
+  const commands = new Set(resolveProviderSlashCommandsForCwd(provider, cwd).map(skillNameKey));
+  const names = resolveProviderSkillsForCwd(provider, cwd)
+    .filter((skill) => isProviderSkillUserInvocable(skill) && commands.has(skillNameKey(skill)))
+    .map((skill) => skill.name);
+  return names.length > 0 ? new Set(names) : NO_SKILL_COMMANDS;
 }
 
 /**
@@ -107,14 +122,16 @@ export function providerRunsSkillCommands(driver: ServerProvider["driver"] | nul
  * leading file quote is shown apart start with a `/name` the provider never read as a command.
  */
 export function sentSkillCommand<Skill extends Pick<ServerProviderSkill, "name">>(input: {
-  readonly runsSkillCommands: boolean;
+  /** `providerSkillCommands` for the thread's provider. */
+  readonly commands: ReadonlySet<string>;
   readonly prompt: string;
   readonly shown: string;
   readonly skills: ReadonlyArray<Skill>;
 }): { readonly source: string; readonly skill: Skill } | null {
-  if (!input.runsSkillCommands) return null;
+  if (input.commands.size === 0) return null;
   const command = leadingSkillCommand(input.prompt);
-  if (!command || leadingSkillCommand(input.shown)?.source !== command.source) return null;
+  if (!command || !input.commands.has(command.name)) return null;
+  if (leadingSkillCommand(input.shown)?.source !== command.source) return null;
   const skill = input.skills.find((candidate) => candidate.name === command.name);
   return skill ? { source: command.source, skill } : null;
 }
@@ -123,12 +140,12 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\
 
 /**
  * A pattern for renderers that link text one run at a time (both mobile clients), matching the
- * command `shown` starts with. A later line starts a run too, so the pattern also asks for the
- * plain word after the command when there is one. ICU, java.util.regex and JS all read it.
+ * command `shown` starts with. Every line starts a run, so a message that spells the command a
+ * second time gets no pattern: nothing but the leading range may link. ICU, Java and JS read it.
  */
-export function skillCommandLinkPattern(shown: string, source: string): string {
-  const following = /^ +[\p{L}\p{N}]+(?=[ \n]|$)/u.exec(shown.slice(source.length))?.[0] ?? "";
-  return `^${escapeRegExp(source)}(?=\\s|$)(?=${escapeRegExp(following)})`;
+export function skillCommandLinkPattern(shown: string, source: string): string | null {
+  if (!shown.startsWith(source) || shown.includes(source, 1)) return null;
+  return `^${escapeRegExp(source)}(?=\\s|$)`;
 }
 
 export function dedupeSlashMenuItems<

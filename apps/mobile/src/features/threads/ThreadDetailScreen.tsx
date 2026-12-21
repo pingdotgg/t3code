@@ -51,7 +51,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
 import {
-  providerRunsSkillCommands,
+  providerSkillCommands,
   resolveProviderMentionSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -1854,7 +1854,10 @@ function ThreadDetailBody(
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
     onIsAtEndChange: setIsAtEnd,
     skills: selectedProviderSkills,
-    skillCommandAtStart: providerRunsSkillCommands(selectedProvider?.driver),
+    skillCommands: providerSkillCommands(
+      selectedProvider,
+      props.threadCwd ?? props.projectWorkspaceRoot,
+    ),
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
     onAttachPreviewFile:
       props.canOperateThread &&

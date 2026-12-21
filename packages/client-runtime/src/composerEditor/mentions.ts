@@ -55,8 +55,8 @@ export type ComposerPromptSegment =
 type ContextReferences = ReadonlyArray<ComposerContextReferenceOccurrence>;
 
 export interface ComposerSegmentOptions {
-  /** The text starts the prompt of a provider that runs a leading `/name` as its skill. */
-  readonly skillCommandAtStart?: boolean | undefined;
+  /** The text starts a prompt, and its provider runs a leading `/name` of these skills. */
+  readonly skillCommands?: ReadonlySet<string> | undefined;
 }
 
 function rangeIncludesIndex(start: number, end: number, index: number): boolean {
@@ -149,7 +149,7 @@ export function collectComposerPromptInlineTokens(
     collectComposerInlineTokens(text, {
       findMath: markdownMathRanges,
       contextReferences: references,
-      skillCommandAtStart: options?.skillCommandAtStart,
+      skillCommands: options?.skillCommands,
     }),
   );
   const models = collectModelTokens(text, inlineTokens, references);

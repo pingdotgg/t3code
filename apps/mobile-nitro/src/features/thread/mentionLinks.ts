@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  providerRunsSkillCommands,
+  NO_SKILL_COMMANDS,
+  providerSkillCommands,
   resolveProviderMentionSkillsForCwd,
   sentSkillCommand,
 } from "@t3tools/client-runtime/providerSkills";
@@ -81,19 +82,28 @@ const threadSkillsAtom = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`nitro:thread-skills:${key}`));
 });
 
-/** Whether the thread's provider runs a prompt's leading `/name` as its skill. */
-const threadRunsSkillCommandsAtom = Atom.family((key: string) => {
+/** The skills whose `/name` the thread's provider runs at the start of a prompt. */
+const threadSkillCommandsAtom = Atom.family((key: string) => {
   const [environmentId, threadId] = decodeThreadKey(JSON.parse(key));
-  return Atom.make((get) => {
-    const shell = get(environmentThreadShells.quietThreadShellAtom({ environmentId, threadId }));
+  const ref = { environmentId, threadId };
+  return Atom.make((get): ReadonlySet<string> => {
+    const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
     const instanceId = shell?.modelSelection.instanceId;
     const provider = (get(serverEnvironment.providersValueAtom(environmentId)) ?? []).find(
       (candidate) => candidate.instanceId === instanceId,
     );
-    return providerRunsSkillCommands(provider?.driver);
+    const cwd =
+      get(environmentThreadDetails.worktreePathAtom(ref)) ??
+      get(projectAtomOrNone(environmentId, shell?.projectId))?.workspaceRoot;
+    const commands = providerSkillCommands(provider, cwd);
+    // Keeps its value while the names do, as the thread's skills above.
+    const previous = Option.getOrUndefined(get.self<ReadonlySet<string>>());
+    return previous?.size === commands.size && [...commands].every((name) => previous.has(name))
+      ? previous
+      : commands;
   }).pipe(Atom.withLabel(`nitro:thread-skill-commands:${key}`));
 });
-const noSkillCommandsAtom = Atom.make(false);
+const noSkillCommandsAtom = Atom.make(NO_SKILL_COMMANDS);
 
 /**
  * The skill command a sent prompt ran, as apps/mobile's thread feed reads it: `prompt` is the
@@ -107,13 +117,11 @@ export function useSentSkillCommand(
 ): MentionSkillCommand | null {
   const key = JSON.stringify([threadRef.environmentId, threadRef.threadId]);
   const leading = leadingSkillCommand(prompt) !== null;
-  const runsSkillCommands = useAtomValue(
-    leading ? threadRunsSkillCommandsAtom(key) : noSkillCommandsAtom,
-  );
-  const skills = useAtomValue(runsSkillCommands ? threadSkillsAtom(key) : noSkillsAtom);
+  const commands = useAtomValue(leading ? threadSkillCommandsAtom(key) : noSkillCommandsAtom);
+  const skills = useAtomValue(commands.size > 0 ? threadSkillsAtom(key) : noSkillsAtom);
   return useMemo(
-    () => sentSkillCommand({ runsSkillCommands, prompt, shown, skills }),
-    [runsSkillCommands, prompt, shown, skills],
+    () => sentSkillCommand({ commands, prompt, shown, skills }),
+    [commands, prompt, shown, skills],
   );
 }
 

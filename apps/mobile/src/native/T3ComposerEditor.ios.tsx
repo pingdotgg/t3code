@@ -135,7 +135,7 @@ function settleViewCommand(command: Promise<void> | undefined): void {
 export function ComposerEditor({
   ref,
   skills = EMPTY_SKILLS,
-  skillCommandAtStart = false,
+  skillCommands,
   models = EMPTY_MODELS,
   selection,
   style,
@@ -168,23 +168,20 @@ export function ComposerEditor({
   // an abandoned render from leaking a trailing token into the next one.
   const [confirmedTokens, setConfirmedTokens] = useState(() => ({
     value: props.value,
-    skillCommandAtStart,
+    skillCommands,
     tokens: collectComposerInlineTokens(props.value, {
       findMath: markdownMathRanges,
-      skillCommandAtStart,
+      skillCommands,
     }),
   }));
   let tokens = confirmedTokens.tokens;
-  if (
-    confirmedTokens.value !== props.value ||
-    confirmedTokens.skillCommandAtStart !== skillCommandAtStart
-  ) {
+  if (confirmedTokens.value !== props.value || confirmedTokens.skillCommands !== skillCommands) {
     tokens = collectComposerInlineTokens(props.value, {
       findMath: markdownMathRanges,
       preserveTrailingFrom: confirmedTokens.tokens,
-      skillCommandAtStart,
+      skillCommands,
     });
-    setConfirmedTokens({ value: props.value, skillCommandAtStart, tokens });
+    setConfirmedTokens({ value: props.value, skillCommands, tokens });
   }
   const bodyText = useComposerTextRole();
   const theme = useUniwindTheme();

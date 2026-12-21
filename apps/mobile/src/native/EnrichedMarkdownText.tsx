@@ -289,9 +289,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         props.skills,
         props.models,
         // The text itself keeps `/name`, so selecting and copying it gives the command back.
-        props.skillCommand ? skillCommandLinkPattern(props.markdown, props.skillCommand) : null,
+        props.skillCommand ? skillCommandLinkPattern(markdown, props.skillCommand) : null,
       ),
-    [props.skills, props.models, props.skillCommand, props.markdown],
+    [props.skills, props.models, props.skillCommand, markdown],
   );
   // Recognized text links are added as the text is drawn, so
   // onLinksChange never reports them. Joined so a streaming tick keeps the value.

@@ -109,14 +109,14 @@ export function enrichedSkillLinkRegex(skills?: ReadonlyArray<SelectableMarkdown
   );
 }
 
-/** `commands` also reads `/name`, the spelling a provider runs at the start of a prompt. */
+/** `skillCommand` is the `/name` its own message ran as a skill; no other link is read as one. */
 export function enrichedSkillReference(
   url: string,
   skills?: ReadonlyArray<SelectableMarkdownSkill>,
-  commands = false,
+  skillCommand?: string,
 ) {
-  const match = (commands ? /^(?:\p{Sc}|\/)(.+)$/u : /^\p{Sc}(.+)$/u).exec(url);
-  return match ? skills?.find((skill) => skill.name === match[1]) : undefined;
+  const name = url === skillCommand ? url.slice(1) : /^\p{Sc}(.+)$/u.exec(url)?.[1];
+  return name ? skills?.find((skill) => skill.name === name) : undefined;
 }
 
 export function enrichedSkillInstructionsPath(skill: SelectableMarkdownSkill) {

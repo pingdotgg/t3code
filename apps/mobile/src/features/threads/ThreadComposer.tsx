@@ -7,7 +7,7 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { AsyncResult } from "effect/reactivity";
 import {
   isSkillReloadCommand,
-  providerRunsSkillCommands,
+  providerSkillCommands,
 } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -399,6 +399,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const selectedProviderStatus =
     workspaceConfig?.providers.find((p) => p.instanceId === currentModelSelection.instanceId) ??
     null;
+  const composerSkillCommands = providerSkillCommands(selectedProviderStatus, props.projectCwd);
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadAttachment", {
@@ -1189,7 +1190,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onContextPasteStart={nativePasteSubmit.beginContextPaste}
                   acceptPendingContextPaste={voiceInput.sendPending && !composerLocked}
                   skills={composerMenu.skills}
-                  skillCommandAtStart={providerRunsSkillCommands(selectedProviderStatus?.driver)}
+                  skillCommands={composerSkillCommands}
                   selection={composerMenu.selection}
                   dictationEdit={voiceInput.dictationEdit}
                   onChangeText={(text) => {

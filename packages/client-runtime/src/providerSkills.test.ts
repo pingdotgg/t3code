@@ -17,6 +17,7 @@ import {
   isProviderWorkspaceSnapshotScanning,
   resolveProviderMentionSkillsForCwd,
   resolveProviderSkillsForCwd,
+  providerSkillCommands,
   sentSkillCommand,
   skillCommandLinkPattern,
   resolveProviderSlashCommandsForCwd,
@@ -119,33 +120,43 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
 
 // regression: #58719 a leading skill command showed as text, and the first fix rewrote it to `$name`
 describe("sent skill commands", () => {
-  const skills = [{ name: "babysit" }];
-  const sent = (prompt: string, shown = prompt, runsSkillCommands = true) =>
-    sentSkillCommand({ runsSkillCommands, prompt, shown, skills })?.source ?? null;
+  const skills = [{ name: "babysit" }, { name: "deploy" }];
+  const commands = new Set(["babysit"]);
+  const sent = (prompt: string, shown = prompt, listed = commands) =>
+    sentSkillCommand({ commands: listed, prompt, shown, skills })?.source ?? null;
+
+  it("lists only the skills the provider also advertises as a command", () => {
+    const skill = (name: string) => ({ name, path: `/skills/${name}`, enabled: true });
+    const antigravity = {
+      ...provider,
+      driver: ProviderDriverKind.make("antigravity"),
+      skills: [skill("babysit"), skill("deploy")],
+      slashCommands: [{ name: "babysit" }, { name: "plan" }],
+    };
+    expect([...providerSkillCommands(antigravity, null)]).toEqual(["babysit"]);
+    expect(providerSkillCommands({ ...antigravity, driver: provider.driver }, null).size).toBe(0);
+  });
 
   it("reads only a command the stored prompt starts with and the bubble still shows first", () => {
     expect(sent("/babysit please")).toBe("/babysit");
     expect(sent("/babysit")).toBe("/babysit");
-    expect(sent("/babysit please", undefined, false)).toBeNull();
-    expect(sent("/compact please")).toBeNull();
+    expect(sent("/babysit please", undefined, new Set())).toBeNull();
+    // A skill with no command of its name is not run by `/name`.
+    expect(sent("/deploy staging")).toBeNull();
     expect(sent("/babysitter please")).toBeNull();
     // A guest's words and a prompt whose leading file quote is shown apart were not commands.
     expect(sent("Guest Ada says: /babysit please", "/babysit please")).toBeNull();
     expect(sent("[a.ts](t3-context://v1/review-comment/c1) /babysit", "/babysit")).toBeNull();
   });
 
-  it("links the command in the first text run and leaves the text as written", () => {
-    const shown = "/babysit please\n/babysit again\nplease /babysit";
-    const pattern = new RegExp(skillCommandLinkPattern(shown, "/babysit"), "u");
+  it("links the command only where no later run can match it", () => {
+    const pattern = skillCommandLinkPattern("/babysit please\nplease babysit", "/babysit");
     // Mobile renderers match each run by itself; the selectable text stays `/babysit please`.
-    expect(shown.split("\n").map((run) => pattern.exec(run)?.[0] ?? null)).toEqual([
-      "/babysit",
-      null,
-      null,
-    ]);
-    expect(new RegExp(skillCommandLinkPattern("/babysit", "/babysit")).exec("/babysit")?.[0]).toBe(
-      "/babysit",
-    );
+    expect(new RegExp(pattern ?? "$^").exec("/babysit please")?.[0]).toBe("/babysit");
+    expect(new RegExp(pattern ?? "$^").exec("please babysit")).toBeNull();
+    // A later paragraph or link that spells the command would link too, so nothing does.
+    expect(skillCommandLinkPattern("/babysit\n\n/babysit is how I did it", "/babysit")).toBeNull();
+    expect(skillCommandLinkPattern("/babysit see [notes](/babysit)", "/babysit")).toBeNull();
   });
 });
 

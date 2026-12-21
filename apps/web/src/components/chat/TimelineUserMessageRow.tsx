@@ -1362,7 +1362,7 @@ function UserTimelineRow({
                     skills={ctx.skills}
                     skillCommandAtStart={
                       sentSkillCommand({
-                        runsSkillCommands: ctx.skillCommandAtStart,
+                        commands: ctx.skillCommands,
                         prompt: row.message.text,
                         shown: body.text,
                         skills: ctx.skills,

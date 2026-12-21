@@ -249,16 +249,14 @@ describe("composer rich text document model", () => {
   it("keeps a leading skill command the command its provider runs", () => {
     const value = "/file-pr $babysit-pr, then /file-pr";
     const known = (name: string) => ({ label: name, description: null });
-    const doc = ProseMirrorNode.fromJSON(
-      schema,
-      buildDocJson(value, known, { skillCommandAtStart: true }),
-    );
+    const skillCommands = new Set(["file-pr"]);
+    const doc = ProseMirrorNode.fromJSON(schema, buildDocJson(value, known, { skillCommands }));
     const map = serializeEditorDoc(doc);
     expect(map.value).toBe(value);
     expect(map.runs.filter((run) => run.nodeName === "composer-skill")).toHaveLength(2);
-    expect(skillChipReplacements(doc, known, undefined, true)).toEqual([]);
+    expect(skillChipReplacements(doc, known, undefined, skillCommands)).toEqual([]);
     // Under a provider without native skill commands, the chip turns back into its text.
-    const stale = skillChipReplacements(doc, known, undefined, false);
+    const stale = skillChipReplacements(doc, known);
     expect(stale.map((replacement) => replacement.node.text)).toEqual(["/file-pr"]);
     // So does a chip that text was typed against or before: neither prompt starts with the command.
     const chip = doc.firstChild!.firstChild!.toJSON();
@@ -271,7 +269,7 @@ describe("composer rich text document model", () => {
         content: [{ type: "paragraph", content }],
       });
       expect(
-        skillChipReplacements(edited, known, undefined, true).map(({ node }) => node.text),
+        skillChipReplacements(edited, known, undefined, skillCommands).map(({ node }) => node.text),
       ).toEqual(["/file-pr"]);
     }
   });

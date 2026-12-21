@@ -45,8 +45,8 @@ export interface ComposerEditorProps {
     > &
       Partial<Pick<ServerProviderSkill, "path">>
   >;
-  /** The provider runs a prompt's leading `/name` as its skill, so that command shows as a chip. */
-  readonly skillCommandAtStart?: boolean;
+  /** The skills whose `/name` the provider runs at a prompt's start; that command shows as a chip. */
+  readonly skillCommands?: ReadonlySet<string> | undefined;
   readonly models?: ReadonlyArray<SelectableMarkdownModel>;
   readonly selection?: ComposerEditorSelection;
   readonly placeholder?: string;

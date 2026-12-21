@@ -340,7 +340,7 @@ import {
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
   providerSkillHasFile,
-  providerRunsSkillCommands,
+  providerSkillCommands,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
@@ -1371,7 +1371,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
-  const promptSkillCommandAtStart = providerRunsSkillCommands(selectedProviderStatus?.driver);
+  const promptSkillCommands = providerSkillCommands(selectedProviderStatus, gitCwd);
   const selectedProviderSlashCommands = selectedProviderStatus
     ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SLASH_COMMANDS;
@@ -5127,7 +5127,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     <CollapsedComposerPromptPreview
                       prompt={prompt}
                       skills={selectedProviderSkills}
-                      skillCommandAtStart={promptSkillCommandAtStart}
+                      skillCommands={promptSkillCommands}
                       contextRecords={composerContextRecords}
                       theme={resolvedTheme}
                     />
@@ -5316,7 +5316,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
                     skills={selectedProviderSkills}
-                    skillCommandAtStart={promptSkillCommandAtStart && !activePendingProgress}
+                    skillCommands={activePendingProgress ? undefined : promptSkillCommands}
                     className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}

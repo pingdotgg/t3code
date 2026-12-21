@@ -78,7 +78,7 @@ function Composer({
   editorRef = createRef<ComposerPromptEditorHandle>(),
   placeholder = "",
   placeholderSuffix,
-  skillCommandAtStart = false,
+  skillCommands,
 }: {
   value: string;
   richTextEnabled: boolean;
@@ -91,7 +91,7 @@ function Composer({
   editorRef?: ComposerPromptEditorProps["editorRef"];
   placeholder?: string;
   placeholderSuffix?: ComposerPromptEditorProps["placeholderSuffix"];
-  skillCommandAtStart?: boolean;
+  skillCommands?: ReadonlySet<string>;
 }) {
   const [prompt, setPrompt] = useState({ value, cursor: value.length });
   return (
@@ -102,7 +102,7 @@ function Composer({
       richTextEnabled={richTextEnabled}
       contextRecords={new Map()}
       skills={skills}
-      skillCommandAtStart={skillCommandAtStart}
+      skillCommands={skillCommands}
       disabled={disabled}
       placeholder={placeholder}
       placeholderSuffix={placeholderSuffix}
@@ -501,7 +501,7 @@ it("keeps unknown dollar names editable when restoring and pasting a draft", asy
 // regression: #58719 a leading skill command showed as text, and stayed a chip once text was typed before it
 it("chips a leading skill command only while the prompt starts with it", async () => {
   await using screen = await render(
-    <Composer value="" richTextEnabled skills={[babysit]} skillCommandAtStart />,
+    <Composer value="" richTextEnabled skills={[babysit]} skillCommands={new Set(["babysit"])} />,
   );
   const editor = editorIn(screen.container);
   await act(async () => {

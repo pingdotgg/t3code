@@ -155,8 +155,8 @@ export interface ComposerChipInputs {
   readonly theme: Theme;
   /** The previous result's inline tokens, so a chip keeps while backspace removes its space. */
   readonly previous: ReadonlyArray<ComposerInlineToken>;
-  /** The provider runs a prompt's leading `/name` as its skill, so that command chips too. */
-  readonly skillCommandAtStart?: boolean | undefined;
+  /** The skills whose `/name` the provider runs at a prompt's start; that command chips too. */
+  readonly skillCommands?: ReadonlySet<string> | undefined;
   /** The previous result's model mentions, kept the same way. */
   readonly previousModels: ReadonlyArray<ComposerModelMentionOccurrence>;
   readonly resolve?: MessageResolver;
@@ -177,7 +177,7 @@ export function composerChips(input: ComposerChipInputs): {
   const findMath = text.includes("$") ? markdownMathRanges : undefined;
   const inlineTokens = collectComposerInlineTokens(text, {
     preserveTrailingFrom: input.previous,
-    skillCommandAtStart: input.skillCommandAtStart,
+    skillCommands: input.skillCommands,
     ...(findMath ? { findMath } : {}),
   });
   const references = collectComposerContextReferences(text);

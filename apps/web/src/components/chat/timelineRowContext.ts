@@ -69,8 +69,8 @@ export interface TimelineRowSharedState {
   /** The host's `windowsDrivePaths` capability; on `false` a prose `C:\x` is read aloud as written. */
   windowsDrivePaths?: boolean | undefined;
   skills: ReadonlyArray<ProviderMentionSkill>;
-  /** The provider runs a prompt's leading `/name` as its skill. */
-  skillCommandAtStart: boolean;
+  /** The skills whose `/name` the provider runs at the start of a prompt. */
+  skillCommands: ReadonlySet<string>;
   runs: ReadonlyArray<HandoffTimelineRun>;
   activeThreadEnvironmentId: EnvironmentId;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;

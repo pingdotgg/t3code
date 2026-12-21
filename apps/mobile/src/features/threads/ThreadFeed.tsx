@@ -45,7 +45,11 @@ import {
 } from "../../lib/enrichedLinkPresentation";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { leadingSkillCommand } from "@t3tools/shared/composerInlineTokens";
-import { sentSkillCommand } from "@t3tools/client-runtime/providerSkills";
+import {
+  NO_SKILL_COMMANDS,
+  sentSkillCommand,
+  skillCommandLinkPattern,
+} from "@t3tools/client-runtime/providerSkills";
 import {
   ThreadContextDivider,
   ThreadStatusLine,
@@ -529,8 +533,8 @@ export interface ThreadFeedProps {
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
-  /** The thread's provider runs a prompt's leading `/name` as its skill. */
-  readonly skillCommandAtStart?: boolean;
+  /** The skills whose `/name` the thread's provider runs at the start of a prompt. */
+  readonly skillCommands?: ReadonlySet<string>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
@@ -2321,7 +2325,7 @@ function renderFeedEntry(
     | "onUseArtifactTemplate"
     | "onCiteAssistantText"
     | "skills"
-    | "skillCommandAtStart"
+    | "skillCommands"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
     | "threadId"
@@ -3036,7 +3040,7 @@ function renderFeedEntry(
                           skills={props.skills}
                           skillCommand={
                             sentSkillCommand({
-                              runsSkillCommands: props.skillCommandAtStart === true,
+                              commands: props.skillCommands ?? NO_SKILL_COMMANDS,
                               prompt: message.text,
                               shown: renderedText,
                               skills: props.skills ?? [],
@@ -3414,11 +3418,32 @@ function UserMessageContent(props: UserMessageContentProps) {
 
 function UserMessageMarkdownContent(props: UserMessageContentProps) {
   const text = props.text;
-  // A file quote shown apart can leave another `/name` first; only the prompt's own command chips.
+  // Only the prompt's own command chips: not a `/name` a file quote shown apart leaves first, and
+  // not one the message spells again, which the renderer could not tell from the first.
   const skillCommand =
-    props.skillCommand && leadingSkillCommand(text)?.source === props.skillCommand
+    props.skillCommand &&
+    leadingSkillCommand(text)?.source === props.skillCommand &&
+    skillCommandLinkPattern(text, props.skillCommand) !== null
       ? props.skillCommand
       : undefined;
+  // The thread's handlers know a skill as `$name`; this message's command is the same skill.
+  const skillHref = (href: string) => (href === skillCommand ? `$${href.slice(1)}` : href);
+  const linkHandlers: MarkdownLinkHandlers = skillCommand
+    ? {
+        ...props.linkHandlers,
+        onLinkPress: (href) => props.linkHandlers.onLinkPress?.(skillHref(href)),
+        fileContextMenu: (href, ...rest) =>
+          props.linkHandlers.fileContextMenu(skillHref(href), ...rest),
+        onFileContextMenuAction: (href, actionId, ...rest) => {
+          if (href === skillCommand && actionId === "copy-skill") {
+            props.onCancelPendingWorkRowCopy();
+            copyTextWithHaptic(skillCommand);
+            return;
+          }
+          return props.linkHandlers.onFileContextMenuAction(skillHref(href), actionId, ...rest);
+        },
+      }
+    : props.linkHandlers;
   const models = useModelMentions(props.environmentId, text);
   const messages = useMessages();
   const segments = parseReviewCommentMessageSegments(text, messages);
@@ -3442,7 +3467,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
         models={models}
         textStyle={props.markdownStyles.nativeTextStyle}
         preserveSoftBreaks
-        {...props.linkHandlers}
+        {...linkHandlers}
         renderImage={props.renderImage}
       />
     );
@@ -3477,7 +3502,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
             models={models}
             textStyle={props.markdownStyles.nativeTextStyle}
             preserveSoftBreaks
-            {...props.linkHandlers}
+            {...linkHandlers}
             renderImage={props.renderImage}
           />
         );
@@ -4056,7 +4081,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     markdownLinkRequest.current?.abort();
     const request = new AbortController();
     markdownLinkRequest.current = request;
-    const skill = enrichedSkillReference(href, props.skills, props.skillCommandAtStart);
+    const skill = enrichedSkillReference(href, props.skills);
     if (skill) {
       const instructionsPath = enrichedSkillInstructionsPath(skill);
       if (instructionsPath) openSkillInstructions(instructionsPath);
@@ -4213,7 +4238,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         }
       : {}),
     fileContextMenu: (href, checkpoints, reply) => {
-      const skill = enrichedSkillReference(href, props.skills, props.skillCommandAtStart);
+      const skill = enrichedSkillReference(href, props.skills);
       if (skill) {
         return {
           title: formatProviderSkillDisplayName(skill),
@@ -4260,13 +4285,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         : undefined;
     },
     onFileContextMenuAction: (href, actionId, reply) => {
-      const skill = enrichedSkillReference(href, props.skills, props.skillCommandAtStart);
+      const skill = enrichedSkillReference(href, props.skills);
       if (skill) {
         const instructionsPath = enrichedSkillInstructionsPath(skill);
         if (actionId === "open-skill" && instructionsPath) openSkillInstructions(instructionsPath);
         else if (actionId === "copy-skill") {
           cancelPendingWorkRowCopy();
-          copyTextWithHaptic(href.startsWith("/") ? href : `$${skill.name}`);
+          copyTextWithHaptic(`$${skill.name}`);
         }
         return;
       }
@@ -4543,7 +4568,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     viewportWidth,
     contentWidth,
     skills: props.skills,
-    skillCommandAtStart: props.skillCommandAtStart,
+    skillCommands: props.skillCommands,
     workflowOpening,
   };
   const reportHeaderMaterialVisibility = (visible: boolean) => {
@@ -5456,7 +5481,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             contentWidth,
             threadTitle: props.threadTitle,
             skills: props.skills,
-            skillCommandAtStart: props.skillCommandAtStart,
+            skillCommands: props.skillCommands,
             workspaceRoot: props.workspaceRoot,
             workflowOpening,
           })}

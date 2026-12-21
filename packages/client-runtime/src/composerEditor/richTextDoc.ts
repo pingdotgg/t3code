@@ -954,8 +954,8 @@ export function buildTiptapContent(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
-    /** `value` starts the prompt of a provider that runs a leading `/name` as its skill. */
-    skillCommandAtStart?: boolean;
+    /** `value` starts a prompt, and its provider runs a leading `/name` of these skills. */
+    skillCommands?: ReadonlySet<string> | undefined;
   },
 ): Record<string, unknown>[] {
   const chips = { skill: skillLabelFor, model: options?.isKnownModel ?? NO_MODELS };
@@ -998,8 +998,8 @@ export function buildTiptapContent(
         atomSources.push(chunk.source);
         return sentinel;
       }
-      const skillCommandAtStart = options?.skillCommandAtStart && index === 0 && literal === "";
-      return splitPromptIntoComposerSegments(chunk.text, undefined, { skillCommandAtStart })
+      const skillCommands = index === 0 && literal === "" ? options?.skillCommands : undefined;
+      return splitPromptIntoComposerSegments(chunk.text, undefined, { skillCommands })
         .map((segment) => {
           if (segment.type === "text") return segment.text;
           const atom = atomJsonForSegment(segment, chips);
@@ -1235,7 +1235,7 @@ export function buildDocJson(
     styling?: boolean;
     literalText?: boolean;
     isKnownModel?: IsKnownModel;
-    skillCommandAtStart?: boolean;
+    skillCommands?: ReadonlySet<string> | undefined;
   },
 ) {
   const content = buildTiptapContent(value, skillLabelFor, options);
@@ -2024,7 +2024,7 @@ export function skillChipReplacements(
   doc: ProseMirrorNode,
   skillLabelFor: (name: string) => SkillMeta | null,
   isKnownModel: IsKnownModel = NO_MODELS,
-  skillCommandAtStart = false,
+  skillCommands?: ReadonlySet<string>,
 ): SkillChipReplacement[] {
   const chips = { skill: skillLabelFor, model: isKnownModel };
   const schema = doc.type.schema;
@@ -2032,7 +2032,8 @@ export function skillChipReplacements(
   const map = serializeEditorDoc(doc);
   // A command chip stands only while the prompt itself starts with that command: text typed
   // before or against it, or a heading or list marker around it, leaves a `/name` no provider runs.
-  const command = skillCommandAtStart ? leadingSkillCommand(map.value) : null;
+  const leading = skillCommands?.size ? leadingSkillCommand(map.value) : null;
+  const command = leading && skillCommands?.has(leading.name) ? leading : null;
   const lead = map.runs[0];
   const commandPos =
     command && lead?.kind === "token" && lead.mdStart === 0 && lead.openLen === 0 ? lead.pmPos : -1;
@@ -2048,7 +2049,7 @@ export function skillChipReplacements(
   });
   let end = 0;
   for (const segment of splitPromptIntoComposerSegments(map.value, map.contextReferences, {
-    skillCommandAtStart,
+    skillCommands,
   })) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
