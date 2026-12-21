@@ -347,7 +347,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               background={theme["--color-sheet"]}
               onRemove={() => void act(run.id, "remove")}
             >
-              <View className="mx-5 flex-row items-center border-b border-border">
+              <View className="mx-5 flex-row flex-wrap items-center border-b border-border">
                 <Menu
                   accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
                   shouldOpenOnLongPress
@@ -454,6 +454,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     </View>
                   </Pressable>
                 ) : null}
+                <QueuedVoiceRecordings
+                  environmentId={target.environmentId}
+                  attachments={attachments}
+                />
               </View>
             </QueueRowSwipeable>
           </View>
@@ -538,21 +542,9 @@ function QueueAttachmentThumbnails(props: {
   const gallery = images.map((attachment) => queueImagePreview(props.environmentId, attachment));
   const shown = images.slice(0, THUMBNAIL_LIMIT);
   const overflow = props.attachments.length - shown.length - recordings.length;
-  if (props.attachments.length === 0) return null;
+  if (shown.length === 0 && overflow === 0) return null;
   return (
     <View className="shrink-0 flex-row items-center gap-1">
-      {recordings.map((attachment) => (
-        <ThreadInlineFilePreview
-          key={attachment.id}
-          draft
-          source={{
-            kind: "document",
-            environmentId: props.environmentId,
-            resource: queueAttachmentResource(attachment),
-          }}
-          voiceDuration={voiceMessageDuration(attachment)}
-        />
-      ))}
       {shown.map((attachment) => (
         <QueueAttachmentThumbnail
           key={attachment.id}
@@ -573,6 +565,33 @@ function QueueAttachmentThumbnails(props: {
           </Text>
         </View>
       ) : null}
+    </View>
+  );
+}
+
+/** Wraps below the row, outside its edit and menu target, so a tap plays instead of editing. */
+function QueuedVoiceRecordings(props: {
+  readonly environmentId: EnvironmentId;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+}) {
+  const recordings = props.attachments.filter(
+    (attachment) => voiceMessageDuration(attachment) !== null,
+  );
+  if (recordings.length === 0) return null;
+  return (
+    <View className="w-full items-start gap-1 pb-2.5">
+      {recordings.map((attachment) => (
+        <ThreadInlineFilePreview
+          key={attachment.id}
+          draft
+          source={{
+            kind: "document",
+            environmentId: props.environmentId,
+            resource: queueAttachmentResource(attachment),
+          }}
+          voiceDuration={voiceMessageDuration(attachment)}
+        />
+      ))}
     </View>
   );
 }

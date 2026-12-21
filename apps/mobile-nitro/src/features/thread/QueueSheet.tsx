@@ -301,15 +301,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   >
                     {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
                   </Text>
-                  {attachments.map((attachment) =>
-                    voiceMessageDuration(attachment) === null ? null : (
-                      <QueuedVoiceMessage
-                        key={attachment.id}
-                        environmentId={target.environmentId}
-                        attachment={attachment}
-                      />
-                    ),
-                  )}
                 </View>
                 {isEditing ? (
                   <Text fontSize={11} color={theme.primary}>
@@ -392,6 +383,20 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 </Pressable>
               ) : null}
             </View>
+            {/* Outside the row's menu overlay, which takes every tap on the edit target. */}
+            {attachments.some((attachment) => voiceMessageDuration(attachment) !== null) ? (
+              <View layout={{ alignItems: "flex-start", gap: 4, paddingBottom: 10 }}>
+                {attachments.map((attachment) =>
+                  voiceMessageDuration(attachment) === null ? null : (
+                    <QueuedVoiceMessage
+                      key={attachment.id}
+                      environmentId={target.environmentId}
+                      attachment={attachment}
+                    />
+                  ),
+                )}
+              </View>
+            ) : null}
             <View layout={{ height: 1 }} style={{ background: theme.border }} />
           </View>
         );
@@ -400,7 +405,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   );
 }
 
-/** Plays a queued recording in place; its own press target, so a tap never opens the editor. */
+/** Plays a queued recording in place. */
 function QueuedVoiceMessage(props: {
   readonly environmentId: EnvironmentId;
   readonly attachment: ChatAttachment;
