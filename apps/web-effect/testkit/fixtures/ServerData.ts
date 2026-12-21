@@ -5,13 +5,16 @@ import {
   OrchestrationV2ThreadShell,
   ServerProvider,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 const CREATED_AT = "2026-01-01T00:00:00.000Z";
 
 const decodeProvider = Schema.decodeUnknownSync(Schema.toCodecJson(ServerProvider));
 const decodeProject = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationProjectShell));
-const decodeThread = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2ThreadShell));
+// A thread decodes from its own encoded form, which its overrides are typed by.
+const decodeThread = Schema.decodeSync(OrchestrationV2ThreadShell);
+const CREATED = DateTime.makeUnsafe(CREATED_AT);
 
 /** A ready provider the composer offers, as the wire carries it; `overrides` replace fields. */
 export const provider = (
@@ -125,8 +128,8 @@ export const thread = (
     hasActionableProposedPlan: false,
     itemCount: 0,
     visibleItemCount: 0,
-    createdAt: CREATED_AT,
-    updatedAt: CREATED_AT,
+    createdAt: CREATED,
+    updatedAt: CREATED,
     archivedAt: null,
     settledOverride: null,
     settledAt: null,
