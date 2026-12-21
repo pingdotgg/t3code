@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeStreamConsumers from "node:stream/consumers";
 import * as NodeUtil from "node:util";
 import { characterEntities } from "character-entities";
+import { visit as visitJson } from "jsonc-parser";
 import { SaxesParser, type SaxesTagPlain } from "saxes";
 import * as Yauzl from "yauzl";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
@@ -3036,23 +3037,49 @@ const stripNotebookControls = (text: string) =>
     terminalOutputPlainText(text.replace(NOTEBOOK_C1_INTERMEDIATE_CSI, "")),
   );
 
-function parseNotebook(source: string): unknown {
-  // Skip the recursive reviver unless an object or array could contain a 16+ digit integer.
-  if (/(?:\[|,|:)\s*-?\d{16}/u.test(source)) {
-    try {
-      return JSON.parse(source, keepUnsafeInteger);
-    } catch (error) {
-      // The reviver walks recursively. A deeply nested output must not hide the other cells.
-      if (!(error instanceof RangeError)) throw error;
-    }
+// A JSON.parse reviver retains source metadata for every value, which can exhaust the
+// worker heap even when a large display is never shown. Visit only once, on demand,
+// and restore the original digits in the already parsed display values.
+function restoreNotebookIntegers(book: unknown, source: string) {
+  if (!/(?:\[|,|:)\s*-?\d{16}/u.test(source)) return;
+  try {
+    visitJson(source, {
+      onLiteralValue(value: unknown, offset, length, _line, _column, getPath) {
+        if (typeof value !== "number" || length < 16 || Number.isSafeInteger(value)) return;
+        const path = getPath();
+        // cells[i].outputs[j].data["application/json"], including a scalar display.
+        if (
+          path[0] !== "cells" ||
+          path[2] !== "outputs" ||
+          path[4] !== "data" ||
+          path[5] !== "application/json"
+        )
+          return;
+        const key = path.pop()!;
+        // Walk only own properties. A duplicate key can replace an earlier subtree.
+        let parent = book;
+        for (const part of path) {
+          if (!parent || typeof parent !== "object") return;
+          parent = Object.getOwnPropertyDescriptor(parent, part)?.value;
+        }
+        if (!parent || typeof parent !== "object") return;
+        const current: unknown = Object.getOwnPropertyDescriptor(parent, key)?.value;
+        if (current !== value && !RawJson.isRawJSON(current)) return;
+        const digits = source.slice(offset, offset + length);
+        Reflect.set(parent, key, keepUnsafeInteger(String(key), value, { source: digits }));
+      },
+    });
+  } catch (error) {
+    // Extremely deep nesting can exceed the visitor stack. Keep the parsed cells.
+    if (!(error instanceof RangeError)) throw error;
   }
-  return JSON.parse(source);
 }
 
 function* notebook(source: string): Generator<TextPart, void> {
-  const book = parseNotebook(source.replace(/^\uFEFF/u, ""));
+  const book: unknown = JSON.parse(source.replace(/^\uFEFF/u, ""));
   if (!book || typeof book !== "object" || !("cells" in book) || !Array.isArray(book.cells))
     throw new Error("Invalid notebook");
+  let checkedIntegers = false;
   function* lines(value: unknown): Generator<string, void> {
     if (typeof value === "string") yield value;
     else if (Array.isArray(value))
@@ -3120,6 +3147,10 @@ function* notebook(source: string): Generator<TextPart, void> {
           "application/json" in output.data &&
           (!NOTEBOOK_OUTPUT_TEXT.test(text) || text.trim() === "<IPython.core.display.JSON object>")
         ) {
+          if (!checkedIntegers) {
+            checkedIntegers = true;
+            restoreNotebookIntegers(book, source);
+          }
           try {
             text = JSON.stringify(output.data["application/json"]);
           } catch {
@@ -3144,7 +3175,7 @@ function* notebook(source: string): Generator<TextPart, void> {
   }
   for (const [index, cell] of book.cells.entries()) {
     if (index >= 10_000) throw new Truncation("Notebook cell limit");
-    if (!cell || typeof cell !== "object" || RawJson.isRawJSON(cell)) continue;
+    if (!cell || typeof cell !== "object") continue;
     const cellType = "cell_type" in cell ? cell.cell_type : undefined;
     const kind = NOTEBOOK_CELL_TYPES.find((type) => type === cellType) ?? "markdown";
     yield {

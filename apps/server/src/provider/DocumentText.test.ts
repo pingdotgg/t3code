@@ -712,12 +712,15 @@ describe("DocumentText", () => {
         const plain = "<IPython.core.display.JSON object>";
         // Keep the IDs in the fixture as written. JSON.stringify would round them before extraction.
         const results = '{"results":[9007199254740992,9007199254740993,-9007199254740993]}';
+        // A whole-notebook reviver exhausts the 192 MiB worker heap on this 8 MB display.
+        const ignored = `[${'{"x":0},'.repeat(1_000_000)}0]`;
         NodeFS.writeFileSync(
           path,
           `{"cells":[{"cell_type":"code","source":"display(results)","outputs":[
             {"output_type":"display_data","data":{"text/plain":"${plain}","application/json":${results}}},
-            {"output_type":"display_data","data":{"text/plain":"Better summary","application/json":{"ignored":true}}},
-            {"output_type":"display_data","data":{"application/json":false}}
+            {"output_type":"display_data","data":{"text/plain":"Better summary","application/json":${ignored}}},
+            {"output_type":"display_data","data":{"application/json":false}},
+            {"output_type":"execute_result","data":{"application/json":9007199254740993}}
           ]}]}`,
         );
         const previous = path + "-v9.txt";
@@ -725,10 +728,7 @@ describe("DocumentText", () => {
           previous,
           '{"results":[9007199254740992,9007199254740992,-9007199254740992]}',
         );
-        const expected = `${results}\nBetter summary\nfalse`;
-        expect(yield* Effect.promise(() => extractDocumentText(path, ".ipynb"))).toContain(
-          expected,
-        );
+        const expected = `${results}\nBetter summary\nfalse\n9007199254740993`;
         expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
         const extracted = NodeFS.readFileSync(extractedTextPath(path), "utf8");
         expect(attachmentStoragePaths(path)).toContain(previous);
