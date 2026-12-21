@@ -216,6 +216,8 @@
   "d07e2b7e8fb4477a": "No se pudo cargar el archivo. Vuelve a conectarte e inténtalo de nuevo.",
   "efae3b7c2acd13c8": "Vista previa cancelada.",
   "3e707505cd7d6d4c": "Las vistas previas de archivos en streaming no están disponibles en este entorno de ejecución.",
+  "f4ee5d070f1d43c2": "Se dejó aquí porque llegó un nuevo mensaje antes de que terminara el turno.",
+  "e3e6642222c8f3c2": "Cancelado antes de que terminara el turno.",
   "f2fb5b61a63f3149": "Aceptado",
   "883d489d2c10e9c0": ["Aceptado para ", ["machine"]],
   "9438f05ee269d191": "Rechazado",

@@ -206,6 +206,8 @@
   "d07e2b7e8fb4477a": "The file could not be loaded. Reconnect and try again.",
   "efae3b7c2acd13c8": "Preview cancelled.",
   "3e707505cd7d6d4c": "Streaming file previews are unavailable in this runtime.",
+  "f4ee5d070f1d43c2": "Kept here because a new message arrived before the turn ended.",
+  "e3e6642222c8f3c2": "Cancelled before the turn ended.",
   "f2fb5b61a63f3149": "Accepted",
   "883d489d2c10e9c0": ["Accepted for ", ["machine"]],
   "9438f05ee269d191": "Declined",

@@ -1480,6 +1480,40 @@ function withoutSection({ section: _, ...stamp }: MonitorPullRequestStamp) {
   return stamp;
 }
 
+export function pendingHandoffUserActivity(
+  handoff: { readonly acceptedAt?: string | undefined },
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+): { readonly writtenSince: boolean; readonly queuedSince: boolean } {
+  const asked =
+    (handoff.acceptedAt === undefined
+      ? undefined
+      : Option.getOrUndefined(DateTime.make(handoff.acceptedAt))) ??
+    runs.filter((run) => run.status !== "queued").at(-1)?.requestedAt ??
+    runs.at(-1)?.requestedAt;
+  if (asked === undefined) return { writtenSince: false, queuedSince: false };
+  const isUserWritten = (message: OrchestrationV2ConversationMessage) =>
+    message.createdBy === "user" &&
+    message.notification === undefined &&
+    message.delegatedCompletion === undefined &&
+    message.scheduledTaskId === undefined;
+  const writtenSince = messages.some(
+    (message) => isUserWritten(message) && DateTime.isGreaterThan(message.createdAt, asked),
+  );
+  const messagesById = new Map(messages.map((message) => [message.id, message]));
+  const queuedSince = runs.some((run) => {
+    if (run.status !== "queued") return false;
+    const message = messagesById.get(run.userMessageId);
+    return (
+      message !== undefined &&
+      isUserWritten(message) &&
+      (DateTime.isGreaterThan(run.requestedAt, asked) ||
+        DateTime.isGreaterThan(message.createdAt, asked))
+    );
+  });
+  return { writtenSince, queuedSince };
+}
+
 function queuedRunCancellationEvents(
   projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "attempts">,
   run: OrchestrationV2Run,
@@ -12185,6 +12219,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )
       ) {
         return yield* reject("A thread moves only while no turn runs or waits on it.");
+      }
+      if (next === "departing" && thread.handoff?.state === "pending") {
+        const { messages } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["messages"], { messageRoles: ["user"] })
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        const { writtenSince, queuedSince } = pendingHandoffUserActivity(
+          thread.handoff,
+          projection.runs,
+          messages,
+        );
+        if (writtenSince || queuedSince) {
+          return yield* reject("A new message arrived before the move started.");
+        }
       }
       const now = yield* DateTime.now;
       if (command.acceptRequestId !== undefined) {

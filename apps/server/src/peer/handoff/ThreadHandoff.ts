@@ -39,6 +39,7 @@ import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import { pendingHandoffUserActivity } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -1499,71 +1500,60 @@ const make = Effect.gen(function* () {
       const shell = yield* threads.getThreadRecords(threadId, []);
       if (shell.thread.handoff === undefined) return;
       if (shell.thread.handoff.state === "pending") {
-        const records = yield* threads.getThreadRecords(threadId, ["runs", "messages"], {
-          messageRoles: ["user"],
-        });
-        const handoff = records.thread.handoff;
-        if (handoff?.state !== "pending") return;
-        const live = records.runs.some(
-          (run) =>
-            run.status === "running" ||
-            run.status === "starting" ||
-            run.status === "waiting" ||
-            run.status === "preparing",
-        );
-        if (live) return;
-        // Only a user-written message after accepting cancels; agent notices and earlier queued runs do not.
-        const asked =
-          (handoff.acceptedAt === undefined
-            ? undefined
-            : Option.getOrUndefined(DateTime.make(handoff.acceptedAt))) ??
-          records.runs.at(-1)?.requestedAt;
-        const isUserWritten = (message: (typeof records.messages)[number]) =>
-          message.createdBy === "user" &&
-          message.notification === undefined &&
-          message.delegatedCompletion === undefined &&
-          message.scheduledTaskId === undefined;
-        const writtenSince = records.messages.some(
-          (message) =>
-            isUserWritten(message) &&
-            asked !== undefined &&
-            DateTime.isGreaterThan(message.createdAt, asked),
-        );
-        const messagesById = new Map(records.messages.map((message) => [message.id, message]));
-        const queuedSince = records.runs.some((run) => {
-          if (run.status !== "queued" || asked === undefined) return false;
-          const message = messagesById.get(run.userMessageId);
-          return (
-            message !== undefined &&
-            isUserWritten(message) &&
-            (DateTime.isGreaterThan(run.requestedAt, asked) ||
-              DateTime.isGreaterThan(message.createdAt, asked))
-          );
-        });
-        if (writtenSince || queuedSince) {
-          yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
-          if (!queuedSince) {
-            yield* tellAgentNotMoved(
-              threadId,
-              handoff.handoffId,
-              `The user accepted moving this thread to ${handoff.label}, but sent a new message before the turn ended, so the move was cancelled. The thread stays here.`,
-              `Kept here instead of moving to ${handoff.label}`,
-              "cancelled",
-            );
-          }
-          return;
-        }
-        if (yield* subagentsStillWork(threadId)) {
-          const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
-          yield* failMove(threadId, "pending", {
-            ...failed,
-            state: "failed",
-            lastError: SUBAGENTS_STILL_WORK,
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const records = yield* threads.getThreadRecords(threadId, ["runs", "messages"], {
+            messageRoles: ["user"],
           });
-          return;
+          const handoff = records.thread.handoff;
+          if (handoff?.state !== "pending") break;
+          const live = records.runs.some(
+            (run) =>
+              run.status === "running" ||
+              run.status === "starting" ||
+              run.status === "waiting" ||
+              run.status === "preparing",
+          );
+          if (live) return;
+          // Only a user-written message after accepting cancels; agent notices and earlier queued runs do not.
+          const { writtenSince, queuedSince } = pendingHandoffUserActivity(
+            handoff,
+            records.runs,
+            records.messages,
+          );
+          if (writtenSince || queuedSince) {
+            yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
+            if (!queuedSince) {
+              yield* tellAgentNotMoved(
+                threadId,
+                handoff.handoffId,
+                `The user accepted moving this thread to ${handoff.label}, but sent a new message before the turn ended, so the move was cancelled. The thread stays here.`,
+                `Kept here instead of moving to ${handoff.label}`,
+                "cancelled",
+              );
+            }
+            return;
+          }
+          if (yield* subagentsStillWork(threadId)) {
+            const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
+            yield* failMove(threadId, "pending", {
+              ...failed,
+              state: "failed",
+              lastError: SUBAGENTS_STILL_WORK,
+            });
+            return;
+          }
+          const { acceptedAt: _accepted, ...moving } = handoff;
+          const started = yield* setHandoff(
+            threadId,
+            "pending",
+            { ...moving, state: "departing" },
+            "departing",
+          ).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+          if (started) break;
         }
-        const { acceptedAt: _accepted, ...moving } = handoff;
-        yield* setHandoff(threadId, "pending", { ...moving, state: "departing" }, "departing");
       }
       const now = yield* threads.getThreadRecords(threadId, []);
       if (now.thread.handoff?.state === "departing") {

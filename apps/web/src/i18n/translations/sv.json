@@ -221,6 +221,8 @@
   "d07e2b7e8fb4477a": "Filen kunde inte läsas in. Återanslut och försök igen.",
   "efae3b7c2acd13c8": "Förhandsvisningen avbröts.",
   "3e707505cd7d6d4c": "Strömmande förhandsvisning av filer är inte tillgänglig i den här körmiljön.",
+  "f4ee5d070f1d43c2": "Behålls här eftersom ett nytt meddelande kom innan omgången avslutades.",
+  "e3e6642222c8f3c2": "Avbruten innan omgången avslutades.",
   "f2fb5b61a63f3149": "Godkänd",
   "883d489d2c10e9c0": ["Godkänd för ", ["machine"]],
   "9438f05ee269d191": "Avböjd",

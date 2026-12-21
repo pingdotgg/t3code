@@ -4749,6 +4749,8 @@
   "064af21492c230de": "Não foi possível enviar sua resposta. Tente novamente.",
   "efae3b7c2acd13c8": "Pré-visualização cancelada.",
   "3e707505cd7d6d4c": "As pré-visualizações de arquivos por streaming não estão disponíveis neste runtime.",
+  "f4ee5d070f1d43c2": "Mantido aqui porque uma nova mensagem chegou antes do fim do turno.",
+  "e3e6642222c8f3c2": "Cancelado antes do fim do turno.",
   "f2fb5b61a63f3149": "Aceito",
   "883d489d2c10e9c0": ["Aceito para ", ["machine"]],
   "9438f05ee269d191": "Recusado",

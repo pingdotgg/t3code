@@ -1848,3 +1848,117 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
+
+it.live(
+  "cancels a pending move instead of departing if a user message queues before departing locks",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        yield* git(boxRepo, ["remote", "remove", "origin"]);
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const releases = yield* Queue.unbounded<void>();
+        const settleRead = yield* Deferred.make<void>();
+        const settleResumes = yield* Deferred.make<void>();
+        const pauseSettle = yield* Ref.make(false);
+        const a = yield* makeLaptop(
+          laptopRepo,
+          turns,
+          Queue.take(releases),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          Ref.getAndSet(pauseSettle, false).pipe(
+            Effect.flatMap((pause) =>
+              pause
+                ? Deferred.succeed(settleRead, undefined).pipe(
+                    Effect.andThen(Deferred.await(settleResumes)),
+                  )
+                : Effect.void,
+            ),
+          ),
+        );
+        yield* linkTo(a.links, b, "full-access");
+        yield* createThread(a, laptopRepo);
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:send:race-initial"),
+          threadId,
+          messageId: MessageId.make("message:race-initial"),
+          text: "Start turn.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* until(a.orchestrator, threadId, (projection) =>
+          projection.runs.some((run) => run.status === "running"),
+        );
+        yield* a.handoff.propose(
+          {
+            environmentId: laptop.environmentId,
+            requestNamespace: "test",
+            thread: {
+              threadId,
+              providerSessionId: "session",
+              providerInstanceId: modelSelection.instanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 0,
+          },
+          { environmentId: box.environmentId, continuationPrompt: "SELF_HANDOFF_CONTINUE" },
+        );
+        const card = (yield* a.orchestrator.getThreadProjection(threadId)).turnItems.find(
+          (item) => item.type === "handoff_request",
+        );
+        if (card === undefined) return yield* Effect.die("no card");
+        expect(
+          (yield* a.handoff.start({
+            threadId,
+            environmentId: box.environmentId,
+            projectId: ProjectId.make("project:box"),
+            turnItemId: card.id,
+          })).state,
+        ).toBe("pending");
+        yield* Queue.offer(releases, undefined);
+        yield* idle(a.orchestrator, threadId);
+
+        yield* Ref.set(pauseSettle, true);
+        const settling = yield* Effect.forkChild(a.handoff.settle(threadId));
+        yield* Deferred.await(settleRead);
+
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:send:race-queued"),
+          threadId,
+          messageId: MessageId.make("message:race-queued"),
+          text: "Stay here and handle this instead.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* Queue.offer(releases, undefined);
+        yield* Deferred.succeed(settleResumes, undefined);
+        yield* Fiber.await(settling);
+        yield* idle(a.orchestrator, threadId);
+
+        const projection = yield* a.orchestrator.getThreadProjection(threadId);
+        expect(projection.thread.handoff).toBeUndefined();
+        expect(projection.turnItems.find((item) => item.type === "handoff_request")).toMatchObject({
+          handoffStatus: "accepted",
+          failure: "Kept here because a new message arrived before the turn ended.",
+        });
+        expect(
+          projection.runs.find((run) => run.userMessageId === "message:race-queued")?.status,
+        ).toBe("completed");
+        expect(
+          projection.messages.filter((message) => message.notification?.outcome === "cancelled"),
+        ).toHaveLength(0);
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
