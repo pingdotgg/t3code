@@ -229,6 +229,59 @@ describe("readAntigravityUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect(
+    "does not learn a Flash worker name for the orchestrator when usage has no model ID",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        const worker = [...protoNumber(3, 1537), ...protoText(19, "gemini-flash-worker-agy")];
+        const neonUsage = [...protoNumber(1, 1537), ...protoNumber(2, 47)];
+        yield* seedDatabase(path.join(dir, "other.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array(protoBytes(9, neonUsage)),
+            ]);
+          }),
+        );
+        yield* seedDatabase(path.join(dir, "worker.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(protoBytes(1, worker)),
+            ]);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              1,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...worker,
+                  ...protoBytes(4, protoNumber(2, 10)),
+                  ...protoBytes(17, protoBytes(2, neonUsage)),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        const result = yield* readAntigravityUsage(dir, 0);
+        assert.deepStrictEqual(result.errors, []);
+        assert.deepStrictEqual(
+          records(result).map(({ sessionId, rateModel, totals }) => [
+            sessionId,
+            rateModel,
+            totals.uncachedInputTokens,
+          ]),
+          [
+            ["other", "gemini-4-neon", 47],
+            ["worker", "gemini-3.8-flash", 10],
+            ["worker", "gemini-4-neon", 47],
+          ],
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("prices Antigravity effort and routing variants at their base model", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

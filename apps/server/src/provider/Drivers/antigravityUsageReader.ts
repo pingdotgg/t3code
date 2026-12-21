@@ -262,7 +262,7 @@ function metadata(bytes: Uint8Array, step: boolean): Metadata {
     model: name,
     // A Flash worker generation names the worker in field 19 but can carry the orchestrator's
     // enum in field 3. Learning that pair would also relabel retries on the orchestrator.
-    modelId: !step && isFlashWorker(name) ? usageId || modelId : modelId || usageId,
+    modelId: !step && isFlashWorker(name) ? usageId : modelId || usageId,
     timestampMs: step
       ? (timestamp(nested(data, 8, TIMESTAMP_FIELDS)) ??
         timestamp(nested(data, 1, TIMESTAMP_FIELDS)))
