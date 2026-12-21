@@ -11108,6 +11108,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return;
             }
             context.steerBackgroundMoves.add(toolUseId);
+            let tracked = true;
+            const release = () => {
+              if (!tracked) return;
+              tracked = false;
+              context.steerBackgroundMoves.delete(toolUseId);
+            };
             const delay =
               DateTime.toEpochMillis(startedAt) +
               STEER_TOOL_GRACE_MS -
@@ -11123,6 +11129,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 !isForeground() ||
                 hasLaterCallInBatch(context, toolUseId)
               ) {
+                release();
                 return;
               }
               const moved = yield* live.query.backgroundTasks(toolUseId);
@@ -11142,7 +11149,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   cause,
                 }),
               ),
-              Effect.ensuring(Effect.sync(() => context.steerBackgroundMoves.delete(toolUseId))),
+              Effect.ensuring(Effect.sync(release)),
               Effect.forkIn(sessionScope),
             );
           });
