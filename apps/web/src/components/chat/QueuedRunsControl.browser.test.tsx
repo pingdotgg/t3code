@@ -117,6 +117,7 @@ function setup() {
   state.workflow = null;
   state.commandResult = undefined;
   state.commandCalls = 0;
+  state.voiceUrl = "";
 }
 
 const baseProps = {
@@ -320,7 +321,9 @@ it("plays and pauses a queued recording without sending or moving the message", 
   const row = page.getByRole("listitem", { name: "Queued message 2 of 2, not sent" });
   const play = row.getByRole("button", { name: "Play recording" });
   await play.click();
-  await expect.poll(() => document.querySelector("audio")?.currentTime ?? 0).toBeGreaterThan(0);
+  await vi.waitFor(() => {
+    expect(row.element().querySelector("audio")?.currentTime ?? 0).toBeGreaterThan(0);
+  });
   await row.getByRole("button", { name: "Pause recording" }).click();
   await expect.element(play).toBeVisible();
   expect(state.commandCalls).toBe(0);
