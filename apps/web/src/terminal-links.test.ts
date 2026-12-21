@@ -101,6 +101,10 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(`see ${quote}${atText}${quote}.`)).toEqual([
       { kind: "path", text: atText, start: 5, end: 5 + atText.length },
     ]);
+    const copy = "C++/main.cpp copy.cpp";
+    expect(extractTerminalLinks(`${quote}${copy}${quote}`)).toEqual([
+      { kind: "path", text: copy, start: 1, end: 1 + copy.length },
+    ]);
   });
 
   it.each([
@@ -1490,6 +1494,7 @@ describe("extractTerminalLinks", () => {
       [["Bad config, config/app.yaml:12 and src/a.ts", ["config/app.yaml:12", "src/a.ts"]]],
     ],
     ['sh -c "cd app && ./run.sh"', [["cd app && ./run.sh", ["./run.sh"]]]],
+    ['sh -c "$ cat src/a.ts"', [["$ cat src/a.ts", ["src/a.ts"]]]],
     [
       'echo "Bad config, a/b redis://host/0 src/a.ts"',
       [
@@ -2279,6 +2284,51 @@ describe("extractTerminalLinks", () => {
     const line = "CMake Error at my dir/CMakeLists.txt:3 (project):";
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: "my dir/CMakeLists.txt:3", start: 15, end: 38 },
+    ]);
+  });
+  it("links spaced ksh bracketed script locations", () => {
+    const line = "./my dir/deploy.ksh[4]: foo: not found";
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: "./my dir/deploy.ksh[4]",
+        start: 0,
+        end: 22,
+        fallback: { text: "./my dir/deploy.ksh:4", end: 22 },
+        inner: [
+          { kind: "path", text: "./my", start: 0, end: 4 },
+          {
+            kind: "path",
+            text: "dir/deploy.ksh[4]",
+            start: 5,
+            end: 22,
+            fallback: { text: "dir/deploy.ksh:4", end: 22 },
+          },
+        ],
+      },
+    ]);
+  });
+  it("keeps inner fallback for prefixed ksh lines and preserves escaped spaces", () => {
+    expect(extractTerminalLinks("INFO ./scripts/deploy.ksh[4]: foo")[0]?.inner).toEqual([
+      {
+        kind: "path",
+        text: "./scripts/deploy.ksh[4]",
+        start: 5,
+        end: 28,
+        fallback: { text: "./scripts/deploy.ksh:4", end: 28 },
+      },
+    ]);
+    expect(extractTerminalLinks("./my dir/deploy.ksh[4]: a\\ b")[0]?.text).toBe(
+      "./my dir/deploy.ksh[4]",
+    );
+    expect(extractTerminalLinks("./my\\ dir/deploy.ksh[4]: foo")).toEqual([
+      {
+        kind: "path",
+        text: "./my dir/deploy.ksh[4]",
+        start: 0,
+        end: 23,
+        fallback: { text: "./my dir/deploy.ksh:4", end: 23 },
+      },
     ]);
   });
 });
