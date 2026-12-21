@@ -125,7 +125,9 @@ function HostRequestWatcher({ accountId }: { readonly accountId: string }) {
         children: reviewLabel,
         "aria-haspopup": "dialog",
         className: "static! after:absolute after:inset-0",
-        onClick: onReview,
+        onClick: () => {
+          if (active) onReview();
+        },
       },
       onClose: () => {
         if (active) onDismiss();

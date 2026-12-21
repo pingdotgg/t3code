@@ -159,7 +159,11 @@ export const decideManagedRelayHostRequestCommand = createRuntimeCommand(managed
           const { accountId, request, decision } = input;
           if (decision === "reject") return mute(accountId, request.requestId);
           const approval = { requestId: request.requestId, at: secondTick.getSnapshot() };
-          updateNotice(accountId, { approval });
+          const { review } = appAtomRegistry.get(noticeState(accountId));
+          updateNotice(accountId, {
+            approval,
+            review: review?.requestId === request.requestId ? null : review,
+          });
         }),
       ),
     ),
