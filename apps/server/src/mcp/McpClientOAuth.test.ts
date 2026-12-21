@@ -30,6 +30,8 @@ const oauthServer = (
     readonly tokenEndpointBase?: string;
     readonly authorizationServer?: string;
     readonly issuer?: string;
+    /** The resource names this server as its authorization server, whatever issuer it claims. */
+    readonly resourceNamesSelf?: boolean;
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
@@ -70,7 +72,9 @@ const oauthServer = (
                 options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
               const resourceDocument = {
                 resource: `${base}/mcp`,
-                authorization_servers: [options.authorizationServer ?? issuer],
+                authorization_servers: [
+                  options.authorizationServer ?? (options.resourceNamesSelf ? base : issuer),
+                ],
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
                 return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
@@ -264,6 +268,52 @@ it.effect("ignores metadata that names another issuer", () =>
     };
     assert.strictEqual(yield* oauth.status(server), "noSignIn");
     assert.deepStrictEqual(mock.grants, []);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("offers sign-in when settings pin the other issuer the metadata names", () =>
+  Effect.gen(function* () {
+    // NetSuite: its API host's metadata names its app host as issuer.
+    const mock = yield* oauthServer({ issuer: "https://issuer.example", resourceNamesSelf: true });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const pinned = (url: string): ResolvedMcpServer => ({
+      name: "netsuite",
+      transport: {
+        type: "http",
+        url,
+        headers: [],
+        oauth: { clientId: "mine", issuer: "https://issuer.example" },
+      },
+    });
+    assert.strictEqual(yield* oauth.status(pinned(mock.url)), "signedOut");
+    const { authorizationUrl } = yield* oauth.start(pinned(mock.url));
+    assert.strictEqual(new URL(authorizationUrl).searchParams.get("client_id"), "mine");
+
+    // Another server's metadata claiming that issuer doesn't get the sign-in, pinned or not.
+    const authServer = yield* oauthServer({ issuer: "https://issuer.example" });
+    const resource = yield* oauthServer({ authorizationServer: authServer.base });
+    assert.strictEqual(yield* oauth.status(pinned(resource.url)), "noSignIn");
+    yield* Effect.flip(oauth.start(pinned(resource.url)));
+    const unpinned: ResolvedMcpServer = {
+      name: "unpinned",
+      transport: { type: "http", url: resource.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(unpinned), "noSignIn");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("registers with a server whose own metadata names another issuer", () =>
+  Effect.gen(function* () {
+    // NetSuite with no settings: its API host's metadata names its app host as issuer.
+    const mock = yield* oauthServer({ issuer: "https://issuer.example", resourceNamesSelf: true });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "netsuite",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(server), "signedOut");
+    const { authorizationUrl } = yield* oauth.start(server);
+    assert.strictEqual(new URL(authorizationUrl).searchParams.get("client_id"), "registered");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
