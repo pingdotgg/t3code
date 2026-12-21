@@ -3585,6 +3585,18 @@ it.layer(
         expected: () => ["claude-opus-4-6", "claude-haiku-4-5", "gateway/gpt-6"],
       },
       {
+        name: "a custom model naming a catalog slug the gateway does not list",
+        discovery: true,
+        models: [...gatewayClaudeRows, gatewayOtherRow],
+        customModels: [" claude-sonnet-4-6 "],
+        expected: () => [
+          "claude-opus-4-6",
+          "claude-sonnet-4-6",
+          "claude-haiku-4-5",
+          "gateway/gpt-6",
+        ],
+      },
+      {
         name: "an incomplete gateway list",
         discovery: true,
         models: gatewayClaudeRows,
@@ -3604,10 +3616,10 @@ it.layer(
       },
     ])(
       "offers only the catalog models a gateway serves: $name",
-      ({ discovery, models, expected }) =>
+      ({ discovery, models, customModels = [], expected }) =>
         Effect.gen(function* () {
           const status = yield* checkClaudeProviderStatus(
-            defaultClaudeSettings,
+            { ...defaultClaudeSettings, customModels },
             claudeCapabilities({ models, ...(discovery ? { gatewayModelDiscovery: true } : {}) }),
             { ANTHROPIC_BASE_URL: "https://gateway.example" },
           );

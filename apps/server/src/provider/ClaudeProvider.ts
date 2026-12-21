@@ -19,7 +19,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import { createModelCapabilities, readCustomModelEntries } from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -903,13 +903,19 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     capabilities?.gatewayModelDiscovery && hasNonCatalogModels
       ? claudeGatewayCatalogSlugs(modelCatalog, capabilities.models ?? [])
       : undefined;
+  // A custom model that names a catalog slug keeps that entry's capabilities.
+  const customSlugs = new Set(
+    readCustomModelEntries(claudeSettings.customModels).map(({ slug }) => slug),
+  );
   const catalogModels = resolveClaudeModelsForVersion(modelCatalog, parsedVersion);
   const models = capClaudeCatalogEffort(
     modelCatalog,
     claudeProviderModels(
       [
         ...(gatewayCatalogSlugs?.size
-          ? catalogModels.filter((model) => gatewayCatalogSlugs.has(model.slug))
+          ? catalogModels.filter(
+              (model) => gatewayCatalogSlugs.has(model.slug) || customSlugs.has(model.slug),
+            )
           : catalogModels),
         ...reportedModels,
       ],
