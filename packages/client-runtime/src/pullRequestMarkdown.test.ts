@@ -54,6 +54,14 @@ describe("pull request body segmentation", () => {
       },
       { id: "markdown:2", kind: "markdown", text: "After", sourceOffset: 89 },
     ]);
+    expect(split("https://github.com/owner/repo/assets/45952064/1a1842fb")).toEqual([
+      {
+        id: "attachment:0",
+        kind: "attachment",
+        url: "https://github.com/owner/repo/assets/45952064/1a1842fb",
+        media: "unknown",
+      },
+    ]);
   });
 
   it("leaves the type of a linked GitHub upload unresolved", () => {
