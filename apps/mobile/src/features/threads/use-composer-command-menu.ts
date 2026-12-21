@@ -288,6 +288,7 @@ export function resolveComposerCommandSelection(input: {
 }): { readonly text: string; readonly cursor: number } {
   const { draftMessage, trigger, item } = input;
   let replacement = "";
+  let rangeEnd = trigger.rangeEnd;
   if (item.type === "path" || item.type === "skill" || item.type === "model") {
     const chip =
       item.type === "path"
@@ -298,13 +299,15 @@ export function resolveComposerCommandSelection(input: {
               item.option.selection.instanceId,
               item.option.selection.model,
             );
-    replacement = `${chip}${trailingBoundary(draftMessage, trigger.rangeEnd, chip)}`;
+    const trailing = trailingBoundary(draftMessage, trigger.rangeEnd, chip);
+    replacement = `${chip}${trailing.text}`;
+    rangeEnd = trailing.end;
   } else if (item.type === "slash-command") {
     replacement = `/${item.command} `;
   } else if (item.type === "provider-slash-command") {
     replacement = `/${item.command.name} `;
   }
-  return replaceTextRange(draftMessage, trigger.rangeStart, trigger.rangeEnd, replacement);
+  return replaceTextRange(draftMessage, trigger.rangeStart, rangeEnd, replacement);
 }
 
 export function useComposerCommandMenu({
@@ -759,11 +762,12 @@ export function useComposerCommandMenu({
         return;
       }
       const reference = formatComposerContextReference(record);
+      const trailing = trailingBoundary(text, active.rangeEnd, reference);
       const result = replaceTextRange(
         text,
         active.rangeStart,
-        active.rangeEnd,
-        `${reference}${trailingBoundary(text, active.rangeEnd, reference)}`,
+        trailing.end,
+        `${reference}${trailing.text}`,
       );
       onChangeDraftMessage(result.text);
       if (!alreadyAttached) {
@@ -795,11 +799,12 @@ export function useComposerCommandMenu({
         return;
       }
       const reference = formatComposerContextReference(record);
+      const trailing = trailingBoundary(text, active.rangeEnd, reference);
       const result = replaceTextRange(
         text,
         active.rangeStart,
-        active.rangeEnd,
-        `${reference}${trailingBoundary(text, active.rangeEnd, reference)}`,
+        trailing.end,
+        `${reference}${trailing.text}`,
       );
       onChangeDraftMessage(result.text);
       if (!alreadyAttached) {
@@ -831,11 +836,12 @@ export function useComposerCommandMenu({
         return;
       }
       const reference = formatComposerContextReference(record);
+      const trailing = trailingBoundary(text, active.rangeEnd, reference);
       const result = replaceTextRange(
         text,
         active.rangeStart,
-        active.rangeEnd,
-        `${reference}${trailingBoundary(text, active.rangeEnd, reference)}`,
+        trailing.end,
+        `${reference}${trailing.text}`,
       );
       onChangeDraftMessage(result.text);
       const draft = getComposerDraftSnapshot(ownerKey);

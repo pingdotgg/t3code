@@ -24,6 +24,7 @@ vi.mock("../../state/server", () => ({
 }));
 
 import type { ModelOption } from "../../lib/modelOptions";
+import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import {
   buildComposerModelItems,
   buildComposerSlashCommandItems,
@@ -59,21 +60,31 @@ describe("resolveComposerCommandSelection", () => {
     label: "a.md",
     description: "src",
   } as const;
+  const model = {
+    id: "model:codex:gpt-6.1",
+    type: "model",
+    option: { selection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1" } },
+    label: "GPT-6.1",
+    description: "",
+  } as unknown as Extract<ComposerCommandItem, { type: "model" }>;
 
   it.each([
-    ["**use $rev** next", skill, "**use $review** next"],
-    ["**see @a** next", path, "**see [a.md](src/a.md)** next"],
-    // Neither chip reads as one right before `**—`, so the space that ends it stays.
-    ["**use $rev**—see", skill, "**use $review **—see"],
-    ["**see @a**—see", path, "**see [a.md](src/a.md) **—see"],
-  ] as const)("ends a chip picked in %s without unpairing the bold", (draftMessage, item, text) => {
-    const rangeEnd = draftMessage.indexOf("**", 2);
-    const rangeStart = draftMessage.lastIndexOf(" ", rangeEnd) + 1;
-    expect(
-      resolveComposerCommandSelection({ draftMessage, trigger: { rangeStart, rangeEnd }, item })
-        .text,
-    ).toBe(text);
-  });
+    ["**use $rev** next", skill, "**use $review** next", 13],
+    ["**see @a** next", path, "**see [a.md](src/a.md)** next", 22],
+    // A chip that needs its space gets it after the closing run, where the bold still pairs.
+    ["**see @a**", path, "**see [a.md](src/a.md)** ", 25],
+    ["**use $rev**—see", skill, "**use $review** —see", 16],
+    ["**use @gpt** next", model, "**use model:codex/gpt-6.1** next", 25],
+  ] as const)(
+    "ends a chip picked in %s without unpairing the bold",
+    (draftMessage, item, text, cursor) => {
+      const rangeEnd = draftMessage.indexOf("**", 2);
+      const rangeStart = draftMessage.lastIndexOf(" ", rangeEnd) + 1;
+      expect(
+        resolveComposerCommandSelection({ draftMessage, trigger: { rangeStart, rangeEnd }, item }),
+      ).toEqual({ text, cursor });
+    },
+  );
 });
 
 describe("mobile slash commands", () => {

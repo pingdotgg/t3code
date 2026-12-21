@@ -792,13 +792,13 @@ export const Composer = memo(function Composer(props: {
         return false;
       // The menu ends a chip with a space, which would unpair a closing `*` or `~~` after it.
       const chip = replacement.endsWith(" ") ? replacement.slice(0, -1) : null;
+      const trailing =
+        chip === null ? null : trailingBoundary(draftRef.current, menuTrigger.rangeEnd, chip);
       const result = replaceTextRange(
         draftRef.current,
         menuTrigger.rangeStart,
-        menuTrigger.rangeEnd,
-        chip === null
-          ? replacement
-          : `${chip}${trailingBoundary(draftRef.current, menuTrigger.rangeEnd, chip)}`,
+        trailing?.end ?? menuTrigger.rangeEnd,
+        trailing === null ? replacement : `${chip}${trailing.text}`,
       );
       replaceDraft(result.text, result.cursor);
       return true;

@@ -5,6 +5,7 @@ import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { trailingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { collapseExpandedComposerCursor, pastedPathQueryLength } from "./composer-logic";
 
 import {
@@ -93,6 +94,46 @@ function roundTrip(value: string) {
   doc.check();
   return serializeEditorDoc(doc);
 }
+
+describe("a chip picked before a closing delimiter", () => {
+  const link = "[a.md](src/a.md)";
+  const model = "model:codex/gpt-6.1";
+  it.each([
+    ["**use @a**", link, "**use [a.md](src/a.md)** ", "composer-mention"],
+    ["**use @a** next", link, "**use [a.md](src/a.md)** next", "composer-mention"],
+    ["**use @a**。", link, "**use [a.md](src/a.md)**。", "composer-mention"],
+    ["**use @a**—see", link, "**use [a.md](src/a.md)** —see", "composer-mention"],
+    ["**use @gpt**", model, "**use model:codex/gpt-6.1** ", "composer-model"],
+    ["**use @gpt** next", model, "**use model:codex/gpt-6.1** next", "composer-model"],
+    ["**use @gpt**—see", model, "**use model:codex/gpt-6.1** —see", "composer-model"],
+    ["**use @gpt**。", model, "**use model:codex/gpt-6.1** 。", "composer-model"],
+    ["~~*use @gpt*~~ next", model, "~~*use model:codex/gpt-6.1*~~ next", "composer-model"],
+    ["**use $rev** next", "$review", "**use $review** next", "composer-skill"],
+    ["**use $rev**.", "$review", "**use $review**.", "composer-skill"],
+    ["**use $rev**—see", "$review", "**use $review** —see", "composer-skill"],
+  ])("stays a chip inside the styling: %s", (prompt, chip, expected, nodeType) => {
+    const rangeStart = prompt.search(/[@$]/);
+    const rangeEnd = prompt.search(/[*~]+[^*~]*$/);
+    const trailing = trailingBoundary(prompt, rangeEnd, chip);
+    const value = `${prompt.slice(0, rangeStart)}${chip}${trailing.text}${prompt.slice(trailing.end)}`;
+    expect(value).toBe(expected);
+    const doc = ProseMirrorNode.fromJSON(
+      schema,
+      buildDocJson(value, (name) => ({ label: name, description: null }), {
+        isKnownModel: (instanceId, slug) => `${instanceId}/${slug}` === "codex/gpt-6.1",
+      }),
+    );
+    const styled: string[] = [];
+    const plain: string[] = [];
+    doc.descendants((node) => {
+      if (!node.isInline) return;
+      const name = node.isText ? node.text! : node.type.name;
+      (node.marks.length > 0 ? styled : plain).push(name);
+    });
+    expect(styled).toEqual(["use ", nodeType]);
+    expect(plain.join("")).not.toMatch(/[*~]/);
+  });
+});
 
 describe("editable math source", () => {
   it.each(["Area $x_i^2$ after"])("keeps TeX editable and round trips its source: %s", (source) => {

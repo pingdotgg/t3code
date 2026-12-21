@@ -6,7 +6,7 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { collectComposerPromptInlineTokens } from "./mentions.ts";
-import { flanksPunctuation, inlineMarkdownUnitMarks } from "./richText.ts";
+import { closingDelimiterRunEnd, flanksPunctuation, inlineMarkdownUnitMarks } from "./richText.ts";
 
 export interface ComposerContextReference {
   kind: ComposerContextKind;
@@ -78,42 +78,39 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
   return " ";
 }
 
-/**
- * The space that ends inserted chip text, or nothing before a closing `*` or `~~`, which a space
- * would leave literal. `text` is what goes in at `end` and ends with the chip.
- */
-export function trailingBoundary(prompt: string, end: number, text: string): "" | " " {
-  const next = prompt[end] ?? "";
-  if (next !== "*" && next !== "~") return " ";
-  const lineStart = prompt.lastIndexOf("\n", end - 1) + 1;
-  const lineEnd = prompt.indexOf("\n", end);
-  const marks = inlineMarkdownUnitMarks(
-    prompt.slice(lineStart, lineEnd === -1 ? undefined : lineEnd),
-  );
-  const at = end - lineStart;
-  const inner = marks[at - 1];
-  if (marks[at] !== null || !inner?.length) return " ";
-  let after = at;
-  while (after < marks.length && marks[after] === null) after += 1;
-  const outer = marks[after] ?? [];
-  let runEnd = end;
-  while (prompt[runEnd] === next) runEnd += 1;
+/** Where the run closing styling at `end` stops, or -1; a space before it would leave it literal. */
+function closingRunEnd(prompt: string, end: number): number {
+  const runEnd = closingDelimiterRunEnd(prompt, end);
   // A chip ends with punctuation, so the run stays a closer only before the same flanking.
-  if (
-    !flanksPunctuation(Array.from(prompt.slice(runEnd, runEnd + 2))[0] ?? "") ||
-    !inner.some((mark) => !outer.includes(mark)) ||
-    isInsideMarkdownCode(prompt, end)
-  ) {
-    return " ";
-  }
-  // Each chip reads its own end: a model waits for whitespace, a file link or skill for what
-  // may follow the run. Where the chip would not survive, the space stays.
-  const rest = prompt.slice(end, lineEnd === -1 ? undefined : lineEnd + 1);
-  return collectComposerPromptInlineTokens(`${text}${rest}`).some(
-    (token) => token.end === text.length,
-  )
-    ? ""
-    : " ";
+  return runEnd !== -1 &&
+    flanksPunctuation(Array.from(prompt.slice(runEnd, runEnd + 2))[0] ?? "") &&
+    !isInsideMarkdownCode(prompt, end)
+    ? runEnd
+    : -1;
+}
+
+/**
+ * What follows `chip` when it goes in at `end`, and where the replaced range then ends. The space
+ * that ends a chip would leave a closing `*` or `~~` after it literal, so there it is dropped, or
+ * moved past the closing run when the chip needs one to be read as a chip.
+ */
+export function trailingBoundary(
+  prompt: string,
+  end: number,
+  chip: string,
+): { text: string; end: number } {
+  const runEnd = closingRunEnd(prompt, end);
+  if (runEnd === -1) return { text: " ", end };
+  const lineEnd = prompt.indexOf("\n", runEnd);
+  // Read on its line, after the text that opens the styling, so the run still pairs.
+  const before = `${prompt.slice(prompt.lastIndexOf("\n", end - 1) + 1, end)} ${chip}`;
+  const isChip = (rest: string) =>
+    collectComposerPromptInlineTokens(`${before}${rest}`).some(
+      (token) => token.end === before.length,
+    );
+  if (isChip(prompt.slice(end, lineEnd === -1 ? undefined : lineEnd + 1))) return { text: "", end };
+  const closed = `${prompt.slice(end, runEnd)} `;
+  return isChip(closed) ? { text: closed, end: runEnd } : { text: " ", end };
 }
 
 export function inlineContextReferenceReplacement(
@@ -127,7 +124,8 @@ export function inlineContextReferenceReplacement(
   return {
     start,
     end: prompt[end] === " " ? end + 1 : end,
-    text: `${leadingBoundary(prompt, start)}${text}${trailingBoundary(prompt, end, text)}`,
+    // A reference is read as a chip wherever it stands, so it needs no space before a closing run.
+    text: `${leadingBoundary(prompt, start)}${text}${closingRunEnd(prompt, end) === -1 ? " " : ""}`,
   };
 }
 

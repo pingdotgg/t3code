@@ -477,8 +477,12 @@ function draftWithInsertedContext(
   const before = draft.text.slice(0, start);
   const after = draft.text.slice(end);
   // Both boundaries read the draft as typed: without the selection its delimiters no longer pair.
-  const insertion = `${/^\s/.test(content.text) ? "" : leadingBoundary(draft.text, start)}${content.text}${!/\s$/.test(content.text) && (after.length === 0 || !/^\s/.test(after)) ? trailingBoundary(draft.text, end, content.text) : ""}`;
-  const text = before + insertion + after;
+  const trailing =
+    /\s$/.test(content.text) || /^\s/.test(after)
+      ? { text: "", end }
+      : trailingBoundary(draft.text, end, content.text);
+  const insertion = `${/^\s/.test(content.text) ? "" : leadingBoundary(draft.text, start)}${content.text}${trailing.text}`;
+  const text = before + insertion + draft.text.slice(trailing.end);
   const records = new Map(draft.context?.records.map((record) => [record.contextId, record]));
   for (const record of content.context.records) records.set(record.contextId, record);
   const context = referencedComposerContext(text, { version: 1, records: [...records.values()] });
@@ -486,7 +490,7 @@ function draftWithInsertedContext(
   rememberComposerDraftSelection(
     draftKey,
     text,
-    caretAfterInsertion(draftKey, draft.text, { start, end }, insertion.length),
+    caretAfterInsertion(draftKey, draft.text, { start, end: trailing.end }, insertion.length),
   );
   return withReferencedContextFiles(draft, text, context);
 }

@@ -221,44 +221,33 @@ it("omits the leading space only after paired opening Markdown delimiters", () =
   }
 });
 
-it("omits the trailing space only before a closing delimiter the chip survives", () => {
+it("keeps the space that ends a chip out of a closing delimiter", () => {
   const ref = formatInlineContextReference(image);
   expect(insertInlineContextReference("hi **bold**", 9, image).prompt).toBe(`hi **bold ${ref}**`);
   expect(insertInlineContextReference("*word*", 5, image).prompt).toBe(`*word ${ref}*`);
   expect(insertInlineContextReference("~~word~~ x", 6, image).prompt).toBe(`~~word ${ref}~~ x`);
+  expect(insertInlineContextReference("hi **bold**—see", 9, image).prompt).toBe(
+    `hi **bold ${ref}**—see`,
+  );
   expect(inlineContextReferenceReplacement("hi **bold**", { start: 5, end: 9 }, [image]).text).toBe(
     ref,
   );
-  const link = "[a.md](src/a.md)";
-  const model = "model:codex/gpt-6.1";
-  for (const [prompt, end, chip] of [
-    ["hi **bold**—see", 9, ref],
-    ["~~**bold**~~ x", 8, ref],
-    ["hi **bold** next", 9, link],
-    ["hi **bold**。", 9, link],
-    ["**use $rev** next", 10, "$review"],
-    ["**use $rev**.", 10, "$review"],
-  ] as const) {
-    expect(trailingBoundary(prompt, end, chip), JSON.stringify([prompt, chip])).toBe("");
-  }
 
-  for (const [prompt, end, chip] of [
-    ["hi bold next", 7, ref],
-    ["hi **bold**x", 9, ref],
-    ["a**b**", 1, ref],
-    ["`**bold**`", 7, ref],
-    ["```md\n**bold**\n```", 12, ref],
-    // A chip that would stop reading as one keeps its space.
-    ["**use $rev**—see", 10, "$review"],
-    ["hi **bold**—see", 9, link],
-    ["hi **bold**", 9, link],
-    ["**use @gpt** next", 10, model],
-    ["**use @gpt**—see", 10, model],
-    ["**use @gpt**。", 10, model],
-    ["hi **bold** next", 9, "/tmp/literal"],
+  // Outside a paired closing run the space follows the chip, as it always has.
+  for (const [prompt, end] of [
+    ["hi bold next", 7],
+    ["hi **bold**x", 9],
+    ["a**b**", 1],
+    ["`**bold**`", 7],
+    ["```md\n**bold**\n```", 12],
   ] as const) {
-    expect(trailingBoundary(prompt, end, chip), JSON.stringify([prompt, chip])).toBe(" ");
+    expect(trailingBoundary(prompt, end, ref), prompt).toEqual({ text: " ", end });
+    expect(inlineContextReferenceReplacement(prompt, { start: end, end }, [image]).text).toBe(
+      ` ${ref} `,
+    );
   }
+  // Text that is no chip keeps its space too.
+  expect(trailingBoundary("hi **bold** next", 9, "/tmp/literal")).toEqual({ text: " ", end: 9 });
 });
 
 it("keeps bold text bold after pasting an image at its end", () => {

@@ -172,7 +172,9 @@ export function beginQueuedRunEdit(
   const withoutVoice = withoutVoiceReferences(draftText, edit.context, edit.existingAttachments);
   const originalText = restoreTrailingTokenSpace(withoutVoice, (text) => [
     ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
-    ...collectComposerModelMentions(text).filter((mention) => /\s/u.test(text[mention.end] ?? "")),
+    ...collectComposerModelMentions(text).filter((mention) =>
+      /\s/u.test(text[mention.delimiterEnd] ?? ""),
+    ),
   ]);
   clearComposerDraft(draftKey);
   setComposerDraftText(draftKey, originalText);

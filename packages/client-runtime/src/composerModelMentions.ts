@@ -1,3 +1,4 @@
+import { closingDelimiterRunEnd } from "./composerEditor/richText.ts";
 import { rankModelPickerSearch, type ModelPickerSearchableModel } from "./modelSearch.ts";
 
 const COMPOSER_MODEL_MENTION_LIMIT = 8;
@@ -56,6 +57,8 @@ export interface ComposerModelMentionOccurrence {
   readonly source: string;
   readonly start: number;
   readonly end: number;
+  /** Past the `*` or `~` run that closes styling around the mention, as in `**model:a/b**`; else `end`. */
+  readonly delimiterEnd: number;
 }
 
 // Instance ids match ProviderInstanceId; model slugs may contain `/`, as in `opencode/anthropic/opus`.
@@ -85,11 +88,28 @@ export function collectComposerModelMentions(
   const occurrences: ComposerModelMentionOccurrence[] = [];
   for (const match of text.matchAll(MODEL_MENTION_PATTERN)) {
     const instanceId = match[1]!;
-    const model = trimModelSlug(match[2]!);
-    if (model.length === 0) continue;
     const start = match.index;
-    const end = start + "model:".length + instanceId.length + 1 + model.length;
-    occurrences.push({ instanceId, model, source: text.slice(start, end), start, end });
+    const slugStart = start + "model:".length + instanceId.length + 1;
+    // A slug may hold `*` or `~`, so only a run that closes styling around the mention ends it.
+    let slug = match[2]!;
+    let delimiterEnd = -1;
+    for (const run of slug.matchAll(/[*~]+/gu)) {
+      delimiterEnd = closingDelimiterRunEnd(text, slugStart + run.index);
+      if (delimiterEnd === -1) continue;
+      slug = slug.slice(0, run.index);
+      break;
+    }
+    const model = trimModelSlug(slug);
+    if (model.length === 0) continue;
+    const end = slugStart + model.length;
+    occurrences.push({
+      instanceId,
+      model,
+      source: text.slice(start, end),
+      start,
+      end,
+      delimiterEnd: model.length === slug.length && delimiterEnd !== -1 ? delimiterEnd : end,
+    });
   }
   return occurrences;
 }

@@ -96,13 +96,14 @@ function forEachMentionMatch(
 }
 
 // Like `$skill`, a typed reference waits for whitespace so `gpt-6` cannot chip while typing `gpt-6.1`.
+// The whitespace may follow the run that closes styling around it, as in `**model:a/b** next`.
 function collectModelTokens(
   text: string,
   inlineTokens: ReadonlyArray<{ start: number; end: number }>,
   references: ContextReferences,
 ) {
   const mentions = collectComposerModelMentions(text).filter((mention) =>
-    /\s/.test(text[mention.end] ?? ""),
+    /\s/.test(text[mention.delimiterEnd] ?? ""),
   );
   if (mentions.length === 0) return [];
   const taken = [

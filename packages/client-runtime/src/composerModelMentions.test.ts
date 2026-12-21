@@ -88,9 +88,33 @@ describe("collectComposerModelMentions", () => {
         source: "model:opencode/anthropic/opus",
         start: 4,
         end: 33,
+        delimiterEnd: 33,
       },
-      { instanceId: "codex", model: "gpt-5.4", source: "model:codex/gpt-5.4", start: 40, end: 59 },
+      {
+        instanceId: "codex",
+        model: "gpt-5.4",
+        source: "model:codex/gpt-5.4",
+        start: 40,
+        end: 59,
+        delimiterEnd: 59,
+      },
     ]);
+  });
+
+  it.each([
+    ["**use model:codex/gpt-6.1** next", "gpt-6.1", "**"],
+    ["**use model:codex/gpt-6.1**—see", "gpt-6.1", "**"],
+    ["**use model:codex/gpt-6.1**。", "gpt-6.1", "**"],
+    ["~~*use model:codex/gpt-6.1*~~ next", "gpt-6.1", "*~~"],
+    // Only a run that closes styling ends the slug: these are part of the model's name.
+    ["use model:local/my*model next", "my*model", ""],
+    ["use model:local/qwen~~ next", "qwen~~", ""],
+    ["use model:local/star** next", "star**", ""],
+    ["**bold** model:local/star** next", "star**", ""],
+  ])("ends the slug at a closing delimiter run only: %s", (text, model, run) => {
+    const [mention] = collectComposerModelMentions(text);
+    expect(mention?.model).toBe(model);
+    expect(text.slice(mention!.end, mention!.delimiterEnd)).toBe(run);
   });
 
   it.each([

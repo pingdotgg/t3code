@@ -265,3 +265,25 @@ export function inlineMarkdownUnitMarks(text: string): Array<RichTextMark[] | nu
   }
   return result;
 }
+
+/**
+ * Where the `*` or `~` run at `at` ends when it closes styling open before it, or -1.
+ * Reads `text`'s line only, so a caller that cares about code blocks checks them itself.
+ */
+export function closingDelimiterRunEnd(text: string, at: number): number {
+  const next = text[at];
+  if (at === 0 || (next !== "*" && next !== "~")) return -1;
+  const lineStart = text.lastIndexOf("\n", at - 1) + 1;
+  const lineEnd = text.indexOf("\n", at);
+  const marks = inlineMarkdownUnitMarks(
+    text.slice(lineStart, lineEnd === -1 ? undefined : lineEnd),
+  );
+  const from = at - lineStart;
+  const inner = marks[from - 1];
+  if (marks[from] !== null || !inner?.length) return -1;
+  let after = from;
+  while (after < marks.length && marks[after] === null && "*~".includes(text[lineStart + after]!))
+    after += 1;
+  const outer = marks[after] ?? [];
+  return inner.some((mark) => !outer.includes(mark)) ? lineStart + after : -1;
+}

@@ -157,7 +157,7 @@ export function collectComposerModelTokens(
   return collectComposerModelMentions(text).filter(
     (mention) =>
       knownModels.has(mention.source) &&
-      (/\s/u.test(text[mention.end] ?? "") ||
+      (/\s/u.test(text[mention.delimiterEnd] ?? "") ||
         preserveTrailingFrom.some(
           (token) => token.start === mention.start && token.source === mention.source,
         )),

@@ -207,7 +207,7 @@ export function composerChips(input: ComposerChipInputs): {
   const models = collectComposerModelMentions(text).filter(
     (mention) =>
       input.modelLabels.has(mention.source) &&
-      (/\s/u.test(text[mention.end] ?? "") ||
+      (/\s/u.test(text[mention.delimiterEnd] ?? "") ||
         input.previousModels.some(
           (token) => token.start === mention.start && token.source === mention.source,
         )) &&
