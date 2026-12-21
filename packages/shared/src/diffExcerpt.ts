@@ -19,6 +19,8 @@ export function diffChangeMarker(change: DiffExcerptLine["change"]): string {
 /**
  * Finds the rows a formatted excerpt quotes, preferring `nearIndex` and then the copy nearest it,
  * so a comment can follow its code after a refresh. Null when the quoted rows are gone.
+ * A truncated excerpt holds only the first of the `expectedLineCount` rows it stands for, so the
+ * match extends to that count, and copies with room for all of them win.
  */
 export function findDiffExcerpt(
   lines: ReadonlyArray<Pick<DiffExcerptLine, "change" | "content">>,
@@ -29,19 +31,13 @@ export function findDiffExcerpt(
   const truncated = excerpt.endsWith(DIFF_EXCERPT_TRUNCATION_MARKER);
   const body = truncated ? excerpt.slice(0, -DIFF_EXCERPT_TRUNCATION_MARKER.length) : excerpt;
   const rawLines = body.split("\n");
-  let hasPartialLastLine = false;
-  if (truncated) {
-    const last = rawLines.at(-1);
-    if (last === "" || last === "@" || last?.startsWith("@@")) {
-      rawLines.pop();
-    } else {
-      hasPartialLastLine = true;
-    }
-  }
+  // The cut can fall after a newline or inside a hunk header, leaving no partial row to match.
+  const cutBetweenRows = truncated && /^(@|$)/.test(rawLines.at(-1)!);
+  if (cutBetweenRows) rawLines.pop();
   const quoted = rawLines.filter((line) => !line.startsWith("@@"));
   if (quoted.length === 0) return null;
   const contents = quoted.map((line) => line.slice(1));
-  const partialIndex = hasPartialLastLine ? quoted.length - 1 : -1;
+  const partialIndex = truncated && !cutBetweenRows ? quoted.length - 1 : -1;
   const matchesAt = (index: number) =>
     quoted.every((text, offset) => {
       const line = lines[index + offset];
@@ -49,33 +45,17 @@ export function findDiffExcerpt(
       const content = contents[offset]!;
       return offset === partialIndex ? line.content.startsWith(content) : line.content === content;
     });
-  const span =
-    truncated && expectedLineCount !== undefined && Number.isInteger(expectedLineCount)
-      ? Math.max(quoted.length, expectedLineCount)
-      : quoted.length;
+  const span = truncated ? Math.max(quoted.length, expectedLineCount ?? 0) : quoted.length;
   const fitsSpan = (index: number) => index + span <= lines.length;
-  if (nearIndex >= 0 && fitsSpan(nearIndex) && matchesAt(nearIndex)) {
-    return { startIndex: nearIndex, endIndex: nearIndex + span - 1 };
-  }
-  let fullMatch = -1;
-  let clippedMatch = -1;
-  for (let index = 0; index + quoted.length <= lines.length; index += 1) {
+  let match = nearIndex >= 0 && fitsSpan(nearIndex) && matchesAt(nearIndex) ? nearIndex : -1;
+  for (let index = 0; match !== nearIndex && index + quoted.length <= lines.length; index += 1) {
+    if (match >= 0 && fitsSpan(match) && !fitsSpan(index)) break;
     if (!matchesAt(index)) continue;
-    if (fitsSpan(index)) {
-      if (fullMatch < 0 || Math.abs(index - nearIndex) < Math.abs(fullMatch - nearIndex)) {
-        fullMatch = index;
-      }
-    } else if (
-      fullMatch < 0 &&
-      (clippedMatch < 0 || Math.abs(index - nearIndex) < Math.abs(clippedMatch - nearIndex))
-    ) {
-      clippedMatch = index;
-    }
+    if (match < 0 || Math.abs(index - nearIndex) < Math.abs(match - nearIndex)) match = index;
   }
-  const match = fullMatch >= 0 ? fullMatch : clippedMatch;
   return match < 0
     ? null
-    : { startIndex: match, endIndex: Math.min(match + span - 1, lines.length - 1) };
+    : { startIndex: match, endIndex: Math.min(match + span, lines.length) - 1 };
 }
 
 interface DiffExcerptMatch {
