@@ -7021,7 +7021,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
             CASE WHEN ${refusedContinuation}
-              THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
+              THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL) + (c3.run_id IS NOT NULL)
               ELSE 0
             END AS refusals,
             (
@@ -7085,7 +7085,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : sql`(${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL)${
                     options.failoverFailedSince === undefined
                       ? sql``
-                      : sql` OR julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt'))) >= julianday(${DateTime.formatIso(options.failoverFailedSince)})`
+                      : sql` OR (NOT (${refusedContinuation} AND c3.run_id IS NOT NULL) AND julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt'))) >= julianday(${DateTime.formatIso(options.failoverFailedSince)}))`
                   })
             AND t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'

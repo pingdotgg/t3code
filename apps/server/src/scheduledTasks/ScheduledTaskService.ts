@@ -2368,7 +2368,13 @@ export const layer = Layer.effect(
       // Look up by the *resolved* id so idempotent creates (commandId replays)
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
-      const initial = yield* findTask(id, null);
+      const [initial, initialGeneration] = yield* withTaskLifecycleLock(
+        id,
+        Effect.gen(function* () {
+          const row = yield* findTask(id, null);
+          return [row, row === null ? null : ensureTaskGeneration(id)] as const;
+        }),
+      );
       // An unchanged destination is not validated (it may be archived). Inherit the
       // binding at commit time so a concurrent unbind cannot restore the old thread.
       const requestedThreadId =
@@ -2390,8 +2396,16 @@ export const layer = Layer.effect(
               Effect.gen(function* () {
                 const now = yield* localNow;
                 const existingTask = yield* findTask(id, origin);
-                const existingGeneration = existingTask === null ? null : ensureTaskGeneration(id);
-                if (input.requireExisting === true && existingTask === null) {
+                const existingGeneration =
+                  existingTask === null
+                    ? null
+                    : initialGeneration !== null
+                      ? initialGeneration
+                      : ensureTaskGeneration(id);
+                if (
+                  input.requireExisting === true &&
+                  (existingTask === null || initialGeneration === null)
+                ) {
                   return yield* taskError("Schedule task not found.", { taskId: id });
                 }
                 // Preserve a concurrent toggle or departure disable on an unrelated edit.
