@@ -12,6 +12,7 @@ import { useId, useState } from "react";
 export { providerInstanceNameLabel } from "@t3tools/client-runtime/state/thread-provider-instance";
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { neutralProviderBadgeColors } from "../lib/mobileTheme";
 import { AppText as Text } from "./ui/AppText";
 import {
   elevenLabsIcon,
@@ -179,12 +180,12 @@ export function ProviderInstanceIcon(props: {
   readonly badgePlacement?: "inline" | "corner";
   readonly surfaceClassName?: string;
 }) {
-  const { themeAppearance } = useAppearancePreferences();
-  const isDarkMode = themeAppearance === "dark";
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
   const size = props.size ?? 16;
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   const tab = providerInstanceTabMetrics(size);
   const corner = props.badgePlacement === "corner";
+  const neutralBadge = neutralProviderBadgeColors(themeVariables, themeAppearance);
   const badge = props.showBadge ? (
     <View
       className={props.surfaceColor ? undefined : (props.surfaceClassName ?? "border-screen")}
@@ -196,7 +197,7 @@ export function ProviderInstanceIcon(props: {
         borderRadius: tab.borderRadius + tab.ring,
         borderWidth: tab.ring,
         ...(props.surfaceColor ? { borderColor: props.surfaceColor } : {}),
-        backgroundColor: accentColor ?? (isDarkMode ? "#454545" : "#e4e4e7"),
+        backgroundColor: accentColor ?? neutralBadge.background,
         alignItems: "center",
         justifyContent: "center",
         ...(corner ? {} : { marginLeft: -tab.overlap, marginBottom: -tab.drop }),
@@ -209,11 +210,7 @@ export function ProviderInstanceIcon(props: {
           fontWeight: "700",
           lineHeight: tab.height,
           letterSpacing: 0.3,
-          color: accentColor
-            ? providerAccentForegroundColor(accentColor)
-            : isDarkMode
-              ? "#ffffff"
-              : "#171717",
+          color: accentColor ? providerAccentForegroundColor(accentColor) : neutralBadge.foreground,
         }}
       >
         {props.badgeText ?? providerInstanceInitials(props.displayName)}

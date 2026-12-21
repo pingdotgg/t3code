@@ -5,6 +5,7 @@ import {
   providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
+import { neutralProviderBadgeColors } from "@t3tools/shared/mobileTheme";
 import { memo } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
 
@@ -98,7 +99,6 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   readonly opacity?: number;
 }) {
   const theme = useTheme();
-  const isDarkMode = theme.appearance === "dark";
   if (!props.showBadge) {
     return (
       <ProviderIcon
@@ -112,6 +112,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   const tab = providerInstanceTabMetrics(props.size);
   const badgeDim = props.opacity !== undefined && props.opacity !== 1;
+  const neutralBadge = neutralProviderBadgeColors(theme.variables, theme.appearance);
   return (
     <View layout={{ flexDirection: "row", alignItems: "flex-end" }}>
       <ProviderIcon
@@ -132,7 +133,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           justifyContent: "center",
         }}
         style={{
-          background: accentColor ?? (isDarkMode ? "#454545" : "#e4e4e7"),
+          background: accentColor ?? neutralBadge.background,
           borderColor: theme.screen,
           cornerRadius: tab.borderRadius + tab.ring,
           ...(badgeDim ? { opacity: props.opacity } : {}),
@@ -142,13 +143,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           fontSize={tab.fontSize}
           lineHeight={tab.height}
           fontWeight="bold"
-          color={
-            accentColor
-              ? providerAccentForegroundColor(accentColor)
-              : isDarkMode
-                ? "#ffffff"
-                : "#171717"
-          }
+          color={accentColor ? providerAccentForegroundColor(accentColor) : neutralBadge.foreground}
           numberOfLines={1}
           iosRenderer="label"
         >

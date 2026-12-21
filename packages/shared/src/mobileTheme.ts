@@ -345,6 +345,24 @@ export function themeColorWithAlpha(color: string, alpha: number): string {
   return rgb ? `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${alpha})` : color;
 }
 
+/**
+ * Theme-relative fill and ink for an unaccented provider initials chip, mirroring web's
+ * foreground-over-canvas mix so the chip follows the selected theme instead of fixed greys.
+ */
+export function neutralProviderBadgeColors(
+  theme: MobileThemeVariables,
+  appearance: MobileThemeAppearance,
+) {
+  const background = flattenThemeColor(
+    themeColorWithAlpha(theme["--color-foreground"], appearance === "dark" ? 0.24 : 0.1),
+    theme["--color-screen"],
+  );
+  return {
+    background,
+    foreground: themeColorWithContrast(theme["--color-foreground"], background),
+  };
+}
+
 export function createMobileThemeVariables(
   colors: ThemeColors,
   appearance: MobileThemeAppearance,
