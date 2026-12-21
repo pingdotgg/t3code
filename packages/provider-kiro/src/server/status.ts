@@ -125,7 +125,7 @@ const runKiroCli = Effect.fn("KiroProvider.runKiroCli")(function* (
 
 const KiroWhoami = Schema.fromJsonString(
   Schema.Struct({
-    account: Schema.optional(Schema.Null),
+    account: Schema.optional(Schema.Unknown),
     accountType: Schema.optional(Schema.NullOr(Schema.String)),
     email: Schema.optional(Schema.NullOr(Schema.String)),
   }),
