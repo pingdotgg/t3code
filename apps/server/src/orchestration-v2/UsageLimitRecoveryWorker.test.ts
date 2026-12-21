@@ -226,6 +226,12 @@ describe("limitRecoveryCommand arming", () => {
       armedBy: "an older server before a snooze toggle",
       resumed: false,
     },
+    {
+      cancel: "never",
+      cancelStatus: null,
+      armedBy: "the user after an older server's snooze",
+      resumed: true,
+    },
   ] as const)(
     "a delegated child armed by $armedBy whose task is cancelled $cancel resumes at the reset: $resumed",
     ({ cancel, cancelStatus, armedBy, resumed }) =>
@@ -435,24 +441,28 @@ describe("limitRecoveryCommand arming", () => {
               limitRecovery,
             });
           } else if (armedBy !== "nobody") {
-            // Before `explicit`, the setting armed delegates too, and a snooze toggle then put
-            // the client's request ID on a resume nobody chose.
+            // Before `explicit`, the settings armed delegates too: with the resume, or with a
+            // snooze alone that left the resume for the user to choose.
+            const usersChoice = armedBy === "the user after an older server's snooze";
             yield* orchestrator.autoArmLimitRecovery({
               commandId: CommandId.make(
                 `limit-arm:${childThreadId}:${limitRecovery.runId}:${Date.parse(limitRecovery.resetAt)}`,
               ),
               threadId: childThreadId,
-              limitRecovery,
+              limitRecovery: usersChoice
+                ? { ...limitRecovery, autoResume: false, snooze: true }
+                : limitRecovery,
             });
-            if (armedBy === "an older server before a snooze toggle") {
+            // Either way the last writer is a client, so its request ID proves nothing.
+            if (armedBy !== "an older server") {
               yield* orchestrator.dispatch({
                 type: "thread.metadata.update",
-                commandId: CommandId.make("snooze-until-reset"),
+                commandId: CommandId.make("client-toggle"),
                 threadId: childThreadId,
                 limitRecovery: {
                   runId: limitRecovery.runId,
                   resetAt: limitRecovery.resetAt,
-                  snooze: true,
+                  ...(usersChoice ? { autoResume: true } : { snooze: true }),
                 },
               });
             }
@@ -471,10 +481,11 @@ describe("limitRecoveryCommand arming", () => {
               ],
             });
             yield* sweep;
-            assert.isFalse(
+            assert.equal(
               (yield* orchestrator.getThreadProjection(childThreadId)).thread.limitRecovery
                 ?.autoResume,
-              "a resume no user chose was left to fire",
+              usersChoice,
+              usersChoice ? "the user's resume was withdrawn" : "a resume no user chose stayed",
             );
           }
           if (cancel === "after its limit") cancelled = yield* cancelTask;

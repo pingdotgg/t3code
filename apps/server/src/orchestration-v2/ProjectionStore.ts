@@ -7010,6 +7010,46 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )
       ELSE r.run_id END || ':')`;
 
+    // A worker receipt says the worker wrote a recovery, not that it turned the resume on: an arm
+    // for snooze alone stores it off. While the thread's events are retained they show who did.
+    const clientTurnedResumeOn = Effect.fn("ProjectionStore.clientTurnedResumeOn")(function* (
+      threadId: ThreadId,
+      chainRunIds: ReadonlyArray<string>,
+    ) {
+      const rows = yield* sql<{ readonly command_id: string | null }>`
+        SELECT command_id FROM (
+          SELECT sequence, command_id,
+            json_extract(payload_json, '$.limitRecovery.runId') AS run_id,
+            json_extract(payload_json, '$.limitRecovery.autoResume') AS auto_resume,
+            LAG(sequence) OVER thread_states AS previous_sequence,
+            LAG(json_extract(payload_json, '$.limitRecovery.runId')) OVER thread_states AS previous_run_id,
+            LAG(json_extract(payload_json, '$.limitRecovery.autoResume')) OVER thread_states AS previous_auto_resume
+          FROM orchestration_events
+          WHERE application_event_version = 2
+            AND aggregate_kind = 'thread'
+            AND stream_id = ${threadId}
+            -- Only the events whose payload is the thread itself.
+            AND event_type LIKE 'thread.%'
+            AND json_type(payload_json, '$.lineage') IS NOT NULL
+          WINDOW thread_states AS (ORDER BY sequence)
+        )
+        WHERE auto_resume = 1
+          AND run_id IN ${sql.in(chainRunIds)}
+          -- Without the state before it, an event cannot show that it changed anything.
+          AND previous_sequence IS NOT NULL
+          AND (previous_auto_resume IS NOT 1 OR previous_run_id NOT IN ${sql.in(chainRunIds)})
+        ORDER BY sequence DESC
+        LIMIT 1
+      `;
+      const commandId = rows[0]?.command_id;
+      // The worker's arms are `limit-arm:` or, once that receipt is spent, an allocated `command:`.
+      return (
+        commandId != null &&
+        !commandId.startsWith("limit-arm:") &&
+        !commandId.startsWith("command:")
+      );
+    });
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -7020,6 +7060,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly failure_payload_json: string;
           readonly continuation_of_run_id: string | null;
           readonly worker_armed: number;
+          readonly c1_source: string | null;
+          readonly c2_source: string | null;
           readonly refusals: number;
           readonly run_model: string;
           readonly last_error: string | null;
@@ -7036,6 +7078,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND receipt.command_id >= ${workerArmOfRecoveryRoot}
                 AND receipt.command_id < ${workerArmOfRecoveryRoot} || char(1114111)
             ) ELSE 0 END AS worker_armed,
+            json_extract(c1.payload_json, '$.usageLimitContinuationOfRunId') AS c1_source,
+            json_extract(c2.payload_json, '$.usageLimitContinuationOfRunId') AS c2_source,
             CASE WHEN ${refusedContinuation}
               THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
               ELSE 0
@@ -7210,7 +7254,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             pendingRuntimeRequest: null,
             limitRecovery:
               delegated && recovery !== null
-                ? { ...recovery, explicit: recovery.explicit ?? row.worker_armed === 0 }
+                ? {
+                    ...recovery,
+                    explicit:
+                      recovery.explicit ??
+                      (row.worker_armed === 0 ||
+                        (recovery.autoResume &&
+                          (yield* clientTurnedResumeOn(
+                            thread.id,
+                            row.refusals > 0
+                              ? [
+                                  row.run_id,
+                                  row.continuation_of_run_id,
+                                  row.c1_source,
+                                  row.c2_source,
+                                ].filter((runId) => runId !== null)
+                              : [row.run_id],
+                          )))),
+                  }
                 : recovery,
             snoozedUntil: thread.snoozedUntil ?? null,
             ...(delegated ? { delegated: true as const } : {}),
