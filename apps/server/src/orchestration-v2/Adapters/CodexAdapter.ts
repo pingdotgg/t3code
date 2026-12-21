@@ -8679,6 +8679,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ? context.latestProviderFailure?.nativeCode
               : codexErrorInfoCode(terminal.failureErrorInfo);
           if (
+            retired ||
             terminal.status !== "failed" ||
             context.subagent !== null ||
             (context.input.message.attachments.length === 0 &&
@@ -8914,11 +8915,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 failureErrorInfo: terminal.failureErrorInfo,
                 latestProviderFailure: context.latestProviderFailure,
               });
+            if (networkPermissionRevoked) {
+              // Reject new work before finalization yields; finalizeCodexTurn drains and retires once idle.
+              retired = true;
+              pendingRetirementCause ??= new CodexAppServerNetworkPermissionRevokedError();
+            }
             if (networkPermissionRevoked || !(yield* retryTerminalFailure(terminal))) {
               yield* finalizeCodexTurn(terminal);
             }
-            // A revoked shared app-server stays poisoned until recycled; schedule retirement so
-            // it tears down as soon as all active turns on the shared runtime have drained.
             if (networkPermissionRevoked) {
               yield* scheduleRevocationRetirement;
             }
