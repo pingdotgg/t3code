@@ -2042,13 +2042,15 @@ describe("ChatMarkdown copy of a details block", () => {
   it("keeps the numbers of an ordered list when a table holding it is copied", async () => {
     setup();
     await using screen = await renderText(
-      '<table><tr><th>Steps</th></tr><tr><td><ol start="3"><li>Install</li><li><p>Run</p><ol><li>Check</li></ol></li></ol></td></tr></table>',
+      '<table><tr><th>Steps</th></tr><tr><td><ol start="3"><li>Install</li><li><input type="checkbox">Verify</li><li><p>Run</p><ol><li>Check</li></ol></li></ol></td></tr></table>',
     );
     const table = screen.container.querySelector("table")!;
 
-    expect(serializeTableElementToCsv(table)).toBe("Steps\n3. Install 4. Run Check");
-    expect(serializeTableElementForChat(table).text).toContain("3. Install 4. Run Check");
-    expect(serializeTableElementToHtml(table)).toContain(">3. Install<br>4. Run<br>Check</td>");
+    expect(serializeTableElementToCsv(table)).toBe("Steps\n3. Install [ ]Verify 5. Run Check");
+    expect(serializeTableElementForChat(table).text).toContain("3. Install [ ]Verify 5. Run Check");
+    expect(serializeTableElementToHtml(table)).toContain(
+      ">3. Install<br>[ ]Verify<br>5. Run<br>Check</td>",
+    );
   });
 });
 

@@ -1059,10 +1059,16 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       collectHtmlCellText(element, parts, true);
       continue;
     }
-    // Lettered, reversed and nested lists (lower-alpha in chat) do not show these numbers.
-    const plainNumbers = !["type", "reversed"].some((name) => element.hasAttribute(name));
-    if (element.tagName === "OL" && plainNumbers && !element.parentElement?.closest("ol")) {
-      for (const { item, number } of numberedListItems(element)) listItemNumbers.set(item, number);
+    if (element.tagName === "OL") {
+      // Lettered, reversed and nested lists (lower-alpha in chat) and task items (the checkbox
+      // replaces the marker) do not show these numbers.
+      const shown =
+        !["type", "reversed"].some((name) => element.hasAttribute(name)) &&
+        !element.parentElement?.closest("ol");
+      for (const { item, number } of numberedListItems(element)) {
+        if (shown && !item.classList.contains("task-list-item")) listItemNumbers.set(item, number);
+        else listItemNumbers.delete(item);
+      }
     }
     const number = listItemNumbers.get(element);
     if (number !== undefined) {
