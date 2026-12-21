@@ -1,3 +1,6 @@
+import { RegistryProvider } from "@effect/atom-react";
+import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+import { EnvironmentId } from "@t3tools/contracts";
 import { useRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -5,6 +8,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { Dialog, DialogPopup } from "../ui/dialog";
 import { ComposerStashMenu, stashEntrySnippet } from "./ComposerStashMenu";
+import { modelMentionKey, modelMentionKeysAtom } from "./ModelMentionChip";
 
 function Composer({
   dialog = false,
@@ -146,4 +150,40 @@ it("keeps a stashed Arabic prompt right-to-left when it holds a tilde-fenced cod
   });
   expect(snippet.text).toMatch(/^تحقق: ~~~ const total/);
   expect(snippet.direction).toBe("rtl");
+});
+
+it("shows a mentioned model in a stashed prompt without its internal prefix", async () => {
+  const astra = formatComposerModelMention("codex", "gpt-6.3-astra");
+  const opus = formatComposerModelMention("opencode", "anthropic/opus");
+  const modelKeys: ReadonlySet<string> = new Set([
+    modelMentionKey("codex", "gpt-6.3-astra"),
+    modelMentionKey("opencode", "anthropic/opus"),
+  ]);
+  const props = {
+    environmentId: EnvironmentId.make("environment:test"),
+    composerFormRef: { current: null },
+    entries: [
+      {
+        id: "model-mention",
+        createdAt: "2026-10-01T00:00:00.000Z",
+        prompt: `Compare ${astra} with (${opus}) on data model:a/b`,
+        attachments: [],
+        droppedImageNames: [],
+      },
+    ],
+    stashShortcutLabel: null,
+    onRestore: () => {},
+    onDelete: () => {},
+    onClose: () => {},
+  };
+  await using _screen = await render(
+    <RegistryProvider initialValues={[[modelMentionKeysAtom("environment:test"), modelKeys]]}>
+      <ComposerStashMenu {...props} />
+    </RegistryProvider>,
+  );
+
+  // `model:a/b` names no model here, so it is the user's own text and stays.
+  await expect
+    .element(page.getByRole("button", { name: /^Restore stashed prompt/ }))
+    .toHaveTextContent("Compare gpt-6.3-astra with (anthropic/opus) on data model:a/b");
 });
