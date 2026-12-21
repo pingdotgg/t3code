@@ -356,12 +356,11 @@ function adjacentPosition(before: string, after: string, continues: boolean) {
     if (leading && leading.index + leading[0].length === before.length)
       return leading[1] ?? leading[2];
   }
-  const prefix = before.includes("| ") ? before.replace(PIPE_PREFIX, "") : before;
   return (
-    (isBabelPrefix(prefix) ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
-    (prefix === "[error] " ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
-    (prefix === "Error: " ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(after) : null) ??
-    (/^(?:ERROR|WARNING) in $/u.test(prefix)
+    (isBabelPrefix(before) ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
+    (before === "[error] " ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
+    (before === "Error: " ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(after) : null) ??
+    (/^(?:ERROR|WARNING) in $/u.test(before)
       ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(after)
       : null) ??
     DASH_LINE_AFTER_PATH_PATTERN.exec(after) ??
@@ -641,6 +640,7 @@ function collectMatches(
   candidates: Iterable<LinkCandidate>,
   existing: TerminalLinkMatch[],
   continues = false,
+  rowStart = 0,
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
   // `existing` may overlap itself, so it is merged. Accepted matches never overlap, so sorted by
@@ -709,7 +709,7 @@ function collectMatches(
         ? NAME_BEFORE_TEXT_PATTERN.exec(text)?.[0]
         : undefined;
     const afterPath = line.slice(start + trimmed.length);
-    const before = line.slice(0, start);
+    const before = line.slice(start >= rowStart ? rowStart : 0, start);
     const position =
       kind === "path" && !/:\d+(?:-\d+)?$/u.test(trimmed)
         ? quotedPath !== undefined
@@ -940,8 +940,7 @@ function extractUnframedLinks(
       : [];
   // Bound speculative parsing on wrapped output. Ordinary paths and URLs have no such limit.
   const scanDiagnostics = line.length <= 4096;
-  const diagnosticOffset =
-    scanDiagnostics && line.includes("| ") ? (PIPE_PREFIX.exec(line)?.[0].length ?? 0) : 0;
+  const diagnosticOffset = scanDiagnostics ? (PIPE_PREFIX.exec(line)?.[0].length ?? 0) : 0;
   const diagnosticRow = diagnosticOffset > 0 ? line.slice(diagnosticOffset) : line;
   const firstLocation = scanDiagnostics ? LOCATION.exec(diagnosticRow) : null;
   const firstLocationIndex = firstLocation ? diagnosticOffset + firstLocation.index : -1;
@@ -975,6 +974,8 @@ function extractUnframedLinks(
     "path",
     [...quoted, ...spaced],
     [...promptMatches, ...urlMatches],
+    false,
+    diagnosticOffset,
   ).filter((match) => !mayIncludeProse(match) || isPath(match));
   const candidates: LinkCandidate[] = [...folderPaths];
   candidates.push(...diagnostics.filter((diagnostic) => !spaced.includes(diagnostic)));
@@ -990,6 +991,7 @@ function extractUnframedLinks(
     candidates,
     [...promptMatches, ...urlMatches],
     continues,
+    diagnosticOffset,
   );
   const indexedDelimited = delimitedMatches
     .map((match, order) => ({ match, order, start: match.start, end: match.end }))
