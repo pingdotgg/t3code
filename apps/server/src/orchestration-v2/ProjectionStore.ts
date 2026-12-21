@@ -7001,7 +7001,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       json_extract(t.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
       OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL
     )`;
-    const explicitRecovery = sql`json_extract(t.payload_json, '$.limitRecovery.explicit') IS 1`;
+    const explicitRecovery = sql`json_extract(t.payload_json, '$.limitRecovery.explicit')`;
 
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
@@ -7093,9 +7093,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR NOT ${laterReset}
                 )
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                AND (NOT ${delegatedThread} OR ${explicitRecovery})
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
+                  -- limitRecoveryCommand retires an automatic resume on a delegated thread at once.
+                  OR (${delegatedThread} AND ${explicitRecovery} IS NOT 1)
                   OR (
                     julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
                     AND (
@@ -7127,7 +7128,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ${refusedContinuation}
                     AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
                     AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                    AND (NOT ${delegatedThread} OR ${explicitRecovery})
                   )
                 )
               )

@@ -272,7 +272,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { limitRecoveryCommand, userChoseLimitRecovery } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -6240,7 +6240,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     explicit:
                       command.limitRecovery.explicit ??
                       (command.limitRecovery.autoResume === undefined
-                        ? previousRecovery?.explicit === true
+                        ? userChoseLimitRecovery(previousRecovery)
                         : true),
                     requestId: command.commandId,
                   };
@@ -8695,7 +8695,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
       const blockedDelegatedAutoResume =
-        isDelegatedAppThread(projection.thread) && recovery?.explicit !== true;
+        isDelegatedAppThread(projection.thread) && !userChoseLimitRecovery(recovery);
       if (
         run?.id !== command.usageLimitContinuationOfRunId ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
@@ -18774,7 +18774,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               );
             const armed =
               recovery?.limitRecovery?.autoResume &&
-              recovery.limitRecovery.explicit === true &&
+              userChoseLimitRecovery(recovery.limitRecovery) &&
               recovery.limitRecovery.runId === recovery.latestRunId &&
               recovery.limitRecovery.resetAt === recovery.usageLimitResetAt;
             if (
@@ -19408,7 +19408,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             resetAt: recovery.resetAt,
             autoResume: true,
             snooze: false,
-            explicit: recovery.explicit === true,
+            explicit: userChoseLimitRecovery(recovery),
           },
         }).pipe(Effect.ignore);
       }

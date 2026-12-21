@@ -208,25 +208,36 @@ describe("limitRecoveryCommand arming", () => {
   });
 
   it("keeps delegated threads to a user's own recovery, including its refused-continuation retries", () => {
-    const thread = { ...failedThread(6 * HOUR_MS, HOUR_MS), delegated: true as const };
+    const thread = { ...failedThread(6 * HOUR_MS, -HOUR_MS), delegated: true as const };
     const recovery = {
       runId: thread.latestRunId!,
       resetAt: thread.usageLimitResetAt!,
       autoResume: true,
     };
     assert.isNull(limitRecoveryCommand(thread, true, nowMs, true));
-    // An arm from before automatic recovery skipped delegated threads carries no flag.
-    assert.isNull(limitRecoveryCommand({ ...thread, limitRecovery: recovery }, true, nowMs));
-    const explicit = { ...recovery, explicit: true };
-    const resume = limitRecoveryCommand({ ...thread, limitRecovery: explicit }, false, nowMs);
-    assert.equal(resume?.type, "message.dispatch");
+    // Automatic resumes, including ones saved before `explicit` existed, are retired before reset.
+    for (const automatic of [
+      { ...recovery, explicit: false },
+      { ...recovery, requestId: CommandId.make("limit-arm:legacy") },
+    ]) {
+      const retire = limitRecoveryCommand({ ...thread, limitRecovery: automatic }, true, nowMs);
+      assert.equal(retire?.type, "message.dispatch");
+    }
+    // A user's choice, flagged or saved by an older server with the client's id, waits for reset.
+    const legacyChoice = { ...recovery, requestId: CommandId.make("8c5f0a3e-user-choice") };
+    for (const choice of [{ ...recovery, explicit: true }, legacyChoice]) {
+      assert.isNull(limitRecoveryCommand({ ...thread, limitRecovery: choice }, false, nowMs));
+      const atReset = { ...thread, limitRecovery: choice };
+      const resume = limitRecoveryCommand(atReset, false, nowMs + 2 * HOUR_MS);
+      assert.equal(resume?.type, "message.dispatch");
+    }
     const refused = {
       ...thread,
       latestRunId: RunId.make("run:refused"),
       refusedContinuationOfRunId: thread.latestRunId!,
     };
     assert.isNull(limitRecoveryCommand({ ...refused, limitRecovery: recovery }, true, nowMs));
-    const rearm = limitRecoveryCommand({ ...refused, limitRecovery: explicit }, false, nowMs);
+    const rearm = limitRecoveryCommand({ ...refused, limitRecovery: legacyChoice }, false, nowMs);
     assert(rearm?.type === "thread.metadata.update");
     assert.deepInclude(rearm.limitRecovery, { autoResume: true, explicit: true });
   });

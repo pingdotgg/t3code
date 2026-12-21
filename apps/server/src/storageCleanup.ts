@@ -59,7 +59,10 @@ import { providerThreadLogPath } from "./provider/EventNdjsonLogger.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
-import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
+import {
+  MAX_OVERDUE_ARM_MS,
+  userChoseLimitRecovery,
+} from "./orchestration-v2/usageLimitRecovery.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
@@ -242,9 +245,12 @@ function heldForLimitRecovery(
   const resetMs = Date.parse(resetAt);
   const delegated = isDelegatedAppThread(thread);
   if (recovery?.runId === thread.latestRunId && recovery.resetAt === resetAt) {
-    if (delegated && recovery.explicit !== true) return false;
-    // An auto-resume holds until its continuation replaces the failed run.
-    return recovery.autoResume || (recovery.snooze === true && resetMs > now);
+    // An auto-resume holds until its continuation replaces the failed run; on delegated
+    // threads only a user's own resume does, while any snooze holds until reset.
+    return (
+      (recovery.autoResume && (!delegated || userChoseLimitRecovery(recovery))) ||
+      (recovery.snooze === true && resetMs > now)
+    );
   }
   // Like the worker, never wait on automatic recovery for delegated work.
   if (delegated) return false;

@@ -237,6 +237,14 @@ describe("V2 storage cleanup eligibility", () => {
       idle: false,
     },
     {
+      name: "as a subagent the user snoozed until reset",
+      delegated: "subagent" as const,
+      snooze: true,
+      explicit: false,
+      resetIn: DAY_MS,
+      idle: false,
+    },
+    {
       name: "as a remote delegate not armed with auto-resume on",
       delegated: "remote" as const,
       armed: false,
