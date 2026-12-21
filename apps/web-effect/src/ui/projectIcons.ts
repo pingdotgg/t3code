@@ -45,6 +45,8 @@ import {
   Zap,
 } from "lucide";
 
+import { searchIconNames } from "@t3tools/client-runtime/icon-search";
+
 import type { LucideIconNode } from "./Lucide.ts";
 
 // The Lucide icons the project-icon picker offers: apps/web's popular list first, then the
@@ -105,10 +107,6 @@ export const DEFAULT_PROJECT_LUCIDE_ICON = "folder-code";
 /** The icon node for a saved Lucide name, or undefined when the picker's set doesn't hold it. */
 export const projectLucideIcon = (name: string): LucideIconNode | undefined => BY_NAME.get(name);
 
-/** The picker's names matching a search, in picker order. */
-export const filterProjectLucideIcons = (query: string): ReadonlyArray<string> => {
-  const needle = query.trim().toLowerCase();
-  return needle === ""
-    ? PROJECT_LUCIDE_ICON_NAMES
-    : PROJECT_LUCIDE_ICON_NAMES.filter((name) => name.includes(needle));
-};
+/** The picker's names matching a search, the exact name first, then picker order. */
+export const filterProjectLucideIcons = (query: string): ReadonlyArray<string> =>
+  searchIconNames(PROJECT_LUCIDE_ICON_NAMES, query) ?? PROJECT_LUCIDE_ICON_NAMES;
