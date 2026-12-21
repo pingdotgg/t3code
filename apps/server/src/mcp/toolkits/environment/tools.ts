@@ -172,7 +172,7 @@ const mcpShared = {
 const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
   ...mcpShared,
   description:
-    "List the MCP servers this environment gives agents, or with `projectId` that project's own entries. A secret shows as `{ stored }`.",
+    "Read environment MCP server configs, or with `projectId` that project's own entries. Secrets show as `{ stored }`. For sharing status or local overrides use `t3_environment_item_sync(action=list, collection=mcpServers)`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
