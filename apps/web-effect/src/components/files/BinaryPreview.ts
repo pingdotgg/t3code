@@ -516,17 +516,41 @@ interface FolderRow {
   link?: string | undefined;
 }
 
-/** The current folder's rows, with directories summing their contents' sizes, as apps/web. */
+const folderRowCaches = new WeakMap<
+  ReadonlyArray<ArchiveEntry>,
+  {
+    readonly names: ReadonlyArray<string>;
+    readonly byFolder: Map<string, ReadonlyArray<FolderRow>>;
+  }
+>();
+
+/**
+ * The current folder's rows, with directories summing their contents' sizes, as apps/web. The
+ * view asks on every render, so each archive keeps its normalized names and each folder's rows.
+ */
 function folderRows(entries: ReadonlyArray<ArchiveEntry>, folder: string) {
+  let cache = folderRowCaches.get(entries);
+  if (cache === undefined) {
+    cache = {
+      names: entries.map((item) =>
+        (item.directory ? `${item.path}/` : item.path)
+          .split("/")
+          .filter(
+            (segment, index, segments) =>
+              segment && (segment !== "." || index === segments.length - 1),
+          )
+          .join("/"),
+      ),
+      byFolder: new Map(),
+    };
+    folderRowCaches.set(entries, cache);
+  }
+  const cached = cache.byFolder.get(folder);
+  if (cached !== undefined) return cached;
   const children = new Map<string, FolderRow>();
-  for (const item of entries) {
-    const memberPath = item.directory ? `${item.path}/` : item.path;
-    const name = memberPath
-      .split("/")
-      .filter(
-        (segment, index, segments) => segment && (segment !== "." || index === segments.length - 1),
-      )
-      .join("/");
+  for (let index = 0; index < entries.length; index++) {
+    const item = entries[index]!;
+    const name = cache.names[index]!;
     if (!name.startsWith(folder)) continue;
     const rest = name.slice(folder.length);
     if (!rest) continue;
@@ -550,7 +574,9 @@ function folderRows(entries: ReadonlyArray<ArchiveEntry>, folder: string) {
       });
     }
   }
-  return [...children.values()].sort(compareRows);
+  const rows = [...children.values()].sort(compareRows);
+  cache.byFolder.set(folder, rows);
+  return rows;
 }
 
 export const BinaryPreviewNoDeps = Html.component({
