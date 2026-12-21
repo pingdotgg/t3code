@@ -1507,6 +1507,21 @@ describe("extractTerminalLinks", () => {
       "web typecheck src/a.ts:3:7",
       ["src/a.ts:3:7"],
     ],
+    [
+      String.raw`C:\Users\Jo Ann\Program.cs(3,5): error CS1002: ; expected`,
+      String.raw`C:\Users\Jo Ann\Program.cs(3,5)`,
+      [String.raw`C:\Users\Jo`, String.raw`Ann\Program.cs(3,5)`],
+    ],
+    [
+      String.raw`    C:\Users\Jo Ann\Program.cs(3,5): error CS1002: ; expected`,
+      String.raw`C:\Users\Jo Ann\Program.cs(3,5)`,
+      [String.raw`C:\Users\Jo`, String.raw`Ann\Program.cs(3,5)`],
+    ],
+    [
+      "src/my dir/foo.cpp(10): error C2065: 'x': undeclared identifier",
+      "src/my dir/foo.cpp(10)",
+      ["src/my", "dir/foo.cpp(10)"],
+    ],
     ["Found 1 error in src/my file.ts:3", "src/my file.ts:3", ["src/my"]],
     [
       "Found 2 errors in the same file, starting at: src/my file.ts:3",
@@ -1515,7 +1530,7 @@ describe("extractTerminalLinks", () => {
     ],
     ["     2  src/my file.ts:3", "src/my file.ts:3", ["src/my"]],
   ])(
-    "links the spaced tsc path in %j whole and keeps the paths inside it as fallbacks",
+    "links the spaced compiler path in %j whole and keeps the paths inside it as fallbacks",
     (line, text, inner) => {
       expect(
         extractTerminalLinks(line).map((link) => [
