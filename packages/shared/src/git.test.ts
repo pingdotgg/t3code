@@ -248,6 +248,11 @@ describe("isBareGitConfig", () => {
     expect(isBareGitConfig('[core]\nbare = "true\\')).toBe(false);
     expect(isBareGitConfig('[core]\nbare = "true\\\n')).toBe(false);
   });
+
+  it("keeps reading past U+2028 and U+2029 inside comments", () => {
+    expect(isBareGitConfig("[core] # note\u2028more\nbare = true\n")).toBe(true);
+    expect(isBareGitConfig("[core]\nbare # note\u2029more\n")).toBe(true);
+  });
 });
 
 describe("parseOriginUrlFromGitConfig", () => {
