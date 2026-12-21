@@ -33,6 +33,7 @@ import {
   type ResponseContextRecord,
   type ChatAttachment,
   ChatAttachmentId,
+  type VcsRef,
 } from "@t3tools/contracts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
@@ -409,6 +410,8 @@ export class ComposerApi extends Context.Service<
     ) => Effect.Effect<ThreadId, ComposerError>;
     /** A new-thread draft's branches, each with the worktree it is checked out in; `query` finds a few by name. */
     readonly listDraftRefs: (cwd: string, query?: string) => Effect.Effect<ReadonlyArray<DraftRef>>;
+    /** The checkout's refs from `cursor` on, as apps/web's paginated branch list; null on failure. */
+    readonly listDraftRefPage: (cwd: string, cursor: number) => Effect.Effect<DraftRefPage | null>;
     /** apps/web's resolvePreviousWorktreeSeed: the project's most recently updated worktree. */
     readonly previousWorktree: (projectId: ProjectId) => Stream.Stream<PreviousWorktree | null>;
     /** Whether the project tracks folders, so a worktree thread can take its repositories. */
@@ -569,6 +572,13 @@ export const DraftRef = Schema.Struct({
   worktreePath: Schema.NullOr(Schema.String),
 });
 export type DraftRef = typeof DraftRef.Type;
+
+export const DraftRefPage = Schema.Struct({
+  refs: Schema.Array(DraftRef),
+  /** Where the next page starts; null once every ref is listed. */
+  nextCursor: Schema.NullOr(Schema.Number),
+});
+export type DraftRefPage = typeof DraftRefPage.Type;
 
 export const PreviousWorktree = Schema.Struct({
   worktreePath: Schema.String,
@@ -1599,22 +1609,35 @@ const make = Effect.gen(function* () {
     return result.threadId;
   });
 
+  const draftRefOf = (ref: VcsRef): DraftRef => ({
+    name: ref.name,
+    current: ref.current,
+    isRemote: ref.isRemote ?? false,
+    isDefault: ref.isDefault,
+    worktreePath: ref.worktreePath,
+  });
+
   const listDraftRefs = (cwd: string, query?: string) =>
     rpc.client.pipe(
       Effect.flatMap((client) =>
         client[WS_METHODS.vcsListRefs](query === undefined ? { cwd } : { cwd, query, limit: 10 }),
       ),
-      Effect.map((result) =>
-        result.refs.map((ref): DraftRef => ({
-          name: ref.name,
-          current: ref.current,
-          isRemote: ref.isRemote ?? false,
-          isDefault: ref.isDefault,
-          worktreePath: ref.worktreePath,
-        })),
-      ),
+      Effect.map((result) => result.refs.map(draftRefOf)),
       Effect.orElseSucceed((): ReadonlyArray<DraftRef> => []),
       Effect.withSpan("ComposerApi.listDraftRefs"),
+    );
+
+  const listDraftRefPage = (cwd: string, cursor: number) =>
+    rpc.client.pipe(
+      Effect.flatMap((client) =>
+        client[WS_METHODS.vcsListRefs](cursor === 0 ? { cwd } : { cwd, cursor }),
+      ),
+      Effect.map((result): DraftRefPage => ({
+        refs: result.refs.map(draftRefOf),
+        nextCursor: result.nextCursor,
+      })),
+      Effect.orElseSucceed(() => null),
+      Effect.withSpan("ComposerApi.listDraftRefPage"),
     );
 
   const previousWorktree = (projectId: ProjectId) =>
@@ -2456,6 +2479,7 @@ const make = Effect.gen(function* () {
     sendWhenUploaded,
     launchThread,
     listDraftRefs,
+    listDraftRefPage,
     previousWorktree,
     tracksFolders,
     ensureScratchProject,

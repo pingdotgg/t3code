@@ -40,6 +40,7 @@ import {
   EnsureScratch,
   LaunchThreads,
   LinkCheckoutPullRequest,
+  LoadMoreDraftRefs,
   MintDraftThread,
   NewThreadEvents,
   NewThreadMessage,
@@ -178,6 +179,7 @@ const appRefs = NewThreadMessage.LoadedRefs({
     ref("origin/main", { isRemote: true }),
     ref("feature", { worktreePath: "/worktrees/feature" }),
   ],
+  nextCursor: null,
 });
 
 /** The project checkout's git status: on `refName`, or a plain folder. */
@@ -405,7 +407,13 @@ describe("NewThreadView", () => {
           .send(submitted)
           .expectNone()
           // No default or current ref among those listed.
-          .send(NewThreadMessage.LoadedRefs({ cwd: "/workspace/app", refs: [ref("feature")] }))
+          .send(
+            NewThreadMessage.LoadedRefs({
+              cwd: "/workspace/app",
+              refs: [ref("feature")],
+              nextCursor: null,
+            }),
+          )
           .subscription(
             `held-send:${JSON.stringify(`${memoryEnvironmentId}:app`)}`,
             NewThreadMessage.LoadedHeldSendMachine(),
@@ -840,6 +848,32 @@ describe("NewThreadView", () => {
       return s;
     });
 
+  it.effect("the branch list loads more refs as it reaches its end, as apps/web (#47892)", () =>
+    Effect.gen(function* () {
+      const s = yield* worktreeStory();
+      s.loaded("status", onMain).send(
+        NewThreadMessage.LoadedRefs({
+          cwd: "/workspace/app",
+          refs: [ref("main", { current: true, isDefault: true })],
+          nextCursor: 1,
+        }),
+      );
+      s.send(NewThreadMessage.ReachedRefsEnd()).expectExact(
+        LoadMoreDraftRefs.make({ cwd: "/workspace/app", cursor: 1 }),
+      );
+      assert.isTrue(s.model.refsLoadingMore);
+      // The end showing again while the page loads asks for nothing more.
+      s.keepPending(LoadMoreDraftRefs).send(NewThreadMessage.ReachedRefsEnd());
+      assert.strictEqual(s.pending.length, 1);
+      s.resolve(LoadMoreDraftRefs, { refs: [ref("feature"), ref("fix")], nextCursor: null });
+      assert.deepStrictEqual(
+        s.model.refs.map((entry) => entry.name),
+        ["main", "feature", "fix"],
+      );
+      s.send(NewThreadMessage.ReachedRefsEnd()).expectNone();
+    }),
+  );
+
   it.effect("asks before a project's worktree commands run, then starts the thread", () =>
     Effect.gen(function* () {
       const s = yield* worktreeStory();
@@ -1047,6 +1081,7 @@ describe("NewThreadView", () => {
           NewThreadMessage.LoadedRefs({
             cwd: "/workspace/app",
             refs: [ref("feature", { current: true }), ref("main", { isDefault: true })],
+            nextCursor: null,
           }),
         ).subscription(heldSend, NewThreadMessage.LoadedHeldSendMachine());
         assert.isNull(s.model.heldSend);

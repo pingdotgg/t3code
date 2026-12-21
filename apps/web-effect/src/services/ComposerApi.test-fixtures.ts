@@ -18,6 +18,7 @@ import * as T3Server from "./T3Server.ts";
 import {
   ComposerRequestError,
   type DraftRef,
+  type DraftRefPage,
   IDLE_ACTIVITY,
   ComposerApi,
   makeStashEntry,
@@ -109,6 +110,8 @@ export interface ComposerApiMemoryOptions {
   readonly onRetryConnection?: (environmentId: EnvironmentId) => void;
   readonly onDisconnect?: (environmentId: EnvironmentId) => Effect.Effect<void>;
   readonly refs?: ReadonlyArray<DraftRef>;
+  /** The branch list's pages by cursor; without them `refs` is the only page. */
+  readonly refPages?: Readonly<Record<number, DraftRefPage>>;
   readonly tracksFolders?: boolean;
   /** Codex `/feedback`: whether the thread has a provider session, and what the upload answers. */
   readonly providerThreadStarted?: boolean;
@@ -234,6 +237,10 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
             return threadId ?? ThreadId.make(`thread-launched-${launched}`);
           }),
         listDraftRefs: () => Effect.succeed(options?.refs ?? []),
+        listDraftRefPage: (_cwd, cursor) =>
+          Effect.succeed(
+            options?.refPages?.[cursor] ?? { refs: options?.refs ?? [], nextCursor: null },
+          ),
         previousWorktree: () => Stream.succeed(null),
         tracksFolders: () => Stream.succeed(options?.tracksFolders ?? false),
         ensureScratchProject: Effect.fail(
