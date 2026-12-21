@@ -552,7 +552,8 @@ describe("extractTerminalLinks", () => {
   it.each([
     [" --> my dir/a.py:1:8", "my dir/a.py:1:8", 5],
     [" --> /tmp/my dir/stubs/a.pyi:2:1", "/tmp/my dir/stubs/a.pyi:2:1", 5],
-  ])("opens the spaced file of the Ruff location %j at its position", (line, text, start) => {
+    [" --> my dir/lib.zig:11:2", "my dir/lib.zig:11:2", 5],
+  ])("opens the spaced file of the arrow location %j at its position", (line, text, start) => {
     expect(extractTerminalLinks(line, "/w")).toEqual([
       { kind: "path", text, start, end: start + text.length },
     ]);
@@ -1163,6 +1164,30 @@ describe("extractTerminalLinks", () => {
           (link.inner ?? []).map((path) => path.text),
         ]),
       ).toEqual([[text, line.indexOf(text), inner]]);
+    },
+  );
+
+  it.each([
+    [
+      "my dir/a.js:2:1 lint/style/useConst  FIXABLE  ━━━━━━━━━━━━━━━━━━━━",
+      "my dir/a.js:2:1",
+      ["dir/a.js:2:1"],
+    ],
+    [
+      "/tmp/my dir/p.js:1:7 parse ━━━━━━━━━━━━━━━━━━━━",
+      "/tmp/my dir/p.js:1:7",
+      ["/tmp/my", "dir/p.js:1:7"],
+    ],
+    ["src/my dir/f.ts format ━━━━━━━━━━━━━━━━━━━━", "src/my dir/f.ts", ["src/my", "dir/f.ts"]],
+  ])(
+    "opens the spaced file of the Biome diagnostic header %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      const [link] = extractTerminalLinks(line);
+      expect([link?.text, link?.start, (link?.inner ?? []).map((path) => path.text)]).toEqual([
+        text,
+        line.indexOf(text),
+        inner,
+      ]);
     },
   );
 
@@ -2604,6 +2629,34 @@ describe("extractTerminalLinks", () => {
         "[error] Failed to compile src/bad.js: SyntaxError: Unexpected token (2:11)",
       )[0]?.inner,
     ).toEqual([{ kind: "path", text: "src/bad.js", start: 26, end: 36 }]);
+  });
+  it("links spaced Ruby backtrace frame paths", () => {
+    expect(extractTerminalLinks("\tfrom my dir/app.rb:3:in 'foo'")[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/app.rb:3",
+      start: 6,
+      end: 21,
+    });
+    expect(extractTerminalLinks("\tfrom my dir/app.rb:3:in `foo'")[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/app.rb:3",
+      start: 6,
+      end: 21,
+    });
+  });
+  it("links spaced Typst and Gleam box-arrow locations", () => {
+    expect(extractTerminalLinks("  ┌─ my dir/doc.typ:3:5")[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/doc.typ:3:5",
+      start: 5,
+      end: 23,
+    });
+    expect(extractTerminalLinks("  ┌─ /my dir/src/app.gleam:3:5")[0]).toMatchObject({
+      kind: "path",
+      text: "/my dir/src/app.gleam:3:5",
+      start: 5,
+      end: 30,
+    });
   });
 });
 

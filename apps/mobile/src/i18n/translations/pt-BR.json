@@ -7227,6 +7227,8 @@
   "cc1a9b02fe13c9a9": "Roda nesta máquina. O T3 Code ainda mantém o login.",
   "4fb23f60717d69d3": "HTTP simples",
   "507dc2d8e54de112": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele. O T3 Code ainda mantém o login.",
+  "500ee9f256ddaf2f": "Certificado não confiável",
+  "75bda118b81be0be": "O T3 Code não conseguiu verificar o certificado TLS do servidor MCP ao consultar as opções de login. Se você usa uma autoridade certificadora privada, defina NODE_EXTRA_CA_CERTS com o caminho do arquivo PEM dessa autoridade e reinicie o servidor do T3 Code.",
   "eb18941d08cbd941": "Inacessível",
   "56f2dbd498ad43c7": "Não foi possível acessá-lo para verificar se pede login.",
   "6e26e63dc5feafca": "Usa cabeçalhos",

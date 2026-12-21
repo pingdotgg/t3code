@@ -120,11 +120,11 @@ const VALGRIND_FRAME_LOCATION_PATTERN = new RegExp(
   String.raw`^==\d+== +(?:at|by) 0x[\dA-F]+: .+ \((?! )((?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+)\)$`,
   "du",
 );
-// rustc points at a Rust source as given after an arrow, e.g. ` --> src/main.rs:2:18`, and Ruff
-// at a Python one the same way, e.g. ` --> my dir/a.py:1:8`.
+// rustc points at a source as given after an arrow, e.g. ` --> src/main.rs:2:18`, and so does every
+// tool that prints diagnostics in its style, such as Ruff's ` --> my dir/a.py:1:8`.
 // The path runs to the line and column that end the row, spaces included.
-const RUSTC_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^ *--> )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.(?:rs|pyi?):\d+:\d+$`,
+const ARROW_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^ *--> )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+:\d+$`,
   "u",
 );
 // Crystal names each stack frame's source after `from` and before the method, e.g.
@@ -267,6 +267,17 @@ const JSHINT_FILE_PATTERN = new RegExp(
   String.raw`^(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+,)`,
   "u",
 );
+// An indented Ruby backtrace frame names its file as given, e.g. `\tfrom my dir/app.rb:3:in 'foo'`.
+const RUBY_FRAME_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^\s+from )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.(?:e?rb|rake):\d+(?=:in [\x27\x60])`,
+  "u",
+);
+// Typst and Gleam name the file after a box arrow, e.g. `  ┌─ my dir/doc.typ:3:5`.
+// The path runs to the line at the end, spaces included.
+const BOX_ARROW_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^ *┌─ )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?::\d+)?$`,
+  "u",
+);
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
 // The path runs to the line, spaces included.
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
@@ -289,6 +300,12 @@ const SANITIZER_SUMMARY_LOCATION_PATTERN = new RegExp(
 // `my dir/T.hs:2:7-9: Warning: Redundant bracket`. The path runs to the line and column, spaces included.
 const HLINT_LOCATION_PATTERN = new RegExp(
   String.raw`^(?! )(?:${BARE_CHAR}|[ /])+\.l?hs:\d+:\d+(?=(?:-\d+)?: (?:Warning|Suggestion|Error): )`,
+  "u",
+);
+// Biome heads each diagnostic with the file as given, its position if any, the category and a rule,
+// e.g. `my dir/a.js:2:1 lint/style/useConst  FIXABLE  ━━━━`. The path runs to the position, spaces included.
+const BIOME_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+:\d+)?(?= (?:lint|assist|parse|format)(?:\/[\w/]+)? .*━$)`,
   "u",
 );
 // RSpec lists each failed example to rerun with its spec as given, e.g. `rspec ./spec/my dir/a_spec.rb:2 # A eq`.
@@ -1108,6 +1125,7 @@ function extractUnframedLinks(
   const hlintFile = separatedLine.includes("hs:")
     ? HLINT_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const biomeFile = separatedLine.endsWith("━") ? BIOME_LOCATION_PATTERN.exec(separatedLine) : null;
   const rspecFile = separatedLine.startsWith("rspec ")
     ? RSPEC_RERUN_LOCATION_PATTERN.exec(separatedLine)
     : null;
@@ -1147,6 +1165,14 @@ function extractUnframedLinks(
     continues || !separatedLine.startsWith("[error] ") || !separatedLine.includes(": SyntaxError: ")
       ? null
       : PRETTIER_SPACED_FILE_PATTERN.exec(separatedLine);
+  const rubyFrameFile =
+    continues || !separatedLine.includes(":in ")
+      ? null
+      : RUBY_FRAME_LOCATION_PATTERN.exec(separatedLine);
+  const boxArrowFile =
+    continues || !separatedLine.includes("┌─ ")
+      ? null
+      : BOX_ARROW_LOCATION_PATTERN.exec(separatedLine.trimEnd());
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1202,6 +1228,7 @@ function extractUnframedLinks(
     (sanitizerFile?.[0].includes(" ") ? sanitizerFile : null) ??
     (rspecFile?.[0].includes(" ") ? rspecFile : null) ??
     (hlintFile?.[0].includes(" ") ? hlintFile : null) ??
+    (biomeFile?.[0].includes(" ") ? biomeFile : null) ??
     (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (minitestFile?.[0].includes(" ") ? minitestFile : null) ??
@@ -1214,6 +1241,8 @@ function extractUnframedLinks(
       : null) ??
     (jshintFile?.[0].includes(" ") ? jshintFile : null) ??
     (prettierFile?.[0].includes(" ") ? prettierFile : null) ??
+    (rubyFrameFile?.[0].includes(" ") ? rubyFrameFile : null) ??
+    (boxArrowFile?.[0].includes(" ") ? boxArrowFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (terraformFile?.[0].includes(" ") ? terraformFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
@@ -1274,10 +1303,10 @@ function extractUnframedLinks(
     continues || !separatedLine.includes("@")
       ? null
       : D_EXCEPTION_LOCATION_PATTERN.exec(separatedLine);
-  const rustcFile =
+  const arrowFile =
     continues || !separatedLine.includes("--> ")
       ? null
-      : RUSTC_LOCATION_PATTERN.exec(separatedLine);
+      : ARROW_LOCATION_PATTERN.exec(separatedLine);
   const sqlfluffFile =
     continues || !separatedLine.startsWith("== [")
       ? undefined
@@ -1336,7 +1365,7 @@ function extractUnframedLinks(
       ...(gdbFrameFile ? [gdbFrameFile] : []),
       ...(valgrindFrameFile ? [valgrindFrameFile] : []),
       ...(dExceptionFile ? [dExceptionFile] : []),
-      ...(rustcFile ? [rustcFile] : []),
+      ...(arrowFile ? [arrowFile] : []),
       ...(sqlfluffFile ? [{ 0: line.slice(...sqlfluffFile), index: sqlfluffFile[0] }] : []),
       ...(crystalFile ? [crystalFile] : []),
       ...(psqlFile ? [psqlFile] : []),
