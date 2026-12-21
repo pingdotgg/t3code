@@ -235,6 +235,14 @@ describe("pull request timeline", () => {
       "    pnpm install\n    pnpm test\n\nBoth fail for me.",
     );
   });
+
+  it("keeps what follows a short HTML comment, which ends at once", () => {
+    for (const comment of ["<!-->", "<!--->"]) {
+      const body = `${comment}<a href="https://example.com">/tmp/a.ts</a><!-- normal -->`;
+      expect(visibleBody(body)).toBe(body);
+      expect(visibleBody(`${comment}<!-- marker -->`)).toBeNull();
+    }
+  });
 });
 
 describe("review thread conversations", () => {

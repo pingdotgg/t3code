@@ -694,6 +694,10 @@
       "types": "./src/markdownLinks.ts",
       "import": "./src/markdownLinks.ts"
     },
+    "./markdownRawHtmlAnchors": {
+      "types": "./src/markdownRawHtmlAnchors.ts",
+      "import": "./src/markdownRawHtmlAnchors.ts"
+    },
     "./markdownNativeAutolinks": {
       "types": "./src/markdownNativeAutolinks.ts",
       "import": "./src/markdownNativeAutolinks.ts"

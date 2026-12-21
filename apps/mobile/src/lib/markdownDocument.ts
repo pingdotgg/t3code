@@ -15,6 +15,7 @@ import {
   nativeAutolinkEdit,
   needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
+import { scanRawHtmlAnchors } from "@t3tools/shared/markdownRawHtmlAnchors";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
@@ -151,17 +152,34 @@ function bangBefore(text: string, index: number): boolean {
   return backslashes % 2 === 0;
 }
 
+/** Stands in the anchor tags where a Markdown link starts between them. */
+const MARKDOWN_LINK = null;
+
 /**
  * Pairs `<a>` tags in order. Only a closed anchor with an http(s) or mailto href becomes a
- * Markdown link; any other anchor keeps its text unlinked.
+ * Markdown link; any other anchor keeps its text unlinked. A Markdown link renders as an anchor,
+ * so it closes the open attributed one, as scanRawHtmlAnchors has it.
  */
-function anchorMarkdown(tags: readonly string[]): AnchorState {
+function anchorMarkdown(tags: ReadonlyArray<string | typeof MARKDOWN_LINK>): AnchorState {
   const replacements = tags.map(() => "");
-  const open: Array<{ index: number; href: string | undefined }> = [];
+  const open: Array<{ index: number; attributed: boolean; href: string | undefined }> = [];
   tags.forEach((tag, index) => {
+    if (tag === MARKDOWN_LINK) {
+      const outer = open.findLastIndex((anchor) => anchor.attributed);
+      if (outer < 0) return;
+      const [anchor] = open.splice(outer);
+      if (!anchor!.href) return;
+      replacements[anchor!.index] = "[";
+      replacements[index] = `](${markdownDestination(anchor!.href)})`;
+      return;
+    }
     if (tag[1] !== "/") {
       const href = attribute(tag, "href")?.trim();
-      open.push({ index, href: href && /^(?:https?|mailto):/i.test(href) ? href : undefined });
+      open.push({
+        index,
+        attributed: !/^<a\s*\/?>$/i.test(tag),
+        href: href && /^(?:https?|mailto):/i.test(href) ? href : undefined,
+      });
       return;
     }
     const opening = open.pop();
@@ -399,6 +417,26 @@ function htmlTagMarkdown(
   return "";
 }
 
+function isMarkdownLink(node: MarkdownNode): boolean {
+  return node.type === "link" || node.type === "linkReference" || node.type === "footnoteReference";
+}
+
+function unlinkedPaths(text: string): string {
+  const parts: string[] = [];
+  let offset = 0;
+  for (const { index, path } of absoluteFilePathMatches(text, true)) {
+    parts.push(
+      text.slice(offset, index),
+      // A drive path's `\` is a separator the renderer shows only when it is escaped.
+      isWindowsDrivePath(path)
+        ? `${path[0]}\\:${path.slice(2).replace(/\\/g, "\\\\")}`
+        : `\\${path}`,
+    );
+    offset = index + path.length;
+  }
+  return parts.length === 0 ? text : parts.join("") + text.slice(offset);
+}
+
 const MAY_HOLD_HTML = /<(?:!--|\/?[a-z])/i;
 
 /** Whether `markdownWithHtml` has raw HTML to rewrite: a tag or comment outside code. */
@@ -433,7 +471,16 @@ export function markdownWithHtml(markdown: string): string {
         })
       : [];
     const anchors = phrasing
-      ? anchorMarkdown(siblingTags.filter((tag) => ANCHOR_TAG.test(tag)))
+      ? anchorMarkdown(
+          children.flatMap((child) =>
+            isMarkdownLink(child)
+              ? [MARKDOWN_LINK]
+              : (childTags
+                  .get(child)
+                  ?.map((tag) => tag[0])
+                  .filter((tag) => ANCHOR_TAG.test(tag)) ?? []),
+          ),
+        )
       : undefined;
     const ruby = phrasing
       ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
@@ -441,12 +488,25 @@ export function markdownWithHtml(markdown: string): string {
     for (const child of children) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
+      if (anchors && isMarkdownLink(child)) {
+        const closing = nextReplacement(anchors);
+        if (closing) anchors.open -= 1;
+        if (closing && start !== undefined) edits.push({ start, end: start, content: closing });
+      }
       const linkLabel = inLink || (anchors?.open ?? 0) > 0;
       if (child.type === "text") {
-        if (linkLabel && start !== undefined && end !== undefined) {
-          const escaped = escapeLinkLabel(source.slice(start, end));
+        if (start === undefined || end === undefined) continue;
+        const text = source.slice(start, end);
+        if (linkLabel) {
+          const escaped = escapeLinkLabel(text);
           const content = anchors?.open ? labelOutput(escaped, anchors) : escaped;
-          if (content !== source.slice(start, end)) edits.push({ start, end, content });
+          if (content !== text) edits.push({ start, end, content });
+        } else if (insideAnchor?.(child)) {
+          // The text of an anchor that is no Markdown link here is still a link's label to Read
+          // aloud and on web, so the file link pass must not link a path in it: an escaped
+          // separator shows the same and no longer starts a path.
+          const content = unlinkedPaths(text);
+          if (content !== text) edits.push({ start, end, content });
         }
         continue;
       }
@@ -470,7 +530,11 @@ export function markdownWithHtml(markdown: string): string {
       edits.push({ start, end, content });
     }
   };
-  visit(parse(markdown), false, false);
+  const root = parse(markdown);
+  const insideAnchor = /<a[\s/>]/i.test(markdown)
+    ? scanRawHtmlAnchors("html")(root).insideAnchor
+    : undefined;
+  visit(root, false, false);
   return applyMarkdownEdits(markdown, edits);
 }
 

@@ -14,6 +14,7 @@ import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "./markdownM
 import { resolveMarkdownLinkPresentation } from "./markdownLinks";
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { readAloudText } from "@t3tools/shared/read-aloud";
 import { parseEnrichedMarkdown as parseMarkdown } from "./parseEnrichedMarkdown.test-support";
 
 describe("HTML in native Markdown", () => {
@@ -50,6 +51,28 @@ describe("HTML in native Markdown", () => {
         ),
       ).toBe("[/tmp/a.ts](<https://example.com>)");
     }
+  });
+
+  it("links the same paths around raw anchors as Read aloud names as files", () => {
+    const native = (markdown: string) =>
+      markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
+    // A Markdown link closes the raw anchor it sits in, so the path after it is prose.
+    const taken = '<a href="https://e.com">one [two](https://example.com) /tmp/a.ts</a> /tmp/b.ts';
+    expect(native(taken)).toBe(
+      "[one ](<https://e.com>)[two](https://example.com) [/tmp/a.ts](</tmp/a.ts>) [/tmp/b.ts](</tmp/b.ts>)",
+    );
+    expect(readAloudText(taken, false)).toBe("one two a.ts b.ts.");
+    // A closed anchor that is no link here still holds a label, not a file.
+    const bare = '<a>one <svg><a href="x"></a></svg> /tmp/a.ts</a> /tmp/b.ts';
+    expect(native(bare)).toBe("one  \\/tmp/a.ts [/tmp/b.ts](</tmp/b.ts>)");
+    expect(readAloudText(bare, false)).toBe("one /tmp/a.ts b.ts.");
+    expect(native('<a href="x">C:\\Users\\me\\a.ts</a>')).toBe("C\\:\\\\Users\\\\me\\\\a.ts");
+    // An anchor a raw HTML block opened holds the paragraphs after it.
+    expect(native('<div><a href="x">\n\nfirst /tmp/a.ts\n\n</a></div>\n\n/tmp/b.ts')).toBe(
+      "\n\n\n\nfirst \\/tmp/a.ts\n\n\n\n\n\n[/tmp/b.ts](</tmp/b.ts>)",
+    );
+    // An `<a>` that never closes is text, so the path after it is prose.
+    expect(native("Use <a> for /tmp/a.ts")).toBe("Use  for [/tmp/a.ts](</tmp/a.ts>)");
   });
 
   it("preserves screenshot URLs and captions from GitHub HTML image embeds", () => {
