@@ -7,6 +7,7 @@ import {
   workflowOpeningParentThreadId,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { serializeCodeBlockToMarkdown } from "@t3tools/shared/markdownClipboard";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
@@ -96,8 +97,6 @@ function WorkflowOpeningBlock(props: {
   const lines = script.split("\n");
   const canFold = lines.length > FOLDED_SCRIPT_LINES;
   const shown = canFold && !expanded ? lines.slice(0, FOLDED_SCRIPT_LINES).join("\n") : script;
-  const longestFence = Math.max(2, ...(shown.match(/`+/g) ?? []).map((run) => run.length));
-  const fence = "`".repeat(longestFence + 1);
   return (
     <View layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingTop: 14, paddingBottom: 8 }}>
       <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
@@ -137,7 +136,7 @@ function WorkflowOpeningBlock(props: {
       ) : null}
       <MessageMarkdown
         threadRef={props.threadRef}
-        text={`${fence}javascript\n${shown}\n${fence}`}
+        text={serializeCodeBlockToMarkdown(shown, "javascript")}
       />
       {canFold ? (
         <Pressable
