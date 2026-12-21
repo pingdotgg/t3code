@@ -6,9 +6,8 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { useState } from "react";
-import { msg, T, useGT } from "gt-react";
+import { getMessages, msg, T, useGT } from "gt-react";
 
-import { m } from "../../i18n/messages";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -24,13 +23,16 @@ const createdAtFormatter = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
-function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
+async function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
   toastManager.add({
     type: "error",
     title,
-    description: error instanceof Error ? error.message : m(msg("Project memory is unavailable.")),
+    description:
+      error instanceof Error
+        ? error.message
+        : (await getMessages())(msg("Project memory is unavailable.")),
   });
 }
 
@@ -99,7 +101,7 @@ function ProjectMemorySettings(props: {
     if (result._tag === "Success") {
       setEntries(result.value.entries);
       setTruncated(result.value.truncated);
-    } else reportFailure(gt`Could not load project memory`, result);
+    } else await reportFailure(gt`Could not load project memory`, result);
   };
 
   const remove = async (entry: MemoryEntry) => {
@@ -111,7 +113,7 @@ function ProjectMemorySettings(props: {
     setDeletingId(null);
     if (result._tag === "Success") {
       setEntries((current) => current?.filter((candidate) => candidate.id !== entry.id) ?? null);
-    } else reportFailure(gt`Could not delete the memory entry`, result);
+    } else await reportFailure(gt`Could not delete the memory entry`, result);
   };
 
   return (
