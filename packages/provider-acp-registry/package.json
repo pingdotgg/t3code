@@ -19,6 +19,10 @@
       "types": "./src/server/driver.ts",
       "import": "./src/server/driver.ts"
     },
+    "./server/dshUsage": {
+      "types": "./src/server/dshUsage.ts",
+      "import": "./src/server/dshUsage.ts"
+    },
     "./testing": {
       "types": "./src/testing.ts",
       "import": "./src/testing.ts"

@@ -31,12 +31,14 @@ describe("mergeProviderInstanceEnvironment", () => {
         const baseEnv = {
           CODEX_HOME: "~/.inherited-codex",
           CLAUDE_CONFIG_DIR: "~/.inherited-claude",
+          DSH_HOME: "~/.inherited-dsh",
           GROK_HOME: "~/.inherited-grok",
         };
         const environment = yield* mergeProviderInstanceEnvironment(
           [
             { name: "CODEX_HOME", value, sensitive: false },
             { name: "CLAUDE_CONFIG_DIR", value, sensitive: false },
+            { name: "DSH_HOME", value, sensitive: false },
             { name: "GROK_HOME", value, sensitive: false },
             { name: "CUSTOM_VALUE", value, sensitive: false },
           ],
@@ -46,18 +48,45 @@ describe("mergeProviderInstanceEnvironment", () => {
         expect(environment).toEqual({
           CODEX_HOME: path.join("/home/ada", tail),
           CLAUDE_CONFIG_DIR: path.join("/home/ada", tail),
+          DSH_HOME: path.join("/home/ada", tail),
           GROK_HOME: path.join("/home/ada", tail),
           CUSTOM_VALUE: value,
         });
         expect(baseEnv).toEqual({
           CODEX_HOME: "~/.inherited-codex",
           CLAUDE_CONFIG_DIR: "~/.inherited-claude",
+          DSH_HOME: "~/.inherited-dsh",
           GROK_HOME: "~/.inherited-grok",
         });
       }).pipe(
         Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
         Effect.provide(NodeServices.layer),
       ),
+  );
+
+  it.effect("expands home-relative variables against the instance's own home", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      expect(
+        yield* mergeProviderInstanceEnvironment(
+          [
+            { name: "HOME", value: "/isolated", sensitive: false },
+            { name: "DSH_HOME", value: "~/custom", sensitive: false },
+            { name: "CODEX_HOME", value: "~/.codex", sensitive: false },
+          ],
+          { HOME: "/host-home", PATH: "/bin" },
+        ),
+      ).toEqual({
+        HOME: "/isolated",
+        DSH_HOME: path.join("/isolated", "custom"),
+        CODEX_HOME: path.join("/isolated", ".codex"),
+        PATH: "/bin",
+      });
+    }).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, "/host-home"),
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 
   it.effect(

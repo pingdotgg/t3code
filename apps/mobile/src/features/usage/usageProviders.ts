@@ -15,11 +15,18 @@ export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "antigravity",
   "pi",
   "muse",
+  "dsh",
 ];
 
 export function usageProviderKind(driver: string): UsageProviderKind | null {
   if (driver === "claudeAgent") return "claude";
   return PROVIDER_ORDER.find((kind) => kind === driver) ?? null;
+}
+
+export function usageProviderIconDriver(provider: UsageProviderKind): string {
+  if (provider === "claude") return "claudeAgent";
+  if (provider === "dsh") return "acpRegistry";
+  return provider;
 }
 
 export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
@@ -31,6 +38,7 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   antigravity: "Antigravity",
   pi: "Pi",
   muse: "Muse Code",
+  dsh: "DeepSeek Harness",
 };
 
 export function useProviderColors(): Record<UsageProviderKind, string> {

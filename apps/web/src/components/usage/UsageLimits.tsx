@@ -59,7 +59,7 @@ const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof Ga
 
 export function barColor(driver: ServerProvider["driver"]): string {
   const presentation = Object.values(PROVIDER_PRESENTATION).find(
-    (entry) => entry.driverKind === driver,
+    (entry) => !entry.sharedDriver && entry.driverKind === driver,
   );
   return presentation?.color ?? "var(--foreground)";
 }
@@ -405,7 +405,10 @@ export function UsageLimitsSection({
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const hiddenDrivers = new Set<ServerProvider["driver"]>(
-    [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
+    [...hiddenProviders].flatMap((provider) => {
+      const presentation = PROVIDER_PRESENTATION[provider];
+      return presentation.sharedDriver ? [] : [presentation.driverKind];
+    }),
   );
   const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
   const selected = new Map(

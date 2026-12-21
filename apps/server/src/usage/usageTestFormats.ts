@@ -3,12 +3,13 @@ import type { TranscriptUsageFormat } from "@t3tools/provider-core/server/usage"
 import { piUsageFormat } from "@t3tools/provider-pi/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import { museUsageFormat } from "@t3tools/provider-muse/server/usage";
+import { dshUsageFormat } from "@t3tools/provider-acp-registry/server/dshUsage";
 
 import { claudeUsageFormat } from "../provider/Drivers/claudeUsage.ts";
 import { codexUsageFormat } from "../provider/Drivers/codexUsage.ts";
 
 export const TEST_FORMATS: Record<
-  "claude" | "codex" | "grok" | "pi" | "muse",
+  "claude" | "codex" | "grok" | "pi" | "muse" | "dsh",
   TranscriptUsageFormat<unknown>
 > = {
   claude: claudeUsageFormat,
@@ -16,6 +17,7 @@ export const TEST_FORMATS: Record<
   grok: grokUsageFormat,
   pi: piUsageFormat,
   muse: museUsageFormat,
+  dsh: dshUsageFormat,
 };
 
 export const TEST_FORMAT_MAP = new Map<UsageProviderKind, TranscriptUsageFormat<unknown>>(

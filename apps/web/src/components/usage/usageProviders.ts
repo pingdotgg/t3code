@@ -8,9 +8,11 @@ type UsageProviderPresentation = {
   readonly label: string;
   readonly color: string;
   readonly driverKind: ProviderDriverKind;
+  /** Agent runtimes like ACP Registry share a driver across providers and cannot be filtered by it. */
+  readonly sharedDriver?: true;
 };
 
-export const PROVIDER_PRESENTATION = {
+export const PROVIDER_PRESENTATION: Record<UsageProviderKind, UsageProviderPresentation> = {
   codex: {
     label: "Codex",
     color: "var(--contrast-foreground)",
@@ -51,7 +53,14 @@ export const PROVIDER_PRESENTATION = {
     color: "#0866ff",
     driverKind: ProviderDriverKind.make("muse"),
   },
-} satisfies Record<UsageProviderKind, UsageProviderPresentation>;
+  dsh: {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- Provider name stays English.
+    label: "DeepSeek Harness",
+    color: "#4d6bfe",
+    driverKind: ProviderDriverKind.make("acpRegistry"),
+    sharedDriver: true,
+  },
+};
 
 export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];
 

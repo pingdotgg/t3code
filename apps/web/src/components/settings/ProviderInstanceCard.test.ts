@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { SecretProviderId } from "@t3tools/contracts";
+import { ProviderDriverKind, SecretProviderId } from "@t3tools/contracts";
 
 import {
   nextProviderEnvironmentWithFieldSecret,
   nextProviderEnvironmentWithFieldValue,
+  providerInstanceReadsUsage,
 } from "./ProviderInstanceCard";
 
 describe("provider environment helpers", () => {
@@ -55,5 +56,52 @@ describe("provider environment helpers", () => {
     expect(
       nextProviderEnvironmentWithFieldSecret(referenced, cursorApiKeyField, undefined),
     ).toEqual([]);
+  });
+});
+
+describe("provider usage access", () => {
+  const acpRegistry = ProviderDriverKind.make("acpRegistry");
+
+  it("offers usage access only for DSH ACP Registry instances", () => {
+    expect(
+      providerInstanceReadsUsage({
+        driver: acpRegistry,
+        config: { source: "local", commandPath: "dsh", commandArgs: ["acp"] },
+      }),
+    ).toBe(true);
+    expect(
+      providerInstanceReadsUsage({
+        driver: acpRegistry,
+        config: { source: "registry", agentId: "dsh" },
+      }),
+    ).toBe(true);
+    expect(
+      providerInstanceReadsUsage({
+        driver: acpRegistry,
+        config: { source: "local", commandPath: "C:\\Tools\\dsh.cmd" },
+      }),
+    ).toBe(true);
+    expect(
+      providerInstanceReadsUsage({
+        driver: acpRegistry,
+        config: { source: "local", commandPath: "goose", commandArgs: ["acp"] },
+      }),
+    ).toBe(false);
+    expect(
+      providerInstanceReadsUsage({
+        driver: acpRegistry,
+        config: { source: "registry", agentId: "cline" },
+      }),
+    ).toBe(false);
+    expect(providerInstanceReadsUsage({ driver: acpRegistry, config: undefined })).toBe(false);
+  });
+
+  it("keeps usage access for drivers with their own presentation", () => {
+    expect(
+      providerInstanceReadsUsage({
+        driver: ProviderDriverKind.make("claudeAgent"),
+        config: undefined,
+      }),
+    ).toBe(true);
   });
 });

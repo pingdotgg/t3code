@@ -65,13 +65,16 @@ import {
   sameRateTable,
 } from "./usagePricing.ts";
 import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
+import { isDshAcpRegistryConfig } from "@t3tools/provider-acp-registry/settings";
 import {
   DESKTOP_HOST_SCOPE_ENV,
   hashCacheDiscriminator,
+  isZstdTranscriptPath,
   listTranscriptFiles,
   readDirectoryVolumeId,
   readPhysicalSourceId,
   readTranscriptRecords,
+  uncompressedTranscriptPath,
 } from "./usageTranscriptReader.ts";
 import {
   decodeScanCache,
@@ -134,7 +137,7 @@ interface TranscriptSource {
   readonly volumeId: string;
   readonly transcriptDirs: readonly string[];
   readonly physicalSourceId?: string;
-  readonly fileName?: string;
+  readonly fileName?: string | readonly string[];
 }
 
 const RatesCacheFile = Schema.Struct({
@@ -342,6 +345,7 @@ export const make = Effect.gen(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const httpClient = yield* HttpClient.HttpClient;
   const hostEnvironment = yield* HostProcess.Environment;
+  const hostHome = yield* HostProcess.HomeDirectory;
   const hostPlatform = yield* HostProcess.Platform;
   const hostScope = hostEnvironment[DESKTOP_HOST_SCOPE_ENV]?.trim();
   // A mount or a directory's on-disk name does not change under a running server.
@@ -780,12 +784,14 @@ export const make = Effect.gen(function* () {
       const reader = driver.usage;
       if (reader === undefined) continue;
       for (const instance of yield* usageInstances(driver, settings, "unasked")) {
-        const paths =
-          reader.kind === "transcripts"
-            ? (yield* reader.directories(instance, { awaitRefresh: false })).flatMap((entry) =>
-                entry.refreshing ? [] : (entry.transcriptDirs ?? [entry.dir]),
-              )
-            : [];
+        let paths: string[] = [];
+        if (reader.kind === "transcripts") {
+          const resolvedDirs = yield* reader.directories(instance, { awaitRefresh: false });
+          if (resolvedDirs.length === 0) continue;
+          paths = resolvedDirs.flatMap((entry) =>
+            entry.refreshing ? [] : (entry.transcriptDirs ?? [entry.dir]),
+          );
+        }
         requests.push({
           instanceId: instance.instanceId,
           driver: driver.driverKind,
@@ -1086,11 +1092,23 @@ export const make = Effect.gen(function* () {
     "PI_CODING_AGENT_DIR",
     "PI_CODING_AGENT_SESSION_DIR",
     "GROK_HOME",
+    "DSH_HOME",
     "OPENCODE_DATA_DIR",
     "XDG_DATA_HOME",
     "ANTIGRAVITY_DATA_DIR",
     "MUSE_HOME",
   ]);
+
+  const hostHomeVariable = hostPlatform === "win32" ? "USERPROFILE" : "HOME";
+  const inheritedHostEnvironmentValue = (name: string): string | null => {
+    const target = hostPlatform === "win32" ? name.toUpperCase() : name;
+    const key =
+      hostPlatform === "win32"
+        ? Object.keys(hostEnvironment).findLast((key) => key.toUpperCase() === target)
+        : name;
+    const value = key === undefined ? undefined : hostEnvironment[key];
+    return typeof value === "string" ? value : null;
+  };
 
   const persistedSummarySettings = (settings: ServerSettingsValue) => ({
     usageHistoryRetentionDays: settings.usageHistoryRetentionDays,
@@ -1119,6 +1137,33 @@ export const make = Effect.gen(function* () {
           safeEnvMap.set(normalizedName, encodedValue);
         }
         const safeEnv = [...safeEnvMap.entries()].sort(([a], [b]) => a.localeCompare(b));
+        // Readers fall back to inherited values or HostProcess.HomeDirectory (including when an
+        // explicit HOME/USERPROFILE entry is blank or an unresolved secret reference), so a
+        // restart under a different fallback home or DSH_HOME must not reuse a stale summary.
+        const configuredHome = instance.environment?.findLast(
+          (variable) => normalizeEnvName(variable.name) === hostHomeVariable,
+        );
+        const configuredHomeValue =
+          typeof configuredHome?.value === "string" ? configuredHome.value.trim() : "";
+        const inheritedHomeValue =
+          configuredHome === undefined
+            ? (inheritedHostEnvironmentValue(hostHomeVariable)?.trim() ?? "")
+            : "";
+        const effectiveFallbackHome =
+          configuredHomeValue.length > 0
+            ? null
+            : inheritedHomeValue.length > 0
+              ? inheritedHomeValue
+              : hostHome;
+        const dshEligible =
+          instance.driver === "acpRegistry" && isDshAcpRegistryConfig(instanceConfig);
+        const configuredDshHome = instance.environment?.findLast(
+          (variable) => normalizeEnvName(variable.name) === "DSH_HOME",
+        );
+        const inheritedDshHome =
+          dshEligible && configuredDshHome === undefined
+            ? inheritedHostEnvironmentValue("DSH_HOME")
+            : null;
         const piSessionDir =
           instance.driver === "pi" && typeof instanceConfig?.["launchArgs"] === "string"
             ? (piLaunchSessionDir(instanceConfig["launchArgs"]) ?? null)
@@ -1137,6 +1182,16 @@ export const make = Effect.gen(function* () {
             : cursorKey.length > 0
               ? `sha256:${hashCacheDiscriminator(cursorKey)}`
               : null;
+        const acpRegistryIdentity =
+          instance.driver === "acpRegistry"
+            ? ([
+                typeof instanceConfig?.["source"] === "string" ? instanceConfig["source"] : null,
+                typeof instanceConfig?.["agentId"] === "string" ? instanceConfig["agentId"] : null,
+                typeof instanceConfig?.["commandPath"] === "string"
+                  ? instanceConfig["commandPath"]
+                  : null,
+              ] as const)
+            : null;
         return [
           id,
           instance.driver,
@@ -1147,7 +1202,10 @@ export const make = Effect.gen(function* () {
           typeof instanceConfig?.["binaryPath"] === "string" ? instanceConfig["binaryPath"] : null,
           piSessionDir,
           cursorAccountDiscriminator,
+          acpRegistryIdentity,
           safeEnv,
+          effectiveFallbackHome,
+          inheritedDshHome,
         ] as const;
       })
       .sort(([a], [b]) => a.localeCompare(b)),
@@ -1668,8 +1726,8 @@ export const make = Effect.gen(function* () {
       );
       const livePaths = new Set(files.map((file) => file.path));
       for (const file of read) {
-        if (file.failed || !file.path.endsWith(".jsonl.zst")) continue;
-        const originalPath = file.path.slice(0, -4);
+        if (file.failed || !isZstdTranscriptPath(file.path)) continue;
+        const originalPath = uncompressedTranscriptPath(file.path);
         // A successfully read archive replaces the original's saved records and diagnostics.
         if (!livePaths.has(originalPath) && deleteFileCache(originalPath)) cacheDirty = true;
       }

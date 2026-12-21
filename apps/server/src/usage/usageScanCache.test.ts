@@ -322,7 +322,7 @@ describe("scan cache round trip", () => {
     });
   });
 
-  it.each([20, 21])("re-parses v%i Grok transcripts and keeps their saved usage", (version) => {
+  it.each([20, 21, 22])("re-parses v%i Grok transcripts and keeps their saved usage", (version) => {
     const original = cacheWith([
       ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5" })]],
     ]);
@@ -346,6 +346,45 @@ describe("scan cache round trip", () => {
       ]),
     );
     expect(decodeScanCache(encoded, TEST_FORMAT_MAP)).toEqual(original);
+  });
+
+  it("re-parses v21 DSH entries while keeping their saved usage", () => {
+    const original: ScanCache = new Map([
+      [
+        "/dsh/session.v4.jsonl",
+        {
+          size: 50,
+          mtimeMs: 100,
+          provider: "dsh",
+          records: [
+            record({
+              provider: "dsh",
+              model: "boundless/deepseek/deepseek-v4.1-flash-1214",
+              rateModel: "deepseek/deepseek-v4.1-flash-1214",
+              dedupeKey: null,
+            }),
+          ],
+          tailRecords: [],
+          malformedRecords: [],
+          position: position({
+            state: {
+              sessionId: "session-a",
+              routeProvider: "boundless",
+              routeModel: "deepseek/deepseek-v4.1-flash-1214",
+            },
+          }),
+        },
+      ],
+    ]);
+    const encoded = parse(makeScanCacheWriter()(original, {}));
+    expect(decodeScanCache(encoded, TEST_FORMAT_MAP)).toEqual(original);
+    expect(
+      decodeScanCache({ ...encoded, version: 21 }, TEST_FORMAT_MAP).get("/dsh/session.v4.jsonl"),
+    ).toEqual({
+      ...original.get("/dsh/session.v4.jsonl")!,
+      size: -1,
+      position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+    });
   });
 
   it("rewrites only changed entries and still restores the whole cache", () => {

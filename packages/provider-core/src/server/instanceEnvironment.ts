@@ -49,7 +49,7 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
     return hostEnv;
   }
 
-  const home = yield* HostProcess.HomeDirectory;
+  const hostHome = yield* HostProcess.HomeDirectory;
   const windows = (yield* HostProcess.Platform) === "win32";
   const next: NodeJS.ProcessEnv = { ...hostEnv };
   for (const variable of environment) {
@@ -65,7 +65,24 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
     // An unresolved secret reference carries no value (the registry resolves it for the
     // provider), and an inherited value of the same name must not stand in for it.
     if (typeof variable.value !== "string") delete next[name];
-    else next[name] = expandHomeVariable(name, variable.value, home);
+    else next[name] = variable.value;
+  }
+  // `~` follows the instance's own home, the one its spawn and usage readers resolve, not the
+  // server's: an instance HOME must also relocate its configured DSH_HOME and friends.
+  const homeName = windows ? "USERPROFILE" : "HOME";
+  const configuredHome = windows
+    ? Object.entries(next).findLast(([name]) => name.toUpperCase() === homeName)?.[1]
+    : next[homeName];
+  const instanceHome =
+    typeof configuredHome === "string" && configuredHome.trim().length > 0
+      ? configuredHome.trim()
+      : hostHome;
+  for (const variable of environment) {
+    if (typeof variable.value !== "string") continue;
+    const name = windows ? variable.name.toUpperCase() : variable.name;
+    // A later duplicate may have unset the name; only the effective value is expanded.
+    if (next[name] !== variable.value) continue;
+    next[name] = expandHomeVariable(name, variable.value, instanceHome);
   }
   return next;
 });

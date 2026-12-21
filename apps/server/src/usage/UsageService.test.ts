@@ -93,6 +93,48 @@ function claudeCopy(usage: Readonly<Record<string, unknown>>): string {
   })}\n`;
 }
 
+function dshTranscript(sessionId: string, messageId: string, outputTokens: number): string {
+  const timestamp = Date.parse("2026-08-01T10:00:00Z");
+  return (
+    [
+      {
+        type: "session",
+        version: 4,
+        id: sessionId,
+        createdAt: timestamp - 1_000,
+        cwd: "/workspace",
+      },
+      {
+        type: "assistant/message",
+        seq: 1,
+        time: timestamp,
+        data: {
+          turn: 1,
+          step: 1,
+          message: {
+            role: "assistant",
+            id: messageId,
+            source: {
+              kind: "model",
+              provider: "boundless",
+              model: "deepseek/deepseek-v4.1-flash-1214",
+            },
+          },
+          usage: {
+            inputTokens: 10,
+            outputTokens,
+            totalTokens: 10 + outputTokens,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+          },
+        },
+      },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n") + "\n"
+  );
+}
+
 // A subagent message: its stream-start copy, then its final copy.
 const PARTIAL_USAGE = {
   input_tokens: 2,
@@ -236,6 +278,7 @@ const layerService = (input: {
     request: HttpClientRequest.HttpClientRequest,
   ) => Effect.Effect<Response>;
   readonly environment?: NodeJS.ProcessEnv;
+  readonly stateDir?: string;
   readonly platform?: NodeJS.Platform;
   readonly museUsageHome?: MuseUsageHome.MuseUsageHome["Service"];
 }) =>
@@ -259,7 +302,10 @@ const layerService = (input: {
     ),
     Layer.provideMerge(ServerSecretStore.layer),
     Layer.provideMerge(
-      ServerConfig.layerTest(process.cwd(), NodePath.join(input.home, input.prefix)),
+      ServerConfig.layerTest(
+        process.cwd(),
+        input.stateDir ?? NodePath.join(input.home, input.prefix),
+      ),
     ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, input.platform ?? "linux")),
@@ -1078,6 +1124,619 @@ describe("UsageService", () => {
   );
 
   it.effect(
+    "reads DSH history from DSH_HOME sessions across compressed and plain transcripts",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        const dshHome = NodePath.join(home, "configured-dsh");
+        const sessions = NodePath.join(dshHome, "sessions");
+        const timestamp = Date.parse("2026-08-01T10:00:00Z");
+        const session = (id: string, messageId: string, outputTokens: number) => {
+          const lines = [
+            {
+              type: "session",
+              version: 4,
+              id,
+              createdAt: timestamp - 1_000,
+              cwd: "/workspace",
+            },
+            {
+              type: "assistant/message",
+              seq: 1,
+              time: timestamp,
+              data: {
+                turn: 1,
+                step: 1,
+                message: {
+                  role: "assistant",
+                  id: messageId,
+                  source: {
+                    kind: "model",
+                    provider: "boundless",
+                    model: "deepseek/deepseek-v4.1-flash-1214",
+                  },
+                },
+                usage: {
+                  inputTokens: 120,
+                  outputTokens,
+                  totalTokens: 152 + outputTokens,
+                  cacheReadTokens: 0,
+                  cacheWriteTokens: 32,
+                },
+              },
+            },
+          ];
+          return `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`;
+        };
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.join(sessions, "workspace", "compressed"), {
+            recursive: true,
+          });
+          await NodeFSP.mkdir(NodePath.join(sessions, "workspace", "plain"), { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(sessions, "workspace", "compressed", "session.v4.jsonl.zstd"),
+            NodeZlib.zstdCompressSync(session("compressed-session", "message-1", 769)),
+          );
+          await NodeFSP.writeFile(
+            NodePath.join(sessions, "workspace", "plain", "session.v4.jsonl"),
+            session("plain-session", "message-2", 100),
+          );
+          // Older generations and backups must not be scanned as current DSH sessions.
+          await NodeFSP.mkdir(NodePath.join(sessions, "workspace", "retired"), {
+            recursive: true,
+          });
+          await NodeFSP.writeFile(
+            NodePath.join(sessions, "workspace", "retired", "session.v3.jsonl.zstd"),
+            NodeZlib.zstdCompressSync(session("retired-v3", "message-v3", 500)),
+          );
+          await NodeFSP.writeFile(
+            NodePath.join(sessions, "workspace", "retired", "session.jsonl"),
+            session("retired-v2", "message-v2", 600),
+          );
+          await NodeFSP.writeFile(
+            NodePath.join(sessions, "workspace", "retired", "backup.jsonl"),
+            session("backup-session", "message-backup", 700),
+          );
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const summary = yield* service.readSummary(WINDOW);
+          const buckets = summary.buckets.filter((bucket) => bucket.provider === "dsh");
+          assert.strictEqual(buckets.length, 1);
+          assert.strictEqual(buckets[0]?.model, "boundless/deepseek/deepseek-v4.1-flash-1214");
+          assert.strictEqual(buckets[0]?.records, 2);
+          assert.strictEqual(buckets[0]?.sessions, 2);
+          assert.deepStrictEqual(buckets[0]?.totals, {
+            uncachedInputTokens: 240,
+            cachedInputTokens: 0,
+            cacheCreationTokens: 64,
+            outputTokens: 869,
+            reasoningTokens: 0,
+          });
+          const source = summary.sources.find((entry) => entry.fingerprint.provider === "dsh");
+          assert.strictEqual(source?.status, "ok");
+          assert.strictEqual(source?.distinctSessions, 2);
+          assert.ok(
+            source?.fingerprint.resolvedHomePath.endsWith(
+              NodePath.join("configured-dsh", "sessions"),
+            ),
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-dsh",
+              home,
+              settings: {
+                ...settings,
+                providerInstances: {
+                  ...settings.providerInstances,
+                  [ProviderInstanceId.make("acpRegistry_dsh")]: {
+                    driver: ProviderDriverKind.make("acpRegistry"),
+                    config: { source: "local", commandPath: "dsh", commandArgs: ["acp"] },
+                    environment: [{ name: "DSH_HOME", value: dshHome, sensitive: false }],
+                  },
+                },
+              },
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect("scopes DSH discovery and access requests to DSH ACP instances", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const dshHome = NodePath.join(home, "shared-dsh");
+      const sessions = NodePath.join(dshHome, "sessions");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.join(sessions, "workspace", "session"), {
+          recursive: true,
+        });
+        await NodeFSP.writeFile(
+          NodePath.join(sessions, "workspace", "session", "session.v4.jsonl"),
+          dshTranscript("dsh-scoped", "message-scoped", 17),
+        );
+      });
+      const acpDriver = ProviderDriverKind.make("acpRegistry");
+      const dshId = ProviderInstanceId.make("acpRegistry_dsh");
+      const gooseId = ProviderInstanceId.make("acpRegistry_goose");
+      const dshConfig = { source: "local", commandPath: "dsh", commandArgs: ["acp"] };
+      const gooseConfig = { source: "local", commandPath: "goose", commandArgs: ["acp"] };
+      const dshEnvironment = [{ name: "DSH_HOME", value: dshHome, sensitive: false }];
+      yield* Effect.gen(function* () {
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const setInstances = (
+          providerInstances: Record<ProviderInstanceId, ProviderInstanceConfig>,
+        ) =>
+          Effect.flatMap(settingsService.getSettings, (current) =>
+            settingsService.updateSettings({
+              providerInstances: { ...current.providerInstances, ...providerInstances },
+            }),
+          );
+
+        yield* setInstances({
+          [dshId]: {
+            driver: acpDriver,
+            enabled: true,
+            usageAccess: "denied",
+            config: dshConfig,
+            environment: dshEnvironment,
+          },
+          [gooseId]: {
+            driver: acpDriver,
+            enabled: true,
+            usageAccess: "allowed",
+            config: gooseConfig,
+            environment: dshEnvironment,
+          },
+        });
+        const service = yield* UsageService.make;
+        const gooseAllowed = yield* service.readSummary(WINDOW);
+        assert.isFalse(gooseAllowed.buckets.some((bucket) => bucket.provider === "dsh"));
+        assert.isFalse(
+          gooseAllowed.sources.some((source) => source.fingerprint.provider === "dsh"),
+        );
+        assert.deepStrictEqual(gooseAllowed.accessRequests, []);
+
+        yield* setInstances({
+          [dshId]: {
+            driver: acpDriver,
+            enabled: true,
+            config: dshConfig,
+            environment: dshEnvironment,
+          },
+          [gooseId]: {
+            driver: acpDriver,
+            enabled: true,
+            config: gooseConfig,
+            environment: dshEnvironment,
+          },
+        });
+        const unasked = yield* service.readSummary(WINDOW);
+        assert.isFalse(unasked.sources.some((source) => source.fingerprint.provider === "dsh"));
+        assert.deepStrictEqual(unasked.accessRequests, [
+          {
+            instanceId: dshId,
+            driver: acpDriver,
+            provider: "dsh",
+            paths: [NodePath.resolve(sessions)],
+          },
+        ]);
+
+        yield* setInstances({
+          [dshId]: {
+            driver: acpDriver,
+            enabled: true,
+            usageAccess: "allowed",
+            config: dshConfig,
+            environment: dshEnvironment,
+          },
+          [gooseId]: {
+            driver: acpDriver,
+            enabled: true,
+            usageAccess: "allowed",
+            config: gooseConfig,
+            environment: dshEnvironment,
+          },
+        });
+        const allowed = yield* service.readSummary(WINDOW);
+        const buckets = allowed.buckets.filter((bucket) => bucket.provider === "dsh");
+        assert.strictEqual(buckets.length, 1);
+        assert.strictEqual(buckets[0]?.records, 1);
+        assert.strictEqual(buckets[0]?.totals.outputTokens, 17);
+        assert.strictEqual(
+          allowed.sources.filter((source) => source.fingerprint.provider === "dsh").length,
+          1,
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-dsh-scope", home, settings })),
+      );
+    }),
+  );
+
+  it.effect("deduplicates multiple DSH ACP instances sharing one home", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const dshHome = NodePath.join(home, "multi-dsh");
+      const sessions = NodePath.join(dshHome, "sessions");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.join(sessions, "workspace", "session"), {
+          recursive: true,
+        });
+        await NodeFSP.writeFile(
+          NodePath.join(sessions, "workspace", "session", "session.v4.jsonl"),
+          dshTranscript("dsh-shared", "message-shared", 19),
+        );
+      });
+      const acpDriver = ProviderDriverKind.make("acpRegistry");
+      const environment = [{ name: "DSH_HOME", value: dshHome, sensitive: false }];
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary(WINDOW);
+        const buckets = summary.buckets.filter((bucket) => bucket.provider === "dsh");
+        assert.strictEqual(buckets.length, 1);
+        assert.strictEqual(buckets[0]?.records, 1);
+        assert.strictEqual(buckets[0]?.totals.outputTokens, 19);
+        const sources = summary.sources.filter((source) => source.fingerprint.provider === "dsh");
+        assert.strictEqual(sources.length, 1);
+        assert.strictEqual(sources[0]?.distinctSessions, 1);
+        assert.deepStrictEqual(summary.accessRequests, []);
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-dsh-dedupe",
+            home,
+            settings: {
+              ...settings,
+              providerInstances: {
+                ...settings.providerInstances,
+                [ProviderInstanceId.make("acpRegistry_dsh_local")]: {
+                  driver: acpDriver,
+                  enabled: true,
+                  usageAccess: "allowed",
+                  config: { source: "local", commandPath: "dsh", commandArgs: ["acp"] },
+                  environment,
+                },
+                [ProviderInstanceId.make("acpRegistry_dsh_registry")]: {
+                  driver: acpDriver,
+                  enabled: true,
+                  usageAccess: "allowed",
+                  config: { source: "registry", agentId: "dsh" },
+                  environment,
+                },
+              },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("scans an instance's home-relative DSH_HOME under its own HOME", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const isolatedHome = NodePath.join(home, "isolated");
+      const writeTranscript = (root: string, sessionId: string, outputTokens: number) =>
+        Effect.promise(async () => {
+          const sessions = NodePath.join(root, "sessions", "workspace", sessionId);
+          await NodeFSP.mkdir(sessions, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(sessions, "session.v4.jsonl"),
+            dshTranscript(sessionId, `message-${sessionId}`, outputTokens),
+          );
+        });
+      // The host home holds a decoy; only the instance's own home may be read.
+      yield* writeTranscript(NodePath.join(isolatedHome, "custom"), "isolated-session", 11);
+      yield* writeTranscript(NodePath.join(home, "custom"), "host-session", 23);
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(summary), 11);
+        const sources = summary.sources.filter((source) => source.fingerprint.provider === "dsh");
+        assert.strictEqual(sources.length, 1);
+        assert.strictEqual(sources[0]?.distinctSessions, 1);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-dsh-instance-home",
+            home,
+            settings: {
+              ...settings,
+              providerInstances: {
+                ...settings.providerInstances,
+                [ProviderInstanceId.make("acpRegistry_dsh")]: {
+                  driver: ProviderDriverKind.make("acpRegistry"),
+                  enabled: true,
+                  usageAccess: "allowed",
+                  config: { source: "local", commandPath: "dsh", commandArgs: ["acp"] },
+                  environment: [
+                    { name: "HOME", value: isolatedHome, sensitive: false },
+                    { name: "DSH_HOME", value: "~/custom", sensitive: false },
+                  ],
+                },
+              },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("invalidates persisted DSH summaries when DSH_HOME or the ACP identity changes", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const firstHome = NodePath.join(home, "dsh-first");
+      const secondHome = NodePath.join(home, "dsh-second");
+      const writeTranscript = (dshHome: string, sessionId: string, outputTokens: number) =>
+        Effect.promise(async () => {
+          const sessions = NodePath.join(dshHome, "sessions", "workspace", sessionId);
+          await NodeFSP.mkdir(sessions, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(sessions, "session.v4.jsonl"),
+            dshTranscript(sessionId, `message-${sessionId}`, outputTokens),
+          );
+        });
+      yield* writeTranscript(firstHome, "first-session", 11);
+      yield* writeTranscript(secondHome, "second-session", 23);
+      const acpDriver = ProviderDriverKind.make("acpRegistry");
+      const dshId = ProviderInstanceId.make("acpRegistry_dsh");
+      yield* Effect.gen(function* () {
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const setDsh = (instance: ProviderInstanceConfig) =>
+          Effect.flatMap(settingsService.getSettings, (current) =>
+            settingsService.updateSettings({
+              providerInstances: { ...current.providerInstances, [dshId]: instance },
+            }),
+          );
+        const instance = (
+          config: Record<string, unknown>,
+          dshHome: string,
+        ): ProviderInstanceConfig => ({
+          driver: acpDriver,
+          enabled: true,
+          usageAccess: "allowed",
+          config,
+          environment: [{ name: "DSH_HOME", value: dshHome, sensitive: false }],
+        });
+
+        yield* setDsh(
+          instance({ source: "local", commandPath: "dsh", commandArgs: ["acp"] }, firstHome),
+        );
+        const service = yield* UsageService.make;
+        const first = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(first), 11);
+        yield* service.awaitPersisted;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const persisted = yield* (yield* FileSystem.FileSystem).readFileString(
+          NodePath.join(stateDir, "usage-summary-cache-v1.json"),
+        );
+        assert.include(persisted, firstHome);
+
+        yield* setDsh(
+          instance({ source: "local", commandPath: "dsh", commandArgs: ["acp"] }, secondHome),
+        );
+        const moved = yield* UsageService.make;
+        const movedSummary = yield* moved.readSummary({ ...WINDOW, provisional: true });
+        assert.strictEqual(totalOutputTokens(movedSummary), 23);
+        yield* moved.awaitPersisted;
+
+        yield* setDsh(
+          instance({ source: "local", commandPath: "goose", commandArgs: ["acp"] }, secondHome),
+        );
+        const executableChanged = yield* UsageService.make;
+        assert.strictEqual(
+          totalOutputTokens(yield* executableChanged.readSummary({ ...WINDOW, provisional: true })),
+          0,
+        );
+        yield* executableChanged.awaitPersisted;
+
+        yield* setDsh(instance({ source: "registry", agentId: "dsh" }, secondHome));
+        const registry = yield* UsageService.make;
+        assert.strictEqual(
+          totalOutputTokens(yield* registry.readSummary({ ...WINDOW, provisional: true })),
+          23,
+        );
+        yield* registry.awaitPersisted;
+
+        yield* setDsh(instance({ source: "registry", agentId: "goose" }, secondHome));
+        const agentChanged = yield* UsageService.make;
+        assert.strictEqual(
+          totalOutputTokens(yield* agentChanged.readSummary({ ...WINDOW, provisional: true })),
+          0,
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-dsh-persisted-summary",
+            home,
+            settings,
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("invalidates persisted DSH summaries when the inherited DSH_HOME changes", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const firstHome = NodePath.join(home, "dsh-inherited-first");
+      const secondHome = NodePath.join(home, "dsh-inherited-second");
+      const writeTranscript = (dshHome: string, sessionId: string, outputTokens: number) =>
+        Effect.promise(async () => {
+          const sessions = NodePath.join(dshHome, "sessions", "workspace", sessionId);
+          await NodeFSP.mkdir(sessions, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(sessions, "session.v4.jsonl"),
+            dshTranscript(sessionId, `message-${sessionId}`, outputTokens),
+          );
+        });
+      yield* writeTranscript(firstHome, "first-session", 11);
+      yield* writeTranscript(secondHome, "second-session", 23);
+      const dshSettings = {
+        ...settings,
+        providerInstances: {
+          ...settings.providerInstances,
+          [ProviderInstanceId.make("acpRegistry_dsh")]: {
+            driver: ProviderDriverKind.make("acpRegistry"),
+            enabled: true,
+            usageAccess: "allowed" as const,
+            config: { source: "local", commandPath: "dsh", commandArgs: ["acp"] },
+          },
+        },
+      };
+      const prefix = "usage-dsh-inherited-persisted-summary";
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 11);
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix,
+            home,
+            settings: dshSettings,
+            environment: { DSH_HOME: firstHome },
+          }),
+        ),
+      );
+
+      // A cold service with the same inherited DSH_HOME still answers from the snapshot.
+      yield* Effect.gen(function* () {
+        const restarted = yield* UsageService.make;
+        const provisional = yield* restarted.readSummary({ ...WINDOW, provisional: true });
+        assert.strictEqual(totalOutputTokens(provisional), 11);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix,
+            home,
+            settings: dshSettings,
+            environment: { DSH_HOME: firstHome },
+          }),
+        ),
+      );
+
+      // Same settings, cold service, but the process inherited a different DSH_HOME.
+      yield* Effect.gen(function* () {
+        const restarted = yield* UsageService.make;
+        const provisional = yield* restarted.readSummary({ ...WINDOW, provisional: true });
+        assert.strictEqual(totalOutputTokens(provisional), 23);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix,
+            home,
+            settings: dshSettings,
+            environment: { DSH_HOME: secondHome },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect(
+    "invalidates persisted DSH summaries when host home changes with a blank configured HOME",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        const firstHostHome = NodePath.join(home, "host-home-first");
+        const secondHostHome = NodePath.join(home, "host-home-second");
+        const writeTranscript = (hostHomeDir: string, sessionId: string, outputTokens: number) =>
+          Effect.promise(async () => {
+            const sessions = NodePath.join(hostHomeDir, ".dsh", "sessions", "workspace", sessionId);
+            await NodeFSP.mkdir(sessions, { recursive: true });
+            await NodeFSP.writeFile(
+              NodePath.join(sessions, "session.v4.jsonl"),
+              dshTranscript(sessionId, `message-${sessionId}`, outputTokens),
+            );
+          });
+        yield* writeTranscript(firstHostHome, "blank-home-first", 17);
+        yield* writeTranscript(secondHostHome, "blank-home-second", 29);
+        const blankHomeDshSettings = {
+          ...settings,
+          providerInstances: {
+            ...settings.providerInstances,
+            [ProviderInstanceId.make("acpRegistry_dsh")]: {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              enabled: true,
+              usageAccess: "allowed" as const,
+              environment: [{ name: "HOME", value: "   ", sensitive: false }],
+              config: { source: "local", commandPath: "dsh", commandArgs: ["acp"] },
+            },
+          },
+        };
+        const prefix = "usage-dsh-blank-home-persisted-summary";
+        const sharedStateDir = NodePath.join(home, prefix);
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 17);
+          yield* service.awaitPersisted;
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix,
+              stateDir: sharedStateDir,
+              home: firstHostHome,
+              settings: blankHomeDshSettings,
+              environment: {},
+            }),
+          ),
+        );
+
+        // Delete the first transcript so the positive control proves the persisted snapshot is reused.
+        yield* Effect.promise(() =>
+          NodeFSP.rm(NodePath.join(firstHostHome, ".dsh"), { recursive: true, force: true }),
+        );
+
+        // Cold restart with the same host home and same state dir still reuses the persisted snapshot.
+        yield* Effect.gen(function* () {
+          const restarted = yield* UsageService.make;
+          const provisional = yield* restarted.readSummary({ ...WINDOW, provisional: true });
+          assert.strictEqual(totalOutputTokens(provisional), 17);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix,
+              stateDir: sharedStateDir,
+              home: firstHostHome,
+              settings: blankHomeDshSettings,
+              environment: {},
+            }),
+          ),
+        );
+
+        // Cold restart with the same state dir but a different host home must invalidate despite blank HOME.
+        yield* Effect.gen(function* () {
+          const restarted = yield* UsageService.make;
+          const provisional = yield* restarted.readSummary({ ...WINDOW, provisional: true });
+          assert.strictEqual(totalOutputTokens(provisional), 29);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix,
+              stateDir: sharedStateDir,
+              home: secondHostHome,
+              settings: blankHomeDshSettings,
+              environment: {},
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
     "reads Muse inference history once, persists appended usage, and reprices unknown models",
     () =>
       Effect.gen(function* () {
@@ -1346,9 +2005,10 @@ describe("UsageService", () => {
       );
       assert.strictEqual(totalOutputTokens(pending), 5);
       assert.deepStrictEqual(museSources(pending), [["muse", "ok", true]]);
-      assert.deepStrictEqual(museSources(refreshed), [
-        [NodePath.join(museHome, "sessions"), "ok", undefined],
-      ]);
+      const museSessions = yield* Effect.promise(() =>
+        NodeFSP.realpath(NodePath.join(museHome, "sessions")),
+      );
+      assert.deepStrictEqual(museSources(refreshed), [[museSessions, "ok", undefined]]);
     }),
   );
 
@@ -3021,6 +3681,51 @@ describe("UsageService", () => {
           Effect.provide(layerService({ prefix: "usage-v20-changes-upgrade", home, settings })),
         );
       }),
+  );
+
+  it.effect("migrates a v21 scan cache snapshot to v22 preserving saved entries", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const deleted = NodePath.join(NodePath.dirname(transcript), "deleted.jsonl");
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(transcript, claudeLine(1, 10));
+        await NodeFSP.writeFile(deleted, claudeLine(2, 5));
+      });
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const legacyPath = NodePath.join(stateDir, "usage-scan-cache-v21.json");
+        const older = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* older.readSummary(WINDOW)), 15);
+        yield* older.awaitPersisted;
+        yield* Effect.promise(async () => {
+          const document = decodeUnknownJsonString(
+            await NodeFSP.readFile(cachePath, "utf8"),
+          ) as object;
+          await NodeFSP.rm(cachePath);
+          await NodeFSP.writeFile(
+            legacyPath,
+            encodeUnknownJsonString({ ...document, version: 21 }),
+          );
+          await NodeFSP.rm(deleted);
+        });
+
+        const upgraded = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* upgraded.readSummary(WINDOW)), 15);
+        yield* upgraded.awaitPersisted;
+        assert.deepStrictEqual(
+          (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
+            .filter((name) => name.startsWith("usage-scan-cache"))
+            .toSorted(),
+          [SCAN_CACHE_FILE_NAME],
+        );
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 15);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-v21-upgrade", home, settings })),
+      );
+    }),
   );
 
   it.effect("keeps usage that only an older server's v20 snapshot holds", () =>

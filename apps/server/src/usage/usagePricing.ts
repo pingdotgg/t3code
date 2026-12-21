@@ -5,7 +5,11 @@ import type {
   UsageTokenTotals,
 } from "@t3tools/contracts";
 
-import type { UsageRecord, UsageSpeed } from "@t3tools/provider-core/server/usage";
+import {
+  FIRST_PARTY_RATE_PROVIDERS,
+  type UsageRecord,
+  type UsageSpeed,
+} from "@t3tools/provider-core/server/usage";
 
 export interface TokenRates {
   readonly inputCostPerToken: number;
@@ -162,20 +166,6 @@ function readContextTiers(entry: LiteLlmEntry, base: TokenRates): ContextTier[] 
     .toSorted((a, b) => b.thresholdTokens - a.thresholdTokens);
 }
 
-// LiteLLM prefixes for the model makers' own APIs; their price beats a cloud's or reseller's for a bare name.
-const FIRST_PARTY_PROVIDERS = new Set([
-  "anthropic",
-  "deepseek",
-  "gemini",
-  "meta",
-  "minimax",
-  "mistral",
-  "moonshot",
-  "openai",
-  "xai",
-  "zai",
-]);
-
 /** Drops models missing input or output rates to avoid understating cost. */
 export function parseRateTable(document: unknown): RateTable {
   const table = new Map<string, ModelRate>();
@@ -227,7 +217,7 @@ function addBareNames(table: Map<string, ModelRate>) {
     const slash = key.indexOf("/");
     const alias = slash === -1 ? bedrockBaseModelName(key) : bareModelName(key);
     if (alias.length === 0 || alias === key || table.has(alias)) continue;
-    const firstParty = slash !== -1 && FIRST_PARTY_PROVIDERS.has(key.slice(0, slash));
+    const firstParty = slash !== -1 && FIRST_PARTY_RATE_PROVIDERS.has(key.slice(0, slash));
     const held = aliasCandidates.get(alias);
     if (held === undefined || (firstParty && !held.firstParty)) {
       aliasCandidates.set(alias, { rate, firstParty });

@@ -98,6 +98,157 @@ describe("compressed transcripts", () => {
     assert.isAbove(listed.files.find((file) => file.path === compressed)?.size ?? 0, 0);
   });
 
+  it("discovers and decompresses .jsonl.zstd transcripts", async () => {
+    const sessions = NodePath.join(dir, "sessions");
+    const nested = NodePath.join(sessions, "workspace", "session-zstd");
+    await NodeFSP.mkdir(nested, { recursive: true });
+    const compressed = NodePath.join(nested, "session.v4.jsonl.zstd");
+    const plain = NodePath.join(dir, "sessions", "workspace", "session-plain", "session.v4.jsonl");
+    await NodeFSP.mkdir(NodePath.dirname(plain), { recursive: true });
+    const timestamp = Date.parse("2026-08-01T10:00:00Z");
+    const content = [
+      JSON.stringify({
+        type: "session",
+        version: 4,
+        id: "session-zstd",
+        createdAt: timestamp - 1_000,
+        cwd: "/workspace",
+      }),
+      JSON.stringify({
+        type: "assistant/message",
+        seq: 2,
+        time: timestamp,
+        data: {
+          turn: 1,
+          step: 1,
+          message: {
+            role: "assistant",
+            id: "message-zstd",
+            source: {
+              kind: "model",
+              provider: "boundless",
+              model: "deepseek/deepseek-v4.1-flash-1214",
+            },
+          },
+          usage: {
+            inputTokens: 12,
+            outputTokens: 34,
+            totalTokens: 46,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+          },
+        },
+      }),
+    ].join("\n");
+    await NodeFSP.writeFile(compressed, NodeZlib.zstdCompressSync(`${content}\n`));
+    await NodeFSP.writeFile(plain, `${content}\n`);
+
+    const listed = await listTranscriptFiles([sessions], 0);
+    assert.deepStrictEqual(
+      listed.files.map((file) => file.path).sort(),
+      [compressed, plain].sort(),
+    );
+    const parsed = await readTranscriptRecords(compressed, TEST_FORMATS.dsh);
+    assert.isNotNull(parsed);
+    assert.strictEqual(parsed.records.length, 1);
+    assert.strictEqual(parsed.records[0]?.provider, "dsh");
+    assert.strictEqual(parsed.records[0]?.sessionId, "session-zstd");
+    assert.strictEqual(parsed.records[0]?.model, "boundless/deepseek/deepseek-v4.1-flash-1214");
+    assert.deepStrictEqual(parsed.records[0]?.totals, {
+      uncachedInputTokens: 12,
+      cachedInputTokens: 0,
+      cacheCreationTokens: 0,
+      outputTokens: 34,
+      reasoningTokens: 0,
+    });
+    assert.strictEqual(parsed.position.resumeOffset, 0);
+  });
+
+  it("reads concatenated zstd frames and fails closed on a truncated final frame", async () => {
+    const path = NodePath.join(dir, "session.v4.jsonl.zstd");
+    const time = 1_785_578_400_123;
+    const message = (id: string, at: number, outputTokens: number) =>
+      `${JSON.stringify({
+        type: "assistant/message",
+        seq: outputTokens,
+        time: at,
+        data: {
+          turn: 1,
+          step: 1,
+          message: {
+            role: "assistant",
+            id,
+            source: {
+              kind: "model",
+              provider: "boundless",
+              model: "deepseek/deepseek-v4.1-flash-1214",
+            },
+          },
+          usage: {
+            inputTokens: 1,
+            outputTokens,
+            totalTokens: 1 + outputTokens,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+          },
+        },
+      })}\n`;
+    const firstFrame = NodeZlib.zstdCompressSync(
+      `${JSON.stringify({ type: "session", version: 4, id: "dsh-frame", createdAt: time })}\n` +
+        message("message-1", time, 5),
+    );
+    const secondFrame = NodeZlib.zstdCompressSync(message("message-2", time + 1_000, 7));
+    const valid = Buffer.concat([firstFrame, secondFrame]);
+    await NodeFSP.writeFile(path, valid);
+
+    const parsed = await readTranscriptRecords(path, TEST_FORMATS.dsh);
+    assert.isNotNull(parsed);
+    assert.deepStrictEqual(
+      parsed.records.map((record) => record.totals.outputTokens),
+      [5, 7],
+    );
+
+    for (const trim of [1, 5, Math.min(12, secondFrame.length - 2)]) {
+      const truncated = NodePath.join(dir, `truncated-${trim}.v4.jsonl.zstd`);
+      await NodeFSP.writeFile(truncated, valid.subarray(0, valid.length - trim));
+      assert.isNull(await readTranscriptRecords(truncated, TEST_FORMATS.dsh));
+    }
+  });
+
+  it("filters a source to canonical DSH transcript filenames", async () => {
+    const sessions = NodePath.join(dir, "sessions");
+    const nested = NodePath.join(sessions, "workspace", "session-file-filter");
+    await NodeFSP.mkdir(nested, { recursive: true });
+    const canonical = [
+      NodePath.join(nested, "session.v4.jsonl"),
+      NodePath.join(sessions, "session.v4.jsonl.zstd"),
+    ];
+    const retired = [
+      NodePath.join(nested, "session.v3.jsonl.zstd"),
+      NodePath.join(sessions, "session.jsonl"),
+      NodePath.join(sessions, "backup.jsonl"),
+      NodePath.join(sessions, "session.v4.jsonl.zst"),
+    ];
+    await NodeFSP.writeFile(canonical[0]!, claudeLine(1, 5));
+    await NodeFSP.writeFile(canonical[1]!, NodeZlib.zstdCompressSync(claudeLine(2, 7)));
+    for (const [index, file] of retired.entries()) {
+      await NodeFSP.writeFile(
+        file,
+        file.endsWith(".zst") || file.endsWith(".zstd")
+          ? NodeZlib.zstdCompressSync(claudeLine(10 + index, 11))
+          : claudeLine(10 + index, 11),
+      );
+    }
+
+    const listed = await listTranscriptFiles([sessions], 0, {
+      fileName: ["session.v4.jsonl", "session.v4.jsonl.zstd"],
+    });
+    assert.deepStrictEqual(listed.files.map((file) => file.path).sort(), canonical.toSorted());
+    const generic = await listTranscriptFiles([sessions], 0);
+    for (const file of canonical) assert.ok(generic.files.some((entry) => entry.path === file));
+    for (const file of retired) assert.ok(generic.files.some((entry) => entry.path === file));
+  });
+
   it("discovers transcripts inside a symlinked project directory", async () => {
     const root = NodePath.join(dir, "projects");
     const moved = NodePath.join(dir, "elsewhere", "-moved-project");

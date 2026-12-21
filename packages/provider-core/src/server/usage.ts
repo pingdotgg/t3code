@@ -56,6 +56,24 @@ export function parseTimestampMs(value: unknown): number | null {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
+/** Model makers' own API prefixes; a bare model name prefers their published rate. */
+export const FIRST_PARTY_RATE_PROVIDERS: ReadonlySet<string> = new Set([
+  "anthropic",
+  "deepseek",
+  "gemini",
+  "meta",
+  "minimax",
+  "mistral",
+  "moonshot",
+  "openai",
+  "xai",
+  "zai",
+]);
+
+/**
+ * Projection whitelist for streaming transcript parsing. Each key selects an
+ * object property; `"*"` selects every array element's fields.
+ */
 export type SelectedFields = { readonly [key: string]: true | SelectedFields };
 
 export interface TranscriptUsageFormat<State> {
@@ -138,7 +156,7 @@ export type ProviderUsageReader<Config, R> =
           readonly dir: string;
           /** Transcript roots sharing the source identity in `dir`; the first is required. Defaults to `[dir]`. */
           readonly transcriptDirs?: readonly string[];
-          readonly fileName?: string;
+          readonly fileName?: string | readonly string[];
           readonly refreshing?: true;
         }>,
         never,

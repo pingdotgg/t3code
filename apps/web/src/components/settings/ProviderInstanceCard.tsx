@@ -63,6 +63,7 @@ import {
   reconcileRowsDraft,
   seedRowsDraft,
 } from "./ProviderSettingsForm";
+import { isDshAcpRegistryConfig } from "@t3tools/provider-acp-registry/settings";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
@@ -425,6 +426,20 @@ function ProviderEnvironmentFieldRow(props: {
         </div>
       }
     />
+  );
+}
+
+/** Whether the Settings card offers the usage-access switch for this instance. */
+export function providerInstanceReadsUsage(
+  instance: Pick<ProviderInstanceConfig, "driver" | "config">,
+): boolean {
+  const readsProviderUsage = Object.values(PROVIDER_PRESENTATION).some(
+    (presentation) =>
+      presentation.sharedDriver !== true && presentation.driverKind === instance.driver,
+  );
+  return (
+    readsProviderUsage ||
+    (instance.driver === "acpRegistry" && isDshAcpRegistryConfig(instance.config))
   );
 }
 
@@ -1003,9 +1018,7 @@ export function ProviderInstanceCard({
     onUpdate({ ...instance, enabled: value });
   };
 
-  const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
-    (presentation) => presentation.driverKind === instance.driver,
-  );
+  const readsUsage = providerInstanceReadsUsage(instance);
   const updateUsageAccess = (allowed: boolean) =>
     onUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
 

@@ -52,7 +52,7 @@ import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
-import { PROVIDER_LABEL, PROVIDER_ORDER } from "./usageProviders.ts";
+import { PROVIDER_LABEL, PROVIDER_ORDER, usageProviderIconDriver } from "./usageProviders.ts";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -679,7 +679,7 @@ function UsageRows(props: {
             key={model ? `${provider}:${entry.model}` : provider}
             layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}
           >
-            <ProviderIcon driver={provider === "claude" ? "claudeAgent" : provider} size={20} />
+            <ProviderIcon driver={usageProviderIconDriver(provider)} size={20} />
             <View layout={{ flex: 1, gap: 2 }}>
               <Text fontSize={15} color={theme.foreground} numberOfLines={2}>
                 {model ? entry.model : PROVIDER_LABEL[provider]}

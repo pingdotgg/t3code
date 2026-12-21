@@ -68,3 +68,28 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
   },
 );
 export type AcpRegistrySettings = typeof AcpRegistrySettings.Type;
+
+/** DSH's own executable name, matching the ACP probe and the CLI's Windows launchers. */
+export function isDshExecutablePath(commandPath: string): boolean {
+  const executable = commandPath.split(/[\\/]/u).at(-1) ?? "";
+  return /^dsh(?:\.cmd|\.exe)?$/iu.test(executable);
+}
+
+const DSH_REGISTRY_AGENT_IDS = new Set(["dsh", "deepseek-harness"]);
+
+/**
+ * Whether an ACP Registry instance runs DeepSeek Harness. A command override
+ * always names the launched executable; without one, only a registry agent
+ * whose ID identifies DSH matches.
+ */
+export function isDshAcpRegistryConfig(config: unknown): boolean {
+  if (typeof config !== "object" || config === null) return false;
+  const { source, agentId, commandPath } = config as Record<string, unknown>;
+  const command = typeof commandPath === "string" ? commandPath.trim() : "";
+  if (command.length > 0) return isDshExecutablePath(command);
+  const normalizedSource =
+    typeof source === "string" && source.trim().length > 0 ? source.trim() : "registry";
+  if (normalizedSource !== "registry") return false;
+  const id = typeof agentId === "string" ? agentId.trim().toLowerCase() : "";
+  return DSH_REGISTRY_AGENT_IDS.has(id);
+}

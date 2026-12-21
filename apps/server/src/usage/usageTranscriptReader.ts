@@ -7,6 +7,8 @@ import * as NodePath from "node:path";
 import * as NodeStringDecoder from "node:string_decoder";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
+import * as NodeStream from "node:stream";
+import * as NodeStreamPromises from "node:stream/promises";
 
 import type {
   SelectedFields,
@@ -20,6 +22,17 @@ import { createTranscriptJsonReader } from "../project/AgentSessionJson.ts";
 
 export function hashCacheDiscriminator(value: string): string {
   return NodeCrypto.createHash("sha256").update(value).digest("hex");
+}
+
+/** zstd-compressed JSONL transcripts use both `.jsonl.zst` and DSH's `.jsonl.zstd`. */
+export function isZstdTranscriptPath(filePath: string): boolean {
+  return filePath.endsWith(".jsonl.zst") || filePath.endsWith(".jsonl.zstd");
+}
+
+export function uncompressedTranscriptPath(filePath: string): string {
+  if (filePath.endsWith(".jsonl.zstd")) return filePath.slice(0, -".zstd".length);
+  if (filePath.endsWith(".jsonl.zst")) return filePath.slice(0, -".zst".length);
+  return filePath;
 }
 
 export interface TranscriptFile {
@@ -58,12 +71,20 @@ const WALK_CONCURRENCY = 16;
 const statFile = NodeUtil.promisify(NodeFS.stat);
 const CARRIAGE_RETURN = 0x0d;
 
-function selectUsageFields(fields: SelectedFields) {
+const ARRAY_ELEMENT_WILDCARD = "*";
+
+export function selectUsageFields(fields: SelectedFields) {
   return (path: ReadonlyArray<string | number | null>): boolean => {
     let selected: true | SelectedFields = fields;
     for (const key of path) {
       if (selected === true) return true;
-      if (typeof key !== "string" || !Object.hasOwn(selected, key)) return false;
+      if (key === null) return false;
+      if (typeof key === "number") {
+        if (!Object.hasOwn(selected, ARRAY_ELEMENT_WILDCARD)) return false;
+        selected = selected[ARRAY_ELEMENT_WILDCARD]!;
+        continue;
+      }
+      if (!Object.hasOwn(selected, key)) return false;
       selected = selected[key]!;
     }
     return true;
@@ -86,13 +107,16 @@ function fnv1a(buffer: Buffer): number {
 export async function listTranscriptFiles(
   roots: readonly string[],
   sinceMs: number,
-  options?: { readonly fileName?: string },
+  options?: { readonly fileName?: string | readonly string[] },
 ): Promise<{
   readonly files: readonly TranscriptFile[];
   readonly walked: readonly string[];
   readonly failedPaths: number;
 }> {
-  const fileName = options?.fileName;
+  const fileNames =
+    options?.fileName === undefined
+      ? undefined
+      : new Set(typeof options.fileName === "string" ? [options.fileName] : options.fileName);
   let failedPaths = 0;
   let reading = 0;
   const waiting: Array<() => void> = [];
@@ -126,9 +150,9 @@ export async function listTranscriptFiles(
         const child = NodePath.join(dir, entry.name);
         if (entry.isDirectory()) return walk(child, NodePath.join(realDir, entry.name));
         if (
-          fileName !== undefined
-            ? entry.name === fileName
-            : entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst")
+          fileNames !== undefined
+            ? fileNames.has(entry.name)
+            : entry.name.endsWith(".jsonl") || isZstdTranscriptPath(entry.name)
         ) {
           return { files: [child], links: [] };
         }
@@ -346,6 +370,38 @@ async function guardMatches(
   }
 }
 
+/** Multi-frame zstd streams must surface decode errors through the iterator, not as unhandled stream errors. */
+async function* readCompressedChunks(
+  handle: NodeFSP.FileHandle,
+  start: number,
+): AsyncGenerator<Buffer> {
+  // readTranscriptRecords owns handle.close(); a disconnected pipeline must
+  // reject its iterator instead of emitting an unhandled stream error.
+  const file = handle.createReadStream({
+    start,
+    autoClose: false,
+    highWaterMark: READ_CHUNK_BYTES,
+  });
+  const decompressor = NodeZlib.createZstdDecompress();
+  const output = new NodeStream.PassThrough({ highWaterMark: READ_CHUNK_BYTES });
+  const completion = NodeStreamPromises.pipeline(file, decompressor, output).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  try {
+    for await (const chunk of output) {
+      yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+    }
+    const failure = await completion;
+    if (failure !== undefined) throw failure;
+  } finally {
+    file.destroy();
+    decompressor.destroy();
+    output.destroy();
+    await completion;
+  }
+}
+
 /** Plain files reuse one buffer, so a chunk is only valid until the next one is requested. */
 async function* readChunks(
   handle: NodeFSP.FileHandle,
@@ -355,9 +411,7 @@ async function* readChunks(
   if (compressed) {
     // Compressed snapshots cache a full parse; decoded byte offsets cannot
     // resume the compressed input.
-    yield* handle
-      .createReadStream({ start, autoClose: true, highWaterMark: READ_CHUNK_BYTES })
-      .compose(NodeZlib.createZstdDecompress());
+    yield* readCompressedChunks(handle, start);
     return;
   }
   const buffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
@@ -466,7 +520,7 @@ export async function readTranscriptRecords<State>(
   options?: { readonly streamingThresholdBytes?: number },
 ): Promise<TranscriptParseResult | null> {
   const streamingThresholdBytes = options?.streamingThresholdBytes ?? STREAMING_THRESHOLD_BYTES;
-  const compressed = filePath.endsWith(".jsonl.zst");
+  const compressed = isZstdTranscriptPath(filePath);
   let handle: NodeFSP.FileHandle;
   try {
     handle = await NodeFSP.open(filePath, "r");

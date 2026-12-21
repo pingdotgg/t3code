@@ -8,8 +8,10 @@ import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import { TEST_FORMATS } from "./usageTestFormats.ts";
 import {
   readTranscriptRecords as readWithDefaultThreshold,
+  selectUsageFields,
   type TranscriptParsePosition,
 } from "./usageTranscriptReader.ts";
+import { createTranscriptJsonReader } from "../project/AgentSessionJson.ts";
 
 const readTranscriptRecords = (
   path: string,
@@ -150,6 +152,148 @@ describe("large usage records", () => {
         dedupeKey: JSON.stringify(["pi", entry.id, timestamp, "anthropic/actual"]),
       },
     ]);
+  });
+
+  it("keeps DSH usage and session after large assistant content and stream", async () => {
+    const time = 1_785_578_400_123;
+    const entry = {
+      type: "assistant/message",
+      seq: 7,
+      time,
+      data: {
+        turn: 1,
+        step: 1,
+        message: {
+          role: "assistant",
+          id: "message-dsh",
+          content: [{ type: "reasoning", text: content }],
+          source: {
+            kind: "model",
+            provider: "boundless",
+            model: "deepseek/deepseek-v4.1-flash-1214",
+            replayState: { response: { padding: content } },
+          },
+        },
+        usage: {
+          inputTokens: 120,
+          outputTokens: 769,
+          totalTokens: 919,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 30,
+        },
+        stream: [{ type: "chunk", time, chunk: { type: "reasoning-chunks", texts: [content] } }],
+      },
+    };
+    const result = await scan([{ type: "session", version: 4, id: "dsh-session" }, entry], "dsh");
+    expect(result.records).toEqual([
+      {
+        provider: "dsh",
+        model: "boundless/deepseek/deepseek-v4.1-flash-1214",
+        rateModel: "deepseek/deepseek-v4.1-flash-1214",
+        sessionId: "dsh-session",
+        timestampMs: time,
+        totals: {
+          uncachedInputTokens: 120,
+          outputTokens: 769,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 30,
+          reasoningTokens: 0,
+        },
+        reportedCostUsd: null,
+        speed: "standard",
+        dedupeKey: JSON.stringify([
+          "dsh",
+          "message-dsh",
+          time,
+          "boundless/deepseek/deepseek-v4.1-flash-1214",
+        ]),
+      },
+    ]);
+    expect(result.position.state).toEqual({
+      sessionId: "dsh-session",
+      routeProvider: "boundless",
+      routeModel: "deepseek/deepseek-v4.1-flash-1214",
+    });
+  });
+
+  it("projects only DSH usage fields from large stream-only assistant chunks", async () => {
+    const time = 1_785_578_400_123;
+    const entry = {
+      type: "assistant/message",
+      seq: 8,
+      time,
+      data: {
+        turn: 1,
+        step: 1,
+        message: {
+          role: "assistant",
+          id: "message-dsh-stream",
+          content: [{ type: "reasoning", text: content }],
+          source: {
+            kind: "model",
+            provider: "boundless",
+            model: "deepseek/deepseek-v4.1-flash-1214",
+          },
+        },
+        stream: [
+          { type: "text-chunks", time0: time, index: 0, dt: [], texts: [content] },
+          {
+            type: "chunk",
+            time,
+            chunk: {
+              type: "usage",
+              usage: {
+                inputTokens: 120,
+                outputTokens: 769,
+                totalTokens: 889,
+                cacheReadTokens: 10,
+                cacheWriteTokens: 0,
+              },
+            },
+          },
+        ],
+      },
+    };
+    const result = await scan([{ type: "session", version: 4, id: "dsh-session" }, entry], "dsh");
+    expect(result.records).toEqual([
+      {
+        provider: "dsh",
+        model: "boundless/deepseek/deepseek-v4.1-flash-1214",
+        rateModel: "deepseek/deepseek-v4.1-flash-1214",
+        sessionId: "dsh-session",
+        timestampMs: time,
+        totals: {
+          uncachedInputTokens: 120,
+          outputTokens: 769,
+          cachedInputTokens: 10,
+          cacheCreationTokens: 0,
+          reasoningTokens: 0,
+        },
+        reportedCostUsd: null,
+        speed: "standard",
+        dedupeKey: JSON.stringify([
+          "dsh",
+          "message-dsh-stream",
+          time,
+          "boundless/deepseek/deepseek-v4.1-flash-1214",
+        ]),
+      },
+    ]);
+    expect(result.position.state).toEqual({
+      sessionId: "dsh-session",
+      routeProvider: "boundless",
+      routeModel: "deepseek/deepseek-v4.1-flash-1214",
+    });
+
+    const projectedReader = createTranscriptJsonReader(
+      () => {},
+      selectUsageFields(TEST_FORMATS.dsh.selectFields),
+      { maxDepth: Infinity },
+    );
+    projectedReader.write(JSON.stringify(entry));
+    const projected = JSON.stringify(projectedReader.finish());
+    expect(projected).not.toContain(content.slice(0, 1_000));
+    expect(projected).toContain('"outputTokens":769');
   });
 
   it("keeps usage after large Claude tool input, including fast-mode cost and dedupe metadata", async () => {
