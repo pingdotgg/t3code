@@ -281,6 +281,22 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ['  on my dir/main.tf line 3, in resource "foo" "bar":', "my dir/main.tf", ["dir/main.tf:3"]],
+    ["on error in src/foo.ts line 3:", "error in src/foo.ts", ["src/foo.ts:3"]],
+  ])(
+    "opens the spaced file of the Terraform error %j, with its bare paths as fallbacks",
+    (line, path, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((match) => match.text),
+        ]),
+      ).toEqual([[`${path}:3`, line.indexOf(path), inner]]);
+    },
+  );
+
+  it.each([
     ["Makefile:2: *** missing separator.  Stop.", "Makefile:2"],
     ["GNUmakefile:14: *** recipe commences before first target.  Stop.", "GNUmakefile:14"],
     ["rules.mk:7: *** unterminated variable reference.  Stop.", "rules.mk:7"],
