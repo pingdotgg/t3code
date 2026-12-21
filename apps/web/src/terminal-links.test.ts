@@ -716,6 +716,33 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["my dir/a_test.cc:3: Failure", "my dir/a_test.cc:3", ["dir/a_test.cc:3"]],
+    ["/tmp/my dir/a_test.cc:3: Failure", "/tmp/my dir/a_test.cc:3", ["/tmp/my", "dir/a_test.cc:3"]],
+    [
+      "my dir/d_test.cpp:4: ERROR: CHECK( 1 == 2 ) is NOT correct!",
+      "my dir/d_test.cpp:4",
+      ["dir/d_test.cpp:4"],
+    ],
+  ])(
+    "opens the spaced source of the test failure %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, 0, inner]]);
+    },
+  );
+
+  it("keeps prose before a C source location out of its link", () => {
+    expect(extractTerminalLinks("see src/a.cc:3").map((link) => [link.text, link.inner])).toEqual([
+      ["src/a.cc:3", undefined],
+    ]);
+  });
+
   it("links no file for a cpplint error on standard input", () => {
     const line = "-:1:  Missing space after ,  [whitespace/comma] [3]";
     expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
@@ -1698,6 +1725,23 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text, start: 0, end: line.indexOf(":") },
     ]);
   });
+
+  it.each([
+    ['my dir/b.sh: 2: Syntax error: "then" unexpected', "my dir/b.sh", ["dir/b.sh:2"]],
+    ["./my dir/c.sh: 2: foo_not_cmd: not found", "./my dir/c.sh", ["./my", "dir/c.sh:2"]],
+    ["/tmp/my dir/c.sh: 2: foo_not_cmd: not found", "/tmp/my dir/c.sh", ["/tmp/my", "dir/c.sh:2"]],
+  ])(
+    "opens the spaced script of the dash error %j at its line, with its bare paths as fallbacks",
+    (line, path, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((match) => match.text),
+        ]),
+      ).toEqual([[`${path}:2`, 0, inner]]);
+    },
+  );
 
   it("leaves a bare name unlinked when the text after it is not a whole dash error", () => {
     expect(extractTerminalLinks("app.log: 3: not found in cache")).toEqual([]);
