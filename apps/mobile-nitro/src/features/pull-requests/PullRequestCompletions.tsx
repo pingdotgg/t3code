@@ -125,12 +125,12 @@ export function usePullRequestCompletions(input: {
 
 const COPY = {
   mention: {
-    pending: msg("Searching users..."),
+    pending: msg("Searching users…"),
     failed: msg("Couldn't search users on the host"),
     none: msg("No matching users"),
   },
   reference: {
-    pending: msg("Searching..."),
+    pending: msg("Searching…"),
     failed: msg("Couldn't search the host"),
     none: msg("No matching issues or change requests"),
   },
