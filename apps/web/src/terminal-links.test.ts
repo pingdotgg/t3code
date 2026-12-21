@@ -1315,6 +1315,30 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "thread 'tests::eq' (13029533) panicked at my crate/src/lib.rs:6:9:",
+      "my crate/src/lib.rs:6:9",
+      ["crate/src/lib.rs:6:9"],
+    ],
+    [
+      "thread 'main' panicked at /tmp/my crate/src/main.rs:2:5:",
+      "/tmp/my crate/src/main.rs:2:5",
+      ["/tmp/my", "crate/src/main.rs:2:5"],
+    ],
+  ])(
+    "opens the spaced Rust source of the panic %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, line.indexOf(text), inner]]);
+    },
+  );
+
+  it.each([
     ["Main.hx:3: characters 5-8 : Unknown identifier : foo", "Main.hx:3"],
     ["Main.hx:5: hello", "Main.hx:5"],
   ])("opens the Haxe file in %j at its line", (line, text) => {
@@ -2283,6 +2307,12 @@ describe("extractTerminalLinks", () => {
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
   });
+  it("links spaced CMake error file paths at their line", () => {
+    const line = "CMake Error at my dir/CMakeLists.txt:3 (project):";
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "my dir/CMakeLists.txt:3", start: 15, end: 38 },
+    ]);
+  });
   it("links spaced ksh bracketed script locations", () => {
     const line = "./my dir/deploy.ksh[4]: foo: not found";
     expect(extractTerminalLinks(line)).toEqual([
@@ -2345,6 +2375,21 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line)[0]?.inner).toEqual([
       { kind: "path", text: "src/a.js:3", start: 9, end: 17 },
     ]);
+  });
+  it("links spaced Prettier syntax error paths with line and column", () => {
+    const line = "[error] my dir/bad.js: SyntaxError: Unexpected token (2:11)";
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/bad.js:2:11",
+      start: 8,
+      end: 21,
+      inner: [{ kind: "path", text: "dir/bad.js", start: 11, end: 21 }],
+    });
+    expect(
+      extractTerminalLinks(
+        "[error] Failed to compile src/bad.js: SyntaxError: Unexpected token (2:11)",
+      )[0]?.inner,
+    ).toEqual([{ kind: "path", text: "src/bad.js", start: 26, end: 36 }]);
   });
 });
 

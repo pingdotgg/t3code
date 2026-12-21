@@ -86,6 +86,11 @@ const SED_LOCATION = String.raw`(?<=^sed: file )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p
 const AWK_LOCATION = String.raw`(?<=^[gm]?awk: )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+(?=: )|(?=: line \d+:))`;
 // Prettier names a file as given, e.g. `[error] bad.js: SyntaxError: Unexpected token (2:11)`.
 const PRETTIER_FILE = String.raw`(?<=^\[error\] )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: SyntaxError: )`;
+// The path runs to the colon, spaces included.
+const PRETTIER_SPACED_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^\[error\] )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: SyntaxError: )`,
+  "u",
+);
 // glibc names a failed `assert`'s source as compiled, after the program, e.g. `app: main.c:12: main: Assertion `x' failed.`.
 // The path runs to the line, spaces included.
 const GLIBC_ASSERT_LOCATION = String.raw`(?<=^[^\s:]+: )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:[^\x60]+: )?Assertion \x60.+' failed\.$)`;
@@ -124,6 +129,12 @@ const RUSTC_LOCATION_PATTERN = new RegExp(
 const CRYSTAL_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^ +from )(?! )(?:${BARE_CHAR}|[ /])+\.cr:\d+:\d+(?= in ')`,
   "u",
+);
+// A Rust panic names its source as compiled: `thread 'main' (123) panicked at my crate/src/lib.rs:6:9:`.
+// Only a path with a space is read here; any other keeps its usual link.
+const RUST_PANIC_LOCATION_PATTERN = new RegExp(
+  String.raw`^thread '[^']*'(?: \(\d+\))? panicked at (?=\S+ )((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+):$`,
+  "du",
 );
 // psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
 // The path runs to the line, spaces included.
@@ -210,6 +221,12 @@ const DOCUTILS_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: (?:\((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\)|D00[0-5]) )`,
   "u",
 );
+// CMake names a listfile as given, e.g. `CMake Error at my dir/CMakeLists.txt:3 (project):`.
+// The path runs to the line, spaces included.
+const CMAKE_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^CMake (?:Error|Warning)(?: \([^)]+\))? at )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+(?:CMakeLists\.txt|\.cmake):\d+(?= \()`,
+  "u",
+);
 // ksh names a script as invoked, with the line in brackets, e.g. `./my dir/deploy.ksh[4]: foo: not found`.
 // The path runs to the line, spaces included.
 const KSH_SPACED_LOCATION_PATTERN = new RegExp(
@@ -257,7 +274,7 @@ const GRAPHVIZ_FILE_PATTERN = new RegExp(
 );
 // BibTeX names a database as given, after the line, e.g. `I was expecting a `,' or a `}'---line 3 of file refs.bib`.
 const BIBTEX_FILE_PATTERN = new RegExp(
-  String.raw`(?<=--line \d+ of file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=\s*$)`,
+  String.raw`(?<=--line \d+ of file )(?! )(?:(?!--line \d)(?:${BARE_CHAR}|[ /]))+\.\p{L}[\p{L}\p{M}\p{N}_-]*$`,
   "u",
 );
 // Git names a config file it cannot parse after the line, e.g. `fatal: bad config line 2 in file .gitmodules`.
@@ -1034,6 +1051,10 @@ function extractUnframedLinks(
   const perlSpacedFile = separatedLine.includes(" line ")
     ? PERL_SPACED_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const bibtexFile =
+    continues || !separatedLine.includes("--line ")
+      ? null
+      : BIBTEX_FILE_PATTERN.exec(separatedLine.trimEnd());
   const kshSpacedFile =
     continues || !separatedLine.includes("]: ")
       ? null
@@ -1042,6 +1063,10 @@ function extractUnframedLinks(
     continues || !separatedLine.includes(": line ")
       ? null
       : JSHINT_FILE_PATTERN.exec(separatedLine);
+  const prettierFile =
+    continues || !separatedLine.startsWith("[error] ") || !separatedLine.includes(": SyntaxError: ")
+      ? null
+      : PRETTIER_SPACED_FILE_PATTERN.exec(separatedLine);
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1053,6 +1078,7 @@ function extractUnframedLinks(
   const luaLocation = line.includes(".lua:")
     ? LUA_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1]
     : undefined;
+  const rustPanic = continues ? undefined : RUST_PANIC_LOCATION_PATTERN.exec(line)?.indices?.[1];
   const webpackModule = continues
     ? undefined
     : WEBPACK_SPACED_MODULE_PATTERN.exec(line)?.indices?.[1];
@@ -1066,6 +1092,7 @@ function extractUnframedLinks(
     (line.includes(": line ") ? BASH_SPACED_SCRIPT_PATTERN.exec(line) : null) ??
     (luaLocation ? { 0: line.slice(...luaLocation), index: luaLocation[0] } : null) ??
     (webpackModule ? { 0: line.slice(...webpackModule), index: webpackModule[0] } : null) ??
+    (rustPanic ? { 0: line.slice(...rustPanic), index: rustPanic[0] } : null) ??
     IVERILOG_SPACED_LOCATION_PATTERN.exec(line) ??
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
@@ -1081,10 +1108,12 @@ function extractUnframedLinks(
     (minitestFile?.[0].includes(" ") ? minitestFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (perlSpacedFile?.[0].includes(" ") ? perlSpacedFile : null) ??
+    (bibtexFile?.[0].includes(" ") ? bibtexFile : null) ??
     (kshSpacedFile?.[0].includes(" ") && !kshSpacedFile[0].includes("\\ ")
       ? kshSpacedFile
       : null) ??
     (jshintFile?.[0].includes(" ") ? jshintFile : null) ??
+    (prettierFile?.[0].includes(" ") ? prettierFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
@@ -1162,6 +1191,10 @@ function extractUnframedLinks(
       ? XSLTPROC_FILE_PATTERN.exec(separatedLine)
       : null;
   const codespellFile = CODESPELL_LOCATION_PATTERN.exec(separatedLine);
+  const cmakeFile =
+    continues || !separatedLine.startsWith("CMake ")
+      ? null
+      : CMAKE_LOCATION_PATTERN.exec(separatedLine);
   const chktexFile = separatedLine.includes(" line ")
     ? CHKTEX_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1171,10 +1204,6 @@ function extractUnframedLinks(
     continues || !separatedLine.startsWith("Error: ")
       ? null
       : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
-  const bibtexFile =
-    continues || !separatedLine.includes("--line ")
-      ? null
-      : BIBTEX_FILE_PATTERN.exec(separatedLine);
   const gitConfigFile =
     continues ||
     !(
@@ -1207,6 +1236,7 @@ function extractUnframedLinks(
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile && roffFile !== spaced ? [roffFile] : []),
       ...(m4File && m4File !== spaced ? [m4File] : []),
+      ...(cmakeFile ? [cmakeFile] : []),
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
       ...(cSourceFile ? [cSourceFile] : []),
@@ -1217,7 +1247,7 @@ function extractUnframedLinks(
       ...(iverilogFile ? [iverilogFile] : []),
       ...(graphvizFile ? [graphvizFile] : []),
       ...(swigFile && swigFile !== spaced ? [swigFile] : []),
-      ...(bibtexFile ? [bibtexFile] : []),
+      ...(bibtexFile && !bibtexFile[0].includes(" ") ? [bibtexFile] : []),
       ...(groovyFile && groovyFile !== spaced ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
       ...folderPaths,
