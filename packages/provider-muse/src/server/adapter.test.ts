@@ -24,9 +24,11 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { MuseSettings } from "../settings.ts";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import type * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -34,6 +36,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -45,6 +48,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeMuseAdapterV2, type MuseAdapterV2Options } from "./adapter.ts";
 import { PROMPT_OFFERED_FIRST, tryPromptOffer } from "@t3tools/provider-testing/promptOffer";
+import { museWorkspaceRoot } from "./sdk.ts";
 
 const testLayer = Layer.mergeAll(
   NodeServices.layer,
@@ -583,6 +587,42 @@ describe("MuseAdapterV2", () => {
       Effect.scoped,
       Effect.provide(testLayer),
     ),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "sends one root when extra roots name a link and its target",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const repo = yield* fs.makeTempDirectoryScoped({ prefix: "t3-muse-repo-" });
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-muse-roots-" });
+        const target = path.join(base, "target");
+        const link = path.join(base, "link");
+        yield* fs.makeDirectory(target);
+        yield* fs.symlink(target, link);
+        const fake = yield* makeFakeMuse();
+        const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          ...runtimePolicy,
+          cwd: repo,
+          workspace: { folders: [], extraRoots: [link, target] },
+        });
+        const harness = yield* makeHarness(
+          fake,
+          INSTANCE_ID,
+          undefined,
+          undefined,
+          undefined,
+          policy,
+        );
+        yield* startConversation(harness, fake);
+        const turnStart = fake.calls.find((call) => call.method === "turn/start");
+        // WorkspaceFolders lists a link and its target; Muse rejects a turn that repeats a root.
+        assert.deepStrictEqual(turnStart?.params.workspaceRoots, [
+          yield* museWorkspaceRoot(repo),
+          yield* museWorkspaceRoot(target),
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("pins sessions and turns to native canonical case", () =>
