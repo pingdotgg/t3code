@@ -8,7 +8,7 @@ import { useOpenLink } from "~/browser/useOpenLink";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 
-import { useTimelineVisibleTurnItems } from "../../state/entities";
+import { useThreadShell, useTimelineVisibleTurnItems } from "../../state/entities";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -84,6 +84,7 @@ function ThreadLinkGroup(props: {
   readonly linkedRows?: ReactNode;
 }) {
   const gt = useGT();
+  const threadShell = useThreadShell(props.threadRef);
   const [visibleCount, setVisibleCount] = useState(LINK_PAGE_COUNT);
   const openLink = useOpenLink(props.threadRef);
   const openPrLink = useOpenPrLink(props.threadRef);
@@ -113,15 +114,14 @@ function ThreadLinkGroup(props: {
         <ul className="m-0 list-none p-0">
           {props.links.slice(0, visibleCount).map((link) => {
             const Icon = LINK_ICONS[link.kind];
-            const hasPreview = link.kind === "jira" && link.url.startsWith("https://");
-            const control = (
+            const control = (title: string | undefined) => (
               <ThreadDetailsControl
                 size="sm"
                 variant="ghost"
                 part="row"
                 type="button"
                 className="flex-1"
-                title={hasPreview ? undefined : link.url}
+                title={title}
                 onClick={(event) => open(link, event)}
                 onAuxClick={(event) => open(link, event)}
               >
@@ -134,16 +134,16 @@ function ThreadLinkGroup(props: {
             return (
               <li key={link.url} className="flex items-center gap-0.5">
                 <ThreadLinkCopyButton url={link.url} />
-                {hasPreview ? (
+                {link.kind === "jira" ? (
                   <JiraLinkPreview
                     environmentId={props.threadRef.environmentId}
-                    issue={link}
                     href={link.url}
-                  >
-                    {control}
-                  </JiraLinkPreview>
+                    preferredProjectId={threadShell?.projectId}
+                    link={control(undefined)}
+                    fallback={control(link.url)}
+                  />
                 ) : (
-                  control
+                  control(link.url)
                 )}
               </li>
             );

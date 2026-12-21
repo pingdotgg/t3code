@@ -241,7 +241,6 @@ import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
-import * as JiraIssues from "./jira/JiraIssues.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -3443,7 +3442,6 @@ const layerWsRpc = (
         const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
         const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
         const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
-        const jiraIssues = yield* JiraIssues.JiraIssues;
         const botSync = yield* BotSync.BotSync;
         const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
@@ -3620,7 +3618,6 @@ const layerWsRpc = (
         });
 
         const handlers = RemainingWsRpcGroup.of({
-          [WS_METHODS.jiraPreview]: (input) => jiraIssues.preview(input),
           [WS_METHODS.botSubscribeSync]: ({ threadId }) => botSync.subscribe(threadId),
           [WS_METHODS.botRunSync]: (input) => botSync.run(input),
           [WS_METHODS.issuesList]: (input) => issues.list(input),
@@ -5228,7 +5225,6 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-              Layer.provide(JiraIssues.layer),
               Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
               Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
               Layer.provide(

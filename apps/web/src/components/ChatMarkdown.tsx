@@ -2019,12 +2019,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
       if (issuePreviewTarget !== null) {
         return <IssueLinkPreview link={link} originalUrl={href} target={issuePreviewTarget} />;
       }
-      const jira = environmentId && href.startsWith("https://") ? classifyThreadLink(href) : null;
-      if (environmentId && jira?.kind === "jira") {
+      if (environmentId && issuesEnabled && classifyThreadLink(href)?.kind === "jira") {
         return (
-          <JiraLinkPreview environmentId={environmentId} issue={jira} href={href}>
-            {link}
-          </JiraLinkPreview>
+          <JiraLinkPreview
+            environmentId={environmentId}
+            href={href}
+            preferredProjectId={threadRef ? readThreadShell(threadRef)?.projectId : undefined}
+            link={link}
+            fallback={<SharedTooltipTrigger render={link} label={href} />}
+          />
         );
       }
       return <SharedTooltipTrigger render={link} label={href} />;

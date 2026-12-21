@@ -63,7 +63,6 @@ import { formatComposerContextReference } from "@t3tools/shared/composerContextR
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
   data: null as unknown,
-  jiraKeys: new Set<string>(),
   titles: null as Atom.Atom<AsyncResult.AsyncResult<Record<ThreadId, string>, never>> | null,
   titleEnvironments: [] as EnvironmentId[],
 }));
@@ -101,21 +100,15 @@ vi.mock(import("~/state/presentation"), async (original) => {
 });
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((atom: Atom.Atom<unknown> | null) => {
-    const key = /^environment-data:jira:preview:.*"key":"([^"]+)"/.exec(
-      atom?.label?.[0] ?? "",
-    )?.[1];
-    if (key) environmentQuery.jiraKeys.add(key);
-    return {
-      data: environmentQuery.data,
-      dataUpdatedAt: 0,
-      error: environmentQuery.error,
-      failure: null,
-      isPending: false,
-      isSuccess: false,
-      refresh: () => {},
-    };
-  }) as never,
+  useEnvironmentQuery: (() => ({
+    data: environmentQuery.data,
+    dataUpdatedAt: 0,
+    error: environmentQuery.error,
+    failure: null,
+    isPending: false,
+    isSuccess: false,
+    refresh: () => {},
+  })) as never,
 }));
 
 const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false }));
@@ -292,7 +285,6 @@ function openThreadsAtLastUserMessage(): Disposable {
 function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: string }> } = {}) {
   environmentQuery.error = "Pull request not found";
   environmentQuery.data = { tasks: scheduledTasks };
-  environmentQuery.jiraKeys.clear();
 }
 
 const TASK_ID = ScheduledTaskId.make("task-1");
@@ -1236,18 +1228,6 @@ describe("MessagesTimeline messages", () => {
     } finally {
       await session.send("Emulation.setEmulatedMedia", { features: [] });
     }
-  });
-
-  it("preloads a Jira link in chat before hover", async () => {
-    setup();
-    environmentQuery.data = null;
-    await using screen = await renderTimeline([
-      message("[Release ticket](https://acme.atlassian.net/browse/REL-10)", { role: "assistant" }),
-    ]);
-
-    await expect.element(screen.getByRole("link", { name: "Release ticket" })).toBeVisible();
-    await vi.waitFor(() => expect(environmentQuery.jiraKeys).toEqual(new Set(["REL-10"])));
-    expect(document.querySelector('[data-slot="preview-card-popup"]')).toBeNull();
   });
 
   it("preserves XML-like tags and comparisons in user messages as text", async () => {

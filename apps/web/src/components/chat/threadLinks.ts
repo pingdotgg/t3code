@@ -1,4 +1,11 @@
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import {
+  IssueTrackerKind,
+  issueTrackerBindingScopes,
+  type IssueRef,
+  type IssueTrackerConnectionList,
+  type OrchestrationV2ProjectedTurnItem,
+  type ProjectId,
+} from "@t3tools/contracts";
 
 export type ThreadLinkKind = "pull" | "jira";
 
@@ -46,6 +53,51 @@ export function classifyThreadLink(raw: string): ThreadLink | null {
     };
   }
   return null;
+}
+
+const JIRA_TRACKER = IssueTrackerKind.make("jira");
+const JIRA_CLOUD_HOST = "atlassian.net";
+
+export function resolveJiraIssueRef(input: {
+  readonly url: string;
+  readonly projectIds: ReadonlyArray<ProjectId>;
+  readonly preferredProjectId: ProjectId | undefined;
+  readonly trackers: IssueTrackerConnectionList | undefined;
+}): IssueRef | null {
+  const link = classifyThreadLink(input.url);
+  if (link?.kind !== "jira" || input.trackers === undefined) return null;
+  const url = new URL(link.url);
+  const site = url.hostname.toLowerCase();
+  if (url.protocol !== "https:" || !site.endsWith(`.${JIRA_CLOUD_HOST}`)) return null;
+  const accounts = new Set(
+    [...input.trackers.trackers, ...(input.trackers.accounts ?? [])]
+      .filter(
+        (connection) =>
+          connection.tracker === JIRA_TRACKER &&
+          connection.account !== null &&
+          connection.workspace?.toLowerCase() === site,
+      )
+      .map((connection) => connection.accountId ?? null),
+  );
+  if (accounts.size === 0) return null;
+  const scope = link.label.slice(0, link.label.lastIndexOf("-"));
+  const bindings = { ...input.trackers.bindings, ...input.trackers.accountBindings };
+  const onJira = input.projectIds.flatMap((id) => {
+    const binding = bindings[id];
+    return binding?.tracker === JIRA_TRACKER ? [{ id, binding }] : [];
+  });
+  const readable = onJira.filter(({ binding }) => accounts.has(binding.accountId ?? null));
+  const preferFirst = (ids: ReadonlyArray<ProjectId>) =>
+    ids.find((id) => id === input.preferredProjectId) ?? ids[0];
+  const ownScope = readable.filter(({ binding }) =>
+    issueTrackerBindingScopes(binding).some((bound) => bound.toLowerCase() === scope.toLowerCase()),
+  );
+  const projectId =
+    preferFirst(ownScope.map(({ id }) => id)) ??
+    preferFirst(readable.map(({ id }) => id)) ??
+    (onJira.length === 0 && accounts.has(null) ? preferFirst(input.projectIds) : undefined);
+  if (projectId === undefined) return null;
+  return { projectId, tracker: JIRA_TRACKER, host: JIRA_CLOUD_HOST, scope, key: link.label };
 }
 
 // Settled items keep their identity across updates, so each message is scanned once.

@@ -1,7 +1,13 @@
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import {
+  IssueTrackerKind,
+  ProjectId,
+  type IssueTrackerConnection,
+  type IssueTrackerConnectionList,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyThreadLink, collectThreadLinks } from "./threadLinks";
+import { classifyThreadLink, collectThreadLinks, resolveJiraIssueRef } from "./threadLinks";
 
 describe("thread links", () => {
   it.each([
@@ -62,5 +68,66 @@ describe("thread links", () => {
       }),
     ]);
     expect(links.map((link) => link.label)).toEqual(["acme/app#3", "LIM-1"]);
+  });
+
+  it("reads a Jira Cloud link through the connected site's account and its bound project", () => {
+    const jira = IssueTrackerKind.make("jira");
+    const scratch = ProjectId.make("scratch");
+    const web = ProjectId.make("web");
+    const api = ProjectId.make("api");
+    const connection = {
+      tracker: jira,
+      displayName: "Jira",
+      host: "atlassian.net",
+      scopeNoun: "project",
+      credential: { label: "API token", helpUrl: null },
+      connected: true,
+      account: "Dana",
+      detail: null,
+      workspace: "acme.atlassian.net",
+      scopes: [],
+    } satisfies IssueTrackerConnection;
+    const resolve = (
+      url: string,
+      trackers: IssueTrackerConnectionList | undefined,
+      preferredProjectId = scratch,
+    ) =>
+      resolveJiraIssueRef({
+        url,
+        projectIds: [scratch, web, api],
+        preferredProjectId,
+        trackers,
+      })?.projectId ?? null;
+    const unbound = { trackers: [connection], bindings: {} };
+    const bound = {
+      trackers: [connection],
+      bindings: {
+        [web]: { tracker: jira, scope: "WEB" },
+        [api]: { tracker: jira, scope: "API", additionalScopes: ["LIM"] },
+      },
+    };
+    const link = "https://acme.atlassian.net/browse/LIM-7";
+
+    expect(
+      resolveJiraIssueRef({
+        url: link,
+        projectIds: [scratch],
+        preferredProjectId: scratch,
+        trackers: unbound,
+      }),
+    ).toEqual({
+      projectId: scratch,
+      tracker: jira,
+      host: "atlassian.net",
+      scope: "LIM",
+      key: "LIM-7",
+    });
+    expect(resolve(link, undefined)).toBeNull();
+    expect(resolve(link, { ...unbound, trackers: [{ ...connection, account: null }] })).toBeNull();
+    expect(resolve("https://other.atlassian.net/browse/LIM-7", unbound)).toBeNull();
+    expect(resolve("https://jira.acme.dev/browse/LIM-7", unbound)).toBeNull();
+    expect(resolve(link, bound)).toBe(api);
+    expect(resolve("https://acme.atlassian.net/browse/OPS-1", bound, api)).toBe(api);
+    expect(resolve("https://acme.atlassian.net/browse/OPS-1", bound)).toBe(web);
   });
 });
