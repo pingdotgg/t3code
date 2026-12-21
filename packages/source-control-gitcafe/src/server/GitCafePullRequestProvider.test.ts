@@ -1,5 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -670,6 +672,43 @@ describe("GitCafePullRequestProvider", () => {
       );
     }).pipe(Effect.provide(server.layer));
   });
+
+  it.effect("keeps the edit time when an earlier activity read finishes after a refresh", () =>
+    Effect.gen(function* () {
+      const captured = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const edit = "2026-09-12T12:05:00Z";
+      const resolution = "2026-09-12T12:10:00Z";
+      const edited = { ...root, version: 3, body: "Edited review", updatedAt: edit };
+      const resolved = { ...edited, version: 4, updatedAt: resolution, resolvedAt: resolution };
+      const comments = [root, edited, resolved];
+      const provider = yield* GitCafePullRequestProvider.make.pipe(
+        Effect.provideService(GitCafeApi.GitCafeApi, {
+          request: ({ path }) => {
+            if (path.endsWith("/7")) return Effect.succeed(encodeJson({ ...pull, headOid: null }));
+            if (!path.includes("/comments?"))
+              return Effect.succeed(encodeJson({ items: [], next: null }));
+            const comment = comments.shift();
+            const page = encodeJson({ items: [comment], next: null });
+            return comment === root
+              ? Deferred.succeed(captured, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as(page),
+                )
+              : Effect.succeed(page);
+          },
+        }),
+      );
+      const first = yield* Effect.forkChild(provider.getChangeRequestActivity(target));
+      yield* Deferred.await(captured);
+      const refresh = yield* provider.getChangeRequestActivity(target);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(first);
+      const result = yield* provider.getChangeRequestActivity(target);
+      assert.strictEqual(refresh.comments[0]?.editedAt, edit);
+      assert.strictEqual(result.comments[0]?.editedAt, edit);
+    }),
+  );
 
   it.effect("submits a review against the pull request's current head", () => {
     const server = fakeGitCafe({

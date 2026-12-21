@@ -241,7 +241,11 @@ export const make = Effect.gen(function* () {
   // GitCafe filters by actor id and has no lookup from a GitHub login to the actor sync made for
   // it, so the pairs are learned from the pull requests every listing reads.
   const knownAuthors = new Map<string, string>();
-  const observations = new Map<string, [number, ReadonlyArray<PullRequestComment>]>();
+  const observations = new Map<
+    string,
+    { readId: number; at: number; comments: ReadonlyArray<PullRequestComment> }
+  >();
+  let nextReadId = 0;
   const authorKey = (host: string, login: string) =>
     `${host.toLowerCase()}\n${login.toLowerCase()}`;
   const learnAuthors = (host: string, pulls: ReadonlyArray<Json.GitCafePull>) => {
@@ -1079,6 +1083,8 @@ export const make = Effect.gen(function* () {
         const pull = yield* readPull("getChangeRequestActivity", input);
         const path = yield* pullPath("getChangeRequestActivity", input);
         const operation = "getChangeRequestActivity";
+        // A refresh can start a second read while the first is still waiting on other pages.
+        const readId = ++nextReadId;
         const [comments, reviews, commits, reactions] = yield* Effect.all(
           [
             readComments(operation, input),
@@ -1102,19 +1108,22 @@ export const make = Effect.gen(function* () {
           { concurrency: 4 },
         );
         const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
-        for (const [key, [at]] of observations)
+        for (const [key, { at }] of observations)
           if (now - at >= 60 * 60_000) observations.delete(key);
         const key = input.host + path;
+        const previous = observations.get(key);
         const activity = Json.toActivity({
           comments,
-          previousComments: observations.get(key)?.[1],
+          previousComments: previous?.comments,
           reviews,
           commits: { ...commits, truncated: commits.next !== null, headOid: pull.headOid ?? "" },
           host: input.host,
           ...(pull.headOid === null ? {} : { headOid: pull.headOid }),
           ...(reactions === undefined ? {} : { reactions }),
         });
-        observations.set(key, [now, activity.comments]);
+        if (previous === undefined || previous.readId < readId) {
+          observations.set(key, { readId, at: now, comments: activity.comments });
+        }
         return activity;
       },
     ),
