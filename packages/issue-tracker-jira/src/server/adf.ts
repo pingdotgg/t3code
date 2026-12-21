@@ -55,10 +55,20 @@ const ATTACHMENT = "_(attachment, open in Jira to view)_";
 
 /** A link destination markdown reads back whole: parentheses escaped, spaces in angle brackets. */
 function linked(text: string, marks: NonNullable<AdfNode["marks"]>): string {
-  const href = marks.find((mark) => mark.type === "link")?.attrs?.["href"];
+  const attrs = marks.find((mark) => mark.type === "link")?.attrs;
+  const href = attrs?.["href"];
   if (typeof href !== "string") return text;
   const escaped = href.replace(/[\\()]/g, "\\$&");
-  return `[${text}](${/\s/u.test(href) ? `<${href.replace(/[\\<>]/g, "\\$&")}>` : escaped})`;
+  // Character references preserve line breaks, which could otherwise end the title early.
+  const title = attrs?.["title"];
+  const suffix =
+    typeof title === "string" && title.length > 0
+      ? ` "${title
+          .replace(/[\\&"]/g, "\\$&")
+          .replaceAll("\r", "&#13;")
+          .replaceAll("\n", "&#10;")}"`
+      : "";
+  return `[${text}](${/\s/u.test(href) ? `<${href.replace(/[\\<>]/g, "\\$&")}>` : escaped}${suffix})`;
 }
 
 function inline(node: AdfNode): string {
@@ -277,6 +287,7 @@ interface Mdast {
   readonly position?: { readonly start: { readonly offset?: number } };
   readonly lang?: string | null;
   readonly url?: string;
+  readonly title?: string | null;
   readonly alt?: string | null;
   readonly identifier?: string;
   readonly children?: ReadonlyArray<Mdast>;
@@ -312,7 +323,10 @@ function toInline(node: Mdast, marks: ReadonlyArray<Mark>): AdfNode[] {
     case "delete":
       return within({ type: "strike" });
     case "link":
-      return within({ type: "link", attrs: { href: node.url ?? "" } });
+      return within({
+        type: "link",
+        attrs: { href: node.url ?? "", ...(node.title == null ? {} : { title: node.title }) },
+      });
     case "image":
       return text(node.alt || node.url || "", [
         ...marks,
@@ -427,19 +441,26 @@ function toBlocks(node: Mdast, nested: boolean): AdfNode[] {
 
 /** ADF has no link definitions, so a reference becomes the link it names; the first one wins. */
 function inlineReferences(root: Mdast): Mdast {
-  const urls = new Map<string, string>();
+  const definitions = new Map<string, Mdast>();
   const collect = (node: Mdast): void => {
-    if (node.type === "definition" && node.identifier !== undefined && !urls.has(node.identifier))
-      urls.set(node.identifier, node.url ?? "");
+    if (
+      node.type === "definition" &&
+      node.identifier !== undefined &&
+      !definitions.has(node.identifier)
+    ) {
+      definitions.set(node.identifier, node);
+    }
     node.children?.forEach(collect);
   };
   const resolve = (node: Mdast): Mdast => {
-    const url = node.identifier === undefined ? undefined : urls.get(node.identifier);
+    const definition = node.identifier === undefined ? undefined : definitions.get(node.identifier);
     const type =
       node.type === "linkReference" ? "link" : node.type === "imageReference" ? "image" : null;
     return {
       ...node,
-      ...(type !== null && url !== undefined ? { type, url } : {}),
+      ...(type !== null && definition !== undefined
+        ? { type, url: definition.url ?? "", title: definition.title ?? null }
+        : {}),
       ...(node.children === undefined ? {} : { children: node.children.map(resolve) }),
     };
   };

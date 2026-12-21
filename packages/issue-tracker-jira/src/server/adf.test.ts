@@ -5,6 +5,7 @@ import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
 const MARKDOWN = [
   "# Crash on launch",
   "Opens **then** *dies* with `EPIPE`, see [the log](https://logs.test/1).",
+  String.raw`See [the runbook](https://docs.test/runbook "Ops: \"on-call\" \\ Europe") for details.`,
   "- first\n- second\n  1. nested",
   "```ts\nconst a = 1;\n```",
   "> quoted",
@@ -26,6 +27,9 @@ describe("adf", () => {
   it("writes markdown as a Jira document and reads it back unchanged", () => {
     const document = markdownToAdf(MARKDOWN);
     expect(adfToMarkdown(document)).toBe(MARKDOWN);
+    expect(adfToMarkdown(markdownToAdf('[runbook][ops]\n\n[ops]: /guide "On-call guide"'))).toBe(
+      '[runbook](/guide "On-call guide")',
+    );
     // https://github.com/pingdotgg/t3code/pull/38003#issuecomment-7101618257
     expect(document.content?.find((node) => node.type === "taskList")?.content).toMatchObject([
       { type: "taskItem", attrs: { state: "DONE" }, content: [{ text: "shipped" }] },
