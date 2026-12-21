@@ -1215,6 +1215,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             wokeDuringSetup = true;
           }
           if (next.reason === "credentials-changed" && usesRelay) {
+            yield* FiberSet.clear(retiring);
             yield* logManagedRelayAccountChange;
             return { resetRetry: false };
           }
@@ -1235,6 +1236,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
     // Only a session over T3 Connect holds the old account's credential.
     if (next._tag === "Wakeup" && next.reason === "credentials-changed" && isRelayLease(lease)) {
+      yield* FiberSet.clear(retiring);
       yield* logManagedRelayAccountChange;
       return true;
     }
@@ -1454,10 +1456,66 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         awaitingAtFrames = (yield* lease.session.awaitingReply) ? frames : undefined;
       }
     });
+    type PendingProbe = { fiber: Fiber.Fiber<void, ConnectionAttemptError>; deadline: bigint };
+    // Publish the new socket without waiting for the old one to tell us
+    // whether the queries it served can be kept.
+    const takeOver = Effect.fnUntraced(function* (dial: Replacement, pending?: PendingProbe) {
+      const ready = dial.pollUnsafe();
+      if (!ready || Exit.isFailure(ready) || ready.value.closed.pollUnsafe()) return false;
+      if (replacement !== dial) yield* cancelLosingReplacement;
+      else yield* cancelPreferred;
+      replacement = dial;
+      replacementReady = true;
+      const remaining = pending && pending.deadline - (yield* Clock.monotonicTimeNanos);
+      // Once the probe deadline has passed, publish a fresh query session.
+      if (remaining !== undefined && remaining <= 0n) return true;
+      const invalidate = RpcSession.continueQueries(lease.session, ready.value.lease.session);
+      if (invalidate) {
+        finishHandover = Effect.gen(function* () {
+          if (pending && remaining !== undefined) {
+            const response = yield* Fiber.await(pending.fiber).pipe(
+              Effect.timeoutOption(Duration.nanos(remaining)),
+            );
+            if (Option.isNone(response) || Exit.isFailure(response.value)) return yield* invalidate;
+          }
+          if (lease.session.awaitIdle)
+            yield* lease.session.awaitIdle.pipe(Effect.timeoutOption("5 seconds"));
+        }).pipe(
+          Effect.raceFirst(
+            lease.session.closed.pipe(Effect.catch(() => (pending ? invalidate : Effect.void))),
+          ),
+        );
+      }
+      return true;
+    });
+    const preferredReady = Effect.suspend(() =>
+      preferred
+        ? Fiber.join(preferred.ready).pipe(Effect.as({ _tag: "PreferredReady" as const }))
+        : Effect.never,
+    );
+    const takePreferred = Effect.fnUntraced(function* (pending?: PendingProbe) {
+      if (!preferred) return false;
+      const { dial, routeId } = preferred;
+      if ((yield* canUseCheckedRoute(routeId)) && (yield* takeOver(dial, pending))) {
+        preferred = undefined;
+        return true;
+      }
+      yield* coolDownRoute(routeId);
+      yield* cancelPreferred;
+      return false;
+    });
     for (;;) {
-      const next: ConnectedLeaseSignal = yield* Effect.raceFirst(takeSignal, requestUnanswered);
+      const next = yield* Effect.raceAllFirst([takeSignal, requestUnanswered, preferredReady]);
+      if (next._tag === "PreferredReady") {
+        if (yield* takePreferred()) return true;
+        continue;
+      }
       if (next._tag === "BetterRouteAvailable") {
-        if (next.generation === lease.generation && (yield* moveToRoute(lease, next.routeId)))
+        if (
+          !preferred &&
+          next.generation === lease.generation &&
+          (yield* moveToRoute(lease, next.routeId))
+        )
           return true;
         continue;
       }
@@ -1478,7 +1536,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // Scoped to the attempt, so a monitor that ends the attempt does not wait
       // the second a dead socket takes to acknowledge the probe's interrupt.
       const probeStartedAt = yield* Clock.monotonicTimeNanos;
-      let answered = false;
       let probe = yield* Effect.forkScoped(lease.session.probe);
       // A busy server can miss one foreground probe while the socket is still
       // healthy, so the first miss asks again and only the follow-up's miss
@@ -1540,43 +1597,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const stopSilentSocketCheck = Effect.suspend(() =>
         silentSocket ? Fiber.interrupt(silentSocket) : Effect.void,
       );
-      // Publish the new socket without waiting for the old one to tell us
-      // whether the queries it served can be kept.
-      const takeOver = Effect.fnUntraced(function* (dial: Replacement) {
-        const ready = dial.pollUnsafe();
-        if (!ready || Exit.isFailure(ready) || ready.value.closed.pollUnsafe()) return false;
-        if (replacement !== dial) yield* cancelLosingReplacement;
-        else yield* cancelPreferred;
-        replacement = dial;
-        replacementReady = true;
-        const limit = resuming ? LONG_RESUME_PROBE_TIMEOUT : REMOTE_SILENT_SOCKET_AFTER;
-        const remaining =
-          probeStartedAt + Duration.toNanosUnsafe(limit) - (yield* Clock.monotonicTimeNanos);
-        // Once the probe deadline has passed, publish a fresh query session.
-        if (!answered && remaining <= 0n) return true;
-        const invalidate = RpcSession.continueQueries(lease.session, ready.value.lease.session);
-        if (invalidate) {
-          const checking = probe;
-          finishHandover = Effect.gen(function* () {
-            if (!answered) {
-              const response = yield* Fiber.await(checking).pipe(
-                Effect.timeoutOption(Duration.nanos(remaining)),
-              );
-              if (Option.isNone(response) || Exit.isFailure(response.value))
-                return yield* invalidate;
-            }
-            if (lease.session.awaitIdle)
-              yield* lease.session.awaitIdle.pipe(Effect.timeoutOption("5 seconds"));
-          }).pipe(Effect.raceFirst(lease.session.closed.pipe(Effect.catch(() => invalidate))));
-        }
-        return true;
+      const pendingProbe = () => ({
+        fiber: probe,
+        deadline:
+          probeStartedAt +
+          Duration.toNanosUnsafe(resuming ? LONG_RESUME_PROBE_TIMEOUT : REMOTE_SILENT_SOCKET_AFTER),
       });
       let longResumeStartedAt = yield* Clock.monotonicTimeNanos;
       let deadline = longResumeStartedAt + Duration.toNanosUnsafe(probeTimeout);
       for (;;) {
         const remaining = deadline - (yield* Clock.monotonicTimeNanos);
         const probeEvent = yield* Effect.raceAllFirst([
-          (answered ? Effect.never : Fiber.await(probe)).pipe(
+          Fiber.await(probe).pipe(
             Effect.map((exit) => ({ _tag: "ProbeCompleted" as const, exit })),
           ),
           takeSignal.pipe(Effect.map((signal) => ({ _tag: "Signal" as const, signal }))),
@@ -1593,9 +1625,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           (resumeDue ? Fiber.join(resumeDue) : Effect.never).pipe(
             Effect.as({ _tag: "ResumeDue" as const }),
           ),
-          (preferred ? Fiber.join(preferred.ready) : Effect.never).pipe(
-            Effect.as({ _tag: "PreferredReady" as const }),
-          ),
+          preferredReady,
           Effect.gen(function* () {
             if (!replacement) return yield* Effect.never;
             const exit = yield* Fiber.await(replacement);
@@ -1611,24 +1641,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (!replacement) yield* startDial;
           continue;
         }
-        if (probeEvent._tag === "PreferredReady" && preferred) {
-          const { dial, routeId } = preferred;
-          if ((yield* canUseCheckedRoute(routeId)) && (yield* takeOver(dial))) {
-            preferred = undefined;
-            return true;
-          }
-          yield* coolDownRoute(routeId);
-          yield* cancelPreferred;
-          if (answered) break;
+        if (probeEvent._tag === "PreferredReady") {
+          if (yield* takePreferred(pendingProbe())) return true;
           if (replacementStatus(replacement) !== "ready") {
             yield* cancelLosingReplacement;
             yield* startDial;
           }
           continue;
         }
-        if (probeEvent._tag === "PreferredReady") continue;
         if (probeEvent._tag === "ReplacementReady") {
-          if (replacement && (yield* takeOver(replacement))) return true;
+          if (replacement && (yield* takeOver(replacement, pendingProbe()))) return true;
           continue;
         }
         if (probeEvent._tag === "ReplacementClosed" || probeEvent._tag === "SocketAlive") {
@@ -1700,12 +1722,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             yield* Ref.set(probeUnanswered, undefined);
             yield* cancelLosingReplacement;
             if (resuming) yield* confirmResume;
-            if (preferred) {
-              answered = true;
-              resumeDue = undefined;
-              silentSocket = undefined;
-              continue;
-            }
           }
           yield* probeEvent.exit;
           break;

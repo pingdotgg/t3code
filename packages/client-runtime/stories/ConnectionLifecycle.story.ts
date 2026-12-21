@@ -367,6 +367,42 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.PullRequests.expectAtom("pending", { number: 2 }),
     ];
 
+    it.effect(
+      "probes again if the network changes after the tunnel answered during a LAN dial",
+      () =>
+        run(
+          Story.PullRequests.setupHost(box, { refreshStream: "silent" }),
+          Story.Relay.linkHost(box, { httpBaseUrl: tunnel }),
+          Story.Client.registerRelay(box),
+          Story.Client.awaitConnected(box),
+          Story.PullRequests.openClient(),
+          Story.PullRequests.mount(box, [{ kind: "detail", as: "settled", input }]),
+          Connection.setEndpoint(box, { origin: lan, httpSilent: true }),
+          Connection.pushDiscovery(box, { directEndpoints: [{ httpBaseUrl: lan, kind: "lan" }] }),
+          Story.settle(),
+          Story.advance("3 seconds"),
+          Connection.setEndpoint(box, { origin: lan, httpSilent: false, socketOpenSilent: true }),
+          Story.Host.setProbeBehavior(box, { mode: "ok", delay: "100 millis" }),
+          Story.Network.wakeup("application-active-probe"),
+          Story.settle(),
+          Story.advance("400 millis"),
+          Connection.expectTransport(box, { socketCount: 2 }),
+          Story.Client.expectConnected(box, { generation: 1 }),
+          Connection.setEndpoint(box, { origin: lan, httpSilent: true }),
+          Story.Host.setProbeBehavior(box, { mode: "silent" }),
+          Story.Network.wakeup("network-changed"),
+          Story.settle(),
+          Story.advance("1 second"),
+          Story.Client.expectConnected(box, { generation: 2 }),
+          Story.PullRequests.expectHostStats(box, { detail: 1 }),
+          Story.advance("2 seconds"),
+          Story.PullRequests.expectHostStats(box, { detail: 2 }),
+          Story.Host.configure(box, "only the replacement is open", (host) => {
+            expect(host.sockets.map((socket) => socket.readyState)).toEqual([3, 3, 1]);
+          }),
+        ),
+    );
+
     it.effect("retries only the unanswered read on a live move", () =>
       run(
         ...moving,
