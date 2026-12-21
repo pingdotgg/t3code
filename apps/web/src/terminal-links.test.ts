@@ -537,6 +537,8 @@ describe("extractTerminalLinks", () => {
     ],
     [" --> my dir/a.py:1:8", "my dir/a.py:1:8", 5],
     [" --> /tmp/my dir/stubs/a.pyi:2:1", "/tmp/my dir/stubs/a.pyi:2:1", 5],
+    ["  ┌─ my dir/doc.typ:3:5", "my dir/doc.typ:3:5", 5],
+    ["  ┌─ /my dir/src/app.gleam:3:5", "/my dir/src/app.gleam:3:5", 5],
   ])("opens a spaced path after a diagnostic arrow in %j", (line, text, start) => {
     expect(extractTerminalLinks(line, "/w")).toMatchObject([
       { kind: "path", text, start, end: start + text.length },
