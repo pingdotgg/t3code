@@ -32,9 +32,8 @@ const time = (iso: string | null | undefined) => {
   return Number.isNaN(value) ? null : value;
 };
 
-const byRecency = (left: PullRequestListEntry, right: PullRequestListEntry) => {
-  const l = time(left.updatedAt);
-  const r = time(right.updatedAt);
+// Parsed update times, newest first; an unreadable time sorts last.
+const byRecency = (l: number | null, r: number | null) => {
   const measured = Number(l === null) - Number(r === null);
   if (measured !== 0 || l === null || r === null) return measured;
   return r - l;
@@ -43,10 +42,25 @@ const byRecency = (left: PullRequestListEntry, right: PullRequestListEntry) => {
 const size = (entry: PullRequestListEntry) => entry.additions + entry.deletions;
 const measuredSize = (entry: PullRequestListEntry) => size(entry) > 0;
 
+/** Sorts by keys read once per row rather than once per comparison. */
+const sortByKeys = <K>(
+  entries: ReadonlyArray<PullRequestListEntry>,
+  keysOf: (entry: PullRequestListEntry) => K,
+  compare: (left: K, right: K) => number,
+) =>
+  entries
+    .map((entry) => ({ entry, keys: keysOf(entry) }))
+    .sort((left, right) => compare(left.keys, right.keys))
+    .map(({ entry }) => entry);
+
 const byTierThenRecency =
   (tier: (entry: PullRequestListEntry) => number) =>
   (entries: ReadonlyArray<PullRequestListEntry>) =>
-    entries.toSorted((left, right) => tier(left) - tier(right) || byRecency(left, right));
+    sortByKeys(
+      entries,
+      (entry) => ({ tier: tier(entry), updated: time(entry.updatedAt) }),
+      (left, right) => left.tier - right.tier || byRecency(left.updated, right.updated),
+    );
 
 const mergeReadiness = (entries: ReadonlyArray<PullRequestListEntry>) => {
   const tier = (entry: PullRequestListEntry) => {
@@ -57,12 +71,19 @@ const mergeReadiness = (entries: ReadonlyArray<PullRequestListEntry>) => {
     if (entry.checksState === "passing") return 1;
     return 2;
   };
-  return entries.toSorted(
+  return sortByKeys(
+    entries,
+    (entry) => ({
+      tier: tier(entry),
+      measured: Number(measuredSize(entry)),
+      size: size(entry),
+      updated: time(entry.updatedAt),
+    }),
     (left, right) =>
-      tier(left) - tier(right) ||
-      Number(measuredSize(right)) - Number(measuredSize(left)) ||
-      size(left) - size(right) ||
-      byRecency(left, right),
+      left.tier - right.tier ||
+      right.measured - left.measured ||
+      left.size - right.size ||
+      byRecency(left.updated, right.updated),
   );
 };
 
@@ -105,20 +126,22 @@ export function sortPullRequestGroups<
     });
   }
   if (sort === "updated") return groups;
-  const stamp = (entry: PullRequestListEntry) =>
-    time(entry.updatedAt) ?? time(entry.createdAt) ?? 0;
+  // Both modes rank by whether a row has a value, then the value; missing values go last.
+  const byDate = sort === "newest" || sort === "oldest";
+  const direction = sort === "newest" || sort === "largest" ? -1 : 1;
   return within((entries) =>
-    entries.toSorted((left, right) => {
-      if (sort === "newest" || sort === "oldest") {
-        const l = time(left.createdAt);
-        const r = time(right.createdAt);
-        const measured = Number(r !== null) - Number(l !== null);
-        const dated = (l ?? 0) - (r ?? 0);
-        return measured || (sort === "newest" ? -dated : dated) || stamp(right) - stamp(left);
-      }
-      const measured = Number(measuredSize(right)) - Number(measuredSize(left));
-      const sized = size(left) - size(right);
-      return measured || (sort === "largest" ? -sized : sized) || stamp(right) - stamp(left);
-    }),
+    sortByKeys(
+      entries,
+      (entry) => {
+        const stamp = time(entry.updatedAt) ?? time(entry.createdAt) ?? 0;
+        if (!byDate) return { known: Number(measuredSize(entry)), value: size(entry), stamp };
+        const created = time(entry.createdAt);
+        return { known: Number(created !== null), value: created ?? 0, stamp };
+      },
+      (left, right) =>
+        right.known - left.known ||
+        direction * (left.value - right.value) ||
+        right.stamp - left.stamp,
+    ),
   );
 }
