@@ -613,11 +613,14 @@ function QueuedMessage(props: {
   );
   const hasLinkedSenderEnvironment =
     useEnvironmentLabel(props.message?.linkedSender?.environmentId ?? null) !== null;
-  const openSender =
+  const senderLink =
     attribution === "agent" &&
     senderRef &&
     (props.message?.linkedSender === undefined || hasLinkedSenderEnvironment)
-      ? () => props.onOpenThread(senderRef.threadId, senderRef.environmentId)
+      ? {
+          ref: senderRef,
+          open: () => props.onOpenThread(senderRef.threadId, senderRef.environmentId),
+        }
       : undefined;
   const senderTitle = senderShellTitle || props.message?.linkedSender?.title.trim();
   const summaryText =
@@ -671,7 +674,7 @@ function QueuedMessage(props: {
           <FoldedMessageHeader
             icon={fold.icon}
             label={fold.label}
-            onOpenSender={openSender}
+            senderLink={senderLink}
             fitLabel={fold.fitLabel}
             summary={fold.summary}
             expanded={expanded}
@@ -721,8 +724,8 @@ function QueuedMessage(props: {
       <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
         {props.message ? (
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
-            {openSender ? (
-              <InlineButton tone="muted" onClick={openSender}>
+            {senderLink ? (
+              <InlineButton tone="muted" onClick={senderLink.open}>
                 <T>Open thread</T>
               </InlineButton>
             ) : null}

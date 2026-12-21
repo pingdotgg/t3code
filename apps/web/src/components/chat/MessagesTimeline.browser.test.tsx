@@ -59,6 +59,7 @@ import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
+import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
@@ -1680,7 +1681,9 @@ describe("MessagesTimeline agent messages", () => {
       ],
       { onOpenThread },
     );
-    await click(screen.button("Agent"));
+    const sender = screen.getByRole("link", { name: "Agent" });
+    await expect.element(sender).toHaveAttribute("href", "/environment-local/thread-sender");
+    await sender.click();
     expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
     onOpenThread.mockClear();
     const row = screen.button(/Review finished/);
@@ -1702,6 +1705,25 @@ describe("MessagesTimeline agent messages", () => {
     expect(screen.buttons("Open thread")).toHaveLength(0);
   });
 
+  it("keeps the whole header expandable when the timeline cannot open threads", async () => {
+    setup();
+    await using screen = await renderElement(
+      <SideThreadsOpenContext value={false}>
+        <MessagesTimeline
+          {...baseProps()}
+          timelineEntries={[
+            message(AGENT_MESSAGE, { createdBy: "agent", senderThreadId: SENDER_THREAD_ID }),
+          ]}
+        />
+      </SideThreadsOpenContext>,
+      { router: false },
+    );
+    expect(screen.container.querySelector("a")).toBeNull();
+    await click(screen.button(/^Agent/));
+    expect(screen.text()).toContain("drops the index");
+    expect(screen.buttons("Open thread")).toHaveLength(0);
+  });
+
   it("truncates a right-to-left folded preview from its end", async () => {
     setup();
     await using screen = await renderTimeline([
@@ -1710,7 +1732,7 @@ describe("MessagesTimeline agent messages", () => {
         senderThreadId: SENDER_THREAD_ID,
       }),
     ]);
-    const label = screen.button("Agent").querySelector("span");
+    const label = screen.getByRole("link", { name: "Agent" }).element().querySelector("span");
     const summary = screen.button(/הסקירה/).querySelector("span[dir]");
     expect(summary?.getAttribute("dir")).toBe("rtl");
     expect(label?.hasAttribute("dir")).toBe(false);

@@ -12,6 +12,7 @@ import {
   isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
+  type ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -20,6 +21,7 @@ import {
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
+import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 import { useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -587,9 +589,10 @@ export function FoldedMessageHeader(props: {
   summary: string;
   expanded: boolean;
   onToggle: () => void;
-  onOpenSender?: (() => void) | undefined;
+  senderLink?: { ref: ScopedThreadRef; open: () => void } | undefined;
 }) {
   const Icon = props.icon;
+  const { senderLink } = props;
   const sender = (
     <>
       <Icon className="size-4 shrink-0 stroke-2" />
@@ -607,13 +610,25 @@ export function FoldedMessageHeader(props: {
   );
   return (
     <div className="flex w-full min-w-0 items-center text-sm" data-scroll-anchor-ignore>
-      {props.onOpenSender && (
+      {senderLink && (
         <SharedTooltipTrigger
           label={<T>Open thread</T>}
           render={
-            <button
-              type="button"
-              onClick={props.onOpenSender}
+            <Link
+              to="/$environmentId/$threadId"
+              params={senderLink.ref}
+              onClick={(event) => {
+                if (
+                  event.button !== 0 ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                )
+                  return;
+                event.preventDefault();
+                senderLink.open();
+              }}
               className={cn(
                 senderClass,
                 "cursor-pointer rounded-2xl py-2 ps-3 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring",
@@ -630,10 +645,10 @@ export function FoldedMessageHeader(props: {
         onClick={props.onToggle}
         className={cn(
           "flex min-w-0 flex-1 items-center gap-1.5 rounded-2xl py-2 pe-3 text-left focus-visible:outline-2 focus-visible:outline-ring",
-          props.onOpenSender ? "ps-1.5" : "ps-3",
+          senderLink ? "ps-1.5" : "ps-3",
         )}
       >
-        {props.onOpenSender ? (
+        {senderLink ? (
           <span className="sr-only">{props.label} </span>
         ) : (
           <span className={senderClass}>{sender}</span>
@@ -725,9 +740,16 @@ function UserTimelineRow({
   // Only an environment this client is connected to can open the sender's thread there.
   const linkedSenderEnvironmentId = row.message.linkedSender?.environmentId ?? null;
   const hasLinkedSenderEnvironment = useEnvironmentLabel(linkedSenderEnvironmentId) !== null;
-  const openSender =
-    folded && senderRef && (linkedSenderEnvironmentId === null || hasLinkedSenderEnvironment)
-      ? () => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId)
+  const canOpenThreads = use(SideThreadsOpenContext);
+  const senderLink =
+    canOpenThreads &&
+    folded &&
+    senderRef &&
+    (linkedSenderEnvironmentId === null || hasLinkedSenderEnvironment)
+      ? {
+          ref: senderRef,
+          open: () => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId),
+        }
       : undefined;
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
@@ -1104,8 +1126,8 @@ function UserTimelineRow({
         floatActions ? "flex-wrap" : "shrink-0",
       )}
     >
-      {openSender ? (
-        <InlineButton onClick={openSender} tone="muted">
+      {senderLink ? (
+        <InlineButton onClick={senderLink.open} tone="muted">
           <T>Open thread</T>
         </InlineButton>
       ) : null}
@@ -1237,7 +1259,7 @@ function UserTimelineRow({
           <FoldedMessageHeader
             icon={MessagesSquareIcon}
             label={senderLabel}
-            onOpenSender={openSender}
+            senderLink={senderLink}
             fitLabel={!senderTitle}
             summary={foldSummary}
             expanded={expanded}
