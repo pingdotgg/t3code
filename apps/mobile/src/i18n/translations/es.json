@@ -2187,9 +2187,9 @@
   "db330a304b3c7a17": "Sin conexión",
   "f642a2c310cf519a": "Borrada.",
   "cb3de01825167957": "No se pudo borrar la caché.",
-  "bb9c3e90a29d5145": "Este dispositivo guarda en caché la lista de hilos de cada entorno, los hilos abiertos y la configuración del servidor en el directorio de caché de la app para que los hilos se muestren antes de cargarse. Al borrarla se mantienen tus entornos, sesiones y ajustes; la caché se volverá a llenar mientras usas la app. Android también puede borrarla cuando quede poco almacenamiento.",
-  "fc4c03fcf791c13d": [
-    "Este dispositivo guarda en caché la lista de hilos de cada entorno, los hilos abiertos y la configuración del servidor en ",
+  "9e2624f11f648c4c": "Este dispositivo guarda en caché la lista de hilos de cada entorno, los hilos abiertos, sus imágenes y la configuración del servidor en el directorio de caché de la app para que los hilos se muestren antes de cargarse. Al borrarla se mantienen tus entornos, sesiones y ajustes; la caché se volverá a llenar mientras usas la app. Android también puede borrarla cuando quede poco almacenamiento.",
+  "e82d9cb4f8739fb0": [
+    "Este dispositivo guarda en caché la lista de hilos de cada entorno, los hilos abiertos, sus imágenes y la configuración del servidor en ",
     ["path"],
     " para que los hilos se muestren antes de cargarse. Borrarla conserva tus entornos, inicios de sesión y ajustes; la caché se vuelve a llenar mientras usas la app. iOS también puede borrarla cuando queda poco almacenamiento."
   ],
