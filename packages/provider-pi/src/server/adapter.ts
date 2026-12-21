@@ -641,6 +641,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
         return false;
       };
+      const hasPendingBackgroundWorkNow = () =>
+        pendingWake !== null ||
+        piAsyncRuns.size > 0 ||
+        asyncCompletionWakeHolds.size > 0 ||
+        hasOutlivedOpenTools();
       // The launch snapshot arrives before the tool result that names its run.
       let latestAsyncSnapshotRuns: ReadonlyArray<unknown> = [];
       // Pi can settle immediately after dialog response; serialize so terminal cannot overtake request resolution.
@@ -3804,7 +3809,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           const nextExtraSkillArgs = yield* resolveExtraSkillArgsForPolicy(
             threadInput.runtimePolicy,
           );
-          if (nextExtraSkillArgs.join("\0") !== activeExtraSkillArgs.join("\0")) {
+          // A changed folder list alone must not terminate running background work; a later turn replaces Pi once idle.
+          if (
+            nextExtraSkillArgs.join("\0") !== activeExtraSkillArgs.join("\0") &&
+            !hasPendingBackgroundWorkNow() &&
+            openTools.size === 0
+          ) {
             activeExtraSkillArgs = nextExtraSkillArgs;
             threadState = null;
             appliedModel = null;
@@ -4163,13 +4173,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
         // An async pi-subagents run or outlived open tool dies with the Pi process, so the session stays loaded.
-        hasPendingBackgroundWork: Effect.sync(
-          () =>
-            pendingWake !== null ||
-            piAsyncRuns.size > 0 ||
-            asyncCompletionWakeHolds.size > 0 ||
-            hasOutlivedOpenTools(),
-        ),
+        hasPendingBackgroundWork: Effect.sync(hasPendingBackgroundWorkNow),
         hasPendingBackgroundWorkForThread: (providerThread, probe) =>
           Effect.sync(
             () =>
@@ -4248,10 +4252,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               return yield* protocolError("Cannot start a Pi turn during registration");
             if (rollbackBarrier !== null)
               return yield* protocolError("Cannot start a Pi turn during rollback");
-            const state = threadState;
-            if (state === null) {
+            const initialState = threadState;
+            if (initialState === null) {
               return yield* protocolError("Pi session has no registered thread");
             }
+            let state = initialState;
             while (true) {
               if (state.activeTurn !== null) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
@@ -4272,6 +4277,27 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             const continuation =
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
+            if (!continuation && !hasPendingBackgroundWorkNow() && openTools.size === 0) {
+              const nextExtraSkillArgs = yield* resolveExtraSkillArgsForPolicy(
+                turnInput.runtimePolicy,
+              );
+              if (nextExtraSkillArgs.join("\0") !== activeExtraSkillArgs.join("\0")) {
+                yield* registerThread(
+                  {
+                    threadId: turnInput.threadId,
+                    modelSelection: turnInput.modelSelection,
+                    runtimePolicy: turnInput.runtimePolicy,
+                    existingProviderThread: state.providerThread,
+                  },
+                  false,
+                );
+                const reloaded = threadState;
+                if (reloaded === null) {
+                  return yield* protocolError("Pi session has no registered thread");
+                }
+                state = reloaded;
+              }
+            }
             if (!continuation) yield* applySelection(turnInput.modelSelection);
             yield* syncBackgroundCompaction(continuation);
             if (turnInput.appThread.title !== appliedSessionName) {

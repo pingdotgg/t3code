@@ -2662,26 +2662,41 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
-        const threadSkillRoots = new Map<string, ReadonlyArray<string>>();
+        const skillRootsByScope = new Map<string, ReadonlyArray<string>>();
+        const skillScopeByThread = new Map<string, string>();
+        const skillRootsPermit = yield* Semaphore.make(1);
         let lastSentSkillRootsKey: string | undefined;
         let extraSkillRootsUnsupported = false;
-        const syncExtraSkillRoots = Effect.fn("CodexAdapter.syncExtraSkillRoots")(function* (
+        const skillRootScopeKey = (
           threadKey: string,
-          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined,
-        ) {
-          if (runtimePolicy === undefined || extraSkillRootsUnsupported) return;
-          const skillRoots = (yield* Effect.forEach(
-            runtimePolicy.workspace?.folders ?? [],
-            (folder) => {
-              const dir = pathService.join(folder.path, ".agents", "skills");
-              return fileSystem.exists(dir).pipe(
-                Effect.map((ok) => (ok ? [dir] : [])),
-                Effect.orElseSucceed(() => []),
-              );
-            },
-          )).flat();
-          threadSkillRoots.set(threadKey, skillRoots);
-          const nextRoots = [...new Set([...threadSkillRoots.values()].flat())].toSorted();
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+        ) =>
+          runtimePolicy.cwd == null
+            ? `thread:${threadKey}`
+            : `cwd:${pathService.resolve(runtimePolicy.cwd)}`;
+        const pruneUnusedSkillRootScope = (scopeKey: string) => {
+          for (const activeScope of skillScopeByThread.values()) {
+            if (activeScope === scopeKey) return false;
+          }
+          return skillRootsByScope.delete(scopeKey);
+        };
+        const dropThreadSkillRoots = (nativeThreadId: string, appThreadId?: string | null) => {
+          let changed = false;
+          for (const key of [
+            appThreadId ?? appThreadByNativeThread.get(nativeThreadId),
+            nativeThreadId,
+          ]) {
+            if (key == null) continue;
+            const prevScope = skillScopeByThread.get(key);
+            if (prevScope === undefined) continue;
+            skillScopeByThread.delete(key);
+            if (pruneUnusedSkillRootScope(prevScope)) changed = true;
+          }
+          return changed;
+        };
+        const pushExtraSkillRoots = Effect.fn("CodexAdapter.pushExtraSkillRoots")(function* () {
+          if (retired || extraSkillRootsUnsupported) return;
+          const nextRoots = [...new Set([...skillRootsByScope.values()].flat())].toSorted();
           const nextKey = nextRoots.join("\0");
           if (
             (lastSentSkillRootsKey === undefined && nextRoots.length === 0) ||
@@ -2708,6 +2723,35 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                   ),
                 ),
+            }),
+          );
+        });
+        const syncExtraSkillRoots = Effect.fn("CodexAdapter.syncExtraSkillRoots")(function* (
+          threadKey: string,
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined,
+        ) {
+          if (runtimePolicy === undefined || extraSkillRootsUnsupported) return;
+          const skillRoots = (yield* Effect.forEach(
+            runtimePolicy.workspace?.folders ?? [],
+            (folder) => {
+              const dir = pathService.join(folder.path, ".agents", "skills");
+              return fileSystem.exists(dir).pipe(
+                Effect.map((ok) => (ok ? [dir] : [])),
+                Effect.orElseSucceed(() => []),
+              );
+            },
+          )).flat();
+          const scopeKey = skillRootScopeKey(threadKey, runtimePolicy);
+          yield* skillRootsPermit.withPermits(1)(
+            Effect.gen(function* () {
+              const prevScope = skillScopeByThread.get(threadKey);
+              skillScopeByThread.set(threadKey, scopeKey);
+              if (prevScope !== undefined && prevScope !== scopeKey) {
+                pruneUnusedSkillRootScope(prevScope);
+              }
+              if (skillRoots.length === 0) skillRootsByScope.delete(scopeKey);
+              else skillRootsByScope.set(scopeKey, skillRoots);
+              yield* pushExtraSkillRoots();
             }),
           );
         });
@@ -6539,6 +6583,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             loadedConfig.delete(payload.threadId);
+            if (dropThreadSkillRoots(payload.threadId)) {
+              yield* skillRootsPermit
+                .withPermits(1)(pushExtraSkillRoots())
+                .pipe(Effect.ignore, Effect.forkIn(scope));
+            }
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
@@ -10319,6 +10368,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
+              }
+              if (dropThreadSkillRoots(nativeThreadId, unloadInput.providerThread.appThreadId)) {
+                yield* skillRootsPermit.withPermits(1)(pushExtraSkillRoots()).pipe(Effect.ignore);
               }
               // No turn/completed arrives for an unloaded thread, so a Stop Codex never
               // confirmed would otherwise keep its turn open for the life of the session.
