@@ -1,5 +1,4 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
@@ -13,13 +12,13 @@ import {
   type PreviewSessionSnapshot,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { useMessages } from "../i18n/messages.ts";
+import { formatQueryError } from "./forge.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, serverEnvironment } from "./server.ts";
 
@@ -248,13 +247,7 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
   const refresh = useAtomRefresh(atom);
   const m = useMessages();
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
-  const failure = result._tag === "Failure" ? Cause.squash(result.cause) : null;
-  const error =
-    failure === null
-      ? null
-      : failure instanceof Error
-        ? (errorDisplayMessage(failure, m) ?? failure.message)
-        : String(failure);
+  const error = result._tag === "Failure" ? formatQueryError(result.cause, m) : null;
   const data = AsyncResult.getOrElse(result, () => null);
   return {
     access: data !== null && error === null && Option.isSome(prepared) ? data : null,
