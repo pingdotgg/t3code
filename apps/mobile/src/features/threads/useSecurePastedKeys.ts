@@ -69,6 +69,7 @@ export function useSecurePastedKeys(input: {
     setComposerContextImporting(draftKey, true);
     const storeAll = async () => {
       for (const secret of paste.secrets) {
+        if (operation.signal.aborted) return;
         const result = await storeKey({
           environmentId: input.environmentId,
           input: { threadId: input.threadId, value: secret.value },

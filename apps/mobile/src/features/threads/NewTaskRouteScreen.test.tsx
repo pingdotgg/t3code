@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import { EnvironmentId, ProjectId, WorkspaceRootId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
 
 const environmentId = EnvironmentId.make("env-1");
@@ -43,6 +43,7 @@ const harness = vi.hoisted(() => ({
       }>
     | undefined,
   selectedEnvironmentId: undefined as EnvironmentId | undefined,
+  draftKey: "new-task:live" as string | null,
   hasSecuredKeys: false,
   routeDraft: {
     text: "",
@@ -188,7 +189,8 @@ vi.mock("../../state/use-atom-command", () => ({
 }));
 vi.mock("../../state/use-composer-drafts", () => ({
   retargetSavedNewTaskDraft: vi.fn(),
-  useComposerDraft: () => harness.routeDraft,
+  useComposerDraft: (key: string | null) =>
+    key === null ? { text: "", attachments: [], project: undefined } : harness.routeDraft,
 }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   useRemoteConnectionStatus: () => ({
@@ -225,10 +227,15 @@ vi.mock("./new-task-flow-provider", () => ({
       },
     ],
     selectedEnvironmentId: harness.selectedEnvironmentId ?? environmentId,
+    draftKey: harness.draftKey,
     hasSecuredKeys: harness.hasSecuredKeys,
     setProject: harness.setProject,
   }),
 }));
+
+beforeEach(() => {
+  harness.draftKey = "new-task:live";
+});
 
 import { NewTaskRouteScreen } from "./NewTaskRouteScreen";
 

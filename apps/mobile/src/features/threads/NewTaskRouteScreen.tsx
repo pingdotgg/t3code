@@ -711,7 +711,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                 const hasMultipleProjects = scope.projects.length > 1;
                 const selectionTarget = getProjectScopeSelectionTarget(
                   scope,
-                  selectedEnvironmentId,
+                  lockedEnvironmentId ?? selectedEnvironmentId,
                   connectedEnvironmentIds,
                 );
                 if (Platform.OS === "android") {

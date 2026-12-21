@@ -114,15 +114,11 @@ function runPastedSecretAttempt<InsertAt>({
   setSavingKeysTargetKey(draftKey);
   let began = false;
   const finish = () => {
-    let endError: unknown;
-    let hasEndError = false;
     if (began && end) {
+      // Avoid unhandled rejections from `.finally(finish)` while still releasing the queue.
       try {
         end(draftKey);
-      } catch (error) {
-        endError = error;
-        hasEndError = true;
-      }
+      } catch {}
     }
     savingRef.current = false;
     setSavingKeysTargetKey((current) => (current === draftKey ? null : current));
@@ -148,7 +144,6 @@ function runPastedSecretAttempt<InsertAt>({
         });
       }
     }
-    if (hasEndError) throw endError;
   };
   let promise: Promise<void>;
   try {
