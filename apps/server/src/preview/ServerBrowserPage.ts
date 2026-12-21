@@ -1445,6 +1445,14 @@ export const press = async (
     const frame = await focusedChildFrame(page, remaining);
     if (frame !== null) await focusFrameChain(page, frame, remaining);
   }
+  if (Date.now() >= deadline) {
+    const reason = "The page did not say in time where the focus is, so the key was not pressed.";
+    throw new ServerBrowserOperationError({
+      tag: "PreviewAutomationTimeoutError",
+      message: reason,
+      detail: { reason },
+    });
+  }
   await page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
 };
 
