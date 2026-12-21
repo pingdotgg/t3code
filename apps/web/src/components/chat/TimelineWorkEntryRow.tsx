@@ -84,6 +84,7 @@ import {
   buildToolCallExpandedBody,
   workEntryIconName,
   sliceThoughtPreviewSource,
+  thoughtPreviewDirection,
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
 import { inspectorHasDetail } from "./V2ItemInspector.logic";
@@ -507,6 +508,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? gt("Thinking")
         : gt("Thought")
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
+  const thoughtPreview =
+    isReasoning && !expanded ? sliceThoughtPreviewSource(workEntry.detail ?? previewText) : null;
   const payload = workEntry.structuredPayload;
   const answerPreview = workEntry.questionAnswer
     ? getQuestionAnswerHistory(workEntry.questionAnswer, userInputRequestQuestions(payload), m)
@@ -669,11 +672,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 commandNotice ? "flex" : "truncate",
                 headingClass,
               )}
+              dir={thoughtPreview === null ? undefined : thoughtPreviewDirection(thoughtPreview)}
             >
-              {isReasoning && !expanded ? (
+              {thoughtPreview !== null ? (
                 <ChatMarkdown
                   inline
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
+                  text={thoughtPreview}
                   cwd={ctx.markdownCwd}
                   parseRawHtml={false}
                   extensions={
