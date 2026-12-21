@@ -7,7 +7,8 @@ import * as Schema from "effect/Schema";
  */
 export const WORK_UPDATE_TOKEN_ROUTE = "/api/trucode/work-updates/token";
 
-export const WorkUpdatePlatform = Schema.Literals(["mac", "linux"]);
+/** The add-on asks on every platform; desktop Work builds (and their feed) are mac and Linux only. */
+export const WorkUpdatePlatform = Schema.Literals(["mac", "linux", "windows"]);
 export type WorkUpdatePlatform = typeof WorkUpdatePlatform.Type;
 
 export const WorkUpdateArch = Schema.Literals(["arm64", "x64"]);

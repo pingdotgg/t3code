@@ -17,6 +17,7 @@ import {
   type AddonExpectation,
   type AddonManifest,
   type AddonWebFile,
+  type WorkUpdatePlatform,
   isBuildExtension,
   verifyAddonFiles,
   verifyAddonManifest,
@@ -822,8 +823,11 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
 
 // ── The private channel ─────────────────────────────────────────────────────────────────────────
 
-const platformOf = (platform: NodeJS.Platform): "mac" | "linux" | undefined =>
-  platform === "darwin" ? "mac" : platform === "linux" ? "linux" : undefined;
+const PLATFORMS: Partial<Record<NodeJS.Platform, WorkUpdatePlatform>> = {
+  darwin: "mac",
+  linux: "linux",
+  win32: "windows",
+};
 const archOf = (arch: NodeJS.Architecture): "arm64" | "x64" | undefined =>
   arch === "arm64" || arch === "x64" ? arch : undefined;
 
@@ -882,7 +886,7 @@ const feedStatusKind = (
 /** A grant from TruSphere, asked for again once when it answers 401. */
 const issueGrant = Effect.fn("AddonLoader.issueGrant")(function* (truhubVersion: string) {
   const tokens = yield* WorkUpdateToken.WorkUpdateToken;
-  const platform = platformOf(yield* HostProcess.Platform);
+  const platform = PLATFORMS[yield* HostProcess.Platform];
   const arch = archOf(yield* HostProcess.Architecture);
   if (platform === undefined || arch === undefined) {
     return yield* new AddonFetchFailure({ kind: "offline", detail: "unsupported platform" });
