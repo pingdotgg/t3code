@@ -9,6 +9,10 @@ export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefi
   return item?.type === "user_input_request" ? item.questions : undefined;
 }
 
+export function noneSelectedLabel(resolve: M = mSource) {
+  return resolve(msg("None selected"));
+}
+
 export function getQuestionAnswerHistory(
   answer: UserInputAttachmentAnswerPayload,
   questions: ReturnType<typeof userInputRequestQuestions>,
@@ -18,7 +22,7 @@ export function getQuestionAnswerHistory(
     ({ noneSelected, optional, ...entry }) => ({
       ...entry,
       text: noneSelected
-        ? resolve(msg("None selected"))
+        ? noneSelectedLabel(resolve)
         : optional && !entry.text && entry.attachments.length === 0
           ? resolve(msg("Skipped"))
           : entry.text,

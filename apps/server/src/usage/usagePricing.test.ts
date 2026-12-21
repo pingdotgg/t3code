@@ -5,6 +5,7 @@ import {
   createOverrideRateTable,
   lookupRate,
   parseRateTable,
+  priceUsageWithCacheSavings,
   priceUsage,
   sameRateTable,
 } from "./usagePricing.ts";
@@ -32,6 +33,34 @@ describe("usage pricing", () => {
     totals,
     reportedCostUsd,
     speed,
+  });
+
+  it("keeps cache savings unknown when the cache read price is unpublished", () => {
+    const unpublished = parseRateTable({ "example-model": rate(1e-6) });
+    const fullPrice = parseRateTable({ "example-model": rate(1e-6, 1e-6) });
+    expect(priceUsageWithCacheSavings(unpublished, record("example-model", 2))).toMatchObject({
+      costUsd: 2,
+      cacheSavingsUsd: null,
+    });
+    expect(priceUsageWithCacheSavings(unpublished, record("example-model"))).toMatchObject({
+      costUsd: 8,
+      cacheSavingsUsd: null,
+    });
+    expect(priceUsageWithCacheSavings(fullPrice, record("example-model")).cacheSavingsUsd).toBe(0);
+    expect(sameRateTable(unpublished, fullPrice)).toBe(false);
+  });
+
+  it("merges aliases that differ only in whether the cache read price is published", () => {
+    for (const document of [
+      { "provider-a/mixed": rate(1e-6), "provider-b/mixed": rate(1e-6, 1e-6) },
+      { "provider-b/mixed": rate(1e-6, 1e-6), "provider-a/mixed": rate(1e-6) },
+    ]) {
+      expect(priceUsageWithCacheSavings(parseRateTable(document), record("mixed"))).toMatchObject({
+        costUsd: 8,
+        costSource: "modelPriced",
+        cacheSavingsUsd: null,
+      });
+    }
   });
 
   it("uses custom token rates ahead of public and provider-reported costs", () => {
@@ -283,6 +312,48 @@ describe("usage pricing", () => {
     );
   });
 
+  it("prices a name LiteLLM lists only as alias_of at its target's rate", () => {
+    const table = parseRateTable({
+      "gemini/gemini-4-helium": { alias_of: "gemini/gemini-helium" },
+      "gemini/gemini-helium": rate(1.5e-6, 1.5e-7),
+    });
+
+    const target = lookupRate(table, "gemini/gemini-helium");
+    expect(target).not.toBeNull();
+    expect(lookupRate(table, "gemini/gemini-4-helium")).toEqual(target);
+    expect(lookupRate(table, "gemini-4-helium")).toEqual(target);
+  });
+
+  it("leaves a bare name unpriced when an alias points at one of its conflicting entries", () => {
+    const table = parseRateTable({
+      "provider-a/example-model": rate(1),
+      "provider-b/example-model": rate(2),
+      "provider-c/example-model": { alias_of: "provider-a/example-model" },
+    });
+
+    expect(lookupRate(table, "provider-c/example-model")).toEqual(
+      lookupRate(table, "provider-a/example-model"),
+    );
+    expect(lookupRate(table, "example-model")).toBeNull();
+  });
+
+  it("keeps a priced entry's bare name when aliases of it point at other prices", () => {
+    const table = parseRateTable({
+      "fireworks_ai/routers/kimi-latest": rate(2e-6),
+      "azure_ai/kimi-latest": { alias_of: "azure_ai/kimi-k3" },
+      "azure_ai/kimi-k3": rate(3e-6),
+      "together_ai/kimi-latest": { alias_of: "together_ai/kimi-k3" },
+      "together_ai/kimi-k3": rate(4e-6),
+    });
+
+    expect(lookupRate(table, "kimi-latest")).toEqual(
+      lookupRate(table, "fireworks_ai/routers/kimi-latest"),
+    );
+    expect(lookupRate(table, "azure_ai/kimi-latest")).toEqual(
+      lookupRate(table, "azure_ai/kimi-k3"),
+    );
+  });
+
   it("prices a bare name at the model maker's rate when a reseller marks it up", () => {
     const reseller = { "kyma/gemini-4-argon": rate(5.4e-6) };
     const makers = {
@@ -297,6 +368,36 @@ describe("usage pricing", () => {
       const table = parseRateTable(document);
       expect(lookupRate(table, "gemini-4-argon")).toEqual(
         lookupRate(table, "gemini/gemini-4-argon"),
+      );
+    }
+  });
+
+  it("prices Z.AI, Moonshot and MiniMax bare names at the maker's rate when resellers disagree", () => {
+    const resellers = {
+      "kyma/glm-5.3": rate(1.178e-6),
+      "together_ai/zai-org/GLM-5.3": rate(1.26e-6),
+      "kyma/kimi-k3.1-pro": rate(2.7e-6),
+      "azure_ai/kimi-k3.1-pro": rate(2.3e-6),
+      "kyma/minimax-m3.1-flash": rate(2.025e-7),
+      "refuseless/minimax-m3.1-flash": rate(5e-8),
+    };
+    const makers = {
+      "zai/glm-5.3": rate(1.4e-6),
+      "moonshot/kimi-k3.1-pro": rate(2e-6),
+      "minimax/MiniMax-M3.1-Flash": rate(1.5e-7),
+    };
+
+    for (const document of [
+      { ...resellers, ...makers },
+      { ...makers, ...resellers },
+    ]) {
+      const table = parseRateTable(document);
+      expect(lookupRate(table, "glm-5.3")).toEqual(lookupRate(table, "zai/glm-5.3"));
+      expect(lookupRate(table, "kimi-k3.1-pro")).toEqual(
+        lookupRate(table, "moonshot/kimi-k3.1-pro"),
+      );
+      expect(lookupRate(table, "minimax-m3.1-flash")).toEqual(
+        lookupRate(table, "minimax/MiniMax-M3.1-Flash"),
       );
     }
   });
