@@ -418,6 +418,13 @@ function launchdManager(input: {
   const unitPath = launchdPlistPath(input.path, input.homeDir);
   const domainTarget = `gui/${input.uid}`;
   const serviceTarget = `${domainTarget}/${BOOT_SERVICE_LAUNCHD_LABEL}`;
+  const enable = {
+    // A persisted `launchctl disable` override refuses bootstrap; clear it.
+    step: "enabling the launch agent",
+    command: "launchctl",
+    args: ["enable", serviceTarget],
+    optional: true,
+  };
   // Unloaded jobs may reject bootout/enable. Bootstrap starts RunAtLoad/KeepAlive jobs; kickstart would restart them.
   return {
     kind: "launchd",
@@ -438,13 +445,7 @@ function launchdManager(input: {
       },
     ],
     activate: [
-      // A persisted `launchctl disable` override refuses bootstrap; clear it.
-      {
-        step: "enabling the launch agent",
-        command: "launchctl",
-        args: ["enable", serviceTarget],
-        optional: true,
-      },
+      enable,
       {
         step: "starting the service",
         command: "launchctl",
@@ -458,6 +459,18 @@ function launchdManager(input: {
         args: ["bootstrap", domainTarget, unitPath],
       },
     ],
+    // Stopping the agent from inside it kills the caller before bootstrap runs.
+    // `kickstart -k` replaces the loaded agent atomically inside launchd without unloading it.
+    handoff: {
+      prepare: [enable],
+      restart: [
+        {
+          step: "restarting the service",
+          command: "launchctl",
+          args: ["kickstart", "-k", serviceTarget],
+        },
+      ],
+    },
     // Persisted launchctl disable overrides would block reinstall.
     deactivate: [
       {
@@ -890,9 +903,11 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   // Root under sudo must not reach or start a separate root service.
   const rootUnderSudo =
     uid === 0 && (yield* Config.String("SUDO_USER").pipe(Config.withDefault(""))) !== "";
-  const runningInsideService = [BOOT_SERVICE_UNIT_FILE, BOOT_SERVICE_TASK_FILE].includes(
-    yield* Config.String(SERVICE_UNIT_ENV).pipe(Config.withDefault("")),
-  );
+  const runningInsideService = [
+    BOOT_SERVICE_UNIT_FILE,
+    BOOT_SERVICE_PLIST_FILE,
+    BOOT_SERVICE_TASK_FILE,
+  ].includes(yield* Config.String(SERVICE_UNIT_ENV).pipe(Config.withDefault("")));
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const processRunner = yield* ProcessRunner.ProcessRunner;
@@ -1530,10 +1545,14 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       );
       return { ...planForUnit(unit), handedOff: true };
     }
-    // Task Scheduler restarts the task itself, so the files are written as for a deferred
-    // restart while this launcher keeps running, then the restart is handed to the manager.
+    // Task Scheduler and launchd restart the installed service in place, so write the files as for
+    // a deferred restart while this launcher keeps running, then hand the restart to the manager.
     const handoff =
-      installed && start && runningInsideService && manager.kind === "schtasks"
+      installed &&
+      start &&
+      runningInsideService &&
+      manager.handoff !== undefined &&
+      (manager.kind === "schtasks" || (manager.kind === "launchd" && (yield* launchdJobLoaded)))
         ? manager.handoff
         : undefined;
     if (installed && start && handoff === undefined) {
@@ -1671,7 +1690,11 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     }
     // Writes no state, and the launcher lets an update transition in flight
     // finish before the queued stop tears it down.
-    if (runningInsideService && manager.handoff !== undefined) {
+    if (
+      runningInsideService &&
+      manager.handoff !== undefined &&
+      (manager.kind !== "launchd" || (yield* launchdJobLoaded))
+    ) {
       yield* handOffRestart(manager.handoff);
       return "queued" as const;
     }

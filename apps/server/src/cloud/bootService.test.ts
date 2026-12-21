@@ -133,12 +133,14 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         command === "systemctl --user disable --now t3code.service" ||
         command === "systemctl --user restart --no-block t3code.service" ||
         command.startsWith("launchctl bootout --wait ") ||
+        command.startsWith("launchctl kickstart -k ") ||
         (input.command === SCHTASKS && input.args[0] === "/End")
       ) {
         markersAtStop.push(yield* fs.exists(marker));
       }
       if (
         command === "systemctl --user daemon-reload" ||
+        command.startsWith("launchctl enable ") ||
         (input.command === SCHTASKS && input.args[0] === "/Create")
       ) {
         markersAtPreparation.push(yield* fs.exists(marker));
@@ -176,7 +178,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       if (
         !failed &&
         (command.startsWith("systemctl --user restart ") ||
-          command.startsWith("launchctl bootstrap "))
+          command.startsWith("launchctl bootstrap ") ||
+          command.startsWith("launchctl kickstart -k "))
       ) {
         control.active = true;
       }
@@ -307,7 +310,11 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 ...(insideService
                   ? {
                       T3_BOOT_SERVICE_UNIT:
-                        platform === "win32" ? "t3code-task.xml" : "t3code.service",
+                        platform === "win32"
+                          ? "t3code-task.xml"
+                          : platform === "darwin"
+                            ? "com.t3tools.t3code.service.plist"
+                            : "t3code.service",
                     }
                   : {}),
                 ...(underSudo ? { SUDO_USER: "julius" } : {}),
@@ -1299,6 +1306,74 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(yield* fs.exists(relayMarker)).toBe(false);
       expect(markersAtPreparation.at(-1)).toBe(false);
       expect(markersAtStop).toEqual([true, true]);
+    }),
+  );
+
+  it.effect("hands an in-service install and restart to launchd on macOS", () =>
+    Effect.gen(function* () {
+      const {
+        service,
+        fs,
+        baseDir,
+        statePath,
+        commands,
+        control,
+        makeService,
+        markersAtStop,
+        markersAtPreparation,
+      } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const plan = yield* service.install();
+      const inside = yield* makeService(undefined, "1.2.4", undefined, true);
+      const target = `gui/501/${BootService.BOOT_SERVICE_LAUNCHD_LABEL}`;
+      const relayMarker = path.join(plan.baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
+      const handoff = [
+        `launchctl print ${target}`,
+        `launchctl enable ${target}`,
+        `launchctl kickstart -k ${target}`,
+      ];
+      commands.length = 0;
+
+      expect(yield* inside.install()).toMatchObject({ handedOff: true, logPath: plan.logPath });
+      expect(commands.filter((command) => command.startsWith("launchctl "))).toEqual(handoff);
+      expect(parseServiceState(yield* fs.readFileString(statePath))?.activeVersion).toBe("1.2.4");
+      expect(
+        (yield* fs.readFileString(
+          path.join(baseDir, "runtime", "launcher", ".install-complete"),
+        )).trim(),
+      ).toBe("1.2.4");
+      expect(
+        yield* fs.readFileString(path.join(plan.baseDir, "runtime", SERVICE_RESTART_PENDING_FILE)),
+      ).toBe("1.2.4\n");
+
+      expect(markersAtStop).toEqual([true]);
+      expect(yield* fs.exists(relayMarker)).toBe(true);
+      yield* fs.remove(relayMarker);
+
+      commands.length = 0;
+      expect(yield* inside.restart).toBe("queued");
+      expect(commands).toEqual(handoff);
+      expect(markersAtStop).toEqual([true, true]);
+      expect(yield* fs.exists(relayMarker)).toBe(true);
+      yield* fs.remove(relayMarker);
+      expect(markersAtPreparation).not.toContain(true);
+
+      control.failCommand = `launchctl kickstart -k ${target}`;
+      expect((yield* inside.restart.pipe(Effect.flip))._tag).toBe("BootServiceCommandError");
+      expect(yield* fs.exists(relayMarker)).toBe(false);
+      control.failCommand = undefined;
+
+      // Fall back to bootstrap if the agent was already unloaded despite the inherited env var.
+      control.active = false;
+      commands.length = 0;
+      expect(yield* inside.restart).toBe("restarted");
+      expect(commands).toEqual([
+        `launchctl print ${target}`,
+        `launchctl bootout --wait ${target}`,
+        `launchctl enable ${target}`,
+        `launchctl bootstrap gui/501 ${plan.unitPath}`,
+      ]);
+      expect(control.active).toBe(true);
     }),
   );
 
