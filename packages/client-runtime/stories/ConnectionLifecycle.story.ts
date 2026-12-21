@@ -586,6 +586,42 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("dials immediately when re-enabling a resting tailnet environment", () => {
+    const peer = Story.Host.define("env-tailnet-reenable", {
+      label: "Re-enabled tailnet peer",
+      httpBaseUrl: "http://100.101.102.99:3773",
+    });
+    let requestsBeforeEnable = 0;
+    return Story.make({ name: "tailnet-reenable-dials", hosts: [peer] })(
+      Story.Host.setHttpSilent(peer, true),
+      Story.Client.registerBearer(peer),
+      ...Array.from({ length: 6 }, () => Story.advance("5 seconds")),
+      Story.Client.expectPhase(peer, "backoff"),
+      Story.Client.setEnabled(peer, false),
+      Story.Client.awaitPhase(peer, "available"),
+      Story.do("record descriptor requests before re-enable", (state) => {
+        requestsBeforeEnable = state
+          .host(peer)
+          .httpRequests.filter(
+            (request) => request.pathname === "/.well-known/t3/environment",
+          ).length;
+        expect(requestsBeforeEnable).toBeGreaterThan(0);
+      }),
+      Story.Host.setHttpSilent(peer, false),
+      Story.Client.setEnabled(peer, true),
+      Story.advance("1 second"),
+      Story.do("verify immediate dial on re-enable", (state) => {
+        const requestsAfterEnable = state
+          .host(peer)
+          .httpRequests.filter(
+            (request) => request.pathname === "/.well-known/t3/environment",
+          ).length;
+        expect(requestsAfterEnable).toBeGreaterThan(requestsBeforeEnable);
+      }),
+      Story.Client.awaitConnected(peer),
+    );
+  });
+
   it.effect(
     "blocks publish-only relay alone but backs off transiently alongside silent LAN",
     () => {

@@ -2212,10 +2212,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Effect.forkScoped,
   );
 
-  const connect = Ref.update(intent, (current) => ({
-    ...current,
-    desired: true,
-  })).pipe(
+  const connect = forgetUnansweredRoutes.pipe(
+    Effect.andThen(
+      Ref.update(intent, (current) => ({
+        ...current,
+        desired: true,
+      })),
+    ),
     Effect.andThen(signal({ _tag: "ConnectRequested" })),
     Effect.withSpan("EnvironmentSupervisor.connect"),
   );
