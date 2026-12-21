@@ -6242,6 +6242,35 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
   );
 
   it.effect.each([
+    { name: "without an HTTP status", apiErrorStatus: undefined },
+    { name: "with HTTP 429", apiErrorStatus: 429 },
+  ])(
+    "does not treat the 1M context credits requirement as a usage limit $name",
+    ({ apiErrorStatus }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const result =
+          "API Error: Usage credits required for 1M context · turn on usage credits at https://claude.ai/settings/usage?from=cc_cli_limit_message (they take effect in a new session)";
+        yield* h.startTurn("Continue.");
+        yield* h.claude.emitAll([
+          F.rateLimit({ status: "rejected", rateLimitType: "overage", resetsAt: 1798761600 }),
+          F.assistantError("rate_limit"),
+          F.result({
+            result,
+            isError: true,
+            terminalReason: "api_error",
+            ...(apiErrorStatus === undefined ? {} : { apiErrorStatus }),
+          }),
+        ]);
+        const terminal = yield* h.awaitTerminal(1);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "provider_error");
+        assert.include(terminal.failure.message, "Usage credits required for 1M context");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
     { name: "503 cooldown", status: 503, cooldown: "4m 6s", seconds: 246, proxy: false },
     {
       name: "503 overloaded_error non-limit",
