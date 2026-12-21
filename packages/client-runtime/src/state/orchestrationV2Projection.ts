@@ -160,73 +160,6 @@ function upsertEntity<T extends Identified>(items: ReadonlyArray<T>, item: T): R
   return replaceById(items, index, item);
 }
 
-type VisibleRows = OrchestrationV2ThreadProjection["visibleTurnItems"];
-// Visible rows of a prefix by source item id (last match), plus the highest
-// local ordinal a new row must exceed to append, or null when a position needs
-// renumbering. Appends and same-row replacements keep both true.
-type RowPrefix = IdPrefix & { readonly appendAfter: number | null };
-
-const rowPrefixes = new WeakMap<VisibleRows, RowPrefix>();
-
-function rowPrefix(rows: VisibleRows): RowPrefix | undefined {
-  if (rows.length < MIN_INDEXED_LENGTH) return undefined;
-  const cached = rowPrefixes.get(rows);
-  if (cached !== undefined && rows.length - cached.length <= MAX_UNINDEXED_SUFFIX) return cached;
-  const indexes = new Map<unknown, number>();
-  let appendAfter: number | null = Number.NEGATIVE_INFINITY;
-  for (let index = 0; index < rows.length; index += 1) {
-    const row = rows[index]!;
-    indexes.set(row.sourceItemId, index);
-    if (appendAfter === null) continue;
-    if (row.position !== index) appendAfter = null;
-    else if (row.visibility === "local") appendAfter = Math.max(appendAfter, row.item.ordinal);
-  }
-  const prefix = { indexes, length: rows.length, appendAfter };
-  rowPrefixes.set(rows, prefix);
-  return prefix;
-}
-
-function shareRowPrefix(rows: VisibleRows, next: VisibleRows): VisibleRows {
-  const prefix = rowPrefixes.get(rows);
-  if (prefix !== undefined) rowPrefixes.set(next, prefix);
-  return next;
-}
-
-// The row showing `item` (-1 when none), and whether a new row for it can
-// append without the ordering pass: it is later than every local row and no
-// position needs renumbering.
-function findVisibleRow(
-  rows: VisibleRows,
-  item: OrchestrationV2TurnItem,
-): { readonly index: number; readonly canAppend: boolean } {
-  let canAppend = true;
-  const scan = (from: number, end: number) => {
-    for (let index = from; index >= end; index -= 1) {
-      const row = rows[index]!;
-      if (row.sourceItemId === item.id) return index;
-      if (
-        row.position !== index ||
-        (row.visibility === "local" && row.item.ordinal >= item.ordinal)
-      ) {
-        canAppend = false;
-      }
-    }
-    return -1;
-  };
-  // Streamed updates land on the newest rows, so check those before any index.
-  const tailEnd = Math.max(0, rows.length - STREAMED_TAIL);
-  const inTail = scan(rows.length - 1, tailEnd);
-  if (inTail !== -1) return { index: inTail, canAppend };
-  const prefix = rowPrefix(rows);
-  if (prefix === undefined) return { index: scan(tailEnd - 1, 0), canAppend };
-  const inSuffix = scan(tailEnd - 1, prefix.length);
-  if (inSuffix !== -1) return { index: inSuffix, canAppend };
-  const index = prefix.indexes.get(item.id) ?? -1;
-  if (index !== -1) return { index, canAppend };
-  const { appendAfter } = prefix;
-  return { index, canAppend: canAppend && appendAfter !== null && appendAfter < item.ordinal };
-}
-
 // The server's reasoning preview is the settled text with whitespace collapsed, cut with `…`.
 // A mismatch means the provider corrected the text, so prior streamed text is stale.
 function reasoningPreviewMatches(preview: string, text: string): boolean {
@@ -331,7 +264,9 @@ function shouldDropMissingPartialTurnItem(
   ) {
     return false;
   }
-  if (findVisibleRow(projection.visibleTurnItems, item).index !== -1) return false;
+  if (projection.visibleTurnItems.some((row) => row.sourceItemId === item.id)) {
+    return false;
+  }
   if (item.runId === null) {
     return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
   }
@@ -371,7 +306,23 @@ function upsertVisibleTurnItem(
   latestLocalTurnOrdinal: number | null | undefined,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
-  const { index, canAppend } = findVisibleRow(rows, item);
+  // Streamed updates land on the newest rows. Item ids are unique, so the
+  // search can start there.
+  let index = rows.length - 1;
+  // The same scan checks whether a new item can append without the ordering
+  // pass: it is later than every local row and no position needs renumbering.
+  let canAppend = true;
+  while (index >= 0) {
+    const row = rows[index]!;
+    if (row.sourceItemId === item.id) break;
+    if (
+      row.position !== index ||
+      (row.visibility === "local" && row.item.ordinal >= item.ordinal)
+    ) {
+      canAppend = false;
+    }
+    index -= 1;
+  }
   const next = {
     position: 0,
     visibility: "local" as const,
@@ -387,10 +338,7 @@ function upsertVisibleTurnItem(
   ) {
     if (previous.item === item) return rows;
     if (previous.item.ordinal === item.ordinal) {
-      return shareRowPrefix(
-        rows,
-        replaceProjectionArrayItem(rows, index, { ...next, position: previous.position }),
-      );
+      return replaceProjectionArrayItem(rows, index, { ...next, position: previous.position });
     }
   }
   if (
@@ -400,9 +348,7 @@ function upsertVisibleTurnItem(
   ) {
     return rows;
   }
-  if (index === -1 && canAppend) {
-    return shareRowPrefix(rows, [...rows, { ...next, position: rows.length }]);
-  }
+  if (index === -1 && canAppend) return [...rows, { ...next, position: rows.length }];
   // The item goes before the first later local row, as if its old row were
   // removed first. Inserts, reorders, and inherited-to-local changes need
   // this ordering pass; replacements above preserve every other row.
@@ -756,10 +702,10 @@ function applyTurnItemTextDelta(
       ) {
         return {
           ...next,
-          visibleTurnItems: shareRowPrefix(
-            rows,
-            replaceProjectionArrayItem(rows, visibleIndex, { ...row, item: nextItem }),
-          ),
+          visibleTurnItems: replaceProjectionArrayItem(rows, visibleIndex, {
+            ...row,
+            item: nextItem,
+          }),
         };
       }
       break;
