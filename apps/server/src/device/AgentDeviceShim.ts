@@ -171,7 +171,12 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
 // agent-device 0.21.31 refuses some bound flags per command; connect/disconnect/auth/daemon would
 // replace T3's connection; device status reads this machine's claims. It reports a sandboxed shell and a
 // dropped tunnel alike, so check first, at --daemon-base-url if given, as agent-device prefers it.
-const launcherSource = (node: string, entryPath: string, boundArgs: ReadonlyArray<string>) =>
+const launcherSource = (
+  node: string,
+  entryPath: string,
+  boundArgs: ReadonlyArray<string>,
+  platform: NodeJS.Platform,
+) =>
   `import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -235,8 +240,17 @@ delete env.AGENT_DEVICE_DAEMON_BASE_URL;
 delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
 delete env.AGENT_DEVICE_CONFIG;
 const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: "inherit", env });
-child.on("error", error => { console.error(error.message); process.exitCode = 1; });
-child.on("exit", code => { process.exitCode = code ?? 1; });
+// Stopping the launcher must stop agent-device too, or the child outlives it and keeps the device.
+const forwardedSignals = ["SIGTERM", "SIGINT"];
+const forwardSignal = signal => { if (child.exitCode === null && child.signalCode === null) child.kill(signal); };
+const clearSignalListeners = () => { for (const signal of forwardedSignals) process.off(signal, forwardSignal); };
+for (const signal of forwardedSignals) process.on(signal, forwardSignal);
+child.on("error", error => { clearSignalListeners(); console.error(error.message); process.exitCode = 1; });
+child.on("exit", (code, signal) => {
+  clearSignalListeners();
+  if (signal && ${JSON.stringify(platform)} !== "win32") { process.kill(process.pid, signal); return; }
+  process.exitCode = code ?? 1;
+});
 `;
 
 /** Writes a launcher into `dir` and returns the executable agents run. */
@@ -252,7 +266,10 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   const node = yield* resolveNodeExecutable("Device automation");
   yield* ensureDeviceDirectory(input.stateDir, input.dir);
   const launcherPath = path.join(input.dir, "agent-device-launcher.mjs");
-  yield* fs.writeFileString(launcherPath, launcherSource(node, input.entryPath, input.boundArgs));
+  yield* fs.writeFileString(
+    launcherPath,
+    launcherSource(node, input.entryPath, input.boundArgs, platform),
+  );
   if (platform === "win32") {
     const script = `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nif not exist "${node}" (echo ${STALE_RUNTIME} 1>&2 & exit /b 1)\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${node}" "${launcherPath}" %*\r\n`;
     const scriptPath = path.join(input.dir, "agent-device.cmd");
