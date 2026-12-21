@@ -106,7 +106,9 @@ describe("HTML in native Markdown", () => {
     expect(markdownWithHtml("| Status |\n| --- |\n| A</BR >B |")).toBe(
       "| Status |\n| --- |\n| A&#10;B |",
     );
-    expect(markdownWithHtml("<br-label>New</br-label> release")).toBe("New release");
+    expect(markdownWithHtml("<br-label>New</br-label> release")).toBe(
+      "\\<br-label\\>New\\</br-label\\> release",
+    );
   });
 
   it.each([

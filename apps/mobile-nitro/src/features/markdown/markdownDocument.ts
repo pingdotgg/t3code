@@ -1,7 +1,7 @@
 import {
   markdownHasHtml,
   markdownWithHtml,
-  type MarkdownHtmlWriter,
+  USER_MESSAGE_MARKUP,
 } from "@t3tools/client-runtime/markdown-html";
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
@@ -1022,9 +1022,9 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 );
 
 // Android's renderer does not unescape a destination, so `\&` would stay in the URL.
-const NATIVE_HTML_WRITER: MarkdownHtmlWriter = {
-  destination: (url) => `<${mediaDestination(url)}>`,
-  image: (url, alt) => mediaMarkdown(alt, mediaDestination(url.trim()), "image"),
+const NATIVE_HTML_WRITER = {
+  destination: (url: string) => `<${mediaDestination(url)}>`,
+  image: (url: string, alt: string) => mediaMarkdown(alt, mediaDestination(url.trim()), "image"),
 };
 
 /** The document with its HTML as Markdown, which the native renderer would show as text. */
@@ -1033,15 +1033,21 @@ export const markdownWithNativeHtml = cached((markdown: string): string =>
   markdownWithHtmlImages(markdownWithHtml(markdown, NATIVE_HTML_WRITER)),
 );
 
+const userMessageWithNativeHtml = cached((markdown: string): string =>
+  markdownWithHtmlImages(
+    markdownWithHtml(markdown, { ...NATIVE_HTML_WRITER, markup: USER_MESSAGE_MARKUP }),
+  ),
+);
+
 const HTML_IMAGE = /<img\b/i;
 
 function wholePreparedMarkdown(
   text: string,
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
-  literalHtml?: boolean,
+  userMessage?: boolean,
 ) {
-  const markdown = literalHtml ? markdownWithHtmlImages(text) : markdownWithNativeHtml(text);
+  const markdown = userMessage ? userMessageWithNativeHtml(text) : markdownWithNativeHtml(text);
   return markdownWithMultilineFileLinks(
     nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
     windowsDrivePaths,
@@ -1051,10 +1057,9 @@ function wholePreparedMarkdown(
 function streamedPreparedMarkdown(
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
-  literalHtml?: boolean,
+  userMessage?: boolean,
 ) {
-  const convertsHtml = (block: string) =>
-    HTML_IMAGE.test(block) || (!literalHtml && markdownHasHtml(block));
+  const convertsHtml = (block: string) => HTML_IMAGE.test(block) || markdownHasHtml(block);
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
   const prepared = (block: string) =>
     multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
@@ -1083,7 +1088,7 @@ function streamedPreparedMarkdown(
       convertsHtml(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-      return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths, literalHtml);
+      return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths, userMessage);
     }
     return blocks.finished.markdown + prepared(blocks.tail).markdown;
   });
@@ -1093,19 +1098,18 @@ const preparedByOptions = new Map<string, (text: string) => string>();
 
 /**
  * The Markdown the native view is given. Finished blocks of a reply are prepared once as it streams.
- * `literalHtml` leaves every tag but `<img>` as typed: a user's own message, as on web, must not
- * lose a `<Button>` or `<username>` it names.
+ * `userMessage` converts only text formatting, so a prompt keeps the `<div>` or comment it is about.
  */
 export function preparedMarkdown(
   text: string,
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
-  literalHtml = false,
+  userMessage = false,
 ): string {
-  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}:${literalHtml}`;
+  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}:${userMessage}`;
   let prepare = preparedByOptions.get(key);
   if (prepare === undefined) {
-    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths, literalHtml);
+    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths, userMessage);
     preparedByOptions.set(key, prepare);
   }
   return prepare(text);

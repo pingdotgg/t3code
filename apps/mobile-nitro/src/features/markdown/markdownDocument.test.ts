@@ -379,13 +379,16 @@ it.each([true, false])(
 );
 
 it.each([true, false])(
-  "keeps the tags a user typed in their own message (autolinks %s)",
+  "keeps tags that are not formatting as text (autolinks %s)",
   (nativeAutolinks) => {
-    const typed =
-      "Replace <Button> with <IconButton> in Array<string>.\n\nWhat does one<br>two do?";
-    // The same text prepared as a reply first must not answer for the user's message.
-    expect(preparedMarkdown(typed, nativeAutolinks)).not.toBe(typed);
-    expect(preparedMarkdown(typed, nativeAutolinks, undefined, true)).toBe(typed);
+    const named = "Use Array<string>, Set<T>. Replace <Button> with <IconButton>, <username> here.";
+    const kept =
+      "Use Array\\<string\\>, Set\\<T\\>. Replace \\<Button\\> with \\<IconButton\\>, \\<username\\> here.";
+    const text = `${named}\n\nWrap <kbd>K</kbd> in a <div> <!-- why -->`;
+    expect(preparedMarkdown(text, nativeAutolinks)).toBe(`${kept}\n\nWrap K in a \n\n `);
+    expect(preparedMarkdown(text, nativeAutolinks, undefined, true)).toBe(
+      `${kept}\n\nWrap K in a \\<div\\> \\<!-- why --\\>`,
+    );
   },
 );
 

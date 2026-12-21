@@ -106,16 +106,46 @@ function markdownDestination(url: string): string {
   return `<${escaped.replace(/</g, "%3C").replace(/>/g, "%3E").replace(/\|/g, "%7C")}>`;
 }
 
-/** How a link's destination and an image are written, for a renderer that reads escapes its own way. */
+// Formatting that reads the same once its tags are gone.
+const TEXT_MARKUP =
+  "abbr b big br cite code del dfn em i img ins kbd mark q rp rt ruby s samp small strike strong sub sup tt u var";
+
+/** What a user's own message converts. Any other tag or comment there is what they are writing about. */
+export const USER_MESSAGE_MARKUP: ReadonlySet<string> = new Set(TEXT_MARKUP.split(" "));
+
+const DOCUMENT_MARKUP: ReadonlySet<string> = new Set(
+  `!-- a article aside audio blockquote caption center col colgroup dd details div dl dt figcaption figure font footer h1 h2 h3 h4 h5 h6 header hr li ol p picture pre section source span summary table tbody td tfoot th thead tr ul video wbr ${TEXT_MARKUP}`.split(
+    " ",
+  ),
+);
+
+/** How a renderer wants the Markdown written, and which tags are markup rather than text. */
 export interface MarkdownHtmlWriter {
+  readonly markup: ReadonlySet<string>;
   readonly destination: (url: string) => string;
   readonly image: (url: string, alt: string) => string;
 }
 
 const COMMONMARK_WRITER: MarkdownHtmlWriter = {
+  markup: DOCUMENT_MARKUP,
   destination: markdownDestination,
   image: (url, alt) => `![${alt.replace(/[\\[\]&]/g, "\\$&")}](${markdownDestination(url)})`,
 };
+
+// `<Button>` is a component and the `<T>` of `Array<T>` a type; `<br>` and `<BR>` are HTML.
+function isMarkup(tag: string, { markup }: MarkdownHtmlWriter): boolean {
+  if (tag.startsWith("<!--")) return markup.has("!--");
+  const name = /^<\/?([a-z][^\s/>]*)/i.exec(tag)![1]!;
+  const lower = name.toLowerCase();
+  if (name !== lower && (name.length === 1 || name !== name.toUpperCase())) return false;
+  return markup.has(lower);
+}
+
+// Escaped, so that no renderer reads a tag on its own line as an HTML block, which draws nothing.
+function literalTag(tag: string): string {
+  const autolink = /:\/\/|@/.test(tag) && !/\s/.test(tag);
+  return autolink ? tag : tag.replace(/[\\`*~[\]<>|]/g, "\\$&");
+}
 
 const ANCHOR_TAG = /^<\/?a[\s/>]/i;
 
@@ -323,11 +353,14 @@ export function markdownHtmlContent(
   const anchors =
     options.anchors ??
     anchorMarkdown(
-      tags.map((tag) => tag[0]).filter((tag) => ANCHOR_TAG.test(tag)),
+      tags.map((tag) => tag[0]).filter((tag) => ANCHOR_TAG.test(tag) && isMarkup(tag, writer)),
       writer,
     );
   const ruby =
-    options.ruby ?? rubyMarkdown(tags.map((tag) => tag[0]).filter((tag) => RUBY_TAG.test(tag)));
+    options.ruby ??
+    rubyMarkdown(
+      tags.map((tag) => tag[0]).filter((tag) => RUBY_TAG.test(tag) && isMarkup(tag, writer)),
+    );
   // Kept as non-empty parts: reading the end of a `+=`-built string makes V8 copy all of it.
   const result: string[] = [];
   const append = (part: string) => {
@@ -383,6 +416,7 @@ function htmlTagMarkdown(
   writer: MarkdownHtmlWriter,
   options: { readonly inTableCell?: boolean },
 ): string {
+  if (!isMarkup(tag, writer)) return literalTag(tag);
   if (tag.startsWith("<!--")) return "";
   if (RUBY_TAG.test(tag)) return nextReplacement(ruby);
   if (ANCHOR_TAG.test(tag)) {
@@ -421,9 +455,10 @@ export function markdownHasHtml(markdown: string): boolean {
 
 export function markdownWithHtml(
   markdown: string,
-  writer: MarkdownHtmlWriter = COMMONMARK_WRITER,
+  overrides?: Partial<MarkdownHtmlWriter>,
 ): string {
   if (!MAY_HOLD_HTML.test(markdown)) return markdown;
+  const writer = { ...COMMONMARK_WRITER, ...overrides };
   const [, source] = splitLeadingBom(markdown);
   const edits: Array<{ start: number; end: number; content: string }> = [];
   const visit = (node: MarkdownNode, inTableCell: boolean, inLink: boolean) => {
@@ -447,12 +482,12 @@ export function markdownWithHtml(
       : [];
     const anchors = phrasing
       ? anchorMarkdown(
-          siblingTags.filter((tag) => ANCHOR_TAG.test(tag)),
+          siblingTags.filter((tag) => ANCHOR_TAG.test(tag) && isMarkup(tag, writer)),
           writer,
         )
       : undefined;
     const ruby = phrasing
-      ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
+      ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag) && isMarkup(tag, writer)))
       : undefined;
     for (const child of children) {
       const start = child.position?.start.offset;
