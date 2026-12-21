@@ -1,4 +1,4 @@
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   createManagedRelayQueryManager,
   createManagedRelayT3ChatLinkRequest,
@@ -15,6 +15,7 @@ import {
 import {
   createAtomCommandScheduler,
   createRuntimeCommand,
+  revalidateOnMount,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -32,7 +33,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 import { isElectron } from "../env";
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
@@ -119,11 +120,16 @@ function mute(accountId: string, rejectedId?: string) {
   writeLocalStorageValue(muteKey(accountId), mutedUntil, 0, Schema.Finite);
 }
 
+const pollingHostRequests = Atom.family(({ accountId, ms }: { accountId: string; ms: number }) =>
+  managedRelayQueryManager
+    .hostRequestListAtom(accountId)
+    .pipe(revalidateOnMount(ms), Atom.withRefresh(ms)),
+);
+
 export function useHostRequestNotice(accountId: string) {
   const state = useAtomValue(noticeState(accountId));
   const list = managedRelayQueryManager.hostRequestListAtom(accountId);
   const requests = AsyncResult.getOrElse(useAtomValue(list), () => []);
-  const refresh = useAtomRefresh(list);
   const view = useWorkingThreadPopout()?.window;
   const { visible } = useSyncExternalStore(
     (listener) => subscribeDocumentActivity(listener, view),
@@ -131,24 +137,8 @@ export function useHostRequestNotice(accountId: string) {
   );
   const now = secondTick.getSnapshot();
   const notice = hostRequestNotice(state, requests, now);
-  const interval = visible ? hostRequestPollMs(state, notice, now) : null;
-
-  const lastCheck = useRef<number | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- poll the relay only while this window is visible
-  useEffect(() => {
-    if (lastCheck.current === null) lastCheck.current = performance.now();
-    if (!interval) return;
-    let timer: number;
-    const poll = () => {
-      lastCheck.current = performance.now();
-      timer = window.setTimeout(poll, interval);
-      refresh();
-    };
-    const remaining = lastCheck.current + interval - performance.now();
-    if (remaining <= 0) poll();
-    else timer = window.setTimeout(poll, Math.ceil(remaining));
-    return () => window.clearTimeout(timer);
-  }, [interval, refresh]);
+  const ms = hostRequestPollMs(state, notice, now);
+  useAtomMount(visible ? pollingHostRequests({ accountId, ms }) : list);
 
   return {
     notice,
