@@ -231,6 +231,15 @@ describe("readAntigravityUsage", () => {
               ]),
             ),
           ]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            6,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoText(19, "gemini-helium-xhigh"),
+                ...protoBytes(4, [...protoNumber(2, 40), ...protoText(11, "response-helium")]),
+              ]),
+            ),
+          ]);
         }),
       );
       const result = yield* readAntigravityUsage(dir, 0);
@@ -243,6 +252,7 @@ describe("readAntigravityUsage", () => {
           ["gemini-3.5-flash-high", "gemini-3.5-flash"],
           ["gemini-3.8-flash-high", "gemini-3.8-flash"],
           ["gemini-4-neon-h", "gemini-4-neon"],
+          ["gemini-helium-xhigh", "gemini-helium"],
         ],
       );
       const table = parseRateTable({
@@ -250,13 +260,14 @@ describe("readAntigravityUsage", () => {
         "gemini-3.8-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
         "gemini-3.5-flash": { input_cost_per_token: 0.5e-6, output_cost_per_token: 3e-6 },
         "gemini-4-neon": { input_cost_per_token: 2e-6, output_cost_per_token: 12e-6 },
+        "gemini-helium": { input_cost_per_token: 1.5e-6, output_cost_per_token: 7.5e-6 },
       });
       const priced = records(result).map((record) => priceUsage(table, record));
       assert.deepStrictEqual(
         priced.map(({ costSource }) => costSource),
-        Array(5).fill("modelPriced"),
+        Array(6).fill("modelPriced"),
       );
-      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 75e-6, 40e-6].entries()) {
+      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 75e-6, 40e-6, 60e-6].entries()) {
         assert.closeTo(priced[index]!.costUsd, expected, 1e-12);
       }
     }).pipe(Effect.provide(NodeServices.layer)),
