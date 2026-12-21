@@ -6,7 +6,6 @@ import { useGT } from "gt-react";
 import { createContext, use, type KeyboardEvent, type MouseEvent } from "react";
 
 import { contextMenuSourceOf } from "../contextMenuSource";
-import { useOwnerWindow } from "../lib/ownerWindow";
 import { isMacPlatform } from "../lib/utils";
 import { readLocalApi } from "../localApi";
 
@@ -19,13 +18,12 @@ export const SideThreadsOpenContext = createContext(true);
 /**
  * The handlers every row, card and chip that opens a subagent, a side chat or a linked thread
  * shares: click and Enter open it where the setting says, the modifier or a middle click in the
- * other place. Pass `panel: false` to hide the panel action outside pop-outs too.
+ * other place, and the context menu names both. Pass `panel: false` where no panel can show it.
  * Where threads cannot be opened (`SideThreadsOpenContext`) it gives no handlers at all.
  */
 export function useSideThreadTrigger() {
   const gt = useGT();
   const canOpen = use(SideThreadsOpenContext);
-  const view = useOwnerWindow();
   return (open: (intent: SideThreadOpenIntent) => void, options?: { readonly panel?: boolean }) => {
     if (!canOpen) return {};
     const mac = isMacPlatform(navigator.platform);
@@ -51,7 +49,7 @@ export function useSideThreadTrigger() {
         event.preventDefault();
         event.stopPropagation();
         const items = [
-          ...(view !== window || options?.panel === false
+          ...(options?.panel === false
             ? []
             : ([{ id: "panel", label: gt`Open in side panel` }] as const)),
           { id: "main", label: gt`Open in main view` },
