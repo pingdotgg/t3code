@@ -64,17 +64,28 @@ private constructor(
   // A hinted placeholder is an offer the user can take: it shows whole, and an empty draft reports
   // its size, so the composer grows to fit it.
   private fun applyPlaceholder() {
-    editor.hint =
-      if (placeholderHint.isEmpty()) {
-        placeholder
-      } else {
-        SpannableStringBuilder(placeholder).append("\u2002").append(
-          placeholderHint,
-          HintPillSpan,
-          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-        )
-      }
+    editor.hint = if (placeholderHint.isEmpty()) placeholder else hintedPlaceholder(placeholder, placeholderHint)
     reportContentSize()
+  }
+
+  private fun hintedPlaceholder(placeholder: String, hint: String): CharSequence =
+    SpannableStringBuilder(placeholder).append("\u2002").append(hint, HintPillSpan, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+  private fun hintLayout(hint: CharSequence, availableWidth: Int): StaticLayout =
+    StaticLayout.Builder.obtain(hint, 0, hint.length, editor.paint, availableWidth)
+      .setLineSpacing(editor.lineSpacingExtra, editor.lineSpacingMultiplier)
+      .setIncludePad(editor.includeFontPadding)
+      .build()
+
+  // What reportContentSize would send for an empty draft showing this hinted placeholder at `width`.
+  override fun measurePlaceholder(placeholder: String, hint: String, width: Double): ComposerContentSize {
+    val density = editor.resources.displayMetrics.density
+    val availableWidth =
+      (width * density).toInt() - editor.compoundPaddingLeft - editor.compoundPaddingRight
+    if (availableWidth <= 0) return ComposerContentSize(0.0, 0.0)
+    val layout = hintLayout(hintedPlaceholder(placeholder, hint), availableWidth)
+    val singleLineWidth = if (layout.lineCount <= 1) layout.getLineWidth(0) / density.toDouble() else 0.0
+    return ComposerContentSize(singleLineWidth, layout.height / density.toDouble())
   }
 
   /** The hinted placeholder's layout while it shows; TextView keeps its own hint layout private. */
@@ -84,10 +95,7 @@ private constructor(
     if (placeholderHint.isEmpty() || !editor.text.isNullOrEmpty() || hint == null || availableWidth <= 0) {
       return null
     }
-    return StaticLayout.Builder.obtain(hint, 0, hint.length, editor.paint, availableWidth)
-      .setLineSpacing(editor.lineSpacingExtra, editor.lineSpacingMultiplier)
-      .setIncludePad(editor.includeFontPadding)
-      .build()
+    return hintLayout(hint, availableWidth)
   }
 
   override var textColor: String = ""
