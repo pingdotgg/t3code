@@ -249,6 +249,13 @@ function tokenize(
   }> = [];
   // Bare anchors never closed, or closed by a later anchor: each opening tag stays as text.
   const unclosed = new Map<Element, { tag: string; parent: Root | Element }>();
+  // Anchors in SVG, MathML and template content never close one around them, as in
+  // scanRawHtmlAnchors; each scope ends when its element leaves the stack.
+  const scopes: Array<{ element: Element; at: number }> = [];
+  const inScope = () => {
+    while (scopes.length > 0 && stack[scopes.at(-1)!.at] !== scopes.at(-1)!.element) scopes.pop();
+    return svgDepth > 0 || scopes.length > 0;
+  };
   const closeAnchors = () => {
     for (const anchor of anchors.splice(0)) {
       if (!anchor.attributed) unclosed.set(anchor.element, anchor);
@@ -270,7 +277,7 @@ function tokenize(
     // An HTML parser reads `</br>` as `<br>`, without its attributes.
     const endBreak = Boolean(match[1]) && tagName === "br" && svgDepth === 0;
     if (match[1] && !endBreak) {
-      const anchor = tagName === "a" && svgDepth === 0 ? anchors.pop() : undefined;
+      const anchor = tagName === "a" && !inScope() ? anchors.pop() : undefined;
       if (tagName === "p" && openParagraph(stack) < 0) {
         // A stray `</p>` is an empty paragraph to an HTML parser.
         (stack.at(-1)!.children as ElementContent[]).push({
@@ -363,8 +370,9 @@ function tokenize(
     const attributed = !endBreak && Boolean(match[3]?.trim());
     // An anchor closes the open ones, except that a bare one nests in an attributed one until it
     // closes itself.
+    const anchorScoped = tagName === "a" && (inSvg || inScope());
     if (
-      !inSvg &&
+      !anchorScoped &&
       tagName === "a" &&
       anchors.length > 0 &&
       (attributed || !anchors[0]!.attributed)
@@ -401,11 +409,15 @@ function tokenize(
     ) {
       hardBreaks.push({ element, raw: match[0] !== "<br />" });
     }
-    if (tagName === "a" && !inSvg) anchors.push({ element, parent, tag: match[0], attributed });
+    if (tagName === "a" && !anchorScoped)
+      anchors.push({ element, parent, tag: match[0], attributed });
     // The HTML parser ignores `/>` on elements that are not void, such as `<a/>`.
     if (!VOID.has(tagName) && (!match[4] || !inSvg)) {
       stack.push(element);
       if (tagName === "svg") svgDepth++;
+      if (tagName === "math" || tagName === "template") {
+        scopes.push({ element, at: stack.length - 1 });
+      }
     }
     // An HTML parser drops the line ending right after `<pre>` and `<listing>`.
     if (!inSvg && (tagName === "pre" || tagName === "listing")) {
@@ -414,7 +426,9 @@ function tokenize(
   }
   text(html.length);
   closeAnchors();
-  // One pass per outermost placeholder, so a long chain of them moves each child once.
+  // One pass per outermost placeholder, so a long chain of them moves each child once, and one
+  // rebuild per parent, so a long run of sibling placeholders copies the siblings once.
+  const flattened = new Map<Root | Element, Map<ElementContent, ElementContent[]>>();
   for (const [element, { tag, parent }] of unclosed) {
     if (parent.type === "element" && unclosed.has(parent)) continue;
     const flat: ElementContent[] = [{ type: "text", value: tag }];
@@ -432,10 +446,13 @@ function tokenize(
       }
       node.children = [];
     }
-    const siblings = parent.children as ElementContent[];
-    const at = siblings.indexOf(element);
-    // Not `splice(...flat)`: a long chain passes more arguments than a call allows.
-    if (at >= 0) parent.children = siblings.slice(0, at).concat(flat, siblings.slice(at + 1));
+    const flats = flattened.get(parent) ?? new Map<ElementContent, ElementContent[]>();
+    flattened.set(parent, flats.set(element, flat));
+  }
+  for (const [parent, flats] of flattened) {
+    parent.children = (parent.children as ElementContent[]).flatMap(
+      (child) => flats.get(child) ?? [child],
+    );
   }
   normalizeRawTables(root);
   // Words ends each block with a newline; hast from remark has none after the last.

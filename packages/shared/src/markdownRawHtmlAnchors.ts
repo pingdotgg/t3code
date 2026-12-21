@@ -60,7 +60,7 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
       openScopes.set(scope.tag, openScopes.get(scope.tag)! - 1);
       anchors = scope.outer;
     };
-    // A block's end leaves them, as `</p>` leaves foreign content in a browser.
+    // A block's end leaves them, as `</p>` leaves foreign content.
     const leaveScopes = () => {
       while (scopes.length > 0) leaveScope();
     };
@@ -129,7 +129,11 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
       }
       node.children?.forEach(visit);
       if (link && !rawTextTag) closeAnchors();
-      if (block) leaveScopes();
+      if (block) {
+        leaveScopes();
+        // The chat renderers end anchors with their block too, so the next block's text is prose.
+        if (!rawTextTag) closeAnchors();
+      }
     };
 
     if (rawType === "html") {

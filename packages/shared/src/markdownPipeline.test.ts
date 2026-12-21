@@ -736,9 +736,15 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
       links('Use <math> here.\n\nSee <a href="https://e.com">/tmp/x.ts</a> /tmp/y.ts'),
     ).toEqual(["/tmp/y.ts"]);
     expect(links("Wrap it in an <svg> tag.\n\n<a>/tmp/x.ts</a>")).toEqual([]);
+    // An anchor ends with its block, as the chat renderers draw it.
+    expect(links('<a href="https://e.com">one\n\n/tmp/a.ts</a> /tmp/b.ts')).toEqual([
+      "/tmp/a.ts",
+      "/tmp/b.ts",
+    ]);
     // Referenced footnotes render at the end, each closed by its backlink.
     expect(links("See[^1]. <a>\n\n[^1]: [x](https://example.com)\n\n/tmp/a.ts</a>")).toEqual([
       "https://example.com",
+      "/tmp/a.ts",
     ]);
     expect(links("See[^1].\n\n[^1]: <a>/tmp/note.ts</a>")).toEqual([]);
     expect(links("See[^1].\n\n[^1]: <a>/tmp/note.ts")).toEqual(["/tmp/note.ts"]);

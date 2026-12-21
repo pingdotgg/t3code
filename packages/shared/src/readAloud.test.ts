@@ -643,7 +643,7 @@ it("reads a path that is a link's label as written, since the label shows as the
   ).toBe("Use here.\nSee /tmp/x.ts y.ts.");
   expect(
     readAloudText("See[^1]. <a>\n\n[^1]: [x](https://example.com)\n\n/tmp/a.ts</a>", false),
-  ).toBe("See.\nx.\n/tmp/a.ts.");
+  ).toBe("See.\nx.\na.ts.");
   expect(readAloudText("See[^1].\n\n[^1]: <a>/tmp/note.ts", false)).toBe("See.\nnote.ts.");
 });
 
