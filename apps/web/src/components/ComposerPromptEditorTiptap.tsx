@@ -1748,6 +1748,19 @@ function ComposerPromptEditorTiptapInner(
               code: event.code,
               shiftKey: event.key === "Enter" && event.shiftKey,
             };
+            // ProseMirror skips handleKeyDown while composing, so an Enter that leaks past the
+            // IME mid-composition goes unclaimed, letting the browser split the paragraph and
+            // ProseMirror replay that split as a bare Enter that submits the draft.
+            if (
+              event.key === "Enter" &&
+              event.keyCode !== 229 &&
+              event.isComposing &&
+              view.composing
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              return true;
+            }
             // ProseMirror claims every Escape, which hid it from app commands such as stopping a turn.
             if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
               // Some browsers drop isComposing mid-composition; keep that Escape from app commands.

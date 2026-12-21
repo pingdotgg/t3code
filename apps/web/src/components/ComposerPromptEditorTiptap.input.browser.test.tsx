@@ -359,6 +359,79 @@ it("leaves an Escape to the input method while the editor is composing", async (
   expect(reached.every((claimed) => claimed)).toBe(true);
 });
 
+it("keeps a composing Enter from splitting the paragraph or submitting", async () => {
+  const onCommandKeyDown = vi.fn((_key: string, _event: KeyboardEvent) => true);
+  await using screen = await mountEditor("first", true, [], undefined, onCommandKeyDown);
+  const { view } = screen.editor;
+
+  await act(async () => {
+    view.focus();
+    view.dom.dispatchEvent(new CompositionEvent("compositionstart"));
+  });
+  expect(view.composing).toBe(true);
+
+  let leakedEnter: KeyboardEvent | undefined;
+  await act(async () => {
+    const processEnter = new KeyboardEvent("keydown", {
+      key: "Process",
+      code: "Enter",
+      keyCode: 229,
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    expect(view.dom.dispatchEvent(processEnter)).toBe(true);
+
+    const imeEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      code: "Enter",
+      keyCode: 229,
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    expect(view.dom.dispatchEvent(imeEnter)).toBe(true);
+
+    leakedEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      code: "Enter",
+      keyCode: 13,
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    // Left unclaimed, Chromium splits the paragraph and ProseMirror replays it as a bare Enter.
+    if (view.dom.dispatchEvent(leakedEnter)) {
+      const next = document.createElement("p");
+      next.append(document.createElement("br"));
+      view.dom.querySelector("p")!.after(next);
+      window.getSelection()?.collapse(next, 0);
+    }
+  });
+
+  await vi.waitFor(() => expect(view.dom.querySelectorAll("p")).toHaveLength(1));
+  expect(onCommandKeyDown.mock.calls.filter(([key]) => key === "Enter")).toHaveLength(0);
+  expect(leakedEnter?.defaultPrevented).toBe(true);
+  expect(serializeEditorDoc(view.state.doc).value).toBe("first");
+  expect(view.composing).toBe(true);
+
+  await act(async () => {
+    view.dom.dispatchEvent(new CompositionEvent("compositionend", { data: "first" }));
+    view.dom.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        keyCode: 13,
+        isComposing: false,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+
+  expect(onCommandKeyDown.mock.calls.filter(([key]) => key === "Enter")).toHaveLength(1);
+});
+
 it.each([true])(
   "composes an umlaut without wrapping the preedit text (rich text: %s)",
   async (richTextEnabled) => {
