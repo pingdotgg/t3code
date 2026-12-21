@@ -1009,6 +1009,10 @@ function extractUnframedLinks(
   const perlSpacedFile = separatedLine.includes(" line ")
     ? PERL_SPACED_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const shellcheckFile =
+    continues || !separatedLine.startsWith("In ") || !separatedLine.includes(" line ")
+      ? null
+      : SHELLCHECK_FILE_PATTERN.exec(separatedLine);
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1046,6 +1050,7 @@ function extractUnframedLinks(
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (perlSpacedFile?.[0].includes(" ") ? perlSpacedFile : null) ??
+    (shellcheckFile?.[0].includes(" ") ? shellcheckFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
@@ -1122,10 +1127,6 @@ function extractUnframedLinks(
       ? XSLTPROC_FILE_PATTERN.exec(separatedLine)
       : null;
   const codespellFile = CODESPELL_LOCATION_PATTERN.exec(separatedLine);
-  const shellcheckFile =
-    continues || !separatedLine.startsWith("In ") || !separatedLine.includes(" line ")
-      ? null
-      : SHELLCHECK_FILE_PATTERN.exec(separatedLine);
   const chktexFile = separatedLine.includes(" line ")
     ? CHKTEX_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1170,7 +1171,6 @@ function extractUnframedLinks(
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile && roffFile !== spaced ? [roffFile] : []),
       ...(m4File && m4File !== spaced ? [m4File] : []),
-      ...(shellcheckFile ? [shellcheckFile] : []),
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
       ...(cSourceFile ? [cSourceFile] : []),
