@@ -287,6 +287,39 @@ const tabIn =
     />
   );
 
+it("waits for a linked commit missing from cached activity before reading or revealing a diff", async () => {
+  const { environmentId } = setup({ paged: false });
+  const commit = {
+    oid: "a".repeat(40),
+    messageHeadline: "Update a.ts",
+    committedDate: detail.createdAt,
+  };
+  const url = `${detail.url}/commits/${commit.oid}#diff-0d18d4eb377a214157ad45e7ee0f189a2d7370788a483e729c7f269d94cafe41R2`;
+  const settled = vi.fn();
+  const tab = (commits: PullRequestDetailView["commits"], pending: boolean) => (
+    <PullRequestCodeTab
+      scrollerRef={() => {}}
+      environmentId={environmentId}
+      reference={detail}
+      detail={{ ...detail, commits }}
+      commitsPending={pending}
+      selectedCommitOid={commit.oid}
+      onSelectedCommitChange={() => {}}
+      onRefresh={() => {}}
+      revealUrl={url}
+      onRevealSettled={settled}
+    />
+  );
+  await using screen = await render(tab([], true), { container: pagedContainer() });
+  await screen.rerender(tab([{ ...commit, oid: "b".repeat(40) }], true));
+  expect(mocks.diffCommits).toEqual([]);
+  expect(settled).not.toHaveBeenCalled();
+
+  await screen.rerender(tab([commit], false));
+  await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
+  expect(new Set(mocks.diffCommits)).toEqual(new Set([commit.oid]));
+});
+
 it("keeps the diff after a refresh that brings back the same page", async () => {
   const { tab } = setup({ paged: false });
   const container = document.createElement("div");

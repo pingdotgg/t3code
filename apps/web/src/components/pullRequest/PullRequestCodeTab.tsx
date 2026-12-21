@@ -51,7 +51,7 @@ import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
 } from "lucide-react";
-import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import {
@@ -110,7 +110,7 @@ import {
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
 import { pullRequestEnvironment } from "~/state/pullRequests";
-import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { ChatMarkdownAssetImage } from "../chat/ChatMarkdownMedia";
@@ -445,6 +445,7 @@ function PullRequestCodeTab({
   threadRef = null,
   reference,
   detail,
+  commitsPending = false,
   selectedCommitOid,
   onSelectedCommitChange,
   pendingFinding,
@@ -464,6 +465,7 @@ function PullRequestCodeTab({
   threadRef?: ScopedThreadRef | null;
   reference: PullRequestRef;
   detail: PullRequestDetailView;
+  commitsPending?: boolean;
   selectedCommitOid: string | null;
   onSelectedCommitChange: (oid: string | null) => void;
   pendingFinding?: string | null;
@@ -521,9 +523,13 @@ function PullRequestCodeTab({
   }>({ key: "", cursor: null, slices: NO_SLICES });
 
   const referenceKey = pullRequestReviewKey(reference);
-  // A commit opened from the timeline or left selected across a force-push may no longer be
-  // part of the pull request; read it as "All commits" instead of requesting its diff.
-  const selectedCommit = detail.commits.find((entry) => entry.oid === selectedCommitOid);
+  // A link arrives before the panel updates its selection. Keep a draft on All commits
+  // until the user submits or cancels it.
+  const linkCommit = pullRequestLinkCommit(revealUrl);
+  const requestedCommit = draft === null ? (linkCommit ?? selectedCommitOid) : null;
+  const selectedCommit = detail.commits.find((entry) => entry.oid === requestedCommit);
+  // Only fall back to All commits for a missing commit once the activity read settles.
+  const waitingForCommit = commitsPending && requestedCommit !== null && !selectedCommit;
   const commit = selectedCommit?.oid ?? null;
   const scopeKey = JSON.stringify([environmentId, referenceKey, commit]);
   // The panel keeps this mounted across pull requests, so an open composer would otherwise
@@ -561,15 +567,14 @@ function PullRequestCodeTab({
 
   const loadedSlices = sliceState.key === scopeKey ? sliceState.slices : NO_SLICES;
   const cursor = sliceState.key === scopeKey ? sliceState.cursor : null;
+  const diffInput = { ...reference, ...(commit === null ? {} : { commit }) };
+  const firstPage = waitingForCommit
+    ? null
+    : pullRequestEnvironment.diff({ environmentId, input: diffInput });
   const diffQuery = useEnvironmentQuery(
-    pullRequestEnvironment.diff({
-      environmentId,
-      input: {
-        ...reference,
-        ...(cursor === null ? {} : { cursor }),
-        ...(commit === null ? {} : { commit }),
-      },
-    }),
+    firstPage && cursor !== null
+      ? pullRequestEnvironment.diff({ environmentId, input: { ...diffInput, cursor } })
+      : firstPage,
     messages,
   );
   const [appliedPage, setAppliedPage] = useState<{
@@ -623,12 +628,7 @@ function PullRequestCodeTab({
       return { key: scopeKey, cursor, slices: [...slices.slice(0, index), next] };
     });
   }
-  const refreshFirstDiffPage = useAtomRefresh(
-    pullRequestEnvironment.diff({
-      environmentId,
-      input: { ...reference, ...(commit === null ? {} : { commit }) },
-    }),
-  );
+  const { refresh: refreshFirstDiffPage } = useEnvironmentQueryRefresh(firstPage);
   const reviewKey = referenceKey;
   const pendingComments = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
@@ -666,11 +666,11 @@ function PullRequestCodeTab({
     /** The fold key each loaded file was last shown under. */
     readonly shownKeys: ReadonlyMap<string, string>;
   }>({ scope: "", paths: NO_PATHS, shownKeys: new Map() });
-  const withheldPaths = withheldLoads.scope === scopeKey ? withheldLoads.paths : NO_PATHS;
-  const withheldInput = { ...reference, ...(commit === null ? {} : { commit }) };
+  const withheldPaths =
+    !waitingForCommit && withheldLoads.scope === scopeKey ? withheldLoads.paths : NO_PATHS;
   const atomRegistry = useContext(RegistryContext);
   const withheldFileDiff = (path: string) =>
-    pullRequestEnvironment.diff({ environmentId, input: { ...withheldInput, path } });
+    pullRequestEnvironment.diff({ environmentId, input: { ...diffInput, path } });
   const refreshWithheldFiles = useEffectEvent(() => {
     for (const path of withheldPaths) atomRegistry.refresh(withheldFileDiff(path));
   });
@@ -727,7 +727,7 @@ function PullRequestCodeTab({
   } = diffModel(loadedSlices, `pull-request:${scopeKey}:${ignoreWhitespace}`, ignoreWhitespace);
   const withheldResults = useAtomValue(
     withheldFileDiffsAtom(
-      JSON.stringify({ environmentId, input: withheldInput, paths: withheldPaths }),
+      JSON.stringify({ environmentId, input: diffInput, paths: withheldPaths }),
     ),
   );
   // A refetch keeps showing the last patch, whose lines may not exist at the new head.
@@ -1913,12 +1913,8 @@ function PullRequestCodeTab({
   const revealLink = useEffectEvent(() => {
     if (revealUrl === undefined) answeredLink.current = null;
     if (revealUrl === undefined || linkAnchor?.kind !== "diff") return;
-    // The panel selects the link's commit after this tab's effects run, so the files on screen
-    // can still be another commit's.
-    const linkCommit = pullRequestLinkCommit(revealUrl);
-    if ((detail.commits.some((entry) => entry.oid === linkCommit) ? linkCommit : null) !== commit) {
-      return;
-    }
+    if (waitingForCommit || (draft !== null && linkCommit !== null)) return;
+    if (linkCommit === null && commit !== null) return;
     const key = `${scopeKey}:${revealUrl}`;
     if (answeredLink.current === key) return;
     if (
@@ -1959,7 +1955,7 @@ function PullRequestCodeTab({
     // oxlint-disable-next-line react/set-state-in-effect -- revealing unfolds the target and may request the next diff page
     revealLink();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- retries the reveal as diff pages and viewer items arrive
-  }, [revealUrl, pendingLinkPath, canLoadNextSlice, items]);
+  }, [revealUrl, waitingForCommit, draft, pendingLinkPath, canLoadNextSlice, items]);
   const withToolbar = (body: ReactNode) => (
     <div className="flex h-full min-h-0 flex-col">
       {toolbar}
@@ -1989,7 +1985,7 @@ function PullRequestCodeTab({
       )} diff...`}
     />
   );
-  if (diffQuery.isPending && loadedSlices.length === 0) {
+  if (waitingForCommit || (diffQuery.isPending && loadedSlices.length === 0)) {
     return withToolbar(diffLoading);
   }
 
