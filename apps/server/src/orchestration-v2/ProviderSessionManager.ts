@@ -62,6 +62,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+  type McpProviderSessionConfig,
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -596,6 +597,14 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.agentFeedback.mode),
             Effect.orElseSucceed(() => "off" as const),
           );
+      const mcpProjectFor = (settings: ServerSettingsValue, thread: OrchestrationV2AppThread) => ({
+        id: thread.projectId,
+        servers: new Set(
+          Object.entries(
+            settings.projectSettingsOverrides[thread.projectId]?.mcpServers ?? {},
+          ).flatMap(([name, config]) => (config.transport ? [name] : [])),
+        ),
+      });
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
@@ -610,14 +619,7 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
-            const mcpProject = {
-              id: thread.projectId,
-              servers: new Set(
-                Object.entries(
-                  settings.projectSettingsOverrides[thread.projectId]?.mcpServers ?? {},
-                ).flatMap(([name, config]) => (config.transport ? [name] : [])),
-              ),
-            };
+            const mcpProject = mcpProjectFor(settings, thread);
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
               (entry) => entry.enableAgentBrowserAccess !== undefined,
@@ -638,10 +640,7 @@ export const layerWithOptions = (
                     !deviceOverridden &&
                     settings.enableAgentDeviceAccess,
                   // Project tool settings are keyed by id, so they apply without the project.
-                  tools: yield* withEnvironmentReferences(
-                    threadId,
-                    resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
-                  ),
+                  tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
                 };
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
@@ -649,10 +648,7 @@ export const layerWithOptions = (
               mcpProject,
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
-              tools: yield* withEnvironmentReferences(
-                threadId,
-                resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
-              ),
+              tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
             };
           }).pipe(
             Effect.catch((cause) =>
@@ -811,21 +807,12 @@ export const layerWithOptions = (
           );
       /** Labs: points servers T3 signed in to at /mcp/up/<name>; anything else is unchanged. */
       const routeThroughGateway = Effect.fn("ProviderSessionManagerV2.routeThroughGateway")(
-        function* (
-          threadId: ThreadId,
-          providerInstanceId: ProviderInstanceId,
-          credential: {
-            readonly providerSessionId: string;
-            readonly endpoint: string;
-            readonly authorizationHeader: string;
-          },
-          tools: McpProviderSessionTools,
-        ) {
+        function* (credential: McpProviderSessionConfig, tools: McpProviderSessionTools) {
           if (Option.isNone(mcpGateway)) return tools;
           return yield* mcpGateway.value.route({
             enabled: yield* mcpGatewayEnabled,
-            providerInstanceId,
-            threadId,
+            providerInstanceId: credential.providerInstanceId,
+            threadId: credential.threadId,
             credentialId: credential.providerSessionId,
             endpoint: credential.endpoint,
             authorizationHeader: credential.authorizationHeader,
@@ -833,14 +820,40 @@ export const layerWithOptions = (
           });
         },
       );
-      const gatewaySignInRequiredFor = (threadId: ThreadId) =>
-        Option.isNone(mcpGateway)
-          ? {}
-          : {
-              gatewaySignInRequired: (server: string) =>
-                mcpGateway.value.signInRequired(threadId, server),
-            };
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
+      const gatewayHooks = (threadId: ThreadId, fingerprint: string) => {
+        if (Option.isNone(mcpGateway)) return {};
+        const refreshGatewayTools = Effect.fn("ProviderSessionManagerV2.refreshGatewayTools")(
+          function* (
+            thread: OrchestrationV2AppThread,
+          ): Effect.fn.Return<McpProviderSessionConfig | undefined> {
+            const session = yield* mcpSessions.read(threadId);
+            if (!session || Option.isNone(serverSettings)) return session;
+            const settings = yield* serverSettings.value.getSettings.pipe(
+              Effect.orElseSucceed(() => undefined),
+            );
+            if (!settings?.mcpGatewayEnabled) return session;
+            const configured = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+            // Compare before shell expansion and OAuth routing so unchanged turns do neither.
+            if (configured.fingerprint === fingerprint) return session;
+            const tools = yield* withEnvironmentReferences(threadId, configured);
+            const updated = {
+              ...session,
+              mcpProject: mcpProjectFor(settings, thread),
+              ...gatewayHooks(threadId, configured.fingerprint),
+              tools: yield* routeThroughGateway(session, tools),
+            };
+            yield* mcpSessions.set(updated);
+            return updated;
+          },
+          (effect) => mcpPrepareLock.withLock(threadId, effect),
+        );
+        return {
+          gatewaySignInRequired: (server: string) =>
+            mcpGateway.value.signInRequired(threadId, server),
+          refreshGatewayTools,
+        };
+      };
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
         threadId: ThreadId,
@@ -854,8 +867,9 @@ export const layerWithOptions = (
               mcpProject,
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
-              tools,
+              tools: configured,
             } = yield* agentAccessSettings(threadId);
+            const tools = yield* withEnvironmentReferences(threadId, configured);
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
               "orchestration",
               "worktree",
@@ -911,13 +925,8 @@ export const layerWithOptions = (
                   yield* mcpSessions.set({
                     ...existing,
                     mcpProject,
-                    ...gatewaySignInRequiredFor(threadId),
-                    tools: yield* routeThroughGateway(
-                      threadId,
-                      providerInstanceId,
-                      existing,
-                      tools,
-                    ),
+                    ...gatewayHooks(threadId, configured.fingerprint),
+                    tools: yield* routeThroughGateway(existing, tools),
                   });
                 }).pipe(
                   Effect.onInterrupt(() =>
@@ -951,13 +960,8 @@ export const layerWithOptions = (
               ...credential.config,
               subagent,
               mcpProject,
-              ...gatewaySignInRequiredFor(threadId),
-              tools: yield* routeThroughGateway(
-                threadId,
-                providerInstanceId,
-                credential.config,
-                tools,
-              ),
+              ...gatewayHooks(threadId, configured.fingerprint),
+              tools: yield* routeThroughGateway(credential.config, tools),
               hasPendingWake: projectionStore
                 .getThreadRecords(threadId, ["runs", "subagents"])
                 .pipe(
