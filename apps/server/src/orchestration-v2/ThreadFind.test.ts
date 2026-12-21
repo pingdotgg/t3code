@@ -1,5 +1,6 @@
 import { assert, it, describe } from "@effect/vitest";
 import {
+  ChatAttachmentId,
   EventId,
   MessageId,
   PlanId,
@@ -478,6 +479,56 @@ describe("V2 thread find", () => {
         (yield* projection.searchThread({ threadId, query: "Compact it before continuing" }))
           .totalMatches,
         0,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("skips server-appended attachment path lines when searching answered cards", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const card: OrchestrationV2TurnItem = {
+        ...item("question-attach", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("question-attach"),
+        questions: [
+          {
+            id: "q",
+            header: "Pick",
+            question: "Which screen?",
+            options: [{ label: "Alpha", description: "Use alpha." }],
+          },
+        ],
+        questionAnswer: {
+          requestId: "question-attach",
+          answers: {
+            q: [
+              "Selected option",
+              'Attached image "screen.png": "/srv/attachments/thread-answer-1f2e3d4c.png"',
+            ],
+          },
+          attachmentsByQuestionId: {
+            q: [
+              {
+                type: "image",
+                id: ChatAttachmentId.make("thread-answer-1f2e3d4c"),
+                name: "screen.png",
+                mimeType: "image/png",
+                sizeBytes: 12,
+              },
+            ],
+          },
+          questionTextById: { q: "Which screen?" },
+        },
+      };
+      yield* putItems([card]);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "thread-answer-1f2e3d4c" }))
+          .totalMatches,
+        0,
+      );
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "Selected option" })).totalMatches,
+        1,
       );
     }).pipe(Effect.provide(layerTest)),
   );
