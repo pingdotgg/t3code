@@ -2092,3 +2092,31 @@ it("highlights every match find counts in a reply with a rendered formula, in or
   expect(ranges[1]!.range.intersectsNode(formula)).toBe(false);
   expect(ranges[1]!.range.toString()).toBe("x^2");
 });
+
+it.each([
+  { text: "Solve $x^2$ then Solve x^2.", query: "Solve x^2", inFormula: [false] },
+  { text: "$a*b*c$ and `a*b`", query: "a*b", inFormula: [false] },
+  { text: "$$\na*b*c\n$$\n\nthen a*b", query: "a*b", inFormula: [false] },
+  { text: "$x^2$ then x^2.", query: "$x", inFormula: [true] },
+])(
+  "highlights only the formula matches find counts in $text",
+  async ({ text, query, inFormula }) => {
+    setup();
+    settingsOverrides.mathRenderingEnabled = true;
+    await using screen = await render(
+      <div data-timeline-row-id="row">
+        <div data-thread-find-text>
+          <ChatMarkdown cwd="/tmp/project" text={text} />
+        </div>
+      </div>,
+    );
+    await vi.waitFor(() => expect(screen.container.querySelector("svg")).not.toBeNull());
+    const counted = (searchableMessageSegments({ role: "assistant", text, streaming: false }) ?? [])
+      .map((segment) => countThreadSearchOccurrences(segment, query))
+      .reduce((sum, count) => sum + count, 0);
+    const formula = screen.container.querySelector("[data-markdown-math]")!;
+    const ranges = collectThreadFindRanges(screen.container, query);
+    expect(counted).toBe(inFormula.length);
+    expect(ranges.map((match) => match.range.intersectsNode(formula))).toEqual(inFormula);
+  },
+);

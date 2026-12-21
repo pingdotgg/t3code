@@ -1,3 +1,4 @@
+import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
 import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
@@ -23,7 +24,7 @@ interface FindRunNode {
   readonly end: number;
   /** The DOM offset of each character of the node's shown text, when the two differ in length. */
   readonly domOffsets: readonly number[] | null;
-  /** A rendered formula read as its TeX; a match in it covers the whole element. */
+  /** A rendered formula read as its source; a match in it covers the whole element. */
   readonly whole?: true;
 }
 
@@ -72,7 +73,7 @@ function shownText(value: string, collapse: boolean, afterSpace: boolean) {
 /**
  * One element's shown text as runs. A phrase can cross inline elements but not blocks.
  * `collapseSpaces` reads whitespace runs as the one space the browser shows.
- * `formulas` reads a rendered formula as its TeX, which thread find counts in the message text.
+ * `formulas` reads a rendered formula as the text thread find counts for its source.
  */
 export function collectFindRuns(
   scope: Element,
@@ -110,10 +111,15 @@ export function collectFindRuns(
     }
     const element = node.nodeType === 1 ? (node as Element) : null;
     if (formulas && element?.matches(MATH_SELECTOR)) {
-      const tex = (element.querySelector("svg")?.getAttribute("aria-label") ?? "").trim();
-      if (tex.length === 0) return;
+      const source = element.getAttribute("data-math-source");
+      // The server reads a formula's source as plain Markdown, so `$a*b*c$` counts as `$abc$`.
+      const read = source
+        ? (searchableMessageSegments({ role: "assistant", text: source, streaming: false }) ?? [])
+        : [];
+      const formulaText = read.join("");
+      if (formulaText.length === 0) return;
       const start = text.length;
-      text += tex.replace(/\n/g, " ");
+      text += formulaText.replace(/\n/g, " ");
       afterSpace = false;
       nodes.push({ node: element, start, end: text.length, domOffsets: null, whole: true });
       return;

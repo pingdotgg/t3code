@@ -1310,13 +1310,17 @@ const MATH_SCROLL = [
   "in-[.chat-markdown-table-container]:overflow-visible",
 ];
 
-function mathWrapper(svg: Element): Element {
+function mathWrapper(svg: Element, markdown?: string): Element {
   const tex = String(svg.properties.ariaLabel ?? "").trim();
   const display = /display:\s*block/.test(String(svg.properties.style ?? ""));
   // Read aloud tints the formula whose words it is saying by this markdown range.
   const source = svg.position && {
     dataMathStart: svg.position.start.offset,
     dataMathEnd: svg.position.end.offset,
+    // Thread find counts the formula's authored source, read as plain Markdown.
+    ...(markdown !== undefined && {
+      dataMathSource: markdown.slice(svg.position.start.offset, svg.position.end.offset),
+    }),
   };
   return {
     type: "element",
@@ -1342,15 +1346,15 @@ function mathWrapper(svg: Element): Element {
   };
 }
 
-function restoreMath(node: Root | Element, math: Map<string, Element>) {
+function restoreMath(node: Root | Element, math: Map<string, Element>, markdown: string) {
   const children = node.children as ElementContent[];
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
     if (child.type !== "element") continue;
     const id = child.properties.id;
     const svg = typeof id === "string" ? math.get(id.replace(/^user-content-/, "")) : undefined;
-    if (svg) children[index] = mathWrapper(svg);
-    else restoreMath(child, math);
+    if (svg) children[index] = mathWrapper(svg, markdown);
+    else restoreMath(child, math, markdown);
   }
 }
 
@@ -1733,7 +1737,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
     restorePositions({ type: "root", children: [...walk.math.values()] }, insights.toOriginal);
   }
-  if (walk.math.size > 0) restoreMath(hast, walk.math);
+  if (walk.math.size > 0) restoreMath(hast, walk.math, text);
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
   if (extensions.inert) makeInert(hast);
   if (extensions.preview) return flattenPreview(hast, extensions.preview);
