@@ -474,7 +474,8 @@ const openFakeCli = (cli: string) =>
   });
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI process", () => {
-  it.effect("stops an MCP helper outside both the gateway and the CLI process groups", () =>
+  const scopes = HostProcess.Platform.defaultValue() === "linux" ? [false, true] : [false];
+  it.effect.each(scopes)("stops detached MCP helpers (scope missing: %s)", (missingScope) =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli("cat >/dev/null");
       const dir = NodePath.dirname(cli);
@@ -540,6 +541,16 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
             Layer.provide(
               Layer.mergeAll(
                 Layer.succeed(Gateway.McpGateway, gateway),
+                // A login session can start Claude in a scope without being able to join it.
+                Layer.succeed(AgentScope, {
+                  ...AgentScope.defaultValue(),
+                  wrap: ({ command, args }) =>
+                    Effect.succeed({
+                      command,
+                      args,
+                      unit: missingScope ? "t3code-missing.scope" : undefined,
+                    }),
+                }),
                 ServerSettingsService.layerTest({ mcpGatewayEnabled: true }),
                 config,
               ),
@@ -574,6 +585,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         },
         options: {
           cwd: dir,
+          pathToClaudeCodeExecutable: cli,
           env,
           sessionId: "test",
           model: "test",
@@ -587,6 +599,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       yield* route.handle("POST", undefined, Buffer.from('{"method":"initialize","id":1}'));
       yield* Effect.promise(() => started);
       yield* session.close;
+      assert.isDefined(session.exited);
+      yield* session.exited;
+      yield* TestClock.adjust("2 seconds");
       yield* Effect.promise(() => stopped);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );

@@ -12,6 +12,7 @@ import { HttpServerResponse } from "effect/http";
 
 import type * as SpawnWorker from "../process/SpawnWorker.ts";
 import type * as LaunchedChild from "../process/launchedChild.ts";
+import { windowsKillJob, type WindowsKillJob } from "../process/windowsJob.ts";
 
 const fields = Schema.Record(Schema.String, Schema.Unknown);
 const Message = Schema.StructWithRest(
@@ -52,6 +53,12 @@ export function connectStdio(
   push: (message: Message) => void,
 ) {
   const pending = new Map<Message["id"], ReturnType<typeof Promise.withResolvers<Message>>>();
+  let job: WindowsKillJob | undefined;
+  if ("killsTree" in child) {
+    child.once("spawn", () => {
+      if (child.pid) job = windowsKillJob(child.pid);
+    });
+  }
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -64,7 +71,10 @@ export function connectStdio(
       try {
         // A Windows tree kill is always forced. Give stdin EOF a chance first.
         if ("killsTree" in child) {
-          if (name === "SIGKILL") child.kill(name);
+          if (name === "SIGKILL") {
+            if (job) job.stop();
+            else child.kill(name);
+          }
         } else if (child.pid) signalProcessGroup(child.pid, name);
         else child.kill(name);
         return true;
@@ -199,6 +209,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
   refresh = true,
 ) {
   const expired = HttpServerResponse.empty({ status: 404 });
+  let disposed = false;
   let latest = initial;
   const open = Effect.gen(function* () {
     const catalog = latest;
@@ -282,6 +293,12 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     let subscription: Message | undefined;
     let live: ReturnType<typeof connectStdio> | undefined;
     let ready: Promise<typeof live> | undefined;
+    const spawn = () => {
+      if (closed || disposed) throw new Error("MCP session ended");
+      const child = connect(push);
+      if (closed || disposed) child.close();
+      return child;
+    };
     const close = () => {
       closed = true;
       live?.close();
@@ -321,7 +338,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
       return Effect.tryPromise({
         try: async () => {
           handshake = undefined;
-          connection = connect(push);
+          connection = spawn();
           live = connection;
           if (stateless) {
             const result = (await connection.ask(init)).result;
@@ -413,9 +430,12 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         attempted = message.method;
         let attempt = live;
         const response = yield* Effect.tryPromise({
-          try: (signal) => {
-            if (!attempt || attempt.closed) live = attempt = connect(push);
-            return attempt.ask(message, signal);
+          try: async (signal) => {
+            if (!attempt || attempt.closed) live = attempt = spawn();
+            // Claude may reuse the cancelled probe's id for initialize on the same child.
+            if (!discover) return attempt.ask(message, signal);
+            const probe = await attempt.ask({ ...message, id: `probe:${session}` }, signal);
+            return { ...probe, id: message.id };
           },
           catch: () => "start" as const,
         }).pipe(
@@ -504,7 +524,8 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         calls++;
         waiting.set(message.id, message);
         if (closed) return failure("MCP session ended.");
-        if (!ready || live?.closed) {
+        // Keep both failed starts and exited processes until an explicit reconnect.
+        if (!ready) {
           ready = Effect.runPromiseWith(yield* Effect.context<never>())(start(init));
         }
         const started = ready;
@@ -515,17 +536,19 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
             if (signal.aborted || closed || waiting.get(message.id) !== message)
               return failure("MCP request cancelled.");
             waiting.delete(message.id);
-            if (!connection) {
-              if (ready === started) ready = undefined;
-              return failure("MCP server failed to start or timed out during initialization.");
-            }
+            if (!connection)
+              return failure(
+                "MCP server failed to start or timed out. Reconnect it or start a new session.",
+              );
+            if (connection.closed)
+              return failure("MCP server stopped. Reconnect it or start a new session.");
             if (message.method && lists.has(message.method)) pending.set(message.method, message);
             return connection.ask(message, signal);
           },
           catch: () => "call" as const,
         }).pipe(
           Effect.orElseSucceed(() =>
-            failure("MCP server stopped during the call. The next call starts it again."),
+            failure("MCP server stopped during the call. Reconnect it or start a new session."),
           ),
         );
         if (learning) yield* record(message, response);
@@ -565,7 +588,6 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     };
   });
   let current = yield* open;
-  let closed = false;
   const reset = Effect.gen(function* () {
     current.close();
     current = yield* open;
@@ -575,7 +597,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     id: string | undefined,
     body: Uint8Array | undefined,
   ) {
-    if (closed || (id !== undefined && id !== current.session)) return expired;
+    if (disposed || (id !== undefined && id !== current.session)) return expired;
     if (method === "GET" && id === current.session && current.initialized())
       return current.listen();
     if (method === "DELETE" && id === current.session) {
@@ -599,7 +621,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     handle,
     reset,
     close: () => {
-      closed = true;
+      disposed = true;
       current.close();
     },
   };

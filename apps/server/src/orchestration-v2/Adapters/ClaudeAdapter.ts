@@ -812,6 +812,10 @@ export function makeClaudeDescendantPoll(
       const tracker = makeClaudeDescendantTracker(cliPid);
       let exited = false;
       const refresh = read((rows) => void tracker.record(rows, !exited));
+      const retire = () => {
+        exited = true;
+        live.delete(tracker);
+      };
       return {
         tracked: tracker.tracked,
         commands: tracker.commands,
@@ -828,10 +832,8 @@ export function makeClaudeDescendantPoll(
          * Reads the table after the CLI exited: what it left that is still the same process, and
          * what else started since the CLI did, which a job that left its tree may be among.
          */
-        leftovers: Effect.sync(() => {
-          exited = true;
-          live.delete(tracker);
-        }).pipe(
+        retire,
+        leftovers: Effect.sync(retire).pipe(
           Effect.andThen(
             read((rows) => {
               tracker.record(rows, false);
@@ -1775,6 +1777,7 @@ export const makeClaudeQueryRunner = (
         refresh: tracker.refresh,
         work,
         settle: tracker.settle,
+        retire: tracker.retire,
         stop,
         commands: tracker.commands,
       };
@@ -1914,7 +1917,6 @@ export const makeClaudeQueryRunner = (
                 );
                 if (unregister) child.once("exit", unregister);
                 const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
-                child.once("exit", () => runFork(tracker.stop));
                 descendants = tracker;
               };
               if (child.pid !== undefined) track(child.pid);
@@ -1941,6 +1943,10 @@ export const makeClaudeQueryRunner = (
       let spawnedProcess: ClaudeSpawnedProcess | undefined;
       let processExited = false;
       let processExit: Promise<void> | undefined;
+      const cliPid = () =>
+        spawnedProcess && "pid" in spawnedProcess && typeof spawnedProcess.pid === "number"
+          ? spawnedProcess.pid
+          : undefined;
       const session = input.mcpSession;
       const routes =
         session && gateway && (yield* gateway.stdio(input.threadId, session.providerSessionId));
@@ -1953,7 +1959,7 @@ export const makeClaudeQueryRunner = (
           ? yield* prepareClaudeStdio({
               session,
               options: { ...queryOptions, mcpServers: originalServers },
-              cliMarker: unit === undefined && platform !== "win32" ? cliId : undefined,
+              cliMarker: platform !== "win32" ? cliId : undefined,
               routes,
               eager: current.eagerMcpServers,
               directory: catalogDirectory,
@@ -1969,10 +1975,17 @@ export const makeClaudeQueryRunner = (
                   unregister?.();
                 };
               },
-              pid: () =>
-                spawnedProcess && "pid" in spawnedProcess && typeof spawnedProcess.pid === "number"
-                  ? spawnedProcess.pid
-                  : undefined,
+              pid: cliPid,
+              unscoped: (pid) => {
+                const cli = cliPid();
+                if (!cli || processExited) return;
+                const tracker = (descendants ??= trackDescendants(
+                  cli,
+                  `${CLAUDE_CLI_MARKER_ENV}=${cliId}`,
+                ));
+                tracker.commands.add(pid);
+                return () => tracker.commands.delete(pid);
+              },
             }).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
@@ -1982,6 +1995,14 @@ export const makeClaudeQueryRunner = (
       const spawnClaudeCodeProcess = (spawnOptions: ClaudeSpawnOptions) => {
         const child = spawnProcess(spawnOptions);
         spawnedProcess = child;
+        child.once("exit", () => {
+          if (descendants) {
+            // Stop polling the dead CLI's pid immediately, but give MCP helpers time to exit.
+            descendants.retire();
+            const stop = descendants.stop;
+            runFork(startedStdio ? Effect.delay(stop, "2 seconds") : stop);
+          }
+        });
         if (stdio) {
           child.once("exit", stdio.close);
           child.once("error", stdio.close);

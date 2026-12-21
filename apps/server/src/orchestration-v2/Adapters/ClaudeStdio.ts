@@ -219,6 +219,24 @@ const claudeCommands = Effect.fn("ClaudeAdapter.claudeCommands")(function* (
   };
 });
 
+// A login shell and the user manager can have a root-owned common ancestor. If the
+// kernel refuses migration, ask systemd. Reserve stderr for the tracker fallback.
+const joinScope = `
+join_agent_scope() {
+  while :; do
+    IFS= read -r group || return 1
+    case "$group" in 0::*/"$1") break ;; esac
+  done
+  echo $$ > "/sys/fs/cgroup\${group#0::}/cgroup.procs" && return 0
+  case "$group" in */user@*.service/*) delegated=\${group#*/user@} ;; *) return 1 ;; esac
+  /usr/bin/busctl --system --allow-interactive-authorization=no --timeout=1s call \\
+    org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \\
+    AttachProcessesToUnit ssau "user@\${delegated%%/*}" "/\${delegated#*/}" 1 "$$"
+}
+join_agent_scope "$2" 2>/dev/null < "/proc/$1/cgroup" >/dev/null || echo unscoped >&2
+shift 2
+exec "$@" 2>/dev/null`;
+
 export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
   function* (input: {
     session: McpProviderSessionConfig;
@@ -231,6 +249,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
     spawn: LaunchedChild.Spawn | undefined;
     pid: () => number | undefined;
     track?: (pid: number) => void | (() => void);
+    unscoped?: (pid: number) => void | (() => void);
   }) {
     const { session, options, routes, eager, directory, unit } = input;
     const { cwd, env, settings = {}, mcpServers } = options;
@@ -336,7 +355,6 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
       const command = yield* resolveSpawnCommand(transport.command, transport.args, {
         env: environment,
       });
-      // Enter the delegated scope before exec so even a fast fork stays under the agent's limits.
       const connect = (push: Parameters<typeof connectStdio>[1]) => {
         const child =
           platform === "win32"
@@ -351,7 +369,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
                 unit
                   ? [
                       "-c",
-                      'target=; while IFS= read -r group; do case "$group" in 0::*/"$2") target="/sys/fs/cgroup${group#0::}/cgroup.procs"; break;; esac; done < "/proc/$1/cgroup"; echo $$ > "$target" || exit 1; shift 2; exec "$@"',
+                      joinScope,
                       "t3-mcp",
                       String(input.pid()),
                       unit,
@@ -359,8 +377,19 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
                       ...command.args,
                     ]
                   : command.args,
-                { cwd, env: environment, detached: true, stdio: ["pipe", "pipe", "ignore"] },
+                {
+                  cwd,
+                  env: environment,
+                  detached: true,
+                  stdio: ["pipe", "pipe", unit ? "pipe" : "ignore"],
+                },
               );
+        if (unit && platform === "linux") {
+          child.stderr?.once("data", () => {
+            const unregister = child.pid && input.unscoped?.(child.pid);
+            if (unregister) child.once("exit", unregister);
+          });
+        }
         child.stderr?.resume();
         child.once("spawn", () => {
           const unregister = child.pid && input.track?.(child.pid);

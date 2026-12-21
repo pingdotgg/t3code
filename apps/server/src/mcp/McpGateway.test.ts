@@ -983,6 +983,58 @@ it.effect("drops cancelled and disconnected calls during a shared stdio handshak
   }),
 );
 
+it.effect("keeps a stopped command offline until reconnect even with a saved catalog", () =>
+  Effect.gen(function* () {
+    let starts = 0;
+    const route = yield* makeStdioRoute(
+      {
+        name: "files",
+        transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+        fromClaude: false,
+      },
+      () => {
+        starts++;
+        let closed = false;
+        return {
+          get closed() {
+            return closed;
+          },
+          close() {
+            closed = true;
+          },
+          send() {},
+          initialize: async () => {
+            if (starts === 1) throw new Error("startup failed");
+            return {};
+          },
+          async ask() {
+            closed = true;
+            return { result: { content: [] } };
+          },
+        };
+      },
+      { stateless: false, handshake: { capabilities: {} }, pages: {} },
+      () => "session",
+      Effect.void,
+    );
+    const post = (method: string) =>
+      route.handle(
+        "POST",
+        method === "initialize" ? undefined : "session",
+        Buffer.from(rpc(method)),
+      );
+    for (const expected of [1, 2]) {
+      yield* post("initialize");
+      yield* post("tools/call");
+      const reply = HttpServerResponse.toWeb(yield* post("tools/call"));
+      assert.include(yield* Effect.promise(() => reply.text()), "Reconnect");
+      assert.equal(starts, expected);
+      yield* route.reset;
+    }
+    route.close();
+  }),
+);
+
 it.effect("ends the stdio startup deadline when the handshake completes", () =>
   Effect.gen(function* () {
     const calling = Promise.withResolvers<void>();
