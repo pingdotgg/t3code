@@ -30,7 +30,7 @@ function replaceEscStrings(
 
 // Drops the string together with an unfinished escape before it, which the string canceled.
 export const notebookStripEscStrings = (text: string) =>
-  replaceEscStrings(text, beforeCanceledEscapes);
+  replaceEscStrings(text, (before) => beforeCanceledEscapes(before, true));
 
 export const notebookPlainText = (text: string) =>
   terminalOutputPlainText(notebookStripEscStrings(stripSavedOsc(text)));
