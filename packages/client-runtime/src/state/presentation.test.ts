@@ -94,6 +94,33 @@ describe("environment summary subscriptions", () => {
   });
 });
 
+describe("triage environments", () => {
+  it("notifies only when the set of environments offering triage changes", () => {
+    const h = harness();
+    const triage = (cwd: string): ServerConfig =>
+      ({ ...config(cwd), environment: { capabilities: { triage: true } } }) as ServerConfig;
+    h.registry.set(h.configs(FIRST), triage("/first"));
+    let notifications = 0;
+    const stop = h.registry.subscribe(h.triageEnvironmentIdsAtom, () => {
+      notifications += 1;
+    });
+    try {
+      const ids = h.registry.get(h.triageEnvironmentIdsAtom);
+      expect([...ids]).toEqual([FIRST]);
+      h.registry.set(h.configs(SECOND), config("/second"));
+      h.registry.set(h.configs(FIRST), triage("/elsewhere"));
+      expect(h.registry.get(h.triageEnvironmentIdsAtom)).toBe(ids);
+      expect(notifications).toBe(0);
+      h.registry.set(h.configs(SECOND), triage("/second"));
+      expect([...h.registry.get(h.triageEnvironmentIdsAtom)]).toEqual([FIRST, SECOND]);
+      expect(notifications).toBe(1);
+    } finally {
+      stop();
+      h.registry.dispose();
+    }
+  });
+});
+
 describe("presentations with providers", () => {
   it("leaves out disabled connections until they are re-enabled", () => {
     const h = harness();

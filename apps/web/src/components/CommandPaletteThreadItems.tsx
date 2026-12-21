@@ -25,7 +25,7 @@ import {
   type ProviderInstanceEntry,
 } from "../providerInstances";
 import { readThreadShell, usePaletteThreadShells } from "../state/entities";
-import { useEnvironments } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useThreadSearch } from "../state/queries";
@@ -114,11 +114,9 @@ function PaletteThreadPullRequestNumber({ thread }: { thread: SidebarThreadSumma
 }
 
 function useConnectedThreadSearch(query: string) {
-  const { environments } = useEnvironments();
+  const environments = useEnvironmentIdentities();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
-  const environmentIds: ReadonlyArray<EnvironmentId> = environments
-    .filter((environment) => environment.connection.phase === "connected")
-    .map((environment) => environment.environmentId);
+  const environmentIds: ReadonlyArray<EnvironmentId> = useConnectedEnvironmentIds();
   // The palette matches environment names when there are several; older rows must match the same.
   const environmentLabels =
     environments.length > 1

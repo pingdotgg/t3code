@@ -52,7 +52,7 @@ import {
   useProjects,
   useQuietThreadShell,
 } from "../../state/entities";
-import { environmentPresentations } from "../../state/presentation";
+import { triageEnvironmentIdsAtom } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
@@ -304,21 +304,20 @@ export function CommandPalette(props: {
     query.startsWith(">") ? "" : query,
     environmentLabels === undefined ? {} : { environmentLabels },
   );
-  // Without providers, so a provider status push leaves the palette alone.
-  const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  // Only which environments offer triage, so a provider or settings push leaves the palette alone.
+  const triageEnvironmentIds = useAtomValue(triageEnvironmentIdsAtom);
   const startTriage = useStartTriage();
   const draftEnvironmentId = useActiveNewTaskEnvironmentId();
   const triageEnvironmentId = pickTriageEnvironment({
     // The route names the machine even before the thread shell loads.
     onScreen: activeThreadRef?.environmentId ?? draftEnvironmentId,
     connected: searchEnvironmentIds,
-    supportsTriage: (environmentId) =>
-      serverConfigs.get(environmentId)?.environment.capabilities.triage === true,
+    supportsTriage: (environmentId) => triageEnvironmentIds.has(environmentId),
   });
   const canTriage =
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     triageEnvironmentId !== null &&
-    serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
+    triageEnvironmentIds.has(triageEnvironmentId);
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);

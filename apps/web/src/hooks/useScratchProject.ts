@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import {
@@ -8,17 +8,16 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 import { getMessages, msg } from "gt-react";
 import { useContext } from "react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import {
-  type EnvironmentPresentation,
-  useEnvironments,
-  usePrimaryEnvironmentId,
-} from "~/state/environments";
+import { usePrimaryEnvironmentId } from "~/state/environments";
+import { environmentPresentations } from "~/state/presentation";
 import { projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 
@@ -33,9 +32,40 @@ async function reportScratchFailure(error: unknown, title?: string) {
   );
 }
 
-type ScratchEnvironment = Pick<EnvironmentPresentation, "connection" | "serverConfig"> & {
+interface ScratchEnvironment {
   readonly environmentId: EnvironmentId;
-};
+  readonly connection: { readonly phase: EnvironmentConnectionPhase };
+  readonly serverConfig: Pick<ServerConfig, "scratchWorkspaceRoot"> | null;
+}
+
+// Only what a scratch root depends on, so other config updates leave the actions' readers alone.
+const scratchEnvironmentsAtom = Atom.make((get) => {
+  const next = Array.from(
+    get(environmentPresentations.presentationsAtom),
+    ([environmentId, presentation]): ScratchEnvironment => ({
+      environmentId,
+      connection: { phase: presentation.connection.phase },
+      serverConfig:
+        presentation.serverConfig === null
+          ? null
+          : presentation.serverConfig.scratchWorkspaceRoot === undefined
+            ? {}
+            : { scratchWorkspaceRoot: presentation.serverConfig.scratchWorkspaceRoot },
+    }),
+  );
+  const previous = Option.getOrNull(get.self<ReadonlyArray<ScratchEnvironment>>());
+  return previous !== null &&
+    previous.length === next.length &&
+    next.every(
+      (environment, index) =>
+        environment.environmentId === previous[index]?.environmentId &&
+        environment.connection.phase === previous[index]?.connection.phase &&
+        environment.serverConfig?.scratchWorkspaceRoot ===
+          previous[index]?.serverConfig?.scratchWorkspaceRoot,
+    )
+    ? previous
+    : next;
+}).pipe(Atom.withLabel("web-scratch-environments"));
 
 export function createScratchProjectActions(input: {
   readonly environments: () => Iterable<ScratchEnvironment>;
@@ -93,7 +123,7 @@ export function createScratchProjectActions(input: {
 }
 
 export function useScratchProject() {
-  const { environments } = useEnvironments();
+  const environments = useAtomValue(scratchEnvironmentsAtom);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const registry = useContext(RegistryContext);
   const handleNewThread = useNewThreadHandler();

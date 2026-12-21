@@ -65,12 +65,16 @@ import {
   openNewChatWithDraft,
   openTabDetail,
 } from "../../navigation/rootNavigation.ts";
-import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { useThreadSearch } from "../../state/threadList.ts";
+import {
+  connectedEnvironmentIdsAtom,
+  environmentIdentitiesAtom,
+  triageEnvironmentIdsAtom,
+  useThreadSearch,
+} from "../../state/threadList.ts";
 import {
   environmentProjects,
   environmentThreadShells,
@@ -303,7 +307,11 @@ function OpenCommandPaletteContent() {
   const query = useAtomValue(queryAtom);
   const now = useAtomValue(openedAtAtom);
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
-  const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
+  // Identities, connected ids and triage support, not whole presentations: a settings push from
+  // any environment then leaves the open palette alone unless one of these changes.
+  const identities = useAtomValue(environmentIdentitiesAtom);
+  const searchEnvironmentIds = useAtomValue(connectedEnvironmentIdsAtom);
+  const triageEnvironmentIds = useAtomValue(triageEnvironmentIdsAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const threads = useAtomValue(paletteThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
@@ -325,26 +333,13 @@ function OpenCommandPaletteContent() {
       ? environmentThreadShells.quietThreadShellAtom(activeThreadRef)
       : NO_THREAD_SHELL,
   );
-  const connectedEnvironments = useMemo(
-    () => presentations.filter((entry) => entry.connection.phase === "connected"),
-    [presentations],
-  );
-  const searchEnvironmentIds = useMemo(
-    () => connectedEnvironments.map((entry) => entry.entry.target.environmentId),
-    [connectedEnvironments],
-  );
   const labelByEnvironmentId = useMemo(
-    () =>
-      new Map(
-        presentations.map(
-          (entry) => [entry.entry.target.environmentId, entry.entry.target.label] as const,
-        ),
-      ),
-    [presentations],
+    () => new Map(identities.map((entry) => [entry.environmentId, entry.label] as const)),
+    [identities],
   );
   const environmentLabels = useMemo(
     () =>
-      presentations.length > 1
+      identities.length > 1
         ? Object.fromEntries(
             searchEnvironmentIds.flatMap((id) => {
               const label = labelByEnvironmentId.get(id);
@@ -352,7 +347,7 @@ function OpenCommandPaletteContent() {
             }),
           )
         : undefined,
-    [labelByEnvironmentId, presentations.length, searchEnvironmentIds],
+    [labelByEnvironmentId, identities.length, searchEnvironmentIds],
   );
 
   const search = useThreadSearch(
@@ -365,17 +360,13 @@ function OpenCommandPaletteContent() {
   const triageEnvironmentId = pickTriageEnvironment({
     onScreen: activeThreadRef?.environmentId ?? draftEnvironmentId,
     connected: searchEnvironmentIds,
-    supportsTriage: (environmentId) =>
-      appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
-        .capabilities.triage === true,
+    supportsTriage: (environmentId) => triageEnvironmentIds.has(environmentId),
   });
   const triagePermitted = useAtomValue(
     serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId),
   );
   const triageCapable =
-    triageEnvironmentId !== null &&
-    appAtomRegistry.get(serverEnvironment.configValueAtom(triageEnvironmentId))?.environment
-      .capabilities.triage === true;
+    triageEnvironmentId !== null && triageEnvironmentIds.has(triageEnvironmentId);
   const canTriage = triagePermitted && triageCapable;
   const guestSharePermitted = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(activeThreadRef?.environmentId ?? null),
@@ -631,7 +622,7 @@ function OpenCommandPaletteContent() {
         threadSearch: threadSearchSubject(
           thread,
           project?.isScratch ? null : project?.title,
-          presentations.length > 1 ? environment : null,
+          identities.length > 1 ? environment : null,
         ),
         ...(thread.environmentId === activeThread?.environmentId && thread.id === activeThread.id
           ? { secondary: true }
@@ -660,7 +651,7 @@ function OpenCommandPaletteContent() {
     canTriage,
     labelByEnvironmentId,
     m,
-    presentations.length,
+    identities.length,
     projectOrder,
     projects,
     threads,

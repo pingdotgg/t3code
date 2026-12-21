@@ -61,7 +61,11 @@ export const environmentServerConfigsAtom = createEnvironmentServerConfigsAtom({
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
 
-export const { connectedEnvironmentIdsAtom } = createEnvironmentSummaryAtoms({
+export const {
+  connectedEnvironmentIdsAtom,
+  identitiesAtom: environmentIdentitiesAtom,
+  triageEnvironmentIdsAtom,
+} = createEnvironmentSummaryAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   presentationAtom: environmentPresentations.presentationAtom,
 });

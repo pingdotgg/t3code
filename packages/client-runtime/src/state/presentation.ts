@@ -476,9 +476,26 @@ export function createEnvironmentSummaryAtoms(input: {
           .issues === true,
     ),
   );
+  // Which environments offer triage, as a set that a config push replaces only when it changes.
+  const triageEnvironmentIdsAtom = Atom.make((get) => {
+    const next = new Set(
+      get(environmentIdsAtom).filter(
+        (environmentId) =>
+          get(input.presentationAtom(environmentId))?.serverConfig?.environment.capabilities
+            .triage === true,
+      ),
+    );
+    const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
+    return previous !== null &&
+      previous.size === next.size &&
+      [...next].every((environmentId) => previous.has(environmentId))
+      ? previous
+      : next;
+  });
   return {
     environmentIdsAtom,
     connectedEnvironmentIdsAtom,
+    triageEnvironmentIdsAtom,
     identitiesAtom,
     environmentsAtom,
     machineByIdAtom,

@@ -5,13 +5,16 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 import { useMessages, useGT } from "gt-react";
 import { CableIcon, ClipboardCopyIcon, ExternalLinkIcon, SquareIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
 import { useThreadDiscoveredPorts } from "../portDiscoveryState";
-import { useEnvironments } from "../state/environments";
+import { useEnvironmentIdentities } from "../state/environments";
+import { environmentPresentations } from "../state/presentation";
 import {
   canForwardPorts,
   findPortForward,
@@ -42,6 +45,26 @@ const parsePort = (query: string) => {
   return port >= 1 && port <= 65_535 ? port : null;
 };
 
+// Connected environments this app may forward from. Their other config values do not matter here.
+const forwardableEnvironmentsAtom = Atom.make((get) => {
+  const next: Array<{ readonly environmentId: EnvironmentId; readonly label: string }> = [];
+  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+    if (presentation.connection.phase === "connected" && canForwardPorts(presentation)) {
+      next.push({ environmentId, label: presentation.entry.target.label });
+    }
+  }
+  const previous = Option.getOrNull(get.self<typeof next>());
+  return previous !== null &&
+    previous.length === next.length &&
+    next.every(
+      (environment, index) =>
+        environment.environmentId === previous[index]?.environmentId &&
+        environment.label === previous[index]?.label,
+    )
+    ? previous
+    : next;
+}).pipe(Atom.withLabel("web-port-forwardable-environments"));
+
 /** "Forwarded ports": each forward with its actions, then ports to forward from the thread or the query. */
 export function useCommandPalettePortForwardItem(input: {
   readonly activeThread: {
@@ -53,10 +76,8 @@ export function useCommandPalettePortForwardItem(input: {
   const m = useMessages();
   const gt = useGT();
   const forwards = usePortForwards();
-  const { environments } = useEnvironments();
-  const reachable = environments.filter(
-    (environment) => environment.connection.phase === "connected" && canForwardPorts(environment),
-  );
+  const environments = useEnvironmentIdentities();
+  const reachable = useAtomValue(forwardableEnvironmentsAtom);
   const tunnelling = useEnvironmentsWithScope(reachable, AuthTerminalOperateScope);
   const tunnelled = reachable.filter((environment) => tunnelling.has(environment.environmentId));
   const localities = useAtomValue(
