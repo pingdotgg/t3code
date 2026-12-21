@@ -100,6 +100,7 @@ import IconLayoutSidebarRight from "@tabler/icons-react-native/IconLayoutSidebar
 import IconLetterSpacing from "@tabler/icons-react-native/IconLetterSpacing";
 import IconMicrophone from "@tabler/icons-react-native/IconMicrophone";
 import IconLink from "@tabler/icons-react-native/IconLink";
+import IconListCheck from "@tabler/icons-react-native/IconListCheck";
 import IconListNumbers from "@tabler/icons-react-native/IconListNumbers";
 import IconListTree from "@tabler/icons-react-native/IconListTree";
 import IconMenu2 from "@tabler/icons-react-native/IconMenu2";
@@ -176,6 +177,7 @@ import ReiconMonitor from "reicon-react-native/icons/Monitor";
 import ReiconMore from "reicon-react-native/icons/More";
 import ReiconSettings from "reicon-react-native/icons/Settings";
 import ReiconSliders from "reicon-react-native/icons/Sliders";
+import ReiconTask from "reicon-react-native/icons/Task";
 import ReiconTerminalSquare from "reicon-react-native/icons/TerminalSquare";
 import ReiconUserCircle from "reicon-react-native/icons/UserCircle";
 import type { AndroidSymbol, SFSymbol, SymbolViewProps } from "expo-symbols";
@@ -226,6 +228,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "chart.bar.xaxis": IconChartBar,
   "chart.bar": IconChartBar,
   checkmark: IconCheck,
+  checklist: IconListCheck,
   "checkmark.circle": IconCircleCheck,
   "checkmark.circle.fill": IconCircleCheckFilled,
   circle: IconCircle,
@@ -452,6 +455,7 @@ const NAVIGATION_ICONS: Partial<Record<string, typeof ReiconArrowLeft>> = {
   magnifyingglass: ReiconSearch,
   "line.3.horizontal.decrease.circle": ReiconSliders,
   "line.3.horizontal.decrease.circle.fill": ReiconSliders,
+  checklist: ReiconTask,
   terminal: ReiconTerminalSquare,
   ellipsis: ReiconMore,
 };

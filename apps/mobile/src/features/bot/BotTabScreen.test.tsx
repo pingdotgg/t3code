@@ -643,7 +643,7 @@ it("saves memory and custom instructions from the Memory & instructions sheet", 
   });
 });
 
-it("pushes the supervision route from the More menu", () => {
+it("omits the redundant Supervision entry from the More menu", () => {
   mocks.environments = [{ environmentId: "env", connectionState: "connected" }];
   mocks.serverConfigs.set("env", {
     settings: { ...DEFAULT_SERVER_SETTINGS, botEnabled: true, botName: "Bot" },
@@ -651,28 +651,11 @@ it("pushes the supervision route from the More menu", () => {
   });
 
   renderScreen();
-  act(() => menuItem("Supervision")!.click());
-
-  expect(mocks.dispatch).toHaveBeenCalledWith({
-    type: "PUSH",
-    payload: {
-      name: "BotSupervision",
-      params: { environmentId: "env", botName: "Bot" },
-    },
-  });
-});
-
-it("hides the supervision entry when no Bot environment is enabled", () => {
-  mocks.environments = [{ environmentId: "env", connectionState: "connected" }];
-  mocks.serverConfigs.set("env", {
-    settings: { ...DEFAULT_SERVER_SETTINGS, botEnabled: false },
-    environment: { label: "Machine" },
-  });
-
-  renderScreen();
 
   expect(menuItem("Supervision")).toBeUndefined();
+  expect(menuItem("Memory & instructions")).toBeDefined();
   expect(menuItem("Bot settings")).toBeDefined();
+  expect(menuItem("Mission panel")).toBeDefined();
 });
 
 it("pushes Bot settings without an environment when no Bot is enabled", () => {

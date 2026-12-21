@@ -789,13 +789,14 @@ export function BotMissionInspector(props: {
             todoProjectId === null ? gt`Add a project to create a todo` : gt`Add a todo…`
           }
           returnKeyType="done"
+          textAlignVertical="center"
           onSubmitEditing={() => void createTodo()}
-          className="min-h-11 min-w-0 flex-1 rounded-full border border-input-border bg-input px-3.5 py-2 text-sm text-foreground"
+          className="min-h-[36px] min-w-0 flex-1 rounded-full border border-input-border bg-input px-4 py-1.5 text-sm text-foreground"
         />
         <Button
           label={gt`Add`}
-          size="inline"
-          tone="secondary"
+          size="compact"
+          tone="primary"
           loading={todoBusy}
           disabled={
             !workItemsSupported ||
@@ -816,10 +817,14 @@ export function BotMissionInspector(props: {
             return (
               <View
                 key={item.id}
-                className="flex-row items-center gap-2 border-t border-border/50 pt-2"
+                className="flex-row items-center gap-2 border-t border-border/50 py-1"
               >
-                <View className="min-w-0 flex-1">
-                  <Text data-privacy="title" className="text-sm text-foreground" numberOfLines={1}>
+                <View className="min-w-0 flex-1 gap-0.5 py-1.5">
+                  <Text
+                    data-privacy="title"
+                    className="text-sm font-t3-medium text-foreground"
+                    numberOfLines={1}
+                  >
                     {item.title}
                   </Text>
                   {projectTitle !== null ? (
@@ -832,22 +837,24 @@ export function BotMissionInspector(props: {
                     </Text>
                   ) : null}
                 </View>
-                <Button
-                  label={gt`Start thread`}
-                  size="inline"
-                  tone="secondary"
-                  onPress={() => startTodo(item)}
-                />
-                {canCreateWorkItem ? (
+                <View className="shrink-0 flex-row items-center gap-1">
                   <Button
-                    label={gt`Archive`}
+                    label={gt`Start thread`}
                     size="inline"
-                    tone="text"
-                    loading={rowBusyKey === `${item.id}:archive`}
-                    disabled={rowBusyKey !== null}
-                    onPress={() => void archiveTodo(item)}
+                    tone="secondary"
+                    onPress={() => startTodo(item)}
                   />
-                ) : null}
+                  {canCreateWorkItem ? (
+                    <Button
+                      label={gt`Archive`}
+                      size="inline"
+                      tone="text"
+                      loading={rowBusyKey === `${item.id}:archive`}
+                      disabled={rowBusyKey !== null}
+                      onPress={() => void archiveTodo(item)}
+                    />
+                  ) : null}
+                </View>
               </View>
             );
           })}

@@ -10,7 +10,7 @@ import {
   Text,
   TextButton,
 } from "@expo/ui/jetpack-compose";
-import { defaultMinSize, fillMaxWidth, semantics, size } from "@expo/ui/jetpack-compose/modifiers";
+import { fillMaxWidth, semantics, size } from "@expo/ui/jetpack-compose/modifiers";
 import { View } from "react-native";
 
 import { useControlTheme } from "./useControlTheme";
@@ -23,7 +23,10 @@ export function Button(props: ButtonProps) {
   const { colors } = useControlTheme();
   const typography = useScaledTextRole("footnote");
   const { scale, mediumIconSize } = useAndroidControlSizing();
-  if (props.stretch) {
+  const buttonSize = props.size ?? "default";
+  // Material 3 Compose buttons enforce a 40dp visual floor; compact/inline capsules use
+  // PressableButton so the pill stays slim while the outer Pressable keeps a 48dp touch target.
+  if (props.stretch || buttonSize !== "default") {
     return <PressableButton {...props} />;
   }
   const tone = props.tone ?? "secondary";
@@ -69,9 +72,8 @@ export function Button(props: ButtonProps) {
         <Component
           enabled={!props.disabled && !props.loading}
           onClick={props.onPress}
-          {...(props.size === "inline" ? { contentPadding: { start: 8, end: 8 } } : {})}
+          contentPadding={{ start: 20, end: 20, top: 8, bottom: 8 }}
           modifiers={[
-            defaultMinSize({ minHeight: 48 }),
             ...(props.fullWidth ? [fillMaxWidth()] : []),
             ...(contentDescription ? [semantics({ contentDescription })] : []),
           ]}

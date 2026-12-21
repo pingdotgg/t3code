@@ -1,5 +1,5 @@
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
-import { Pressable } from "react-native";
+import { Pressable, View } from "react-native";
 import type { ReactNode } from "react";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { AppText } from "./AppText";
@@ -25,20 +25,29 @@ export interface PressableButtonProps {
 const TONE_CLASS_NAMES = {
   contrast: ["bg-foreground", "text-screen"],
   primary: ["bg-primary", "text-primary-foreground"],
-  secondary: ["bg-secondary", "text-secondary-foreground"],
+  secondary: ["border border-secondary-border/80 bg-secondary", "text-secondary-foreground"],
   danger: ["bg-danger", "text-danger-foreground"],
   text: ["bg-transparent", "text-primary-text"],
 } as const;
 
-const SIZE_CLASS_NAMES = {
-  default: "min-h-[44px] px-6 android:min-h-[48px]",
-  compact: "min-h-10 px-5",
-  inline: "min-h-11 min-w-11 px-2.5",
+const TOUCH_CLASS_NAMES = {
+  default: "min-h-[44px] android:min-h-[48px]",
+  compact: "min-h-[44px] android:min-h-[48px]",
+  inline: "min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px]",
+} as const;
+
+const CAPSULE_CLASS_NAMES = {
+  default: "min-h-[40px] px-5 py-2",
+  compact: "min-h-[36px] px-4 py-1.5",
+  inline: "min-h-[34px] px-3.5 py-1",
 } as const;
 
 export function PressableButton(props: PressableButtonProps) {
-  const [containerClassName, labelClassName] = TONE_CLASS_NAMES[props.tone ?? "secondary"];
+  const tone = props.tone ?? "secondary";
+  const size = props.size ?? "default";
+  const [containerClassName, labelClassName] = TONE_CLASS_NAMES[tone];
   const disabled = Boolean(props.disabled || props.loading);
+  const isTextTone = tone === "text";
   return (
     <Pressable
       accessibilityRole="button"
@@ -48,36 +57,46 @@ export function PressableButton(props: PressableButtonProps) {
       disabled={disabled}
       onPress={props.onPress}
       className={cn(
-        "flex-row items-center justify-center gap-2 rounded-full active:opacity-70",
-        SIZE_CLASS_NAMES[props.size ?? "default"],
-        props.fullWidth ? "w-full" : "self-start",
-        props.stretch && "grow",
-        disabled ? "bg-subtle-strong" : containerClassName,
-        props.disabled && "opacity-50",
+        "items-center justify-center active:opacity-70",
+        TOUCH_CLASS_NAMES[size],
+        props.fullWidth ? "w-full" : props.stretch ? "grow self-stretch" : "self-start",
       )}
     >
-      {props.loading ? (
-        <AppActivityIndicator colorClassName="accent-foreground-muted" />
-      ) : props.leading ? (
-        props.leading
-      ) : props.icon ? (
-        <SymbolView
-          name={props.icon}
-          size={18}
-          tintColorClassName={
-            disabled ? "accent-foreground-muted" : labelClassName.replace("text-", "accent-")
-          }
-        />
-      ) : null}
-      <AppText
+      <View
         className={cn(
-          "min-w-0 shrink text-center font-t3-medium",
-          props.size === "inline" && "text-sm",
-          disabled ? "text-foreground-muted" : labelClassName,
+          "flex-row items-center justify-center gap-1.5 rounded-full",
+          CAPSULE_CLASS_NAMES[size],
+          isTextTone && size === "inline" && "px-2",
+          (props.fullWidth || props.stretch) && "w-full",
+          props.stretch && "grow",
+          isTextTone ? "bg-transparent" : disabled ? "bg-foreground/[0.08]" : containerClassName,
+          isTextTone && props.disabled && "opacity-50",
         )}
       >
-        {props.label}
-      </AppText>
+        {props.loading ? (
+          <AppActivityIndicator size="small" colorClassName="accent-foreground-muted" />
+        ) : props.leading ? (
+          props.leading
+        ) : props.icon ? (
+          <SymbolView
+            name={props.icon}
+            size={size === "inline" ? 15 : 18}
+            tintColorClassName={
+              disabled ? "accent-foreground-muted" : labelClassName.replace("text-", "accent-")
+            }
+          />
+        ) : null}
+        <AppText
+          className={cn(
+            "min-w-0 shrink text-center font-t3-medium",
+            size === "inline" ? "text-xs" : "text-sm",
+            disabled ? "text-foreground-muted" : labelClassName,
+          )}
+          numberOfLines={props.stretch ? undefined : 1}
+        >
+          {props.label}
+        </AppText>
+      </View>
     </Pressable>
   );
 }
