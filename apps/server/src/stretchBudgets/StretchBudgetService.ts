@@ -740,13 +740,6 @@ const make = Effect.gen(function* () {
     rootThreadId: ThreadId,
     stretchId: string,
   ) {
-    const existing = yield* sql`
-      SELECT 1 FROM orchestration_v2_stretch_budgets WHERE stretch_id = ${stretchId}
-    `.pipe(
-      NodeSqliteClient.readOnly,
-      Effect.mapError(toBudgetError("startHumanStretch", stretchId)),
-    );
-    if (existing.length > 0) return;
     const now = yield* nowIso();
     yield* sql
       .withTransaction(
@@ -774,18 +767,27 @@ const make = Effect.gen(function* () {
       rootThreadId: ThreadId,
       threadId: ThreadId = rootThreadId,
     ): Effect.fn.Return<string, StretchBudgetError> {
-      // Wakes, schedules and continuations inherit the stretch even when they carry the user's name.
+      // Wakes, schedules, continuations and agents answering for the user all inherit the stretch, and
+      // a turn older than the latest stretch or pause must not lift it.
       const humanRuns = yield* sql<{ readonly run_id: string }>`
         SELECT run.run_id
         FROM orchestration_v2_projection_runs AS run
         JOIN orchestration_v2_projection_messages AS message
           ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
         WHERE run.thread_id IN (${rootThreadId}, ${threadId})
-          AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL
+          AND json_extract(run.payload_json, '$.startedAt') > COALESCE(
+            (
+              SELECT MAX(MAX(created_at, COALESCE(paused_at, created_at)))
+              FROM orchestration_v2_stretch_budgets
+              WHERE root_thread_id = ${rootThreadId}
+            ),
+            ''
+          )
           AND json_extract(run.payload_json, '$.restartContinuationOfRunId') IS NULL
           AND json_extract(run.payload_json, '$.usageLimitContinuationOfRunId') IS NULL
           AND json_extract(run.payload_json, '$.continuityContinuationOfRunId') IS NULL
           AND json_extract(message.payload_json, '$.createdBy') = 'user'
+          AND json_extract(message.payload_json, '$.creationSource') IN ('web', 'mobile')
           AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
           AND json_extract(message.payload_json, '$.notification') IS NULL
           AND json_extract(message.payload_json, '$.idleCompaction') IS NULL

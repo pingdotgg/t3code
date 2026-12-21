@@ -1,10 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_AGENT_SAFETY_CONFIG,
@@ -312,7 +314,9 @@ describe("StretchBudgetService", () => {
         run: Record<string, unknown> = {},
       ) {
         ordinal += 1;
-        const at = `2026-12-07T00:00:${String(ordinal).padStart(2, "0")}.000Z`;
+        yield* TestClock.adjust("1 second");
+        const at = DateTime.formatIso(yield* DateTime.now);
+        yield* TestClock.adjust("1 second");
         const messageId = `message-${runId}`;
         yield* sql`
           INSERT INTO orchestration_v2_projection_messages (
@@ -346,20 +350,23 @@ describe("StretchBudgetService", () => {
         return stretchId;
       });
 
-      yield* startRun("human-1", { createdBy: "user" });
+      const typed = { createdBy: "user", creationSource: "web" };
+      yield* startRun("human-1", typed);
       const first = yield* finishRun("human-1");
 
       const automatic: ReadonlyArray<
         readonly [string, Record<string, unknown>, Record<string, unknown>?]
       > = [
         ["agent", { createdBy: "agent" }],
-        ["scheduled", { createdBy: "user", scheduledTaskId: "task-1" }],
-        ["wake", { createdBy: "user", notification: { kind: "delegated_task" } }],
-        ["compaction", { createdBy: "user", idleCompaction: "onReturn" }],
-        ["restart", { createdBy: "user" }, { restartContinuationOfRunId: "human-1" }],
-        ["limit", { createdBy: "user" }, { usageLimitContinuationOfRunId: "human-1" }],
-        ["continuity", { createdBy: "user" }, { continuityContinuationOfRunId: "human-1" }],
-        ["queued", { createdBy: "user" }, { startedAt: null }],
+        ["scheduled", { ...typed, scheduledTaskId: "task-1" }],
+        ["wake", { ...typed, notification: { kind: "delegated_task" } }],
+        ["compaction", { ...typed, idleCompaction: "onReturn" }],
+        ["restart", typed, { restartContinuationOfRunId: "human-1" }],
+        ["limit", typed, { usageLimitContinuationOfRunId: "human-1" }],
+        ["continuity", typed, { continuityContinuationOfRunId: "human-1" }],
+        ["queued", typed, { startedAt: null }],
+        ["agent answer", { createdBy: "user", creationSource: "server" }],
+        ["older turn", typed, { startedAt: "1970-01-01T00:00:01.500Z" }],
       ];
       for (const [runId, message, run] of automatic) {
         yield* startRun(runId, message, run);
@@ -369,7 +376,7 @@ describe("StretchBudgetService", () => {
         first,
       ]);
 
-      yield* startRun("human-2", { createdBy: "user" });
+      yield* startRun("human-2", typed);
       const second = yield* service.resolveActiveStretchId(rootThreadId);
       expect(second).not.toBe(first);
       expect(yield* service.listPausedStretches()).toEqual([]);
