@@ -3,7 +3,7 @@ import {
   ConnectionTransientError,
 } from "@t3tools/client-runtime/connection";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
+import { EnvironmentRpcUnavailableError, isLostTransportCause } from "@t3tools/client-runtime/rpc";
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -61,10 +61,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { previewEnvironment } from "~/state/preview";
 import { useServerConfigs } from "~/state/entities";
-import {
-  isAtomCommandOutcomeUnknown,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AgentDeviceSetupStatus,
   DeviceHubSetupStatus,
@@ -1258,7 +1255,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
       const result = await runClearServerProfile({ environmentId, input: { profileId } });
       if (result._tag !== "Failure") return;
       // A socket drop or session close mid-call fails as an interrupt or RpcClientError.
-      throw isAtomCommandOutcomeUnknown(result)
+      throw isLostTransportCause(result.cause)
         ? new EnvironmentRpcUnavailableError({
             environmentId,
             message: `${environmentId} disconnected before it replied.`,
