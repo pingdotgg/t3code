@@ -148,6 +148,21 @@ describe("extractTerminalLinks", () => {
     ).toEqual(["/Users/jane/My", "Apps/a.ts"]);
   });
 
+  it("keeps Nim's spaced position on a path under the terminal's spaced folder", () => {
+    const text = "/Users/jane/My App/t.nim(1, 14)";
+    expect(
+      extractTerminalLinks(`${text} Error: type mismatch: got 'string'`, "/Users/jane/My App"),
+    ).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: "/Users/jane/My App/t.nim:1:14", end: text.length },
+      },
+    ]);
+  });
+
   it.each(["see README.md, Node.js v22 on 127.0.0.1:3000", "  notes.txt 3:10  saved"])(
     "does not treat prose or unsupported locations as a path: %s",
     (line) => {
@@ -1129,6 +1144,7 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["lua: my dir/t.lua:2: boom", "my dir/t.lua:2", ["dir/t.lua:2"]],
     ["luac: my dir/s.lua:1: unexpected symbol near '='", "my dir/s.lua:1", ["dir/s.lua:1"]],
+    ["luajit: my dir/t.lua:2: boom", "my dir/t.lua:2", ["dir/t.lua:2"]],
     ["lua: /tmp/my dir/t.lua:2: boom", "/tmp/my dir/t.lua:2", ["/tmp/my", "dir/t.lua:2"]],
     ["\tmy dir/t.lua:2: in main chunk", "my dir/t.lua:2", ["dir/t.lua:2"]],
     ["        my dir/t.lua:2: in main chunk", "my dir/t.lua:2", ["dir/t.lua:2"]],
@@ -1468,6 +1484,16 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text: target, start: prefix.length, end: prefix.length + frame.length },
     ]);
     expect(resolveTerminalLinkTarget(links[0]?.text ?? "", "/repo")).toBe(target);
+  });
+
+  it.each([
+    "file:///tmp/report.html#chapter:2",
+    "file:///tmp/asset.png?size=large:2",
+    "file:///tmp/asset.png?size=large",
+  ])("keeps an ordinary file URL's query and fragment in %s", (url) => {
+    const links = extractTerminalLinks(`open ${url}`);
+    expect(links).toEqual([{ kind: "path", text: url, start: 5, end: 5 + url.length }]);
+    expect(resolveTerminalLinkTarget(url, "/repo")).toBe(url);
   });
 
   it.each([
@@ -1943,6 +1969,15 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: row ? `${path}:${row}` : path, start, end: start + path.length },
     ]);
+  });
+
+  it("opens the spaced module of a webpack error at its line", () => {
+    expect(
+      extractTerminalLinks("ERROR in ./src/my dir/a.js 5:0-30").map((link) => [
+        link.text,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([["./src/my dir/a.js:5", ["./src/my", "dir/a.js"]]]);
   });
 
   it("reads no webpack position from a row the viewport cuts off", () => {
