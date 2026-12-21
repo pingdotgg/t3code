@@ -110,21 +110,23 @@ it("writes an edit at once when the app leaves the foreground", async () => {
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
 });
 
-it("keeps a sent message in the file, ahead of the next text, until it has left", async () => {
+it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {
   const savedText = async () => {
     await flushComposerDrafts();
     return JSON.parse(writeCacheFile.mock.lastCall![1]).drafts["env:sending"].text;
   };
   setComposerDraftText("env:sending", "Fix the login");
-  const messageSent = keepUnsentMessage("env:sending", "Fix the login", []);
+  const firstSent = keepUnsentMessage("env:sending", "Fix the login", []);
   clearComposerDraft("env:sending");
   expect(await savedText()).toBe("Fix the login");
 
-  setComposerDraftText("env:sending", "Also the logout");
-  expect(await savedText()).toBe("Fix the login\n\nAlso the logout");
+  const secondSent = keepUnsentMessage("env:sending", "Fix the logout", []);
+  setComposerDraftText("env:sending", "Update the docs");
+  expect(await savedText()).toBe("Fix the login\n\nFix the logout\n\nUpdate the docs");
 
-  messageSent();
-  expect(await savedText()).toBe("Also the logout");
+  firstSent();
+  secondSent();
+  expect(await savedText()).toBe("Update the docs");
 });
 
 it("drops a removed environment's unsent new chat, picks and files included", async () => {

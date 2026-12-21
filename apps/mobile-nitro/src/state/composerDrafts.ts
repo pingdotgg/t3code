@@ -154,7 +154,8 @@ function save() {
     .then(load)
     .then(() => {
       const current = { ...appAtomRegistry.get(state).drafts };
-      for (const { key, text, records } of unsentMessages) {
+      // Newest first, because each goes on top of the one before.
+      for (const { key, text, records } of [...unsentMessages].reverse()) {
         current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
       }
       const drafts = Object.fromEntries(
@@ -168,8 +169,14 @@ function save() {
                     text: draft.text,
                     ...(draft.newChat ? { newChat: draft.newChat } : {}),
                     ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+                    // One draft over the limit would stop the save of all of them.
                     ...(draft.records.length > 0
-                      ? { context: { version: 1 as const, records: draft.records } }
+                      ? {
+                          context: {
+                            version: 1 as const,
+                            records: draft.records.slice(0, COMPOSER_CONTEXT_MAX_RECORDS),
+                          },
+                        }
                       : {}),
                   },
                 ] as const,
