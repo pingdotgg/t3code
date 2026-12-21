@@ -156,6 +156,45 @@ describe("markdownWithHtmlScriptNumbers", () => {
     expect(
       markdownWithHtmlScriptNumbers("Literal \\<!-- here\n~~~\n`\n~~~\n10<sup>6</sup>\n`"),
     ).toBe("Literal \\<!-- here\n~~~\n`\n~~~\n10⁶\n`");
+    expect(
+      markdownWithHtmlScriptNumbers(
+        "Use `multi\ntext <!--\nend`\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`",
+      ),
+    ).toBe("Use `multi\ntext <!--\nend`\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`");
+    expect(
+      markdownParts(
+        "Use `multi\ntext <!--\nend`\n~~~\n`\n~~~\n![alt](https://example.com/a.png)\n`",
+      ).filter((part) => part.kind === "image"),
+    ).toEqual([
+      { kind: "image", line: 6, image: { alt: "alt", url: "https://example.com/a.png" } },
+    ]);
+    expect(
+      markdownWithHtmlScriptNumbers(
+        '<span title="<!--">example</span>\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`',
+      ),
+    ).toBe('<span title="<!--">example</span>\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`');
+    expect(
+      markdownWithHtmlScriptNumbers(
+        "[x](https://example.com/<!--)\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`",
+      ),
+    ).toBe("[x](https://example.com/<!--)\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`");
+    expect(
+      markdownWithHtmlScriptNumbers(
+        '<span title="<!--">example</span>\n`10<sup>6</sup>\n-->\nmore`',
+      ),
+    ).toBe('<span title="<!--">example</span>\n`10<sup>6</sup>\n-->\nmore`');
+    expect(markdownWithHtmlScriptNumbers("Intro <!--\n\n10<sup>6</sup>")).toBe("Intro <!--\n\n10⁶");
+    expect(markdownWithHtmlScriptNumbers("Intro <!--\n~~~\n-->\n~~~\n10<sup>6</sup>")).toBe(
+      "Intro <!--\n~~~\n-->\n~~~\n10⁶",
+    );
+    expect(
+      markdownWithHtmlScriptNumbers(
+        "Use `multi\n<!--\nend`\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`",
+      ),
+    ).toBe("Use `multi\n<!--\nend`\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`");
+    expect(
+      markdownWithHtmlScriptNumbers("<!-- closed --> <!--\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`"),
+    ).toBe("<!-- closed --> <!--\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`");
     const refLinks = [
       "![<sup>6</sup>][]",
       "![<sup>6</sup>]",
