@@ -43,11 +43,11 @@ import type { M } from "gt-i18n";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
 
-/** rg, grep and git grep exit 1 when nothing matched; providers report that as a failed command. */
+/** rg, grep and git grep exit 1 when nothing matched; providers report that exit code as a failure. */
 function commandSearchFoundNothing(item: OrchestrationV2TurnItem | undefined): boolean {
   return (
     item?.type === "command_execution" &&
-    item.status === "failed" &&
+    (item.status === "failed" || item.status === "completed") &&
     item.exitCode === 1 &&
     commandIsLoneSearch(item.input)
   );

@@ -164,6 +164,21 @@ describe("workEntryIndicatesToolFailure", () => {
     expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
   });
 
+  // ACP keeps the tool status and the exit code apart, so a no-match search can arrive completed.
+  it("does not treat a completed search with exit 1 as a failure", () => {
+    const input = "rg missing src";
+    const entry: WorkLogPresentationEntry = {
+      ...base,
+      tone: "tool",
+      itemType: "command_execution",
+      toolLifecycleStatus: "completed",
+      command: input,
+      structuredPayload: commandItem({ input, status: "completed", exitCode: 1 }),
+    };
+    expect(workEntryIndicatesToolFailure(entry)).toBe(false);
+    expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
+  });
+
   it("keeps a search whose input redirection failed (exit 1) as a failure", () => {
     const input = "/bin/bash -lc 'grep needle < missing-input.txt'";
     const entry: WorkLogPresentationEntry = {
