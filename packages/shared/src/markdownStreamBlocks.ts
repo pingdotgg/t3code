@@ -407,3 +407,61 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   const split = splitMarkdownStreamBlocks(text);
   return split === null ? null : [...split.finished, split.tail];
 }
+
+const MAX_FOLDED_STREAMS = 8;
+
+interface FoldedBlocks<Block, Finished> {
+  readonly sources: ReadonlyArray<string>;
+  /** Null when a block has to be prepared with the rest of the text. */
+  readonly blocks: ReadonlyArray<Block> | null;
+  readonly finished: Finished | null;
+}
+
+/**
+ * Prepares a growing reply block by block. `block` runs once for each finished block and `join`
+ * once for each set of them, so an update that only appends costs what the caller does with
+ * `tail`. Returns null when the text has to be prepared whole: it uses syntax that spans blocks,
+ * or `block` or `join` returned null because what they prepare does.
+ */
+export function createMarkdownBlockFold<Block extends object, Finished extends object>(
+  block: (source: string) => Block | null,
+  join: (blocks: ReadonlyArray<Block>) => Finished | null,
+): (markdown: string) => { readonly finished: Finished; readonly tail: string } | null {
+  // Least recently used first.
+  const streams: Array<FoldedBlocks<Block, Finished>> = [];
+  return (markdown) => {
+    const split = splitMarkdownStreamBlocks(markdown);
+    if (split === null) return null;
+    const sources = split.finished;
+    let index = streams.findIndex((stream) => stream.sources === sources);
+    if (index === -1) {
+      // The longest stream these blocks extend already holds its blocks.
+      streams.forEach((stream, at) => {
+        const known = stream.sources;
+        if (
+          known.length <= sources.length &&
+          known.length > (streams[index]?.sources.length ?? -1) &&
+          known.every((source, position) => source === sources[position])
+        ) {
+          index = at;
+        }
+      });
+    }
+    let stream = index === -1 ? undefined : streams.splice(index, 1)[0]!;
+    if (stream?.sources !== sources) {
+      let blocks: Array<Block> | null = null;
+      if (stream === undefined || stream.blocks !== null) {
+        blocks = stream?.blocks?.slice() ?? [];
+        for (let position = blocks.length; blocks && position < sources.length; position += 1) {
+          const prepared = block(sources[position]!);
+          if (prepared === null) blocks = null;
+          else blocks.push(prepared);
+        }
+      }
+      stream = { sources, blocks, finished: blocks && join(blocks) };
+      if (streams.length >= MAX_FOLDED_STREAMS) streams.shift();
+    }
+    streams.push(stream);
+    return stream.finished && { finished: stream.finished, tail: split.tail };
+  };
+}
