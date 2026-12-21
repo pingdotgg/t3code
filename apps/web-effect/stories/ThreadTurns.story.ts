@@ -29,17 +29,33 @@ const THREAD = "thread-1";
 /** The PNG signature: enough for an image to read as one. */
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-/** The clamp turn, its first command holding the work the server deferred behind it. */
+const clampNotes = {
+  type: "file" as const,
+  id: ChatAttachmentId.make("clamp-notes"),
+  name: "clamp.txt",
+  mimeType: "text/plain",
+  sizeBytes: 12,
+};
+
+/**
+ * The clamp turn, its prompt carrying a file, its first command holding the work the server
+ * deferred behind it.
+ */
 const { thread: _clampThread, ...clampTurn } = Turns.projection;
 const deferredClampTurn = {
   ...clampTurn,
+  messages: clampTurn.messages.map((message) =>
+    message.id === "msg-user" ? { ...message, attachments: [clampNotes] } : message,
+  ),
   visibleTurnItems: clampTurn.visibleTurnItems.map((row) =>
     row.sourceItemId === "cmd-1"
       ? {
           ...row,
           item: { ...row.item, deferredWork: { cursor: "work-1", itemCount: 1, lastOrdinal: 2 } },
         }
-      : row,
+      : row.sourceItemId === "user-1"
+        ? { ...row, item: { ...row.item, attachments: [clampNotes] } }
+        : row,
   ),
 };
 
@@ -78,6 +94,7 @@ const clampApp = Layer.merge(
           },
         },
       },
+      attachments: { held: { "clamp-notes": "hello world!" } },
     },
   }),
   ImageLightbox.layer,
@@ -114,6 +131,8 @@ it.effect(
 
       yield* play.click(HtmlLocator.role("button", { name: "Edit from here" }));
       yield* play.click(HtmlLocator.role("button", { name: "Revert files too" }));
+      // The prompt comes back to the composer with its file.
+      yield* play.expect(HtmlLocator.role("button", { name: "Remove clamp.txt" })).toExist();
       const rollback = server.commands.log.find(
         (command) => command.type === "checkpoint.rollback",
       );

@@ -48,7 +48,7 @@ import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
@@ -127,6 +127,7 @@ import * as FilesApi from "../services/FilesApi.ts";
 import { replyWorkingDirectories } from "../lib/markdown/fileLinkLookup.ts";
 import { citingReply, FindChatFileLink } from "./thread/FindChatFileLink.ts";
 import * as PreviewApi from "../services/PreviewApi.ts";
+import * as T3Rpc from "../services/T3Rpc.ts";
 import * as T3Server from "../services/T3Server.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
@@ -1294,7 +1295,8 @@ class RewindThread extends Command.Service<RewindThread>()("t3/RewindThread", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      const client = yield* HttpClient.HttpClient;
+      // The asset URL is the environment's, which is not this page's server for a remote one.
+      const client = (yield* T3Rpc.T3Rpc).signedHttp;
       return ({ restoredText, messageId, ...args }) =>
         Effect.gen(function* () {
           const source =
@@ -1323,7 +1325,7 @@ class RewindThread extends Command.Service<RewindThread>()("t3/RewindThread", {
           Effect.catch((message) => Effect.succeed(ThreadViewMessage.FailedAction({ message }))),
         );
     }),
-  ).pipe(Layer.provide(FetchHttpClient.layer));
+  );
 }
 
 /** apps/web's beginEdit: a queued message loads with its own attachments, already uploaded. */

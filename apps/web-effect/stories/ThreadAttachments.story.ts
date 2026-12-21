@@ -1,0 +1,250 @@
+import { ChatAttachmentId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
+import { ThreadShortcutContext } from "../src/components/threadShortcutContext.ts";
+import { AppRoute } from "../src/routes.ts";
+import { thread } from "../testkit/FakeServer.ts";
+import { type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
+import * as Turns from "../testkit/fixtures/Turns.ts";
+import { HostedThreadView, threadApp, threadViewProps } from "../testkit/ThreadHost.ts";
+
+const THREAD = "thread-1";
+/** The PNG signature, which Add to chat types an image by. */
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const { thread: _clampThread, ...clampTurn } = Turns.projection;
+const { thread: _attachmentsThread, ...attachmentsTurn } = Turns.attachmentMessage;
+const conversation = HtmlLocator.role("region", { name: "Conversation" });
+const details = HtmlLocator.role("button", { name: "Toggle thread details panel" });
+const openApp = HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+
+type Timeline = NonNullable<NonNullable<PlayHost["threads"]>["timelines"]>[string];
+type Keybindings = Parameters<typeof compileResolvedKeybindingsConfig>[0];
+
+/** The app open on thread-1, holding `timeline`, with `keybindings` added to the defaults. */
+const appOn = (
+  timeline: Timeline,
+  options: { keybindings?: Keybindings; held?: Record<string, Uint8Array<ArrayBuffer>> } = {},
+) =>
+  threadApp({
+    url: `/local/${THREAD}`,
+    primary: {
+      serverConfig: {
+        keybindings: [
+          ...DEFAULT_RESOLVED_KEYBINDINGS,
+          ...compileResolvedKeybindingsConfig(options.keybindings ?? []),
+        ],
+      },
+      shell: { threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })] },
+      threads: { timelines: { [THREAD]: timeline } },
+      ...(options.held ? { attachments: { held: options.held } } : {}),
+    },
+  });
+
+it.effect(
+  "what reaches the conversation (a drop, a paste, a pasted file) goes into the composer",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openApp;
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.drop(conversation, {
+        files: [new File(["hello"], "notes.txt", { type: "text/plain" })],
+      });
+      yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+      yield* play.fire(conversation, "paste", { text: "from the clipboard", files: [] });
+      yield* play.expect(Locator.text("from the clipboard")).toExist();
+      yield* play.fire(conversation, "paste", {
+        text: "",
+        files: [new File(["more"], "more.txt", { type: "text/plain" })],
+      });
+      yield* play.expect(Locator.text("[more.txt](t3-context:")).toExist();
+    }).pipe(Effect.provide(appOn({ projection: clampTurn }))),
+);
+
+it.effect("Add to chat in a timeline image's preview stages it in the draft", () =>
+  Effect.gen(function* () {
+    const play = yield* openApp;
+    const preview = HtmlLocator.role("button", { name: "Preview b.png" });
+    yield* play.expect(preview).toExist();
+    yield* play.click(preview);
+    yield* play.expect(Locator.text("b.png (2/2)")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Add to chat" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove b.png" })).toExist();
+  }).pipe(
+    Effect.provide(
+      appOn({ projection: attachmentsTurn }, { held: { a: PNG_BYTES, b: PNG_BYTES } }),
+    ),
+  ),
+);
+
+it.effect("a previewed file on its way holds a steer, then lands in the draft", () =>
+  Effect.gen(function* () {
+    const play = yield* openApp;
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.fire(conversation, "paste", { text: "see the notes", files: [] });
+    const inbox = yield* PreviewComposerInbox;
+    // The composer takes previewed files once the thread's config and access are known.
+    yield* inbox.acceptingPreviewFiles(ThreadId.make(THREAD)).pipe(
+      Stream.filter((accepting) => accepting),
+      Stream.runHead,
+    );
+    const read = yield* Deferred.make<File>();
+    yield* inbox.attachPreviewFile(THREAD, Deferred.await(read)).pipe(Effect.forkChild);
+    const steer = HtmlLocator.role("button", { name: "Steer message" });
+    yield* play.expect(steer).toExist();
+    yield* play.click(steer);
+    yield* play
+      .expect(Locator.text("Still bringing attached context into this message."))
+      .toExist();
+    yield* Deferred.succeed(read, new File(["hello"], "notes.txt", { type: "text/plain" }));
+    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+  }).pipe(
+    Effect.provide(
+      appOn({
+        projection: {
+          ...clampTurn,
+          runs: [Turns.run("run-1", 1, "running", "msg-user", { completedAt: null })],
+        },
+      }),
+    ),
+  ),
+);
+
+it.effect("a shortcut gated on composerEmpty runs only while the composer holds nothing", () =>
+  Effect.gen(function* () {
+    const play = yield* openApp;
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.expect(details).toHaveAttribute("aria-pressed", "false");
+    yield* play.press("y", { meta: true, alt: true });
+    yield* play.expect(details).toHaveAttribute("aria-pressed", "true");
+
+    yield* play.fire(conversation, "paste", { text: "a draft", files: [] });
+    yield* play.expect(Locator.text("a draft")).toExist();
+    yield* play.press("y", { meta: true, alt: true });
+    yield* play.expectIgnored();
+    yield* play.expect(details).toHaveAttribute("aria-pressed", "true");
+  }).pipe(
+    Effect.provide(
+      appOn(
+        { projection: clampTurn },
+        {
+          keybindings: [{ key: "mod+alt+y", command: "threadPanel.toggle", when: "composerEmpty" }],
+        },
+      ),
+    ),
+  ),
+);
+
+// apps/web's getShortcutContext is one context for the whole chat: what the thread view knows
+// (its terminal drawer) reaches the composer's shortcuts, and what the right panel knows (its
+// preview) reaches the thread's.
+it.effect("the thread's terminal drawer reaches the composer's shortcut context", () =>
+  Effect.gen(function* () {
+    const picker = HtmlLocator.label("Search models");
+    const closed = yield* HtmlPlay.make(HostedThreadView, threadViewProps);
+    yield* closed.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* closed.press("y", { meta: true, alt: true });
+    yield* closed.expectIgnored();
+    yield* closed.expect(picker).toBeAbsent();
+
+    const open = yield* HtmlPlay.make(HostedThreadView, { ...threadViewProps, terminalOpen: true });
+    yield* open.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* open.press("y", { meta: true, alt: true });
+    yield* open.expect(picker).toExist();
+  }).pipe(
+    Effect.provide(
+      appOn(
+        { projection: clampTurn },
+        {
+          keybindings: [{ key: "mod+alt+y", command: "modelPicker.toggle", when: "terminalOpen" }],
+        },
+      ),
+    ),
+  ),
+);
+
+it.effect("the right panel's preview reaches the thread's shortcut context", () =>
+  Effect.gen(function* () {
+    const play = yield* openApp;
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.press("y", { meta: true, alt: true });
+    yield* play.expectIgnored();
+    yield* play.expect(details).toHaveAttribute("aria-pressed", "false");
+
+    // The right panel says it shows a preview, as DiffView does for an active preview tab.
+    const store = yield* ThreadShortcutContext;
+    yield* store
+      .publish(ThreadId.make(THREAD), "panel", { previewOpen: true })
+      .pipe(Stream.runDrain, Effect.forkChild);
+    yield* play.press("y", { meta: true, alt: true });
+    yield* play.expect(details).toHaveAttribute("aria-pressed", "true");
+  }).pipe(
+    Effect.provide(
+      appOn(
+        { projection: clampTurn },
+        { keybindings: [{ key: "mod+alt+y", command: "threadPanel.toggle", when: "previewOpen" }] },
+      ),
+    ),
+  ),
+);
+
+const LAPTOP = EnvironmentId.make("laptop");
+const notes = {
+  type: "file" as const,
+  id: ChatAttachmentId.make("clamp-notes"),
+  name: "clamp.txt",
+  mimeType: "text/plain",
+  sizeBytes: 12,
+};
+/** The clamp turn, its prompt carrying a file. */
+const clampTurnWithNotes = {
+  ...clampTurn,
+  messages: clampTurn.messages.map((message) =>
+    message.id === "msg-user" ? { ...message, attachments: [notes] } : message,
+  ),
+  visibleTurnItems: clampTurn.visibleTurnItems.map((row) =>
+    row.sourceItemId === "user-1" ? { ...row, item: { ...row.item, attachments: [notes] } } : row,
+  ),
+};
+
+it.effect(
+  "Edit from here on another machine's thread brings its files back from that machine",
+  () =>
+    Effect.gen(function* () {
+      const laptop = (yield* PlayServers).get(LAPTOP);
+      const play = yield* openApp;
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Edit from here" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Revert and keep changes" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Remove clamp.txt" })).toExist();
+      assert.deepStrictEqual(laptop.attachments.assetReads, ["clamp-notes"]);
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: `/${LAPTOP}/${THREAD}`,
+          saved: [
+            {
+              environmentId: LAPTOP,
+              label: "Laptop",
+              shell: {
+                threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+              },
+              threads: { timelines: { [THREAD]: { projection: clampTurnWithNotes } } },
+              attachments: { held: { "clamp-notes": "hello world!" } },
+            },
+          ],
+        }),
+      ),
+    ),
+);
