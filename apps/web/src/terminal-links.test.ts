@@ -1146,6 +1146,27 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ["my dir/T.hs:2:7-9: Warning: Redundant bracket", "my dir/T.hs:2:7", ["dir/T.hs:2:7"]],
+    [
+      "/tmp/my dir/T.hs:3:9-22: Suggestion: Avoid lambda",
+      "/tmp/my dir/T.hs:3:9",
+      ["/tmp/my", "dir/T.hs:3:9"],
+    ],
+    ["src/my dir/T.hs:4:1: Error: Parse error", "src/my dir/T.hs:4:1", ["src/my", "dir/T.hs:4:1"]],
+  ])(
+    "opens the spaced Haskell file of the HLint hint %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, line.indexOf(text), inner]]);
+    },
+  );
+
+  it.each([
     ["./spec/my dir/a_spec.rb:2", ["./spec/my", "dir/a_spec.rb:2"]],
     ["/tmp/spec/my dir/a_spec.rb:2", ["/tmp/spec/my", "dir/a_spec.rb:2"]],
   ])("opens the spaced spec of the RSpec rerun line for %j at its line", (text, inner) => {
