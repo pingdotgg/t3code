@@ -3,14 +3,17 @@ import {
   EnvironmentId,
   IssueTrackerKind,
   ProjectId,
+  type IssueDetail,
   type IssueListInput,
   type IssueListResult,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { Profiler } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 const selectedIssue = {
   who: "all",
@@ -29,6 +32,12 @@ const state = vi.hoisted(() => ({
     >(),
   registry: null as unknown as AtomRegistry.AtomRegistry,
   detailReads: [] as Array<string>,
+  detailAtomFactory: null as
+    | ((target: {
+        readonly environmentId: EnvironmentId;
+        readonly input: { readonly key: string };
+      }) => Atom.Atom<AsyncResult.AsyncResult<IssueDetail, Error>>)
+    | null,
   search: null as Record<string, string> | null,
   listError: null as string | null,
 }));
@@ -72,7 +81,7 @@ vi.mock(import("~/state/issues"), async (original) => {
       ...actual.issueEnvironment,
       detail: ((target: Parameters<typeof actual.issueEnvironment.detail>[0]) => {
         state.detailReads.push(JSON.stringify(target));
-        return actual.issueEnvironment.detail(target);
+        return state.detailAtomFactory?.(target) ?? actual.issueEnvironment.detail(target);
       }) as never,
     },
     useIssueList: () => ({
@@ -122,6 +131,7 @@ function setup() {
   state.navigate.mockReset();
   state.loadPage.mockReset();
   state.detailReads = [];
+  state.detailAtomFactory = null;
   state.search = null;
   state.listError = null;
   const registry = AtomRegistry.make();
@@ -254,5 +264,71 @@ describe("IssuesPage selection", () => {
     });
 
     expect(writeText).toHaveBeenCalledWith("https://github.com/owner/repo/issues/7");
+  });
+
+  it("warms hovered issue detail without re-rendering IssuesPage on emit, settle, or failure", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open" };
+    const first = issuePage("7", "First issue", "next");
+    const second = issuePage("8", "Second issue", "next");
+    setupState.registry.set(answers, [
+      [environmentId, { ...first, entries: [...first.entries, ...second.entries] }],
+    ]);
+    const detailAtoms = new Map<
+      string,
+      Atom.Writable<AsyncResult.AsyncResult<IssueDetail, Error>>
+    >();
+    const atomFor = (key: string) => {
+      let atom = detailAtoms.get(key);
+      if (atom === undefined) {
+        atom = Atom.make<AsyncResult.AsyncResult<IssueDetail, Error>>(AsyncResult.initial(true));
+        detailAtoms.set(key, atom);
+      }
+      return atom;
+    };
+    state.detailAtomFactory = ({ input }) => atomFor(input.key);
+    let renderCount = 0;
+
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <Profiler
+          id="issues-page"
+          onRender={() => {
+            renderCount += 1;
+          }}
+        >
+          <IssuesPage />
+        </Profiler>
+      </RegistryContext>,
+    );
+    using _timers = fakeTimers();
+
+    const firstRow = screen.getByRole("button", { name: /First issue/ }).element() as HTMLElement;
+    await act(() => {
+      firstRow.focus();
+    });
+    await act(() => vi.advanceTimersByTime(150));
+
+    const firstAtom = atomFor("7");
+    expect(setupState.registry.getNodes().has(firstAtom)).toBe(true);
+    const rendersAfterHover = renderCount;
+
+    const detail = {
+      ...first.entries[0]!,
+      body: "Prefetched issue body",
+      comments: [],
+      events: [],
+    } as unknown as IssueDetail;
+    await act(() => {
+      setupState.registry.set(firstAtom, AsyncResult.success(detail, { waiting: true }));
+    });
+    await act(() => {
+      setupState.registry.set(firstAtom, AsyncResult.success(detail));
+    });
+    await act(() => {
+      setupState.registry.set(firstAtom, AsyncResult.failure(Cause.fail(new Error("boom"))));
+    });
+
+    expect(renderCount).toBe(rendersAfterHover);
   });
 });
