@@ -77,6 +77,7 @@ const HelperMark = Schema.Struct({
   textStyle: Schema.optional(Schema.String),
   font: Schema.optional(Schema.String),
   bold: Schema.optional(Schema.Boolean),
+  outline: Schema.optional(Schema.Boolean),
   wrap: Schema.optional(Schema.Number),
   corner: Schema.optional(Schema.Number),
 });
@@ -200,6 +201,7 @@ export type HelperStep =
       readonly textStyle?: string;
       readonly font?: string;
       readonly bold?: boolean;
+      readonly outline?: boolean;
       readonly wrap?: number;
       readonly corner?: number;
     };
@@ -290,19 +292,24 @@ const WAITING_REPLY = "…";
 const isWaiting = (text: string) => ["…", "..."].includes(text.trim());
 
 // The agent sees only the text, so it says where the request came from and what to reach for.
+// Readability comes first: a glass card beside the thing asked about, never over it.
+const ON_SCREEN =
+  ' When I ask about something specific on screen, show the answer on screen beside it instead of only under the pill: `callout X Y W H "answer" id answer`, where X Y W H is the box around the thing it is about, in screenshot pixels. Tandem puts the words on a readable glass card next to that box without covering it, and a new `id answer` callout replaces the last one. Keep it to a sentence or two. Then reply under the pill with only a short title of a few words, not the answer again. A short reply to a general question stays under the pill only.';
+
 // Speech can arrive in pieces; with careful voice on, an unfinished piece gets no answer at all.
-const fromPill = (text: string, patient: boolean) =>
+const fromPill = (text: string, patient: boolean, answerOnScreen = false) =>
   `[Said or typed in the Tandem pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act.${
     patient
       ? ` When I speak, this is live speech-to-text from my microphone: words can be misheard (names especially), so read for what I most likely meant; fillers like "um" are left in; and one request can reach you as several messages while I'm still talking, each continuing the ones before. Start on your best guess at what I mean right away and keep going; when more arrives, adjust or drop what you started. Don't ask me to go on. If you can't make a reasonable guess yet, don't act: reply with only "${WAITING_REPLY}" and wait for the rest.`
       : ""
-  } Your reply is shown under the pill: when you did what I asked, reply only "Done." and don't describe it. Answer in a sentence or two only when I asked a question or you need something from me.]\n\n${text}`;
+  } Your reply is shown under the pill: when you did what I asked, reply only "Done." and don't describe it. Answer in a sentence or two only when I asked a question or you need something from me.${answerOnScreen ? ON_SCREEN : ""}]\n\n${text}`;
 
 // Orchestration cannot take back a sent message, so the agent is told which request this replaces.
-const revisedFromPill = (text: string, patient: boolean) =>
+const revisedFromPill = (text: string, patient: boolean, answerOnScreen: boolean) =>
   fromPill(
     `[This replaces my last message from the pill, which was sent before I finished. Act on this one.]\n\n${text}`,
     patient,
+    answerOnScreen,
   );
 
 const CLARIFY =
@@ -321,6 +328,10 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     unavailable(`The Hub could not ${what} the request from the pill.`);
   const patient = settings.getSettings.pipe(
     Effect.map((current) => current.desktopControlCarefulVoice),
+    Effect.orElseSucceed(() => false),
+  );
+  const answerOnScreen = settings.getSettings.pipe(
+    Effect.map((current) => current.tandemAnswerOnScreen),
     Effect.orElseSucceed(() => false),
   );
   // Pill threads work in the background: snoozed, so they never notify. Each message wakes one.
@@ -352,6 +363,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       const shell = yield* shellOf(threadId);
       if (shell === null) return yield* couldNot("send")();
       const careful = yield* patient;
+      const onScreen = yield* answerOnScreen;
       const dispatch = Effect.fn("Turns.dispatch")(function* (mode: "auto" | "restart") {
         const id = yield* random.uuidV4();
         yield* threads.sendToThread({
@@ -359,7 +371,10 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           commandId: CommandId.make(`desktop-pill:${id}`),
           threadId,
           messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
-          text: revises === true ? revisedFromPill(text, careful) : fromPill(text, careful),
+          text:
+            revises === true
+              ? revisedFromPill(text, careful, onScreen)
+              : fromPill(text, careful, onScreen),
           attachments: [],
           mode,
           createdBy: "user",
@@ -411,7 +426,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
-            text: fromPill(text, careful),
+            text: fromPill(text, careful, current?.tandemAnswerOnScreen === true),
             attachments: [],
           },
           createdBy: "user",
@@ -819,6 +834,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           ...(mark.textStyle === undefined ? {} : { textStyle: mark.textStyle }),
           ...(mark.font === undefined ? {} : { font: mark.font }),
           ...(mark.bold === undefined ? {} : { bold: mark.bold }),
+          ...(mark.outline === undefined ? {} : { outline: mark.outline }),
           ...Object.fromEntries(
             (["stroke", "size", "wrap", "corner"] as const).flatMap((key) =>
               mark[key] === undefined ? [] : [[key, Math.round(mark[key] * scale)]],
@@ -1040,6 +1056,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           textStyle: ink.textStyle,
           font: ink.font,
           bold: ink.bold,
+          outline: ink.outline,
           stroke: sized(ink.stroke),
           size: sized(ink.size),
           wrap: sized(ink.wrap),
@@ -1072,6 +1089,14 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           return { ...step, points: [toGlobal(ink.from), toGlobal(ink.to)] };
         case "polyline":
           return { ...step, points: ink.points.map(toGlobal) };
+        case "callout":
+          return {
+            ...step,
+            points: [toGlobal(ink.at)],
+            width: toPoints(ink.width),
+            height: toPoints(ink.height),
+            text: ink.text,
+          };
         case "highlight":
         case "rect":
         case "platter":

@@ -1634,6 +1634,8 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Shares what Tandem threads learn about this Mac with later ones. Off until the owner turns it on. */
   tandemMemoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Pill answers about something on screen are also drawn beside it. Off until the owner turns it on. */
+  tandemAnswerOnScreen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Markdown that agents read at their first look each turn; see TANDEM_MEMORY_DEFAULT. */
   tandemMemory: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed(TANDEM_MEMORY_DEFAULT)),
@@ -2503,6 +2505,7 @@ export const ServerSettingsPatch = Schema.Struct({
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
+  tandemAnswerOnScreen: Schema.optionalKey(Schema.Boolean),
   tandemMemory: Schema.optionalKey(Schema.String),
   desktopControlActorModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   desktopControlPlannerModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),

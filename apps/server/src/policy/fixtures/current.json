@@ -142,6 +142,7 @@
       "locked": true
     },
     "tandemMemory": { "value": "", "locked": true },
+    "tandemAnswerOnScreen": { "value": false, "locked": true },
     "tandemMemoryEnabled": { "value": false, "locked": true },
     "teamRelayGoogleClientId": { "value": "", "locked": true },
     "teamRelayTruSphereUrl": { "value": "", "locked": true },

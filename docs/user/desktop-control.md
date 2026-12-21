@@ -28,6 +28,10 @@ The pill stays open until you close it, showing what the agent is doing. Drag it
 
 With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. In **Settings → Labs → Tandem**, enter the **Click finder URL** and **Click finder key** your admin gave you. Without them, agents still click by looking at screenshots.
 
+## Answers on screen (optional)
+
+The reply under the pill is small and easy to miss. Turn on **Settings → Labs → Tandem → Answers on screen**, and when you ask about something on your screen, such as "what's this thread doing?", the agent writes the answer on a glass card right beside it, without covering what you're reading, and the pill shows just a short title. Short answers to general questions stay under the pill.
+
 ## Memory (optional)
 
 Turn on **Settings → Labs → Tandem → Tandem memory** and agents stop relearning your Mac every time. Each agent reads a short note about your Mac when it starts using the desktop, and adds to it when it learns something, such as which browser you use, where an app's window usually is, or a faster shortcut. Every provider reads the same note.

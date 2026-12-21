@@ -56,6 +56,17 @@ later keeps its notice in the file that holds it.
   the pill; they stop when it closes, or 20 s after the
   agent's last call.
 
+## Answers on screen
+
+With `tandemAnswerOnScreen` on, the pill's prompt asks the agent to answer questions about something
+on screen with a `callout` beside it, and only a short title under the pill. As in Skydive, the
+words sit on a Liquid Glass card. The agent gives only the box of the thing asked about; the helper
+sizes the card to the words and places it beside that box (right, left, below, above), never over
+it, because models guessed platter sizes and empty space badly. Words go in the glass's content
+view, and platters sit at `zPosition` -1: platters are AppKit subviews whose layers stack above
+hand-added ink, so a label drawn on one rendered under the glass and blurred. Unboxed words with
+the default soft shadow blend into text behind them; `outline` is the option for those.
+
 ## Memory
 
 Each Tandem thread used to start from zero and relearn this Mac through failed attempts (which
