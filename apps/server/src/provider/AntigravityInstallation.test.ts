@@ -565,7 +565,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         });
         expect((yield* restarted.installation.resolve()).executablePath).toBe(legacyExecutable);
 
-        // Damage legacy too: primary diagnostic ("changed on disk") is preserved without leaking legacy metadata.
+        // An invalid primary active record also falls back to the healthy legacy win32-x64 install.
+        const primaryActivePath = path.join(installation.managedDirectory, "active.json");
+        const primaryActiveBefore = yield* fs.readFileString(primaryActivePath);
+        yield* fs.writeFileString(primaryActivePath, "{}");
+        expect((yield* restarted.installation.resolve()).executablePath).toBe(legacyExecutable);
+        const invalidPrimaryRestarted = yield* makeHarness({
+          baseDir,
+          native: true,
+          nativeVersion: "1.5.7",
+          archive: Buffer.from("arm64-runtime-1.5.7"),
+          platform: "win32",
+          arch: "x64",
+          environment: wow64Env,
+        });
+        expect(yield* invalidPrimaryRestarted.installation.state).toMatchObject({
+          phase: "idle",
+          source: "managed",
+          installedVersion: "1.5.7",
+          executablePath: legacyExecutable,
+          canRemove: true,
+          message: null,
+        });
+
+        // When neither root works, keep the primary diagnostic and retain a usable legacy version for replacement.
+        yield* fs.writeFileString(primaryActivePath, primaryActiveBefore);
         const legacyPreCliId = "2".repeat(64);
         yield* writeRelease(legacyDir, {
           releaseId: legacyPreCliId,
@@ -587,8 +611,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         });
         expect(yield* bothBroken.installation.state).toMatchObject({
           phase: "failed",
-          installedVersion: null,
+          installedVersion: "1.4.5",
           message: expect.stringContaining("changed on disk"),
+        });
+
+        // With an invalid primary active record and no valid legacy version, preserve the primary diagnostic and null version.
+        yield* fs.writeFileString(primaryActivePath, "{}");
+        yield* fs.writeFileString(
+          path.join(legacyDir, "versions", legacyPreCliId, ".install-complete.json"),
+          encodeJsonString({
+            releaseId: legacyPreCliId,
+            version: "   ",
+            executable: { name: "agy_acp_server.par", bytes: Buffer.byteLength(serverContents) },
+          }),
+        );
+        expect((yield* bothBroken.installation.resolve().pipe(Effect.flip)).detail).toContain(
+          "runtime record is invalid",
+        );
+        const invalidBothBroken = yield* makeHarness({
+          baseDir,
+          native: true,
+          nativeVersion: "1.5.7",
+          archive: Buffer.from("arm64-runtime-1.5.7"),
+          platform: "win32",
+          arch: "x64",
+          environment: wow64Env,
+        });
+        expect(yield* invalidBothBroken.installation.state).toMatchObject({
+          phase: "failed",
+          installedVersion: null,
+          message: expect.stringContaining("runtime record is invalid"),
         });
       }),
   );

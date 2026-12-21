@@ -81,6 +81,7 @@ const InstalledRelease = Schema.Struct({
 });
 type InstalledRelease = typeof InstalledRelease.Type;
 const encodeActiveRelease = Schema.encodeEffect(Schema.fromJsonString(ActiveRelease));
+const decodeActiveRelease = Schema.decodeEffect(Schema.fromJsonString(ActiveRelease));
 const encodeInstalledRelease = Schema.encodeEffect(Schema.fromJsonString(InstalledRelease));
 const decodeInstalledRelease = Schema.decodeEffect(Schema.fromJsonString(InstalledRelease));
 const decodeInstallVersion = Schema.decodeUnknownOption(TrimmedNonEmptyString);
@@ -792,6 +793,47 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     };
   });
 
+  const inspectActiveRelease = Effect.fn("AntigravityInstallation.inspectActiveRelease")(function* (
+    root: ManagedRoot = primaryRoot,
+  ) {
+    const invalidRecord = (cause?: unknown) =>
+      ({
+        _tag: "repairable",
+        error: installationError(
+          "resolve",
+          "The managed runtime record is invalid. Reinstall Antigravity.",
+          cause,
+        ),
+      }) as const;
+    if (yield* isSymlink(root.activePath)) return invalidRecord();
+    const info = yield* fs.stat(root.activePath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(null),
+      ),
+    );
+    if (info === null) return { _tag: "absent" as const };
+    if (info.type !== "File" || Number(info.size) > RECORD_MAX_BYTES) {
+      return invalidRecord();
+    }
+    const readResult = yield* fs.readFileString(root.activePath).pipe(
+      Effect.map((contents) => ({ _tag: "ok" as const, contents })),
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed({ _tag: "missing" as const }),
+      ),
+      Effect.catchIf(
+        (error) => error.reason._tag === "PermissionDenied",
+        (error) => Effect.succeed({ _tag: "unreadable" as const, error }),
+      ),
+    );
+    if (readResult._tag === "missing") return { _tag: "absent" as const };
+    if (readResult._tag === "unreadable") return invalidRecord(readResult.error);
+    const decoded = yield* decodeActiveRelease(readResult.contents).pipe(Effect.option);
+    if (Option.isNone(decoded)) return invalidRecord();
+    return yield* inspectRelease(decoded.value.releaseId, root);
+  });
+
   const completedRelease = Effect.fn("AntigravityInstallation.completedRelease")(function* (
     releaseId: string,
     root: ManagedRoot = primaryRoot,
@@ -998,9 +1040,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         return { _tag: "absent" as const };
       }
       yield* ensureRealManagedRoot("resolve", root);
-      const active = yield* readRecord(root.activePath, ActiveRelease);
-      const inspected = yield* inspectRelease(active.releaseId, root);
-      if (inspected._tag === "repairable") return inspected;
+      const inspected = yield* inspectActiveRelease(root);
+      if (inspected._tag !== "valid") return inspected;
       const installed = inspected.executable;
       yield* syncManagedState(installed);
       if (yield* isWithdrawn(installed.version))
@@ -2055,12 +2096,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   yield* Effect.gen(function* () {
     const canRemove = yield* holdsManagedRuntime;
     yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
-    let firstRepair:
-      | {
-          readonly error: AntigravityInstallationError;
-          readonly legacyVersion?: string | undefined;
-        }
-      | undefined;
+    let firstRepairError: AntigravityInstallationError | undefined;
+    let firstLegacyVersion: string | undefined;
     for (const root of managedRoots) {
       if (!(yield* fs.exists(root.activePath))) continue;
       const activated = yield* gate.withPermit(
@@ -2074,8 +2111,12 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 return { _tag: "absent" as const };
               }
               yield* ensureRealManagedRoot("activate", root);
-              const active = yield* readRecord(root.activePath, ActiveRelease);
-              const inspected = yield* inspectRelease(active.releaseId, root);
+              const inspected = yield* inspectActiveRelease(root);
+              if (inspected._tag === "absent") {
+                const canRemove = yield* holdsManagedRuntime;
+                yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
+                return inspected;
+              }
               if (inspected._tag === "repairable") return inspected;
               const installed = inspected.executable;
               if (installed.managedVersionDirectory !== null) {
@@ -2103,18 +2144,23 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         ),
       );
       if (activated._tag === "valid") return;
-      if (activated._tag === "repairable") firstRepair ??= activated;
+      if (activated._tag === "repairable") {
+        firstRepairError ??= activated.error;
+        if ("legacyVersion" in activated && typeof activated.legacyVersion === "string") {
+          firstLegacyVersion ??= activated.legacyVersion;
+        }
+      }
     }
-    if (firstRepair !== undefined) {
+    if (firstRepairError !== undefined) {
       // A pre-CLI runtime cannot start, but its version lets the update flow offer a replacement.
-      if (firstRepair.legacyVersion !== undefined) {
-        const installedVersion = firstRepair.legacyVersion;
+      if (firstLegacyVersion !== undefined) {
+        const installedVersion = firstLegacyVersion;
         yield* SubscriptionRef.update(state, (current) => ({
           ...current,
           installedVersion,
         }));
       }
-      return yield* firstRepair.error;
+      return yield* firstRepairError;
     }
   }).pipe(
     Effect.catch((cause) =>
