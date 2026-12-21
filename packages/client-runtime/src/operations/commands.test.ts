@@ -1,4 +1,3 @@
-import { RpcPermissionGuard } from "../rpc/client.ts";
 import {
   CheckpointId,
   CheckpointRef,
@@ -285,10 +284,7 @@ describe("V2 environment commands", () => {
             group: { id: "group-1", name: "Launch" },
           },
         },
-      }).pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
-      );
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
       expect(launches[0]).toMatchObject({
         threadId: v2ThreadId,
@@ -732,7 +728,6 @@ describe("V2 environment commands", () => {
         .send(CommandId.make("command-turn-send"))
         .pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-          Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
           Effect.forkChild,
         );
       yield* Deferred.await(firstAttemptFailed);
@@ -1245,10 +1240,7 @@ describe("V2 environment commands", () => {
               baseBranch: "main",
             },
           },
-        }).pipe(
-          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-          Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
-        );
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
         yield* startThreadTurn({
           commandId: CommandId.make("launch-worktree-fallback"),
@@ -1267,10 +1259,7 @@ describe("V2 environment commands", () => {
               baseBranch: "main",
             },
           },
-        }).pipe(
-          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-          Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
-        );
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
         expect(projectionInputs).toEqual(
           [

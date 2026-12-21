@@ -20481,6 +20481,7 @@
   "a0e2f0f6d62630a3": "Сочетание тем",
   "7be755d463d8e89c": "Цвета диффа",
   "8093a166374c3111": "Анимации панелей",
+  "4c8de400edca2345": "Under Appearance, set how long Bot settings, Bot work and Shift-click Peek take to open and close.",
   "4289aa2fe13992f5": "Язык",
   "3ac964c639e5b2de": "Формат времени",
   "6a994710fa6038b8": "Уведомления в приложении",
@@ -25382,26 +25383,6 @@
   "c323a7fa56b5cee2": "Анимировать ветки, боковую панель, настройки, отправку сообщений и завершение работы агента. По умолчанию отключено.",
   "515660df2b1344e5": "Используются настройки внешнего вида. Передвиньте ползунок, чтобы изменить длительность этих анимаций. Ноль отключает их.",
   "e5250fd67bb516ef": "Своя длительность. Сбросьте, чтобы использовать настройки внешнего вида.",
-  "54fe6b99aa9758b1": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Presented ", ["count"], " task card"],
-        "other": ["Presented ", ["count"], " task cards"]
-      }
-    ]
-  ],
-  "66228d488a5e51e3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to present ", ["count"], " task card"],
-        "other": ["Tried to present ", ["count"], " task cards"]
-      }
-    ]
-  ],
   "fa219b2216f5ff85": "Thread needs input",
   "b7a7c30770b2ad9e": "Thread needs approval",
   "949c764ecf2569cf": ["Update me on ", ["url"]],
@@ -25500,18 +25481,6 @@
   "543a3151e5cf3fe4": "Minimize chat",
   "823762cfae334a4c": "Collapse conversation",
   "7ff9a4be9317c341": "Expand conversation",
-  "1fd786448d8b6880": "Unable to open task source",
-  "022900589d616a01": "Could not send the answer.",
-  "5b55ca5645a868c0": ["You answered · ", ["answer"]],
-  "ff1470ede05fd36a": ["Answer to ", ["question"]],
-  "250605074d26c6e3": "Your answer…",
-  "0e691f479c1aab6f": "Could not start the task.",
-  "b72e8f72cbb9e9b3": "Start",
-  "8cf2339513f6ca29": "Открыть ветку",
-  "1772e093ed82c73b": ["Hide details for ", ["title"]],
-  "958e2fc57cee41dc": ["Show details for ", ["title"]],
-  "a2c95c83095cc6a7": ["Answered · ", ["answer"]],
-  "9a726dafca1759f6": "Reply",
   "537390a4e3379d82": "Thread waiting",
   "f565303557c79353": "Stop all background work",
   "fb5f14fb57add8eb": "Jira",
@@ -25560,13 +25529,10 @@
   "2b673874a4e0096b": "Esc для возврата",
   "b725c61c6d7808ab": "Загрузка предпросмотра…",
   "6f8389388fd701f0": "Не удалось загрузить файл.",
-  "50db5b6c47b8de96": "Under Appearance, set how long Bot settings, Bot work and Shift-click Peek take to open and close. Task cards use the same timing when you expand or collapse their details.",
   "6876fd06c961cb79": "Waiting reviews",
   "f8c7678680525fdb": "See how many reviews need you beside the bot’s name. Expand the strip above the composer to draft an update request.",
   "0f6dac6e0c03832b": "Manual bot sync",
   "baf8d8c1aa1806ec": "Set a background sync command in Bot settings. Click Sync now in that bot’s header to run the command on its host. The header shows when it finishes and lets you retry a failed sync.",
-  "0928e1521e6c6cc2": "Task cards in chat",
-  "4a81dfc8aaa84bc3": "Expand a front-desk card to load previews for its first three Jira links. Hover a Jira link or pull request to see its preview. Select text to cite it, answer a decision in place, or click Start to launch a work thread and View thread to open it.",
   "b9adb894b52afaac": "Native review skills",
   "05338ed0d30f58f5": "Review skills can run their own native reviewers from a chat or bot without creating extra T3 projects. In Review Inbox, open Work or follow the review link to read its dedicated conversation. It stays out of the sidebar, including after settlement.",
   "819b68acc0c7a8a9": "Persistent bots",

@@ -42,7 +42,7 @@ const FORK_FEATURES = [
   {
     title: msg("Panel animations"),
     description: msg(
-      "Under Appearance, set how long Bot settings, Bot work and Shift-click Peek take to open and close. Task cards use the same timing when you expand or collapse their details.",
+      "Under Appearance, set how long Bot settings, Bot work and Shift-click Peek take to open and close.",
     ),
   },
   {
@@ -55,12 +55,6 @@ const FORK_FEATURES = [
     title: msg("Manual bot sync"),
     description: msg(
       "Set a background sync command in Bot settings. Click Sync now in that bot’s header to run the command on its host. The header shows when it finishes and lets you retry a failed sync.",
-    ),
-  },
-  {
-    title: msg("Task cards in chat"),
-    description: msg(
-      "Expand a front-desk card to load previews for its first three Jira links. Hover a Jira link or pull request to see its preview. Select text to cite it, answer a decision in place, or click Start to launch a work thread and View thread to open it.",
     ),
   },
   {

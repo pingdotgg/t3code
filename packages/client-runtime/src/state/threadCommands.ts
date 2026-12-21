@@ -17,13 +17,11 @@ import {
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
   environmentConnectionAtom,
-  withCommandPermissions,
   provideAtomRuntime,
 } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
-  type StartThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
   closeGuestShare,
@@ -280,14 +278,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     setRuntimeMode: threadCommand("set-runtime-mode", setThreadRuntimeMode),
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
-    startTurn: inThreadOrder(
-      createEnvironmentCommand(runtime, {
-        label: "environment-data:commands:thread:start-turn",
-        execute: (input: StartThreadTurnInput, registry) =>
-          startThreadTurn(input).pipe(withCommandPermissions(runtime, registry)),
-      }),
-      (input) => input.threadId,
-    ),
+    startTurn: threadCommand("start-turn", startThreadTurn),
     interruptTurn: threadCommand("interrupt-turn", interruptTurn),
     respondToApproval: threadCommand("respond-to-approval", respondToThreadApproval),
     respondToUserInput: threadCommand("respond-to-user-input", respondToThreadUserInput),

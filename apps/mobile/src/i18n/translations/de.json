@@ -7082,26 +7082,6 @@
       }
     ]
   ],
-  "54fe6b99aa9758b1": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Presented ", ["count"], " task card"],
-        "other": ["Presented ", ["count"], " task cards"]
-      }
-    ]
-  ],
-  "66228d488a5e51e3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to present ", ["count"], " task card"],
-        "other": ["Tried to present ", ["count"], " task cards"]
-      }
-    ]
-  ],
   "7b7048dd26546035": [
     [
       "count",

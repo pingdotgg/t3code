@@ -80,12 +80,7 @@ import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
-import {
-  armFreshSession,
-  disarmFreshSession,
-  readFreshSessionArm,
-  useFreshSessionArmed,
-} from "./chat/freshSessionArms";
+import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import {
   cancelHeldComposerSend,
   countPreparingComposerImages,
@@ -2373,28 +2368,17 @@ export default function ChatView(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
-  const sendAppMessage = async (text: string, reply?: ResponseContextRecord) => {
+  const sendAppMessage = async (text: string) => {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
     }
-    const freshArm =
-      reply && serverConfig?.environment.capabilities.freshContext
-        ? readFreshSessionArm(routeThreadKey)
-        : undefined;
     const result = await startThreadTurn({
       environmentId,
       input: {
         threadId: activeThreadId,
-        message: {
-          messageId: newMessageId(),
-          role: "user",
-          text,
-          attachments: [],
-          ...(reply && { context: { version: 1, records: [reply] } }),
-        },
-        ...(freshArm !== undefined && { freshContext: true }),
+        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
         runtimeMode,
-        interactionMode: (reply && activeThread?.interactionMode) || DEFAULT_INTERACTION_MODE,
+        interactionMode: DEFAULT_INTERACTION_MODE,
         dispatchMode: "queue",
       },
     });
@@ -2402,7 +2386,6 @@ export default function ChatView(props: ChatViewProps) {
       const error = squashAtomCommandFailure(result);
       throw error instanceof Error ? error : new Error(gt`Could not send the app's message.`);
     }
-    if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);

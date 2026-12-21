@@ -22,15 +22,12 @@ import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/tool
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import type { TaskCard } from "@t3tools/shared/taskCard";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
   homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
-  taskCardFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import {
   contextCompactionLabel,
@@ -129,16 +126,6 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly htmlRender: HtmlRenderReference;
-    }
-  | {
-      readonly id: string;
-      readonly kind: "task-card";
-      readonly createdAt: string;
-      readonly runId: RunId | null;
-      readonly sourceThreadId: ThreadId;
-      readonly itemId: TurnItemId;
-      readonly card: TaskCard;
-      readonly answer?: string;
     }
   | {
       readonly id: string;
@@ -641,7 +628,6 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
 ): TimelineEntry[] {
   const committedMessageIds = new Set<string>();
   const entries: TimelineEntry[] = [];
-  const cardRows = new Map<string, number>();
   const attemptByRootNodeId = new Map(
     (input.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const),
   );
@@ -678,22 +664,6 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
     if (turnItemIsWithdrawnReply(item)) continue;
-    if (
-      item.type === "user_message" &&
-      item.createdBy === "user" &&
-      item.status !== "cancelled" &&
-      item.context
-    ) {
-      for (const record of item.context.records) {
-        if (record.kind !== "response" || !("citation" in record)) continue;
-        const index = cardRows.get(record.citation.messageId);
-        const card = index === undefined ? undefined : entries[index];
-        if (index !== undefined && card?.kind === "task-card" && card.itemId === record.itemId) {
-          const answer = replaceComposerContextReferences(item.text, () => "").trim();
-          if (answer) entries[index] = { ...card, answer };
-        }
-      }
-    }
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
@@ -812,25 +782,6 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
 
-    const card =
-      item.type === "dynamic_tool" && item.status === "completed"
-        ? taskCardFromToolItem(item)
-        : undefined;
-    if (card !== undefined) {
-      if (card.question) cardRows.set(item.id, entries.length);
-      entries.push({
-        id: item.id,
-        kind: "task-card",
-        createdAt,
-        runId: item.runId,
-        sourceThreadId: row.sourceThreadId,
-        itemId: row.sourceItemId,
-        card,
-        historyOrdinal: item.ordinal,
-        ...attemptMetadata,
-      });
-      continue;
-    }
     const homeWidgetId =
       item.type === "dynamic_tool" && item.status === "completed"
         ? homeWidgetIdFromToolItem(item)
@@ -1085,8 +1036,7 @@ function canRederiveInPlace(
     item.item.type !== "user_input_request" &&
     // An app call projects two entries; in-place reuse replaces one.
     (previousItem.item.type !== "dynamic_tool" ||
-      (mcpAppFromToolItem(previousItem.item) === undefined &&
-        !taskCardFromToolItem(previousItem.item)?.question)) &&
+      mcpAppFromToolItem(previousItem.item) === undefined) &&
     ((input.anchoredMessages?.length ?? 0) === 0 ||
       projectedItemCreatedAt(item) === projectedItemCreatedAt(previousItem))
   );
@@ -1138,9 +1088,7 @@ function reuseTimelineEntries(
       .some(
         ({ item }) =>
           (item.type === "user_input_request" && item.questionAnswer !== undefined) ||
-          (item.type === "user_message" &&
-            (item.messageId.startsWith("async-answer:") ||
-              item.context?.records.some((record) => record.kind === "response"))),
+          (item.type === "user_message" && item.messageId.startsWith("async-answer:")),
       )
   )
     return null;

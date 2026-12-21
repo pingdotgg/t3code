@@ -17,11 +17,6 @@ export const threadTitlesRead = createEnvironmentRpcCommand(connectionAtomRuntim
   tag: ORCHESTRATION_V2_WS_METHODS.getThreadTitles,
 });
 
-export const launchThread = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "environment-data:orchestration:launch-thread",
-  tag: ORCHESTRATION_V2_WS_METHODS.launchThread,
-});
-
 export const botSyncStatus = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "environment-data:bot:sync-status",
   tag: WS_METHODS.botSubscribeSync,

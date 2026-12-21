@@ -2,10 +2,7 @@ import {
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Schema from "effect/Schema";
-import { TASK_CARD_TOOL_NAME, TaskCard } from "./taskCard.ts";
 
 import {
   HTML_RENDER_TOOL_NAME,
@@ -68,7 +65,6 @@ interface CompactToolOutput {
   guides?: Array<{ outcome: "started" | "running" | "failed" }>;
   checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
-  taskCard?: TaskCard;
   homeWidgetId?: string;
 }
 
@@ -141,8 +137,6 @@ function boundedId(value: unknown): string | undefined {
   return Array.from(value).join("");
 }
 
-const decodeTaskCard = Schema.decodeUnknownOption(TaskCard);
-
 // All or nothing: a partial list would make the summary report wrong counts.
 function readEntries<T>(
   value: unknown,
@@ -202,10 +196,6 @@ export function compactDynamicToolOutput(
       data.sentMessage.length <= SEND_TO_USER_MAX_LENGTH
     ) {
       output.sentMessage = data.sentMessage;
-    }
-    if (data.taskCard !== undefined && !result.failed) {
-      const card = decodeTaskCard(data.taskCard);
-      if (Option.isSome(card)) output.taskCard = card.value;
     }
     // The wire carries this compact form, which clients compact again.
     const homeWidgetId = boundedId(
@@ -277,7 +267,6 @@ export function compactDynamicToolOutput(
   if (readsThread && output.thread && oversized()) {
     output.thread = { threadId: output.thread.threadId };
   }
-  if (output.taskCard !== undefined && oversized()) delete output.taskCard;
   return Object.keys(output).length === 0 ? undefined : output;
 }
 
@@ -296,16 +285,6 @@ export function htmlRenderFromToolItem(item: {
   }
   const output = compactDynamicToolOutput(item.output);
   return output?.isError ? undefined : output?.htmlRender;
-}
-
-export function taskCardFromToolItem(item: {
-  readonly status: string;
-  readonly toolName: string | null | undefined;
-  readonly output?: unknown;
-}): TaskCard | undefined {
-  if (item.status !== "completed" || resolveT3McpToolId(item.toolName) !== TASK_CARD_TOOL_NAME)
-    return undefined;
-  return compactDynamicToolOutput(item.output)?.taskCard;
 }
 
 /** The text `send_to_user` showed the user, which clients render as the agent's own words. */

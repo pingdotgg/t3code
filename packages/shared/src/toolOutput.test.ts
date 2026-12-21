@@ -8,7 +8,6 @@ import {
   mcpToolResultOutput,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
-  taskCardFromToolItem,
   toolOutputImages,
   toolOutputIndicatesFailure,
 } from "./toolOutput.ts";
@@ -54,74 +53,6 @@ describe("compactDynamicToolOutput", () => {
     expect(compactT3McpToolOutput("other.send_to_user", output)).toBeUndefined();
   });
 
-  it("preserves actionable and decision cards only for successful T3 card calls", () => {
-    const common = { title: "Refresh filters", summary: "The review has two findings." };
-    const action = {
-      projectId: "app",
-      baseRef: "origin/filters",
-      modelSelection: {
-        instanceId: "provider",
-        model: "review",
-        options: [{ id: "effort", value: "high" }],
-      },
-      instruction: "Fix both findings and draft replies.",
-    };
-    const toolName = "mcp__t3-code__present_task_card";
-    for (const card of [
-      { ...common, action },
-      { ...common, question: "Which default?", suggestedAnswers: ["Ship", "Wait"] },
-      common,
-    ]) {
-      const result = { content: [{ type: "text", text: JSON.stringify({ taskCard: card }) }] };
-      const output = compactDynamicToolOutput(result);
-      expect(taskCardFromToolItem({ status: "completed", toolName, output })).toEqual(card);
-      expect(taskCardFromToolItem({ status: "running", toolName, output })).toBeUndefined();
-      expect(
-        taskCardFromToolItem({
-          status: "completed",
-          toolName: "mcp__other__present_task_card",
-          output,
-        }),
-      ).toBeUndefined();
-      expect(
-        taskCardFromToolItem({ status: "completed", toolName: "execute", output }),
-      ).toBeUndefined();
-      expect(compactDynamicToolOutput({ ...result, isError: true })).toEqual({ isError: true });
-    }
-    for (const invalid of [
-      { ...common, action, question: "Pick one?" },
-      { ...common, action: { instruction: "Fix it." } },
-      { ...common, sourceUrl: "javascript:void(0)" },
-      {
-        ...common,
-        summary: "界".repeat(2_000),
-        action: { ...action, instruction: "界".repeat(2_000) },
-      },
-    ]) {
-      expect(compactDynamicToolOutput({ taskCard: invalid })).toBeUndefined();
-    }
-  });
-
-  it("keeps nested thread identity and scalar task IDs without result bodies", () => {
-    const output = {
-      thread: { threadId: "thread-1", messages: ["Private message"] },
-      taskId: "task-1",
-      scheduledTaskId: "scheduled-1",
-      status: "failed",
-      summary: "A child failed; the tool itself succeeded.",
-      unlinked: [{ repository: "acme/app", state: "merged", numbers: [1] }],
-      unlinkedCount: 1,
-      linkedCount: 2,
-    };
-    expect(compactDynamicToolOutput(output)).toEqual({
-      thread: { threadId: "thread-1" },
-      taskId: "task-1",
-      scheduledTaskId: "scheduled-1",
-      linkedCount: 2,
-      unlinkedCount: 1,
-    });
-    expect(output.thread.messages).toEqual(["Private message"]);
-  });
   it("keeps a saved widget's id through the server's compaction and the client's", () => {
     const content = JSON.stringify({ widget: { id: "home-widget:1", title: "Game night" } });
     const toolName = "mcp__t3-code__t3_widget_set";

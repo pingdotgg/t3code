@@ -4,7 +4,7 @@ import { cn } from "../../lib/utils";
 import { Link } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { isListedThreadLineage, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
+import { isListedThreadLineage, type ScopedThreadRef } from "@t3tools/contracts";
 import {
   useHiddenThreadKeys,
   useQuietThreadProjection,
@@ -76,17 +76,11 @@ export function BotWorkPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
       snapshot.threads.map(({ id }) => threadKey(scopeThreadRef(environmentId, id))),
     ),
   );
-  const listedThreadIds = new Set<ThreadId>();
-  for (const ref of refs) {
-    archivedThreadKeys.delete(threadKey(ref));
-    if (ref.environmentId === threadRef.environmentId) listedThreadIds.add(ref.threadId);
-  }
-  const conversations = botCreatedConversations(projection, listedThreadIds).filter(
-    ({ threadId }) => {
-      const key = threadKey(scopeThreadRef(threadRef.environmentId, threadId));
-      return !hidden.has(key) && !archivedThreadKeys.has(key);
-    },
-  );
+  for (const ref of refs) archivedThreadKeys.delete(threadKey(ref));
+  const conversations = botCreatedConversations(projection).filter(({ threadId }) => {
+    const key = threadKey(scopeThreadRef(threadRef.environmentId, threadId));
+    return !hidden.has(key) && !archivedThreadKeys.has(key);
+  });
   return (
     <section
       aria-label={gt`Bot work`}

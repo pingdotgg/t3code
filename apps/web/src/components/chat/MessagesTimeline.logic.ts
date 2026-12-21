@@ -106,8 +106,7 @@ export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
     entry.kind === "html-render" ||
     entry.kind === "home-widget" ||
     entry.kind === "mcp-app" ||
-    entry.kind === "sent-message" ||
-    entry.kind === "task-card"
+    entry.kind === "sent-message"
   ) {
     return entry.runId;
   }
@@ -748,7 +747,6 @@ type MessagesTimelineRowContent =
       createdAt: string;
       htmlRender: HtmlRenderReference;
     }
-  | Extract<TimelineEntry, { kind: "task-card" }>
   | {
       kind: "sent-message";
       id: string;
@@ -951,7 +949,6 @@ function deriveSupersededAttemptFolds(
       entry.kind === "home-widget" ||
       entry.kind === "mcp-app" ||
       entry.kind === "sent-message" ||
-      entry.kind === "task-card" ||
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
       (entry.kind === "work" && entry.entry.itemType === "system_notice")
@@ -1974,10 +1971,7 @@ export function deriveMessagesTimelineRows(
   const timelineEntries = timelineRowEntries(input);
   const embeddedResultRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
-    if (
-      (entry.kind === "html-render" || entry.kind === "mcp-app" || entry.kind === "task-card") &&
-      entry.runId !== null
-    ) {
+    if ((entry.kind === "html-render" || entry.kind === "mcp-app") && entry.runId !== null) {
       embeddedResultRunIds.add(entry.runId);
     }
   }
@@ -2709,10 +2703,6 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
-    if (timelineEntry.kind === "task-card") {
-      nextRows.push({ ...timelineEntry, historyEndOrdinal: timelineEntry.historyOrdinal });
-      continue;
-    }
     if (timelineEntry.kind === "home-widget") {
       nextRows.push({
         kind: "home-widget",
@@ -3382,9 +3372,6 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       const bh = b as typeof a;
       return a.createdAt === bh.createdAt && htmlRenderReferencesEqual(a.htmlRender, bh.htmlRender);
     }
-
-    case "task-card":
-      return Equal.equals(a, b);
 
     case "sent-message": {
       const bs = b as typeof a;

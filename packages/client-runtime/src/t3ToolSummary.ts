@@ -2693,29 +2693,6 @@ export function summarizeT3ToolCalls(
       }
       break;
     }
-    case "task-card": {
-      const count = selected.length;
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Presented ${{ count }} task card`,
-                other: part`Presented ${{ count }} task cards`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to present ${{ count }} task card`,
-                other: part`Tried to present ${{ count }} task cards`,
-              },
-            )}`,
-          );
-      break;
-    }
     case "review-pr": {
       const count = selected.length;
       label = done
