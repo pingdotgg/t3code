@@ -29,9 +29,11 @@ import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/cont
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import type { MessageResolver } from "../i18n/messages.ts";
 import { useSyncExternalStoreWhileVisible } from "../lib/useAtomValueWhileVisible.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -176,6 +178,12 @@ const EMPTY_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   archivedThreads: NO_ARCHIVED_THREADS,
   hasMore: false,
 });
+
+// A row says who wrote its snippet only when picking it opens another thread than the one listed.
+export const threadSearchMatchDetail = (match: EnvironmentThreadSearchMatch, m: MessageResolver) =>
+  match.subagentThreadId === undefined
+    ? match.snippet
+    : `${m(msg({ context: "label before a search snippet a subagent wrote" })`Subagent:`)} ${match.snippet}`;
 
 function useDebouncedValue<A>(value: A, delayMs: number): A {
   const [debounced, setDebounced] = useState(value);

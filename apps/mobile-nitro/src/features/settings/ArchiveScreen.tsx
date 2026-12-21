@@ -35,7 +35,7 @@ import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { openAppLink } from "../../navigation/rootNavigation.ts";
-import { useThreadSearch } from "../../state/threadList.ts";
+import { threadSearchMatchDetail, useThreadSearch } from "../../state/threadList.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
@@ -254,9 +254,11 @@ function ArchivedThreadRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const { thread } = props;
-  const subtitle = [props.messageMatch?.snippet, props.environmentLabel, thread.branch].filter(
-    (part): part is string => Boolean(part),
-  );
+  const subtitle = [
+    props.messageMatch && threadSearchMatchDetail(props.messageMatch, m),
+    props.environmentLabel,
+    thread.branch,
+  ].filter((part): part is string => Boolean(part));
   const key = `${thread.environmentId}:${thread.id}`;
   const row = (
     <GroupedRow

@@ -74,7 +74,7 @@ import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../stat
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { useThreadSearch } from "../../state/threadList.ts";
+import { threadSearchMatchDetail, useThreadSearch } from "../../state/threadList.ts";
 import {
   environmentProjects,
   environmentThreadShells,
@@ -118,12 +118,6 @@ const openedAtAtom = Atom.make(0).pipe(Atom.keepAlive);
 const selectionAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
 
 const SHOW_MORE_KEY = "showMoreResults";
-
-// A row says who wrote its snippet only when picking it opens another thread than the one listed.
-const matchDetail = (match: EnvironmentThreadSearchMatch, m: MessageResolver) =>
-  match.subagentThreadId === undefined
-    ? match.snippet
-    : `${m(msg({ context: "label before a search snippet a subagent wrote" })`Subagent:`)} ${match.snippet}`;
 
 const ACTION_ICONS: Readonly<Record<string, string>> = {
   [SHOW_MORE_KEY]: "chevron.down",
@@ -743,7 +737,7 @@ function OpenCommandPaletteContent() {
           kind: "thread",
           title: thread.title || m(msg("Untitled thread")),
           detail: match
-            ? matchDetail(match, m)
+            ? threadSearchMatchDetail(match, m)
             : [m(msg("Archived")), project?.title, environment]
                 .filter(Boolean)
                 .map((label) => `\u2068${label}\u2069`)
@@ -951,7 +945,7 @@ function OpenCommandPaletteContent() {
         }
         const match = item.fromMessages ? contentMatchByKey.get(item.key) : undefined;
         const detail = match
-          ? matchDetail(match, m)
+          ? threadSearchMatchDetail(match, m)
           : item.matchHint
             ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${textDirectionIsolate(item.matchHint.text)}${item.matchHint.text}${POP_DIRECTIONAL_ISOLATE}`
             : (item.detail ?? null);
