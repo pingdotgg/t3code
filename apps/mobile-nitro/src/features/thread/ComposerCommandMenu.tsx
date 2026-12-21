@@ -80,7 +80,13 @@ import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
-import { addComposerDraftRecord, setFreshSessionPending } from "../../state/composerDrafts.ts";
+import { draftImportsPending, readDraftAttachments } from "../../state/composerAttachments.ts";
+import {
+  addComposerDraftRecord,
+  composerDraftContext,
+  readComposerDraft,
+  setFreshSessionPending,
+} from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -920,7 +926,15 @@ function MenuPopover(props: {
         break;
     }
     if (item.type === "command" && item.command === "fork") {
-      void props.local.forkLatest?.(() => props.onEdit(trigger, "", props.draftKey));
+      // Sending /fork refuses a draft with attachments or context; the menu matches it.
+      const draftKey = props.draftKey;
+      void props.local.forkLatest?.(
+        () =>
+          readDraftAttachments(draftKey).length === 0 &&
+          !draftImportsPending(draftKey) &&
+          composerDraftContext(draftKey, readComposerDraft(draftKey).text).length === 0 &&
+          props.onEdit(trigger, "", draftKey),
+      );
       return;
     }
     if (item.type === "command" && item.command === "secret") {
