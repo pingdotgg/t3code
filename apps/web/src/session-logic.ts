@@ -1060,6 +1060,29 @@ function samePlanStatuses(
   });
 }
 
+/** Entries read nodes only to resolve attempts, through each node's links. */
+function sameNodeLinks(input: TimelineEntriesInput, before: TimelineEntriesInput): boolean {
+  if (input.nodes === before.nodes) return true;
+  const nextById = new Map((input.nodes ?? []).map((node) => [node.id, node] as const));
+  const named = new Set<OrchestrationV2ExecutionNode["id"]>();
+  for (const node of before.nodes ?? []) {
+    const next = nextById.get(node.id);
+    if (next?.parentNodeId !== node.parentNodeId || next.rootNodeId !== node.rootNodeId) {
+      return false;
+    }
+    nextById.delete(node.id);
+    if (node.parentNodeId !== null) named.add(node.parentNodeId);
+    named.add(node.rootNodeId);
+  }
+  if (nextById.size === 0) return true;
+  // A node arriving after an item or node that names it can change that item's attempt.
+  for (const { item } of before.visibleTurnItems) {
+    if (item.nodeId !== null) named.add(item.nodeId);
+  }
+  for (const id of nextById.keys()) if (named.has(id)) return false;
+  return true;
+}
+
 function reuseTimelineEntries(
   input: TimelineEntriesInput,
   previous: TimelineEntriesProjection,
@@ -1071,7 +1094,7 @@ function reuseTimelineEntries(
     !shallow(input.anchoredMessages, before.anchoredMessages) ||
     !shallow(input.attachmentUrlById, before.attachmentUrlById) ||
     !shallow(input.attempts, before.attempts) ||
-    !shallow(input.nodes, before.nodes) ||
+    !sameNodeLinks(input, before) ||
     !samePlanStatuses(input.plans, before.plans) ||
     input.resolve !== before.resolve
   ) {

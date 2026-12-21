@@ -1019,6 +1019,38 @@ describe("V2 session presentation", () => {
     expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(nextInput));
     expect(next.entries.at(-1)?.attempt?.status).toBe("superseded");
     expect(previous.entries.at(-1)?.attempt?.status).toBe("running");
+
+    // Tool nodes start and complete with every tool event; links decide attempts, not status.
+    let itemReads = 0;
+    const countedInput = {
+      ...input,
+      visibleTurnItems: visibleTurnItems.map((row) => ({
+        ...row,
+        get item() {
+          itemReads += 1;
+          return row.item;
+        },
+      })),
+    };
+    const counted = deriveTimelineEntriesFromVisibleTurnItemsWithState(countedInput);
+    itemReads = 0;
+    const toolNode = node(NodeId.make("node-tool"), activeRootNodeId, activeRootNodeId);
+    const withTool = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      { ...countedInput, nodes: [...nodes, toolNode] },
+      counted,
+    );
+    const completed = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      { ...countedInput, nodes: [...nodes, { ...toolNode, status: "completed" }] },
+      withTool,
+    );
+    expect(completed.entries).toBe(counted.entries);
+    expect(itemReads, "settled rows re-derived").toBeLessThanOrEqual(visibleTurnItems.length);
+
+    const orphanInput = { ...input, nodes: nodes.filter((n) => n.id !== supersededChildNodeId) };
+    const orphaned = deriveTimelineEntriesFromVisibleTurnItemsWithState(orphanInput);
+    expect(orphaned.entries[0]?.attempt).toBeUndefined();
+    const linked = deriveTimelineEntriesFromVisibleTurnItemsWithState(input, orphaned);
+    expect(linked.entries[0]?.attempt?.id).toBe(supersededAttemptId);
   });
 });
 
