@@ -9,7 +9,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { TextButton } from "./ForgeUI.tsx";
 
 const ROW_PRESSABLE_LAYOUT = {
@@ -28,6 +28,7 @@ const FLEX_SHRINK_ONE_LAYOUT = { flexShrink: 1 } as const;
 const FOOTER_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
+  minHeight: 20,
   marginTop: 4,
 };
 const COLLAPSED_FOOTER_LAYOUT = {
@@ -87,7 +88,8 @@ function themeRowStyles(theme: Theme) {
   let styles = themeRowStylesCache.get(theme);
   if (styles === undefined) {
     styles = {
-      screenBg: { background: theme.screen },
+      // Clear, so the row sits on its list's surface: the screen, or a split view's drawer.
+      screenBg: { background: theme.screenClear },
       selectedBg: { background: theme.splitSelection },
       separatorBg: { background: theme.separator },
       fallbackLabelBg: { background: theme.subtle, cornerRadius: 6 },
@@ -186,6 +188,7 @@ const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
         fontWeight="medium"
         color={theme.secondary}
         numberOfLines={1}
+        iosRenderer="core-text"
         layout={visible && styles ? LABEL_TEXT_GAP_LAYOUT : FLEX_SHRINK_ONE_LAYOUT}
       >
         {label ? label.name : ""}
@@ -216,13 +219,19 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
   readonly trailing?: ReactNode;
   /** Allows callers with an always-mounted trailing slot to signal when it has visible content. */
   readonly hasTrailing?: boolean;
+  /** Keeps the footer row height reserved while diff/check metadata hydrates. */
+  readonly reserveFooter?: boolean;
   readonly selected?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const rowStyles = themeRowStyles(theme);
   const { labels } = props;
-  const hasFooter = labels.length > 0 || (props.hasTrailing ?? Boolean(props.trailing));
+  const hasFooter =
+    props.reserveFooter === true ||
+    labels.length > 0 ||
+    (props.hasTrailing ?? Boolean(props.trailing));
   return (
     <Pressable
       onPress={props.onPress}
@@ -241,6 +250,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
               fontSize={12}
               color={theme.secondary}
               numberOfLines={1}
+              iosRenderer="core-text"
               layout={FLEX_SHRINK_ONE_LAYOUT}
             >
               {props.scope}
@@ -253,7 +263,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
           </View>
           {props.meta}
           <Text fontSize={11} color={theme.tertiary} layout={AGE_TEXT_LAYOUT}>
-            {relativeTime(props.updatedAt, props.nowMs)}
+            {formatCompactRelativeTime(props.updatedAt, m, props.nowMs)}
           </Text>
         </View>
         <Text
@@ -346,8 +356,8 @@ export function ForgeListNotice(props: { readonly message: string }) {
         paddingBottom: 8,
       }}
     >
-      <Icon name="exclamationmark.triangle" size={14} color={theme.warning} />
-      <Text fontSize={13} color={theme.secondary} numberOfLines={3} layout={{ flex: 1 }}>
+      <Icon name="exclamationmark.triangle" size={14} color={theme.iconMuted} />
+      <Text fontSize={13} color={theme.muted} numberOfLines={3} layout={{ flex: 1 }}>
         {props.message}
       </Text>
     </View>

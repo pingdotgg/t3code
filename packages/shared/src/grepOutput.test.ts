@@ -32,6 +32,9 @@ describe("parseGrepOutput", () => {
   });
 
   it("reads ripgrep's inline and heading forms", () => {
+    expect(parseGrepOutput("a:0:b.txt:3:needle\n", ".")).toEqual([
+      { fileName: "a:0:b.txt", line: 3, preview: "needle" },
+    ]);
     expect(parseGrepOutput("src/a.ts:4:const a = 1;\nC:\\w\\b.ts:9:b: 2", ".")).toEqual([
       { fileName: "src/a.ts", line: 4, preview: "const a = 1;" },
       { fileName: "C:\\w\\b.ts", line: 9, preview: "b: 2" },
@@ -82,6 +85,41 @@ describe("parseGrepOutput", () => {
       { fileName: "a.ts", line: 2, preview: "second" },
       { fileName: "2026:notes.md", line: 3, preview: "third" },
     ]);
+    expect(parseGrepOutput("2026:3:needle", ".")).toEqual([
+      { fileName: "2026", line: 3, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("2026-2-before\n2026:3:needle", ".")).toBeUndefined();
+    expect(parseGrepOutput("app.log-1-12:34:56 start\napp.log:2:needle", ".")).toBeUndefined();
+    expect(parseGrepOutput("app.log:2:needle\napp.log-3-done", ".")).toBeUndefined();
+    const searchedFile = { searchedFile: true };
+    expect(parseGrepOutput("12:const foo = 1;\n13:foo();\n", "src/a.ts", searchedFile)).toEqual([
+      { fileName: "src/a.ts", line: 12, preview: "const foo = 1;" },
+      { fileName: "src/a.ts", line: 13, preview: "foo();" },
+    ]);
+    expect(parseGrepOutput("1-before\n2:needle", "src/a.ts", searchedFile)).toBeUndefined();
+    expect(parseGrepOutput("30-notes.md\n2:needle", "30-notes.md", searchedFile)).toEqual([
+      { fileName: "30-notes.md", line: 2, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("2026:notes.md\n3:needle", "2026:notes.md", searchedFile)).toEqual([
+      { fileName: "2026:notes.md", line: 3, preview: "needle" },
+    ]);
+    const log = "build-2026-12-13T10:30:00.log";
+    expect(parseGrepOutput(`${log}:7:failed\n`, log, searchedFile)).toEqual([
+      { fileName: log, line: 7, preview: "failed" },
+    ]);
+    const grouped = `${log}\n2:12:34:56 failed\n3:12:35:00 failed again\n`;
+    expect(parseGrepOutput(grouped, log)).toBeUndefined();
+    expect(parseGrepOutput(grouped, log, searchedFile)).toEqual([
+      { fileName: log, line: 2, preview: "12:34:56 failed" },
+      { fileName: log, line: 3, preview: "12:35:00 failed again" },
+    ]);
+    const prefixed = "File: notes.md";
+    expect(parseGrepOutput(`${prefixed}:4:needle`, prefixed, searchedFile)).toEqual([
+      { fileName: prefixed, line: 4, preview: "needle" },
+    ]);
+    expect(parseGrepOutput(`${prefixed}\n4:needle`, prefixed, searchedFile)).toEqual([
+      { fileName: prefixed, line: 4, preview: "needle" },
+    ]);
   });
 
   it("reads Gemini's File and L-numbered form", () => {
@@ -98,6 +136,18 @@ describe("parseGrepOutput", () => {
     expect(parseGrepOutput(output, "src")).toEqual([
       { fileName: "one.ts", line: 2, preview: "const needle = 1;" },
       { fileName: "two.ts", line: 7, preview: "needle();" },
+    ]);
+  });
+
+  it("keeps files named like a summary and skips punctuated summaries", () => {
+    expect(parseGrepOutput("Found 2 files.txt:3:needle", ".")).toEqual([
+      { fileName: "Found 2 files.txt", line: 3, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("Found 2 files.txt\n3:needle", ".")).toEqual([
+      { fileName: "Found 2 files.txt", line: 3, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("Found 2 matches.\n123:4:hello", ".")).toEqual([
+      { fileName: "123", line: 4, preview: "hello" },
     ]);
   });
 

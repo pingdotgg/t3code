@@ -10,7 +10,8 @@ import {
 
 const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|-(\d+))?$/;
 
-const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+)|-L?(\d+))?$/i;
+// GitHub's selection anchors may carry columns on both ends: `#L12C5-L14C2`.
+const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+))?(?:-L?(\d+)(?:C\d+)?)?$/i;
 
 /**
  * Keeps paths percent-encoded to avoid double decoding. `localhost` and `localHostname` (the
@@ -109,6 +110,10 @@ function inferHomeFromCwd(cwd: string): string | undefined {
     return `/home/${posixHome[1]}`;
   }
 
+  if (cwd === "/root" || cwd.startsWith("/root/")) {
+    return "/root";
+  }
+
   const windowsUser = cwd.match(/^([A-Za-z]:[\\/]Users[\\/][^\\/]+)/i);
   if (windowsUser?.[1]) {
     return windowsUser[1];
@@ -117,17 +122,31 @@ function inferHomeFromCwd(cwd: string): string | undefined {
   return undefined;
 }
 
-export function resolvePathLinkTarget(rawPath: string, cwd: string): string {
+/**
+ * `~/rest` under the host's `homeDirectory`, or else under the home folder `cwd` sits in, which
+ * only a home one level below `/home` or `/Users` names. Undefined when neither gives a home.
+ */
+export function expandHomePath(
+  path: string,
+  cwd: string,
+  homeDirectory?: string,
+): string | undefined {
+  const home = homeDirectory || inferHomeFromCwd(cwd);
+  if (!home) return undefined;
+  return joinPath(home, path.slice(2), isWindowsAbsolutePath(home) ? "\\" : "/");
+}
+
+export function resolvePathLinkTarget(
+  rawPath: string,
+  cwd: string,
+  homeDirectory?: string,
+): string {
   const position = splitFilePathPosition(rawPath);
   const { path } = position;
 
   let resolvedPath = path;
   if (path.startsWith("~/") || (isWindowsAbsolutePath(cwd) && path.startsWith("~\\"))) {
-    const home = inferHomeFromCwd(cwd);
-    if (home) {
-      const separator: "/" | "\\" = isWindowsAbsolutePath(home) ? "\\" : "/";
-      resolvedPath = joinPath(home, path.slice(2), separator);
-    }
+    resolvedPath = expandHomePath(path, cwd, homeDirectory) ?? path;
   } else if (!isAbsolutePath(path)) {
     const separator: "/" | "\\" = isWindowsAbsolutePath(cwd) ? "\\" : "/";
     resolvedPath = joinPath(cwd, path.replace(/^(?:\.\/)+/, ""), separator);
@@ -253,4 +272,22 @@ export function fileLinkLabel(
       // macOS stores many names in NFD; compose them for display only.
       .normalize("NFC")
   );
+}
+
+/**
+ * Where a label made by `fileLinkLabel` holds the file's name and line numbers, in order. The
+ * rest is the chip's own: the folder, the `L` before a line, and the column.
+ */
+export function fileLinkLabelParts(label: string): Array<{ start: number; end: number }> {
+  const lines = / · L(\d+)(?:–(\d+)|:C\d+)?$/.exec(label);
+  const head = lines ? label.slice(0, lines.index) : label;
+  const folder = head.indexOf(" · ");
+  const parts = [{ start: 0, end: folder === -1 ? head.length : folder }];
+  let at = (lines?.index ?? 0) + " · L".length;
+  for (const line of lines?.slice(1) ?? []) {
+    if (!line) continue;
+    parts.push({ start: at, end: at + line.length });
+    at += line.length + "–".length;
+  }
+  return parts;
 }

@@ -39,26 +39,39 @@ export function usePreviewPanelInlineSize(
   });
   const observeRow = (host: HTMLElement) => {
     const row = container ?? (enabled ? host.parentElement : null) ?? null;
-    // Ref callbacks run before paint, so the width is clamped without an over-wide
-    // flash on mount. Only the derived cap is stored: the row resizes every frame
-    // of a sidebar drag, but an unchanged cap skips re-rendering the owner.
-    const measure = () => {
-      setMaxWidth(getPreviewPanelMaxWidth(window.innerWidth, row?.clientWidth));
+    // The panel's own window: a thread pop-out has its own width.
+    const view = host.ownerDocument.defaultView ?? window;
+    // Only the derived cap is stored: the row resizes every frame of a sidebar
+    // drag, but an unchanged cap skips re-rendering the owner.
+    let rowWidth: number | undefined;
+    const updateMaxWidth = () => {
+      setMaxWidth(getPreviewPanelMaxWidth(view.innerWidth, rowWidth));
     };
-    measure();
     let frame = 0;
     const onResize = () => {
       if (frame !== 0) return;
-      frame = window.requestAnimationFrame(() => {
+      frame = view.requestAnimationFrame(() => {
         frame = 0;
-        measure();
+        updateMaxWidth();
       });
     };
-    window.addEventListener("resize", onResize);
-    const stopObserving = row ? observeResize(row, measure) : undefined;
+    view.addEventListener("resize", onResize);
+    // The first observation is flushed before paint, so the width is clamped without an
+    // over-wide flash and without forcing layout from the ref callback (a row clientWidth read).
+    let stopObserving: (() => void) | undefined;
+    if (row) {
+      stopObserving = observeResize(row, (entries) => {
+        const entry = entries.at(-1);
+        if (!entry) return;
+        rowWidth = entry.contentRect.width;
+        updateMaxWidth();
+      });
+    } else {
+      updateMaxWidth();
+    }
     return () => {
-      window.removeEventListener("resize", onResize);
-      if (frame !== 0) window.cancelAnimationFrame(frame);
+      view.removeEventListener("resize", onResize);
+      if (frame !== 0) view.cancelAnimationFrame(frame);
       stopObserving?.();
     };
   };

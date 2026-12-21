@@ -1,3 +1,4 @@
+import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   buildMenuItems,
@@ -87,8 +88,9 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
   const detail = (item: GitActionMenuItem): string | undefined => {
     if (status === null) return undefined;
     if (item.dialogAction === "commit" && status.hasWorkingTreeChanges) {
+      const fileCount = status.workingTree.fileCount ?? status.workingTree.files.length;
       return m(
-        msg`${plural({ count: status.workingTree.files.length }, { one: part`${{ count: status.workingTree.files.length }} file changed`, other: part`${{ count: status.workingTree.files.length }} files changed` })}`,
+        msg`${plural({ count: fileCount }, { one: part`${{ count: fileCount }} file changed`, other: part`${{ count: fileCount }} files changed` })}`,
       );
     }
     if (item.dialogAction === "push" && status.aheadCount > 0) {
@@ -136,7 +138,7 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: status?.refName ?? git.shell?.branch ?? m(msg("Detached HEAD")),
+          text: resolveCheckoutBranch(status, git.shell?.branch ?? null) ?? m(msg("Detached HEAD")),
           subtitle: git.operationLabel ?? statusSummary(status, m),
         }}
         actions={{

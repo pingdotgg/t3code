@@ -3,8 +3,8 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
 import type { AttachPreviewFile, MediaActionsSource } from "../lib/mediaActionsSource";
 import { useNavigation } from "@react-navigation/native";
-import { msg, useGT } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { useMessages, msg, useGT } from "gt-react-native";
+
 import {
   formatFilePathForClipboard,
   type MediaActionId,
@@ -19,7 +19,7 @@ import { normalizeNativeMarkdownUrl } from "../lib/markdownLinks";
 import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
-import { Platform, ToastAndroid } from "react-native";
+import { AccessibilityInfo, Platform, ToastAndroid } from "react-native";
 
 import { useRefreshAssetUrl } from "./assets";
 import { appAtomRegistry } from "./atom-registry";
@@ -36,6 +36,8 @@ import { mediaLibraryKind, saveToMediaLibrary } from "../lib/saveToMediaLibrary"
 
 type MediaMenuActionId = MediaActionId | "add-to-chat";
 
+const SAVED_CONFIRMATION_MS = 2_000;
+
 function allowsHostMedia(session: SessionGrantInput | null) {
   return session === null || sessionGrantsScope(session, AuthFilesystemReadScope);
 }
@@ -50,10 +52,12 @@ export function useMediaActions(
   source: MediaActionsSource | undefined,
   onOpenFile?: () => void,
   options?: {
-    readonly getSaveImageSignal?: () => AbortSignal;
+    /** Lets a started save finish after the viewer closes; only its result UI stops with unmount. */
+    readonly keepSavingAfterClose?: boolean;
     readonly onAttachFile?: AttachPreviewFile | undefined;
   },
 ) {
+  const m = useMessages();
   const navigation = useNavigation();
   const gt = useGT();
   const hostEnvironmentId =
@@ -74,23 +78,31 @@ export function useMediaActions(
   );
   const libraryKind = source ? mediaLibraryKind(source.mimeType) : null;
   const controller = useRef<AbortController | null>(null);
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [busy, setBusy] = useState<"share" | "save-to-library" | "attach-file" | null>(null);
+  const [saved, setSaved] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels page-owned work and stops updating busy state on unmount
-  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+      if (savedTimer.current !== null) clearTimeout(savedTimer.current);
+    },
+    [],
+  );
 
   const run = (
     kind: NonNullable<typeof busy>,
-    task: (source: MediaActionsSource, signal: AbortSignal) => Promise<void>,
+    task: (source: MediaActionsSource, signal: AbortSignal, mounted: AbortSignal) => Promise<void>,
   ) => {
     if (!source || controller.current || !canReadHostMedia(hostEnvironmentId)) return;
     const request = new AbortController();
     controller.current = request;
     setBusy(kind);
     const signal =
-      kind === "save-to-library" && options?.getSaveImageSignal
-        ? options.getSaveImageSignal()
+      kind === "save-to-library" && options?.keepSavingAfterClose
+        ? new AbortController().signal
         : request.signal;
-    return task(source, signal)
+    return task(source, signal, request.signal)
       .catch((error: unknown) => {
         if (!signal.aborted) {
           Dialog.alert(
@@ -163,20 +175,34 @@ export function useMediaActions(
   };
 
   const saveToLibrary = () =>
-    run("save-to-library", async (source, signal) => {
+    run("save-to-library", async (source, signal, mounted) => {
+      if (savedTimer.current !== null) {
+        clearTimeout(savedTimer.current);
+        savedTimer.current = null;
+      }
+      setSaved(false);
       const file = await localMediaFile(source, signal);
       if (!file) return;
-      const saved = signal.aborted
+      const result = signal.aborted
         ? null
         : await settlePromise(() => saveToMediaLibrary(file.uri, source.mimeType, source.name));
       file.dispose();
-      if (saved === null) return;
-      if (AsyncResult.isFailure(saved)) throw squashAtomCommandFailure(saved);
+      if (result === null) return;
+      if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      if (!mounted.aborted) {
+        setSaved(true);
+        savedTimer.current = setTimeout(() => {
+          savedTimer.current = null;
+          setSaved(false);
+        }, SAVED_CONFIRMATION_MS);
+      }
       // The menu or viewer stays as it was, so Android says where the file went.
       if (Platform.OS === "android") {
         const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
         ToastAndroid.show(gt`Saved to ${{ folder }}`, ToastAndroid.SHORT);
+      } else if (Platform.OS === "ios") {
+        AccessibilityInfo.announceForAccessibility(m(msg("Saved to Photos")));
       }
     });
 
@@ -283,6 +309,9 @@ export function useMediaActions(
     title: reference?.kind === "file" ? reference.path : reference?.url,
     actions,
     sharing: busy === "share",
+    saving: busy === "save-to-library",
+    saved,
     share,
+    saveToLibrary,
   };
 }

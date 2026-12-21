@@ -1,3 +1,5 @@
+import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
+
 import {
   type McpServerConfig,
   type McpServerProjectOverride,
@@ -21,24 +23,31 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
+function cutInstructions(text: string, limit: number) {
+  const kept = graphemePrefixByCodePoints(text, limit);
+  return { text: kept, truncated: kept.length < text.length };
+}
+
 export function preferences(settings: ServerSettings) {
   const {
+    environmentName,
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
     backgroundActivity,
     sourceControlWritingStyle,
   } = settings;
-  const characters = Array.from(sourceControlWritingStyle.customInstructions);
+  const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
   return {
+    environmentName,
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
     backgroundActivity: { profile: backgroundActivity.profile },
     sourceControlWritingStyle: {
       ...sourceControlWritingStyle,
-      customInstructions: characters.slice(0, 4000).join(""),
-      truncated: characters.length > 4000,
+      customInstructions: instructions.text,
+      truncated: instructions.truncated,
     },
   };
 }

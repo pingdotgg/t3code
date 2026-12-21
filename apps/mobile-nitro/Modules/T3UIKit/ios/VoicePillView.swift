@@ -179,6 +179,8 @@ final class VoicePillView: UIVisualEffectView {
     expandedTimeLabel.setContentHuggingPriority(.required, for: .horizontal)
 
     var stopConfig = UIButton.Configuration.filled()
+    stopConfig.baseBackgroundColor = ComposeTab.primaryTintColor
+    stopConfig.baseForegroundColor = .white
     stopConfig.image = UIImage(
       systemName: "checkmark",
       withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))

@@ -63,9 +63,8 @@ function ChoiceRow(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -79,7 +78,13 @@ function ChoiceRow(props: {
       style={{ opacity: props.disabled ? 0.5 : 1 }}
     >
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={15}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {props.label}
         </Text>
         {props.description ? (
@@ -88,7 +93,7 @@ function ChoiceRow(props: {
           </Text>
         ) : null}
       </View>
-      {props.selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+      {props.selected ? <Icon name="checkmark" size={16} color={theme.primaryText} /> : null}
     </Pressable>
   );
 }
@@ -158,7 +163,9 @@ function PendingHandoffRequest(props: {
     target?.environmentId === item.environmentId ? item.projectId : undefined;
   const needsProject =
     suggestedProject === undefined &&
-    (toLink !== undefined || chosen?.projectSelectionRequired === true);
+    (toLink !== undefined
+      ? targetsData?.scratch !== true
+      : chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,

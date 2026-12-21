@@ -132,18 +132,18 @@ describe("downloadAndShareAttachment", () => {
     expect(mocks.deleted).not.toHaveBeenCalled();
   });
 
-  it.each([["../../résumé.pdf", "résumé.pdf"]])(
-    "uses a safe basename for %j",
-    async (name, expected) => {
-      await downloadAndShareAttachment({
-        ...input,
-        attachment: { ...input.attachment, name },
-        signal: new AbortController().signal,
-      });
-      const file = mocks.download.mock.calls[0]![1] as { uri: string };
-      expect(decodeURIComponent(file.uri.split("/").at(-1)!)).toBe(expected);
-    },
-  );
+  it.each([
+    ["../../résumé.pdf", "application/pdf", "résumé.pdf"],
+    ["Generated clip", "video/mp4", "Generated clip.mp4"],
+  ])("uses a safe basename for %j (%s)", async (name, mimeType, expected) => {
+    await downloadAndShareAttachment({
+      ...input,
+      attachment: { name, mimeType },
+      signal: new AbortController().signal,
+    });
+    const file = mocks.download.mock.calls[0]![1] as { uri: string };
+    expect(decodeURIComponent(file.uri.split("/").at(-1)!)).toBe(expected);
+  });
 });
 
 describe("attachment preview files", () => {

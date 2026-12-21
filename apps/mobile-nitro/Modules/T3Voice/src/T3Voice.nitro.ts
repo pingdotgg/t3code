@@ -37,19 +37,26 @@ export declare class T3Voice extends HybridObject {
 
   /** Prepares a new recording file; resolves its path. */
   prepareRecording(): Promise<string>;
-  /** Starts capturing into the prepared file, stopping by itself after `maxSeconds`. */
-  startRecording(maxSeconds: number): void;
+  /** Starts capturing into the prepared file until `stopRecording`. */
+  startRecording(): void;
   stopRecording(): Promise<void>;
   /** The live recording's length and level, or `undefined` when not capturing. */
   sampleRecording(): VoiceRecordingSample | undefined;
   /** Deactivates the record session so other audio resumes. */
   releaseRecording(): Promise<void>;
   deleteRecording(path: string): void;
+  /** Original recording bytes for hosts accepting the native format. */
+  readRecording(path: string): Promise<ArrayBuffer>;
   /** Decodes a finished recording file into 16 kHz mono signed 16-bit little-endian PCM bytes. */
   decodeRecording(path: string): Promise<ArrayBuffer>;
 
   /** Whether this device has Apple's on-device transcriber. Languages are known only after prepare. */
   isAppleSpeechAvailable(): boolean;
+  /**
+   * Whether on-device transcription can run: `isAppleSpeechAvailable` on iOS; on Android the
+   * recognizer must also have a language installed or offered, which an emulator image lacks.
+   */
+  hasOnDeviceSpeech(): Promise<boolean>;
   /** The user's preferred languages, most preferred first. */
   preferredLocales(): string[];
   /** Installs the model for `locale` if needed; resolves the matched locale, or undefined when unsupported. */

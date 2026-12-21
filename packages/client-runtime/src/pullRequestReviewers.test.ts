@@ -27,6 +27,22 @@ describe("mergeReviewerCandidates", () => {
     ]);
   });
 
+  it("matches accented names and logins from an unaccented query", () => {
+    const loaded = [reviewer("jose", { name: "José Núñez" }), reviewer("zoë"), reviewer("noel")];
+    expect(mergeReviewerCandidates(loaded, [], "nunez").map((entry) => entry.login)).toEqual([
+      "jose",
+    ]);
+    expect(mergeReviewerCandidates(loaded, [], "zoe").map((entry) => entry.login)).toEqual(["zoë"]);
+  });
+
+  it("matches Greek sigma at the end of a query or a reviewer name", () => {
+    const kostas = reviewer("kostas", { name: "Κωνσταντίνος" });
+    const nikos = reviewer("nikos", { name: "Νίκος" });
+    const loaded = [kostas, nikos];
+    expect(mergeReviewerCandidates(loaded, [], "ΚΩΝΣ")).toEqual([kostas]);
+    expect(mergeReviewerCandidates(loaded, [], "νίκοσ")).toEqual([nikos]);
+  });
+
   it("adds candidates only the host's search found, after the loaded ones", () => {
     const loaded = [reviewer("ada"), reviewer("adam")];
     const searched = [reviewer("adam"), reviewer("adalbert")];

@@ -23,23 +23,53 @@ export function withWholeMissingGlyphs(
 
   if (!regions.some((primitives) => primitives?.some(missing))) return page;
 
+  const encoder = new TextEncoder();
+  // Engine emits runs left to right; reverse them so RTL neighbours are in document order.
   const join = (primitives: readonly DisplayPrimitive[]) =>
-    primitives
-      .reduce<DisplayPrimitive[]>((joined, primitive) => {
-        const previous = joined.at(-1);
+    joinRuns(joinRuns(primitives, false).reverse(), true)
+      .reverse()
+      .map((p) => (missing(p) ? fitted(p, measure) : p));
+  const joinRuns = (primitives: readonly DisplayPrimitive[], rtl: boolean) => {
+    const joined: DisplayPrimitive[] = [];
+    let active: GlyphRunPrimitive | undefined;
+    let bytes = 0;
 
-        if (missing(previous) && missing(primitive) && continues(previous, primitive))
-          joined[joined.length - 1] = {
-            ...previous,
-            text: previous.text + primitive.text,
-            glyphs: [...previous.glyphs, ...shifted(primitive.glyphs, previous.text)],
-            ...(primitive.docEnd === undefined ? {} : { docEnd: primitive.docEnd }),
-          };
-        else joined.push(primitive);
+    for (const primitive of primitives) {
+      const previous = joined.at(-1);
+      if (
+        previous?.kind === "glyphRun" &&
+        primitive.kind === "glyphRun" &&
+        Boolean(previous.rtl) === rtl &&
+        Boolean(primitive.rtl) === rtl &&
+        (missing(previous)
+          ? missing(primitive) || joins(previous, primitive)
+          : keycap(previous, primitive)) &&
+        continues(previous, primitive)
+      ) {
+        if (!active) {
+          active = { ...previous, glyphs: [...previous.glyphs] };
+          joined[joined.length - 1] = active;
+          bytes = encoder.encode(previous.text).length;
+        }
 
-        return joined;
-      }, [])
-      .map((primitive) => (missing(primitive) ? fitted(primitive, measure) : primitive));
+        const glyphs = primitive.glyphs.map((g) => ({ ...g, cluster: g.cluster + bytes }));
+        if (rtl) active.glyphs.unshift(...glyphs);
+        else active.glyphs.push(...glyphs);
+        bytes += encoder.encode(primitive.text).length;
+        // A split surrogate pair encodes as four bytes together, six as two replacement characters.
+        if (/^[\uDC00-\uDFFF]/u.test(primitive.text) && /[\uD800-\uDBFF]$/u.test(active.text)) {
+          bytes -= 2;
+        }
+        active.text += primitive.text;
+        if (primitive.docEnd !== undefined) active.docEnd = primitive.docEnd;
+      } else {
+        active = undefined;
+        joined.push(primitive);
+      }
+    }
+
+    return joined;
+  };
 
   // Watermark primitives lead the body and count apart, so they join apart.
   const marks = join(page.primitives.slice(0, page.watermarkPrimitiveCount ?? 0));
@@ -67,9 +97,27 @@ export function withWholeMissingGlyphs(
 }
 
 function missing(primitive: DisplayPrimitive | undefined): primitive is GlyphRunPrimitive {
+  return primitive?.kind === "glyphRun" && primitive.glyphs.some((glyph) => !glyph.id);
+}
+
+/**
+ * The engine sets zero-width joiners and variation selectors apart from the emoji or conjunct they belong to, and an
+ * emoji half after a joiner too when a bundled face has it, as with ♀, ♂, ↔ and ↕ (with or without the joiner in
+ * the same run). They join whatever their face.
+ */
+function joins(previous: GlyphRunPrimitive, next: DisplayPrimitive): next is GlyphRunPrimitive {
   return (
-    primitive?.kind === "glyphRun" && !primitive.rtl && primitive.glyphs.some((glyph) => !glyph.id)
+    next.kind === "glyphRun" &&
+    (/^[\u200D\uFE0E\uFE0F]+$/u.test(next.text) ||
+      /^\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?$/u.test(next.text) ||
+      (previous.text.endsWith("\u200D") &&
+        /^\p{Extended_Pictographic}[\uFE0E\uFE0F]?$/u.test(next.text)))
   );
+}
+
+/** Bundled faces cover ASCII keycap bases but miss U+20E3, so join the pair across faces. */
+function keycap(a: GlyphRunPrimitive, b: GlyphRunPrimitive) {
+  return /^[0-9#*]$/u.test(a.text) && missing(b) && /^\uFE0F\u20E3$/u.test(b.text);
 }
 
 /** Neighbours in the document on one baseline whose runs differ only in their text and where it sits. */
@@ -78,7 +126,7 @@ function continues(previous: GlyphRunPrimitive, next: GlyphRunPrimitive) {
     previous.docEnd !== undefined &&
     previous.docEnd === next.docStart &&
     previous.glyphs[0]?.y === next.glyphs[0]?.y &&
-    style(previous) === style(next)
+    (joins(previous, next) || keycap(previous, next) || style(previous) === style(next))
   );
 }
 
@@ -91,13 +139,6 @@ function style(run: GlyphRunPrimitive) {
     docEnd: undefined,
     logicalOrder: undefined,
   });
-}
-
-/** Glyphs whose clusters, UTF-8 offsets into their run's text, now follow `before`. */
-function shifted(glyphs: GlyphRunPrimitive["glyphs"], before: string) {
-  const offset = new TextEncoder().encode(before).length;
-
-  return glyphs.map((glyph) => ({ ...glyph, cluster: glyph.cluster + offset }));
 }
 
 function fitted(run: GlyphRunPrimitive, measure: OffscreenCanvasRenderingContext2D) {
