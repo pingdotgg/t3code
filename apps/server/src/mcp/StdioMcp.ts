@@ -354,10 +354,11 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         Effect.timeout(startupMs),
         Effect.tap((child) =>
           Effect.gen(function* () {
-            // Drop unsupported pages even if Claude never requested them this session.
+            // A full refresh replaces only lists Claude still requests. Don't renew skipped pages.
+            const refreshing = catalog && refresh && pending.size > 0;
             let removed = false;
             for (const method of lists.keys()) {
-              if (offers(method)) continue;
+              if (offers(method) && (!refreshing || pending.has(method))) continue;
               pending.delete(method);
               const key = pageKey({ method });
               if (!Object.hasOwn(pages, key)) continue;
@@ -388,6 +389,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         Effect.catch(() =>
           Effect.gen(function* () {
             connection?.close();
+            live = undefined;
             learning = undefined;
             if (!closed) {
               latest = undefined;
@@ -526,8 +528,8 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         calls++;
         waiting.set(message.id, message);
         if (closed) return failure("MCP session ended.");
-        // Keep both failed starts and exited processes until an explicit reconnect.
-        if (!ready) {
+        // A connected server may exit between calls. A failed handshake stays failed until reconnect.
+        if (!ready || (handshake && live?.closed)) {
           ready = Effect.runPromiseWith(yield* Effect.context<never>())(start(init));
         }
         const started = ready;
@@ -543,14 +545,16 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
                 "MCP server failed to start or timed out. Reconnect it or start a new session.",
               );
             if (connection.closed)
-              return failure("MCP server stopped. Reconnect it or start a new session.");
+              return failure(
+                "MCP server stopped before dispatch. The next call starts a new process.",
+              );
             if (message.method && lists.has(message.method)) pending.set(message.method, message);
             return connection.ask(message, signal);
           },
           catch: () => "call" as const,
         }).pipe(
           Effect.orElseSucceed(() =>
-            failure("MCP server stopped during the call. Reconnect it or start a new session."),
+            failure("MCP server stopped during the call. The next call starts a new process."),
           ),
         );
         if (learning) yield* record(message, response);
@@ -585,6 +589,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
       post,
       close,
       initialized: () => !!hello,
+      failed: () => ready !== undefined && live === undefined,
       busy: () => calls > 0,
       listen: () => streamEvents(listen),
     };
@@ -621,6 +626,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
   return {
     ...server,
     handle,
+    failed: () => current.failed(),
     reset,
     close: () => {
       disposed = true;

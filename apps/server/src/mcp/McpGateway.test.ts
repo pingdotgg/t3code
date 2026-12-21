@@ -983,7 +983,7 @@ it.effect("drops cancelled and disconnected calls during a shared stdio handshak
   }),
 );
 
-it.effect("keeps a stopped command offline until reconnect even with a saved catalog", () =>
+it.effect("restarts exited MCP commands but holds failed starts until reconnect", () =>
   Effect.gen(function* () {
     let starts = 0;
     const route = yield* makeStdioRoute(
@@ -1004,7 +1004,7 @@ it.effect("keeps a stopped command offline until reconnect even with a saved cat
           },
           send() {},
           initialize: async () => {
-            if (starts === 1) throw new Error("startup failed");
+            if (starts === 3) throw new Error("startup failed");
             return {};
           },
           async ask() {
@@ -1023,14 +1023,21 @@ it.effect("keeps a stopped command offline until reconnect even with a saved cat
         method === "initialize" ? undefined : "session",
         Buffer.from(rpc(method)),
       );
+    yield* post("initialize");
     for (const expected of [1, 2]) {
-      yield* post("initialize");
-      yield* post("tools/call");
       const reply = HttpServerResponse.toWeb(yield* post("tools/call"));
-      assert.include(yield* Effect.promise(() => reply.text()), "Reconnect");
+      assert.include(yield* Effect.promise(() => reply.text()), "content");
       assert.equal(starts, expected);
-      yield* route.reset;
     }
+    yield* post("tools/call");
+    assert.isTrue(route.failed());
+    const failed = HttpServerResponse.toWeb(yield* post("tools/call"));
+    assert.include(yield* Effect.promise(() => failed.text()), "Reconnect");
+    assert.equal(starts, 3);
+    yield* route.reset;
+    assert.isFalse(route.failed());
+    yield* post("initialize");
+    assert.equal(starts, 4);
     route.close();
   }),
 );
@@ -1098,7 +1105,7 @@ it.live(
           console.log(JSON.stringify({jsonrpc:"2.0",method:"notifications/tools/list_changed"}));
           return;
         }
-        const result=method==="server/discover"?{capabilities:{tools:{}}}:
+        const result=method==="server/discover"?{capabilities:{tools:{},resources:{}}}:
           method==="tools/list"?{tools:[{name:"new"}]}:
           {content:[{type:"text",text:listening && params.name+"\\u2028a\\u2029b"}]};
         console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
@@ -1123,12 +1130,16 @@ it.live(
         {
           stateless: true,
           handshake: { capabilities: { tools: { listChanged: true } }, instructions: "Use echo" },
-          pages: { '["tools/list",null]': { result: { tools: [{ name: "echo" }] } } },
+          pages: {
+            '["tools/list",null]': { result: { tools: [{ name: "echo" }] } },
+            '["resources/templates/list",null]': { result: { resourceTemplates: [] } },
+          },
         },
         () => "ours",
         Effect.void,
         30_000,
-        (catalog) => Effect.sync(() => refreshed.resolve(catalog.pages['["tools/list",null]'])),
+        (catalog, complete) =>
+          Effect.sync(() => refreshed.resolve({ pages: catalog.pages, complete })),
       );
       routes.set("~files", local);
       yield* Effect.addFinalizer(() => Effect.sync(local.close));
@@ -1172,7 +1183,8 @@ it.live(
       }
       assert.strictEqual(starts, 1);
       assert.deepEqual(yield* Effect.promise(() => refreshed.promise), {
-        result: { tools: [{ name: "new" }] },
+        pages: { '["tools/list",null]': { result: { tools: [{ name: "new" }] } } },
+        complete: true,
       });
       const hold = (id: number) =>
         Effect.gen(function* () {
