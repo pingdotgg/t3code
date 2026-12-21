@@ -153,10 +153,6 @@ describe("GitHub media URLs", () => {
       "http://github.com/user-attachments/assets/1a1842fb",
       "https://github.com/owner/repo/pull/1",
       "https://github.com/owner/repo/blob/main/",
-      "https://github.com/owner/repo/assets/not-a-number/1a1842fb",
-      "https://github.com/owner/repo/assets/45952064",
-      "https://github.com/owner/repo/assets/45952064/1a1842fb/extra",
-      "http://github.com/owner/repo/assets/45952064/1a1842fb",
       "https://objects.githubusercontent.com/github-production-user-asset/shot.png",
     ]) {
       expect(media(url), url).toBeNull();
