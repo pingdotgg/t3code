@@ -2643,6 +2643,20 @@ describe("extractTerminalLinks", () => {
       end: 21,
     });
   });
+  it("links spaced Typst and Gleam box-arrow locations", () => {
+    expect(extractTerminalLinks("  ┌─ my dir/doc.typ:3:5")[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/doc.typ:3:5",
+      start: 5,
+      end: 23,
+    });
+    expect(extractTerminalLinks("  ┌─ /my dir/src/app.gleam:3:5")[0]).toMatchObject({
+      kind: "path",
+      text: "/my dir/src/app.gleam:3:5",
+      start: 5,
+      end: 30,
+    });
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {

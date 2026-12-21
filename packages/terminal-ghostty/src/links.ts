@@ -272,6 +272,12 @@ const RUBY_FRAME_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^\s+from )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.(?:e?rb|rake):\d+(?=:in [\x27\x60])`,
   "u",
 );
+// Typst and Gleam name the file after a box arrow, e.g. `  ┌─ my dir/doc.typ:3:5`.
+// The path runs to the line at the end, spaces included.
+const BOX_ARROW_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^ *┌─ )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?::\d+)?$`,
+  "u",
+);
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
 // The path runs to the line, spaces included.
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
@@ -1163,6 +1169,10 @@ function extractUnframedLinks(
     continues || !separatedLine.includes(":in ")
       ? null
       : RUBY_FRAME_LOCATION_PATTERN.exec(separatedLine);
+  const boxArrowFile =
+    continues || !separatedLine.includes("┌─ ")
+      ? null
+      : BOX_ARROW_LOCATION_PATTERN.exec(separatedLine.trimEnd());
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1232,6 +1242,7 @@ function extractUnframedLinks(
     (jshintFile?.[0].includes(" ") ? jshintFile : null) ??
     (prettierFile?.[0].includes(" ") ? prettierFile : null) ??
     (rubyFrameFile?.[0].includes(" ") ? rubyFrameFile : null) ??
+    (boxArrowFile?.[0].includes(" ") ? boxArrowFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (terraformFile?.[0].includes(" ") ? terraformFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
