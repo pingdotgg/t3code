@@ -534,7 +534,7 @@ function speechOf(
       return added("");
     if (node.type === "inlineMath") return padded(spread(formula(node.value, node), node));
     // Files show as chips and bare addresses in full; both are read the way a person would say them.
-    if (node.type === "inlineCode") {
+    if (node.type === "inlineCode" && !linked) {
       const path = inlineCodeFilePathCandidate(node.value);
       const file = path ? spokenFile(path) : undefined;
       if (file) return sayFile(file, node);
