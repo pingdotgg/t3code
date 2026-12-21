@@ -38,15 +38,15 @@ type ParsedFilePatch = AsyncResult.AsyncResult<
   { source: ReviewDiffPreviewSource; parsed: ReviewParsedDiff },
   unknown
 >;
-const normalizedFiles = new WeakMap<
-  ParsedFilePatch,
-  {
-    stat: ReviewDiffFileStat;
-    diffHash: string;
-    locale: string;
-    file: ReviewRenderableFile;
-  }
->();
+type CachedReviewFile = {
+  stat: ReviewDiffFileStat;
+  diffHash: string;
+  locale: string;
+  file: ReviewRenderableFile;
+};
+const normalizedFiles = new WeakMap<ParsedFilePatch, CachedReviewFile>();
+// Files not requested yet have no patch to key on; keep their placeholders by stat instead.
+const unrequestedFiles = new WeakMap<ReviewDiffFileStat, CachedReviewFile>();
 
 function getCachedReviewFile(
   stat: ReviewDiffFileStat,
@@ -55,7 +55,7 @@ function getCachedReviewFile(
   resolve: MessageResolver,
   locale: string,
 ): ReviewRenderableFile {
-  const cached = patch && normalizedFiles.get(patch);
+  const cached = patch ? normalizedFiles.get(patch) : unrequestedFiles.get(stat);
   if (cached && cached.stat === stat && cached.diffHash === diffHash && cached.locale === locale)
     return cached.file;
   const parsed = patch?._tag === "Success" ? patch.value.parsed : null;
@@ -102,7 +102,9 @@ function getCachedReviewFile(
               : resolve(msg("Loading diff…")),
         }),
   };
-  if (patch) normalizedFiles.set(patch, { stat, diffHash, locale, file });
+  const entry = { stat, diffHash, locale, file };
+  if (patch) normalizedFiles.set(patch, entry);
+  else unrequestedFiles.set(stat, entry);
   return file;
 }
 
