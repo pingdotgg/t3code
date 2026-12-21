@@ -261,6 +261,7 @@ import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-e
 import { QueuedMessages } from "./thread/queuedMessages.ts";
 import { CodexFeedbackSubmissions, withFeedbackRows } from "./composer/codexFeedback.ts";
 import {
+  DirectSendsInFlight,
   PendingQueuedSends,
   pendingQueuedKey,
   type PendingQueuedSend,
@@ -612,11 +613,6 @@ export const ThreadViewModel = Schema.Struct({
   /** A followed commit link waiting on its workspace lookup. */
   pendingCommitLink: Schema.optional(Schema.NullOr(PendingCommitLink)),
   editingQueuedRunId: Schema.NullOr(RunId),
-  /**
-   * The user messages an idle thread showed when the composer sent a message directly; the
-   * starting row ends the timeline until the sent message's own row lands.
-   */
-  dispatchFrom: Schema.NullOr(Schema.Number),
   /** A rewind waiting on the composer's room for its message's attachments. */
   pendingRewind: Schema.NullOr(
     Schema.Struct({
@@ -2207,6 +2203,10 @@ const ThreadViewBase = Html.component({
       owner: PendingQueuedSends,
       select: (_model, props) => pendingQueuedKey(props.environmentId, props.threadId),
     },
+    directSends: {
+      owner: DirectSendsInFlight,
+      select: (_model, props) => pendingQueuedKey(props.environmentId, props.threadId),
+    },
     feedbackSubmissions: {
       owner: CodexFeedbackSubmissions,
       select: (_model, props) => pendingQueuedKey(props.environmentId, props.threadId),
@@ -2371,7 +2371,6 @@ const ThreadViewBase = Html.component({
         reentries: 0,
         pendingRewind: null,
         editingQueuedRunId: null,
-        dispatchFrom: null,
         showAllQueued: false,
         fileDragActive: false,
         atBottom: true,
@@ -3062,13 +3061,8 @@ const ThreadViewBase = Html.component({
       // apps/web's anchorNewTurn: whatever the reader was doing, the message they just sent is
       // held in view once it lands.
       SentComposerPrompt: ($) => {
-        const sentFrom = snapshotOf($.queries.thread);
-        const following =
-          $.model.followRelease === "following" ? $ : $.evolve({ followRelease: "following" });
         const step =
-          sentFrom === null || isThreadActiveStatus(sentFrom.detail.status)
-            ? following
-            : following.evolve({ dispatchFrom: userMessageRows(sentFrom) });
+          $.model.followRelease === "following" ? $ : $.evolve({ followRelease: "following" });
         // apps/web: a notice the draft revealed stays once the draft is sent.
         const mismatch = branchMismatchOf(
           $.props,
@@ -3896,7 +3890,7 @@ const ThreadViewBase = Html.component({
         askPanel($, PanelAsk.ToggleDiff({ show: !$.props.diffPanelOpen }), $.props.diffPanelOpen),
       PressedToggleTerminal: ($) =>
         $.evolve({ revealTerminalId: null }).emit(ThreadViewEvents.RequestedToggleTerminal()),
-      FailedAction: ($, { message }) => $.evolve({ actionError: message, dispatchFrom: null }),
+      FailedAction: ($, { message }) => $.evolve({ actionError: message }),
     },
     subscriptions: ({ props, model, queries }) => {
       const snapshot = snapshotOf(queries.thread);
@@ -4339,6 +4333,34 @@ const ThreadViewBase = Html.component({
           },
         });
       const worktreeSetup = Option.getOrNull(AsyncResult.value(h.queries.worktreeSetup));
+      // apps/web MessagesTimeline: the empty state only once the timeline has nothing to show, so a
+      // first send's starting row ends an otherwise empty thread.
+      const timelineRows =
+        snapshot === null
+          ? []
+          : withDispatchStartingRow(
+              withFeedbackRows(
+                withWorktreeSetupRows(
+                  withWorkflowOpening(
+                    withParentLink(snapshot, model.parentTitle, m, model.contextTitle ?? null),
+                    snapshot.meta.workflowOpening,
+                    h.props.threadId,
+                    Option.getOrNull(AsyncResult.value(h.queries.workflowParent)),
+                    m,
+                  ),
+                  worktreeSetup,
+                ),
+                h.reads.feedbackSubmissions,
+                m,
+              ),
+              h.isRunning(SendMessage) || h.reads.directSends.length > 0
+                ? dispatchStarting(
+                    snapshot,
+                    heldOrThreadModel(heldModel, snapshot, unstartedModel).provider,
+                    h.queries.config,
+                  )
+                : null,
+            );
       const hasRows = snapshot !== null && snapshot.rows.length > 0;
       // After the rows, inside the timeline's list while it has rows.
       // apps/web's held send shows as the message it will be; a queued one stays in the queue.
@@ -4803,7 +4825,7 @@ const ThreadViewBase = Html.component({
                                       Skeleton(h).class("h-4 w-3/4"),
                                       Skeleton(h).class("h-4 w-1/2"),
                                     )
-                              : snapshot.rows.length === 0
+                              : timelineRows.length === 0
                                 ? h.div
                                     .class("relative flex flex-1 items-center justify-center")
                                     .children(
@@ -4839,43 +4861,7 @@ const ThreadViewBase = Html.component({
                                           content: ThreadTimeline(h, {
                                             props: {
                                               ...(hidden ? { onScreen: false } : {}),
-                                              rows: withDispatchStartingRow(
-                                                withFeedbackRows(
-                                                  withWorktreeSetupRows(
-                                                    withWorkflowOpening(
-                                                      withParentLink(
-                                                        snapshot,
-                                                        model.parentTitle,
-                                                        m,
-                                                        model.contextTitle ?? null,
-                                                      ),
-                                                      snapshot.meta.workflowOpening,
-                                                      h.props.threadId,
-                                                      Option.getOrNull(
-                                                        AsyncResult.value(h.queries.workflowParent),
-                                                      ),
-                                                      m,
-                                                    ),
-                                                    worktreeSetup,
-                                                  ),
-                                                  h.reads.feedbackSubmissions,
-                                                  m,
-                                                ),
-                                                h.isRunning(SendMessage) ||
-                                                  (model.dispatchFrom !== null &&
-                                                    userMessageRows(snapshot) ===
-                                                      model.dispatchFrom)
-                                                  ? dispatchStarting(
-                                                      snapshot,
-                                                      heldOrThreadModel(
-                                                        heldModel,
-                                                        snapshot,
-                                                        unstartedModel,
-                                                      ).provider,
-                                                      h.queries.config,
-                                                    )
-                                                  : null,
-                                              ),
+                                              rows: timelineRows,
                                               threadId: h.props.threadId,
                                               theme: h.props.theme,
                                               // The preview panel opens files here, as apps/web's.
@@ -7079,10 +7065,6 @@ export const dispatchStarting = (
   }).providerStartingLabelMsg;
   return label === undefined ? null : { label: asText(label), driver: entry.driver };
 };
-
-/** The user messages a snapshot shows, which a sent message's landing adds to. */
-const userMessageRows = (snapshot: ThreadSnapshot) =>
-  snapshot.rows.reduce((count, row) => (row._tag === "UserMessage" ? count + 1 : count), 0);
 
 /** The dispatch's starting row ends the timeline until the thread's run takes over. */
 export const withDispatchStartingRow = (

@@ -422,6 +422,7 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
 import { nextId, nextMessageId } from "../lib/clientIds.ts";
 import { isElectron } from "../lib/desktop.ts";
 import {
+  DirectSendsInFlight,
   HeldPreview,
   PendingQueuedSends,
   pendingQueuedSendOf,
@@ -1053,6 +1054,8 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
     previews: Schema.optional(DraftPreviews),
     /** A send queued behind the running turn shows as "Saving" in this thread key's queue. */
     queuedKey: Schema.optional(Schema.String),
+    /** A send that starts or steers the thread directly, in flight under this thread key. */
+    directKey: Schema.optional(Schema.String),
     /**
      * Files still uploading, which the send waits for in the page's queue, as apps/web's held
      * send: the draft clears now, and a failure comes back to draft `owner`.
@@ -1082,6 +1085,7 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
         input,
         previews,
         queuedKey,
+        directKey,
         waitFor,
         owner,
         heldPreviews,
@@ -1168,7 +1172,19 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
               }),
           }),
         );
-        if (queuedKey === undefined) return yield* send;
+        if (queuedKey === undefined) {
+          if (directKey === undefined) return yield* send;
+          const inFlight = DirectSendsInFlight.family(directKey);
+          const id = yield* nextId("direct");
+          registry.update(inFlight, (list) => [...list, id]);
+          return yield* send.pipe(
+            Effect.ensuring(
+              Effect.sync(() =>
+                registry.update(inFlight, (list) => list.filter((it) => it !== id)),
+              ),
+            ),
+          );
+        }
         const atom = PendingQueuedSends.family(queuedKey);
         const entry = pendingQueuedSendOf(yield* nextId("queued"), input.text, input.attachments);
         registry.update(atom, (list) => [...list, entry]);
@@ -8078,7 +8094,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
             previews,
             ...(input.dispatchMode === "queue" || waitFor.length > 0
               ? { queuedKey: threadKeyOf($.props) }
-              : {}),
+              : { directKey: threadKeyOf($.props) }),
             ...(waitFor.length > 0
               ? {
                   waitFor,

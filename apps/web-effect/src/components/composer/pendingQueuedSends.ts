@@ -39,6 +39,19 @@ export const PendingQueuedSends = UiAtom.family(pendingAtom, {
   schema: Schema.Array(PendingQueuedSend),
 });
 
+const directAtom = Atom.family((_key: string) =>
+  Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive),
+);
+
+/**
+ * apps/web's isSendBusy: the direct sends whose dispatch the server has not answered yet, by
+ * thread key. The send Command adds its id and takes it out when the dispatch ends, failed or not.
+ */
+export const DirectSendsInFlight = UiAtom.family(directAtom, {
+  name: "DirectSendsInFlight",
+  schema: Schema.Array(Schema.String),
+});
+
 /** The thread's key, as the composer keeps its drafts. */
 export const pendingQueuedKey = (environmentId: EnvironmentId, threadId: ThreadId) =>
   threadKey({ environmentId, threadId });

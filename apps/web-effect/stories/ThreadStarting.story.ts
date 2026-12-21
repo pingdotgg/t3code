@@ -15,6 +15,8 @@ import { MountPromptEditor } from "../src/components/composer/promptEditor/Promp
 import { AppRoute } from "../src/routes.ts";
 import { edited } from "../testkit/ComposerHost.ts";
 import { thread } from "../testkit/FakeServer.ts";
+import { refusal } from "../testkit/server/Commands.ts";
+import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
 import { CODEX_ENCODED, provider, replay } from "../testkit/fixtures/ServerData.ts";
 import { type PlayAppOptions, PlayServers } from "../testkit/PlayApp.ts";
@@ -159,3 +161,102 @@ it.effect(
     );
   },
 );
+
+/** Thread-1 on "Work Codex", with its finished clamp turn unless `empty`; `decide` judges sends. */
+const onWorkCodex = (options: {
+  readonly empty?: boolean;
+  readonly decide?: NonNullable<NonNullable<PlayAppOptions["primary"]>["commands"]>["decide"];
+}) =>
+  unstarted("codex_work", {
+    serverConfig: {
+      providers: [
+        replay,
+        provider({ ...CODEX_ENCODED, instanceId: "codex_work", displayName: "Work Codex" }),
+      ],
+    },
+    ...(options.empty === true
+      ? {}
+      : {
+          threads: {
+            timelines: {
+              [THREAD]: {
+                projection: {
+                  ...clampTurn,
+                  runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+                },
+              },
+            },
+          },
+        }),
+    ...(options.decide === undefined ? {} : { commands: { decide: options.decide } }),
+  });
+
+const starting = Locator.text("Starting Work Codex");
+
+it.effect("a send the server refuses takes the starting row with it", () =>
+  Effect.gen(function* () {
+    const play = yield* send("Hello");
+    yield* showWholeLists;
+    yield* play.expect(starting).toBeAbsent();
+    // The draft comes back for another try.
+    yield* play.expect(Locator.text("Hello")).toExist();
+  }).pipe(
+    Effect.provide(
+      onWorkCodex({
+        decide: (command) =>
+          command.type === "message.dispatch"
+            ? Effect.fail(refusal(command, "The thread is busy."))
+            : Effect.void,
+      }),
+    ),
+  ),
+);
+
+it.effect("a rewind after a send leaves no starting row behind", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    const play = yield* send("Hello");
+    yield* showWholeLists;
+    const sent = server.threads.projection(THREAD);
+    const run = sent?.runs.find((candidate) => candidate.status === "starting");
+    const prompt = sent?.turnItems.find(
+      (item) => item.type === "user_message" && item.runId === run?.id,
+    );
+    assert.isDefined(run);
+    assert.isDefined(prompt);
+    // The turn ends, and a rewind rolls it back: the thread shows the turns it had before the send.
+    const now = Timeline.at(40);
+    const base = { threadId: run!.threadId, runId: run!.id, occurredAt: now };
+    server.threads.emit(THREAD, [
+      {
+        ...base,
+        type: "run.updated",
+        providerInstanceId: run!.providerInstanceId,
+        payload: { ...run!, status: "rolled_back", completedAt: now },
+      },
+      { ...base, type: "turn-item.updated", payload: { ...prompt!, updatedAt: now } },
+    ]);
+    yield* play.expect(Locator.text("Hello")).toBeAbsent();
+    yield* play.expect(starting).toBeAbsent();
+  }).pipe(Effect.provide(onWorkCodex({}))),
+);
+
+it.effect("an empty thread's first send shows its starting row, not the empty state", () => {
+  const accepted = Deferred.makeUnsafe<void>();
+  return Effect.gen(function* () {
+    const play = yield* send("Hello");
+    yield* showWholeLists;
+    yield* play.expect(starting).toExist();
+    yield* play.expect(Locator.text("No messages yet")).toBeAbsent();
+    yield* Deferred.succeed(accepted, undefined);
+    yield* play.expect(starting).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      onWorkCodex({
+        empty: true,
+        decide: (command) =>
+          command.type === "message.dispatch" ? Deferred.await(accepted) : Effect.void,
+      }),
+    ),
+  );
+});
