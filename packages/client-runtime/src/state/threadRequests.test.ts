@@ -584,6 +584,23 @@ it("names the characters of an approval that a screen would not draw", () => {
   expect(message("Read **match '**' files** and **foo **/*.ts bar**")).toBe(
     "Read [match '**' files] and [foo **/*.ts bar]",
   );
+  expect(message("Allow **read**/**write** on Drive?")).toBe("Allow [read]/[write] on Drive?");
+  expect(message("Push to **owner**/**repo**?")).toBe("Push to [owner]/[repo]?");
+  expect(message(`Allow **"read"**/**"write"** on Drive?`)).toBe(
+    `Allow ["read"]/["write"] on Drive?`,
+  );
+  expect(message("Allow reading **/src/index.ts and foo**?")).toBe(
+    "Allow reading **/src/index.ts and foo**?",
+  );
+  expect(message("Allow reading **/foo/*.ts and bar**?")).toBe(
+    "Allow reading **/foo/*.ts and bar**?",
+  );
+  expect(message("Read **foo **/src/index.ts bar** and **foo (**/*.ts) bar**")).toBe(
+    "Read [foo **/src/index.ts bar] and [foo (**/*.ts) bar]",
+  );
+  expect(message("Allow «**» text «**», ‹**› text ‹**›, „**“ text „**“, «**report**»")).toBe(
+    "Allow «**» text «**», ‹**› text ‹**›, „**“ text „**“, «[report]»",
+  );
   expect(message("**\rtext**")).toBe("**<\\r>text**");
   expect(message("**text\r**")).toBe("**text<\\r>**");
   expect(message('\r**"text"**\r')).toBe('<\\r>["text"]<\\r>');

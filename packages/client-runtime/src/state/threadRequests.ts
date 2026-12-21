@@ -208,6 +208,7 @@ function isLoneWordJoiner(text: string, index: number, codePoint: number): boole
 interface NamedBoundary {
   readonly first: string;
   readonly last: string;
+  readonly hasSpace: boolean;
 }
 
 /**
@@ -233,15 +234,17 @@ function scanApprovalText(
   let namesStart = 0;
   let namesFirst = "";
   let namesLast = "";
+  let namesHasSpace = false;
   let runs = 0;
   const flushNames = () => {
     const part: ApprovalTextPart = { text: names, named: true };
     parts.push(part);
     starts.push(namesStart);
     if (dropLoneWordJoiners) {
-      namedBoundaries.set(part, { first: namesFirst, last: namesLast });
+      namedBoundaries.set(part, { first: namesFirst, last: namesLast, hasSpace: namesHasSpace });
     }
     names = "";
+    namesHasSpace = false;
   };
   for (const match of shown.matchAll(UNDRAWN)) {
     const [character] = match;
@@ -266,9 +269,11 @@ function scanApprovalText(
       }
       namesStart = match.index;
       namesFirst = character;
+      namesHasSpace = false;
       runs += 1;
     }
     namesLast = character;
+    if (BOLD_SPACE.test(character)) namesHasSpace = true;
     names +=
       UNDRAWN_NAMES[character] ?? `U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`;
     end = match.index + character.length;
@@ -335,7 +340,16 @@ const WRAPPED_BOLD_MARKERS = new Set([
   "<>",
   "\u2018\u2019",
   "\u201C\u201D",
+  "\u00AB\u00BB",
+  "\u2039\u203A",
+  "\u201E\u201C",
 ]);
+const BOLD_OPENING_WRAPPERS = new Set(Array.from(WRAPPED_BOLD_MARKERS, (pair) => pair.slice(0, 1)));
+const BOLD_OPENING_BRACKETS = new Set(
+  Array.from(WRAPPED_BOLD_MARKERS)
+    .filter((pair) => pair.slice(0, 1) !== pair.slice(1, 2))
+    .map((pair) => pair.slice(0, 1)),
+);
 const isWrappedBoldMarker = (prev: string | undefined, next: string | undefined) =>
   prev !== undefined && next !== undefined && WRAPPED_BOLD_MARKERS.has(prev + next);
 const isBoldPunct = (character: string | undefined) =>
@@ -351,6 +365,12 @@ function boldMarkedParts(
   interface BoldMarker {
     readonly partIndex: number;
     readonly offset: number;
+    readonly tokenId: number;
+    readonly next: string | undefined;
+    readonly slashAfter: boolean;
+    readonly slashNext: boolean;
+    readonly baseCanOpen: boolean;
+    readonly canClose: boolean;
   }
   const matched = new Map<number, number[]>();
   const addMatch = (marker: BoldMarker) => {
@@ -359,17 +379,24 @@ function boldMarkedParts(
     else matched.set(marker.partIndex, [marker.offset]);
   };
 
-  let open: BoldMarker | undefined;
+  const markers: BoldMarker[] = [];
+  let tokenId = 0;
   for (const [partIndex, part] of parts.entries()) {
-    if (part.named) continue;
+    if (part.named) {
+      if (namedBoundaries.get(part)?.hasSpace) tokenId += 1;
+      continue;
+    }
     const { text } = part;
     let index = 0;
+    let scanned = 0;
     while (index < text.length) {
       const start = text.indexOf("*", index);
       if (start < 0) break;
+      if (BOLD_SPACE.test(text.slice(scanned, start))) tokenId += 1;
       let runEnd = start + 1;
       while (runEnd < text.length && text[runEnd] === "*") runEnd += 1;
       index = runEnd;
+      scanned = runEnd;
       if (runEnd - start !== 2) continue;
 
       const prevPart = partIndex > 0 ? parts[partIndex - 1] : undefined;
@@ -388,45 +415,93 @@ function boldMarkedParts(
           : nextPart
             ? (namedBoundaries.get(nextPart)?.first ?? "")
             : undefined;
+      const slashAfter = isBoldSlash(prev);
+      const slashNext = isBoldSlash(next);
       const afterNextCode =
-        nextCode !== undefined && isBoldSlash(next) && runEnd + 1 < text.length
+        nextCode !== undefined && slashNext && runEnd + 1 < text.length
           ? text.codePointAt(runEnd + 1)
           : undefined;
       const afterNext =
         afterNextCode !== undefined
           ? String.fromCodePoint(afterNextCode)
-          : nextCode !== undefined && isBoldSlash(next) && nextPart
+          : nextCode !== undefined && slashNext && nextPart
             ? (namedBoundaries.get(nextPart)?.first ?? "")
             : undefined;
+      const beforePrevStart = prevCode >= 0 ? start - (prevCode > 0xffff ? 2 : 1) : -1;
+      const beforePrev =
+        slashNext && prev !== undefined && isBoldPunct(prev)
+          ? beforePrevStart > 0
+            ? String.fromCodePoint(codePointBefore(text, beforePrevStart))
+            : beforePrevStart === 0 && prevPart
+              ? (namedBoundaries.get(prevPart)?.last ?? "")
+              : undefined
+          : undefined;
       const wrapped = isWrappedBoldMarker(prev, next);
       const isGlobSlashOpener =
-        isBoldSlash(next) &&
+        slashNext &&
         (afterNext === "*" || isBoldSpace(afterNext) || isWrappedBoldMarker(prev, afterNext));
+      const isSlashCloserBlocked =
+        slashNext &&
+        (isWrappedBoldMarker(prev, afterNext) ||
+          (prev !== undefined &&
+            isBoldPunct(prev) &&
+            (BOLD_OPENING_BRACKETS.has(prev) ||
+              (BOLD_OPENING_WRAPPERS.has(prev) &&
+                (isBoldSpace(beforePrev) ||
+                  (beforePrev !== undefined && BOLD_OPENING_BRACKETS.has(beforePrev)))))));
       const leftFlanking =
         !isBoldSpace(next) && (!isBoldPunct(next) || isBoldSpace(prev) || isBoldPunct(prev));
       const rightFlanking =
         !isBoldSpace(prev) && (!isBoldPunct(prev) || isBoldSpace(next) || isBoldPunct(next));
-      const canOpen =
+      const baseCanOpen =
         leftFlanking &&
         !wrapped &&
         !isGlobSlashOpener &&
-        !isBoldSlash(prev) &&
+        !(slashAfter && slashNext) &&
         !isBoldAsciiWord(prev);
       const canClose =
-        rightFlanking &&
-        !wrapped &&
-        !isBoldSlash(prev) &&
-        !isBoldSlash(next) &&
-        !isBoldAsciiWord(next);
+        rightFlanking && !wrapped && !slashAfter && !isSlashCloserBlocked && !isBoldAsciiWord(next);
 
-      if (canClose && open) {
-        addMatch(open);
-        addMatch({ partIndex, offset: start });
-        open = undefined;
-      } else if (canOpen) {
-        open = { partIndex, offset: start };
-      }
+      markers.push({
+        partIndex,
+        offset: start,
+        tokenId,
+        next,
+        slashAfter,
+        slashNext,
+        baseCanOpen,
+        canClose,
+      });
     }
+    if (BOLD_SPACE.test(text.slice(scanned))) tokenId += 1;
+  }
+
+  let open: BoldMarker | undefined;
+  let lastClose: BoldMarker | undefined;
+  for (const [index, marker] of markers.entries()) {
+    if (marker.canClose && open) {
+      addMatch(open);
+      addMatch(marker);
+      open = undefined;
+      lastClose = marker;
+      continue;
+    }
+    if (!marker.baseCanOpen) continue;
+    const nextMarker = markers[index + 1];
+    const closesInToken =
+      nextMarker !== undefined && nextMarker.tokenId === marker.tokenId && nextMarker.canClose;
+    if (marker.slashNext && !closesInToken) continue;
+    if (marker.slashAfter) {
+      const adjacentAfterClose =
+        lastClose !== undefined &&
+        lastClose.partIndex === marker.partIndex &&
+        marker.offset === lastClose.offset + 3;
+      const allowedAfterSlash =
+        !isBoldPunct(marker.next) ||
+        (marker.next !== undefined && BOLD_OPENING_WRAPPERS.has(marker.next) && closesInToken);
+      if (!allowedAfterSlash || (!adjacentAfterClose && !closesInToken)) continue;
+    }
+    open = marker;
   }
   if (matched.size === 0) return [...parts];
 
