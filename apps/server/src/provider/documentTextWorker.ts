@@ -2126,7 +2126,7 @@ function xml(
       node.children = [tag.attributes.checked === undefined ? "☐ " : "☒ "];
       node.hasText = true;
     }
-    // Writer draws a form check box or radio button with its label; the control in the text names it by id.
+    // Writer and Impress draw a form check box or radio button with its label; the draw:control names it by id.
     if (
       (extension === ".odt" || extension === ".odp") &&
       (node.name === "checkbox" || node.name === "radio") &&

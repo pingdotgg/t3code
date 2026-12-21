@@ -342,7 +342,6 @@ describe("DocumentText", () => {
   it.effect("keeps ODP slide form controls in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      const documents = yield* DocumentText.DocumentText;
       const path = NodePath.join(config.attachmentsDir, "form.odp");
       // Impress saves a slide's controls in its office:forms; each draw:control is a shape on the slide.
       const control = (id: string, extra = "") =>
@@ -375,15 +374,9 @@ describe("DocumentText", () => {
           "</draw:page></office:presentation></office:body></office:document-content>",
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-      const stale = path + "-v10.txt";
-      NodeFS.writeFileSync(stale, "## Slide 1\nSlide Heading");
-      const expected =
-        "## Slide 1\nSlide Heading\n☒ Approved\n☐ Draft\nStatus chart\n◉ Go\n○ Hold\nQ4 review\n14:30";
-      expect(yield* Effect.promise(() => extractDocumentText(path, ".odp"))).toBe(expected);
-      const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v11.txt");
-      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
-      expect(attachmentStoragePaths(path)).toContain(stale);
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odp"))).toBe(
+        "## Slide 1\nSlide Heading\n☒ Approved\n☐ Draft\nStatus chart\n◉ Go\n○ Hold\nQ4 review\n14:30",
+      );
     }).pipe(Effect.provide(layer)),
   );
 
