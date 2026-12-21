@@ -17,7 +17,7 @@ import {
 } from "./threadSearch.ts";
 import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
-import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
+import { isHiddenUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
@@ -32,7 +32,7 @@ export type ThreadListSection = "pinned" | "active" | "working" | "snoozed" | "s
 
 export type VisibleThreadListThread = Pick<
   EnvironmentThreadShell,
-  "archivedAt" | "environmentId" | "id" | "lineage"
+  "archivedAt" | "createdAt" | "environmentId" | "id" | "lineage" | "pinnedAt"
 > & {
   readonly projectId: string;
   readonly handoff?: EnvironmentThreadShell["handoff"];
@@ -82,9 +82,9 @@ export function createMemoizedSettledThreadSorter<
 
 /**
  * Visible threads for a thread list: unarchived, not shown under a listed parent
- * (subagents, side chats, or delegated tasks in `delegatedUnderParent`), within
- * the optional environment/project scope, and without departed handoff copies
- * whose continuation is also listed.
+ * (side chats, or subagents and delegated tasks in `delegatedUnderParent` the user
+ * has not pinned), within the optional environment/project scope, and without
+ * departed handoff copies whose continuation is also listed.
  */
 export function filterVisibleThreadListThreads<T extends VisibleThreadListThread>(
   threads: readonly T[],
@@ -96,9 +96,9 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
   const listed = threads.filter(
     (thread) =>
       thread.archivedAt === null &&
-      !isShownUnderParent(
+      !isHiddenUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
-        thread.lineage,
+        thread,
         delegatedUnderParent,
       ) &&
       (environmentId === null || thread.environmentId === environmentId) &&

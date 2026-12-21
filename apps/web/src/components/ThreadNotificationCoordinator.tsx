@@ -6,7 +6,7 @@ import {
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import { isHiddenUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
@@ -315,9 +315,9 @@ export function startThreadNotifications(
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
     for (const rawThread of threads) {
       if (
-        isShownUnderParent(
+        isHiddenUnderParent(
           { environmentId, threadId: rawThread.id },
-          rawThread.lineage,
+          rawThread,
           delegatedUnderParent,
         )
       ) {

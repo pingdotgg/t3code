@@ -21,6 +21,7 @@ import {
   ThreadId,
   sessionGrantsScope,
 } from "@t3tools/contracts";
+import { isThreadPinned } from "@t3tools/shared/pinnedChildThread";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -960,6 +961,16 @@ export function useThreadActions() {
     // Pinning clears snooze, so older Settled or Snoozed undos would fight this pin.
     ThreadUndo.invalidate("settle", scopedThreadKey(target));
     ThreadUndo.invalidate("snooze", scopedThreadKey(target));
+    // Older servers copied the parent's pin onto new subagents and keep an existing pin timestamp,
+    // so clear an inherited pin before recording the user's pin.
+    const shell = readThreadShell(target);
+    if (shell?.pinnedAt != null && !isThreadPinned(shell)) {
+      const cleared = await unpinThreadMutation({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId },
+      });
+      if (cleared._tag === "Failure") return cleared;
+    }
     return pinThreadMutation({
       environmentId: target.environmentId,
       input: {

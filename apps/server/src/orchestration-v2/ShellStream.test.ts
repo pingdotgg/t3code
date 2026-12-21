@@ -223,6 +223,31 @@ describe("omitIdleSubagentShells", () => {
       "grandchild",
     ]);
   });
+
+  it("keeps idle subagents pinned by the user and drops inherited or side-chat pins", () => {
+    const createdAt = DateTime.makeUnsafe("2026-04-01T10:00:00.000Z");
+    const userPin = DateTime.makeUnsafe("2026-04-01T10:05:00.000Z");
+    const inheritedPin = DateTime.makeUnsafe("2026-04-01T09:00:00.000Z");
+    const threads = [
+      row("root", null, { createdAt }),
+      row("pinned-by-user", "root", { createdAt, pinnedAt: userPin }),
+      row("inherited-pin", "root", { createdAt, pinnedAt: inheritedPin }),
+      row("pinned-side-chat", "root", {
+        createdAt,
+        pinnedAt: userPin,
+        lineage: {
+          parentThreadId: ThreadId.make("root"),
+          relationshipToParent: "subagent",
+          rootThreadId: ThreadId.make("root"),
+          sideChat: true,
+        },
+      }),
+    ];
+    expect(omitIdleSubagentShells(threads).map((thread) => thread.id)).toEqual([
+      "root",
+      "pinned-by-user",
+    ]);
+  });
 });
 
 describe("guardShellChains", () => {

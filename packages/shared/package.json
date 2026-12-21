@@ -558,6 +558,10 @@
       "types": "./src/orchestrationV2BoundedSnapshot.ts",
       "import": "./src/orchestrationV2BoundedSnapshot.ts"
     },
+    "./pinnedChildThread": {
+      "types": "./src/pinnedChildThread.ts",
+      "import": "./src/pinnedChildThread.ts"
+    },
     "./orchestrationV2DedupedBodies": {
       "types": "./src/orchestrationV2DedupedBodies.ts",
       "import": "./src/orchestrationV2DedupedBodies.ts"

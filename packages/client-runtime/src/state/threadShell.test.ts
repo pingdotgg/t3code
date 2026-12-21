@@ -17,16 +17,18 @@ import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { threadKey } from "./entities.ts";
 import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
-import { filterVisibleThreadListThreads } from "./threadList.ts";
+import { filterVisibleThreadListThreads, partitionThreadList } from "./threadList.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
   quietThreadShellList,
+  resolveListedAncestorThreadRef,
 } from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
@@ -1267,6 +1269,8 @@ describe("filterVisibleThreadListThreads", () => {
       id: ThreadId.make(id),
       projectId: "project",
       archivedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      pinnedAt: null,
       lineage: {
         rootThreadId: ThreadId.make(id),
         parentThreadId: null,
@@ -1305,6 +1309,108 @@ describe("filterVisibleThreadListThreads", () => {
     expect(filterVisibleThreadListThreads([left, archived]).map((entry) => entry.id)).toEqual([
       "thread-left",
     ]);
+  });
+});
+
+describe("pinned child threads", () => {
+  const parentId = v2ThreadShell.id;
+  const childId = ThreadId.make("thread-child");
+  const ref = { environmentId, threadId: childId };
+  const parentRef = { environmentId, threadId: parentId };
+  const afterCreation = DateTime.add(v2Now, { minutes: 5 });
+  const child = (overrides: Partial<OrchestrationV2ThreadShell> = {}) =>
+    ({
+      ...v2ThreadShell,
+      id: childId,
+      createdAt: v2Now,
+      pinnedAt: null,
+      lineage: {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "subagent",
+      },
+      ...overrides,
+    }) satisfies OrchestrationV2ThreadShell;
+  const listed = (
+    thread: OrchestrationV2ThreadShell,
+    delegatedUnderParent: ReadonlySet<string> = new Set(),
+  ) => {
+    const shells = [v2ThreadShell, thread].map((raw) => presentThreadShell(environmentId, raw));
+    return {
+      visible: filterVisibleThreadListThreads(shells, { delegatedUnderParent }).map(({ id }) => id),
+      pinned: partitionThreadList({
+        threads: shells,
+        now: "2026-06-01T00:00:00.000Z",
+        delegatedUnderParent,
+      }).pinnedThreads.map(({ id }) => id),
+      routeRow: resolveListedAncestorThreadRef({ environmentId, threadId: thread.id }, shells),
+    };
+  };
+
+  it("lists a subagent only while the user has it pinned", () => {
+    const hidden = { visible: [parentId], pinned: [], routeRow: parentRef };
+    expect(listed(child())).toEqual(hidden);
+    expect(listed(child({ pinnedAt: afterCreation }))).toEqual({
+      visible: [parentId, childId],
+      pinned: [childId],
+      routeRow: ref,
+    });
+    expect(listed(child({ pinnedAt: null }))).toEqual(hidden);
+  });
+
+  it("ignores a pin copied from the parent, which is older than the child", () => {
+    const inherited = child({ pinnedAt: DateTime.subtract(v2Now, { days: 1 }) });
+    expect(listed(inherited)).toEqual({ visible: [parentId], pinned: [], routeRow: parentRef });
+  });
+
+  it("lists a pinned task another environment delegated here", () => {
+    const task = child({ lineage: v2ThreadShell.lineage });
+    const underParent = new Set([threadKey(ref)]);
+    expect(listed(task, underParent).visible).toEqual([parentId]);
+    expect(listed({ ...task, pinnedAt: afterCreation }, underParent).visible).toEqual([
+      parentId,
+      childId,
+    ]);
+  });
+
+  it("keeps pinned side chats, workflow steps and archived children out of lists", () => {
+    for (const lineage of [
+      { ...child().lineage, sideChat: true },
+      { ...child().lineage, workflowStep: true },
+    ]) {
+      expect(listed(child({ lineage, pinnedAt: afterCreation })).visible).toEqual([parentId]);
+    }
+    const archived = child({ pinnedAt: afterCreation, archivedAt: afterCreation });
+    expect(listed(archived)).toEqual({ visible: [parentId], pinned: [], routeRow: parentRef });
+  });
+
+  it("shows an open child of a pinned subagent on the pinned row", () => {
+    const grandchildId = ThreadId.make("thread-grandchild");
+    const shells = [
+      v2ThreadShell,
+      child({ pinnedAt: afterCreation }),
+      child({ id: grandchildId, lineage: { ...child().lineage, parentThreadId: childId } }),
+    ].map((raw) => presentThreadShell(environmentId, raw));
+    expect(
+      resolveListedAncestorThreadRef({ environmentId, threadId: grandchildId }, shells),
+    ).toEqual(ref);
+  });
+
+  it("adds and removes the navigation row as the pin changes", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const navigation = (thread: OrchestrationV2ThreadShell) => {
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [v2ThreadShell, thread],
+      });
+      return registry.get(threads.navigationThreadShellsAtom).map(({ id }) => id);
+    };
+    const unmount = registry.mount(threads.navigationThreadShellsAtom);
+    expect(navigation(child())).toEqual([parentId]);
+    expect(navigation(child({ pinnedAt: afterCreation }))).toEqual([parentId, childId]);
+    expect(navigation(child())).toEqual([parentId]);
+    unmount();
+    registry.dispose();
   });
 });
 
