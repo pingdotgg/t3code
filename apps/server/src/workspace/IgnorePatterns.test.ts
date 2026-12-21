@@ -83,4 +83,18 @@ describe("parseIgnoreFile", () => {
     expect(decide(pattern, `${"a".repeat(2_099)}b`)).toBeUndefined();
     expect(decide("a*b", "aab")).toBe("ignored");
   });
+
+  it("checks literal prefixes of slash-free wildcards against the last segment only", () => {
+    const rules = [".env.*", "!.env.example", "build-*/", "café*", "[[:digit:]]*-tmp"].join("\n");
+
+    expect(decide(rules, "packages/web/.env.local")).toBe("ignored");
+    expect(decide(rules, "packages/web/.env.example")).toBe("included");
+    expect(decide(rules, ".env./notes.txt")).toBeUndefined();
+    expect(decide(rules, "out/build-prod", true)).toBe("ignored");
+    expect(decide(rules, "out/build-prod", false)).toBeUndefined();
+    expect(decide(rules, "docs/café-notes.md")).toBe("ignored");
+    expect(decide(rules, "café/notes.md")).toBeUndefined();
+    expect(decide(rules, "tmp/4a-tmp")).toBe("ignored");
+    expect(decide("\\#hash*", "dir/#hash-1")).toBe("ignored");
+  });
 });

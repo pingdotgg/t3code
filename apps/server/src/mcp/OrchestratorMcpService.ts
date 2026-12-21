@@ -1153,6 +1153,7 @@ function listItemFromShell(
     relationshipToParent: shell.lineage.relationshipToParent,
     ...orchestratorMcpThreadReadOnly(shell),
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
+    ...(shell.archivedAt == null ? {} : { archivedAt: DateTime.formatIso(shell.archivedAt) }),
     itemCount: shell.visibleItemCount,
     createdAt: DateTime.formatIso(shell.createdAt),
     updatedAt: DateTime.formatIso(shell.updatedAt),
@@ -2518,7 +2519,7 @@ const make = Effect.gen(function* () {
       acknowledgeTerminal &&
       terminal &&
       task.completionDelivery?.state !== "acknowledged" &&
-      task.completionDelivery?.state !== "disposed"
+      (task.completionDelivery?.state !== "disposed" || task.completionDelivery.sharedRemoteResult)
     ) {
       const parentProjection = yield* loadCallerRecords(scope.thread.threadId, ["runs"]);
       const observingRun = ThreadManagementService.latestActiveRun({
@@ -4018,6 +4019,7 @@ const make = Effect.gen(function* () {
       }
       const listFailure = (error: unknown) =>
         failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
+      const archived = input.archived === true;
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =
         input.statuses === undefined || input.statuses.length === 0
@@ -4036,8 +4038,10 @@ const make = Effect.gen(function* () {
           threadId,
           projectId: projectId ?? undefined,
           includeSubagents: input.includeSubagents !== false,
+          archived,
           // The index can rule out inactive threads. Shells still determine the exact status.
           liveCandidatesOnly:
+            !archived &&
             statuses !== null &&
             [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)),
         })
@@ -4065,10 +4069,14 @@ const make = Effect.gen(function* () {
         threads.length === 0
           ? Effect.succeed([])
           : threadManagement
-              .getShellSnapshot({ location: "active", threadIds: threads.map(({ id }) => id) })
+              .getShellSnapshot({
+                location: archived ? "archive" : "active",
+                threadIds: threads.map(({ id }) => id),
+              })
               .pipe(
                 Effect.map((snapshot) => {
-                  const shellsById = new Map(snapshot.threads.map((shell) => [shell.id, shell]));
+                  const shells = archived ? snapshot.archivedThreads : snapshot.threads;
+                  const shellsById = new Map(shells.map((shell) => [shell.id, shell]));
                   return threads.flatMap(({ id }) => shellsById.get(id) ?? []);
                 }),
                 Effect.mapError(listFailure),
