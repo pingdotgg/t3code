@@ -676,13 +676,7 @@ export function resolveQueryEnvironmentIds<Id extends string>(
   scopedProject: { readonly environmentId: Id } | undefined,
   scopedProjectId: string | undefined,
   projectsKnown: boolean,
-  projectScopes: ReadonlyArray<{ readonly environmentId: Id }> = [],
 ): ReadonlyArray<Id> {
-  // Explicit scopes name their servers, so refresh never waits on a server none of them is on.
-  if (projectScopes.length > 0) {
-    const scoped = new Set(projectScopes.map((scope) => scope.environmentId));
-    return environmentIds.filter((environmentId) => scoped.has(environmentId));
-  }
   if (scopedProject !== undefined) {
     return environmentIds.filter((environmentId) => environmentId === scopedProject.environmentId);
   }

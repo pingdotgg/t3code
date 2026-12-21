@@ -2,6 +2,12 @@ import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Spinner } from "~/components/ui/spinner";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { PULL_REQUEST_LIST_PROJECT_LIMIT } from "@t3tools/contracts/pullRequest";
+import {
+  missingPullRequestProjectScopes,
+  pullRequestProjectScopeKey,
+  selectedPullRequestProjectScopes,
+  togglePullRequestProjectScope,
+} from "@t3tools/client-runtime/pull-request-project-scopes";
 import type {
   PullRequestActor,
   PullRequestFilterOptionsInput,
@@ -642,16 +648,12 @@ export function PullRequestFiltersMenu({
     updateFilters({
       [key]: value === UNFILTERED_VALUE ? undefined : value,
     } as Partial<PullRequestListFilters>);
-  const selectedProjects = projectScopes?.length
-    ? projectScopes
-    : projectId && projectEnvironmentId
-      ? [{ projectId, environmentId: projectEnvironmentId }]
-      : [];
-  const selectedProjectKeys = new Set(
-    selectedProjects.map((scope) =>
-      pullRequestProjectKey({ id: scope.projectId, environmentId: scope.environmentId }),
-    ),
-  );
+  const selectedProjects = selectedPullRequestProjectScopes({
+    projectScopes,
+    projectId,
+    projectEnvironmentId,
+  });
+  const selectedProjectKeys = new Set(selectedProjects.map(pullRequestProjectScopeKey));
   const projectOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
     { value: ALL_PROJECTS_VALUE, label: gt`All projects`, Icon: LayersIcon },
     ...projects
@@ -669,22 +671,12 @@ export function PullRequestFiltersMenu({
           ? { unavailable: unavailable.get(pullRequestProjectKey(project)) }
           : {}),
       })),
-    ...selectedProjects.flatMap((scope) => {
-      const value = pullRequestProjectKey({
-        id: scope.projectId,
-        environmentId: scope.environmentId,
-      });
-      return projects.some((project) => pullRequestProjectKey(project) === value)
-        ? []
-        : [
-            {
-              value,
-              label: scope.projectId,
-              Icon: FolderGit2Icon,
-              unavailable: gt({ context: "filter option" })`Unavailable`,
-            },
-          ];
-    }),
+    ...missingPullRequestProjectScopes(selectedProjects, projects).map((scope) => ({
+      value: pullRequestProjectScopeKey(scope),
+      label: scope.projectId,
+      Icon: FolderGit2Icon,
+      unavailable: gt({ context: "filter option" })`Unavailable`,
+    })),
   ];
   return (
     <Menu onOpenChange={onOpenChange}>
@@ -812,26 +804,18 @@ export function PullRequestFiltersMenu({
                       onProjects(undefined);
                       return;
                     }
-                    if (!checked) {
-                      const next = selectedProjects.filter(
-                        (scope) =>
-                          pullRequestProjectKey({
-                            id: scope.projectId,
-                            environmentId: scope.environmentId,
-                          }) !== option.value,
-                      );
-                      onProjects(next.length ? next : undefined);
-                      return;
-                    }
-                    const project = projects.find(
-                      (candidate) => pullRequestProjectKey(candidate) === option.value,
-                    );
-                    if (!project) return;
-                    const next = [
-                      ...selectedProjects,
-                      { projectId: project.id, environmentId: project.environmentId },
-                    ];
-                    onProjects(next.length ? next : undefined);
+                    const scope =
+                      selectedProjects.find(
+                        (candidate) => pullRequestProjectScopeKey(candidate) === option.value,
+                      ) ??
+                      projects
+                        .filter((candidate) => pullRequestProjectKey(candidate) === option.value)
+                        .map((project) => ({
+                          projectId: project.id,
+                          environmentId: project.environmentId,
+                        }))[0];
+                    if (!scope) return;
+                    onProjects(togglePullRequestProjectScope(selectedProjects, scope, checked));
                   }}
                 >
                   <span className="flex min-w-0 items-center gap-2">

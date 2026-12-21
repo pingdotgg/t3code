@@ -226,6 +226,7 @@
     "./thread-pull-requests": "./src/threadPullRequests.ts",
     "./thread-reference": "./src/threadReference.ts",
     "./pull-request-project-filter": "./src/pullRequestProjectFilter.ts",
+    "./pull-request-project-scopes": "./src/pullRequestProjectScopes.ts",
     "./thread-pull-request-compatibility": "./src/threadPullRequestCompatibility.ts",
     "./file-preview": "./src/filePreview.ts",
     "./device/frame": "./src/device/frame.ts",

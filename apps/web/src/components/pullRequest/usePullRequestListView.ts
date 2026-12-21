@@ -45,6 +45,11 @@ import {
 import type { PullRequestExpectedHost } from "./PullRequestListFilters";
 import type { PullRequestListPreferences, PullRequestListSort } from "./pullRequestListPreferences";
 import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-project-filter";
+import {
+  pullRequestProjectScopeIncludes,
+  pullRequestScopeEnvironmentIds,
+  pullRequestScopeQueries,
+} from "@t3tools/client-runtime/pull-request-project-scopes";
 import { pullRequestListEntryId } from "./pullRequestListGroups.logic";
 
 export interface PullRequestsSearch extends PullRequestListPreferences {
@@ -132,14 +137,15 @@ export function usePullRequestScope(
     linkedProjectId === undefined && search.repository !== undefined
       ? projectForRepository
       : findScopedProject(projects, selectedEnvironmentId, linkedProjectId ?? scopedProjectId);
-  const queryEnvironmentIds = resolveQueryEnvironmentIds(
-    environmentIds,
-    projects,
-    scopedProject,
-    scopedProjectId,
-    projectsKnown,
-    search.projectScopes,
-  );
+  const queryEnvironmentIds = search.projectScopes?.length
+    ? pullRequestScopeEnvironmentIds(environmentIds, search.projectScopes)
+    : resolveQueryEnvironmentIds(
+        environmentIds,
+        projects,
+        scopedProject,
+        scopedProjectId,
+        projectsKnown,
+      );
   const unreachable = new Set(
     environments.flatMap((environment) =>
       UNREACHABLE_PHASES.has(environment.connection.phase) ? [environment.environmentId] : [],
@@ -152,16 +158,7 @@ export function usePullRequestScope(
     readonly projectIds?: ReadonlyArray<ProjectId>;
   }> => {
     if (search.projectScopes?.length) {
-      return queryEnvironmentIds.flatMap((environmentId) => {
-        const projectIds = [
-          ...new Set(
-            search.projectScopes
-              ?.filter((scope) => scope.environmentId === environmentId)
-              .map((scope) => scope.projectId),
-          ),
-        ];
-        return projectIds.length ? [{ environmentId, projectIds }] : [];
-      });
+      return pullRequestScopeQueries(queryEnvironmentIds, search.projectScopes);
     }
     const plain = queryEnvironmentIds.map((environmentId) => ({ environmentId }));
     if (!projectsKnown || scopedProjectId !== undefined) return plain;
@@ -199,12 +196,10 @@ export function usePullRequestScope(
     for (const project of scopedProject ? [scopedProject] : scopedProjectId ? [] : projects) {
       if (
         search.projectScopes?.length &&
-        !search.projectScopes.some(
-          (scope) =>
-            scope.environmentId === project.environmentId && scope.projectId === project.id,
-        )
-      )
+        !pullRequestProjectScopeIncludes(search.projectScopes, project)
+      ) {
         continue;
+      }
       const kind = project.repositoryIdentity?.provider;
       if (kind === undefined) continue;
       const host = sourceControlClients.changeRequestHost(project.repositoryIdentity, kind);

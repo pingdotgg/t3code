@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
+import { sortedPullRequestProjectScopes } from "@t3tools/client-runtime/pull-request-project-scopes";
 
 import type { SavedView, SavedViewsKind } from "../SavedViewsMenu";
 import {
@@ -19,9 +20,7 @@ function pullRequestViewMatches(
     return JSON.stringify({
       ...normalized,
       labels: normalized.labels?.toSorted(),
-      projectScopes: normalized.projectScopes?.toSorted((a, b) =>
-        JSON.stringify(a).localeCompare(JSON.stringify(b)),
-      ),
+      projectScopes: sortedPullRequestProjectScopes(normalized.projectScopes),
     });
   };
   return key(pullRequestListPreferences(view.preferences)) === key(preferences);
