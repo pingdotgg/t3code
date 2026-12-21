@@ -2743,15 +2743,16 @@ function wordStyleComplexScript(styles: XmlNode): WordComplexScript {
     }
     return result;
   };
+  // pPr precedes a paragraph's runs, so the first run settles its style for the rest.
+  const paragraphStyles = new WeakMap<XmlNode, string | undefined>();
   return (style, ancestors) => {
-    const named = childNamed(
-      childNamed(
-        ancestors.findLast((ancestor) => ancestor.name === "p"),
-        "pPr",
-      ),
-      "pStyle",
-    )?.attrs.val;
-    const paragraph = named && defined.has(`paragraph:${named}`) ? named : defaultParagraph;
+    const owner = ancestors.findLast((ancestor) => ancestor.name === "p");
+    let paragraph = owner && paragraphStyles.get(owner);
+    if (!owner || !paragraphStyles.has(owner)) {
+      const named = childNamed(childNamed(owner, "pPr"), "pStyle")?.attrs.val;
+      paragraph = named && defined.has(`paragraph:${named}`) ? named : defaultParagraph;
+      if (owner) paragraphStyles.set(owner, paragraph);
+    }
     const inTable = tableSets && ancestors.some((ancestor) => ancestor.name === "tbl");
     const character = resolve("character", style);
     const paragraphFlags = resolve("paragraph", paragraph);
