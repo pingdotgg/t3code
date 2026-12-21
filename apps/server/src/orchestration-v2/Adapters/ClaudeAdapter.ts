@@ -2138,7 +2138,7 @@ export const makeClaudeQueryRunner = (
       const failedStdio = () =>
         Array.from(routes?.values() ?? []).flatMap((route) => (route.failed() ? [route.name] : []));
       return {
-        ...(stdio && { failedStdio }),
+        ...(stdio && { failedStdio, lostStdioRoute: stdio.lostStdioRoute }),
         messages: Stream.fromAsyncIterable(
           claudeQueryMessages(queryRuntime),
           (cause) => cause,
@@ -2372,7 +2372,7 @@ export const makeClaudeQueryRunner = (
           server: string,
         ) {
           for (const route of routes?.values() ?? []) {
-            if (route.name === server) yield* route.reset;
+            if (route.name === server) yield* route.reconnect;
           }
           return yield* Effect.tryPromise({
             try: () => queryRuntime.reconnectMcpServer(server),
@@ -15683,7 +15683,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   }),
                 );
             }
-            if ((yield* Ref.get(queryContext)) === existing && !existing.stopping) {
+            // Switching off the gateway revokes the CLI's URLs without changing the configured commands.
+            if (
+              (yield* Ref.get(queryContext)) === existing &&
+              !existing.stopping &&
+              !existing.query.lostStdioRoute?.()
+            ) {
               return existing;
             }
           }

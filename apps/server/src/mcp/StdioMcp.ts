@@ -53,13 +53,14 @@ export function connectStdio(
   push: (message: Message) => void,
 ) {
   const pending = new Map<Message["id"], ReturnType<typeof Promise.withResolvers<Message>>>();
+  let closed = false;
   let job: WindowsKillJob | undefined;
   if ("killsTree" in child) {
     child.once("spawn", () => {
       if (child.pid) job = windowsKillJob(child.pid);
+      if (closed) job?.stop();
     });
   }
-  let closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
@@ -542,7 +543,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
             waiting.delete(message.id);
             if (!connection)
               return failure(
-                "MCP server failed to start or timed out. Reconnect it or start a new session.",
+                "MCP server failed to start or timed out. Choose “Restart agent session” in the command palette or start a new thread.",
               );
             if (connection.closed)
               return failure(
@@ -627,8 +628,9 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     ...server,
     handle,
     failed: () => current.failed(),
+    reset,
     // Explicit reconnects must discover changes even when the previous list is fresh.
-    reset: Effect.gen(function* () {
+    reconnect: Effect.gen(function* () {
       latest = undefined;
       yield* reset;
       yield* forget;

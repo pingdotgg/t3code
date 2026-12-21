@@ -513,6 +513,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
       servers,
       late: Object.keys(late).length ? late : undefined,
       settings: settingsFile ?? options.settings,
+      lostStdioRoute: () => Array.from(owned.keys()).some((id) => !routes.has(id)),
       closeRoutes,
       close: () => {
         closeRoutes();

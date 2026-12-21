@@ -908,10 +908,11 @@ it.effect("replaces empty and partial tool lists when the server finishes loadin
       yield* post("tools/list", 3);
       assert.deepEqual(saved, { result: { tools: full } });
       tools = initial;
+      yield* route.reset;
       yield* post("initialize", 4);
       const list = HttpServerResponse.toWeb(yield* post("tools/list", 5));
       assert.include(yield* Effect.promise(() => list.text()), "late");
-      yield* route.reset;
+      yield* route.reconnect;
       yield* post("initialize", 6);
       const reloaded = HttpServerResponse.toWeb(yield* post("tools/list", 7));
       assert.include(
@@ -1039,9 +1040,9 @@ it.effect("restarts exited MCP commands but holds failed starts until reconnect"
     yield* post("tools/call");
     assert.isTrue(route.failed());
     const failed = HttpServerResponse.toWeb(yield* post("tools/call"));
-    assert.include(yield* Effect.promise(() => failed.text()), "Reconnect");
+    assert.include(yield* Effect.promise(() => failed.text()), "Restart agent session");
     assert.equal(starts, 3);
-    yield* route.reset;
+    yield* route.reconnect;
     assert.isFalse(route.failed());
     yield* post("initialize");
     assert.equal(starts, 4);
