@@ -189,6 +189,7 @@ import Migration0169 from "./Migrations/169_ScheduledTaskSendMode.ts";
 import Migration0170 from "./Migrations/170_WorkspaceCheckoutRootAndDeliveryIndexes.ts";
 import Migration0171 from "./Migrations/171_EventPromptSequenceIndex.ts";
 import Migration0172 from "./Migrations/172_SshEnvironmentsAndBridge.ts";
+import Migration0173 from "./Migrations/173_ThreadMessageCjkSearch.ts";
 
 const outboxPruneMigration = [140, "EffectOutboxPruneIndex", Migration0140] as const;
 
@@ -366,6 +367,7 @@ const migrationEntries = [
   [170, "WorkspaceCheckoutRootAndDeliveryIndexes", Migration0170],
   [171, "EventPromptSequenceIndex", Migration0171],
   [172, "SshEnvironmentsAndBridge", Migration0172],
+  [173, "ThreadMessageCjkSearch", Migration0173],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -374,6 +376,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // database while the rest took milliseconds. Startup screens warn before these, so tag new ones.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 80, 92, 93, 96, 97, 99, 104, 106, 108, 112, 151, 154, 157, 162, 171,
+  173,
 ]);
 
 const makeMigrationLoader = (throughId?: number) =>

@@ -721,6 +721,23 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
   },
 );
 
+it.each([
+  ["/tmp/plan.v2（中文）.md:12，说明", "/tmp/plan.v2（中文）.md:12", "，说明"],
+  ["/tmp/plan（附（中文））.md", "/tmp/plan（附（中文））.md", ""],
+  ["/tmp/plan.md（已更新）", "/tmp/plan.md", "（已更新）"],
+  ["/tmp/plan.md（未闭合.md:12", "/tmp/plan.md", "（未闭合.md:12"],
+  ["/tmp/plan（中文）.md—the latest", "/tmp/plan（中文）.md", "—the latest"],
+  ["/tmp/plan（中文）.v2（草稿）.md:3，说明", "/tmp/plan（中文）.v2（草稿）.md:3", "，说明"],
+] as const)("links the file and leaves ordinary prose for %s", (source, url, suffix) => {
+  const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
+  const root = processor.runSync(processor.parse(source), source) as Root;
+  const paragraph = root.children[0];
+  if (paragraph?.type !== "paragraph") throw new Error("Expected a paragraph");
+  const [first, ...rest] = paragraph.children;
+  expect(first).toMatchObject({ type: "link", url });
+  expect(rest).toEqual(suffix ? [expect.objectContaining({ type: "text", value: suffix })] : []);
+});
+
 it("links each of two absolute paths joined by punctuation without a space", () => {
   const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
   const links = (markdown: string) => {
