@@ -1352,7 +1352,7 @@ function xml(
     stack.push(node);
     const fonts = parent.wordFonts;
     if (
-      fonts &&
+      (fonts?.main || fonts?.csFont) &&
       name === "t" &&
       WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, stack) ?? "")
     ) {
@@ -2719,14 +2719,29 @@ function wordStyleComplexScript(styles: XmlNode): WordComplexScript {
   const defaults = flags(
     childNamed(childNamed(childNamed(definitions, "docDefaults"), "rPrDefault"), "rPr"),
   );
-  const resolve = (type: string, id: string | undefined, key: "cs" | "rtl") => {
-    const seen = new Set<string>();
-    while (id !== undefined && !seen.has(id)) {
-      seen.add(id);
-      const style = defined.get(`${type}:${id}`);
-      if (style?.[key] !== undefined) return style[key];
-      id = style?.basedOn;
+  // Each style's chain resolves once, so long basedOn chains stay linear in the document size.
+  const resolved = new Map<string, ReturnType<typeof flags>>();
+  const resolve = (type: string, id: string | undefined) => {
+    const chain = new Set<string>();
+    let result: ReturnType<typeof flags> = { cs: undefined, rtl: undefined };
+    for (let key = `${type}:${id}`; id !== undefined && !chain.has(key);) {
+      const cached = resolved.get(key);
+      if (cached) {
+        result = cached;
+        break;
+      }
+      const style = defined.get(key);
+      if (!style) break;
+      chain.add(key);
+      id = style.basedOn;
+      key = `${type}:${id}`;
     }
+    for (const key of [...chain].toReversed()) {
+      const style = defined.get(key)!;
+      result = { cs: style.cs ?? result.cs, rtl: style.rtl ?? result.rtl };
+      resolved.set(key, result);
+    }
+    return result;
   };
   return (style, ancestors) => {
     const named = childNamed(
@@ -2738,10 +2753,10 @@ function wordStyleComplexScript(styles: XmlNode): WordComplexScript {
     )?.attrs.val;
     const paragraph = named && defined.has(`paragraph:${named}`) ? named : defaultParagraph;
     const inTable = tableSets && ancestors.some((ancestor) => ancestor.name === "tbl");
+    const character = resolve("character", style);
+    const paragraphFlags = resolve("paragraph", paragraph);
     const value = (key: "cs" | "rtl") =>
-      resolve("character", style, key) ??
-      resolve("paragraph", paragraph, key) ??
-      (inTable ? undefined : (defaults[key] ?? false));
+      character[key] ?? paragraphFlags[key] ?? (inTable ? undefined : (defaults[key] ?? false));
     return { cs: value("cs"), rtl: value("rtl") };
   };
 }
