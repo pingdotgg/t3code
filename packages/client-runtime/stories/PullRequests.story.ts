@@ -109,11 +109,18 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       Story.advance("300 millis"),
       Story.Client.expectConnected(ORIGIN_HOST, { generation: 4 }),
       PullRequests.expectHostStats(ORIGIN_HOST, { detail: 1 }),
+      PullRequests.refreshAtom("checks"),
+      Story.settle(),
       Story.advance("2100 millis"),
       PullRequests.expectHostStats(ORIGIN_HOST, { detail: 1 }),
       Story.advance("200 millis"),
       Story.Client.expectConnected(ORIGIN_HOST, { generation: 4 }),
       PullRequests.expectHostStats(ORIGIN_HOST, { detail: 2 }),
+      Story.Host.configure(ORIGIN_HOST, "keep checks read on the new socket", (host) => {
+        expect(
+          host.sockets.map((socket) => socket.sentRequests(WS_METHODS.pullRequestsChecks).length),
+        ).toEqual([1, 0, 0, 1]);
+      }),
     ),
   );
 

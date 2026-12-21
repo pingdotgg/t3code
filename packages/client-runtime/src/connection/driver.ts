@@ -555,9 +555,20 @@ export const make = Effect.gen(function* () {
     // The route race needs HTTP even when the upgrade itself needs no ticket.
     // Keep this lazy so a single header-capable route still opens directly.
     const socketFirst = previous && (yield* remote.canResumeWithUpgrade(previous));
-    const check = previous
-      ? yield* Effect.cached(checkResumeHost(previous, usableRoutes(entry).length > 1))
-      : undefined;
+    const routes = usableRoutes(entry);
+    // With only a tunnel, the ticket already has its endpoint. Start the
+    // public check on the old HTTP connection, then request the ticket in parallel.
+    const singleTunnel =
+      previous?.target._tag === "RelayConnectionTarget" &&
+      routes.length === 1 &&
+      connectionRouteId(routes[0]!.target) === connectionRouteId(previous.target);
+    if (singleTunnel && !socketFirst) {
+      yield* Effect.forkChild(checkHost(previous), { startImmediately: true });
+    }
+    const check =
+      previous && !singleTunnel
+        ? yield* Effect.cached(checkResumeHost(previous, routes.length > 1))
+        : undefined;
     const resumeCheck = (route: ConnectionRoute) =>
       previous &&
       connectionRouteId(route.target) === connectionRouteId(previous.target) &&
