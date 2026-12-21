@@ -4158,6 +4158,103 @@ it.effect("a popup that loaded before it was adopted reports success", () =>
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "a page nobody watches stops painting until an agent or a viewer needs it",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const chromiumBrowser = yield* Effect.acquireRelease(
+          Effect.promise(() => chromium.launch({ headless: true })),
+          (launched) => Effect.promise(() => launched.close()),
+        );
+        const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+        realContextOverride = context;
+        const now = vi.spyOn(Date, "now").mockReturnValue(0);
+        yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+        const { browser, broker, tabId } = yield* ready;
+        const page = context.pages()[0]!;
+        yield* Effect.promise(() =>
+          page.setContent(`<button onclick="document.title += 'clicked'">Go</button><p>old</p>
+          <select disabled><option>a<option>b</select>
+          <script>
+            const [news, choice] = document.querySelectorAll("p, select");
+            let changes = 0;
+            document.addEventListener("visibilitychange", async () => {
+              const current = ++changes;
+              choice.disabled = true;
+              for (let frame = 1; !document.hidden && current === changes; frame++) {
+                await new Promise(requestAnimationFrame);
+                if (frame === 10) news.textContent = "new";
+                if (frame === 60) choice.disabled = false;
+              }
+            });
+          </script>`),
+        );
+        const becomes = (state: "hidden" | "visible") =>
+          Effect.promise(() =>
+            page.evaluate(`new Promise((resolve, reject) => {
+            const check = () => document.visibilityState === "${state}" && resolve();
+            document.addEventListener("visibilitychange", check);
+            check();
+            setTimeout(() => reject(new Error("The page is not ${state}.")), 5_000);
+          })`),
+          );
+        const leaveAlone = Effect.gen(function* () {
+          now.mockReturnValue(now() + 2 * 60_000);
+          yield* TestClock.adjust("1 minute");
+          yield* becomes("hidden");
+        });
+        yield* leaveAlone;
+
+        // Many pages show their news some frames after their return, and an agent must see it.
+        expect(
+          yield* broker.invoke({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: `document.querySelector("p").textContent` },
+          }),
+        ).toBe("new");
+        yield* leaveAlone;
+
+        // This click expires while the page wakes up. Sent late, it would act twice after a retry.
+        const click = { scope, tabId, operation: "click", input: { x: 20, y: 18 } } as const;
+        yield* broker.invoke<void>({ ...click, timeoutMs: 250 }).pipe(Effect.flip);
+        yield* leaveAlone;
+        // Chromium never answers a click on a page that does not paint.
+        yield* broker.invoke(click);
+        expect(yield* Effect.promise(() => page.title())).toBe("clicked");
+        yield* leaveAlone;
+
+        // Its clock includes the wake-up, so it ends before the dropdown becomes active.
+        const select = { locator: "select", values: ["b"] };
+        yield* broker
+          .invoke<void>({ scope, tabId, operation: "select", input: select, timeoutMs: 900 })
+          .pipe(Effect.flip);
+        yield* leaveAlone;
+
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+        yield* becomes("visible");
+        yield* viewer.setPaused(true);
+        yield* leaveAlone;
+        yield* viewer.setPaused(false);
+        yield* becomes("visible");
+        yield* viewer.setPaused(true);
+        yield* leaveAlone;
+
+        // This page never answers, so the wake-up takes its full 2 seconds. A navigation with next to
+        // no time left would open the page after the agent gave up.
+        yield* Effect.promise(() => page.evaluate("void setTimeout(() => { for (;;); })"));
+        const goto = vi.spyOn(page, "goto");
+        const next = { url: "http://localhost:1/", readiness: "none" };
+        yield* broker
+          .invoke<void>({ scope, tabId, operation: "navigate", input: next, timeoutMs: 2_500 })
+          .pipe(Effect.exit);
+        expect(goto.mock.calls[0]?.[1]?.timeout).not.toBe(1);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.live(
   "a recording whose encoder crashes mid-take reports the crash instead of a raw Playwright error",
   () =>

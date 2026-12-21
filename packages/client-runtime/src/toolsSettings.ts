@@ -1,5 +1,7 @@
 import {
+  isManagedSettingPath,
   isSuggestedMcpServerName,
+  type ManagedPolicySummary,
   type AgentMcpServer,
   type AgentMcpServerSource,
   type McpGatewayServer,
@@ -8,6 +10,7 @@ import {
   type ProjectId,
   type ServerSettings,
 } from "@t3tools/contracts";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { msg, type Msg } from "gt-i18n";
 
@@ -249,6 +252,32 @@ export function isAgentMcpServerInT3(
   );
 }
 
+export function mcpServerStartup(
+  settings: ServerSettings | null,
+  policy: ManagedPolicySummary | undefined,
+  name: string,
+  server: McpServerConfig | AgentMcpServer | undefined,
+) {
+  if (!settings?.mcpGatewayEnabled || server?.transport?.type !== "stdio") return null;
+  const agent = "sources" in server;
+  if (
+    agent &&
+    !server.sources.some(
+      (source) => source.driver === "claudeAgent" && source.project === undefined,
+    )
+  ) {
+    return null;
+  }
+  return {
+    value: settings.eagerMcpServers?.includes(name) ?? false,
+    disabled:
+      isManagedSettingPath(policy, "eagerMcpServers") ||
+      (agent
+        ? isAgentMcpServerOff(settings, name)
+        : isManagedSettingPath(policy, `mcpServers.${name}`)),
+  };
+}
+
 export function sortAgentMcpServers(
   servers: ReadonlyArray<AgentMcpServer>,
   configs: Readonly<Record<string, McpServerConfig>>,
@@ -364,7 +393,7 @@ export function mcpServerNoteCopy(
     case "local":
       return {
         label: msg({ context: "MCP server runs locally as a command" })`Local`,
-        detail: msg("Runs on this machine; agents start it themselves."),
+        detail: msg("Runs on this machine."),
       };
     case "insecure":
       return {
