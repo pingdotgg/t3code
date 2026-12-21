@@ -725,8 +725,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     sideChats = [],
   } = groupBy(visibleRelationships, ({ threadId, edge }) => {
     const isParent = isParentThreadRelationship(edge, props.threadId);
-    if (!isParent && graph.nodes.get(threadId)?.thread?.lineage.sideChat === true)
-      return "sideChats";
+    const thread = graph.nodes.get(threadId)?.thread;
+    if (!isParent && thread?.lineage.sideChat === true) {
+      // Side chats come from live shells everywhere else; an archived one cannot open in the pane.
+      return thread.archivedAt === null ? "sideChats" : "archivedSideChats";
+    }
     if (edge.kind !== "subagent" || isParent) return "related";
     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
   });

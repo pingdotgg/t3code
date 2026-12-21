@@ -230,6 +230,30 @@ it("waits for the title lookup before showing a transfer whose thread has no she
   await expect.element(failed.getByText(deletedSideChat, { exact: true })).toBeVisible();
 });
 
+it("leaves an archived side chat out of Side chats", async () => {
+  setup();
+  const sideChat = (id: string, title: string, archivedAt: string | null) => ({
+    id: ThreadId.make(id),
+    title,
+    archivedAt,
+    forkedFrom: null,
+    lineage: { parentThreadId: threadId, relationshipToParent: "fork", sideChat: true },
+  });
+  state.relatedShells = [sideChat("live-side", "Live side chat", null)];
+  state.archivedThreads = [sideChat("archived-side", "Archived side chat", "2026-12-21T00:00:00Z")];
+  state.threadTitles = { ...state.threadTitles, "archived-side": "Archived side chat" };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats
+    />,
+  );
+  await expect.element(screen.getByText("Live side chat", { exact: true })).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Archived side chat");
+});
+
 it("opens an idle child beside the thread, and in its place with the modifier", async () => {
   setup();
   const projection = makeThreadProjectionFixture();
