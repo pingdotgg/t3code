@@ -13,7 +13,15 @@ export async function readBoundedDocument(
     signal.throwIfAborted();
     throw new PreviewError({ code: "document-unavailable" });
   });
-  const sizeBytes = filePreviewResponseSize(response) ?? options.sizeBytes;
+  return readBoundedResponse(response, limit, options.sizeBytes);
+}
+
+export async function readBoundedResponse(
+  response: Response,
+  limit: number,
+  expectedSize?: number,
+) {
+  const sizeBytes = filePreviewResponseSize(response) ?? expectedSize;
   if (response.status === 413 || (sizeBytes ?? 0) > limit) {
     void response.body?.cancel().catch(() => undefined);
     throw new PreviewError({ code: "document-too-large", sizeBytes });

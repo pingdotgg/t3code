@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Vite loads this local module before the application runtime exists.
+import * as NodeFS from "node:fs";
 import * as NodeZlib from "node:zlib";
 
 import react from "@vitejs/plugin-react";
@@ -22,6 +24,25 @@ import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
 
+// Only an explicit build-time path can supply executable editor code. Never resolve it
+// from the project being viewed, a connected server, or a runtime preference.
+function documentEditorPlugin(path: string | undefined): Plugin {
+  const id = "virtual:document-editor";
+  return {
+    name: "document-editor",
+    resolveId(source) {
+      return source === id ? "\0" + id : null;
+    },
+    load(source) {
+      if (source !== "\0" + id) return null;
+      if (!path) return "export function mountEditor() { return null }";
+      this.addWatchFile(path);
+      return NodeFS.readFileSync(path, "utf8");
+    },
+  };
+}
+
+const documentEditor = process.env.SANU_EDITOR_PATH?.trim();
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
 
@@ -409,6 +430,7 @@ export default defineConfig(({ command, mode }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      documentEditorPlugin(documentEditor),
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       desktopFrontendPlugin(),
@@ -451,6 +473,7 @@ export default defineConfig(({ command, mode }) => {
       ],
     },
     define: {
+      "import.meta.env.SANU_DOCUMENT_EDITOR": JSON.stringify(Boolean(documentEditor)),
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
       // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
       "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),

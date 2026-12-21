@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import {
   DownloadIcon,
+  PenLineIcon,
   CopyIcon,
   CheckIcon,
   Code2Icon,
@@ -197,6 +198,10 @@ interface FilePreviewPanelProps {
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
 }
+
+const DocumentEditor = import.meta.env.SANU_DOCUMENT_EDITOR
+  ? lazy(() => import("./DocumentEditor"))
+  : null;
 
 const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
@@ -1630,7 +1635,26 @@ function FilePreviewPanelContent({
     revealLine === null ||
     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
   const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
-  const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
+  const positionKey = useContext(PreviewPositionKey);
+  const [writing, setWriting] = useState<{ key: string; reveal: number } | null>(null);
+  const writingThisFile =
+    writing !== null && writing.key === positionKey && writing.reveal === revealRequestId;
+  const canWriteDocument =
+    DocumentEditor !== null &&
+    previewPath !== null &&
+    markdownRenderable &&
+    !/\.mdx$/i.test(previewPath) &&
+    positionKey !== null &&
+    !isHostFile &&
+    canWriteFiles &&
+    !file.error &&
+    file.data !== null &&
+    !file.data.readOnly &&
+    !file.data.truncated &&
+    (writingThisFile || file.data.byteLength <= 128 * 1024);
+  const editingDocument = canWriteDocument && writingThisFile;
+  const renderMarkdown =
+    !editingDocument && markdownRenderable && renderMarkdownPreferred && revealHandled;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
   const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
@@ -1657,6 +1681,7 @@ function FilePreviewPanelContent({
     previewPath !== null &&
     !isMedia &&
     file.data !== null &&
+    !editingDocument &&
     !(isMarkdown && renderMarkdown) &&
     !renderMermaid &&
     !(tableDelimiter && renderTable) &&
@@ -1673,6 +1698,7 @@ function FilePreviewPanelContent({
     !isDocument &&
     !renderBrowserFile &&
     !renderMermaid &&
+    !editingDocument &&
     !(isMarkdown && renderMarkdown) &&
     !(tableDelimiter && renderTable);
   const copyableContents =
@@ -1789,7 +1815,6 @@ function FilePreviewPanelContent({
     downloadFile && previewPath !== null && absolutePath !== null && !rendersOwnSave
       ? () => downloadFile(cwd, absolutePath)
       : null;
-  const positionKey = useContext(PreviewPositionKey);
   const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
@@ -1940,11 +1965,28 @@ function FilePreviewPanelContent({
               <WrapTextIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
+          {canWriteDocument ? (
+            <FileSurfaceAction
+              label={editingDocument ? gt`Show markdown source` : gt`Edit formatted Markdown`}
+              pressed={editingDocument}
+              onPress={() => {
+                if (editingDocument) setRenderMarkdownPreferred(false);
+                setWriting(editingDocument ? null : { key: positionKey, reveal: revealRequestId });
+              }}
+            >
+              {editingDocument ? (
+                <Code2Icon className="size-3.5" />
+              ) : (
+                <PenLineIcon className="size-3.5" />
+              )}
+            </FileSurfaceAction>
+          ) : null}
           {canToggleRendered && renderedMode ? (
             <FileSurfaceAction
               label={renderedToggleLabel(renderedMode, rendered, m)}
               pressed={rendered}
               onPress={() => {
+                setWriting(null);
                 const pressed = !rendered;
                 setRenderedPreferred(pressed);
                 setHandledReveal(
@@ -2183,6 +2225,27 @@ function FilePreviewPanelContent({
               <Suspense fallback={<FileSurfaceLoading />}>
                 <MermaidFilePreview text={file.data.contents} />
               </Suspense>
+            ) : editingDocument && DocumentEditor ? (
+              <Suspense fallback={<FileSurfaceLoading />}>
+                <DocumentEditor
+                  key={positionKey}
+                  environmentId={environmentId}
+                  cwd={cwd}
+                  relativePath={relativePath}
+                  contents={file.data.contents}
+                  composerDraftTarget={composerDraftTarget}
+                  onPendingChange={handlePendingChange}
+                  onUnavailable={() => {
+                    setWriting(null);
+                    setRenderMarkdownPreferred(false);
+                    toastManager.add({
+                      id: "document-editor-unavailable",
+                      type: "error",
+                      title: gt`Use source mode for this file`,
+                    });
+                  }}
+                />
+              </Suspense>
             ) : isMarkdown && renderMarkdown ? (
               <RenderedMarkdownSurface
                 key={relativePath}
@@ -2263,6 +2326,7 @@ function FilePreviewPanelContent({
                 selectedPathRevealId={revealRequestId}
                 onOpenFile={onOpenFile}
                 onOpenFilePreview={(path) => {
+                  setWriting(null);
                   setRenderMarkdownPreferred(true);
                   onOpenFile(path);
                 }}

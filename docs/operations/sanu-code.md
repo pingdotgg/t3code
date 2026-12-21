@@ -130,3 +130,27 @@ The service has no automatic updates. `sn down` stops it and disables startup.
 Sanu Code uses its own `~/.sanucode` directory. Starting the service leaves an existing
 `t3code.service` and its projects untouched. The desktop import above skips some thread
 families. Keep the original data if you need full history.
+
+## Optional Markdown editor
+
+For a private build, pass an absolute path to a trusted, self-contained browser ES module
+that implements the [editor contract](../../apps/web/src/document-editor.d.ts).
+
+```sh
+SANU_EDITOR_PATH=/absolute/path/to/editor.js vp run dev
+```
+
+Leave the variable unset for public builds. The module runs with the app’s privileges and
+ships to every client served by that build, including remote browsers. Keep the module,
+build output, caches, and source maps private. No module is downloaded at runtime.
+
+In the web or desktop file viewer, choose **Edit formatted Markdown** on a writable Markdown
+file up to 128 KiB. The source view remains available for unsupported documents. Formatting
+can normalize edited Markdown. Saving uses the file’s existing environment and permissions.
+
+**Document chat** sends the current document, selection, optional additional context,
+instruction, and up to six previous exchanges to the chat completions URL you enter.
+Use an OpenAI-compatible endpoint that permits requests from your app’s origin. HTTPS
+and local loopback HTTP are supported. Loopback refers to the client machine. The client
+sends no credentials and follows no redirects. The model gets no workspace tools. Use
+**Quote selection in composer** to bring a passage into your regular coding thread instead.
