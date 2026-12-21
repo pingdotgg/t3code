@@ -3360,6 +3360,70 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     );
   });
 
+  it("does not carry the source session's context size into its compacted copy", () => {
+    const sessionId = "44444444-4444-4444-8444-444444444444";
+    const copySessionId = "55555555-5555-4555-8555-555555555555";
+    const source = [
+      {
+        type: "assistant",
+        uuid: "a0",
+        parentUuid: null,
+        sessionId,
+        message: { role: "assistant", content: [], stop_reason: "end_turn" },
+      },
+      {
+        type: "user",
+        uuid: "u1",
+        parentUuid: "a0",
+        sessionId,
+        message: { role: "user", content: "Continue" },
+      },
+      {
+        type: "assistant",
+        uuid: "a1",
+        parentUuid: "u1",
+        sessionId,
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "Done" }],
+          stop_reason: "end_turn",
+          usage: {
+            input_tokens: 44,
+            cache_creation_input_tokens: 5_000,
+            cache_read_input_tokens: 710_000,
+            output_tokens: 300,
+          },
+        },
+      },
+    ];
+    const lines = claudePreparedCompactionTail({
+      source: readClaudeTranscriptText(source.map((row) => encodeJsonString(row)).join("\n"), {
+        keepAfter: "a0",
+      }).entries,
+      copy: [
+        {
+          type: "assistant",
+          uuid: "c0",
+          parentUuid: null,
+          forkedFrom: { sessionId, messageUuid: "a0" },
+        },
+        { type: "system", subtype: "compact_boundary", uuid: "c1", parentUuid: null },
+        { type: "user", uuid: "c2", parentUuid: "c1", isCompactSummary: true },
+      ],
+      sourceSessionId: sessionId,
+      copySessionId,
+      cutPoint: "a0",
+    })?.lines(() => "copied");
+    assert.lengthOf(lines ?? [], 2);
+    // Claude reads the last recorded usage on resume and compacts again when it is near the limit.
+    const usage = JSON.parse(lines![1]!).message.usage ?? {};
+    const contextTokens =
+      (usage.input_tokens ?? 0) +
+      (usage.cache_creation_input_tokens ?? 0) +
+      (usage.cache_read_input_tokens ?? 0);
+    assert.isBelow(contextTokens, 715_044);
+  });
+
   it.effect(
     "lets native compaction finish first, prepares an idle fork and preserves post-cut work and rollback",
     () =>
