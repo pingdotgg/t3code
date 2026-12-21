@@ -1,6 +1,7 @@
 import {
   BackgroundActivityProfile,
   BackgroundActivityProfileSelection,
+  EnvironmentName,
   ExecutionEnvironmentDescriptor,
   HostPressureLevel,
   McpServerName,
@@ -8,7 +9,6 @@ import {
   OrchestratorMcpFailure,
   ProjectId,
   ServerSettings,
-  ServerSettingsPatch,
   SecretRef,
   SourceControlWritingStyleMode,
   ThreadEnvMode,
@@ -102,7 +102,9 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
     "Update environment preferences. Live full-access or default caller only. Omitted fields stay; `''` clears. Returns all preferences after the change; read them first with `t3_environment_read`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    environmentName: ServerSettingsPatch.fields.environmentName,
+    environmentName: Schema.optionalKey(
+      describedField(EnvironmentName, "This environment's display name. `''` clears it."),
+    ),
     defaultThreadEnvMode: Schema.optionalKey(
       Schema.NullOr(ThreadEnvMode).annotate({
         description: "Where new threads run: the project checkout or a new worktree. null: unset.",

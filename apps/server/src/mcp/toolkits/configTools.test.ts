@@ -68,7 +68,7 @@ it("config tools advertise a title, honest hints and a reviewed description", ()
   expect(advertised).toMatchInlineSnapshot(`
     {
       "t3_environment_preferences_update": {
-        "description": "d31da548",
+        "description": "1ea6ec1f",
         "destructive": true,
         "idempotent": true,
         "openWorld": false,
