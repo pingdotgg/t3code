@@ -99,9 +99,10 @@ active connections stay manageable without extending the credential's lifetime.
   Update only the saved copy, and only if absent or older at write time. Skip threads with a
   reader or resume snapshot because that state seeds the next open and can overwrite the copy.
 - Moving between two live routes preserves settled queries. Dial only the checked address
-  while keeping the old socket live. A probe takes priority over this move. Give outstanding
-  requests time to finish, then retry unfinished reads on the new socket. A real outage
-  still invalidates the reads. Subscriptions, activity reports and HTTP origin checks
-  follow the physical socket even when both sockets share one query session.
+  while keeping the old socket live. Give outstanding requests time to finish, then retry
+  unfinished reads on the new socket. If the old socket has an unanswered probe when the
+  route check succeeds, reconnect on that route immediately and refresh the reads.
+  Subscriptions, activity reports and HTTP origin checks follow the physical socket even
+  when both sockets share one query session.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.

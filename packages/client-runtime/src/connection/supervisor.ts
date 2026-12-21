@@ -1343,21 +1343,22 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return yield* Effect.race(hostAnswersWhileSilent, frameArrives);
   });
 
+  const canUseCheckedRoute = Effect.fnUntraced(function* (routeId: string) {
+    const current = yield* Ref.get(intent);
+    return (
+      current.desired &&
+      current.network !== "offline" &&
+      !(yield* activeCooldownIds)?.has(routeId) &&
+      usableRoutes(yield* Ref.get(currentEntry)).some(
+        (route) => connectionRouteId(route.target) === routeId,
+      )
+    );
+  });
+
   // A checked route can fail at upgrade. Keep the live lease and its streams
   // until the new socket is ready and outstanding requests have had time to finish.
   const moveToRoute = Effect.fnUntraced(function* (lease: ConnectedLease, routeId: string) {
-    const usable = Effect.gen(function* () {
-      const current = yield* Ref.get(intent);
-      return (
-        current.desired &&
-        current.network !== "offline" &&
-        !(yield* activeCooldownIds)?.has(routeId) &&
-        usableRoutes(yield* Ref.get(currentEntry)).some(
-          (route) => connectionRouteId(route.target) === routeId,
-        )
-      );
-    });
-    if (!(yield* usable)) return false;
+    if (!(yield* canUseCheckedRoute(routeId))) return false;
     yield* Ref.set(replacementSynchronizedRoutes, 0);
     return yield* Effect.acquireUseRelease(
       Effect.forkIn(connectReplacement({ onlyRouteId: routeId }), supervisorScope),
@@ -1378,7 +1379,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             ready,
             Queue.peek(signals).pipe(Effect.as(undefined)),
           );
-          if (result === undefined || !(yield* usable)) return false;
+          if (result === undefined || !(yield* canUseCheckedRoute(routeId))) return false;
           if (!result || result.closed.pollUnsafe()) {
             yield* coolDownRoute(routeId);
             return false;
@@ -1471,7 +1472,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       let recheck = false;
       let longResume = isLongResume(next);
       let resuming = false;
-      let better: Extract<SupervisorSignal, { _tag: "BetterRouteAvailable" }> | undefined;
       const startSilentSocketCheck = Effect.gen(function* () {
         silentSocket = yield* Effect.forkChild(awaitSilentSocket(lease, routeKind, longResume));
         recheck = false;
@@ -1627,20 +1627,20 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             yield* Ref.set(probeUnanswered, undefined);
             yield* cancelLosingReplacement;
             if (resuming) yield* confirmResume;
-            if (better) yield* signal(better);
           }
           yield* probeEvent.exit;
           break;
         }
         if (probeEvent.signal._tag === "BetterRouteAvailable") {
-          better = probeEvent.signal;
-          continue;
+          const { generation, routeId } = probeEvent.signal;
+          if (generation !== lease.generation || !(yield* canUseCheckedRoute(routeId))) continue;
+          // Until the old socket answers, we cannot assume its reads are current.
+          // Reconnect on the checked route without waiting for the probe deadline.
+          yield* cancelLosingReplacement;
+          yield* stopSilentSocketCheck;
+          yield* Ref.set(preferredRouteId, Option.some(routeId));
+          return true;
         }
-        if (
-          probeEvent.signal._tag === "NetworkChanged" ||
-          (probeEvent.signal._tag === "Wakeup" && probeEvent.signal.reason === "network-changed")
-        )
-          better = undefined;
         if (yield* shouldEndLease(probeEvent.signal, lease)) {
           // The lease ends on request, and a replacement would carry its route and credential.
           yield* dropReplacement;
