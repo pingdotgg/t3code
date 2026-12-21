@@ -48,7 +48,7 @@ const AutolinksContext = createContext<((text: string) => ReadonlyArray<Referenc
 );
 const LineBreaksContext = createContext(false);
 const GithubEmojiContext = createContext(false);
-const ChangeRequestContext = createContext<{
+export const ChangeRequestContext = createContext<{
   readonly provider: string;
   readonly url: string;
 } | null>(null);
@@ -90,7 +90,7 @@ export function PullRequestMarkdownRepository(props: {
   );
 }
 
-function resolvePullRequestMediaUrl(
+export function resolvePullRequestMediaUrl(
   href: string,
   changeRequest: { readonly provider: string; readonly url: string } | null,
 ) {
@@ -143,8 +143,11 @@ export function PullRequestMarkdown(props: {
   const mediaContext = useContext(PullRequestMediaContext);
   const changeRequest = useContext(ChangeRequestContext);
   const segments = useMemo(
-    () => splitPullRequestBody(props.markdown, markdownReferenceDefinitions),
-    [props.markdown],
+    () =>
+      splitPullRequestBody(props.markdown, markdownReferenceDefinitions, (url) =>
+        resolvePullRequestMediaUrl(url, changeRequest),
+      ),
+    [props.markdown, changeRequest],
   );
   const [undoneTicks, setUndoneTicks] = useState(0);
   const gallery: FilePreviewItem[] = markdownImageSources(

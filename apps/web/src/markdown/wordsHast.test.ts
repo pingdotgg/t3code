@@ -487,7 +487,11 @@ describe("wordsHast", () => {
   });
 
   it("keeps a change request's backslash-escaped brackets as text, as its forge does", () => {
-    const changeRequest = { repositoryUrl: "https://github.com/o/r", autolinks: null };
+    const changeRequest = {
+      provider: "github",
+      url: "https://github.com/o/r/pull/1",
+      autolinks: null,
+    };
     const html = wordsHtml("- [T-1](https://x.dev/T-1) - \\[Endpoint MFE\\] text, \\(foo bar\\)", {
       math: true,
       extensions: { changeRequest },

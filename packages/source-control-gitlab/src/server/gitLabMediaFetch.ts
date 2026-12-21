@@ -50,7 +50,9 @@ export const make = Effect.gen(function* () {
           Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
         );
       const location = response.headers.location;
-      if (response.status < 300 || response.status >= 400) return response;
+      if (response.status === 304 || response.status < 300 || response.status >= 400) {
+        return response;
+      }
       if (!location || hop >= MAX_REDIRECTS) return null;
       const next = URL.parse(location, target);
       if (next === null || next.protocol !== "https:" || next.username || next.password) {
@@ -61,8 +63,9 @@ export const make = Effect.gen(function* () {
   });
 
   /**
-   * Reads the upload through the API with the `glab` login for its host. Where the API refuses it
-   * (GitLab before 17.4), or gitlab.com without a login, the upload itself serves a public project.
+   * Reads the upload through the API, with the `glab` login for its host if there is one; a public
+   * project needs none. GitLab before 17.4 has no such route, so there the upload URL itself is
+   * read, which gitlab.com answers with a 404 without a session.
    */
   return Effect.fn("GitLabMediaFetch.fetchMedia")(function* (request: SourceControlMediaRequest) {
     const url = new URL(request.url);
@@ -72,14 +75,19 @@ export const make = Effect.gen(function* () {
     // Anyone can write the URL into a body, so only a host `glab` is signed in to, or the public
     // GitLab, is ever asked.
     if (Option.isNone(token) && url.host !== PUBLIC_HOST) return null;
-    if (Option.isSome(token)) {
-      const response = yield* fetchFollowingRedirects(gitLabUploadApiUrl(upload), request.headers, {
-        origin: upload.origin,
-        authorization: `Bearer ${Redacted.value(token.value)}`,
-      });
-      if (response !== null && response.status < 400) return response;
-      if (response?.status === 401) yield* credentials.invalidate(url.host);
+    const fetchApi = (
+      credential: { readonly origin: string; readonly authorization: string } | null,
+    ) => fetchFollowingRedirects(gitLabUploadApiUrl(upload), request.headers, credential);
+    let response = yield* fetchApi(
+      Option.isNone(token)
+        ? null
+        : { origin: upload.origin, authorization: `Bearer ${Redacted.value(token.value)}` },
+    );
+    if (Option.isSome(token) && response?.status === 401) {
+      yield* credentials.invalidate(url.host);
+      response = yield* fetchApi(null);
     }
+    if (response !== null && response.status < 400) return response;
     return yield* fetchFollowingRedirects(request.url, request.headers, null);
   });
 });

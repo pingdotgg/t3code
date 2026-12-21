@@ -61,8 +61,8 @@ export const make = Effect.gen(function* () {
 
   const storedToken = (host: string) => glab(["config", "get", "token", "--host", host]);
 
-  /** The login whose `api_host` is `host`, as a login stored under an SSH alias has. */
-  const aliasFor = Effect.fn("GitLabCredentials.aliasFor")(function* (host: string) {
+  /** The login `glab` lists for `host`, by its name or by the `api_host` an SSH alias sets. */
+  const configuredLogin = Effect.fn("GitLabCredentials.configuredLogin")(function* (host: string) {
     // glab 1.79+ lists every host only with `--all`; older glab rejects the flag.
     for (const args of [
       ["auth", "status", "--all"],
@@ -70,26 +70,26 @@ export const make = Effect.gen(function* () {
     ]) {
       const output = yield* run(args, 30_000);
       const hosts = parseGitLabAuthStatusHosts(`${output.stdout}\n${output.stderr}`);
-      if (hosts.length > 0) return hosts.find((entry) => entry.apiHost === host)?.host;
+      if (hosts.length > 0) {
+        return hosts.find((entry) => entry.host.toLowerCase() === host || entry.apiHost === host)
+          ?.host;
+      }
     }
     return undefined;
   });
 
-  const login = Effect.fn("GitLabCredentials.login")(function* (host: string) {
-    if ((yield* storedToken(host)) === "") return Option.none();
-    // An OAuth login expires within hours and glab refreshes it only on an API call.
-    if ((yield* glab(["config", "get", "is_oauth2", "--host", host])) === "true") {
-      yield* glab(["api", "--hostname", host, "user"]).pipe(Effect.ignore);
-    }
-    const token = yield* storedToken(host);
-    return token === "" ? Option.none() : Option.some(Redacted.make(token));
-  });
-
   const lookup = Effect.fn("GitLabCredentials.lookup")(function* (host: string) {
-    const token = yield* login(host);
-    if (Option.isSome(token)) return token;
-    const alias = yield* aliasFor(host);
-    return alias === undefined || alias === host ? Option.none() : yield* login(alias);
+    // glab answers a host it does not know with a top-level `token`, which must not leave for it.
+    const stored = yield* storedToken(host);
+    const isOwn = stored !== "" && stored !== (yield* glab(["config", "get", "token"]));
+    const login = isOwn ? host : yield* configuredLogin(host);
+    if (login === undefined) return Option.none();
+    // An OAuth login expires within hours and glab refreshes it only on an API call.
+    if ((yield* glab(["config", "get", "is_oauth2", "--host", login])) === "true") {
+      yield* glab(["api", "--hostname", login, "user"]).pipe(Effect.ignore);
+    }
+    const token = yield* storedToken(login);
+    return token === "" ? Option.none() : Option.some(Redacted.make(token));
   });
 
   const cache = yield* Cache.makeWith(

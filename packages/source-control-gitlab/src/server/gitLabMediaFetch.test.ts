@@ -26,7 +26,8 @@ function fetchWith(
         Effect.sync(() => {
           const [command, , key] = input.args;
           if (command === "config" && key === "is_oauth2") lookups++;
-          if (command !== "config" || key !== "token" || token === null)
+          const host = input.args[4];
+          if (command !== "config" || key !== "token" || token === null || host === undefined)
             return TestSourceControlHost.processOutput("");
           return TestSourceControlHost.processOutput(`${token}\n`);
         }),
@@ -79,11 +80,12 @@ describe("GitLabMediaFetch", () => {
 
   it.effect("without a login, asks only gitlab.com, where public projects serve uploads", () => {
     const upload = `https://gitlab.com/group/app/uploads/${SECRET}/shot.png`;
+    const api = `https://gitlab.com/api/v4/projects/group%2Fapp/uploads/${SECRET}/shot.png`;
     const publicUpload = fetchWith(null, () => new Response(null, { status: 200 }), upload);
     const selfHosted = fetchWith(null, () => new Response(null, { status: 200 }));
     return Effect.gen(function* () {
       expect(yield* publicUpload.status).toBe(200);
-      expect(publicUpload.requests).toEqual([[upload, undefined]]);
+      expect(publicUpload.requests).toEqual([[api, undefined]]);
       expect(yield* selfHosted.status).toBeUndefined();
       expect(selfHosted.requests).toEqual([]);
     });
@@ -98,12 +100,21 @@ describe("GitLabMediaFetch", () => {
     );
     return Effect.gen(function* () {
       expect(yield* status).toBe(200);
-      expect(requests.slice(0, 2)).toEqual([
+      expect(requests.slice(0, 3)).toEqual([
         [API, "Bearer revoked"],
+        [API, undefined],
         [UPLOAD, undefined],
       ]);
       // The refused token is not reused: the next load asks glab again.
       expect(lookups()).toBe(2);
+    });
+  });
+
+  it.effect("returns the API's 304 rather than failing it as a redirect", () => {
+    const { status, requests } = fetchWith("stored", () => new Response(null, { status: 304 }));
+    return Effect.gen(function* () {
+      expect(yield* status).toBe(304);
+      expect(requests).toHaveLength(1);
     });
   });
 });
