@@ -205,6 +205,11 @@ function isLoneWordJoiner(text: string, index: number, codePoint: number): boole
   );
 }
 
+interface NamedBoundary {
+  readonly first: string;
+  readonly last: string;
+}
+
 /**
  * `text` from `from` to `to` in parts, each character a screen would not draw replaced by its
  * name, up to `namedRuns` runs. `starts[i]` is where part `i` begins and `stop` where the parts
@@ -221,23 +226,31 @@ function scanApprovalText(
   const shown = from === 0 && to === text.length ? text : text.slice(from, to);
   const parts: ApprovalTextPart[] = [];
   const starts: number[] = [];
+  const namedBoundaries = new Map<ApprovalTextPart, NamedBoundary>();
   let stop = shown.length;
   let end = 0;
   let names = "";
   let namesStart = 0;
+  let namesFirst = "";
+  let namesLast = "";
   let runs = 0;
+  const flushNames = () => {
+    const part: ApprovalTextPart = { text: names, named: true };
+    parts.push(part);
+    starts.push(namesStart);
+    if (dropLoneWordJoiners) {
+      namedBoundaries.set(part, { first: namesFirst, last: namesLast });
+    }
+    names = "";
+  };
   for (const match of shown.matchAll(UNDRAWN)) {
     const [character] = match;
     const codePoint = character.codePointAt(0) ?? 0;
     if (isInsideEmoji(shown, match.index, codePoint)) continue;
     if (dropLoneWordJoiners && isLoneWordJoiner(text, from + match.index, codePoint)) {
-      if (names !== "") {
-        parts.push({ text: names, named: true });
-        starts.push(namesStart);
-      }
+      if (names !== "") flushNames();
       parts.push({ text: shown.slice(end, match.index) });
       starts.push(end);
-      names = "";
       end = match.index + character.length;
       continue;
     }
@@ -246,31 +259,26 @@ function scanApprovalText(
         stop = match.index;
         break;
       }
-      if (names !== "") {
-        parts.push({ text: names, named: true });
-        starts.push(namesStart);
-      }
+      if (names !== "") flushNames();
       if (match.index > end) {
         parts.push({ text: shown.slice(end, match.index) });
         starts.push(end);
       }
-      names = "";
       namesStart = match.index;
+      namesFirst = character;
       runs += 1;
     }
+    namesLast = character;
     names +=
       UNDRAWN_NAMES[character] ?? `U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`;
     end = match.index + character.length;
   }
-  if (names !== "") {
-    parts.push({ text: names, named: true });
-    starts.push(namesStart);
-  }
+  if (names !== "") flushNames();
   if (end < stop) {
     parts.push({ text: shown.slice(end, stop) });
     starts.push(end);
   }
-  return { parts, starts, stop };
+  return { parts, starts, stop, namedBoundaries };
 }
 
 /**
@@ -283,7 +291,7 @@ export function approvalTextParts(
   text: string,
   options: { readonly limit?: ApprovalTextLimit; readonly requestKind?: ProviderRequestKind } = {},
 ): ApprovalTextScan {
-  const scan = cutApprovalText(
+  const { scan, namedBoundaries } = cutApprovalText(
     text,
     options.limit ?? APPROVAL_TEXT_LIMIT,
     options.requestKind === "mcp-elicitation",
@@ -293,7 +301,7 @@ export function approvalTextParts(
   if (scan.hiddenLength > 0) {
     return { ...scan, parts: joinedParts(scan.parts), tail: joinedParts(scan.tail) };
   }
-  return { ...scan, parts: boldMarkedParts(joinedParts(scan.parts)) };
+  return { ...scan, parts: boldMarkedParts(joinedParts(scan.parts), namedBoundaries) };
 }
 
 /** `parts` with each run of unnamed parts, split by a dropped word joiner, joined into one. */
@@ -323,7 +331,10 @@ const isBoldAsciiWord = (character: string | undefined) =>
   character !== undefined && BOLD_ASCII_WORD.test(character);
 
 /** `parts` with its flanking `**` pairs drawn bold; runs of 3+ `*`, globs, and spaced `**` stay literal. */
-function boldMarkedParts(parts: ReadonlyArray<ApprovalTextPart>): ApprovalTextPart[] {
+function boldMarkedParts(
+  parts: ReadonlyArray<ApprovalTextPart>,
+  namedBoundaries: ReadonlyMap<ApprovalTextPart, NamedBoundary>,
+): ApprovalTextPart[] {
   interface BoldMarker {
     readonly partIndex: number;
     readonly offset: number;
@@ -348,22 +359,29 @@ function boldMarkedParts(parts: ReadonlyArray<ApprovalTextPart>): ApprovalTextPa
       index = runEnd;
       if (runEnd - start !== 2) continue;
 
+      const prevPart = partIndex > 0 ? parts[partIndex - 1] : undefined;
       const prevCode = start > 0 ? codePointBefore(text, start) : -1;
-      const prev = prevCode >= 0 ? String.fromCodePoint(prevCode) : partIndex > 0 ? "" : undefined;
+      const prev =
+        prevCode >= 0
+          ? String.fromCodePoint(prevCode)
+          : prevPart
+            ? (namedBoundaries.get(prevPart)?.last ?? "")
+            : undefined;
+      const nextPart = partIndex + 1 < parts.length ? parts[partIndex + 1] : undefined;
       const nextCode = runEnd < text.length ? text.codePointAt(runEnd) : undefined;
       const next =
         nextCode !== undefined
           ? String.fromCodePoint(nextCode)
-          : partIndex + 1 < parts.length
-            ? ""
+          : nextPart
+            ? (namedBoundaries.get(nextPart)?.first ?? "")
             : undefined;
       const leftFlanking =
         !isBoldSpace(next) && (!isBoldPunct(next) || isBoldSpace(prev) || isBoldPunct(prev));
       const rightFlanking =
         !isBoldSpace(prev) && (!isBoldPunct(prev) || isBoldSpace(next) || isBoldPunct(next));
-      const slash = isBoldSlash(prev) || isBoldSlash(next);
-      const canOpen = leftFlanking && !slash && !isBoldAsciiWord(prev);
-      const canClose = rightFlanking && !slash && !isBoldAsciiWord(next);
+      const canOpen = leftFlanking && !isBoldSlash(prev) && !isBoldAsciiWord(prev);
+      const canClose =
+        rightFlanking && !isBoldSlash(prev) && !isBoldSlash(next) && !isBoldAsciiWord(next);
 
       if (canClose && open) {
         addMatch(open);
@@ -412,14 +430,20 @@ function cutApprovalText(
   text: string,
   limit: ApprovalTextLimit,
   dropLoneWordJoiners: boolean,
-): ApprovalTextScan {
+): {
+  readonly scan: ApprovalTextScan;
+  readonly namedBoundaries: ReadonlyMap<ApprovalTextPart, NamedBoundary>;
+} {
   const { length } = text;
   const tailLength = Math.max(0, Math.min(limit.tailLength, limit.length));
   let headEnd = length > limit.length ? Math.max(0, limit.length - tailLength) : length;
   if (splitsCodePoint(text, headEnd)) headEnd -= 1;
   const head = scanApprovalText(text, 0, headEnd, limit.namedRuns, dropLoneWordJoiners);
   if (head.stop === length) {
-    return { parts: head.parts, tail: [], shownLength: length, hiddenLength: 0, length };
+    return {
+      scan: { parts: head.parts, tail: [], shownLength: length, hiddenLength: 0, length },
+      namedBoundaries: head.namedBoundaries,
+    };
   }
 
   let tailStart = Math.max(head.stop, length - tailLength);
@@ -446,20 +470,30 @@ function cutApprovalText(
 
   // The end begins where the beginning stopped: nothing is hidden, so the text is not cut.
   if (tailStart === head.stop) {
+    for (const part of tail) {
+      const boundary = end.namedBoundaries.get(part);
+      if (boundary) head.namedBoundaries.set(part, boundary);
+    }
     return {
-      parts: [...head.parts, ...tail],
-      tail: [],
-      shownLength: length,
-      hiddenLength: 0,
-      length,
+      scan: {
+        parts: [...head.parts, ...tail],
+        tail: [],
+        shownLength: length,
+        hiddenLength: 0,
+        length,
+      },
+      namedBoundaries: head.namedBoundaries,
     };
   }
   return {
-    parts: head.parts,
-    tail,
-    shownLength: head.stop,
-    hiddenLength: tailStart - head.stop,
-    length,
+    scan: {
+      parts: head.parts,
+      tail,
+      shownLength: head.stop,
+      hiddenLength: tailStart - head.stop,
+      length,
+    },
+    namedBoundaries: head.namedBoundaries,
   };
 }
 

@@ -563,6 +563,18 @@ it("names the characters of an approval that a screen would not draw", () => {
   expect(message("Compute 2**3 and 2**4")).toBe("Compute 2**3 and 2**4");
   expect(message("**a **b**")).toBe("**a [b]");
   expect(message("a** **b")).toBe("a** **b");
+  expect(message("Read **/tmp/report.pdf**?")).toBe("Read [/tmp/report.pdf]?");
+  expect(message("Read **\\Users\\report.pdf**?")).toBe("Read [\\Users\\report.pdf]?");
+  expect(message("Allow reading **/*.ts and foo/**?")).toBe("Allow reading **/*.ts and foo/**?");
+  expect(message("Allow reading **/node_modules/**?")).toBe("Allow reading **/node_modules/**?");
+  expect(message("Allow reading **/*.ts and **/tmp/report.pdf**?")).toBe(
+    "Allow reading **/*.ts and [/tmp/report.pdf]?",
+  );
+  expect(message("**\rtext**")).toBe("**<\\r>text**");
+  expect(message("**text\r**")).toBe("**text<\\r>**");
+  expect(message('\r**"text"**\r')).toBe('<\\r>["text"]<\\r>');
+  expect(message("**\u202Etext**")).toBe("[<U+202E>][text]");
+  expect(message("**text**\u202E")).toBe("[text]<U+202E>");
   for (const requestKind of ["command", "file-change", "file-read", "permission"] as const) {
     expect(message("**a.\u2060b**", requestKind)).toBe("**a.<U+2060>b**");
   }
