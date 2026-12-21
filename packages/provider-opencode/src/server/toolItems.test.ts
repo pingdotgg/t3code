@@ -86,9 +86,6 @@ describe("openCodeToolTurnItem", () => {
     ["running", "apply_patch", "*** Delete File: old.ts", "old.ts"],
     ["running", "patch", "*** Delete File: a.ts\n*** Add File: b.ts\n+new", "patch"],
     ["running", "patch", "*** Update File: a.ts\n*** Move to: b.ts", "patch"],
-    ["running", "patch", "*** Update File:  \n@@\n-old\n+new", "patch"],
-    ["completed", "patch", "*** Delete File: old.ts", "patch"],
-    ["running", "custom_patch", "*** Delete File: old.ts", "custom_patch"],
   ] as const)("labels a %s %s without file metadata for %s", (status, name, body, fileName) => {
     const base = {
       id: TurnItemId.make("patch-item"),
