@@ -55,7 +55,7 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
     });
   }
 
-  const ownerDocument = element.ownerDocument ?? document;
+  const ownerDocument = element.ownerDocument;
   const previous = animations.get(element);
   if (previous?.document !== ownerDocument) {
     if (previous) releaseVisibility(previous.document);
