@@ -442,8 +442,17 @@ export function draftToUpsert(
       resolve(msg("Add a title, prompt, project, and model.")),
     );
   }
-  const parsed = parseWebhookFilterDrafts(draft.filters, resolve);
-  if (draft.scheduleMode === "webhook" && "error" in parsed)
+  const sendWebhookSettings = cannotInheritWebhookSettings(
+    draft.savedScheduleType,
+    liveScheduleType,
+  );
+  // Untouched saved filters stay as stored, even ones the server would now reject.
+  const parsed =
+    draft.scheduleMode === "webhook" &&
+    (sendWebhookSettings || webhookFilterDraftsChanged(draft.savedFilters, draft.filters))
+      ? parseWebhookFilterDrafts(draft.filters, resolve)
+      : null;
+  if (parsed !== null && "error" in parsed)
     return problem(resolve(msg("Invalid filter")), parsed.error);
   const problems = scheduleProblems(draft, resolve);
   if (problems.length > 0) return { problems };
@@ -472,8 +481,8 @@ export function draftToUpsert(
   }
   const schedule = scheduleFromDraft(
     draft,
-    "error" in parsed ? [] : parsed.filters,
-    cannotInheritWebhookSettings(draft.savedScheduleType, liveScheduleType),
+    parsed === null || "error" in parsed ? [] : parsed.filters,
+    sendWebhookSettings,
   );
   const modelSelection: ModelSelection = {
     instanceId: draft.modelInstanceId,

@@ -200,6 +200,39 @@ it("scheduled tasks: renaming a webhook task leaves its stored dedupe settings a
   assert.deepStrictEqual(cleared?.type === "webhook" ? cleared.dedupe : undefined, {});
 });
 
+it("scheduled tasks: untouched legacy filter paths survive other edits but are rejected when sent, as apps/web (#61565)", () => {
+  const legacy = [{ id: "f1", path: "body.action.", op: "exists" as const, value: "" }];
+  const draft: TaskDraft = {
+    ...newTaskDraft(project),
+    title: "Triage",
+    prompt: "Look at new issues",
+    scheduleMode: "webhook",
+    savedScheduleType: "webhook",
+    filters: legacy,
+    savedFilters: legacy,
+  };
+  const save = (edited: TaskDraft, live?: "webhook" | "interval") =>
+    draftToUpsert(edited, false, undefined, false, false, live);
+  const renamed = save({ ...draft, title: "Renamed" });
+  assert.isTrue("input" in renamed);
+  assert.isFalse("input" in renamed && "filters" in renamed.input.schedule);
+  assert.isTrue("problems" in save({ ...draft, title: "Renamed" }, "interval"));
+  assert.isTrue(
+    "problems" in
+      save({
+        ...draft,
+        filters: [...legacy, { id: "f2", path: "body.repo", op: "exists", value: "" }],
+      }),
+  );
+  const cleared = save({ ...draft, filters: [] });
+  assert.deepStrictEqual(
+    "input" in cleared && cleared.input.schedule.type === "webhook"
+      ? cleared.input.schedule.filters
+      : null,
+    [],
+  );
+});
+
 it("scheduled tasks: after another client changes the schedule type, a webhook save sends its filters and dedupe whole, as apps/web", () => {
   const draft: TaskDraft = {
     ...newTaskDraft(project),
