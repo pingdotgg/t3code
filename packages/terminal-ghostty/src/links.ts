@@ -160,12 +160,9 @@ function diagnosticPath(line: string, continues: boolean): LinkCandidate | undef
     if (!name.includes(" ")) {
       if (hasDirectory && before.charAt(start - 1) !== ":" && !position.startsWith("(")) return;
     } else {
-      if (
-        !hasDirectory &&
-        !position.startsWith("(") &&
-        !/^(?:: (?:error|warning)\b| - | [A-Z]+\d+)/iu.test(after)
-      )
-        return;
+      const summary = start > 0 && !after;
+      const message = /^(?:: (?:error|warning)\b| - | [A-Z]+\d+)/iu.test(after);
+      if (!hasDirectory && !position.startsWith("(") && !summary && !message) return;
       if (after && !start && !ROOT.test(name) && !/^(?::| - | (?:[A-Z]+\d+|at |in ))/u.test(after))
         return;
       if (ROOT.test(name) && / (?:[A-Za-z]:)?[\\/]/u.test(name)) return;
@@ -494,12 +491,6 @@ type LinkCandidate = Pick<RegExpExecArray, 0 | "index" | "groups">;
 // apostrophe inside a word opens nothing. `\"` pairs with `\"`, as inside a JSON string, and
 // also closes a plain quote: the last separator of `"C:\My Folder\"`.
 function* quotedPathCandidates(line: string): Generator<LinkCandidate> {
-  if (line.includes("[")) {
-    for (const match of line.matchAll(/(?<!\S)\[(?<path>[^ [\]\r\n][^[\]\r\n]*)\](?!\S)/gu)) {
-      const path = match.groups?.path;
-      if (path && FILE_NAME.test(path) && QUOTED_PATH_CONTENT_PATTERN.test(path)) yield match;
-    }
-  }
   const openers = new Map<string, { index: number; escaped: boolean }>();
   for (const { 0: quote, index } of line.matchAll(/["'`]/gu)) {
     let runStart = index;
@@ -526,6 +517,14 @@ function* quotedPathCandidates(line: string): Generator<LinkCandidate> {
       !STRING_PREFIX_PATTERN.test(line.slice(Math.max(0, runStart - 3), runStart));
     if (!isApostrophe && (!isBlank(after) || isBlank(before)))
       openers.set(quote, { index, escaped });
+  }
+
+  // A bracketed word may be part of a quoted path, which takes priority.
+  if (line.includes("[")) {
+    for (const match of line.matchAll(/(?<!\S)\[(?<path>[^ [\]\r\n][^[\]\r\n]*)\](?!\S)/gu)) {
+      const path = match.groups?.path;
+      if (path && FILE_NAME.test(path) && QUOTED_PATH_CONTENT_PATTERN.test(path)) yield match;
+    }
   }
 }
 
@@ -894,7 +893,9 @@ function extractUnframedLinks(
       ? diagnostic
       : undefined;
   const mayIncludeProse = (match: TerminalLinkMatch) =>
-    match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
+    match.start === spaced?.index ||
+    (line.charAt(match.start - 1) === "[" && match.text.includes(" ")) ||
+    QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [...quoted, spaced] : quoted, [
     ...promptMatches,
     ...urlMatches,
@@ -929,7 +930,7 @@ function extractUnframedLinks(
     else if (mayIncludeProse(delimited.match) && isPath(match))
       (delimited.match.inner ??= []).push(match);
   }
-  if (spaced?.index === 0) {
+  if (spaced) {
     const match = delimitedMatches.find((candidate) => candidate.start === spaced.index);
     if (match) addSpacedAlternatives(match);
   }

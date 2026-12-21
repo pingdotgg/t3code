@@ -6,7 +6,12 @@ import {
   isTerminalUrl,
   resolveTerminalLinkTarget,
   type TerminalBufferLineLike,
+  type TerminalLinkMatch,
 } from "@t3tools/terminal-ghostty/links";
+
+function innerTexts(link: TerminalLinkMatch): string[] {
+  return (link.inner ?? []).flatMap((path) => [path.text, ...innerTexts(path)]);
+}
 
 function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLike {
   return {
@@ -281,16 +286,12 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ['  on my dir/main.tf line 3, in resource "foo" "bar":', "my dir/main.tf", ["dir/main.tf:3"]],
-    ["on error in src/foo.ts line 3:", "error in src/foo.ts", ["src/foo.ts:3"]],
+    ["on error in src/foo.ts line 3:", "error in src/foo.ts", ["in src/foo.ts:3", "src/foo.ts:3"]],
   ])(
     "opens the spaced file of the Terraform error %j, with its bare paths as fallbacks",
     (line, path, inner) => {
       expect(
-        extractTerminalLinks(line).map((link) => [
-          link.text,
-          link.start,
-          (link.inner ?? []).map((match) => match.text),
-        ]),
+        extractTerminalLinks(line).map((link) => [link.text, link.start, innerTexts(link)]),
       ).toEqual([[`${path}:3`, line.indexOf(path), inner]]);
     },
   );
@@ -542,12 +543,17 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
-    ["== [my dir/a.sql] FAIL", "my dir/a.sql"],
-    ["== [/tmp/my dir/models/a.sql] PASS", "/tmp/my dir/models/a.sql"],
-  ])("opens the spaced file of the SQLFluff header %j", (line, text) => {
-    expect(extractTerminalLinks(line, "/w")).toEqual([
-      { kind: "path", text, start: 4, end: 4 + text.length },
-    ]);
+    ["== [my dir/a.sql] FAIL", "my dir/a.sql", ["dir/a.sql"]],
+    [
+      "== [/tmp/my dir/models/a.sql] PASS",
+      "/tmp/my dir/models/a.sql",
+      ["/tmp/my", "dir/models/a.sql"],
+    ],
+    ["== [src/a.ts src/b.ts]", "src/a.ts src/b.ts", ["src/a.ts", "src/b.ts"]],
+  ])("keeps the paths inside a bracketed field in %j", (line, text, inner) => {
+    const links = extractTerminalLinks(line, "/w");
+    expect(links).toMatchObject([{ kind: "path", text, start: 4, end: 4 + text.length }]);
+    expect(innerTexts(links[0]!)).toEqual(inner);
   });
 
   it("leaves a bare name in brackets that is not a valgrind frame unlinked", () => {
@@ -1993,6 +1999,7 @@ describe("extractTerminalLinks", () => {
       "src/my dir/foo.cpp(10)",
       ["src/my", "dir/foo.cpp(10)"],
     ],
+    ["Found 1 error in my file.ts:3", "my file.ts:3", []],
     ["Found 1 error in src/my file.ts:3", "src/my file.ts:3", ["src/my"]],
     [
       "Found 2 errors in the same file, starting at: src/my file.ts:3",
@@ -2003,15 +2010,9 @@ describe("extractTerminalLinks", () => {
   ])(
     "links the spaced compiler path in %j whole and keeps the paths inside it as fallbacks",
     (line, text, inner) => {
-      expect(
-        extractTerminalLinks(line).map((link) => [
-          link.text,
-          (link.inner ?? []).flatMap((path) => [
-            path.text,
-            ...(path.inner ?? []).map((inner) => inner.text),
-          ]),
-        ]),
-      ).toEqual([[text, inner]]);
+      expect(extractTerminalLinks(line).map((link) => [link.text, innerTexts(link)])).toEqual([
+        [text, inner],
+      ]);
     },
   );
 
@@ -2506,6 +2507,7 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ['open "/tmp/Project [v1.0] backup/main.ts"', ["/tmp/Project [v1.0] backup/main.ts"]],
     ['grep -n "TODO" src/app.ts | grep -v "done"', ["src/app.ts"]],
     ["don't edit src/app.ts — it's generated", ["src/app.ts"]],
     [String.raw`{"msg":"Failed to load \"src/my app.ts:12:4\" from disk"}`, ["src/my app.ts:12:4"]],
@@ -2613,11 +2615,14 @@ describe("extractTerminalLinks", () => {
       end: 21,
       inner: [{ kind: "path", text: "dir/bad.js", start: 11, end: 21 }],
     });
-    expect(
-      extractTerminalLinks(
-        "[error] Failed to compile src/bad.js: SyntaxError: Unexpected token (2:11)",
-      )[0]?.inner,
-    ).toEqual([{ kind: "path", text: "src/bad.js", start: 26, end: 36 }]);
+    const prefixed = extractTerminalLinks(
+      "[error] Failed to compile src/bad.js: SyntaxError: Unexpected token (2:11)",
+    );
+    expect(innerTexts(prefixed[0]!)).toEqual([
+      "to compile src/bad.js:2:11",
+      "compile src/bad.js:2:11",
+      "src/bad.js",
+    ]);
   });
 });
 

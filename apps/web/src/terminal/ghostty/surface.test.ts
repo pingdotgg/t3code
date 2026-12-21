@@ -1194,7 +1194,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       validateLink,
       onLinkActivate: (path) => opened.resolve(path),
     });
-    surface.write("build my dir/a.xyz:3: error");
+    surface.write("  build my dir/a.xyz:3: error");
     harness.flushFrame();
     harness.pointer("pointerdown", 108, 1);
     harness.pointer("pointerup", 108, 0);
