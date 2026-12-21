@@ -2656,7 +2656,7 @@ describe("pasting copied context", () => {
     );
   });
 
-  it("a file with a held file's name, type and size is taken once, but a pasted chip keeps its own copy, as apps/web (#52922)", () => {
+  it("a file matching a held file restored without its bytes uploads, as a pasted chip's copy does, as apps/web (#61041)", () => {
     const heldFile = {
       type: "file" as const,
       id: ChatAttachmentId.make("att-notes"),
@@ -2691,9 +2691,10 @@ describe("pasting copied context", () => {
       }),
     );
     for (const pending of s.current.pending) s.keepPending(pending.command);
+    // The held file's bytes are unknown, so nothing can show the picks repeat it.
     assert.deepStrictEqual(
       s.current.model.pending.map((entry) => entry.file.name),
-      ["other.txt"],
+      ["notes.txt", "notes.txt", "other.txt"],
     );
 
     s.send(
