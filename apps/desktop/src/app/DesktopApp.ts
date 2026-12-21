@@ -161,17 +161,6 @@ const handleFatalStartupError = Effect.fn("desktop.startup.handleFatalStartupErr
   yield* electronApp.quit;
 });
 
-// Matches the server's `hostShellWord`, so the printed command survives `$`, quotes and spaces when pasted.
-const hostShellWord = (platform: NodeJS.Platform, value: string) =>
-  platform === "win32"
-    ? `"${value
-        .replaceAll("`", "``")
-        .replaceAll("$", "`$")
-        .replace(/["“”„]/g, "$&$&")}"`
-    : /^[\w@%+=:,./-]+$/.test(value)
-      ? value
-      : `'${value.replaceAll("'", `'"'"'`)}'`;
-
 // Settings is unreachable from here, so the dialog offers its supported setup: a client of that server.
 const refuseOwnedHome = Effect.fn("desktop.bootstrap.refuseOwnedHome")(function* (
   owner: Option.Option<DesktopHomeOwner.HomeOwner>,
@@ -185,7 +174,7 @@ const refuseOwnedHome = Effect.fn("desktop.bootstrap.refuseOwnedHome")(function*
     yield* electronDialog.showErrorBox(title, ownedMessage);
     return yield* electronApp.quit;
   }
-  const home = hostShellWord(environment.platform, environment.baseDir);
+  const home = `"${environment.baseDir}"`;
   const { response } = yield* electronDialog.showMessageBox({
     type: "warning",
     title,
