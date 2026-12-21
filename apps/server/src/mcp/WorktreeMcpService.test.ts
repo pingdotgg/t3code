@@ -92,6 +92,7 @@ interface HarnessOptions {
   readonly thread?: ThreadFixture;
   readonly currentBranch?: string | null;
   readonly projectNewWorktreesStartFromOrigin?: boolean;
+  readonly defaultWorktreeBaseBranch?: string;
   readonly dispatchDies?: boolean;
   readonly dispatchCause?: unknown;
   readonly dispatchInterrupts?: boolean;
@@ -178,15 +179,16 @@ const makeHarness = (options: HarnessOptions = {}) => {
   }).pipe(Layer.provide(NodeServices.layer));
   const layerSettings = ServerSettings.layerTest({
     newWorktreesStartFromOrigin: false,
-    ...(options.projectNewWorktreesStartFromOrigin === undefined
-      ? {}
-      : {
-          projectSettingsOverrides: {
-            [projectId]: {
-              newWorktreesStartFromOrigin: options.projectNewWorktreesStartFromOrigin,
-            },
-          },
-        }),
+    projectSettingsOverrides: {
+      [projectId]: {
+        ...(options.projectNewWorktreesStartFromOrigin === undefined
+          ? {}
+          : { newWorktreesStartFromOrigin: options.projectNewWorktreesStartFromOrigin }),
+        ...(options.defaultWorktreeBaseBranch === undefined
+          ? {}
+          : { defaultWorktreeBaseBranch: options.defaultWorktreeBaseBranch }),
+      },
+    },
   });
   const layerEnvironment = Layer.succeed(
     ServerEnvironment.ServerEnvironment,
@@ -476,7 +478,10 @@ describe("t3_worktree_handoff", () => {
   });
 
   it.effect("falls back to the local base when no remote holds it", () => {
-    const harness = makeHarness({ worktreeBaseMissing: true });
+    const harness = makeHarness({
+      worktreeBaseMissing: true,
+      defaultWorktreeBaseBranch: "staging",
+    });
     return Effect.gen(function* () {
       const result = yield* runHandoff(harness, {
         branch: "feature/local-fallback",
@@ -490,11 +495,15 @@ describe("t3_worktree_handoff", () => {
     });
   });
 
-  it.effect("defaults startFromOrigin to the project's override", () => {
-    const harness = makeHarness({ projectNewWorktreesStartFromOrigin: true });
+  it.effect("hands off from the project's remote base even on a detached checkout", () => {
+    const harness = makeHarness({
+      currentBranch: null,
+      defaultWorktreeBaseBranch: "dev",
+      projectNewWorktreesStartFromOrigin: true,
+    });
     return Effect.gen(function* () {
       const result = yield* runHandoff(harness, { branch: "feature/project-origin" });
-      expect(harness.fetchWorktreeBaseCommit).toHaveBeenCalled();
+      expect(result.baseRef).toBe("dev");
       expect(result.startedFromOrigin).toBe(true);
     });
   });

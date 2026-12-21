@@ -7,7 +7,7 @@ export const WorktreeMcpHandoffInput = Schema.Struct({
   branch: GitRefName,
   baseRef: Schema.optional(
     GitRefName.annotate({
-      description: "Default: checked-out branch.",
+      description: "Defaults to the project’s worktree base branch, then the checked-out branch.",
     }),
   ),
   startFromOrigin: Schema.optional(

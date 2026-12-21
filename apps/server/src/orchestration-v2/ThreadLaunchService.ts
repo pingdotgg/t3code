@@ -392,6 +392,10 @@ const make = Effect.gen(function* () {
 
   // The administrator's limit, fixed for the server's life as it is where turns start.
   const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
+  const projectSettings = (projectId: ProjectId) =>
+    serverSettings.getSettings.pipe(
+      Effect.map((settings) => resolveProjectSettings(settings, projectId).settings),
+    );
   /**
    * Whether the project's own code may run for this preparation. An agent has it run only from a
    * thread in Full access: the thread it asked from, or the one being prepared when it named
@@ -742,10 +746,7 @@ const make = Effect.gen(function* () {
       const initialMessage = input.initialMessage;
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
         function* (cwd: string, message: ThreadLaunchInitialMessage) {
-          const settings = resolveProjectSettings(
-            yield* serverSettings.getSettings,
-            input.projectId,
-          ).settings;
+          const settings = yield* projectSettings(input.projectId);
           // The agent waits for this name, so a title that somebody chose for the work gives it
           // without a model. One that only repeats the start of the prompt was not chosen.
           if (settings.branchNamingMode === "static") {
@@ -798,8 +799,7 @@ const make = Effect.gen(function* () {
       if (generatedTemporaryBranch) {
         const uuid = yield* randomUuidV4;
         branch = buildTemporaryWorktreeBranchName(() => uuid.replaceAll("-", ""));
-        const settings = yield* serverSettings.getSettings.pipe(
-          Effect.map((settings) => resolveProjectSettings(settings, input.projectId).settings),
+        const settings = yield* projectSettings(input.projectId).pipe(
           Effect.orElseSucceed(() => null),
         );
         if (settings?.branchNamingMode === "static" || settings?.branchNamingMode === "custom") {
@@ -895,6 +895,31 @@ const make = Effect.gen(function* () {
               refName: startRef === "-" ? "@{-1}" : startRef,
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))));
+        // A deleted remote can leave a stale tracking ref. For a configured branch,
+        // only its local branch is a valid fallback after a fetch finds nothing.
+        if (!recordedBaseResolves || (remote !== null && !fetchedBase)) {
+          const fail = mapError(input, "provision-worktree", threadId);
+          const settings = yield* projectSettings(project.id).pipe(Effect.mapError(fail));
+          if (requestedBaseRef === settings.defaultWorktreeBaseBranch) {
+            const local =
+              recordedBaseResolves &&
+              (yield* git
+                .hasCommit({
+                  cwd: project.workspaceRoot,
+                  refName: `refs/heads/${requestedBaseRef}`,
+                })
+                .pipe(Effect.mapError(fail)));
+            if (!local)
+              return yield* fail(
+                new ThreadLaunchBaseRefError({
+                  projectId: project.id,
+                  projectTitle: project.title,
+                  workspaceRoot: project.workspaceRoot,
+                  baseRef: requestedBaseRef,
+                }),
+              );
+          }
+        }
         if (!recordedBaseResolves) {
           const remoteName =
             remote?.remoteName ??
@@ -2079,7 +2104,16 @@ const make = Effect.gen(function* () {
           return { ...worktree, baseRef: plainProjectBaseRef ?? "HEAD" };
         }
       }
-      return yield* new ThreadLaunchBaseRefRequiredError();
+      const settings = yield* projectSettings(input.projectId).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (settings?.defaultWorktreeBaseBranch == null)
+        return yield* new ThreadLaunchBaseRefRequiredError();
+      return {
+        ...worktree,
+        baseRef: settings.defaultWorktreeBaseBranch,
+        startFromOrigin: worktree.startFromOrigin ?? settings.newWorktreesStartFromOrigin,
+      };
     });
 
   const childWorktreeRepositories: ThreadLaunchService["Service"]["childWorktreeRepositories"] =

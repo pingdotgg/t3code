@@ -46,6 +46,7 @@ const clientLaunchHarness = (input: {
   readonly linked?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly defaultThreadEnvMode?: "local" | "worktree";
+  readonly defaultWorktreeBaseBranch?: string;
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
@@ -90,12 +91,19 @@ const clientLaunchHarness = (input: {
       ...(input.defaultThreadEnvMode === undefined
         ? {}
         : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-      ...(input.overrideModel === undefined
+      ...(input.overrideModel === undefined && input.defaultWorktreeBaseBranch === undefined
         ? {}
         : {
-            projectSettingsFolded: true,
+            projectSettingsFolded: input.overrideModel !== undefined,
             projectSettingsOverrides: {
-              [projectId]: { defaultModelSelection: input.overrideModel },
+              [projectId]: {
+                ...(input.overrideModel === undefined
+                  ? {}
+                  : { defaultModelSelection: input.overrideModel }),
+                ...(input.defaultWorktreeBaseBranch === undefined
+                  ? {}
+                  : { defaultWorktreeBaseBranch: input.defaultWorktreeBaseBranch }),
+              },
             },
           }),
     },
@@ -827,6 +835,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
       const { projectId, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "auto",
         launched,
+        defaultWorktreeBaseBranch: "t3/renamed",
         checkWorktreeBase: ({ projectId, workspaceStrategy }) =>
           workspaceStrategy.type !== "worktree"
             ? Effect.void
@@ -849,19 +858,20 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
                   )
                 : Effect.void,
       });
-      const launchFrom = (baseRef: string, branch?: string) =>
+      const launchFrom = (baseRef?: string, branch?: string) =>
         call("t3_thread_launch", {
           title: "Fix",
           projectId,
           workspaceStrategy: {
             type: "worktree",
-            baseRef,
+            ...(baseRef === undefined ? {} : { baseRef }),
             ...(branch === undefined ? {} : { branch }),
             startFromOrigin: false,
           },
         });
 
       const refused = (yield* launchFrom("t3/renamed")).at(-1)?.result;
+      expect((yield* launchFrom()).at(-1)?.result).toEqual(refused);
       expect(refused).toMatchObject({
         code: "invalid_request",
         message: expect.stringContaining(
@@ -877,6 +887,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
 
       expect((yield* launchFrom("main")).at(-1)?.result).toMatchObject({ projectId });
       expect(launched).toHaveLength(1);
+      expect(launched[0]?.workspaceStrategy).toMatchObject({ baseRef: "main" });
     }),
   ),
 );
@@ -891,12 +902,15 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
         runtimeModeCeiling: "auto",
         launched,
         workspaceRoot: repo,
-        ...(source === "setting" ? { defaultThreadEnvMode: "worktree" as const } : {}),
+        ...(source === "setting"
+          ? { defaultThreadEnvMode: "worktree" as const, defaultWorktreeBaseBranch: "develop" }
+          : {}),
       });
       const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
       for (const args of [
         ["init", "-b", "main"],
         ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
+        ["branch", "develop"],
       ]) {
         yield* git.execute({ operation: "test.setupRepo", cwd: repo, args });
       }
@@ -917,6 +931,9 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
         launched.map((launch) => launch.workspaceStrategy.type),
         source,
       ).toEqual(["worktree", "root"]);
+      expect(launched[0]?.workspaceStrategy).toMatchObject({
+        baseRef: source === "setting" ? "develop" : "main",
+      });
     }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

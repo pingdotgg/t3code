@@ -360,6 +360,45 @@ it.live(
     ),
 );
 
+it.live("a deleted project base cannot start a worktree from a stale remote ref or from HEAD", () =>
+  withGitRepo("launch-project-base-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      for (const args of [
+        ["remote", "add", "origin", repo],
+        ["update-ref", "refs/remotes/origin/release", "HEAD"],
+      ]) {
+        yield* git.execute({ operation: "launch-test", cwd: repo, args });
+      }
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: {
+          projectSettingsOverrides: {
+            [projectId]: { defaultWorktreeBaseBranch: "origin/release" },
+          },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const workspace = yield* launches.resolveClientWorkspaceStrategy({
+          projectId,
+          workspaceStrategy: { type: "worktree" },
+        });
+        assert.deepEqual(workspace, {
+          type: "worktree",
+          baseRef: "origin/release",
+          startFromOrigin: true,
+        });
+        const launched = yield* launches.launch(
+          launchInput({ command: "command:deleted-project-base", message: "Start", workspace }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "failed");
+        assert.isNull(settled.thread.worktreePath);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live("an agent's launch never starts work above the modes it asks for", () =>
   withGitRepo("launch-mode-ceiling-", ({ repo }) => {
     const fixture = makeLaunchFixture({ workspaceRoot: repo });
