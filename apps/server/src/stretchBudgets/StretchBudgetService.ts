@@ -768,35 +768,46 @@ const make = Effect.gen(function* () {
       threadId: ThreadId = rootThreadId,
     ): Effect.fn.Return<string, StretchBudgetError> {
       // Wakes, schedules, continuations and agents answering for the user all inherit the stretch, and
-      // a turn older than the latest stretch or pause must not lift it.
-      const humanRuns = yield* sql<{ readonly run_id: string }>`
-        SELECT run.run_id
-        FROM orchestration_v2_projection_runs AS run
-        JOIN orchestration_v2_projection_messages AS message
-          ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
-        WHERE run.thread_id IN (${rootThreadId}, ${threadId})
-          AND json_extract(run.payload_json, '$.startedAt') > COALESCE(
-            (
-              SELECT MAX(MAX(created_at, COALESCE(paused_at, created_at)))
-              FROM orchestration_v2_stretch_budgets
-              WHERE root_thread_id = ${rootThreadId}
-            ),
-            ''
-          )
-          AND json_extract(run.payload_json, '$.restartContinuationOfRunId') IS NULL
-          AND json_extract(run.payload_json, '$.usageLimitContinuationOfRunId') IS NULL
-          AND json_extract(run.payload_json, '$.continuityContinuationOfRunId') IS NULL
-          AND json_extract(message.payload_json, '$.createdBy') = 'user'
-          AND json_extract(message.payload_json, '$.creationSource') IN ('web', 'mobile')
-          AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
-          AND json_extract(message.payload_json, '$.notification') IS NULL
-          AND json_extract(message.payload_json, '$.idleCompaction') IS NULL
-        ORDER BY json_extract(run.payload_json, '$.startedAt') DESC, run.ordinal DESC
+      // a message older than the latest stretch or pause must not lift it. A message that opens a
+      // turn counts from when that turn starts, a steer from when it was sent.
+      const humanMessages = yield* sql<{ readonly message_id: string }>`
+        SELECT message_id
+        FROM (
+          SELECT
+            message.message_id,
+            CASE
+              WHEN message.message_id <> json_extract(run.payload_json, '$.userMessageId')
+                THEN message.created_at
+              WHEN json_extract(run.payload_json, '$.restartContinuationOfRunId') IS NULL
+                AND json_extract(run.payload_json, '$.usageLimitContinuationOfRunId') IS NULL
+                AND json_extract(run.payload_json, '$.continuityContinuationOfRunId') IS NULL
+                THEN json_extract(run.payload_json, '$.startedAt')
+            END AS heard_at
+          FROM orchestration_v2_projection_messages AS message
+          JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+          WHERE message.thread_id IN (${rootThreadId}, ${threadId})
+            AND message.role = 'user'
+            AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL
+            AND json_extract(message.payload_json, '$.createdBy') = 'user'
+            AND json_extract(message.payload_json, '$.creationSource') IN ('web', 'mobile')
+            AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+            AND json_extract(message.payload_json, '$.notification') IS NULL
+            AND json_extract(message.payload_json, '$.idleCompaction') IS NULL
+        )
+        WHERE heard_at > COALESCE(
+          (
+            SELECT MAX(MAX(created_at, COALESCE(paused_at, created_at)))
+            FROM orchestration_v2_stretch_budgets
+            WHERE root_thread_id = ${rootThreadId}
+          ),
+          ''
+        )
+        ORDER BY heard_at DESC
         LIMIT 1
       `.pipe(NodeSqliteClient.readOnly, Effect.mapError(toBudgetError("resolveActiveStretchId")));
-      const humanRunId = humanRuns[0]?.run_id;
-      if (humanRunId !== undefined) {
-        yield* startHumanStretch(rootThreadId, `stretch:${rootThreadId}:${humanRunId}`);
+      const humanMessageId = humanMessages[0]?.message_id;
+      if (humanMessageId !== undefined) {
+        yield* startHumanStretch(rootThreadId, `stretch:${rootThreadId}:${humanMessageId}`);
       }
       const rows = yield* sql<{ readonly stretch_id: string }>`
         SELECT stretch_id

@@ -337,6 +337,25 @@ describe("StretchBudgetService", () => {
           )
         `;
       });
+      const steerRun = Effect.fnUntraced(function* (
+        runId: string,
+        messageId: string,
+        message: Record<string, unknown>,
+      ) {
+        yield* TestClock.adjust("1 second");
+        const at = DateTime.formatIso(yield* DateTime.now);
+        yield* TestClock.adjust("1 second");
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at,
+            payload_json
+          ) VALUES (
+            ${messageId}, ${rootThreadId}, ${runId}, NULL, 'user', 0, ${at}, ${at},
+            ${JSON.stringify(message)}
+          )
+        `;
+        return yield* service.resolveActiveStretchId(rootThreadId);
+      });
       const finishRun = Effect.fnUntraced(function* (runId: string) {
         const stretchId = yield* service.resolveActiveStretchId(rootThreadId);
         yield* service.ensureStretch({ stretchId, rootThreadId, initiator: "user" });
@@ -366,6 +385,7 @@ describe("StretchBudgetService", () => {
         ["continuity", typed, { continuityContinuationOfRunId: "human-1" }],
         ["queued", typed, { startedAt: null }],
         ["agent answer", { createdBy: "user", creationSource: "server" }],
+        ["app message", { createdBy: "user", creationSource: "mcp" }],
         ["older turn", typed, { startedAt: "1970-01-01T00:00:01.500Z" }],
       ];
       for (const [runId, message, run] of automatic) {
@@ -389,6 +409,13 @@ describe("StretchBudgetService", () => {
       });
       expect(lease.status).toBe("acquired");
       expect(yield* service.resolveActiveStretchId(rootThreadId)).toBe(second);
+
+      // Steering a turn that is already running counts too, even when no one started that turn.
+      yield* startRun("woken", { ...typed, notification: { kind: "delegated_task" } });
+      expect(yield* steerRun("woken", "agent-steer", { createdBy: "agent" })).toBe(second);
+      const third = yield* steerRun("woken", "human-steer", typed);
+      expect(third).not.toBe(second);
+      expect(yield* service.resolveActiveStretchId(rootThreadId)).toBe(third);
     }).pipe(Effect.provide(makeTestLayer())),
   );
 

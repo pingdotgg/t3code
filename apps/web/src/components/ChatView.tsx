@@ -2422,6 +2422,8 @@ export default function ChatView(props: ChatViewProps) {
         runtimeMode,
         interactionMode: DEFAULT_INTERACTION_MODE,
         dispatchMode: "queue",
+        // The person confirmed it but did not write it, so it must not read as their own message.
+        creationSource: "mcp",
       },
     });
     if (result._tag === "Failure") {
