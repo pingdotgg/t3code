@@ -1,11 +1,12 @@
 import { createElement } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import JSZip from "jszip";
 import "~/index.css";
 import { act, render } from "../../../../test/render";
 import Spreadsheet from "./Spreadsheet";
 
-it("only a plain click inside the cells follows a hyperlink", async () => {
+it("only a plain click or Enter inside the cells follows a hyperlink", async () => {
   const archive = new JSZip();
   archive.file(
     "xl/workbook.xml",
@@ -67,4 +68,50 @@ it("only a plain click inside the cells follows a hyperlink", async () => {
   await click(rect.left + root.clientWidth + 3, rect.top + 30);
   await click(rect.left + 76, rect.top + root.clientHeight + 3);
   expect(open).toHaveBeenCalledTimes(1);
+
+  root.focus();
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(open).toHaveBeenCalledTimes(1);
+  await userEvent.keyboard("{Enter}");
+  expect(open).toHaveBeenCalledTimes(2);
+});
+
+it("copies the selected cell with Ctrl+C on a non-Latin layout", async () => {
+  const archive = new JSZip();
+  archive.file(
+    "xl/workbook.xml",
+    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/></sheets></workbook>',
+  );
+  archive.file(
+    "xl/_rels/workbook.xml.rels",
+    '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+  );
+  archive.file(
+    "xl/worksheets/sheet1.xml",
+    '<worksheet><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>',
+  );
+  const bytes = await archive.generateAsync({ type: "arraybuffer" });
+  const container = document.createElement("div");
+  Object.assign(container.style, { display: "flex", width: "500px", height: "300px" });
+  await using screen = await render(
+    createElement(Spreadsheet, {
+      bytes,
+      view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
+      onDetails: vi.fn(),
+      onError: vi.fn(),
+    }),
+    { container },
+  );
+  const summary = screen.getByRole("grid", { name: "Summary" });
+  await expect.element(summary).toBeVisible();
+  const root = summary.element();
+  using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const init = { bubbles: true, cancelable: true, code: "KeyC", ctrlKey: true };
+  // The grid attaches its key listener in an effect that can run after the grid is visible.
+  await vi.waitFor(() =>
+    expect(root.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "с" }))).toBe(false),
+  );
+  // Dvorak types J on this physical key, so it must not copy.
+  expect(root.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "j" }))).toBe(true);
+  await vi.waitFor(() => expect(write).toHaveBeenCalledWith("42"));
 });
