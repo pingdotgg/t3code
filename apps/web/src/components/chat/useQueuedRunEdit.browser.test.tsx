@@ -129,6 +129,7 @@ const THREAD_A: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make(
 const THREAD_B: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-b") };
 const THREAD_C: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-c") };
 const THREAD_D: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-d") };
+const THREAD_E: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-e") };
 const RUN = RunId.make("run-1");
 
 type HookResult = ReturnType<typeof useQueuedRunEdit>;
@@ -720,6 +721,33 @@ describe("useQueuedRunEdit", () => {
       expect(promptOf(thread)).toBe(expected.threadPrompt);
     },
   );
+
+  it("after a reload, a queued edit reopens only once the server holds its message again", async () => {
+    const { hook } = setup();
+    setRuns(THREAD_E, "queued");
+    const editTarget = queuedRunEditDraftId(THREAD_E, RUN);
+    useComposerDraftStore.getState().setPrompt(editTarget, "changed");
+    const message = { id: MessageId.make("message-1"), text: "original", attachments: [] };
+    // The reloaded page's old connection still holds the message, so the server refuses the hold.
+    mocks.holdQueuedRun.mockResolvedValueOnce({ _tag: "Success", value: false });
+    await using screen = await render(view(THREAD_E, "queued", hook, [message]));
+    await act(() => Promise.resolve());
+    expect(requireHook(hook).editingRunId).toBeNull();
+    expect(promptOf(editTarget)).toBe("changed");
+
+    // The old connection's release updates the run, and the edit reopens with its draft.
+    await screen.rerender(view(THREAD_E, "queued", hook, [message]));
+    await act(() => Promise.resolve());
+    expect(requireHook(hook).editingRunId).toBe(RUN);
+    expect(promptOf(editTarget)).toBe("changed");
+    const holds = mocks.holdQueuedRun.mock.calls.map(
+      ([call]) =>
+        (call as { readonly input: { readonly runId: RunId; readonly held: boolean } }).input,
+    );
+    expect(
+      holds.filter((input) => input.held && input.runId === RUN).length,
+    ).toBeGreaterThanOrEqual(2);
+  });
 
   const RUN_2 = RunId.make("run-2");
   type MidSave = {
