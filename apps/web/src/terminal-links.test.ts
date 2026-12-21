@@ -148,6 +148,28 @@ describe("extractTerminalLinks", () => {
     ).toEqual(["/Users/jane/My", "Apps/a.ts"]);
   });
 
+  it.each([
+    [
+      "/Users/jane/My App/t.nim(1, 14)",
+      " Error: type mismatch: got 'string' for '\"s\"' but expected 'int'",
+    ],
+    ["/Users/jane/My App/t.nim(3, 5)", " Hint: 'x' is declared but not used [XDeclaredButNotUsed]"],
+  ])(
+    "keeps Nim's spaced position on a path under the terminal's spaced folder: %s",
+    (text, rest) => {
+      const fallback = text.replace(/\((\d+), (\d+)\)$/u, ":$1:$2");
+      expect(extractTerminalLinks(`${text}${rest}`, "/Users/jane/My App")).toEqual([
+        {
+          kind: "path",
+          text,
+          start: 0,
+          end: text.length,
+          fallback: { text: fallback, end: text.length },
+        },
+      ]);
+    },
+  );
+
   it.each(["see README.md, Node.js v22 on 127.0.0.1:3000", "  notes.txt 3:10  saved"])(
     "does not treat prose or unsupported locations as a path: %s",
     (line) => {
