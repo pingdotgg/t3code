@@ -3,13 +3,20 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import * as commandPalette from "../commandPaletteBus";
+import * as newThread from "../hooks/useHandleNewThread";
 import * as settings from "../hooks/useSettings";
 import * as storage from "../hooks/useLocalStorage";
 import * as threadActions from "../lib/chatThreadActions";
 import * as entities from "../state/entities";
 import * as projectsState from "../state/projects";
+import { useUiStateStore } from "../uiStateStore";
 import { Atom } from "effect/reactivity";
 import type { Project } from "../types";
+import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import {
+  machineScopedProjectKey,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { installChatRouteCommands } from "./chatRouteCommands";
 import * as dispatcher from "./dispatcher";
 
@@ -70,5 +77,84 @@ describe("new thread commands", () => {
         projectId: scenario.count === 1 ? "active" : "idle",
       });
     }
+  });
+
+  it("starts in the project the sidebar is filtered to without opening the picker", () => {
+    using _settings = vi
+      .spyOn(settings, "getClientSettings")
+      .mockReturnValue(DEFAULT_CLIENT_SETTINGS);
+    using _projects = vi
+      .spyOn(entities, "readProjects")
+      .mockReturnValue([project("active"), project("idle")]);
+    using openPicker = vi.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
+    const handleNewThread = vi.fn(async () => {});
+    using _handler = vi
+      .spyOn(newThread, "createNewThreadHandler")
+      .mockReturnValue(handleNewThread as never);
+    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
+    const router = { state: { matches: [] } } as unknown as AnyRouter;
+    using stack = new DisposableStack();
+    stack.defer(installChatRouteCommands(router));
+    const idleKey = buildSidebarProjectSnapshots({
+      projects: [project("idle")],
+      groupScratchProjects: true,
+      settings: selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS),
+      primaryEnvironmentId: null,
+      resolveEnvironmentLabel: () => null,
+    })[0]!.projectKey;
+    const previous = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(previous, true));
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [idleKey] });
+
+    const start = () =>
+      register.mock.calls[0]![0]["chat.new"]!({
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+      } as unknown as KeyboardEvent);
+
+    start();
+    expect(openPicker).not.toHaveBeenCalled();
+    expect(handleNewThread).toHaveBeenCalledWith({ environmentId: "local", projectId: "idle" });
+
+    const remote = { ...project("remote"), environmentId: EnvironmentId.make("studio") };
+    _projects.mockReturnValue([project("idle"), remote]);
+    useUiStateStore.setState({
+      sidebarProjectScopeKeys: [],
+      sidebarExcludedEnvironmentIds: [EnvironmentId.make("local")],
+    });
+    start();
+    expect(handleNewThread).toHaveBeenLastCalledWith({
+      environmentId: "studio",
+      projectId: "remote",
+    });
+
+    // Machine-scoped rail selection on a shared repository targets only that machine.
+    const sharedIdentity = {
+      canonicalKey: "github.com/org/shared",
+      displayName: "org/shared",
+    } as Project["repositoryIdentity"];
+    const localShared = { ...project("shared-local"), repositoryIdentity: sharedIdentity };
+    const remoteShared = {
+      ...project("shared-remote"),
+      environmentId: EnvironmentId.make("studio"),
+      repositoryIdentity: sharedIdentity,
+    };
+    _projects.mockReturnValue([localShared, remoteShared]);
+    const sharedKey = buildSidebarProjectSnapshots({
+      projects: [localShared, remoteShared],
+      groupScratchProjects: true,
+      settings: selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS),
+      primaryEnvironmentId: EnvironmentId.make("local"),
+      resolveEnvironmentLabel: () => null,
+    })[0]!.projectKey;
+    useUiStateStore.setState({
+      sidebarProjectScopeKeys: [machineScopedProjectKey(sharedKey, EnvironmentId.make("studio"))],
+      sidebarExcludedEnvironmentIds: [],
+    });
+    start();
+    expect(handleNewThread).toHaveBeenLastCalledWith({
+      environmentId: "studio",
+      projectId: "shared-remote",
+    });
   });
 });

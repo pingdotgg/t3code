@@ -25,6 +25,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -48,7 +49,8 @@ const MAX_PAGE_BYTES = 25 * MIB;
 const HTML_FILE_EXTENSION = /\.html?$/i;
 // Like the image check, judge the bytes: a renamed .env or key does not start like a page.
 const HTML_DOCUMENT_START = /^\s*<(?:!doctype\s+html|html)[\s>]/i;
-const formatMib = (bytes: number) => `${(bytes / MIB).toFixed(1)} MiB`;
+// Round up, so a size just over a limit never reads as the limit itself.
+const formatMib = (bytes: number) => `${(Math.ceil((bytes * 10) / MIB) / 10).toFixed(1)} MiB`;
 
 export class HtmlRenderFileError extends Schema.TaggedError<HtmlRenderFileError>()(
   "HtmlRenderFileError",
@@ -56,6 +58,15 @@ export class HtmlRenderFileError extends Schema.TaggedError<HtmlRenderFileError>
 ) {
   override get message(): string {
     return `${this.path} is not a readable HTML document. Pass an absolute path to a regular .html file that starts with <!doctype html> or <html>, or pass html instead.`;
+  }
+}
+
+export class HtmlRenderFileNotFoundError extends Schema.TaggedError<HtmlRenderFileNotFoundError>()(
+  "HtmlRenderFileNotFoundError",
+  { path: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `${this.path} does not exist. Write the file first or fix the path, or pass html instead.`;
   }
 }
 
@@ -115,8 +126,12 @@ export class HtmlRenderViewportHeightError extends Schema.TaggedError<HtmlRender
 
 // Check stylesheets, style attributes, and scripts (which may write either); skip comments whole.
 // Consume unclosed comments, tags, or quotes through EOF to keep every pattern linear.
-const HTML_CSS_SOURCE =
-  /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<script(?=[\s/>])((?:=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*)(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z]((?:=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*)/gi;
+// A start tag's attributes, where a quoted value may hold `>`, as in `media="(width > 400px)"`.
+const TAG_BODY = String.raw`(?:=[\t\n\f\r ]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*`;
+const HTML_CSS_SOURCE = new RegExp(
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<script(?=[\s/>])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])${TAG_BODY}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z](${TAG_BODY})`,
+  "gi",
+);
 // Inside a tag, skip other attributes' quoted values, such as a title that mentions style=.
 // A quote opens a value only right after `=`; an unquoted value such as `it's` or `a="b` runs to a space.
 const TAG_STYLE =
@@ -125,15 +140,15 @@ const TAG_STYLE =
 const SCRIPT_STYLE =
   /<!--[\s\S]*?(?:-->|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi;
 // vb and vmax follow the frame height too; vmin stays, as the frame width caps it.
+const VIEWPORT_HEIGHT_LENGTH = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?[sld]?v(?:h|b|max)(?![\w-])`;
 // The lookbehind skips base64 runs, such as an inlined image that happens to contain "1vh",
 // and identifiers such as `.h-100vmax` or `.h\+100vh`, while signed and scientific-notation lengths still count.
-const VIEWPORT_HEIGHT_UNIT =
-  /(?<![\w.+/\\-])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?[sld]?v(?:h|b|max)(?![\w-])/i;
-// In CSS, skip comments and strings so generated text like `content:"100vh"` passes.
-// Escapes and unquoted url() bodies go first: there a quote or `/*` is plain text.
-// An unclosed string ends at a newline, as CSS ends it there.
+const VIEWPORT_HEIGHT_UNIT = new RegExp(String.raw`(?<![\w.+/\\-])${VIEWPORT_HEIGHT_LENGTH}`, "i");
+// In CSS, skip comments, strings (ended by a newline, as CSS does) and unquoted url() bodies whole,
+// so a length may follow `/`, as in `*/100vh` or `14px/3vh`. Escapes go first, running on
+// through their identifier (`.h\/100vh`): after one, a quote or `/*` is plain text.
 const CSS_VIEWPORT_HEIGHT_UNIT = new RegExp(
-  String.raw`\\[\s\S]|url\((?!\s*["'])[^)]*\)?|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n\f])*"?|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n\f])*'?|(${VIEWPORT_HEIGHT_UNIT.source})`,
+  String.raw`\\[\s\S][\w-]*|url\((?!\s*["'])[^)]*\)?|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n\f])*"?|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n\f])*'?|((?<![\w.+\\-])${VIEWPORT_HEIGHT_LENGTH})`,
   "gi",
 );
 
@@ -144,10 +159,20 @@ const findInCss = (css: string) => {
   return undefined;
 };
 
-// Generated text (`content`) only lives in stylesheets. Attribute values hold HTML character
-// references and scripts hold their own quotes, so neither is parsed as CSS strings.
-const findViewportHeight = (source: string, pattern: RegExp) => {
-  for (const [, ...captures] of source.matchAll(pattern)) {
+// A style attribute is CSS once its character references are decoded.
+const findInStyleAttributes = (tag: string) => {
+  for (const [, ...values] of tag.matchAll(TAG_STYLE)) {
+    for (const css of values) {
+      const found = css === undefined ? undefined : findInCss(decodeHtmlAttribute(css, true));
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+};
+
+// Scripts hold their own quotes, so what they write is not parsed as CSS strings.
+const findInScript = (script: string) => {
+  for (const [, ...captures] of script.matchAll(SCRIPT_STYLE)) {
     for (const css of captures) {
       const found = css === undefined ? undefined : VIEWPORT_HEIGHT_UNIT.exec(css)?.[0];
       if (found !== undefined) return found;
@@ -160,10 +185,9 @@ const rejectViewportHeight = (html: string) => {
   for (const [, scriptTag, script, sheet, tag] of html.matchAll(HTML_CSS_SOURCE)) {
     const found =
       script !== undefined
-        ? (findViewportHeight(scriptTag ?? "", TAG_STYLE) ??
-          findViewportHeight(script, SCRIPT_STYLE))
+        ? (findInStyleAttributes(scriptTag ?? "") ?? findInScript(script))
         : tag !== undefined
-          ? findViewportHeight(tag, TAG_STYLE)
+          ? findInStyleAttributes(tag)
           : findInCss(sheet ?? "");
     if (found !== undefined) return Effect.fail(new HtmlRenderViewportHeightError({ found }));
   }
@@ -215,6 +239,7 @@ export class HtmlRender extends Context.Service<
     ) => Effect.Effect<
       HtmlRenderReference,
       | HtmlRenderFileError
+      | HtmlRenderFileNotFoundError
       | HtmlRenderFileTooLargeError
       | HtmlRenderPrepareError
       | HtmlRenderStoreError
@@ -229,6 +254,7 @@ export class HtmlRender extends Context.Service<
     ) => Effect.Effect<
       HtmlPreview,
       | HtmlRenderFileError
+      | HtmlRenderFileNotFoundError
       | HtmlRenderFileTooLargeError
       | Exclude<HtmlRenderPrepareError, HtmlRenderImagesNotFoundError>
       | PreviewBrowser.PreviewBrowserInstallError
@@ -252,29 +278,41 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   ico: "image/x-icon",
 };
 const IMAGE_EXTENSIONS = Object.keys(IMAGE_MIME_TYPES).join("|");
-const ABSOLUTE_PATH = String.raw`(?:/(?!/)|[a-z]:[\\/])`;
+const ABSOLUTE_PATH = String.raw`(?:file:\/\/(?=\/(?![\\/]))|file:\/\/\/(?=[a-z]:[\\/]))?(?:/(?![\\/])|[a-z]:[\\/])`;
 const LOCAL_IMAGE_PATTERN = new RegExp(
   String.raw`(["'\x60])(${ABSOLUTE_PATH}(?:(?!\1)[^\r\n]){0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#(?:(?!\1)[^\r\n]){0,2048})?\1` +
-    String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\s"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)`,
+    String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\r\n"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)`,
   "gid",
 );
 const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
 const HTML_COMMENT_CONTEXT = new RegExp(
-  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END}[\s\S]*?(?:</\1(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|(<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END})[\s\S]*?(?:</\2(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
   "gi",
 );
+const isStartTag = (source: string) => /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source);
+const HTML_TAG_ATTR = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/g;
+const PLAIN_TEXT_ATTR = /^(?:title|alt|placeholder|aria-label|aria-description)$/i;
+const blank = (source: string) => source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length));
+const blankPlainTextAttrs = (tag: string) =>
+  tag.replace(HTML_TAG_ATTR, (attr, name: string, value: string | undefined) =>
+    value && PLAIN_TEXT_ATTR.test(name) ? attr.slice(0, -value.length) + blank(value) : attr,
+  );
 
-// A path in text content between tags is visible text, never an image reference.
+// A path in text content or a text attribute like `title` is visible text, never an image reference.
 const findLocalImages = (html: string) => {
   const contexts = html.matchAll(HTML_COMMENT_CONTEXT);
   let context = contexts.next().value;
   return Array.from(
-    // Preserve raw text and quoted attributes; blank only comments without shifting offsets.
+    // Blank comments and text attribute values without shifting offsets; keep everything else.
     html
-      .replace(HTML_COMMENT_CONTEXT, (source) =>
+      .replace(HTML_COMMENT_CONTEXT, (source, openTag: string | undefined) =>
         source.startsWith("<!--")
-          ? source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length))
-          : source,
+          ? blank(source)
+          : openTag
+            ? blankPlainTextAttrs(openTag) + source.slice(openTag.length)
+            : isStartTag(source)
+              ? blankPlainTextAttrs(source)
+              : source,
       )
       .matchAll(LOCAL_IMAGE_PATTERN),
   ).flatMap((match) => {
@@ -284,11 +322,9 @@ const findLocalImages = (html: string) => {
     const rawPath = html.slice(start, end);
     while (context && context.index + context[0].length <= start) context = contexts.next().value;
     if (!context || start < context.index) return [];
-    const [source, rawText] = context;
+    const [source, , rawText] = context;
     const path =
-      !rawText &&
-      /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source) &&
-      end <= context.index + source.length
+      !rawText && isStartTag(source) && end <= context.index + source.length
         ? decodeHtmlAttribute(rawPath, true)
         : rawPath;
     return path !== rawPath && isNetworkPath(path) ? [] : [{ start, end, path }];
@@ -296,16 +332,23 @@ const findLocalImages = (html: string) => {
 };
 
 // Inside a JS string literal a Windows path's backslashes are escaped.
-const filePathFor = (reference: string) =>
-  /^[a-z]:/i.test(reference) ? reference.replaceAll("\\\\", "\\") : reference;
+const filePathFor = (reference: string) => {
+  const local = /^file:\/\/\/[a-z]:[\\/]/i.test(reference)
+    ? reference.slice("file:///".length)
+    : /^file:\/\/\/(?![\\/])/i.test(reference)
+      ? reference.slice("file://".length)
+      : reference;
+  return /^[a-z]:/i.test(local) ? local.replaceAll("\\\\", "\\") : local;
+};
 
 // Try the literal path first so raw filesystem strings keep working, then percent-decode URL paths.
 const filePathCandidatesFor = (reference: string) => {
   const literal = filePathFor(reference);
+  if (/^file:/i.test(literal)) return [];
   const decoded = safeDecodeURIComponent(literal);
-  return decoded !== literal && !decoded.includes("\0") && !isNetworkPath(decoded)
-    ? [literal, decoded]
-    : [literal];
+  return [literal, ...(decoded !== literal ? [decoded] : [])].filter(
+    (candidate) => !candidate.includes("\0") && !isNetworkPath(candidate),
+  );
 };
 
 const dataUriPrefix = (path: string) =>
@@ -553,11 +596,27 @@ const make = Effect.gen(function* () {
 
   const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (filePath: string) {
     const unreadable = new HtmlRenderFileError({ path: filePath });
-    if (!path.isAbsolute(filePath) || isNetworkPath(filePath)) return yield* unreadable;
+    const [primary, fallback] = filePathCandidatesFor(filePath).filter((candidate) =>
+      path.isAbsolute(candidate),
+    );
+    if (primary === undefined) return yield* unreadable;
     // Check the resolved file, so a symlink named .html cannot reach another file.
-    const realPath = yield* fileSystem
-      .realPath(filePath)
-      .pipe(Effect.mapError((cause) => new HtmlRenderFileError({ path: filePath, cause })));
+    const realPath = yield* fileSystem.realPath(primary).pipe(
+      Effect.catchIf(
+        (cause) =>
+          fallback !== undefined &&
+          (cause.reason._tag === "NotFound" ||
+            (cause.reason._tag === "Unknown" &&
+              Predicate.hasProperty(cause.reason.cause, "code") &&
+              cause.reason.cause.code === "ENAMETOOLONG")),
+        () => fileSystem.realPath(fallback!),
+      ),
+      Effect.mapError((cause) =>
+        cause.reason._tag === "NotFound"
+          ? new HtmlRenderFileNotFoundError({ path: filePath, cause })
+          : new HtmlRenderFileError({ path: filePath, cause }),
+      ),
+    );
     if (!HTML_FILE_EXTENSION.test(realPath) || (yield* isServerInternalPath(realPath))) {
       return yield* unreadable;
     }

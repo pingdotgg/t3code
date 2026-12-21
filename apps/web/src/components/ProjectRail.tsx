@@ -1,3 +1,4 @@
+import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { LayoutGridIcon, PlusIcon, XIcon } from "lucide-react";
 import { T, msg, useGT, useMessages } from "gt-react";
@@ -18,7 +19,7 @@ import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
 import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "./ui/popover";
-import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 type RailEntry = ProjectRailEntry<SidebarProjectSnapshot>;
 
@@ -48,7 +49,7 @@ function railTooltip(
   return parts.join(" · ");
 }
 
-interface ProjectRailProps {
+export interface ProjectRailProps {
   readonly entries: readonly RailEntry[];
   readonly machineByEnvironmentId?: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
   readonly visibleProjectKeys: ReadonlySet<string>;
@@ -94,6 +95,10 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
   );
   const moreLabel = gt`All projects on ${{ environmentLabel }}`;
   const machineTooltip = `${environmentLabel} · ${gt`Show/hide projects`}${offline ? gt` · offline` : ""}`;
+  const machineTooltipLabel =
+    machineTooltip +
+    (hidden.length ? gt` · ${{ count: hidden.length }} hidden` : "") +
+    (hiddenSelected.length ? gt` · ${{ count: hiddenSelected.length }} selected` : "");
   const filtered = entries.filter((entry) =>
     `${entry.group.displayName} ${entry.group.workspaceRoot}`
       .toLowerCase()
@@ -116,48 +121,44 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
           if (!next) setQuery("");
         }}
       >
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <PopoverTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={moreLabel}
-                    aria-pressed={hiddenSelected.length > 0}
-                    className="group relative flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    <span
-                      className={cn(
-                        "flex h-6 w-8 items-center justify-center rounded-md border border-sidebar-border bg-sidebar-row-hover text-sidebar-muted-foreground group-hover:border-sidebar-muted-foreground/60 group-hover:text-sidebar-foreground",
-                        open && "border-sidebar-muted-foreground/60 text-sidebar-foreground",
-                        offline && "border-dashed opacity-50",
-                      )}
-                    >
-                      <EnvironmentMachineIcon kind={machineKind} className="size-4" aria-hidden />
-                    </span>
-                    {hiddenSelected.length > 0 ? (
-                      <span
-                        className="absolute bottom-0 left-1/2 h-0.5 w-3 -translate-x-1/2 rounded-full bg-info"
-                        aria-hidden
-                      />
-                    ) : null}
-                    {hiddenAttention ? (
-                      <span className="absolute -right-0.5 -bottom-0.5">
-                        <ActivityDot activity="attention" />
-                      </span>
-                    ) : null}
-                  </button>
-                }
-              />
-            }
-          />
-          <TooltipPopup side="right">
-            {machineTooltip}
-            {hidden.length ? gt` · ${{ count: hidden.length }} hidden` : ""}
-            {hiddenSelected.length ? gt` · ${{ count: hiddenSelected.length }} selected` : ""}
-          </TooltipPopup>
-        </Tooltip>
+        <SharedTooltipTrigger
+          side="right"
+          disabled={open}
+          label={machineTooltipLabel}
+          render={
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={moreLabel}
+                  aria-pressed={hiddenSelected.length > 0}
+                  className="group relative flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-ring"
+                />
+              }
+            />
+          }
+        >
+          <span
+            className={cn(
+              "flex h-6 w-8 items-center justify-center rounded-md border border-sidebar-border bg-sidebar-row-hover text-sidebar-muted-foreground group-hover:border-sidebar-muted-foreground/60 group-hover:text-sidebar-foreground",
+              open && "border-sidebar-muted-foreground/60 text-sidebar-foreground",
+              offline && "border-dashed opacity-50",
+            )}
+          >
+            <EnvironmentMachineIcon kind={machineKind} className="size-4" aria-hidden />
+          </span>
+          {hiddenSelected.length > 0 ? (
+            <span
+              className="absolute bottom-0 left-1/2 h-0.5 w-3 -translate-x-1/2 rounded-full bg-info"
+              aria-hidden
+            />
+          ) : null}
+          {hiddenAttention ? (
+            <span className="absolute -right-0.5 -bottom-0.5">
+              <ActivityDot activity="attention" />
+            </span>
+          ) : null}
+        </SharedTooltipTrigger>
         <PopoverPopup
           side="right"
           align="start"
@@ -221,7 +222,11 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
               {filtered.map((entry) => {
                 const content = (
                   <>
-                    <ProjectFavicon project={entry.group} className="size-5 shrink-0" />
+                    <ProjectFavicon
+                      project={entry.group}
+                      fallbackProjects={groupIconFallbacks(entry.group.memberProjects, entry.group)}
+                      className="size-5 shrink-0"
+                    />
                     <span className="min-w-0 flex-1 text-left">
                       <span className="block truncate text-sm">{entry.group.displayName}</span>
                       <span className="block truncate text-xs text-muted-foreground">
@@ -265,37 +270,68 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
             ? null
             : (input.activityByProjectKey.get(entry.key) ?? null);
           const selection = input.selectionByProjectKey.get(entry.key);
-          return (
-            <Tooltip key={entry.group.projectKey}>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={railTooltip(entry, activity, resolve)}
-                    aria-pressed={selection !== undefined}
-                    disabled={entry.offline}
-                    onClick={(event) =>
-                      input.onOpenGroup(entry, event.shiftKey || event.metaKey || event.ctrlKey)
-                    }
-                    onContextMenu={(event) => {
-                      event.preventDefault();
-                      input.onGroupContextMenu(entry, { x: event.clientX, y: event.clientY });
-                    }}
-                    className={cn(
-                      "relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors hover:bg-sidebar-row-hover focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent",
-                      selection === "single" && "ring-2 ring-primary",
-                      selection === "multi" && "ring-2 ring-info",
-                    )}
-                  >
-                    <ProjectFavicon project={entry.group} className="size-5" />
-                    <span className="absolute -right-0.5 -bottom-0.5">
-                      <ActivityDot activity={activity} />
-                    </span>
-                  </button>
-                }
+          const tooltipLabel = railTooltip(entry, activity, resolve);
+          const buttonClassName = cn(
+            "relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors hover:bg-sidebar-row-hover focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent",
+            selection === "single" && "ring-2 ring-primary",
+            selection === "multi" && "ring-2 ring-info",
+          );
+          const iconContent = (
+            <>
+              <ProjectFavicon
+                project={entry.group}
+                fallbackProjects={groupIconFallbacks(entry.group.memberProjects, entry.group)}
+                className="size-5"
               />
-              <TooltipPopup side="right">{railTooltip(entry, activity, resolve)}</TooltipPopup>
-            </Tooltip>
+              <span className="absolute -right-0.5 -bottom-0.5">
+                <ActivityDot activity={activity} />
+              </span>
+            </>
+          );
+          if (entry.offline) {
+            return (
+              <SharedTooltipTrigger
+                key={entry.group.projectKey}
+                side="right"
+                disabled={false}
+                label={tooltipLabel}
+                render={<span className="inline-flex" />}
+              >
+                <button
+                  type="button"
+                  aria-label={tooltipLabel}
+                  aria-pressed={selection !== undefined}
+                  disabled
+                  className={buttonClassName}
+                >
+                  {iconContent}
+                </button>
+              </SharedTooltipTrigger>
+            );
+          }
+          return (
+            <SharedTooltipTrigger
+              key={entry.group.projectKey}
+              side="right"
+              label={tooltipLabel}
+              render={
+                <button
+                  type="button"
+                  aria-label={tooltipLabel}
+                  aria-pressed={selection !== undefined}
+                  onClick={(event) =>
+                    input.onOpenGroup(entry, event.shiftKey || event.metaKey || event.ctrlKey)
+                  }
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    input.onGroupContextMenu(entry, { x: event.clientX, y: event.clientY });
+                  }}
+                  className={buttonClassName}
+                />
+              }
+            >
+              {iconContent}
+            </SharedTooltipTrigger>
           );
         })}
     </div>
@@ -311,55 +347,47 @@ export const ProjectRail = memo(function ProjectRail(input: ProjectRailProps) {
     machines.set(entry.environmentId, entries);
   }
   return (
-    <TooltipProvider>
-      <nav
-        aria-label={gt`Projects`}
-        data-slot="project-rail"
-        className="flex w-[52px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-sidebar-border py-2 [scrollbar-width:none]"
+    <nav
+      aria-label={gt`Projects`}
+      data-slot="project-rail"
+      className="flex w-[52px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-sidebar-border py-2 [scrollbar-width:none]"
+    >
+      <SharedTooltipTrigger
+        side="right"
+        label={<T>All projects</T>}
+        render={
+          <button
+            type="button"
+            aria-label={gt`All projects`}
+            aria-pressed={input.allProjectsSelected}
+            onClick={input.onOpenAllProjects}
+            className={cn(
+              "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:outline-ring",
+              input.allProjectsSelected && "ring-2 ring-primary",
+            )}
+          />
+        }
       >
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                aria-label={gt`All projects`}
-                aria-pressed={input.allProjectsSelected}
-                onClick={input.onOpenAllProjects}
-                className={cn(
-                  "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:outline-ring",
-                  input.allProjectsSelected && "ring-2 ring-primary",
-                )}
-              >
-                <LayoutGridIcon className="size-4" aria-hidden />
-              </button>
-            }
+        <LayoutGridIcon className="size-4" aria-hidden />
+      </SharedTooltipTrigger>
+      {[...machines].map(([id, entries]) => (
+        <ProjectRailMachine key={id} {...input} entries={entries} />
+      ))}
+      <div className="flex-1" aria-hidden />
+      <SharedTooltipTrigger
+        side="right"
+        label={<T>Add project</T>}
+        render={
+          <button
+            type="button"
+            aria-label={gt`Add project`}
+            onClick={input.onAddProject}
+            className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-dashed border-sidebar-border text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:outline-ring"
           />
-          <TooltipPopup side="right">
-            <T>All projects</T>
-          </TooltipPopup>
-        </Tooltip>
-        {[...machines].map(([id, entries]) => (
-          <ProjectRailMachine key={id} {...input} entries={entries} />
-        ))}
-        <div className="flex-1" aria-hidden />
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                aria-label={gt`Add project`}
-                onClick={input.onAddProject}
-                className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-dashed border-sidebar-border text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <PlusIcon className="size-4" aria-hidden />
-              </button>
-            }
-          />
-          <TooltipPopup side="right">
-            <T>Add project</T>
-          </TooltipPopup>
-        </Tooltip>
-      </nav>
-    </TooltipProvider>
+        }
+      >
+        <PlusIcon className="size-4" aria-hidden />
+      </SharedTooltipTrigger>
+    </nav>
   );
 });

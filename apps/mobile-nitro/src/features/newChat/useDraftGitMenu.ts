@@ -139,6 +139,7 @@ export function useDraftGitMenu(
       onAction: () => {},
       onDismiss: () => clearTimeout(toastTimer),
     });
+    // oxlint-disable-next-line react/globals -- one toast shows app-wide, so its hide timer is module state; this runs in the menu action handler, not during render
     toastTimer = setTimeout(hideToast, 5_000);
   };
 

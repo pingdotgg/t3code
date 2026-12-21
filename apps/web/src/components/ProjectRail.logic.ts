@@ -1,5 +1,15 @@
-import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ScopedProjectRef,
+  SidebarThreadSortOrder,
+} from "@t3tools/contracts";
 import { machineScopedProjectKey } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  effectiveSnoozed,
+  type ThreadSnoozeShell,
+} from "@t3tools/client-runtime/state/thread-settled";
+import { sortThreads, type ThreadSortInput } from "@t3tools/client-runtime/state/thread-sort";
 import {
   activeMachineProject,
   type SidebarProjectSnapshot,
@@ -249,4 +259,42 @@ export function resolveAdjacentProjectKey(input: {
   }
   const offset = input.direction === "next" ? 1 : -1;
   return input.projectKeys[(currentIndex + offset + count) % count] ?? null;
+}
+
+export interface ProjectRailNavigableThread extends ThreadSortInput, ThreadSnoozeShell {
+  readonly id: string;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly archivedAt: string | null;
+  readonly deletedAt: string | null;
+  readonly settledOverride?: "settled" | "active" | null | undefined;
+}
+
+/**
+ * Picks the latest openable top-level thread for a project clicked or cycled in
+ * the rail. Expects `visibleThreads` to already exclude subagents, side chats,
+ * delegated child threads, workflow steps, and departed handoff copies; also
+ * skips settled and snoozed threads to match Command Palette project open.
+ */
+export function selectRailTargetThread<T extends ProjectRailNavigableThread>(input: {
+  readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
+  readonly visibleThreads: ReadonlyArray<T>;
+  readonly sortOrder: SidebarThreadSortOrder;
+  readonly now?: string;
+}): T | null {
+  const memberProjectKeys = new Set(
+    input.memberProjectRefs.map(
+      (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
+    ),
+  );
+  const now = input.now ?? new Date().toISOString();
+  const candidates = input.visibleThreads.filter(
+    (thread) =>
+      thread.archivedAt === null &&
+      thread.deletedAt === null &&
+      thread.settledOverride !== "settled" &&
+      !effectiveSnoozed(thread, { now }) &&
+      memberProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
+  );
+  return sortThreads(candidates, input.sortOrder)[0] ?? null;
 }

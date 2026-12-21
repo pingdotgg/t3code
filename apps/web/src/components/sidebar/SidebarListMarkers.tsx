@@ -80,6 +80,7 @@ export function SidebarDragBoundary(props: {
   label: string;
   visible: boolean;
   isDropTarget: boolean;
+  anchorBottom?: boolean;
 }) {
   return (
     <SortableSidebarMarker
@@ -88,7 +89,7 @@ export function SidebarDragBoundary(props: {
       className={cn(
         "pointer-events-none relative mx-0.5 -mb-px",
         props.visible ? "h-6" : "h-0",
-        props.marker === "pinned-divider" && "mt-auto",
+        props.marker === "pinned-divider" && props.anchorBottom !== false && "mt-auto",
       )}
     >
       {props.visible ? (

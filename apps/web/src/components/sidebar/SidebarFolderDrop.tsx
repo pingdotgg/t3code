@@ -17,8 +17,12 @@ import { stackedThreadToast } from "../ui/toastHelpers";
 
 const isActivationPlatform = Schema.is(DesktopAppActivationPlatform);
 
+// React bubbles events from portals (an open menu, a dialog) through this zone
+// even though they sit outside it on screen, so only count drags over the sidebar.
 function isFileDrag(event: DragEvent) {
-  return event.dataTransfer.types.includes("Files");
+  return (
+    event.dataTransfer.types.includes("Files") && event.currentTarget.contains(event.target as Node)
+  );
 }
 
 /**
@@ -27,7 +31,12 @@ function isFileDrag(event: DragEvent) {
  * this zone then stays hidden and only picks up folders from the drop.
  * Browsers expose no absolute paths, so only the desktop app can add them.
  */
-export function SidebarFolderDrop(props: { children: ReactNode }) {
+export function SidebarFolderDrop(props: {
+  children: ReactNode;
+  header?: ReactNode;
+  rail?: ReactNode;
+  footer?: ReactNode;
+}) {
   const gt = useGT();
   const [isActive, setIsActive] = useState(false);
   const openLocalWorkspace = useOpenLocalWorkspace();
@@ -119,7 +128,16 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
         }
       }}
     >
-      {props.children}
+      {props.header}
+      {props.rail ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-row">
+          {props.rail}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">{props.children}</div>
+        </div>
+      ) : (
+        props.children
+      )}
+      {props.footer}
       {isActive ? (
         <div
           aria-hidden

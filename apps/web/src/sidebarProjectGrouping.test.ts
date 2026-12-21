@@ -7,7 +7,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildSidebarProjectSnapshots,
+  filterSidebarProjectScopeKeysByEnvironment,
   resolveScopedProjectGroups,
+  resolveSidebarProjectScope,
   resolveSidebarProjectScopeKeys,
   toggleSidebarProjectScope,
   logicalSidebarProjectKey,
@@ -149,4 +151,49 @@ it("toggles a machine covered by a repository filter and preserves other project
   ]);
   expect(toggleSidebarProjectScope(["other", local, remote], group)).toEqual(["other"]);
   expect(logicalSidebarProjectKey(local)).toBe(group.projectKey);
+  // Expanding a logical scratch filter ignores machines not shown in the rail.
+  expect(
+    toggleSidebarProjectScope(
+      [group.projectKey],
+      group,
+      localEnvironmentId,
+      new Set([localEnvironmentId]),
+    ),
+  ).toEqual([]);
+});
+
+describe("resolveSidebarProjectScope and environment filter with machine-scoped keys", () => {
+  it("resolves scopedProjectKeys for a single machine when given a machine-scoped key", () => {
+    const key = machineScopedProjectKey("\0no-project", remoteEnvironmentId);
+    const scope = resolveSidebarProjectScope({
+      groups: groups(),
+      keys: [key],
+      canClearMissingScope: true,
+      primaryEnvironmentId: localEnvironmentId,
+      resolveEnvironmentLabel: (environmentId) =>
+        environmentId === remoteEnvironmentId ? "Remote box" : "This Mac",
+    });
+    expect(scope.projectScopeKeys).toEqual([key]);
+    expect(scope.projectGroups).toHaveLength(1);
+    expect(scope.projectGroups[0]?.displayName).toBe("No project · Remote box");
+    expect([...(scope.scopedProjectKeys ?? [])]).toEqual([`${remoteEnvironmentId}:scratch-remote`]);
+  });
+
+  it("drops a machine-scoped key only when its machine is excluded by the environment filter", () => {
+    const localKey = machineScopedProjectKey("\0no-project", localEnvironmentId);
+    const remoteKey = machineScopedProjectKey("\0no-project", remoteEnvironmentId);
+    const settings = {
+      sidebarProjectGroupingMode: "repository" as const,
+      sidebarProjectGroupingOverrides: {},
+    };
+    expect(
+      filterSidebarProjectScopeKeysByEnvironment({
+        groups: groups(),
+        environmentIds: [localEnvironmentId, remoteEnvironmentId],
+        keys: [localKey, remoteKey],
+        settings,
+        excludedEnvironmentIds: new Set([remoteEnvironmentId]),
+      }),
+    ).toEqual([localKey]);
+  });
 });
