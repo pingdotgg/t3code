@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Option from "effect/Option";
@@ -139,6 +140,8 @@ const FILTERED_LIST_READS = 5;
 
 // Host reads spawn CLIs and hit low quotas; briefly share results and identical in-flight reads.
 const LIST_CACHE_TTL = Duration.seconds(30);
+/** From the signal of a refresh until its client asks again, also on a slow line. */
+const ASKED_TWICE_WITHIN_MS = 2_000;
 const DETAIL_CACHE_TTL = Duration.seconds(60);
 const MERGED_DETAIL_CACHE_TTL = Duration.minutes(10);
 const detailTimeToLive = (state: PullRequestState | undefined) =>
@@ -909,8 +912,12 @@ const make = Effect.gen(function* () {
     repository: ref.repository,
     number: ref.number,
   });
+  let clientRefreshAt = Number.NEGATIVE_INFINITY;
   const emitRefresh = (scope?: PullRequestRefreshScope, reason?: PullRequestRefreshReason) =>
     Effect.suspend(() => {
+      // Nobody waits for the answer of a turn, so nobody asks twice after one.
+      if (reason !== "turn" && reason !== "turn-pushed")
+        clientRefreshAt = clock.currentTimeMillisUnsafe();
       const event: PullRequestRefreshEvent = {
         revision: ++refreshSequence,
         streamId: refreshStreamId,
@@ -3848,6 +3855,32 @@ const make = Effect.gen(function* () {
           stackUncached(input, options),
         );
 
+  /**
+   * For what a client that refreshes asks twice: on the signal, and again when its request is
+   * answered, after it canceled the first. A cached read stops with its last reader, but the host has
+   * charged for it by then, so right after a refresh it waits a moment for the second question.
+   */
+  const getAskedTwice = <A, E, R>(cache: Cache.Cache<string, A, E, R>, keyOf: () => string) =>
+    Effect.suspend(() => {
+      const key = keyOf();
+      const read = Cache.get(cache, key);
+      const comesAgain = () =>
+        clock.currentTimeMillisUnsafe() - clientRefreshAt < ASKED_TWICE_WITHIN_MS &&
+        keyOf() === key;
+      if (!comesAgain()) return read;
+      return Effect.uninterruptibleMask((restore) =>
+        Effect.flatMap(Effect.forkIn(read, scope, { startImmediately: true }), (waiting) =>
+          restore(Fiber.join(waiting)).pipe(
+            Effect.onInterrupt(() =>
+              comesAgain()
+                ? Fiber.interrupt(waiting).pipe(Effect.delay("100 millis"), Effect.forkIn(scope))
+                : Fiber.interrupt(waiting),
+            ),
+          ),
+        ),
+      );
+    });
+
   const listCache = yield* Cache.makeWith(
     (key: string) => {
       const [
@@ -3896,8 +3929,8 @@ const make = Effect.gen(function* () {
           : Duration.zero,
     },
   );
-  const list: PullRequestService["Service"]["list"] = (input) => {
-    const key = JSON.stringify([
+  const listKey = (input: PullRequestListInput) =>
+    JSON.stringify([
       listingsEpoch,
       input.state,
       input.involvement ?? null,
@@ -3921,11 +3954,13 @@ const make = Effect.gen(function* () {
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
     ]);
+  const list: PullRequestService["Service"]["list"] = (input) => {
+    const read = getAskedTwice(listCache, () => listKey(input));
     // A replacement reader can join a lookup still finishing its previous reader's cancellation.
-    return Cache.get(listCache, key).pipe(
+    return read.pipe(
       Effect.catchCauseIf(
         (cause) => Cause.hasInterruptsOnly(cause),
-        (_cause) => Cache.get(listCache, key),
+        (_cause) => read,
       ),
     );
   };
@@ -4150,7 +4185,7 @@ const make = Effect.gen(function* () {
   const detail: PullRequestService["Service"]["detail"] = (input) => {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
-    const read = Cache.get(detailCache, key).pipe(
+    const read = getAskedTwice(detailCache, () => refCacheKey(input)).pipe(
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
@@ -4257,8 +4292,9 @@ const make = Effect.gen(function* () {
   };
   const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
     if (typeof mode === "object") return activityUncached(input, mode);
-    const key = refCacheKey(input);
-    return Cache.get(mode === "conversation" ? conversationCache : activityCache, key);
+    return getAskedTwice(mode === "conversation" ? conversationCache : activityCache, () =>
+      refCacheKey(input),
+    );
   };
 
   const diffCache = yield* Cache.makeWith(
@@ -4456,11 +4492,11 @@ const make = Effect.gen(function* () {
       }
     }
     if (missing.size === 0) return { stats: held };
-    const key = statsBatchKey(missing.values());
-    const { result, at } = yield* Cache.get(listStatsCache, key).pipe(
+    const read = getAskedTwice(listStatsCache, () => statsBatchKey(missing.values()));
+    const { result, at } = yield* read.pipe(
       Effect.catchCauseIf(
         (cause) => Cause.hasInterruptsOnly(cause),
-        (_cause) => Cache.get(listStatsCache, key),
+        (_cause) => read,
       ),
     );
     for (const [key, ref] of missing) {

@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -1535,6 +1536,61 @@ it.effect("routes Azure reads and writes through the requested organization's ch
     yield* service.summary(reference, { recoverTransientFailure: false });
     yield* service.runAction({ ...reference, action: "merge" });
     assert.deepStrictEqual(seen, ["read /org-b web", "write /org-b web", "read /org-b web"]);
+  }),
+);
+
+it.effect("right after a refresh a question asked again joins the list read just canceled", () =>
+  Effect.gen(function* () {
+    const started = yield* Queue.unbounded<void>();
+    const answer = yield* Deferred.make<void>();
+    let hostCalls = 0;
+    let stopped = 0;
+    const hostCall = Effect.sync(() => void hostCalls++).pipe(
+      Effect.andThen(Queue.offer(started, undefined)),
+      Effect.andThen(Deferred.await(answer)),
+      Effect.onInterrupt(() => Effect.sync(() => void stopped++)),
+    );
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: () =>
+            Effect.as(hostCall, { items: [], truncated: false, continues: false }),
+          linkChangeRequestStack: () => Effect.as(hostCall, null),
+        }),
+      ],
+    });
+    const read = Effect.suspend(() => service.list({ state: "open" }));
+    const refresh = service.invalidate({}, { notifyReaders: true });
+    const cancel = Effect.fnUntraced(function* <A, E>(
+      call: Effect.Effect<A, E>,
+      before: Effect.Effect<void> = Effect.void,
+    ) {
+      const reader = yield* Effect.forkScoped(call);
+      yield* Queue.take(started);
+      yield* before;
+      yield* Fiber.interrupt(reader);
+      return { hostCalls, stopped };
+    });
+    // Without a refresh, also after a turn, nobody asks again, so the read stops with its reader.
+    yield* service.refreshAfterTurn("p1" as ProjectId);
+    assert.deepStrictEqual(yield* cancel(read), { hostCalls: 1, stopped: 1 });
+    yield* refresh;
+    // Nobody can join a write, or a read from before a newer refresh.
+    const write = service.linkStack({
+      projectId: "p1" as ProjectId,
+      repository: "acme/web",
+      number: 1,
+    });
+    assert.deepStrictEqual(yield* cancel(write), { hostCalls: 2, stopped: 2 });
+    assert.deepStrictEqual(yield* cancel(read, refresh), { hostCalls: 3, stopped: 3 });
+
+    assert.deepStrictEqual(yield* cancel(read), { hostCalls: 4, stopped: 3 });
+    const again = yield* Effect.forkScoped(read, { startImmediately: true });
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.succeed(answer, undefined);
+    assert.deepStrictEqual((yield* Fiber.join(again)).entries, []);
+    assert.deepStrictEqual({ hostCalls, stopped }, { hostCalls: 4, stopped: 3 });
   }),
 );
 
