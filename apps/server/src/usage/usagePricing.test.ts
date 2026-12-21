@@ -354,6 +354,61 @@ describe("usage pricing", () => {
     );
   });
 
+  it("prefers a first-party alias_of rate over a reseller's bare name without overriding explicit or direct first-party rates", () => {
+    const resellers = {
+      "fireworks_ai/accounts/fireworks/routers/kimi-latest": rate(2e-6, 2e-7),
+      "fireworks_ai/accounts/fireworks/routers/minimax-latest": rate(3e-7, 6e-8),
+      "azure_ai/kimi-latest": { alias_of: "azure_ai/kimi-k3" },
+      "azure_ai/kimi-k3": rate(4e-6, 4e-7),
+      "explicit-bare": rate(9e-6, 9e-7),
+      "fireworks_ai/routers/loop": rate(2e-6, 2e-7),
+    };
+    const makers = {
+      "moonshot/kimi-latest": { alias_of: "moonshot/kimi-k3" },
+      "moonshot/kimi-k3": {
+        ...rate(3e-6, 3e-7),
+        cache_creation_input_token_cost: 3e-6,
+        cache_creation_input_token_cost_above_1hr: 6e-6,
+      },
+      "minimax/minimax-latest": { alias_of: "minimax/MiniMax-M3" },
+      "minimax/MiniMax-M3": {
+        ...rate(3e-7, 6e-8),
+        input_cost_per_token_above_512k_tokens: 6e-7,
+        output_cost_per_token_above_512k_tokens: 2.4e-6,
+        cache_read_input_token_cost_above_512k_tokens: 1.2e-7,
+      },
+      "moonshot/explicit-bare": { alias_of: "moonshot/kimi-k3" },
+      "moonshot/direct-model": rate(5e-6, 5e-7),
+      "zai/direct-model": { alias_of: "zai/glm-5.3" },
+      "zai/glm-5.3": rate(1.4e-6, 2.6e-7),
+      "moonshot/loop": { alias_of: "moonshot/loop-next" },
+      "moonshot/loop-next": { alias_of: "moonshot/loop" },
+    };
+
+    for (const document of [
+      { ...resellers, ...makers },
+      { ...makers, ...resellers },
+    ]) {
+      const table = parseRateTable(document);
+      expect(lookupRate(table, "kimi-latest")).toEqual(lookupRate(table, "moonshot/kimi-k3"));
+      expect(lookupRate(table, "minimax-latest")).toEqual(lookupRate(table, "minimax/MiniMax-M3"));
+      expect(lookupRate(table, "explicit-bare")?.inputCostPerToken).toBe(9e-6);
+      expect(lookupRate(table, "direct-model")).toEqual(lookupRate(table, "moonshot/direct-model"));
+      expect(lookupRate(table, "loop")).toEqual(lookupRate(table, "fireworks_ai/routers/loop"));
+    }
+
+    const conflicting = parseRateTable({
+      "fireworks_ai/routers/shared": rate(2e-6, 2e-7),
+      "moonshot/shared": { alias_of: "moonshot/a" },
+      "moonshot/a": rate(3e-6, 3e-7),
+      "zai/shared": { alias_of: "zai/b" },
+      "zai/b": rate(4e-6, 4e-7),
+    });
+    expect(lookupRate(conflicting, "shared")).toEqual(
+      lookupRate(conflicting, "fireworks_ai/routers/shared"),
+    );
+  });
+
   it("prices a bare name at the model maker's rate when a reseller marks it up", () => {
     const reseller = { "kyma/gemini-4-argon": rate(5.4e-6) };
     const makers = {

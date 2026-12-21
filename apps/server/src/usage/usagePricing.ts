@@ -198,9 +198,10 @@ export function parseRateTable(document: unknown): RateTable {
       contextTiers: readContextTiers(entry, standard),
     });
   }
-  addBareNames(table);
+  const resellerBareNames = addBareNames(table);
 
-  // Aliases come after priced entries so they cannot void or replace a bare name a priced entry already supplies.
+  // Aliases come after priced entries so they cannot void or replace an explicit bare name or
+  // direct first-party rate; a first-party alias_of still beats a reseller-derived bare name.
   const aliases = new Map<string, ModelRate>();
   for (const [key, target] of aliasTargets) {
     if (table.has(key)) continue;
@@ -216,18 +217,23 @@ export function parseRateTable(document: unknown): RateTable {
     }
   }
   for (const [key, rate] of aliases) table.set(key, rate);
-  addBareNames(table);
+  addBareNames(table, resellerBareNames);
 
   return table;
 }
 
-function addBareNames(table: Map<string, ModelRate>) {
+function addBareNames(
+  table: Map<string, ModelRate>,
+  replaceable?: ReadonlySet<string>,
+): Set<string> {
+  const addedResellerNames = new Set<string>();
   const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
   for (const [key, rate] of table) {
     const slash = key.indexOf("/");
     const alias = slash === -1 ? bedrockBaseModelName(key) : bareModelName(key);
-    if (alias.length === 0 || alias === key || table.has(alias)) continue;
+    if (alias.length === 0 || alias === key) continue;
     const firstParty = slash !== -1 && FIRST_PARTY_PROVIDERS.has(key.slice(0, slash));
+    if (table.has(alias) && !(firstParty && replaceable?.has(alias))) continue;
     const held = aliasCandidates.get(alias);
     if (held === undefined || (firstParty && !held.firstParty)) {
       aliasCandidates.set(alias, { rate, firstParty });
@@ -235,9 +241,12 @@ function addBareNames(table: Map<string, ModelRate>) {
       aliasCandidates.set(alias, { rate: mergeAliasRate(held.rate, rate), firstParty });
     }
   }
-  for (const [alias, { rate }] of aliasCandidates) {
-    if (rate !== null) table.set(alias, rate);
+  for (const [alias, { rate, firstParty }] of aliasCandidates) {
+    if (rate === null) continue;
+    table.set(alias, rate);
+    if (!firstParty) addedResellerNames.add(alias);
   }
+  return addedResellerNames;
 }
 
 function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
