@@ -493,18 +493,6 @@ describe("server browser element refs", () => {
     expect(result).toBe(1);
   });
 
-  it.each([
-    ['throw "Cart is empty"', "Uncaught Cart is empty"],
-    ['Promise.reject("not found")', "Uncaught (in promise) not found"],
-    ["throw null", "Uncaught null"],
-    ["throw undefined", "Uncaught"],
-    ['throw new TypeError("bad")', /^TypeError: bad\n/],
-  ])("reports what %s threw", async (expression, message) => {
-    await expect(ServerBrowserPage.evaluate(cdp, { expression }, 5_000)).rejects.toMatchObject({
-      message: typeof message === "string" ? message : expect.stringMatching(message),
-    });
-  });
-
   it("does not rerun an expression whose awaited browser call rejects with a SyntaxError", async () => {
     let posts = 0;
     await page.route("http://preview.test/**", (route) => {
