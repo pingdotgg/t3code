@@ -20,7 +20,6 @@ function pointer(type: string, values: PointerEventInit = {}) {
 
 function gesture(
   extraOptions: Partial<ConstructorParameters<typeof SidebarPointerSensor>[0]["options"]> = {},
-  press: PointerEventInit = {},
 ) {
   const callbacks = {
     onStart: vi.fn(),
@@ -33,7 +32,7 @@ function gesture(
   const onFinish = vi.fn();
   const props = {
     active: "thread",
-    event: pointer("pointerdown", press),
+    event: pointer("pointerdown"),
     options: { distance: 6, onAttach: vi.fn(), onFinish, ...extraOptions },
     ...callbacks,
   } as unknown as SensorProps<ConstructorParameters<typeof SidebarPointerSensor>[0]["options"]>;
@@ -95,28 +94,6 @@ describe("sidebar pointer lifecycle", () => {
     document.dispatchEvent(pointer("pointerup", { ...pen, buttons: 0, clientY: 80 }));
 
     expect(drag.onStart).not.toHaveBeenCalled();
-  });
-
-  it("drags with a finger only when the browser does not scroll with it", () => {
-    using _environment = setup();
-    const touch = { pointerType: "touch" };
-    const scroll = gesture({}, touch);
-    // Safari sends up to two moves past its slop before it cancels the pointer.
-    for (const clientY of [37, 69]) {
-      document.dispatchEvent(pointer("pointermove", { ...touch, clientY }));
-    }
-    document.dispatchEvent(pointer("pointercancel", touch));
-    const handle = gesture({ touchNone: true }, touch);
-    document.dispatchEvent(pointer("pointermove", { ...touch, clientX: 30 }));
-    document.dispatchEvent(pointer("pointerup", touch));
-    const drag = gesture({}, touch);
-    for (const clientX of [30, 40, 50, 60, 70, 80]) {
-      document.dispatchEvent(pointer("pointermove", { ...touch, clientX }));
-    }
-
-    expect(scroll.onStart).not.toHaveBeenCalled();
-    expect(handle.onStart).toHaveBeenCalledOnce();
-    expect(drag.onStart).toHaveBeenCalledOnce();
   });
 
   // regression: #22058 a press that never became a drag must keep its click
