@@ -79,6 +79,33 @@ describe("injectHtmlRenderBootstrap", () => {
       expect(injectedBeforeHead.match(/charset/g)).toHaveLength(1);
     },
   );
+
+  it("ignores markup examples inside quoted attributes on custom elements", () => {
+    const withMetaAttr = `<title-bar data-template='<meta charset="utf-8"><meta name="viewport" content="width=1">'></title-bar>`;
+    const injectedMeta = injectHtmlRenderBootstrap(withMetaAttr);
+    expect(injectedMeta.startsWith("<!doctype html><head>")).toBe(true);
+    expect(injectedMeta).toContain(
+      '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
+    );
+    expect(injectedMeta.endsWith(withMetaAttr)).toBe(true);
+
+    const withHeadAttr = `<title-bar data-example="<head>">App</title-bar>`;
+    const injectedHead = injectHtmlRenderBootstrap(withHeadAttr);
+    expect(injectedHead.startsWith("<!doctype html><head>")).toBe(true);
+    expect(injectedHead.endsWith(withHeadAttr)).toBe(true);
+
+    const withRawTagAttr = `<!doctype html><html><head><title-bar data-x="<style>">App</title-bar><meta name="viewport" content="width=1"></head><body>Hi</body></html>`;
+    const injectedRaw = injectHtmlRenderBootstrap(withRawTagAttr);
+    expect(injectedRaw.match(/name="viewport"/g)).toHaveLength(1);
+    expect(injectedRaw.indexOf('<meta charset="utf-8">')).toBe(
+      withRawTagAttr.indexOf("<head>") + "<head>".length,
+    );
+
+    const unquotedApostrophe = `<script data-x=1<2'3><head></head></script><p>Hi</p>`;
+    const injectedUnquoted = injectHtmlRenderBootstrap(unquotedApostrophe);
+    expect(injectedUnquoted.startsWith("<!doctype html><head>")).toBe(true);
+    expect(injectedUnquoted.endsWith(unquotedApostrophe)).toBe(true);
+  });
 });
 
 describe("readHtmlRenderLinkRequest", () => {

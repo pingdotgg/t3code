@@ -525,30 +525,148 @@ function bootstrapMarkup(markup: string): string {
   ].join("");
 }
 
+const RAW_TEXT_TAGS = new Set([
+  "script",
+  "style",
+  "textarea",
+  "title",
+  "xmp",
+  "iframe",
+  "noembed",
+  "noframes",
+  "noscript",
+]);
+
 // Blank inert content without shifting offsets so it cannot receive the bootstrap.
 const blankNonMarkup = (html: string) => {
-  const scan = html.replace(
-    /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>]|$)[\s\S]*?(?:<\/\1\s*>|$)|<plaintext(?=[\s/>]|$)[\s\S]*$/gi,
-    (match) => " ".repeat(match.length),
-  );
   const parts: string[] = [];
-  let depth = 0;
-  let start = 0;
-  let at = 0;
-  for (const match of scan.matchAll(/<(\/?)template(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>/gi)) {
-    if (!match[1]) {
-      if (depth++ === 0) start = match.index;
-    } else if (depth > 0 && --depth === 0) {
-      const end = match.index + match[0].length;
-      parts.push(scan.slice(at, start), " ".repeat(end - start));
-      at = end;
+  let outAt = 0;
+  let templateDepth = 0;
+  let templateStart = 0;
+  let index = 0;
+
+  const blank = (from: number, to: number) => {
+    if (to <= from) return;
+    if (from > outAt) parts.push(html.slice(outAt, from));
+    parts.push(" ".repeat(to - from));
+    outAt = to;
+  };
+
+  // Advance past a tag's attributes while blanking quoted values (or `<`/`>` on `<meta>`)
+  // so markup examples inside attributes cannot match raw-text, head, html, or meta scans.
+  const scanTag = (from: number, mode: "skip" | "blank-quotes" | "meta") => {
+    let expectValue = false;
+    let pos = from;
+    while (pos < html.length) {
+      const ch = html[pos]!;
+      if (ch === ">") return pos + 1;
+      if (ch === "=") {
+        expectValue = true;
+        pos++;
+        continue;
+      }
+      if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f") {
+        pos++;
+        continue;
+      }
+      if (expectValue && (ch === '"' || ch === "'")) {
+        const valueStart = pos + 1;
+        const closeQuote = html.indexOf(ch, valueStart);
+        const valueEnd = closeQuote < 0 ? html.length : closeQuote;
+        if (mode === "blank-quotes") {
+          blank(valueStart, valueEnd);
+        } else if (mode === "meta") {
+          for (let q = valueStart; q < valueEnd; q++) {
+            const inner = html[q];
+            if (inner === "<" || inner === ">") blank(q, q + 1);
+          }
+        }
+        pos = closeQuote < 0 ? html.length : closeQuote + 1;
+        expectValue = false;
+        continue;
+      }
+      if (ch === "<" && mode !== "skip") {
+        blank(pos, pos + 1);
+      }
+      expectValue = false;
+      pos++;
     }
+    return html.length;
+  };
+
+  const tagNamePattern = /[a-z][^\s/>]*/iy;
+  const commentClosePattern = /--!?>/g;
+
+  while (index < html.length) {
+    const lt = html.indexOf("<", index);
+    if (lt < 0) break;
+
+    if (html.startsWith("<!--", lt)) {
+      let end: number;
+      if (html.startsWith("<!-->", lt)) {
+        end = lt + 5;
+      } else if (html.startsWith("<!--->", lt)) {
+        end = lt + 6;
+      } else {
+        commentClosePattern.lastIndex = lt + 4;
+        const match = commentClosePattern.exec(html);
+        end = match ? match.index + match[0].length : html.length;
+      }
+      if (templateDepth === 0) blank(lt, end);
+      index = end;
+      continue;
+    }
+
+    const closing = html[lt + 1] === "/";
+    const nameStart = lt + (closing ? 2 : 1);
+    tagNamePattern.lastIndex = nameStart;
+    const nameMatch = tagNamePattern.exec(html);
+    if (!nameMatch) {
+      index = lt + 1;
+      continue;
+    }
+
+    const tag = nameMatch[0].toLowerCase();
+    const afterName = nameStart + tag.length;
+
+    if (!closing && tag === "plaintext") {
+      if (templateDepth === 0) blank(lt, html.length);
+      index = html.length;
+      break;
+    }
+
+    if (!closing && RAW_TEXT_TAGS.has(tag)) {
+      const openEnd = scanTag(afterName, "skip");
+      const closePattern = new RegExp(`</${tag}(?:[\\s/][^>]*)?>`, "gi");
+      closePattern.lastIndex = openEnd;
+      const closeMatch = closePattern.exec(html);
+      const end = closeMatch ? closeMatch.index + closeMatch[0].length : html.length;
+      if (templateDepth === 0) blank(lt, end);
+      index = end;
+      continue;
+    }
+
+    const mode =
+      templateDepth > 0 || closing || tag === "template"
+        ? "skip"
+        : tag === "meta"
+          ? "meta"
+          : "blank-quotes";
+    const tagEnd = scanTag(afterName, mode);
+
+    if (tag === "template") {
+      if (!closing) {
+        if (templateDepth++ === 0) templateStart = lt;
+      } else if (templateDepth > 0 && --templateDepth === 0) {
+        blank(templateStart, tagEnd);
+      }
+    }
+
+    index = tagEnd;
   }
-  if (depth > 0) {
-    parts.push(scan.slice(at, start), " ".repeat(scan.length - start));
-    at = scan.length;
-  }
-  parts.push(scan.slice(at));
+
+  if (templateDepth > 0) blank(templateStart, html.length);
+  if (outAt < html.length) parts.push(html.slice(outAt));
   return parts.join("");
 };
 
