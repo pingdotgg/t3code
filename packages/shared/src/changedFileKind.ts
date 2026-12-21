@@ -73,6 +73,7 @@ const TEST_NAME =
   /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.cy\.[cm]?[jt]sx?$|_(tests?|spec)\.[^.]+$|^test_.+\.py$|^tests\.py$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$)/i;
 // Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not.
 const CLASS_TEST_NAME = /(Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|php|swift|m)$/;
+const STANDALONE_JS_TEST = /^(test|spec)\.([cm]?[jt]s|[jt]sx)$/i;
 const TEST_DIRS = new Set([
   "__tests__",
   "__test__",
@@ -111,7 +112,13 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   if (GENERATED_FILES.has(name.toLowerCase()) || GENERATED_NAME.test(name) || inDir(GENERATED_DIRS))
     return "generated";
   if (MOCK_NAME.test(name) || MOCK_PREFIX.test(name) || inDir(MOCK_DIRS)) return "mocks";
-  if (TEST_NAME.test(name) || CLASS_TEST_NAME.test(name) || inDir(TEST_DIRS)) return "tests";
+  if (
+    TEST_NAME.test(name) ||
+    CLASS_TEST_NAME.test(name) ||
+    STANDALONE_JS_TEST.test(name) ||
+    inDir(TEST_DIRS)
+  )
+    return "tests";
   if (DOCS_NAME.test(name) && !NOT_DOCS_NAME.test(name) && !REQUIREMENTS_PATH.test(path))
     return "docs";
   return "code";

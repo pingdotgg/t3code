@@ -399,6 +399,10 @@ const make = Effect.gen(function* () {
         for (let failures = 0; ;) {
           const offset = Number((yield* statFile(partialPath))?.size ?? 0);
           if (offset === model.size) break;
+          if (offset > model.size) {
+            yield* fs.remove(partialPath, { force: true });
+            continue;
+          }
           const downloaded = yield* fetchInto(
             model,
             url,

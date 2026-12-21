@@ -4,7 +4,7 @@ const processNameGraphemes = new Intl.Segmenter(undefined, { granularity: "graph
 
 export function formatDiagnosticsDuration(value: number): string {
   const milliseconds = Math.round(value);
-  if (milliseconds < 1_000) return `${milliseconds} ms`;
+  if (milliseconds < 1_000) return `${formatFixed(milliseconds, 0)} ms`;
   const digits = value >= 10_000 ? 1 : 2;
   const seconds = Number((value / 1_000).toFixed(digits));
   return `${formatFixed(seconds, Number.isInteger(seconds) ? 0 : digits)} s`;

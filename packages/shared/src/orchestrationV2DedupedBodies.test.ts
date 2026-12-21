@@ -96,7 +96,14 @@ const local: OrchestrationV2TurnItem[] = [
   assistantMessage("assistant", "m-assistant", "hi there"),
   assistantMessage("stale", "m-stale", "older text"),
   userMessage("empty", "m-empty", ""),
-  checkpoint("checkpoint", "c-1", files),
+  checkpoint(
+    "checkpoint",
+    "c-1",
+    files.map((file) => ({ ...file })),
+  ),
+  checkpoint("stale-checkpoint", "c-1", [
+    { path: "src/a.ts", kind: "modified", additions: 3, deletions: 2 },
+  ]),
   checkpoint("orphan-checkpoint", "c-missing", files),
   checkpoint("no-files", "c-empty", []),
   item("task", {
