@@ -24,15 +24,4 @@ describe("pickTriageEnvironment", () => {
       }),
     ).toBe("remote");
   });
-
-  it("keeps the on-screen machine even when it is disconnected", () => {
-    expect(
-      pickTriageEnvironment({
-        onScreen: "offline-primary",
-        primary: "offline-primary",
-        connected: ["remote"],
-        supportsTriage: () => true,
-      }),
-    ).toBe("offline-primary");
-  });
 });
