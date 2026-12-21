@@ -344,13 +344,15 @@ function PullRequestRowImpl({
                 />
               ) : null}
               {dormant ? (
-                <span className="inline-flex">
-                  <PullRequestDiffStat
-                    additions={entry.additions}
-                    deletions={entry.deletions}
-                    className="font-mono"
-                  />
-                </span>
+                entry.additions === 0 && entry.deletions === 0 ? null : (
+                  <span className="inline-flex">
+                    <PullRequestDiffStat
+                      additions={entry.additions}
+                      deletions={entry.deletions}
+                      className="font-mono"
+                    />
+                  </span>
+                )
               ) : (
                 <PullRequestChangeBreakdownStat
                   environmentId={entry.environmentId}

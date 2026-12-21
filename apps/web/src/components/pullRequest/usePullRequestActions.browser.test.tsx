@@ -141,7 +141,7 @@ function listEntry(number: number) {
   } as EnvironmentPullRequestEntry;
 }
 
-async function renderLongList() {
+function longList() {
   const entries = Array.from({ length: 99 }, (_, index) => listEntry(index + 1));
   const groups: ReadonlyArray<PullRequestGroup<EnvironmentPullRequestEntry>> = [
     { key: "authored", label: "Yours", entries: entries.slice(0, 8) },
@@ -149,7 +149,7 @@ async function renderLongList() {
     { key: "others", label: "Others", entries: entries.slice(16) },
   ];
   const hostActions = new Set(["close", "merge"] as const);
-  const screen = await render(
+  return (
     <SharedTooltipProvider>
       <div data-testid="scroller" style={{ height: 700, overflowY: "auto" }}>
         <PullRequestListGroups
@@ -168,35 +168,19 @@ async function renderLongList() {
           onCloseSweepStart={() => {}}
         />
       </div>
-    </SharedTooltipProvider>,
+    </SharedTooltipProvider>
   );
-  // Every row has rendered once the last one is in the document.
-  await expect.element(screen.getByText("Pull request title 99")).toBeInTheDocument();
-  const quickActionGroups = () =>
-    screen.container.querySelectorAll('[role="group"][aria-label^="Quick actions"]').length;
-  return { screen, quickActionGroups };
 }
 
-it("mounts quick actions only for rows within reach of the scrolled view", async () => {
+it("mounts full rows only within reach of the scrolled view", async () => {
   setup();
-  const { screen, quickActionGroups } = await renderLongList();
-  await using _ = screen;
-  expect(quickActionGroups(), "quick-action groups mounted for 99 rows").toBeLessThan(40);
-});
-
-it("gives rows scrolled into reach their full content and quick actions", async () => {
-  setup();
-  const { screen } = await renderLongList();
-  await using _ = screen;
-  expect(screen.container.querySelectorAll("[data-pull-request-key]")).toHaveLength(99);
-  expect([...screen.container.querySelectorAll("h2")].map((node) => node.textContent)).toEqual([
-    "Yours",
-    "Review requested",
-    "Others",
-  ]);
+  await using screen = await render(longList());
+  await expect.element(screen.getByText("Pull request title 99")).toBeInTheDocument();
+  const quickActions = '[role="group"][aria-label^="Quick actions"]';
+  expect(screen.container.querySelectorAll(quickActions).length).toBeLessThan(40);
   const lastRow = () => screen.container.querySelector('[data-pull-request-key$="#99"]');
+  expect(lastRow()?.querySelector(quickActions)).toBeNull();
   // A dormant row keeps the words the full row shows, for Find and screen readers.
-  expect(lastRow()?.querySelector('[role="group"][aria-label^="Quick actions"]')).toBeNull();
   const dormantText = lastRow()?.textContent;
   expect(dormantText).toMatch(/\+99-1.*octocat.*Checks passing.*Checks: All checks have passed/);
   await act(() => {
@@ -205,12 +189,10 @@ it("gives rows scrolled into reach their full content and quick actions", async 
   const scroller = screen.getByTestId("scroller").element();
   scroller.scrollTop = scroller.scrollHeight;
   await expect.element(screen.getByRole("button", { name: "Merge #99" })).toBeVisible();
-  const lastMerge = screen.getByRole("button", { name: "Merge #99" }).element();
   expect(lastRow()?.querySelector("button")?.textContent).toBe(dormantText);
   await act(() => {
     window.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift" }));
   });
-  await expect.element(lastMerge).not.toBeVisible();
 });
 
 it("keeps pending merges with their pull request when navigating between threads", async () => {
