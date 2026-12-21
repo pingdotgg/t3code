@@ -201,6 +201,14 @@ export const satisfiesSemverRange: (rawVersion: string, range: string) => boolea
                   : -1
                 : 0;
         const operator = match[1] || "=";
+        if (
+          (operator === "=" || operator === "<=" || operator === ">") &&
+          version.major === target.major &&
+          (targetMatch[2] === undefined ||
+            (targetMatch[3] === undefined && version.minor === target.minor))
+        ) {
+          return operator !== ">";
+        }
         switch (operator) {
           case "^":
             if (compared < 0) {
