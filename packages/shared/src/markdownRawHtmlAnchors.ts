@@ -40,6 +40,12 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
       for (const anchor of anchors.splice(0)) if (anchor) bare.add(anchor);
     };
     let rawTextTag: string | undefined;
+    // SVG, MathML and template content never close an HTML anchor; foreignObject holds HTML again.
+    const scopes: string[] = [];
+    const closesAnchors = () =>
+      !rawTextTag &&
+      !scopes.includes("template") &&
+      (scopes.length === 0 || scopes.at(-1) === "foreignobject");
     const visit = (node: RawHtmlAnchorNode) => {
       if (rawType === "html" && node.type === "footnoteDefinition") return;
       if (node.type === rawType && typeof node.value === "string") {
@@ -65,6 +71,16 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
             /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|plaintext)$/.test(opening)
           ) {
             rawTextTag = opening;
+          } else if (
+            opening &&
+            (/^(?:svg|math|template)$/.test(opening) ||
+              (opening === "foreignobject" && scopes.at(-1) === "svg"))
+          ) {
+            if (!tag.endsWith("/>")) scopes.push(opening);
+          } else if (closing && scopes.includes(closing)) {
+            scopes.splice(scopes.lastIndexOf(closing));
+          } else if (!closesAnchors()) {
+            continue;
           } else if (opening === "a") {
             const isBare = node.value === tag && /^<a\s*\/?>$/i.test(tag);
             if (!isBare || anchors[0] !== null) closeAnchors();
@@ -83,13 +99,13 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
         node.type === "linkReference" ||
         node.type === "footnoteReference" ||
         node.tagName === "a";
-      if (link && !rawTextTag) closeAnchors();
+      if (link && closesAnchors()) closeAnchors();
       if (link && rawType === "html") {
         collectFootnoteRefs(node);
         return;
       }
       node.children?.forEach(visit);
-      if (link && !rawTextTag) closeAnchors();
+      if (link && closesAnchors()) closeAnchors();
     };
 
     if (rawType === "html") {
@@ -101,7 +117,7 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
         const definition = footnoteDefs.get(id);
         if (!definition) continue;
         definition.children?.forEach(visit);
-        if (!rawTextTag) closeAnchors();
+        if (closesAnchors()) closeAnchors();
       }
     } else {
       visit(tree);
