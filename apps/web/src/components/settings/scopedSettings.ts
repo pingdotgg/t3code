@@ -4,7 +4,6 @@ import {
   type ClientSettingsPatch,
   type EnvironmentId,
   globalIdleCompaction,
-  hostOverrideEntryKey,
   isManagedSettingPath,
   isSyncedServerSettingKey,
   type ManagedPolicySummary,
@@ -658,8 +657,7 @@ function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | un
     if (
       saved.syncSettingsEnabled &&
       isSyncedServerSettingKey(key) &&
-      saved.syncedSettings[hostOverrideEntryKey(write.environmentId, key)]?.cleared !== true &&
-      saved.syncedSettings[hostOverrideEntryKey(write.environmentId, key)] !== undefined
+      saved.settingsSyncLocal.overrides.includes(key)
     ) {
       return [];
     }

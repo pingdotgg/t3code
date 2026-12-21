@@ -29,7 +29,6 @@ const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectScriptOverrides",
   "syncedSettings",
   "settingsSyncLocal",
-  "deferredSyncedKeys",
 ]);
 
 /**

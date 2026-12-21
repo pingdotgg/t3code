@@ -1,7 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  hostOverrideEntryKey,
   ProjectId,
   ProviderInstanceId,
   type ServerSettingsPatch,
@@ -262,12 +261,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     const synced = environment(id, "Studio");
     synced.serverConfig.environment.capabilities.settingsSync = true;
     synced.serverConfig.settings.syncSettingsEnabled = true;
-    synced.serverConfig.settings.syncedSettings = {
-      [hostOverrideEntryKey(id, "defaultAutoPull")]: {
-        value: false,
-        stamp: { envId: id, ms: 1, counter: 0 },
-      },
-    };
+    synced.serverConfig.settings.settingsSyncLocal = { overrides: ["defaultAutoPull"] };
     mocks.targets = [synced, guest, environment("old", "Old")];
     act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen key="enabled" />));
     expect(container.textContent).toContain("Use synced value");

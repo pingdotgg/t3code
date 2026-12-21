@@ -1616,20 +1616,13 @@ export const ServerSettings = Schema.Struct({
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Sync user preferences with other connected T3 environments. Off keeps this machine isolated. */
   syncSettingsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Replicated LWW map of fleet defaults and per-host overrides; omitted when empty. */
+  /** Replicated LWW map of shared preference defaults; omitted when empty. */
   syncedSettings: SettingsSyncEntries.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-  /** Local history, including first opt-in on a machine with no customized preferences. */
+  /** Machine-local sync state (enrollment history and keys kept different on this host). */
   settingsSyncLocal: Schema.Struct({
     participated: Schema.optionalKey(Schema.Literal(true)),
-    legacyKeys: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-    deferredModels: Schema.Record(Schema.String, Schema.NullOr(ModelSelection)).pipe(
-      Schema.withDecodingDefault(Effect.succeed({})),
-    ),
-  }).pipe(Schema.withDecodingDefault(Effect.succeed({ legacyKeys: [], deferredModels: {} }))),
-  /** Settings waiting on model availability or a managed lock. */
-  deferredSyncedKeys: Schema.Array(Schema.String).pipe(
-    Schema.withDecodingDefault(Effect.succeed([])),
-  ),
+    overrides: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  }).pipe(Schema.withDecodingDefault(Effect.succeed({ overrides: [] }))),
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */

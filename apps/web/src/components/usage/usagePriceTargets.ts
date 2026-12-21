@@ -1,7 +1,3 @@
-import {
-  scopeSettingsPatch,
-  type SettingsWriteScope,
-} from "@t3tools/client-runtime/state/shared-settings";
 import type {
   EnvironmentId,
   ServerSettingsPatch,
@@ -9,13 +5,9 @@ import type {
 } from "@t3tools/contracts";
 import { getMessages, msg } from "gt-react";
 
-export type UsagePriceKey = "usagePriceOverrides" | "usageModelAliases";
-
 export interface UsagePriceTarget {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-  readonly supportsSync?: boolean;
-  readonly pinned?: ReadonlyArray<UsagePriceKey>;
   readonly prices: Readonly<Record<string, UsageModelPriceOverride>> | null;
   readonly aliases: Readonly<Record<string, string>> | null;
   readonly unavailable: string | null;
@@ -32,7 +24,6 @@ export type UsagePriceWriteResult =
 
 /** Destinations settle independently; retries pass only failures. */
 export async function writeUsagePrices(input: {
-  readonly scope: SettingsWriteScope;
   readonly targets: readonly UsagePriceTarget[];
   readonly changes: ReadonlyMap<EnvironmentId, readonly UsagePriceChange[]>;
   readonly write: (input: {
@@ -64,18 +55,14 @@ export async function writeUsagePrices(input: {
               : await input.write({
                   environmentId: target.environmentId,
                   input: {
-                    patch: scopeSettingsPatch(
-                      {
-                        ...(prices.length > 0
-                          ? { usagePriceOverrides: Object.fromEntries(prices) }
-                          : {}),
-                        ...(aliases.length > 0
-                          ? { usageModelAliases: Object.fromEntries(aliases) }
-                          : {}),
-                      },
-                      input.scope,
-                      target.supportsSync === true,
-                    ),
+                    patch: {
+                      ...(prices.length > 0
+                        ? { usagePriceOverrides: Object.fromEntries(prices) }
+                        : {}),
+                      ...(aliases.length > 0
+                        ? { usageModelAliases: Object.fromEntries(aliases) }
+                        : {}),
+                    },
                   },
                 });
           result =

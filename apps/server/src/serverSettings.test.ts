@@ -18,7 +18,6 @@ import {
   type SimlockDeviceHostConfig,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
-import { isSyncedModelAvailableOnEnvironment } from "@t3tools/shared/settingsSync";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -2602,189 +2601,55 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "ServerSettingsService settings sync",
   (it) => {
     it.effect(
-      "keeps legacy seeds in memory until a real save without replacing an editor's file",
+      "keeps policy defaults local, honors managed opt-out, and rejects mixed merge patches",
       () =>
         Effect.gen(function* () {
           const service = yield* ServerSettingsModule.ServerSettingsService;
           const config = yield* ServerConfig.ServerConfig;
           const fs = yield* FileSystem.FileSystem;
-          const file = JSON.stringify({
-            projectSettingsFolded: true,
-            providerDisplayNamesMigrated: true,
-            syncSettingsEnabled: true,
-            threadGroupsEnabled: true,
-          });
-          yield* fs.writeFileString(config.settingsPath, file);
-          const loaded = yield* service.getSettings;
-          assert.equal(loaded.syncedSettings.threadGroupsEnabled?.stamp.ms, 0);
-          assert.equal(yield* fs.readFileString(config.settingsPath), file);
-          const saved = yield* service.updateSettings({ defaultAutoPull: true });
-          assert.deepEqual(
-            saved.syncedSettings.threadGroupsEnabled,
-            loaded.syncedSettings.threadGroupsEnabled,
+          yield* fs.writeFileString(
+            config.settingsPath,
+            JSON.stringify({ syncSettingsEnabled: true }),
           );
-          const stored = yield* decodeServerSettingsJson(
-            yield* fs.readFileString(config.settingsPath),
-          );
-          assert.deepEqual(stored.syncedSettings, saved.syncedSettings);
-        }).pipe(Effect.provide(layerServerSettings())),
-    );
-
-    it.effect(
-      "keeps an empty enrollment across external pause and restart without rewriting settings",
-      () =>
-        Effect.gen(function* () {
-          const service = yield* ServerSettingsModule.ServerSettingsService;
-          const { settingsPath } = yield* ServerConfig.ServerConfig;
-          const fs = yield* FileSystem.FileSystem;
-          const migrated = { projectSettingsFolded: true, providerDisplayNamesMigrated: true };
-          const initial = JSON.stringify({ ...migrated, syncSettingsEnabled: true });
-          yield* fs.writeFileString(settingsPath, initial);
-          assert.deepEqual((yield* service.getSettings).syncedSettings, {});
-          assert.equal(yield* fs.readFileString(settingsPath), initial);
-
-          const paused = JSON.stringify({
-            ...migrated,
-            syncSettingsEnabled: false,
-            threadGroupsEnabled: true,
-          });
-          yield* fs.writeFileString(settingsPath, paused);
-          yield* service.reapplySyncedSettings();
-          assert.equal(yield* fs.readFileString(settingsPath), paused);
-          const fresh = ServerSettingsModule.layer.pipe(
-            Layer.provide(ServerEnvironment.layerIdentity),
-            Layer.provide(ManagedPolicy.layerTest()),
-          );
-          yield* Effect.gen(function* () {
-            const restarted = yield* ServerSettingsModule.ServerSettingsService;
-            assert.notStrictEqual(restarted, service);
-            assert.isFalse((yield* restarted.getSettings).syncSettingsEnabled);
-            assert.equal(yield* fs.readFileString(settingsPath), paused);
-            const resumed = yield* restarted.updateSettings({ syncSettingsEnabled: true });
-            assert.isTrue(resumed.threadGroupsEnabled);
-            assert.isUndefined(resumed.syncedSettings.threadGroupsEnabled);
-            const cleared = yield* restarted.updateSettings({
-              settingsSyncLocalOverrides: { threadGroupsEnabled: false },
-            });
-            assert.isFalse(cleared.threadGroupsEnabled);
-          }).pipe(Effect.provide(Layer.fresh(fresh)));
-        }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
-    );
-
-    it.effect("keeps policy defaults local and honors a managed sync opt-out", () =>
-      Effect.gen(function* () {
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        const config = yield* ServerConfig.ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        yield* fs.writeFileString(
-          config.settingsPath,
-          JSON.stringify({ syncSettingsEnabled: true }),
-        );
-        const current = yield* service.getSettings;
-        assert.isFalse(current.syncSettingsEnabled);
-        assert.deepEqual(current.syncedSettings, {});
-        const merged = yield* service.updateSettings({
-          mergeSyncedSettings: {
-            threadGroupsEnabled: {
-              value: true,
-              stamp: { ms: 1, counter: 0, envId: EnvironmentId.make("peer") },
-            },
-          },
-        });
-        assert.isFalse(merged.threadGroupsEnabled);
-      }).pipe(
-        Effect.provide(
-          layerServerSettings({
-            schemaVersion: 1,
-            organization: "Example Corp",
-            settings: {
-              promptSuggestionsEnabled: { value: false, locked: false },
-              syncSettingsEnabled: { value: false, locked: true },
-            },
-          }),
-        ),
-      ),
-    );
-
-    it.effect("keeps a model deferred while policy hides its locally enabled generator", () =>
-      Effect.gen(function* () {
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        const fs = yield* FileSystem.FileSystem;
-        const { settingsPath } = yield* ServerConfig.ServerConfig;
-        const writer = ProviderInstanceId.make("writer");
-        yield* fs.writeFileString(
-          settingsPath,
-          JSON.stringify({
-            syncSettingsEnabled: true,
-            textGenerators: {
-              writer: {
-                kind: "openaiCompatible",
-                baseUrl: "https://example.invalid/v1",
-                enabled: true,
-                apiKey: "",
-              },
-            },
-          }),
-        );
-        const current = yield* service.getSettings;
-        assert.isUndefined(current.textGenerators[writer]);
-        yield* service.updateSettings(
-          {
+          const current = yield* service.getSettings;
+          assert.isFalse(current.syncSettingsEnabled);
+          assert.deepEqual(current.syncedSettings, {});
+          const merged = yield* service.updateSettings({
             mergeSyncedSettings: {
-              textGenerationModelSelection: {
-                value: { instanceId: writer, model: "test" },
-                stamp: { ms: 1000, counter: 0, envId: EnvironmentId.make("peer") },
+              threadGroupsEnabled: {
+                value: true,
+                stamp: { ms: 1, counter: 0, envId: EnvironmentId.make("peer") },
               },
             },
-          },
-          undefined,
-          { providers: Effect.succeed([]) },
-        );
-        const applied = yield* service.reapplySyncedSettings({
-          isModelAvailable: (key, selection, settings) =>
-            isSyncedModelAvailableOnEnvironment(key, selection, settings, []),
-        });
-        assert.deepEqual(applied, []);
-        const after = yield* service.getSettings;
-        assert.include(after.deferredSyncedKeys, "textGenerationModelSelection");
-        const stored = yield* decodeServerSettingsJson(yield* fs.readFileString(settingsPath));
-        assert.isTrue(stored.textGenerators[writer]?.enabled);
-        assert.deepEqual(stored.textGenerationModelSelection, current.textGenerationModelSelection);
-      }).pipe(
-        Effect.provide(
-          layerServerSettings({
-            schemaVersion: 1,
-            organization: "Example Corp",
-            settings: { textGenerators: { value: {}, locked: true } },
-          }),
-        ),
-      ),
-    );
-
-    const verifyMerge = () =>
-      Effect.gen(function* () {
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        const mixed = yield* Effect.exit(
-          service.updateSettings({ mergeSyncedSettings: {}, syncSettingsEnabled: true }),
-        );
-        assert.equal(mixed._tag, "Failure");
-        const mutation = yield* Effect.exit(
-          service.updateProviderInstance(
-            { operation: "remove", instanceId: ProviderInstanceId.make("test") },
-            { mergeSyncedSettings: {} },
+          });
+          assert.isFalse(merged.threadGroupsEnabled);
+          const mixed = yield* Effect.exit(
+            service.updateSettings({ mergeSyncedSettings: {}, syncSettingsEnabled: true }),
+          );
+          assert.equal(mixed._tag, "Failure");
+          const mutation = yield* Effect.exit(
+            service.updateProviderInstance(
+              { operation: "remove", instanceId: ProviderInstanceId.make("test") },
+              { mergeSyncedSettings: {} },
+            ),
+          );
+          assert.equal(mutation._tag, "Failure");
+        }).pipe(
+          Effect.provide(
+            layerServerSettings({
+              schemaVersion: 1,
+              organization: "Example Corp",
+              settings: {
+                promptSuggestionsEnabled: { value: false, locked: false },
+                syncSettingsEnabled: { value: false, locked: true },
+              },
+            }),
           ),
-        );
-        assert.equal(mutation._tag, "Failure");
-      });
-    it.effect("rejects a sync merge combined with another operation", () =>
-      verifyMerge().pipe(Effect.provide(layerServerSettings())),
-    );
-    it.effect("rejects mixed operations in the test service", () =>
-      verifyMerge().pipe(Effect.provide(ServerSettingsModule.layerTest())),
+        ),
     );
 
     it.effect(
-      "persists stamps across restarts, stamps hand-edits, respects policy locks, re-applies deferred models, and honors opt-out",
+      "persists stamps across restarts, stamps hand-edits, respects policy locks, keeps local overrides, and honors pause/resume",
       () => {
         const policy: ManagedPolicyDocument = {
           schemaVersion: 1,
@@ -2817,35 +2682,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             });
             assert.equal(local.syncedSettings.threadGroupsEnabled?.value, false);
             assert.isTrue(local.threadGroupsEnabled);
+            assert.include(local.settingsSyncLocal.overrides, "threadGroupsEnabled");
             yield* service.updateSettings({
               settingsSyncLocalOverrides: { threadGroupsEnabled: false },
             });
-            const merged = yield* service.updateSettings(
-              {
-                mergeSyncedSettings: {
-                  promptSuggestionsEnabled: {
-                    value: true,
-                    stamp: { ms: 50_000, counter: 0, envId: peerEnv },
-                  },
-                  defaultModelSelection: {
-                    value: { instanceId: "missing-provider", model: "missing-model" },
-                    stamp: { ms: 50_000, counter: 1, envId: peerEnv },
-                  },
+            const merged = yield* service.updateSettings({
+              mergeSyncedSettings: {
+                promptSuggestionsEnabled: {
+                  value: true,
+                  stamp: { ms: 50_000, counter: 0, envId: peerEnv },
                 },
               },
-              undefined,
-              { isModelAvailable: () => false },
-            );
+            });
             assert.equal(merged.promptSuggestionsEnabled, false);
-            assert.isNull(merged.defaultModelSelection);
-            assert.deepEqual(
-              yield* service.reapplySyncedSettings({ isModelAvailable: () => true }),
-              ["defaultModelSelection"],
-            );
             return yield* service.getSettings;
           }).pipe(Effect.provide(makeService));
           assert.equal(first.syncedSettings.threadGroupsEnabled?.stamp.ms, 20_000);
-          assert.equal(first.defaultModelSelection?.model, "missing-model");
 
           const onDisk = JSON.parse(yield* fs.readFileString(config.settingsPath)) as Record<
             string,
@@ -2863,16 +2715,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             assert.isAbove(afterBoot.syncedSettings.threadGroupsEnabled?.stamp.ms ?? 0, 20_000);
             assert.equal(afterBoot.syncedSettings.snoozeLimitedThreads?.stamp.ms, 0);
             yield* service.updateSettings({ syncSettingsEnabled: false });
+            yield* service.updateSettings({ hideTaggedThreads: true });
+            const resumed = yield* service.updateSettings({ syncSettingsEnabled: true });
+            assert.include(resumed.settingsSyncLocal.overrides, "hideTaggedThreads");
+            yield* service.updateSettings({ syncSettingsEnabled: false });
             return yield* service.updateSettings({
               mergeSyncedSettings: {
-                hideTaggedThreads: {
+                defaultAutoPull: {
                   value: true,
                   stamp: { ms: 80_000, counter: 0, envId: peerEnv },
                 },
               },
             });
           }).pipe(Effect.provide(makeService));
-          assert.equal(reloaded.hideTaggedThreads, false);
+          assert.equal(reloaded.defaultAutoPull, false);
         }).pipe(Effect.provide(shared));
       },
     );

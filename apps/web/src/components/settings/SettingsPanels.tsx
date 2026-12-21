@@ -40,7 +40,6 @@ import {
 } from "@t3tools/client-runtime/contract-labels";
 import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-import { getSyncedKeyState } from "@t3tools/shared/settingsSync";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
@@ -2587,7 +2586,7 @@ export function MaintenanceSettingsPanel() {
             serverScoped
             settingKeys={["syncSettingsEnabled"]}
             {...setting("sync-settings-across-environments")}
-            description={gt`Sync user preferences such as snooze presets, Labs toggles, and default models across your connected environments. Turn off to keep this machine isolated from fleet sync.`}
+            description={gt`Sync user preferences such as snooze presets, Labs toggles, and thread behavior across your connected environments. Turn off to keep this machine isolated from fleet sync.`}
             resetAction={
               settings.syncSettingsEnabled !== DEFAULT_UNIFIED_SETTINGS.syncSettingsEnabled ? (
                 <SettingResetButton
@@ -2610,19 +2609,6 @@ export function MaintenanceSettingsPanel() {
                 aria-label={gt`Sync settings across environments`}
               />
             }
-          />
-        ) : null}
-        {connectedEnvironments.some(
-          ({ environmentId, serverConfig }) =>
-            serverConfig?.environment.capabilities.settingsSync === true &&
-            serverConfig.settings.syncSettingsEnabled &&
-            getSyncedKeyState(serverConfig.settings, environmentId, "sourceControlWritingStyle")
-              .localOverride,
-        ) ? (
-          <SettingsRow
-            serverScoped
-            settingKeys={["sourceControlWritingStyle"]}
-            title={gt`Commits & pull requests`}
           />
         ) : null}
         <SettingsRow

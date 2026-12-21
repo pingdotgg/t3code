@@ -11,7 +11,6 @@ import {
   isSyncedServerSettingKey,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { getSyncedKeyState } from "@t3tools/shared/settingsSync";
 import { useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -49,6 +48,7 @@ import {
   useSetSettingsSyncLocalOverride,
 } from "./useScopedSettings";
 import {
+  environmentSyncState,
   isEnvironmentSettingCustomized,
   SettingInheritance,
   type SettingInheritanceState,
@@ -436,36 +436,16 @@ export function SettingsRow({
     : projectOverrides(context, scopedKeys, settingField);
   const syncedKeys = settingKeys.filter(isSyncedServerSettingKey);
   const hasFleet = context?.hasSyncPeers === true;
-  const isSyncActive = <
-    T extends {
-      readonly environment: { readonly capabilities?: { readonly settingsSync?: boolean } };
-      readonly settings: ServerSettings;
-    },
-  >(
-    config: T | null | undefined,
-  ): config is T =>
-    config?.environment.capabilities?.settingsSync === true && config.settings.syncSettingsEnabled;
-  let hasLocalOverride = false;
-  let hasUnappliedSynced = false;
-  if (context !== null && !isProjectScope && syncedKeys.length > 0) {
-    for (const candidate of context.targets) {
+  const hasLocalOverride =
+    context !== null &&
+    !isProjectScope &&
+    syncedKeys.length > 0 &&
+    context.targets.some((candidate) => {
       const env = context.connectedEnvironments.find(
         (entry) => entry.environmentId === candidate.environmentId,
       );
-      if (!env || !isSyncActive(env.serverConfig)) continue;
-      for (const key of syncedKeys) {
-        if (isManagedSettingPath(env.serverConfig.managedPolicy, key)) continue;
-        const keyState = getSyncedKeyState(
-          env.serverConfig.settings,
-          env.environmentId,
-          key,
-          env.serverConfig.managedPolicy,
-        );
-        if (keyState.localOverride) hasLocalOverride = true;
-        if (keyState.unapplied) hasUnappliedSynced = true;
-      }
-    }
-  }
+      return environmentSyncState(env?.serverConfig, syncedKeys).localOverride;
+    });
   const renderedReset = !writable ? null : isProjectScope && scopedKeys.length > 0 ? (
     source === "project" || source === "mixed" ? (
       <SettingResetButton
@@ -523,19 +503,20 @@ export function SettingsRow({
     hasFleet &&
     syncedKeys.length > 0 &&
     context.connectedEnvironments.length > 0 &&
-    context.connectedEnvironments.every(
-      ({ serverConfig }) =>
-        isSyncActive(serverConfig) &&
+    context.connectedEnvironments.every(({ serverConfig }) => {
+      const sync = environmentSyncState(serverConfig, syncedKeys);
+      return (
+        sync.active &&
         syncedKeys.every(
           (key) =>
-            !isManagedSettingPath(serverConfig.managedPolicy, key) &&
-            serverConfig.settings.syncedSettings[key] !== undefined &&
+            serverConfig!.settings.syncedSettings[key] !== undefined &&
             !(
               Object.hasOwn(PROJECT_FILE_BACKED_SETTINGS, key) &&
-              serverConfig.settings[key] === null
+              serverConfig!.settings[key] === null
             ),
-        ),
-    );
+        )
+      );
+    });
   const inheritance: { state: SettingInheritanceState; summary: string } = mixed
     ? { state: "mixed", summary: gt`Mixed across selected environments` }
     : source === "project"
@@ -558,16 +539,12 @@ export function SettingsRow({
                     ? gt`Kept different on this machine`
                     : gt`Kept different on selected environments`,
               }
-            : hasUnappliedSynced
-              ? { state: "overridden", summary: gt`Synced value not applied on this machine` }
-              : customized || syncedRow
-                ? {
-                    state: "environment",
-                    summary: syncedRow
-                      ? gt`Synced across environments`
-                      : gt`Set on the environment`,
-                  }
-                : { state: "default", summary: gt`Built-in default` };
+            : customized || syncedRow
+              ? {
+                  state: "environment",
+                  summary: syncedRow ? gt`Synced across environments` : gt`Set on the environment`,
+                }
+              : { state: "default", summary: gt`Built-in default` };
   const renderedInheritance =
     context && serverScoped && settingKeys.length > 0 ? (
       <SettingInheritance

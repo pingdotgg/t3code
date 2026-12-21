@@ -21,7 +21,6 @@ import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
-import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -80,14 +79,11 @@ function syncStatus(
 ) {
   if (!descriptor.capabilities.settingsSync) return {};
   const localOverrides: SyncedServerSettingKey[] = [];
-  const deferredKeys: SyncedServerSettingKey[] = [];
   for (const key of SYNCED_SERVER_SETTING_KEYS) {
     if (isManagedSettingPath(policy, key)) continue;
-    const state = getSyncedKeyState(current, descriptor.environmentId, key);
-    if (state.localOverride) localOverrides.push(key);
-    if (state.unapplied) deferredKeys.push(key);
+    if (getSyncedKeyState(current, key).localOverride) localOverrides.push(key);
   }
-  return { settingsSync: { enabled: current.syncSettingsEnabled, localOverrides, deferredKeys } };
+  return { settingsSync: { enabled: current.syncSettingsEnabled, localOverrides } };
 }
 
 type McpServerEntry = McpServerConfig | McpServerProjectOverride;
@@ -366,7 +362,6 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           rejoinKeys?.some((key) => isManagedSettingPath(settings.managedPolicy, key))
         )
           return yield* invalid("This preference is locked by policy.");
-        const providers = yield* ProviderRegistry.ProviderRegistry;
         const saved = yield* settings
           .updateSettings(
             rejoinKeys
@@ -379,7 +374,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                 }
               : edits,
             rejoinKeys ? (current) => current.syncSettingsEnabled : undefined,
-            { local: !rejoinKeys, providers: providers.getProviders },
+            { local: !rejoinKeys },
           )
           .pipe(Effect.mapError(unavailable));
         if (rejoinKeys && !saved.syncSettingsEnabled)

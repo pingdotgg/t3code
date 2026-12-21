@@ -190,7 +190,7 @@ it.effect("rejoins only the requested preference and keeps ordinary agent edits 
         Effect.map((rows) => rows.at(-1)?.result),
       );
     expect(yield* update({ syncSettingsEnabled: true })).toMatchObject({
-      settingsSync: { enabled: true, localOverrides: [], deferredKeys: [] },
+      settingsSync: { enabled: true, localOverrides: [] },
     });
     yield* settings.updateSettings({
       defaultThreadEnvMode: "local",
@@ -202,7 +202,6 @@ it.effect("rejoins only the requested preference and keeps ordinary agent edits 
       settingsSync: {
         enabled: true,
         localOverrides: ["defaultThreadEnvMode", "newWorktreesStartFromOrigin"],
-        deferredKeys: [],
       },
     });
     expect(
@@ -219,7 +218,7 @@ it.effect("rejoins only the requested preference and keeps ordinary agent edits 
     ).toMatchObject({
       defaultThreadEnvMode: "worktree",
       newWorktreesStartFromOrigin: true,
-      settingsSync: { enabled: true, localOverrides: ["defaultThreadEnvMode"], deferredKeys: [] },
+      settingsSync: { enabled: true, localOverrides: ["defaultThreadEnvMode"] },
     });
     expect((yield* settings.getSettings).syncedSettings.defaultThreadEnvMode?.value).toBe("local");
   }).pipe(Effect.provide(layerEnvironment({ settingsSync: true }))),

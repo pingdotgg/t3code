@@ -135,10 +135,7 @@ const syncedSettingTitles = {
   responseStreamingMode: msg("Response streaming"),
   continueThreadsAfterServerUpdate: msg("Continue after restart"),
   speechProjectCustomWords: msg("Custom words"),
-  speechPostProcessingModelSelection: msg("Cleanup model"),
   defaultAutoPull: msg("Automatically pull"),
-  defaultModelSelection: msg("Default model"),
-  fallbackModelSelection: msg("Fallback model"),
   githubStarPromptDismissed: msg("GitHub star prompt"),
   sidebarAutoSettleAfterDays: msg("Days before auto-settle"),
   idleCompaction: msg("Compact idle threads"),
@@ -156,23 +153,17 @@ const syncedSettingTitles = {
   newWorktreesStartFromOrigin: msg("Start from remote"),
   worktreeSubmodules: msg("Worktree submodules"),
   ghqCloneLayout: msg("Clone into host folders"),
-  textGenerationModelSelection: msg("Text generation model"),
   threadTitleInstructions: msg("Thread title instructions"),
   branchNamingMode: msg("Worktree branch naming"),
   branchNamePrefix: msg("Branch prefix"),
   branchNameInstructions: msg("Branch naming instructions"),
   removeAgentCreditsOnMerge: msg("Remove agent credits when merging"),
-  sourceControlWritingStyle: msg("Commit and pull request writing"),
-  sourceControlWriterModelSelection: msg("Source control writer model"),
   reviewGuidesEnabled: msg("Review guides (beta)"),
-  reviewGuideModelSelection: msg("Review guide model"),
   reviewGuideInstructions: msg("Review guide instructions"),
   pullRequestMergeMethod: msg("Default merge method"),
-  usagePriceOverrides: msg("Custom model prices"),
-  usageModelAliases: msg("Model mappings"),
 } satisfies Record<SyncedServerSettingKey, string>;
 
-function settingsSyncControls(environmentId: EnvironmentId, config: EnvironmentServerConfig) {
+function settingsSyncControls(config: EnvironmentServerConfig) {
   if (config.environment.capabilities.settingsSync !== true) return null;
   const { settings, managedPolicy } = config;
   const enabled = settings.syncSettingsEnabled;
@@ -186,14 +177,13 @@ function settingsSyncControls(environmentId: EnvironmentId, config: EnvironmentS
     entries: enabled
       ? SYNCED_SERVER_SETTING_KEYS.flatMap((key) => {
           if (isManagedSettingPath(managedPolicy, key)) return [];
-          const { localOverride, unapplied } = getSyncedKeyState(settings, environmentId, key);
-          if (!localOverride && !unapplied) return [];
+          if (!getSyncedKeyState(settings, key).localOverride) return [];
           return [
             {
               key,
               title: syncedSettingTitles[key],
-              detail: localOverride ? msg("Use synced value") : msg("Not applied here"),
-              patch: localOverride ? { settingsSyncLocalOverrides: { [key]: false } } : null,
+              detail: msg("Use synced value"),
+              patch: { settingsSyncLocalOverrides: { [key]: false } },
             },
           ];
         })
@@ -209,7 +199,7 @@ export function settingsSyncTargets(
   }[],
 ) {
   return targets.flatMap(({ environmentId, label, serverConfig }) => {
-    const sync = settingsSyncControls(environmentId, serverConfig);
+    const sync = settingsSyncControls(serverConfig);
     return sync ? [{ environmentId, label, sync }] : [];
   });
 }

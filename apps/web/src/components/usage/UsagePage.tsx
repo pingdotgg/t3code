@@ -1335,7 +1335,7 @@ function UsageEnvironmentFilter({
                   const next = new Set(selectedEnvironments.map((entry) => entry.environmentId));
                   if (nextChecked) next.add(environment.environmentId);
                   else next.delete(environment.environmentId);
-                  onSelectionChange(next);
+                  onSelectionChange(next.size === environments.length ? null : next);
                 }}
               >
                 <span className="flex min-w-0 items-center gap-2">

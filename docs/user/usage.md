@@ -33,7 +33,6 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 ## Custom model prices and filtering
 
 - **Custom prices & model mapping**: Open the environment dropdown on **Usage → Model prices** (or click **Set price** on an unpriced model) to set USD per million input/output/cache tokens, or set **Map to** to merge a preview/alias model ID into a target model's totals.
-- With preference sync on, choosing machines by name in the Usage filter or **Apply to** keeps edits local to those machines, even if you select every machine by name. Choose **All environments** to update shared prices and mappings while preserving local overrides. To follow shared values again, select one environment and choose **Use synced prices** or **Use synced mappings**. Each action applies to all models in that category. **Reset to automatic** removes the custom price or mapping for one model.
 - **Filter models**: Add `usageModelFilter` to `<t3-home>/userdata/settings.json` (applied before **Map to**):
 
 ```json

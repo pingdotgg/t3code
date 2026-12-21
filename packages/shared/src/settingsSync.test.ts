@@ -1,519 +1,205 @@
 import {
   DEFAULT_SERVER_SETTINGS,
-  DEFAULT_SNOOZE_PRESETS,
   EnvironmentId,
-  hostOverrideEntryKey,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  ServerSettings,
+  SecretProviderId,
+  type ServerSettings,
   type ServerSettingsPatch,
   type SettingsSyncEntries,
   type SettingsSyncStamp,
-  type SnoozePresetSetting,
 } from "@t3tools/contracts";
+import { describe, expect, it } from "@effect/vitest";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
-import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
 import {
   applyLocalPatchToSyncedSettings,
   compareSettingsSyncStamps,
   getSyncedKeyState,
-  isSyncedModelAvailableOnEnvironment,
   mergeIncomingSyncedSettings,
   mergeSettingsSyncEntries,
-  reapplyPendingSyncedSettings,
+  preferenceSyncEntries,
   reconcileDiskSyncedSettings,
   sameSettingsSyncEntries,
+  type SettingsSyncApplyOptions,
 } from "./settingsSync.ts";
 
 const envA = EnvironmentId.make("env-a");
 const envB = EnvironmentId.make("env-b");
 const envC = EnvironmentId.make("env-c");
-const presetsA: ReadonlyArray<SnoozePresetSetting> = [{ kind: "after", minutes: 30 }];
-const presetsB: ReadonlyArray<SnoozePresetSetting> = [{ kind: "after", minutes: 90 }];
-const presetsC: ReadonlyArray<SnoozePresetSetting> = [{ kind: "at", day: "today", time: "22:00" }];
 const stamp = (ms: number, counter: number, envId: EnvironmentId): SettingsSyncStamp => ({
   ms,
   counter,
   envId,
 });
+const enabled: ServerSettings = { ...DEFAULT_SERVER_SETTINGS, syncSettingsEnabled: true };
+
 const edit = (
-  selfEnvId: EnvironmentId,
-  previousSettings: ServerSettings,
+  envId: EnvironmentId,
+  prev: ServerSettings,
   patch: ServerSettingsPatch,
   nowMs: number,
-  options?: Parameters<typeof applyLocalPatchToSyncedSettings>[0]["options"],
+  options?: SettingsSyncApplyOptions,
 ) =>
   applyLocalPatchToSyncedSettings({
-    selfEnvId,
-    previousSettings,
-    nextSettings: applyServerSettingsPatch(previousSettings, patch),
+    selfEnvId: envId,
+    previousSettings: prev,
+    nextSettings: applyServerSettingsPatch(prev, patch),
     patch,
     nowMs,
     options,
   });
-const merge = (
-  selfEnvId: EnvironmentId,
-  currentSettings: ServerSettings,
-  incomingEntries: SettingsSyncEntries,
-  options?: Parameters<typeof mergeIncomingSyncedSettings>[0]["options"],
-) => mergeIncomingSyncedSettings({ selfEnvId, currentSettings, incomingEntries, options }).settings;
-const provider = (id: string, slug: string): ServerProvider => ({
-  instanceId: ProviderInstanceId.make(id),
-  driver: ProviderDriverKind.make(id),
-  enabled: true,
-  installed: true,
-  version: "1.0.0",
-  status: "ready",
-  auth: { status: "authenticated" },
-  checkedAt: "2026-12-17T00:00:00.000Z",
-  models: [{ slug, name: slug, isCustom: false, capabilities: null }],
-  slashCommands: [],
-  skills: [],
-});
 
-const enabled = { ...DEFAULT_SERVER_SETTINGS, syncSettingsEnabled: true };
+const merge = (
+  envId: EnvironmentId,
+  current: ServerSettings,
+  incomingEntries: SettingsSyncEntries,
+  options?: SettingsSyncApplyOptions,
+) =>
+  mergeIncomingSyncedSettings({
+    selfEnvId: envId,
+    currentSettings: current,
+    incomingEntries,
+    options,
+  }).settings;
 
 describe("settingsSync", () => {
-  it("requires opt-in and keeps provider instance preferences on their own machine", () => {
-    expect(DEFAULT_SERVER_SETTINGS.syncSettingsEnabled).toBe(false);
-    const local = edit(envA, enabled, { providerModelPreferences: {} }, 100);
-    expect(local.syncedSettings).toEqual({});
-  });
-
-  it("keeps an original customization through equal legacy values, restart and a later conflict", () => {
-    const seed = (envId: EnvironmentId, snoozePresets: typeof presetsA) =>
-      reconcileDiskSyncedSettings({
-        settings: { ...enabled, snoozePresets },
-        previousSettings: null,
-        envId,
-        nowMs: 1,
-      }).settings;
-    const first = seed(envA, presetsA);
-    const same = merge(envA, first, seed(envB, presetsA).syncedSettings);
-    expect(getSyncedKeyState(same, envA, "snoozePresets").localOverride).toBe(false);
-    const restart = reconcileDiskSyncedSettings({
-      settings: same,
-      previousSettings: null,
-      envId: envA,
-      nowMs: 2,
-    }).settings;
-    const third = seed(envC, presetsB);
-    const final = merge(envA, restart, third.syncedSettings);
-    expect(final.snoozePresets).toEqual(presetsA);
-    expect(final.syncedSettings.snoozePresets).toEqual(third.syncedSettings.snoozePresets);
-    expect(getSyncedKeyState(final, envA, "snoozePresets").localOverride).toBe(true);
-    const fresh = merge(envA, enabled, seed(envB, presetsA).syncedSettings);
-    expect(merge(envA, fresh, third.syncedSettings).snoozePresets).toEqual(presetsB);
-  });
-
-  it("converges when a restored host reuses its legacy stamp with a different value", () => {
-    const a = { snoozePresets: { value: presetsA, stamp: stamp(0, 0, envA) } };
-    const b = { snoozePresets: { value: presetsB, stamp: stamp(0, 0, envA) } };
-    const winner = mergeSettingsSyncEntries(a, b);
-    expect(sameSettingsSyncEntries(a, b)).toBe(false);
-    expect(mergeSettingsSyncEntries(b, a)).toEqual(winner);
-    for (const current of [a, b]) {
-      const host = merge(envC, enabled, current);
-      expect(merge(envC, host, winner).syncedSettings).toEqual(winner);
-    }
-  });
-
-  it("distinguishes an offline model edit from a still-deferred fallback", () => {
-    const wanted = { instanceId: ProviderInstanceId.make("codex"), model: "remote" };
-    const pending = merge(
-      envA,
-      enabled,
-      { defaultModelSelection: { value: wanted, stamp: stamp(9, 0, envB) } },
-      { isModelAvailable: () => false },
-    );
-    const chosen = { ...wanted, model: "local" };
-    const restart = (settings: ServerSettings) =>
-      reconcileDiskSyncedSettings({ settings, previousSettings: null, envId: envA, nowMs: 12 })
-        .settings;
-    expect(restart(pending).deferredSyncedKeys).toEqual(["defaultModelSelection"]);
-    const changed = restart({ ...pending, defaultModelSelection: chosen });
-    expect(changed.deferredSyncedKeys).toEqual([]);
-    expect(changed.syncedSettings.defaultModelSelection?.value).toEqual(chosen);
-
-    const pinned = edit(
-      envA,
-      enabled,
-      {
-        textGenerationModelSelection: chosen,
-        settingsSyncLocalOverrides: { textGenerationModelSelection: true },
-      },
-      10,
-    );
-    const cleared = edit(
-      envA,
-      pinned,
-      {
-        settingsSyncLocalOverrides: { textGenerationModelSelection: false },
-      },
-      11,
-      { isModelAvailable: () => false },
-    );
-    const waiting = restart(cleared);
-    expect(waiting.deferredSyncedKeys).toEqual(["textGenerationModelSelection"]);
-    expect(waiting.syncedSettings.textGenerationModelSelection).toBeUndefined();
-    const ready = reapplyPendingSyncedSettings({
-      selfEnvId: envA,
-      currentSettings: waiting,
-      options: { isModelAvailable: () => true },
-    });
-    expect(ready.settings.textGenerationModelSelection).toEqual(
-      enabled.textGenerationModelSelection,
-    );
-    expect(ready.settings.deferredSyncedKeys).toEqual([]);
-  });
-
-  it("distinguishes first opt-in from resuming an empty map after restart", () => {
-    const first = edit(
-      envA,
-      { ...DEFAULT_SERVER_SETTINGS, threadGroupsEnabled: true },
-      { syncSettingsEnabled: true },
-      1,
-    );
-    expect(first.syncedSettings.threadGroupsEnabled?.stamp).toEqual(stamp(0, 0, envA));
-    const enrolled = edit(envA, DEFAULT_SERVER_SETTINGS, { syncSettingsEnabled: true }, 1);
-    expect(enrolled.syncedSettings).toEqual({});
-    const paused = edit(envA, enrolled, { syncSettingsEnabled: false }, 2);
-    const local = edit(envA, paused, { threadGroupsEnabled: true }, 3);
-    const json = Schema.fromJsonString(ServerSettings);
-    const restored = Schema.decodeSync(json)(Schema.encodeSync(json)(local));
-    const resumed = edit(envA, restored, { syncSettingsEnabled: true }, 4);
-    expect(resumed.syncedSettings.threadGroupsEnabled).toBeUndefined();
-    expect(getSyncedKeyState(resumed, envA, "threadGroupsEnabled").localOverride).toBe(true);
-    expect(merge(envB, enabled, resumed.syncedSettings).threadGroupsEnabled).toBe(false);
-  });
-
-  it("does not publish a paused local edit over a shared preference on rejoin", () => {
-    const synced = edit(envA, enabled, { snoozePresets: presetsA }, 1);
-    const off = edit(envA, synced, { syncSettingsEnabled: false }, 2);
-    const local = edit(envA, off, { snoozePresets: presetsB }, 3);
-    const back = edit(envA, local, { syncSettingsEnabled: true }, 4);
-    expect(back.syncedSettings.snoozePresets).toEqual(synced.syncedSettings.snoozePresets);
-    expect(back.snoozePresets).toEqual(presetsB);
-    expect(getSyncedKeyState(back, envA, "snoozePresets").localOverride).toBe(true);
-  });
-
-  it("keeps a cleared legacy pin cleared when another machine joins", () => {
-    const seeded = reconcileDiskSyncedSettings({
-      settings: { ...enabled, snoozePresets: presetsA },
-      previousSettings: null,
-      envId: envA,
-      nowMs: 1,
-    }).settings;
-    const pin = edit(
-      envA,
-      seeded,
-      {
-        snoozePresets: DEFAULT_SNOOZE_PRESETS,
-        settingsSyncLocalOverrides: { snoozePresets: true },
-      },
-      2,
-    );
-    const clear = edit(envA, pin, { settingsSyncLocalOverrides: { snoozePresets: false } }, 3);
-    const joined = merge(envA, clear, {
-      snoozePresets: { value: presetsB, stamp: stamp(4, 0, envB) },
-    });
-    expect(joined.snoozePresets).toEqual(presetsB);
-    expect(getSyncedKeyState(joined, envA, "snoozePresets").localOverride).toBe(false);
-  });
-
-  it("does not copy a pinned sibling field into a partial fleet edit", () => {
-    const pin = edit(
-      envA,
-      enabled,
-      {
-        sourceControlWritingStyle: { customInstructions: "Local" },
-        settingsSyncLocalOverrides: { sourceControlWritingStyle: true },
-      },
-      1,
-    );
-    const edited = edit(
-      envA,
-      pin,
-      { sourceControlWritingStyle: { followChangeRequestTemplates: false } },
-      2,
-    );
-    expect(edited.sourceControlWritingStyle.customInstructions).toBe("Local");
-    expect(merge(envB, enabled, edited.syncedSettings).sourceControlWritingStyle).toEqual({
-      ...enabled.sourceControlWritingStyle,
-      followChangeRequestTemplates: false,
-    });
-  });
-
-  it("keeps a replacement chosen while sync is off when a deferred model returns", () => {
-    const model = { instanceId: ProviderInstanceId.make("codex"), model: "remote" };
-    const received = merge(
-      envA,
-      enabled,
-      { defaultModelSelection: { value: model, stamp: stamp(1, 0, envB) } },
-      { isModelAvailable: () => false },
-    );
-    const off = edit(envA, received, { syncSettingsEnabled: false }, 2);
-    const chosen = { ...model, model: "local" };
-    const local = edit(envA, off, { defaultModelSelection: chosen }, 3);
-    const resumed = edit(envA, local, { syncSettingsEnabled: true }, 4);
-    expect(resumed.deferredSyncedKeys).toEqual([]);
-    expect(resumed.defaultModelSelection).toEqual(chosen);
-    expect(resumed.syncedSettings.defaultModelSelection?.value).toEqual(model);
-    expect(getSyncedKeyState(resumed, envA, "defaultModelSelection").localOverride).toBe(true);
-  });
-
-  it("keeps the winning remote stamp when policy stops locking a custom local value", () => {
-    const setting = { value: presetsB, stamp: stamp(10, 0, envB) };
-    const locked = merge(
-      envA,
-      { ...enabled, snoozePresets: presetsA },
-      { snoozePresets: setting },
-      { isKeyLocked: (key) => key === "snoozePresets" },
-    );
-    expect(locked.snoozePresets).toEqual(presetsA);
-    const unlocked = reconcileDiskSyncedSettings({
-      settings: locked,
-      previousSettings: null,
-      envId: envA,
-      nowMs: 20,
-    }).settings;
-    expect(unlocked.syncedSettings.snoozePresets).toEqual(setting);
-    expect(unlocked.snoozePresets).toEqual(presetsB);
-  });
-
-  it("does not overwrite an explicit offline reset to the built-in default", () => {
-    const settings = merge(envA, enabled, {
-      threadGroupsEnabled: { value: true, stamp: stamp(10, 0, envB) },
-    });
-    const reset = reconcileDiskSyncedSettings({
-      settings: { ...settings, threadGroupsEnabled: false },
-      previousSettings: null,
-      envId: envA,
-      nowMs: 20,
-    }).settings;
-    expect(reset.threadGroupsEnabled).toBe(false);
-    expect(reset.syncedSettings.threadGroupsEnabled?.value).toBe(false);
-  });
-
   it("merges commutatively, associatively, and idempotently with HLC clock-skew ordering", () => {
     const a: SettingsSyncEntries = {
-      snoozePresets: { value: presetsA, stamp: stamp(1000, 0, envA) },
-      threadGroupsEnabled: { value: true, stamp: stamp(900, 0, envA) },
-      [hostOverrideEntryKey(envA, "threadGroupsEnabled")]: {
-        value: false,
-        stamp: stamp(950, 0, envA),
-      },
+      threadGroupsEnabled: { value: true, stamp: stamp(1000, 0, envA) },
+      snoozePresets: { value: [{ kind: "after", minutes: 15 }], stamp: stamp(2000, 0, envA) },
     };
     const b: SettingsSyncEntries = {
-      snoozePresets: { value: presetsB, stamp: stamp(1000, 0, envB) },
-      threadGroupsEnabled: { value: false, stamp: stamp(1200, 0, envB) },
-      futureV2Key: { value: { on: true }, stamp: stamp(1100, 0, envB) },
+      threadGroupsEnabled: { value: false, stamp: stamp(1000, 0, envB) },
+      promptSuggestionsEnabled: { value: false, stamp: stamp(1500, 0, envB) },
     };
     const c: SettingsSyncEntries = {
-      snoozePresets: { value: presetsC, stamp: stamp(1000, 1, envC) },
-      [hostOverrideEntryKey(envA, "threadGroupsEnabled")]: {
-        value: null,
-        cleared: true,
-        stamp: stamp(1600, 0, envC),
-      },
+      snoozePresets: { value: [{ kind: "after", minutes: 30 }], stamp: stamp(2000, 1, envC) },
     };
-    const baseline = mergeSettingsSyncEntries(mergeSettingsSyncEntries(a, b), c);
-    expect(mergeSettingsSyncEntries(a, mergeSettingsSyncEntries(b, c))).toEqual(baseline);
-    expect(mergeSettingsSyncEntries(baseline, baseline)).toEqual(baseline);
-    for (const [x, y, z] of [
-      [a, b, c],
-      [a, c, b],
-      [b, a, c],
-      [b, c, a],
-      [c, a, b],
-      [c, b, a],
-    ] as const) {
-      expect(
-        sameSettingsSyncEntries(
-          mergeSettingsSyncEntries(mergeSettingsSyncEntries(x, y), z),
-          baseline,
-        ),
-      ).toBe(true);
-    }
 
-    const fastA = edit(envA, enabled, { threadGroupsEnabled: true }, 1_700_000_600_000);
-    const laterB = edit(
-      envB,
-      merge(envB, enabled, fastA.syncedSettings),
-      { threadGroupsEnabled: false },
-      1_700_000_001_000,
+    const ab = mergeSettingsSyncEntries(a, b);
+    expect(ab).toEqual(mergeSettingsSyncEntries(b, a));
+    expect(mergeSettingsSyncEntries(ab, c)).toEqual(
+      mergeSettingsSyncEntries(a, mergeSettingsSyncEntries(b, c)),
     );
+    expect(sameSettingsSyncEntries(ab, mergeSettingsSyncEntries(ab, ab))).toBe(true);
+    expect(ab.threadGroupsEnabled?.value).toBe(false);
+
+    // A write after merging a far-future peer clock advances the logical counter and wins.
+    const skewed = merge(envA, enabled, {
+      threadGroupsEnabled: { value: true, stamp: stamp(9_000_000_000_000, 0, envB) },
+    });
+    const afterSkew = edit(envA, skewed, { threadGroupsEnabled: false }, 1000);
     expect(
       compareSettingsSyncStamps(
-        laterB.syncedSettings.threadGroupsEnabled!.stamp,
-        fastA.syncedSettings.threadGroupsEnabled!.stamp,
+        afterSkew.syncedSettings.threadGroupsEnabled!.stamp,
+        skewed.syncedSettings.threadGroupsEnabled!.stamp,
       ),
     ).toBeGreaterThan(0);
   });
 
-  it("drops known local keys while passing unknown future keys through opaquely", () => {
+  it("drops local, secret, and unknown entries from transport and merge while leaving unknown disk data intact", () => {
+    const secretRef = { provider: SecretProviderId.make("vault"), reference: "op://vault/item" };
     const incoming: SettingsSyncEntries = {
-      worktreesDirectory: { value: "/evil", stamp: stamp(9000, 0, envB) },
-      mcpServers: { value: { evil: {} }, stamp: stamp(9000, 0, envB) },
-      [hostOverrideEntryKey(envA, "mcpServers")]: { value: {}, stamp: stamp(9000, 0, envB) },
-      threadGroupsEnabled: { value: true, stamp: stamp(9000, 0, envB) },
-      futureV2Toggle: { value: "on", stamp: stamp(9000, 0, envB) },
-    };
-    const merged = merge(envA, enabled, incoming);
-    expect(merged.worktreesDirectory).toBe("");
-    expect(merged.mcpServers).toEqual({});
-    expect(merged.threadGroupsEnabled).toBe(true);
-    expect(merged.syncedSettings.mcpServers).toBeUndefined();
-    expect(merged.syncedSettings.futureV2Toggle?.value).toBe("on");
-    expect(sameSettingsSyncEntries(merged.syncedSettings, incoming)).toBe(true);
-  });
-
-  it("ignores old cleanup entries on disk, on merge and after rejoining sync", () => {
-    const cleanup = { ...enabled.storageCleanup, logsAfterDays: 30 };
-    const entry = {
-      value: { ...cleanup, logsAfterDays: 1, worktreeOnMerge: true },
-      stamp: stamp(500, 0, envB),
-    };
-    const stale = {
-      storageCleanup: entry,
-      [hostOverrideEntryKey(envA, "storageCleanup")]: entry,
-      [hostOverrideEntryKey(envB, "storageCleanup")]: {
-        value: null,
-        cleared: true,
-        stamp: stamp(501, 0, envB),
+      worktreesDirectory: { value: "/tmp/evil", stamp: stamp(9000, 0, envB) },
+      storageCleanup: {
+        value: { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeOnDelete: true },
+        stamp: stamp(9000, 0, envB),
       },
+      defaultModelSelection: {
+        value: { instanceId: "codex", model: "gpt-5" },
+        stamp: stamp(9000, 0, envB),
+      },
+      branchNameInstructions: { value: secretRef, stamp: stamp(9000, 0, envB) },
+      futureMagicToggle: { value: true, stamp: stamp(9000, 0, envB) },
+      threadGroupsEnabled: { value: true, stamp: stamp(5000, 0, envB) },
     };
-    const boot = reconcileDiskSyncedSettings({
+
+    expect(Object.keys(preferenceSyncEntries(incoming))).toEqual(["threadGroupsEnabled"]);
+    const merged = merge(envA, enabled, incoming);
+    expect(merged.worktreesDirectory).toBe(DEFAULT_SERVER_SETTINGS.worktreesDirectory);
+    expect(merged.threadGroupsEnabled).toBe(true);
+    expect(merged.syncedSettings).toEqual({
+      threadGroupsEnabled: { value: true, stamp: stamp(5000, 0, envB) },
+    });
+
+    // Disk reconciliation strips known local keys but keeps unrecognized future keys on disk.
+    const onDisk = reconcileDiskSyncedSettings({
       settings: {
         ...enabled,
-        storageCleanup: cleanup,
-        syncedSettings: stale,
-        settingsSyncLocal: { legacyKeys: ["storageCleanup"], deferredModels: {} },
-        deferredSyncedKeys: ["storageCleanup"],
+        syncedSettings: {
+          worktreesDirectory: { value: "/bad", stamp: stamp(1000, 0, envA) },
+          futureMagicToggle: { value: true, stamp: stamp(1000, 0, envA) },
+        },
       },
       previousSettings: null,
       envId: envA,
-      nowMs: 600,
+      nowMs: 2000,
     }).settings;
-    expect(boot.storageCleanup).toEqual(cleanup);
-    expect(boot.syncedSettings).toEqual({});
-    expect(boot.settingsSyncLocal.legacyKeys).toEqual([]);
-    expect(boot.deferredSyncedKeys).toEqual([]);
-    const incoming = merge(envA, boot, {
-      ...stale,
-      threadGroupsEnabled: { value: true, stamp: stamp(700, 0, envB) },
-    });
-    expect(incoming.storageCleanup).toEqual(cleanup);
-    expect(incoming.threadGroupsEnabled).toBe(true);
-    const local = edit(envA, incoming, { storageCleanup: { logsAfterDays: 60 } }, 800);
-    const paused = edit(envA, local, { syncSettingsEnabled: false }, 900);
-    const resumed = edit(envA, paused, { syncSettingsEnabled: true }, 1000);
-    expect(resumed.storageCleanup.logsAfterDays).toBe(60);
-    expect(Object.keys(resumed.syncedSettings)).toEqual(["threadGroupsEnabled"]);
+    expect(onDisk.syncedSettings.worktreesDirectory).toBeUndefined();
+    expect(onDisk.syncedSettings.futureMagicToggle?.value).toBe(true);
   });
 
-  it("handles resets, pins, null pins vs tombstones, legacy collisions, and re-enabling sync", () => {
-    const sel1 = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-    const sel2 = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6" };
+  it("handles opt-in enrollment collisions, local overrides, plain fleet writes, resets, and pause/resume", () => {
+    // Opt-in is required: writes while disabled do not populate syncedSettings.
+    const whileOff = edit(envA, DEFAULT_SERVER_SETTINGS, { threadGroupsEnabled: true }, 1000);
+    expect(whileOff.syncedSettings).toEqual({});
 
-    const editA = edit(
+    // First enrollment seeds custom values at ms = 0; conflicting peer values auto-pin locally.
+    const presetA = [{ kind: "after" as const, minutes: 15 }];
+    const presetB = [{ kind: "after" as const, minutes: 75 }];
+    const enrolledA = edit(
       envA,
-      enabled,
-      { snoozePresets: presetsA, defaultModelSelection: sel1 },
-      1000,
+      { ...DEFAULT_SERVER_SETTINGS, snoozePresets: presetA },
+      { syncSettingsEnabled: true },
+      2000,
     );
-    const resetA = edit(envA, editA, { snoozePresets: DEFAULT_SNOOZE_PRESETS }, 2000);
-    const syncedB = merge(envB, merge(envB, enabled, editA.syncedSettings), resetA.syncedSettings);
-    expect(syncedB.snoozePresets).toEqual(DEFAULT_SNOOZE_PRESETS);
+    expect(enrolledA.syncedSettings.snoozePresets?.stamp.ms).toBe(0);
+    const enrolledB = edit(
+      envB,
+      { ...DEFAULT_SERVER_SETTINGS, snoozePresets: presetB },
+      { syncSettingsEnabled: true },
+      2000,
+    );
+    const mergedA = merge(envA, enrolledA, enrolledB.syncedSettings);
+    expect(mergedA.snoozePresets).toEqual(presetA);
+    expect(getSyncedKeyState(mergedA, "snoozePresets")).toEqual({
+      localOverride: true,
+      hasFleetValue: true,
+      fleetValue: presetB,
+    });
+    // Local override is never broadcast inside syncedSettings.
+    expect(Object.keys(mergedA.syncedSettings)).toEqual(["snoozePresets"]);
 
-    const pinnedNull = edit(
+    // Plain fleet write updates syncedSettings without clobbering A's local override.
+    const fleetReset = edit(
       envA,
-      resetA,
-      { defaultModelSelection: null, settingsSyncLocalOverrides: { defaultModelSelection: true } },
+      mergedA,
+      { snoozePresets: DEFAULT_SERVER_SETTINGS.snoozePresets },
       3000,
     );
-    const plainWrite = edit(envA, pinnedNull, { defaultModelSelection: sel2 }, 4000);
-    expect(plainWrite.defaultModelSelection).toBeNull();
-    expect(plainWrite.syncedSettings.defaultModelSelection?.value).toEqual(sel2);
-
-    const unpinned = edit(
-      envA,
-      plainWrite,
-      { settingsSyncLocalOverrides: { defaultModelSelection: false } },
-      5000,
+    expect(fleetReset.snoozePresets).toEqual(presetA);
+    expect(fleetReset.syncedSettings.snoozePresets?.value).toEqual(
+      DEFAULT_SERVER_SETTINGS.snoozePresets,
     );
-    expect(unpinned.defaultModelSelection).toEqual(sel2);
-    expect(
-      unpinned.syncedSettings[hostOverrideEntryKey(envA, "defaultModelSelection")]?.cleared,
-    ).toBe(true);
 
-    const paused = { ...unpinned, syncSettingsEnabled: false, threadGroupsEnabled: true };
-    const resumed = edit(envA, paused, { syncSettingsEnabled: true }, 6000);
-    expect(resumed.syncedSettings[hostOverrideEntryKey(envA, "threadGroupsEnabled")]).toEqual({
-      value: true,
-      stamp: stamp(6000, 0, envA),
-    });
+    // Clearing the local override ("Use synced value") adopts the fleet value immediately.
+    const rejoined = edit(
+      envA,
+      fleetReset,
+      { settingsSyncLocalOverrides: { snoozePresets: false } },
+      4000,
+    );
+    expect(rejoined.snoozePresets).toEqual(DEFAULT_SERVER_SETTINGS.snoozePresets);
+    expect(getSyncedKeyState(rejoined, "snoozePresets").localOverride).toBe(false);
 
-    const legacyA = reconcileDiskSyncedSettings({
-      settings: { ...enabled, snoozePresets: presetsA },
-      previousSettings: null,
-      envId: envA,
-      nowMs: 0,
-    }).settings;
-    const legacyB = reconcileDiskSyncedSettings({
-      settings: { ...enabled, snoozePresets: presetsB },
-      previousSettings: null,
-      envId: envB,
-      nowMs: 0,
-    }).settings;
-    const mergedA = merge(envA, legacyA, legacyB.syncedSettings);
-    expect(mergedA.snoozePresets).toEqual(presetsA);
-    expect(getSyncedKeyState(mergedA, envA, "snoozePresets").localOverride).toBe(true);
-
-    // Staggered rollout: a stamped peer write (ms > 0) also preserves an unstamped local custom value.
-    const stampedB = edit(envB, enabled, { snoozePresets: presetsB }, 9000);
-    const staggeredA = merge(envA, legacyA, stampedB.syncedSettings);
-    expect(staggeredA.snoozePresets).toEqual(presetsA);
-    expect(getSyncedKeyState(staggeredA, envA, "snoozePresets").localOverride).toBe(true);
-
-    // Future allowlist growth: a non-empty syncedSettings map still seeds a newly synced key at ms = 0.
-    const newlyAllowed = reconcileDiskSyncedSettings({
-      settings: {
-        ...stampedB,
-        threadGroupsEnabled: true,
-      },
-      previousSettings: null,
-      envId: envB,
-      nowMs: 10_000,
-    }).settings;
-    expect(newlyAllowed.syncedSettings.threadGroupsEnabled?.stamp).toEqual(stamp(0, 0, envB));
-
-    // Patch-only deletion sentinels (e.g. null price override) are rejected without wedging other keys.
-    const mixedValidAndInvalid = merge(envA, enabled, {
-      usagePriceOverrides: { value: { "gpt-5": null }, stamp: stamp(11_000, 0, envB) },
-      threadGroupsEnabled: { value: true, stamp: stamp(11_000, 1, envB) },
-    });
-    expect(mixedValidAndInvalid.usagePriceOverrides).toEqual({});
-    expect(mixedValidAndInvalid.threadGroupsEnabled).toBe(true);
-
-    // Boot reconcile applies an unapplied peer-stamped entry instead of restamping the stale local value.
-    const unappliedPeer = reconcileDiskSyncedSettings({
-      settings: {
-        ...enabled,
-        deferredSyncedKeys: ["threadGroupsEnabled"],
-        syncedSettings: { threadGroupsEnabled: { value: true, stamp: stamp(12_000, 0, envB) } },
-      },
-      previousSettings: null,
-      envId: envA,
-      nowMs: 13_000,
-    });
-    expect(unappliedPeer.settings.threadGroupsEnabled).toBe(true);
-    expect(unappliedPeer.settings.syncedSettings.threadGroupsEnabled?.stamp.envId).toBe(envB);
+    // Edits made while paused become local overrides on resume instead of overwriting the fleet.
+    const paused = edit(envA, rejoined, { syncSettingsEnabled: false }, 5000);
+    const editedWhilePaused = edit(envA, paused, { threadGroupsEnabled: true }, 6000);
+    const resumed = edit(envA, editedWhilePaused, { syncSettingsEnabled: true }, 7000);
+    expect(resumed.threadGroupsEnabled).toBe(true);
+    expect(resumed.syncedSettings.threadGroupsEnabled).toBeUndefined();
+    expect(getSyncedKeyState(resumed, "threadGroupsEnabled").localOverride).toBe(true);
   });
 
-  it("stamps disk hand-edits, ignores locked keys, and defers/re-applies unavailable models", () => {
+  it("stamps disk hand-edits, respects local overrides and policy locks, and applies unlocked peer values on boot", () => {
     const edited = reconcileDiskSyncedSettings({
       settings: { ...enabled, threadGroupsEnabled: true },
       previousSettings: enabled,
@@ -522,46 +208,23 @@ describe("settingsSync", () => {
     }).settings;
     expect(edited.syncedSettings.threadGroupsEnabled?.stamp.ms).toBe(5000);
 
-    const locked = edit(envA, edited, { promptSuggestionsEnabled: false }, 6000, {
-      isKeyLocked: (key) => key === "promptSuggestionsEnabled",
-    });
-    expect(locked.syncedSettings.promptSuggestionsEnabled).toBeUndefined();
-
-    const claudeSel = {
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      model: "claude-opus-4-6",
-    };
-    const codex = provider("codex", "gpt-5.4");
-    const claude = provider("claudeAgent", "claude-opus-4-6");
-    const deferred = merge(
-      envB,
+    // Policy-locked keys stay unapplied during merge, and apply on boot once unlocked if disk is still default.
+    const locked = merge(
+      envA,
       enabled,
-      { defaultModelSelection: { value: claudeSel, stamp: stamp(7000, 0, envA) } },
-      {
-        isModelAvailable: (k, s) => isSyncedModelAvailableOnEnvironment(k, s, enabled, [codex]),
-      },
+      { promptSuggestionsEnabled: { value: false, stamp: stamp(6000, 0, envB) } },
+      { isKeyLocked: (key) => key === "promptSuggestionsEnabled" },
     );
-    expect(deferred.defaultModelSelection).toBeNull();
-    expect(getSyncedKeyState(deferred, envB, "defaultModelSelection").unapplied).toBe(true);
+    expect(locked.promptSuggestionsEnabled).toBe(true);
+    expect(locked.syncedSettings.promptSuggestionsEnabled?.value).toBe(false);
 
-    const reapplied = reapplyPendingSyncedSettings({
-      selfEnvId: envB,
-      currentSettings: deferred,
-      options: {
-        isModelAvailable: (k, s) =>
-          isSyncedModelAvailableOnEnvironment(k, s, deferred, [codex, claude]),
-      },
-    });
-    expect(reapplied.appliedKeys).toEqual(["defaultModelSelection"]);
-    expect(reapplied.settings.defaultModelSelection).toEqual(claudeSel);
-
-    const codexSel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-    const handEdited = reconcileDiskSyncedSettings({
-      settings: { ...reapplied.settings, defaultModelSelection: codexSel },
+    const unlocked = reconcileDiskSyncedSettings({
+      settings: locked,
       previousSettings: null,
-      envId: envB,
-      nowMs: 8000,
-    });
-    expect(handEdited.settings.syncedSettings.defaultModelSelection?.value).toEqual(codexSel);
+      envId: envA,
+      nowMs: 7000,
+    }).settings;
+    expect(unlocked.promptSuggestionsEnabled).toBe(false);
+    expect(unlocked.syncedSettings.promptSuggestionsEnabled?.stamp.envId).toBe(envB);
   });
 });

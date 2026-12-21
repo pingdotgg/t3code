@@ -21,7 +21,6 @@ import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -78,7 +77,6 @@ const settingsSync = Schema.optionalKey(
   Schema.Struct({
     enabled: Schema.Boolean,
     localOverrides: SyncedKeys,
-    deferredKeys: SyncedKeys,
   }),
 );
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
@@ -100,7 +98,6 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
   .annotate(Tool.Destructive, false);
 const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
   ...shared,
-  dependencies: [...shared.dependencies, ProviderRegistry.ProviderRegistry],
   description:
     "Full access. Local edits. Set syncSettingsEnabled alone. rejoinKeys clears local pins. '' clears environmentName or customInstructions.",
   parameters: Schema.Struct({

@@ -6,10 +6,12 @@ import {
   IdleCompactionMode,
   isManagedSettingPath,
   isSyncedServerSettingKey,
+  type ManagedPolicySummary,
   PROJECT_FILE_BACKED_SETTINGS,
   type ProjectFileBackedSettingKey,
   resolveEnvironmentMachineKind,
   type ServerSettings,
+  type SyncedServerSettingKey,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
 import { getSyncedKeyState, type SyncedKeyState } from "@t3tools/shared/settingsSync";
@@ -176,6 +178,37 @@ export function isEnvironmentSettingCustomized(
 }
 
 /** Matches resolveProjectSettings order. */
+export function environmentSyncState(
+  config:
+    | {
+        readonly environment: { readonly capabilities?: { readonly settingsSync?: boolean } };
+        readonly settings: ServerSettings;
+        readonly managedPolicy?: ManagedPolicySummary | undefined;
+      }
+    | null
+    | undefined,
+  syncedKeys: readonly SyncedServerSettingKey[],
+): {
+  readonly active: boolean;
+  readonly localOverride: boolean;
+  readonly keyStates: readonly SyncedKeyState[];
+} {
+  if (
+    config?.environment.capabilities?.settingsSync !== true ||
+    !config.settings.syncSettingsEnabled ||
+    syncedKeys.length === 0 ||
+    syncedKeys.some((key) => isManagedSettingPath(config.managedPolicy, key))
+  ) {
+    return { active: false, localOverride: false, keyStates: [] };
+  }
+  const keyStates = syncedKeys.map((key) => getSyncedKeyState(config.settings, key));
+  return {
+    active: true,
+    localOverride: keyStates.some((state) => state.localOverride),
+    keyStates,
+  };
+}
+
 export function settingInheritanceLayers(
   target: ScopedSettingsTarget,
   environmentSettings: ServerSettings,
@@ -203,7 +236,6 @@ export function settingInheritanceLayers(
     !Equal.equals(environmentValue, defaultValue);
   const syncedKey = syncState !== undefined && isSyncedServerSettingKey(key);
   const localOverride = syncedKey && syncState.localOverride;
-  const unappliedSynced = syncedKey && syncState.unapplied;
   const fileBackedUnset = fileBacked && !environmentSet;
   const layers: InheritanceLayer[] = [];
   if (target.projectId !== null && isProjectScopedSettingKey(key)) {
@@ -219,7 +251,7 @@ export function settingInheritanceLayers(
     });
   }
   const syncedLabel = resolve(msg({ context: "setting layer synced across environments" })`Synced`);
-  if (localOverride || unappliedSynced) {
+  if (localOverride) {
     layers.push(
       {
         key: "environment",
@@ -233,13 +265,11 @@ export function settingInheritanceLayers(
       {
         key: "synced",
         label: syncedLabel,
-        value: unappliedSynced
-          ? resolve(msg("Not applied here"))
-          : syncState.hasFleetValue
-            ? formatValue(key, pick(syncState.fleetValue), resolve)
-            : resolve(msg("Inherits")),
+        value: syncState.hasFleetValue
+          ? formatValue(key, pick(syncState.fleetValue), resolve)
+          : resolve(msg("Inherits")),
         effective: false,
-        set: !unappliedSynced && syncState.hasFleetValue,
+        set: syncState.hasFleetValue,
       },
     );
   } else {
@@ -271,9 +301,7 @@ export function settingInheritanceLayers(
     key: "built-in",
     label: resolve(msg({ context: "built-in default value" })`Default`),
     value: formatValue(key, builtIn, resolve),
-    effective:
-      source === "environment" &&
-      (fileBackedUnset || (!environmentSet && !localOverride && !unappliedSynced)),
+    effective: source === "environment" && (fileBackedUnset || (!environmentSet && !localOverride)),
     set: true,
   });
   return layers;
@@ -356,35 +384,17 @@ export function SettingInheritance({
     const secondary = [labels.secondary, path?.split(/[\\/]/).filter(Boolean).slice(-2).join("/")]
       .filter(Boolean)
       .join(" · ");
-    const syncEnabled =
-      environment.serverConfig.environment.capabilities.settingsSync === true &&
-      environment.serverConfig.settings.syncSettingsEnabled &&
-      !syncedKeys.some((settingKey) =>
-        isManagedSettingPath(environment.serverConfig?.managedPolicy, settingKey),
-      );
-    const keySyncStates = syncEnabled
-      ? syncedKeys.map((settingKey) =>
-          getSyncedKeyState(
-            environment.serverConfig!.settings,
-            environment.environmentId,
-            settingKey,
-            environment.serverConfig!.managedPolicy,
-          ),
-        )
-      : [];
-    const primarySyncState = syncedKeys[0] === key ? keySyncStates[0] : undefined;
-    const localOverride = keySyncStates.some((state) => state.localOverride);
-    const unappliedSynced = keySyncStates.some((state) => state.unapplied);
-    const showSync = syncEnabled && (hasFleet || localOverride || unappliedSynced);
+    const sync = environmentSyncState(environment.serverConfig, syncedKeys);
+    const primarySyncState = syncedKeys[0] === key ? sync.keyStates[0] : undefined;
+    const localOverride = sync.localOverride;
+    const showSync = sync.active && (hasFleet || localOverride);
     const layers = settingInheritanceLayers(
       target,
       environment.serverConfig.settings,
       key,
       messages,
       field,
-      showSync && (primarySyncState?.hasFleetValue || localOverride || unappliedSynced)
-        ? primarySyncState
-        : undefined,
+      showSync && (primarySyncState?.hasFleetValue || localOverride) ? primarySyncState : undefined,
     );
     const winningLayer = layers.find((layer) => layer.effective);
     return [
@@ -402,7 +412,6 @@ export function SettingInheritance({
         resolution: {
           winner: winningLayer?.key,
           localOverride,
-          unappliedSynced,
           layers: layers.map(({ key, value }) => [key, value]),
           settings: keys.map((settingKey) => settingValueForLayer(target.settings, settingKey)),
         },

@@ -958,18 +958,14 @@ describe("model selection patches at project scope", () => {
 describe("synced settings local override planning", () => {
   const syncedEnv = (id: string, pinned = false) => {
     const base = environment(id);
-    const syncedSettings = pinned
-      ? {
-          [`host:${encodeURIComponent(base.environmentId)}:threadGroupsEnabled`]: {
-            value: false,
-            stamp: { ms: 1000, counter: 0, envId: base.environmentId },
-          },
-        }
-      : {};
     return {
       ...base,
       serverConfig: {
-        settings: { ...DEFAULT_SERVER_SETTINGS, syncSettingsEnabled: true, syncedSettings },
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          syncSettingsEnabled: true,
+          settingsSyncLocal: { overrides: pinned ? ["threadGroupsEnabled"] : [] },
+        },
         environment: { serverVersion: "0.0.0", capabilities: { settingsSync: true } },
       },
     };
@@ -996,65 +992,6 @@ describe("synced settings local override planning", () => {
     expect(outcome.failedEnvironments.map(({ environmentId }) => environmentId)).toEqual([
       a.environmentId,
     ]);
-  });
-
-  it("applies explicit bulk cleanup edits even with a legacy cleanup pin", () => {
-    const a = syncedEnv("Laptop");
-    const b = syncedEnv("Server");
-    const pinned = {
-      ...a,
-      serverConfig: {
-        ...a.serverConfig,
-        settings: {
-          ...a.serverConfig.settings,
-          worktreeCleanup: { mode: "off" as const },
-          syncedSettings: {
-            "host:Laptop:storageCleanup": {
-              value: DEFAULT_SERVER_SETTINGS.storageCleanup,
-              stamp: { ms: 1000, counter: 0, envId: a.environmentId },
-            },
-          },
-        },
-      },
-    };
-    const plan = planScopedSettingsPatch(all, [pinned, b], {
-      storageCleanup: { worktreeOnDelete: true },
-    });
-    expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
-      a.environmentId,
-      b.environmentId,
-    ]);
-    for (const write of plan.serverWrites) {
-      expect(write.patch.settingsSyncLocalOverrides).toBeUndefined();
-      expect(
-        resolveWorktreeCleanup(applyServerSettingsPatch(write.previous, write.patch), null)
-          .worktreeOnDelete,
-      ).toBe(true);
-    }
-    const machine = resolveSettingsScope({ machine: a.environmentId }, [], [pinned, b]);
-    const local = planScopedSettingsPatch(machine, [pinned, b], {
-      storageCleanup: { logsAfterDays: 30 },
-    });
-    expect(local.serverWrites[0]?.patch).toEqual({ storageCleanup: { logsAfterDays: 30 } });
-  });
-
-  it("keeps a named write local when a sole server enables sync before applying it", () => {
-    const a = syncedEnv("Laptop");
-    const disabled = {
-      ...a,
-      serverConfig: {
-        ...a.serverConfig,
-        settings: { ...a.serverConfig.settings, syncSettingsEnabled: false },
-      },
-    };
-    const scope = resolveSettingsScope({ machine: a.environmentId }, [], [disabled]);
-    expect(
-      planScopedSettingsPatch(scope, [disabled], { threadGroupsEnabled: true }).serverWrites[0]
-        ?.patch,
-    ).toEqual({
-      threadGroupsEnabled: true,
-      settingsSyncLocalOverrides: { threadGroupsEnabled: true },
-    });
   });
 
   it("pins machine edits and sends plain writes in All scope", () => {
