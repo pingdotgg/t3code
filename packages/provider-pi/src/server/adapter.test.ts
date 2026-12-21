@@ -3504,6 +3504,29 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "[#62542] never prompts the compaction point command when T3's extension did not load",
+    Effect.gen(function* () {
+      // Pi runs an unregistered slash command as a user message.
+      const fake = yield* makeFakePi({
+        override: (req, res) =>
+          Effect.succeed(
+            req["type"] === "get_commands"
+              ? { ...res, data: { commands: [] } }
+              : String(req["message"]).startsWith(`/${PI_T3_COMPACTION_POINT_COMMAND}`)
+                ? { ...res, data: { disposition: "started" } }
+                : res,
+          ),
+      });
+      const { thread } = yield* openPi({ fake, backgroundCompaction: Effect.succeed(true) });
+      yield* beginTurn(thread, fake);
+      assert.deepEqual(
+        fake.requestsOf("prompt").map((r) => r["message"]),
+        ["Hello pi"],
+      );
+    }),
+  );
+
+  piTest(
     "keeps the turn open and updates one retry row through final failure",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
