@@ -154,7 +154,12 @@ function renumberFollowingItems(
 
     const line = value.slice(lineStart, lineEnd);
     const width = indentWidth(line);
-    if (line.trim() === "" || width < baseWidth) break;
+    if (
+      line.trim() === "" ||
+      width < baseWidth ||
+      (skipSelected && !line.startsWith(marker.indent))
+    )
+      break;
     while (parents.length && parents[parents.length - 1]!.column > width) parents.pop();
     if (width > baseWidth) {
       // A child the lifted item keeps short of its content column would take the padded

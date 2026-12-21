@@ -242,6 +242,19 @@ describe("composer list indentation", () => {
     ],
     ["1. a\n2. b\n   1. x\n   2. y\n\n3. c", "1. a\n   1. b\n   2. x\n   3. y\n\n3. c"],
     ["1. a\n2. b\n   1. x\n   2. y", "1. a\n   1. b\n   2. x\n   3. y"],
+    [
+      "1. a\n\t1. a1\n2. b\n    1. x\n    2. y\n3. c",
+      "1. a\n\t1. a1\n\t2. b\n    1. x\n    2. y\n2. c",
+    ],
+    [
+      "1. a\n    1. a1\n2. b\n\t1. x\n\t2. y\n3. c",
+      "1. a\n    1. a1\n    2. b\n\t1. x\n\t2. y\n2. c",
+    ],
+    ["1. a\n\t1. a1\n2. b\n\t1. x\n\t2. y\n3. c", "1. a\n\t1. a1\n\t2. b\n\t3. x\n\t4. y\n2. c"],
+    [
+      "1. a\n\t1. a1\n2. b\n      1. deep\n\t1. x\n3. c",
+      "1. a\n\t1. a1\n\t2. b\n      1. deep\n\t1. x\n2. c",
+    ],
   ])("renumbers former ordered sub-items when Tab indents %j", (value, expected) => {
     const cursor = value.indexOf("b") + 1;
     const edit = listIndentForTab(value, cursor, cursor)!;
