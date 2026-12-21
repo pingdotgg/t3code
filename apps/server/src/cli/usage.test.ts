@@ -295,7 +295,7 @@ const setupServer = Effect.fn(function* (streamConfig: boolean | "empty" | "fail
       pid: process.pid,
       port: address.port,
       origin: `http://127.0.0.1:${address.port}`,
-      startedAt: summary.readAt,
+      startedAt: "2100-01-01T00:00:00.000Z",
     }),
   );
   return { baseDir, requests, sessions };
@@ -469,7 +469,7 @@ describe("t3 usage", () => {
       const result = yield* Effect.result(runCli(["usage", "limits", "--base-dir", baseDir]));
       assert.equal(result._tag, "Failure");
       if (result._tag === "Failure")
-        assert.include(String(result.failure), "running T3 Code server");
+        assert.include(String(result.failure), "running mncode server");
       assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata", "statev2.sqlite")));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
