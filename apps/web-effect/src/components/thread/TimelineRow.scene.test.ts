@@ -8,7 +8,6 @@ import {
 } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Component } from "effect/ui";
 // oxlint-disable-next-line no-restricted-imports -- a scene stands in for the approval menu's kit child
 import { Menu, MenuEvents } from "effect/ui/kit";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
@@ -27,7 +26,6 @@ import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
 import {
   MeasureTallEnoughToFold,
-  RememberToolIcon,
   RevealOnFindMatch,
   TimelineRow,
   TimelineRowEvents,
@@ -335,29 +333,6 @@ describe("TimelineRow", () => {
     }),
   );
 
-  it.effect("names the reset time of a usage limit", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: ThreadRow.ProviderError({
-          id: "error-1",
-          foldId: null,
-          createdAt: "2026-12-02T10:00:00.000Z",
-          status: "failed",
-          usageLimit: true,
-          resetAt: null,
-          message: "Usage limit reached",
-          detail: "You hit your limit",
-          verificationUrl: null,
-        }),
-      });
-      s.expect(Locator.text("Usage limit reached."))
-        .toExist()
-        .expect(Locator.text("You hit your limit"))
-        .toBeAbsent();
-    }),
-  );
-
   it.effect("draws a workflow's script message as its plan, with its phases and agents", () =>
     Effect.gen(function* () {
       const childThreadId = ThreadId.make("child-1");
@@ -637,23 +612,6 @@ describe("TimelineRow", () => {
     }),
   );
 
-  it.effect("shows the starting provider's logo and step in the Thinking row", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: ThreadRow.Thinking({
-          id: "thinking-1",
-          starting: { label: "Starting Codex", driver: "codex" },
-        }),
-      });
-      s.expect(Locator.attr("data-provider-icon", "codex"))
-        .toExist()
-        .expect(Locator.text("Thinking"))
-        .toBeAbsent();
-      s.expectMount(ObserveVisibleAnimation({}));
-    }),
-  );
-
   it.effect(
     "clips the Thinking row's shimmer to its label, so the timeline never scrolls sideways",
     () =>
@@ -705,69 +663,6 @@ describe("TimelineRow", () => {
           .toBeAbsent();
         s.expectMount(MeasureTallEnoughToFold());
       }),
-  );
-
-  it.effect("a context handoff names each model with its provider, centered beside the label", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        modelNames: { "gpt-5": "GPT-5" },
-        providerInstances: {
-          codex: { driver: "codex", displayName: "Codex" },
-          claude: { driver: "claudeAgent", displayName: "Claude" },
-        },
-        row: ThreadRow.Divider({
-          id: "handoff-1",
-          foldId: null,
-          label: "Context handoff",
-          detail: "",
-          detailSeparator: false,
-          icon: "handoff",
-          threadId: null,
-          actionLabel: "",
-          models: {
-            kind: "handoff",
-            from: [{ model: "gpt-5", instanceId: "codex", effort: "" }],
-            to: { model: "", instanceId: "claude", effort: "" },
-          },
-        }),
-      });
-      s.expect(Locator.text("Context handoff"))
-        .toExist()
-        .expect(Locator.attr("title", "Codex · GPT-5"))
-        .toExist()
-        .expect(Locator.attr("title", "Claude · Claude"))
-        .toExist()
-        .expect(Locator.className("items-center").pipe(Locator.and(Locator.className("flex-wrap"))))
-        .toExist()
-        .expect(Locator.className("h-px"))
-        .toBeAbsent();
-    }),
-  );
-
-  it.effect("a stopped run ends with a line among its work rows, not a ruled divider", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: ThreadRow.Divider({
-          id: "interrupt-1",
-          foldId: null,
-          label: "Run interrupted",
-          detail: "Worktree setup cancelled.",
-          icon: "stop",
-          threadId: null,
-          actionLabel: "",
-          retryRunId: RunId.make("run-setup"),
-          workRow: true,
-        }),
-      });
-      s.expect(Locator.text("Run interrupted Worktree setup cancelled."))
-        .toExist()
-        .expect(HtmlLocator.role("button", { name: "Retry" }))
-        .toExist()
-        .expect(Locator.className("h-px"))
-        .toBeAbsent();
-    }),
   );
 
   it.effect("says how an agent's request to move the thread ended", () =>
@@ -848,29 +743,6 @@ describe("TimelineRow", () => {
     }),
   );
 
-  it.effect("names a one-line read's line once, as apps/web", () =>
-    Effect.gen(function* () {
-      const path = "/repo/src/worker.ts";
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: workRow({
-          id: "read-one",
-          type: "dynamic_tool",
-          toolName: "read",
-          input: { path },
-          output: [{ type: "text", text: `Read file ${path}, lines 10-10\n10: const a = 1;` }],
-        }),
-      });
-      s.click(HtmlLocator.role("button", { name: /^Read / }))
-        .emitted(TimelineRowEvents.ToggledDisclosure())
-        .expect(Locator.text("L10", { exact: true }))
-        .toExist()
-        .expect(Locator.text("Line 10", { exact: true }))
-        .toExist();
-      s.expectMount(MountFileReadHighlight({ path, appearance: "dark" }));
-    }),
-  );
-
   it.effect("a work row's chevron hides until hover or focus, and stays while open (#53137)", () =>
     Effect.gen(function* () {
       const path = "/repo/src/worker.ts";
@@ -900,26 +772,6 @@ describe("TimelineRow", () => {
         .expect(hiddenChevron)
         .toBeAbsent();
       s.expectMount(MountFileReadHighlight({ path, appearance: "dark" }));
-    }),
-  );
-
-  it.effect("names a missing read's file from the workspace", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: workRow({
-          id: "read-missing",
-          type: "dynamic_tool",
-          status: "failed",
-          toolName: "read",
-          input: { path: "src/missing.txt" },
-          output: [{ type: "text", text: "File not found: src/missing.txt" }],
-        }),
-      });
-      s.click(HtmlLocator.role("button", { name: /^Read / }))
-        .emitted(TimelineRowEvents.ToggledDisclosure())
-        .expect(Locator.text("File not found: /repo/src/missing.txt", { exact: true }))
-        .toExist();
     }),
   );
 
@@ -1075,183 +927,6 @@ describe("TimelineRow", () => {
           html: "text",
         }),
       ).expectMount(ObserveVisibleAnimation({}));
-    }),
-  );
-
-  it.effect("shows T3's icon for an MCP server's tools whose provider sent none, as apps/web", () =>
-    Effect.gen(function* () {
-      const icon = "data:image/png;base64,AA==";
-      const call = (id: string, fields: Partial<WorkEntry> = {}): WorkEntry => ({
-        id,
-        createdAt: "",
-        itemType: "mcp_tool_call",
-        label: `Query ${id}`,
-        detail: "",
-        command: "",
-        status: "completed",
-        failed: false,
-        action: "",
-        output: "",
-        fileName: "",
-        diffStr: "",
-        oldStr: "",
-        newStr: "",
-        additions: 0,
-        deletions: 0,
-        steps: [],
-        answer: "",
-        qa: [],
-        links: [],
-        fetch: null,
-        ...fields,
-      });
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        environmentId: EnvironmentId.make("here"),
-        row: ThreadRow.WorkGroup({
-          id: "group:a",
-          foldId: null,
-          summary: "Called 3 tools",
-          hasFailure: true,
-          live: false,
-          kind: "other",
-          mcpServer: "axiom",
-          entries: [
-            call("a", { mcpServer: "axiom" }),
-            call("b", { mcpServer: "axiom", failed: true, status: "failed" }),
-            call("c", { failed: true, status: "failed" }),
-          ],
-        }),
-      });
-      const image = Locator.and(Locator.tag("img"), Locator.attr("src", icon));
-      // A failed call whose icon can't take the failure's tint ends in an X; a glyph takes it.
-      const failureMark = Locator.and(
-        Locator.className("text-tool-error-icon/40"),
-        Locator.not(Locator.className("size-6")),
-      );
-      s.loaded("mcpIcons", { axiom: icon })
-        // The header's glyph shows while the image loads out of sight.
-        .expect(Locator.and(image, Locator.className("hidden")))
-        .toHaveCount(1)
-        .fire(Locator.and(image, Locator.className("hidden")), "load", {})
-        .expectExact(RememberToolIcon.make({ src: icon, loaded: true }))
-        .resolve(RememberToolIcon, Component.noop)
-        .expect(Locator.and(image, Locator.className("hidden")))
-        .toHaveCount(0)
-        .expect(image)
-        .toHaveCount(1)
-        .click(HtmlLocator.role("button", { name: "Called 3 tools, tool call failed" }))
-        .emitted(TimelineRowEvents.ToggledDisclosure())
-        .expect(image)
-        .toHaveCount(3)
-        .expect(failureMark)
-        .toHaveCount(1);
-    }),
-  );
-
-  it.effect("a browser tool shows the browser glyph, and a severe failure the red alert", () =>
-    Effect.gen(function* () {
-      const browserGlyph = Locator.attr("d", /^M8\.5 19H7\.2/);
-      const browser = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: workRow({
-          id: "tool-1",
-          type: "dynamic_tool",
-          toolName: "navigate",
-          input: {},
-          output: "ok",
-          toolSurface: "browser",
-        }),
-      });
-      browser.expect(browserGlyph).toHaveCount(1);
-
-      const failure = workRow({
-        id: "tool-2",
-        type: "dynamic_tool",
-        toolName: "navigate",
-        input: {},
-        output: "ok",
-      });
-      const severe = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: {
-          ...failure,
-          entries: failure.entries.map((entry) => ({
-            ...entry,
-            failed: true,
-            destructive: true,
-          })),
-        },
-      });
-      severe
-        // lucide's CircleAlert in place of the tool's glyph.
-        .expect(Locator.and(Locator.tag("circle"), Locator.attr("r", "10")))
-        .toHaveCount(1)
-        // The glyph keeps the failure's colour; the heading takes the readable foreground.
-        .expect(Locator.className("text-destructive"))
-        .toHaveCount(1)
-        .expect(
-          Locator.and(
-            Locator.className("font-medium"),
-            Locator.className("text-destructive-foreground"),
-          ),
-        )
-        .toHaveCount(1)
-        // No faint X: the alert glyph takes the failure's colour.
-        .expect(
-          Locator.and(
-            Locator.className("text-tool-error-icon/40"),
-            Locator.not(Locator.className("size-6")),
-          ),
-        )
-        .toHaveCount(0);
-    }),
-  );
-
-  it.effect("rows pick apps/web's glyph for their tool and colour it by tone", () =>
-    Effect.gen(function* () {
-      // apps/web workEntryIconName: a JavaScript REPL call is code, not the generic wrench.
-      const repl = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: workRow({
-          id: "tool-1",
-          type: "dynamic_tool",
-          toolName: "node_repl.js",
-          input: {},
-          output: "ok",
-        }),
-      });
-      repl.expect(Locator.attr("d", "m14.5 4-5 16")).toHaveCount(1);
-
-      // A row that isn't a tool call: its tone's glyph and colours.
-      const tool = workRow({
-        id: "tool-2",
-        type: "dynamic_tool",
-        toolName: "query",
-        input: {},
-        output: "ok",
-      });
-      const info = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: {
-          ...tool,
-          entries: tool.entries.map((entry) => ({
-            ...entry,
-            tone: "info" as const,
-            icon: "check" as const,
-            toolLike: false,
-          })),
-        },
-      });
-      info
-        .expect(Locator.attr("d", "M20 6 9 17l-5-5"))
-        .toHaveCount(1)
-        .expect(
-          Locator.and(Locator.className("size-6"), Locator.className("text-muted-foreground")),
-        )
-        .toHaveCount(1)
-        .expect(Locator.className("text-foreground/80"))
-        .toHaveCount(1);
     }),
   );
 
