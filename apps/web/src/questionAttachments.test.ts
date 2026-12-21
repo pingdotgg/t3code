@@ -12,7 +12,16 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
+import {
+  appendPendingKeys,
+  clearPendingKeysWhere,
+  getPendingKeys,
+  hasPendingKeys,
+  usePendingKeys,
+} from "./components/chat/pendingKeys";
 import {
   addPreparingComposerImages,
   cancelPreparingComposerImages,
@@ -44,6 +53,7 @@ beforeEach(() => {
   useQuestionAttachmentPreparation.setState({ counts: {} });
   usePendingUserInputAnswers.setState({}, true);
   usePendingUserInputQuestionIndex.setState({}, true);
+  clearPendingKeysWhere(() => true);
   release.mockClear();
 });
 it("keeps question files separate from the normal draft and other questions", () => {
@@ -99,6 +109,46 @@ it("keeps a download held before its attachments were set aside out of the next 
   expect(current.owns()).toBe(true);
   current.release();
   expect(useQuestionAttachmentPreparation.getState().counts[key] ?? 0).toBe(0);
+});
+
+it("moves pending keys to the target draft only when setting question attachments aside succeeds", () => {
+  const store = useComposerDraftStore.getState();
+  const thread = { environmentId, threadId };
+  const threadKey = scopedThreadKey(thread);
+  const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
+  let updatePendingKeys: ReturnType<typeof usePendingKeys>[1] | undefined;
+  renderToStaticMarkup(
+    createElement(() => {
+      [, updatePendingKeys] = usePendingKeys(threadKey, key);
+      return null;
+    }),
+  );
+  const keyEntry = { name: "API_TOKEN", value: "example-key-placeholder", text: "placeholder" };
+  updatePendingKeys?.((current) => appendPendingKeys(current, [keyEntry]));
+
+  const file = (id: string) => ({
+    type: "file" as const,
+    id,
+    name: `${id}.txt`,
+    mimeType: "text/plain",
+    sizeBytes: 1,
+    file: new File(["x"], `${id}.txt`, { type: "text/plain" }),
+  });
+  store.addFiles(key, [file("ready-1")]);
+  store.addFiles(
+    thread,
+    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, i) => file(`filler-${i}`)),
+  );
+
+  expect(setQuestionAttachmentsAside(key, thread, thread)).toBeNull();
+  expect(hasPendingKeys(key)).toBe(true);
+  expect(hasPendingKeys(threadKey)).toBe(false);
+
+  store.clearComposerContent(thread);
+  expect(setQuestionAttachmentsAside(key, thread, thread)).toEqual(["ready-1"]);
+  expect(hasPendingKeys(key)).toBe(false);
+  expect(getPendingKeys(threadKey)).toEqual([expect.objectContaining(keyEntry)]);
+  expect(store.getComposerDraft(thread)?.prompt).toBe("");
 });
 
 // Finished attachments go to the composer's draft and images still preparing to the thread's, so

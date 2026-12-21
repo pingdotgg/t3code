@@ -361,6 +361,7 @@ export function setQuestionAttachmentsAside(
   if (preparingIds.length > 0) movePreparingComposerImagesToThread(key, thread);
   // Downloads in flight hold this slot too; ending it keeps them off the question.
   endQuestionAttachmentPreparation(key);
+  movePendingKeys(key, composerTargetKey(target));
   return [...moveDraftAttachments(key, target), ...preparingIds];
 }
 
