@@ -127,6 +127,12 @@ const FORK_FEATURES = [
     ),
   },
   {
+    title: msg("Start a thread from a selection"),
+    description: msg(
+      "Select text in an agent's reply and click Start thread. A new thread opens in the same project with the passage cited in its composer, ready for you to add a line and send.",
+    ),
+  },
+  {
     title: msg("Full screen right panel"),
     description: msg(
       "With Always open the right panel full screen on under Panel tabs above, the right panel opens maximized whenever it shows a tab, and with Open subagents as tabs on, a new subagent opens the panel that way with the main chat in view. Restore panel size un-maximizes it until the panel closes.",

@@ -38,6 +38,7 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread
 import { useThreadShelfStore } from "../../threadShelfStore";
 import { toastManager } from "../ui/toast";
 import { useTypeToCiteListener } from "~/lib/forkTypeToCite";
+import { StartThreadFromSelectionButton } from "./StartThreadFromSelection";
 
 export function AssistantSelectionToolbar({
   viewport,
@@ -353,6 +354,15 @@ export function AssistantSelectionToolbar({
           {gt`Ask in side chat`}
         </Button>
       ) : null}
+      <StartThreadFromSelectionButton
+        threadRef={threadRef}
+        citation={selection.citation}
+        disabled={tooLong}
+        onStart={() => {
+          view.getSelection()?.removeAllRanges();
+          dismiss();
+        }}
+      />
       {readable ? (
         <Button type="button" size="sm" variant="ghost" onClick={read}>
           <Volume2Icon aria-hidden="true" />
