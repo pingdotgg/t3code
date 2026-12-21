@@ -649,6 +649,51 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
+  it.effect("holds a message sent between two sessions for the next one, then gives it back", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const left: string[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const nextSession = yield* SubscriptionRef.get(supervisor.session);
+      const send = (name: string) =>
+        startThreadTurn({
+          commandId: CommandId.make(name),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make(name),
+            role: "user",
+            text: "hello",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          waitForSession: true,
+          onSent: () => left.push(name),
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.exit,
+          Effect.forkChild({ startImmediately: true }),
+        );
+
+      yield* SubscriptionRef.set(supervisor.session, Option.none());
+      const held = yield* send("held");
+      yield* TestClock.adjust("10 seconds");
+      expect(held.pollUnsafe()).toBeUndefined();
+      expect(left).toEqual([]);
+      yield* SubscriptionRef.set(supervisor.session, nextSession);
+      expect(Exit.isSuccess(yield* Fiber.join(held))).toBe(true);
+
+      yield* SubscriptionRef.set(supervisor.session, Option.none());
+      const returned = yield* send("returned");
+      yield* TestClock.adjust("15 seconds");
+      const exit = yield* Fiber.join(returned);
+      assert(Exit.isFailure(exit));
+      expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "EnvironmentRpcUnavailableError" });
+      expect(left).toEqual(["held"]);
+      expect(commands.map((command) => command.commandId)).toEqual(["held"]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
   const turnSends = [
     {
       name: "new thread's first message",
