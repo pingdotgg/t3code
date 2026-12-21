@@ -466,6 +466,15 @@ function processCommandLabel(name: string, command: string): string {
     : name;
 }
 
+const FIXED_COMMAND_LABELS: ReadonlySet<string> = new Set(
+  PROVIDER_GROUPS.map(([, label]) => label),
+);
+
+/** Current monitors send the process name or a fixed provider label, never a command line. */
+export function isFixedCommandLabel(name: string, command: string): boolean {
+  return command === name || FIXED_COMMAND_LABELS.has(command);
+}
+
 /** Counter deltas and the normalized row for one process whose tree placement is already known. */
 export function sampleProcessDelta(input: {
   readonly process: ResourceMonitorProcessSample;

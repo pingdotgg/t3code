@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import {
   categoryGroup,
   emptyTelemetryCounters,
+  isFixedCommandLabel,
   MAX_DELTA_INTERVAL_MS,
   mergeProcesses,
   processIdentityKey,
@@ -96,7 +97,10 @@ function captureLayout(
   if (deltas.length !== snapshot.processes.length) return undefined;
   const indexByPid = new Map<number, number>();
   for (let index = 0; index < snapshot.processes.length; index += 1) {
-    indexByPid.set(snapshot.processes[index]!.pid, index);
+    const process = snapshot.processes[index]!;
+    // Older monitors send raw arguments, which may hold secrets. Never keep them as a cache key.
+    if (!isFixedCommandLabel(process.name, process.command)) return undefined;
+    indexByPid.set(process.pid, index);
   }
   return {
     identities: snapshot.processes.map((process) => ({
