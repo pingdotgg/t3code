@@ -2344,7 +2344,6 @@ function slideRelationshipId(slide: XmlNode, inheritedAttributes: XmlNode["attrs
 }
 
 function scriptText(value: string, script: "superscript" | "subscript") {
-  if (value.length > MAX_OUTPUT) return value;
   return scriptNumber(script === "subscript" ? "sub" : "sup", value) ?? value;
 }
 
