@@ -1376,6 +1376,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           projection={projection}
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
+          scratch={project?.isScratch === true}
           hasWorktree={shell?.worktreePath != null}
           syncingMessages={syncingMessages}
           latestRun={latestRun}
@@ -1472,6 +1473,7 @@ interface ThreadTimelinePaneProps {
   readonly projection: ThreadStructure | null;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
+  readonly scratch: boolean;
   readonly hasWorktree: boolean;
   readonly syncingMessages: boolean;
   readonly latestRun: ThreadFeedLatestRun | null;
@@ -1497,6 +1499,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     projection,
     guestShare,
     shellPreparing,
+    scratch,
     hasWorktree,
     syncingMessages,
     latestRun,
@@ -1647,8 +1650,11 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           },
     [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
   );
+  // Every first run starts out preparing; a No project thread has no worktree to set up.
   const preparingWorktree =
-    worktreeSetupProps === null && (latestRun?.status === "preparing" || shellPreparing);
+    worktreeSetupProps === null &&
+    !scratch &&
+    (latestRun?.status === "preparing" || shellPreparing);
 
   useEffect(() => {
     syncWorktreeSetupDetails(worktreeSetupProps);

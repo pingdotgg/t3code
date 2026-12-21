@@ -40,6 +40,7 @@ export function useWorktreeSetup(input: {
   readonly serverProjection: ThreadStructure | null;
   readonly activityRun: Thread["latestRun"] | null;
   readonly localPreparing: boolean;
+  readonly isScratch: boolean;
   readonly sendQueuesBehindSetup: boolean;
   readonly userMessages: ReadonlyArray<{ readonly id: string; readonly createdAt: string }>;
 }) {
@@ -51,6 +52,7 @@ export function useWorktreeSetup(input: {
     serverProjection,
     activityRun,
     localPreparing,
+    isScratch,
     sendQueuesBehindSetup,
     userMessages,
   } = input;
@@ -111,6 +113,7 @@ export function useWorktreeSetup(input: {
     threadId: target.threadId,
     localPreparing,
     runStatus: activityRun?.status,
+    isScratch,
     latest: latestSnapshot,
     held: heldSnapshot,
   });

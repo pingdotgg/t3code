@@ -388,6 +388,7 @@ export function resolveWorktreeSetupProgress(input: {
   threadId: ThreadId;
   localPreparing: boolean;
   runStatus: NonNullable<Thread["latestRun"]>["status"] | undefined;
+  isScratch: boolean;
   latest: WorktreeSetupSnapshot | null | undefined;
   held: WorktreeSetupSnapshot | null;
 }) {
@@ -398,7 +399,8 @@ export function resolveWorktreeSetupProgress(input: {
     snapshot,
     isPreparingWorktree:
       input.localPreparing ||
-      input.runStatus === "preparing" ||
+      // Every first run starts out preparing; a No project thread has no worktree to set up.
+      (input.runStatus === "preparing" && !input.isScratch) ||
       (snapshot?.phase === "running" && !worktreeSetupAgentStarted(snapshot)),
   };
 }
