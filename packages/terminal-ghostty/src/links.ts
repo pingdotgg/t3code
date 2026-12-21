@@ -267,12 +267,13 @@ const JSHINT_FILE_PATTERN = new RegExp(
   String.raw`^(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+,)`,
   "u",
 );
-// checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
-// The path runs to the line, spaces included.
+// An indented Ruby backtrace frame names its file as given, e.g. `\tfrom my dir/app.rb:3:in 'foo'`.
 const RUBY_FRAME_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^\s+from )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.(?:e?rb|rake):\d+(?=:in [\x27\x60])`,
   "u",
 );
+// checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
+// The path runs to the line, spaces included.
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   String.raw`(?<=^possible bashism in )(?!\s)(?:${BARE_CHAR}|[ /])+?(?= line \d+ \()`,
   "u",
