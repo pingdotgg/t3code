@@ -11,6 +11,7 @@ import {
   previewImageSize,
   parseXml,
   rubyText,
+  scriptNumber,
   text,
   type XmlNode,
 } from "./documentPreviewXml";
@@ -72,6 +73,7 @@ const commonAttrs = [
   "epub:type",
   "hidden",
 ];
+const commonAttrSet = new Set(commonAttrs);
 const htmlAttrs = [
   "align",
   "alt",
@@ -278,7 +280,24 @@ const switchBranch = (node: XmlNode) =>
     );
   }) ?? node.children.find((child) => child.name === "epub:default");
 
+const mathGroup = (part: XmlNode[]) => {
+  const value = part.map(navLabelText).join("").trim();
+  return /^[\p{L}\p{N}.,]*$/u.test(value) ? value : `(${value})`;
+};
+
+// Only a plain number or sign, not a fraction or another script, whose digits would run together.
+const plainMath = (node: XmlNode): boolean =>
+  node.name === "#text" ||
+  (/^(?:mn|mo|mi|mrow)$/.test(tagName(node)) && node.children.every(plainMath));
+
+const isAriaHidden = (node: XmlNode) => node.attrs["aria-hidden"]?.trim().toLowerCase() === "true";
+
 function navLabelText(node: XmlNode): string {
+  return isAriaHidden(node) ? "" : labelText(node);
+}
+
+// An element that aria-labelledby references directly names the link even when it is aria-hidden.
+function labelText(node: XmlNode): string {
   if (node.name === "br") return " ";
   if (node.name === "epub:switch")
     return switchBranch(node)?.children.map(navLabelText).join("") ?? "";
@@ -289,6 +308,30 @@ function navLabelText(node: XmlNode): string {
   if (omitted.has(tag) || tag === "metadata" || tag === "desc") return "";
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
+  // A plain-text title keeps the 2 of m² and H₂O raised or lowered, as the page shows it.
+  const only = node.children.length === 1 ? node.children[0] : undefined;
+  if ((tag === "sup" || tag === "sub") && only?.name === "#text")
+    return scriptNumber(tag, only.text) ?? only.text;
+  // A MathML script such as Pandoc's $x^2$ reads the same way.
+  if (tag === "msup" || tag === "msub") {
+    const [base, script, extra] = node.children.filter((child) => child.name !== "#text");
+    const value = script && !extra && plainMath(script) ? navLabelText(script).trim() : "";
+    const number = value ? scriptNumber(tag === "msup" ? "sup" : "sub", value) : undefined;
+    if (base && number) return navLabelText(base) + number;
+  }
+  // Pandoc's $\frac{1}{2}$ and $\sqrt{2}$ read 1/2 and √2, not as digits run together.
+  if (tag === "msqrt") return `√${mathGroup(node.children)}`;
+  // $\sqrt[3]{125}$ reads ³√125, not 1253, when the index is a plain number.
+  if (tag === "mroot") {
+    const [base, index, extra] = node.children.filter((child) => child.name !== "#text");
+    const value = index && !extra && plainMath(index) ? navLabelText(index).trim() : "";
+    const number = value ? scriptNumber("sup", value) : undefined;
+    if (base && number) return `${number}√${mathGroup([base])}`;
+  }
+  if (tag === "mfrac" && parseFloat(node.attrs.linethickness ?? "1") !== 0) {
+    const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
+    if (top && bottom && !extra) return `${mathGroup([top])}/${mathGroup([bottom])}`;
+  }
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
 }
 
@@ -305,8 +348,7 @@ function navLinkTitles(root: XmlNode, links: XmlNode[]) {
     if (id && requested.delete(id)) {
       // A referenced element names itself by its own aria-label before its contents.
       const title =
-        normalizeTitleSpace(node.attrs["aria-label"] ?? "") ||
-        normalizeTitleSpace(navLabelText(node));
+        normalizeTitleSpace(node.attrs["aria-label"] ?? "") || normalizeTitleSpace(labelText(node));
       if (title) titles.set(id, title.slice(0, 122));
     }
     if (requested.size) for (const child of node.children) visit(child);
@@ -689,9 +731,10 @@ export async function openEpub(archive: JSZip) {
     }
 
     function embeddedAsset(source: string, kind: "raster" | "font" | "media"): string {
+      const bare = source.split("#", 1)[0]!;
       const header =
-        /^data:([\w.+-]+\/[\w.+-]+)?(?:;[ \t]*[\w.+-]+=(?:(?:[\w.+-]|%[0-9a-f]{2})+|"[^",;\\\r\n]*"))*;base64,/i.exec(
-          source,
+        /^data:([\w.+-]+\/[\w.+-]+)?(?:;[ \t]*[\w.+-]+=(?:(?:[\w.+-]|%[0-9a-f]{2})+|"[^",;\\\r\n]*"))*;[ \t]*base64[ \t]*,/i.exec(
+          bare,
         );
       if (!header) return "";
       // Browsers sniff a generic data URL's bytes; Fontello's embedded font CSS relies on it.
@@ -701,7 +744,7 @@ export async function openEpub(archive: JSZip) {
       const expectedMime =
         declared && (Object.hasOwn(legacy, declared) ? legacy[declared] : declared);
       if (expectedMime && !embeddedTypes[kind].includes(expectedMime)) return "";
-      const cacheKey = `${kind}:${svgDepth ? "embedded:" : "blob:"}${source}`;
+      const cacheKey = `${kind}:${svgDepth ? "embedded:" : "blob:"}${bare}`;
       const existing = resources.get(cacheKey);
       if (existing !== undefined) return existing;
       if (++resourceCount > 2048) return "";
@@ -710,10 +753,13 @@ export async function openEpub(archive: JSZip) {
         (kind === "raster" ? 8 : 24) * 1024 * 1024,
         32 * 1024 * 1024 - resourceSize,
       );
-      const base64 = source.slice(header[0].length).replace(/[\t\n\f\r ]/g, "");
-      if (base64.length > Math.ceil(maxBytes / 3) * 4) return "";
+      const rawBase64 = bare.slice(header[0].length);
       let bytes: Uint8Array<ArrayBuffer>;
       try {
+        const base64 = (
+          rawBase64.includes("%") ? decodeURIComponent(rawBase64) : rawBase64
+        ).replace(/[\t\n\f\r ]/g, "");
+        if (base64.length > Math.ceil(maxBytes / 3) * 4) return "";
         bytes = base64Bytes(base64);
       } catch {
         return "";
@@ -964,7 +1010,7 @@ export async function openEpub(archive: JSZip) {
       let result = commonAttrs.map((key) => attr(key, node.attrs[key])).join("");
       if (!node.attrs.lang) result += attr("lang", node.attrs["xml:lang"]);
       for (const key of attrs) {
-        if (commonAttrs.includes(key)) continue;
+        if (node.attrs[key] === undefined || commonAttrSet.has(key)) continue;
         const value =
           key === "type" && tagName(node) === "source"
             ? node.attrs.type?.replace(/^[^;]+/, (mime) => {
@@ -1077,7 +1123,7 @@ export async function openEpub(archive: JSZip) {
         const href = (node.attrs.src ?? "").trim();
         const embedded = /^data:/i.test(href);
         const src = embedded
-          ? embeddedAsset(href.split("#", 1)[0]!, "media")
+          ? embeddedAsset(href, "media")
           : await resource(localPath(archive, base, href));
         if (tag === "source" && !src) return "";
         if (src) props += attr("src", src + mediaFragment(href));

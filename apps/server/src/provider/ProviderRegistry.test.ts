@@ -463,6 +463,7 @@ function makeMutableServerSettingsService(
           return next;
         }),
       updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
+      updateProjectSettingsOverrides: () => Effect.die("Unexpected project settings update"),
       withSettingsSnapshot: (use) => Ref.get(settingsRef).pipe(Effect.flatMap(use)),
       get streamChanges() {
         return Stream.fromPubSub(changes);
@@ -2507,6 +2508,22 @@ it.layer(
       }),
     );
 
+    it.effect(
+      "skips the scan of a provider without workspace models for a models-only lookup",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeWorkspaceRescanHarness;
+          const instanceId = h.first.instance.instanceId;
+          yield* h.registry.refreshWorkspaceSnapshot({
+            instanceId,
+            cwd: "/workspace",
+            modelsOnly: true,
+          });
+          assert.equal(yield* Queue.size(h.scans), 0);
+          assert.isUndefined(yield* h.skillsOf("/workspace"));
+        }),
+    );
+
     it.effect("rescans a requested cwd whose snapshot is still current", () =>
       Effect.gen(function* () {
         const h = yield* makeWorkspaceRescanHarness;
@@ -2524,6 +2541,20 @@ it.layer(
         )?.checkedAt;
         assert.isString(scannedAt);
         assert.equal(yield* h.rescannedAtOf, scannedAt);
+      }),
+    );
+
+    it.effect("rescans a current cwd when T3 changed its workspace", () =>
+      Effect.gen(function* () {
+        const h = yield* makeWorkspaceRescanHarness;
+        yield* h.seed("/barrier");
+        yield* h.seed("/workspace");
+        yield* h.registry.rescanWorkspace("/workspace");
+        const complete = yield* h.nextScan("/workspace");
+        yield* complete("linked");
+        yield* h.drainRescans;
+        assert.deepEqual(yield* h.skillsOf("/workspace"), ["linked"]);
+        assert.isString(yield* h.rescannedAtOf);
       }),
     );
 

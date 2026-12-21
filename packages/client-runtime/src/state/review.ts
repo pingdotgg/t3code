@@ -1,4 +1,6 @@
 import {
+  type EnvironmentId,
+  type ReviewDiffFileStat,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type ReviewDiffPreviewSource,
@@ -22,6 +24,54 @@ import {
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 
 type ReviewFile = NonNullable<ReviewDiffPreviewInput["file"]>;
+
+interface ReviewFilePatchInput {
+  readonly request: ReviewDiffPreviewInput & { readonly file: ReviewFile };
+  readonly cacheKey: string;
+  /** The preview this patch belongs to; its revisions refresh the patch. */
+  readonly preview?: ReviewDiffPreviewInput;
+}
+
+/**
+ * One patch query per row of an ordered file list, built on first use. A `diffFilePatch` lookup
+ * serializes its whole target, so a client keeps the returned function for as long as the list
+ * and the request hold instead of asking again for rows it already has.
+ */
+export function reviewFilePatchQueries<Query>(
+  diffFilePatch: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: ReviewFilePatchInput;
+  }) => Query,
+  target: {
+    readonly environmentId: EnvironmentId;
+    readonly files: ReadonlyArray<Pick<ReviewDiffFileStat, "path" | "previousPath" | "changeType">>;
+    readonly sourceKind: ReviewFile["sourceKind"];
+    readonly input: Omit<ReviewFilePatchInput, "request"> & {
+      readonly request: Omit<ReviewDiffPreviewInput, "file">;
+    };
+  },
+): (index: number) => Query | null {
+  const queries: Array<Query | undefined> = [];
+  return (index) => {
+    const file = target.files[index];
+    if (!file) return null;
+    return (queries[index] ??= diffFilePatch({
+      environmentId: target.environmentId,
+      input: {
+        ...target.input,
+        request: {
+          ...target.input.request,
+          file: {
+            path: file.path,
+            previousPath: file.previousPath,
+            ...(file.changeType ? { changeType: file.changeType } : {}),
+            sourceKind: target.sourceKind,
+          },
+        },
+      },
+    }));
+  };
+}
 
 interface PatchCheckState {
   /** The newest preview this patch is known to match, or to have been read after. */
@@ -69,10 +119,30 @@ function mergeReviewDiffPreviewCompletion(
   return completion;
 }
 
+// Built once per preview's file list; a refresh replaces the list, so the index follows it.
+const fileFingerprintIndexes = new WeakMap<
+  NonNullable<ReviewDiffPreviewSource["files"]>,
+  Map<string, string | undefined>
+>();
+
+const fileKey = (path: string, previousPath: string | null) =>
+  previousPath === null ? path : `${path}\0${previousPath}`;
+
 /** The server's content fingerprint for a file, from a preview source or a patch read. */
-const fileFingerprint = (source: ReviewDiffPreviewSource | undefined, file: ReviewFile) =>
-  source?.files?.find((stat) => stat.path === file.path && stat.previousPath === file.previousPath)
-    ?.fingerprint;
+const fileFingerprint = (source: ReviewDiffPreviewSource | undefined, file: ReviewFile) => {
+  const files = source?.files;
+  if (files === undefined) return undefined;
+  let index = fileFingerprintIndexes.get(files);
+  if (index === undefined) {
+    index = new Map();
+    for (const stat of files) {
+      const key = fileKey(stat.path, stat.previousPath);
+      if (!index.has(key)) index.set(key, stat.fingerprint);
+    }
+    fileFingerprintIndexes.set(files, index);
+  }
+  return index.get(fileKey(file.path, file.previousPath));
+};
 
 export function createReviewEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -214,12 +284,7 @@ export function createReviewEnvironmentAtoms<R, E>(
         input.preview === undefined
           ? undefined
           : previewRevision({ environmentId, input: input.preview }, input.request.file, patch),
-      execute: (input: {
-        request: ReviewDiffPreviewInput & { file: ReviewFile };
-        cacheKey: string;
-        /** The preview this patch belongs to; its revisions refresh the patch. */
-        preview?: ReviewDiffPreviewInput;
-      }) =>
+      execute: (input: ReviewFilePatchInput) =>
         request(WS_METHODS.reviewGetDiffPreview, {
           ...input.request,
           includeFileFingerprints: true,

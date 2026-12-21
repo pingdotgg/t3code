@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { observeResize } from "~/lib/observeResize";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { useEffectEvent, useEffect, useRef, useState, type RefObject } from "react";
@@ -39,6 +40,7 @@ import {
 } from "./sheet-paint";
 import { externalUrl } from "./links";
 import { bufferedViewport, cachedViewport, retainCachedViewport } from "./sheet-viewport";
+import { isPressMove } from "~/lib/pressPointer";
 
 const isSupersededError = Schema.is(SupersededError);
 
@@ -312,6 +314,7 @@ function SpreadsheetGrid(props: {
       | {
           axis: "row" | "column";
           pointerId: number;
+          pointerType: string;
           index: number;
           start: number;
           edge: number;
@@ -593,6 +596,7 @@ function SpreadsheetGrid(props: {
           return {
             axis,
             pointerId: event.pointerId,
+            pointerType: event.pointerType,
             index: indices?.[i - 1] ?? start + i - 1,
             start: axis === "column" ? event.clientX : event.clientY,
             delta: 0,
@@ -642,7 +646,7 @@ function SpreadsheetGrid(props: {
     };
     const pointerMove = (event: PointerEvent) => {
       if (resizing) {
-        if (event.pointerId !== resizing.pointerId) return;
+        if (!isPressMove(resizing, event)) return;
         const point = resizing.axis === "column" ? event.clientX : event.clientY;
         resizing.delta = Math.round(point - resizing.start);
         schedule();
@@ -781,24 +785,28 @@ function SpreadsheetGrid(props: {
         event.preventDefault();
         return;
       }
-      if (command && !event.shiftKey && event.key.toLowerCase() === "c") {
+      if (command && !event.shiftKey && resolveEventKeys(event).has("c")) {
         event.preventDefault();
         copy();
         return;
       }
-      const action = selectionKeyReducer(selection, event, {
+      const limits = {
         rows: Math.max((layout.used?.bottom ?? 0) + 1, selection.focus.row + 1),
         cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
         rowsPerPage: Math.max(1, Math.floor((root.clientHeight - headerHeight) / 20)),
-      });
+      };
+      const action = selectionKeyReducer(selection, event, limits);
       if (action.type !== "move") return;
       event.preventDefault();
+      const jump =
+        command && event.key !== "Enter" && event.key !== "PageDown" && event.key !== "PageUp";
       select(
         skipHidden(
           selection.focus,
-          settleMerges(selection, action.selection, layout.merges, layout.hidden, !command),
+          settleMerges(selection, action.selection, layout.merges, layout.hidden, !jump),
           layout.hidden,
           layout.merges,
+          jump ? { row: limits.rows - 1, col: limits.cols - 1 } : undefined,
         ),
       );
       reveal();
