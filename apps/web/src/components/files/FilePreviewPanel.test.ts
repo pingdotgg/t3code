@@ -2040,4 +2040,121 @@ describe("unlockOpenDocument", () => {
       code: "password-incorrect",
     });
   });
+
+  it("reuses base keys per algorithm across parts and stops after a failed first part", async () => {
+    const baseZip = await JSZip.loadAsync(fixture);
+    const baseManifest = await baseZip.file("META-INF/manifest.xml")!.async("string");
+    const entryMatch = /<manifest:file-entry[\s\S]*?<\/manifest:file-entry>/.exec(baseManifest)!;
+    const sha256Entry = entryMatch[0];
+    const sha256Cipher = await baseZip.file("content.xml")!.async("uint8array");
+    const sha1Plain = new TextEncoder().encode("<office:document>sha1</office:document>");
+    const compressed = new Uint8Array(
+      await new Response(
+        new Blob([sha1Plain]).stream().pipeThrough(new CompressionStream("deflate-raw")),
+      ).arrayBuffer(),
+    );
+    const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+    const startKey = new Uint8Array(
+      await crypto.subtle.digest("SHA-1", new TextEncoder().encode("open me")),
+    );
+    const salt = new Uint8Array(16).fill(7);
+    const iv = new Uint8Array(16).fill(9);
+    const imported = await crypto.subtle.importKey("raw", startKey, "PBKDF2", false, [
+      "deriveBits",
+    ]);
+    const derived = new Uint8Array(
+      await crypto.subtle.deriveBits(
+        { name: "PBKDF2", hash: "SHA-1", salt, iterations: 1024 },
+        imported,
+        256,
+      ),
+    );
+    const aesKey = await crypto.subtle.importKey("raw", derived, "AES-CBC", false, ["encrypt"]);
+    const sha1Cipher = new Uint8Array(
+      await crypto.subtle.encrypt({ name: "AES-CBC", iv }, aesKey, compressed),
+    );
+    const sha1Check = new Uint8Array(
+      await crypto.subtle.digest("SHA-1", compressed.subarray(0, 1024)),
+    );
+    const sha1Entry = (path: string, checksum = b64(sha1Check)) =>
+      `<manifest:file-entry manifest:full-path="${path}" manifest:media-type="text/xml" manifest:size="${sha1Plain.byteLength}">` +
+      `<manifest:encryption-data manifest:checksum-type="SHA1/1K" manifest:checksum="${checksum}">` +
+      `<manifest:algorithm manifest:algorithm-name="http://www.w3.org/2001/04/xmlenc#aes256-cbc" manifest:initialisation-vector="${b64(iv)}"/>` +
+      `<manifest:key-derivation manifest:key-derivation-name="PBKDF2" manifest:iteration-count="1024" manifest:key-size="32" manifest:salt="${b64(salt)}"/>` +
+      `<manifest:start-key-generation manifest:start-key-generation-name="http://www.w3.org/2000/09/xmldsig#sha1" manifest:key-size="20"/>` +
+      `</manifest:encryption-data></manifest:file-entry>`;
+
+    const buildArchive = async (corruptLast = false) => {
+      const zip = new JSZip();
+      zip.file("mimetype", "application/vnd.oasis.opendocument.text");
+      const sha256Paths = ["content.xml", "part-1.xml", "part-2.xml"];
+      const sha1Paths = ["sha1-1.xml", "sha1-2.xml"];
+      for (const path of sha256Paths) zip.file(path, sha256Cipher);
+      for (const path of sha1Paths) zip.file(path, sha1Cipher);
+      const entries = [
+        ...sha256Paths.map((path) => sha256Entry.replace("content.xml", path)),
+        sha1Entry("sha1-1.xml"),
+        sha1Entry("sha1-2.xml", corruptLast ? b64(new Uint8Array(20)) : undefined),
+      ];
+      zip.file(
+        "META-INF/manifest.xml",
+        `<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">${entries.join("")}</manifest:manifest>`,
+      );
+      return zip;
+    };
+
+    const importSpy = vi.spyOn(crypto.subtle, "importKey");
+    const deriveSpy = vi.spyOn(crypto.subtle, "deriveBits");
+    try {
+      const archive = await buildArchive();
+      const writeOrder: string[] = [];
+      const originalFile = archive.file.bind(archive);
+      vi.spyOn(archive, "file").mockImplementation(((
+        name: string,
+        data?: unknown,
+        opts?: unknown,
+      ) => {
+        if (data === undefined) return originalFile(name);
+        writeOrder.push(name);
+        return originalFile(name, data as never, opts as never);
+      }) as typeof archive.file);
+      await unlockOpenDocument(archive, "open me");
+      expect(importSpy).toHaveBeenCalledTimes(2);
+      expect(deriveSpy).toHaveBeenCalledTimes(5);
+      expect(writeOrder).toEqual([
+        "content.xml",
+        "part-1.xml",
+        "part-2.xml",
+        "sha1-1.xml",
+        "sha1-2.xml",
+      ]);
+      const expected = await archive.file("content.xml")!.async("uint8array");
+      expect(await archive.file("part-2.xml")!.async("uint8array")).toEqual(expected);
+      expect(await archive.file("sha1-2.xml")!.async("uint8array")).toEqual(sha1Plain);
+
+      importSpy.mockClear();
+      deriveSpy.mockClear();
+      await expect(unlockOpenDocument(await buildArchive(), "wrong")).rejects.toMatchObject({
+        code: "password-incorrect",
+      });
+      expect(importSpy).toHaveBeenCalledTimes(1);
+      expect(deriveSpy).toHaveBeenCalledTimes(1);
+
+      await expect(unlockOpenDocument(await buildArchive(true), "open me")).rejects.toMatchObject({
+        code: "password-incorrect",
+      });
+    } finally {
+      importSpy.mockRestore();
+      deriveSpy.mockRestore();
+    }
+
+    vi.stubGlobal("crypto", undefined);
+    try {
+      const fallback = await buildArchive();
+      await unlockOpenDocument(fallback, "open me");
+      expect(await fallback.file("sha1-2.xml")!.async("uint8array")).toEqual(sha1Plain);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

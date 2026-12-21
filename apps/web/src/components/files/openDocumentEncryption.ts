@@ -120,7 +120,19 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
     throw new PreviewError({ code: "office-too-large-expanded" });
   const utf8 = new TextEncoder().encode(password);
   const subtle = globalThis.crypto?.subtle;
-  for (const part of parts) {
+  const keys = new Map<
+    (typeof parts)[number]["startHash"],
+    { raw: Uint8Array<ArrayBuffer>; base?: Promise<CryptoKey> }
+  >();
+  const keyEntry = (startHash: (typeof parts)[number]["startHash"]) => {
+    let entry = keys.get(startHash);
+    if (!entry) {
+      entry = { raw: new Uint8Array(startHash(utf8)) };
+      keys.set(startHash, entry);
+    }
+    return entry;
+  };
+  const unlockPart = async (part: (typeof parts)[number]) => {
     const encrypted = await archive.file(part.path)?.async("uint8array");
     if (
       !encrypted?.length ||
@@ -129,16 +141,18 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
       part.salt.length > 64
     )
       invalid();
-    const startKey = new Uint8Array(part.startHash(utf8));
+    const entry = keyEntry(part.startHash);
     const key = subtle
       ? new Uint8Array(
           await subtle.deriveBits(
             { name: "PBKDF2", hash: "SHA-1", salt: part.salt, iterations: part.iterations },
-            await subtle.importKey("raw", startKey, "PBKDF2", false, ["deriveBits"]),
+            await (entry.base ??= subtle.importKey("raw", entry.raw, "PBKDF2", false, [
+              "deriveBits",
+            ])),
             part.keyBytes * 8,
           ),
         )
-      : pbkdf2(sha1, startKey, part.salt, { c: part.iterations, dkLen: part.keyBytes });
+      : pbkdf2(sha1, entry.raw, part.salt, { c: part.iterations, dkLen: part.keyBytes });
     const padded = new Uint8Array(encrypted.length);
     cbc(key, part.iv, { disablePadding: true }).decrypt(encrypted, padded);
     const padding = padded.at(-1)!;
@@ -151,6 +165,10 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
       hash.some((value, index) => value !== part.expected[index])
     )
       throw new PreviewError({ code: "password-incorrect" });
-    archive.file(part.path, await inflate(compressed, part.size), { createFolders: false });
-  }
+    return { path: part.path, data: await inflate(compressed, part.size) };
+  };
+  const [first, ...rest] = parts;
+  const results = [await unlockPart(first!)];
+  if (rest.length > 0) results.push(...(await Promise.all(rest.map(unlockPart))));
+  for (const { path, data } of results) archive.file(path, data, { createFolders: false });
 }
