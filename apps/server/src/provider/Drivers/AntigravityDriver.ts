@@ -657,13 +657,13 @@ export const AntigravityDriver: ProviderDriver<
         const skills = yield* discoverSkills(cwd).pipe(
           Effect.orElseSucceed((): ReadonlyArray<ServerProviderSkill> => []),
         );
+        const found = skills.filter((skill) => isSkillDisabled(disabled, skill.name));
+        // A name can stand in for its folder only when no scanned skill says otherwise.
         const exclude = [
           ...new Set([
-            ...disabled,
-            ...skills.flatMap((skill) =>
-              isSkillDisabled(disabled, skill.name)
-                ? [path.basename(path.dirname(skill.path))]
-                : [],
+            ...found.map((skill) => path.basename(path.dirname(skill.path))),
+            ...disabled.filter(
+              (name) => !found.some((skill) => isSkillDisabled([name], skill.name)),
             ),
           ]),
         ].toSorted();

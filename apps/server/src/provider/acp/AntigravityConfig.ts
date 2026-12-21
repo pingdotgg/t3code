@@ -82,6 +82,7 @@ export const AntigravityProviderCapabilities = {
     ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
     supportsBackgroundWait: true,
+    honorsDisabledSkills: true,
   },
   subagents: {
     ...AcpProviderCapabilities.subagents,

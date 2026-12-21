@@ -717,7 +717,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const off = ThreadId.make("thread-antigravity-skills-off");
         const on = ThreadId.make("thread-antigravity-skills-on");
         for (const [threadId, disabledSkills] of [
-          [off, ["zebra"]],
+          [off, ["zebra", "unscanned"]],
           [on, []],
         ] as const) {
           yield* sessions.set({
@@ -734,13 +734,19 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-skills-" });
-            // agy's exclude matches the folder, which need not match the skill's name.
-            const skillDirectory = h.path.join(workspace, ".agents", "skills", "zebra-folder");
-            yield* h.fs.makeDirectory(skillDirectory, { recursive: true });
-            yield* h.fs.writeFileString(
-              h.path.join(skillDirectory, "SKILL.md"),
-              "---\nname: zebra\ndescription: Probe skill.\n---\nBody\n",
-            );
+            // agy's exclude matches folders, which need not match the skills' names: the
+            // enabled skill horse lives in a folder named like the turned-off skill.
+            for (const [folder, name] of [
+              ["zebra-folder", "zebra"],
+              ["zebra", "horse"],
+            ] as const) {
+              const skillDirectory = h.path.join(workspace, ".agents", "skills", folder);
+              yield* h.fs.makeDirectory(skillDirectory, { recursive: true });
+              yield* h.fs.writeFileString(
+                h.path.join(skillDirectory, "SKILL.md"),
+                `---\nname: ${name}\ndescription: Probe skill.\n---\nBody\n`,
+              );
+            }
             const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
@@ -773,7 +779,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               JSON.parse(
                 yield* h.fs.readFileString(h.path.join(filterDirectory, ".agents", "skills.json")),
               ),
-            ).toEqual({ exclude: ["zebra", "zebra-folder"] });
+            ).toEqual({ exclude: ["unscanned", "zebra-folder"] });
           }),
         );
         yield* h.assertClosed;
