@@ -2680,17 +2680,20 @@ describe("extractTerminalLinks", () => {
     });
   });
 
-  it.each(["src/work in progress/a.jq", "my at work dir/a.jq", "note: src/my at work dir/a.jq"])(
-    "keeps the whole of %s before a comma and line",
-    (path) => {
-      const start = path.startsWith("note: ") ? 6 : 0;
-      expect(extractTerminalLinks(`${path}, line 3:`)[0]).toMatchObject({
-        text: `${path.slice(start)}:3`,
-        start,
-        end: path.length,
-      });
-    },
-  );
+  it.each([
+    "src/work in progress/a.jq",
+    "my at work dir/a.jq",
+    "note: src/my at work dir/a.jq",
+    "note: C:\\my at work dir\\a.jq",
+    "src/John's at work dir/a.jq",
+  ])("keeps the whole of %s before a comma and line", (path) => {
+    const start = path.startsWith("note: ") ? 6 : 0;
+    expect(extractTerminalLinks(`${path}, line 3:`)[0]).toMatchObject({
+      text: `${path.slice(start)}:3`,
+      start,
+      end: path.length,
+    });
+  });
 
   it("links spaced Ruby backtrace frame paths", () => {
     expect(extractTerminalLinks("\tfrom my dir/app.rb:3:in 'foo'")[0]).toMatchObject({

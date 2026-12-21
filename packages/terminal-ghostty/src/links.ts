@@ -116,6 +116,7 @@ function diagnosticStart(before: string, after: string) {
   if (after.startsWith(", line ")) {
     const rooted = [...before.matchAll(/ at (?=(?:[A-Za-z]:|\.{1,2}|~)?[\\/])/gu)].at(-1);
     if (rooted) return rooted.index + rooted[0].length;
+    if (validDiagnosticPath(before.slice(start))) return start;
     // A message that no path can hold ends at its " at ", as in "unexpected ':' at my dir/a.jq,
     // line 3". Text that could all be a path keeps its " at ": "my at work dir/a.jq, line 3".
     const message = before.search(/[:"'`<>|][^:"'`<>|]*$/u);
