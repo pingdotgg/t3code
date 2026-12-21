@@ -742,6 +742,22 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     [
+      "my dir/a.py:1:0: C0114: Missing module docstring (missing-module-docstring)",
+      "my dir/a.py:1:0",
+    ],
+    ["/tmp/my dir/a.py:1:0: W0611: Unused import os (unused-import)", "/tmp/my dir/a.py:1:0"],
+    ["C:\\my dir\\a.py:1:0: C0114: Missing module docstring", "C:\\my dir\\a.py:1:0"],
+  ])("opens the spaced file of the pylint message %j at its position", (line, text) => {
+    const [link] = extractTerminalLinks(line);
+    expect(link && { text: link.text, start: link.start, end: link.end }).toEqual({
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it.each([
+    [
       "my dir/Dockerfile:1 DL3006 warning: Always tag the version of an image explicitly",
       "my dir/Dockerfile:1",
       ["dir/Dockerfile:1"],
@@ -1088,6 +1104,30 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    [
+      "SUMMARY: AddressSanitizer: heap-use-after-free my dir/a.c:5 in main",
+      "my dir/a.c:5",
+      ["dir/a.c:5"],
+    ],
+    [
+      "SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /tmp/my dir/u.c:4:7 in ",
+      "/tmp/my dir/u.c:4:7",
+      ["/tmp/my", "dir/u.c:4:7"],
+    ],
+  ])(
+    "opens the spaced source of the sanitizer summary %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, line.indexOf(text), inner]]);
+    },
+  );
+
+  it.each([
     ["./spec/my dir/a_spec.rb:2", ["./spec/my", "dir/a_spec.rb:2"]],
     ["/tmp/spec/my dir/a_spec.rb:2", ["/tmp/spec/my", "dir/a_spec.rb:2"]],
   ])("opens the spaced spec of the RSpec rerun line for %j at its line", (text, inner) => {
@@ -1406,6 +1446,11 @@ describe("extractTerminalLinks", () => {
       "thread 'main' panicked at /tmp/my crate/src/main.rs:2:5:",
       "/tmp/my crate/src/main.rs:2:5",
       ["/tmp/my", "crate/src/main.rs:2:5"],
+    ],
+    [
+      "thread 'main' panicked at 'boom', my dir/src/main.rs:12:5",
+      "my dir/src/main.rs:12:5",
+      ["dir/src/main.rs:12:5"],
     ],
   ])(
     "opens the spaced Rust source of the panic %j, with its bare paths as fallbacks",
@@ -2219,6 +2264,11 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["Breakpoint 1 at 0x112d: file my app/main.c, line 2.", "my app/main.c"],
     ["Temporary breakpoint 2 at 0x112d: file /work/my app/main.c, line 2.", "/work/my app/main.c"],
+    ["Breakpoint 1 at 0x401530: file C:/work/my app/main.c, line 2.", "C:/work/my app/main.c"],
+    [
+      "Breakpoint 1 at 0x401530: file C:\\work\\my app\\main.c, line 2.",
+      "C:\\work\\my app\\main.c",
+    ],
   ])("opens the spaced source path of the gdb breakpoint %j at its line", (line, path) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line, "/work")).toEqual([
@@ -2264,6 +2314,36 @@ describe("extractTerminalLinks", () => {
         (link.inner ?? []).map((path) => path.text),
       ]),
     ).toEqual([["./src/my dir/a.js:5", ["./src/my", "dir/a.js"]]]);
+  });
+
+  it("opens the spaced script of a Node uncaught error header at its line", () => {
+    const line = "/w/my dir/scripts/build.cjs:12";
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text: line, start: 0, end: line.length }]);
+    expect(extractTerminalLinks(line, "/w").map((link) => link.text)).toEqual([line]);
+  });
+
+  it("reads no Node error header from a sentence that holds a second path", () => {
+    expect(extractTerminalLinks("/usr/bin/node is at /w/a.js:1").map((link) => link.text)).toEqual([
+      "/usr/bin/node",
+      "/w/a.js:1",
+    ]);
+    expect(extractTerminalLinks("see /x/my dir/a.js:3").map((link) => link.text)).toEqual([
+      "/x/my",
+      "dir/a.js:3",
+    ]);
+    expect(
+      extractTerminalLinks("/usr/bin/node failed in 'my dir/a.js' from src/b.js:1").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["/usr/bin/node", "my dir/a.js", "src/b.js:1"]);
+  });
+
+  it("reads no Node error header from a spaced row the viewport cuts off", () => {
+    expect(
+      extractTerminalLinks("/w/my dir/a.js:1", undefined, true).map((link) => link.text),
+    ).toEqual(["/w/my", "dir/a.js:1"]);
   });
 
   it("reads no webpack position from a row the viewport cuts off", () => {
