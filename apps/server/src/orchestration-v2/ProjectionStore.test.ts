@@ -7677,6 +7677,154 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("reads recovered history at negative ordinals from the first forward page", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const threadId = ThreadId.make("thread:recovered-first-page");
+      const runId = RunId.make("run:recovered-first-page");
+      yield* projectionStore.apply({
+        id: EventId.make("event:recovered-first-page:thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project:recovered-first-page"),
+          title: "Recovered first page",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, provider_thread_id, status,
+          requested_at, completed_at, payload_json
+        ) VALUES (
+          ${runId}, ${threadId}, 1, 'codex', NULL, 'completed', ${nowIso}, ${nowIso},
+          ${encodeUnknownJsonString({
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: "message:recovered-first-page",
+            rootNodeId: "node:recovered-first-page",
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: nowIso,
+            startedAt: nowIso,
+            completedAt: nowIso,
+            checkpointId: null,
+            contextHandoffId: null,
+          })}
+        )
+      `;
+      // Imported history sorts ahead of the thread's own turns at negative ordinals and belongs to no run.
+      const placed = [
+        { ordinal: -300, run: null },
+        { ordinal: -200, run: null },
+        { ordinal: -100, run: null },
+        { ordinal: 1, run: runId },
+        { ordinal: 2, run: runId },
+      ];
+      const itemIds = placed.map(({ ordinal }) => `turn-item:recovered-first-page:${ordinal}`);
+      for (const [index, { ordinal, run }] of placed.entries()) {
+        const id = itemIds[index]!;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+            parent_item_id, ordinal, type, status, updated_at, payload_json
+          ) VALUES (
+            ${id}, ${threadId}, ${run}, NULL, NULL, NULL, NULL, ${ordinal},
+            'user_message', 'completed', ${nowIso},
+            ${encodeUnknownJsonString({
+              id,
+              threadId,
+              runId: run,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal,
+              status: "completed",
+              title: `item ${ordinal}`,
+              startedAt: nowIso,
+              completedAt: nowIso,
+              updatedAt: nowIso,
+              type: "user_message",
+              createdBy: "user",
+              creationSource: "web",
+              messageId: `message:recovered-first-page:${ordinal}`,
+              inputIntent: "turn_start",
+              text: `Turn ${ordinal}`,
+              attachments: [],
+            })}
+          )
+        `;
+      }
+      // The messages view (which counts messages, the default of t3_thread_read) and the activity view both start before every recovered row.
+      for (const view of ["messages", "activity"] as const) {
+        const first = yield* projectionStore.getTimelinePage(threadId, {
+          view,
+          afterPosition: -1,
+          limit: 10,
+        });
+        assert.deepEqual(
+          first.items.map((row) => String(row.sourceItemId)),
+          itemIds,
+        );
+        assert.deepEqual(
+          first.items.map((row) => row.position),
+          [0, 1, 2, 3, 4],
+        );
+        assert.isFalse(first.hasMore);
+
+        // A page that ends inside the recovered rows continues from its last position.
+        const head = yield* projectionStore.getTimelinePage(threadId, {
+          view,
+          afterPosition: -1,
+          limit: 2,
+        });
+        assert.deepEqual(
+          head.items.map((row) => String(row.sourceItemId)),
+          itemIds.slice(0, 2),
+        );
+        assert.isTrue(head.hasMore);
+        const rest = yield* projectionStore.getTimelinePage(threadId, {
+          view,
+          afterPosition: head.items.at(-1)?.position ?? -1,
+          limit: 10,
+        });
+        assert.deepEqual(
+          rest.items.map((row) => String(row.sourceItemId)),
+          itemIds.slice(2),
+        );
+        assert.isFalse(rest.hasMore);
+      }
+    }),
+  );
+
   it.effect("pages a whole thread without re-reading its full timeline for every page", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
