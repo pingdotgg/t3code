@@ -388,6 +388,7 @@ describe("ACP Registry probe", () => {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-title-" });
       const requestLogPath = NodePath.join(directory, "requests.ndjson");
+      let canonicalScratch = "";
       const textGeneration = yield* makeAcpRegistryTextGeneration({
         instanceId,
         settings: localMockSettings,
@@ -398,7 +399,17 @@ describe("ACP Registry probe", () => {
           T3_ACP_REQUEST_LOG_PATH: requestLogPath,
           T3_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Migrate Sessions to Postgres"}',
         },
-      });
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          makeTempDirectoryScoped: (options) =>
+            Effect.gen(function* () {
+              const scratch = yield* fs.makeTempDirectoryScoped(options);
+              canonicalScratch = yield* fs.realPath(scratch);
+              return `${scratch}${NodePath.sep}.`;
+            }),
+        }),
+      );
 
       const result = yield* textGeneration.generateThreadTitle({
         cwd: process.cwd(),
@@ -427,6 +438,11 @@ describe("ACP Registry probe", () => {
         .split("\n")
         .filter((line) => line.length > 0)
         .map((line) => JSON.parse(line));
+      expect(
+        requests
+          .filter((request) => request.method === "session/new")
+          .map((request) => request.params.cwd),
+      ).toEqual([canonicalScratch]);
       expect(
         requests.filter((request) => request.method === "session/set_config_option"),
       ).toHaveLength(writes);
