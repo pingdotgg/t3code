@@ -328,6 +328,10 @@
       "types": "./src/state/auth.ts",
       "default": "./src/state/auth.ts"
     },
+    "./state/asset-image-cache-key": {
+      "types": "./src/state/assetImageCacheKey.ts",
+      "default": "./src/state/assetImageCacheKey.ts"
+    },
     "./state/assets": {
       "types": "./src/state/assets.ts",
       "default": "./src/state/assets.ts"

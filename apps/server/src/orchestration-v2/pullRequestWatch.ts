@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type {
   OrchestrationV2Notification,
   PullRequestCheck,
@@ -398,10 +399,7 @@ function snippet(body: string): string {
     .replaceAll(/\s+/g, " ")
     .trim();
   if (text.length <= SNIPPET_LENGTH) return text;
-  // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-  const last = text.charCodeAt(SNIPPET_LENGTH - 4);
-  const end = last >= 0xd800 && last <= 0xdbff ? SNIPPET_LENGTH - 4 : SNIPPET_LENGTH - 3;
-  return `${text.slice(0, end)}...`;
+  return `${graphemePrefix(text, SNIPPET_LENGTH - 3)}...`;
 }
 
 function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<string> {
