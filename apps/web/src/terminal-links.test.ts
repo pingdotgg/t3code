@@ -2296,6 +2296,12 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text: "src/a.sh:3", start: 8, end: 16 },
     ]);
   });
+  it("links spaced CMake error file paths at their line", () => {
+    const line = "CMake Error at my dir/CMakeLists.txt:3 (project):";
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "my dir/CMakeLists.txt:3", start: 15, end: 38 },
+    ]);
+  });
   it("links spaced ksh bracketed script locations", () => {
     const line = "./my dir/deploy.ksh[4]: foo: not found";
     expect(extractTerminalLinks(line)).toEqual([
