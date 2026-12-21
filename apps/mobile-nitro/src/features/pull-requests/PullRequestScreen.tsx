@@ -25,6 +25,11 @@ import {
 } from "@t3tools/client-runtime/state/pull-requests";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
+import {
+  commentPreviewMarkdown,
+  isLongCommentBody,
+} from "@t3tools/client-runtime/pull-request-comment-body";
+import { visibleCommentMarkdown } from "../forge/forgeMarkdownText.ts";
 import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact";
 import type {
   EnvironmentId,
@@ -133,7 +138,7 @@ import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-reques
 import { pullRequestActivityEvents } from "./pullRequestTimeline.ts";
 import {
   ActivityFilters,
-  commentPreviewMarkdown,
+  COMMENT_MAX_LINES,
   TimelineCommentRow,
   TimelineCommitRow,
   TimelineDiscussionRow,
@@ -1172,10 +1177,14 @@ export function PullRequestScreen() {
       let prewarmed = 0;
       for (const event of events) {
         if (event.kind !== "comment") continue;
-        if (event.comment.body.trim().length === 0) continue;
-        prewarmMarkdown(commentPreviewMarkdown(event.comment.body), theme, m, {
-          width: commentWidth,
-        });
+        const body = visibleCommentMarkdown(event.comment.body);
+        if (body === "") continue;
+        prewarmMarkdown(
+          isLongCommentBody(body, COMMENT_MAX_LINES) ? commentPreviewMarkdown(body) : body,
+          theme,
+          m,
+          { width: commentWidth },
+        );
         prewarmed += 1;
         if (prewarmed >= 30) break;
       }

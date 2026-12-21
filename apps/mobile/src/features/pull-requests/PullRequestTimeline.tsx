@@ -23,7 +23,11 @@ import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time
 import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
-import { collapsedTimelineCommentMarkdown } from "./PullRequestTimeline.logic";
+import {
+  commentPreviewMarkdown,
+  isLongCommentBody,
+  visibleCommentMarkdown,
+} from "@t3tools/client-runtime/pull-request-comment-body";
 import { pullRequestDescriptionContent } from "./pullRequestDescriptionContent";
 import { discussionCommentCountLabel } from "./pullRequestDiffComments";
 import { normalizedReviewState } from "./pullRequestStatus";
@@ -93,7 +97,8 @@ function TimelineComment({
   const gt = useGT();
   const messages = useMessages();
   const { themeVariables: colors } = useAppearancePreferences();
-  const long = comment.body.length > 450 || comment.body.split("\n").length > 8;
+  const visible = useMemo(() => visibleCommentMarkdown(comment.body), [comment.body]);
+  const long = isLongCommentBody(visible, 8);
   const content = useMemo(
     () => pullRequestDescriptionContent(parseMarkdownDocument(comment.body), [], messages),
     [comment.body, messages],
@@ -164,7 +169,7 @@ function TimelineComment({
         >
           <View style={collapsed ? { maxHeight: 240, overflow: "hidden" } : undefined}>
             <PullRequestMarkdown
-              markdown={collapsed ? collapsedTimelineCommentMarkdown(comment.body) : comment.body}
+              markdown={collapsed ? commentPreviewMarkdown(visible) : comment.body}
               imageGroupMarkdown={comment.body}
             />
           </View>

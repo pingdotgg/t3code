@@ -3,6 +3,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
+import { visibleCommentMarkdown } from "../forge/forgeMarkdownText.ts";
 import type {
   IssueActor,
   IssueComment,
@@ -385,7 +386,7 @@ function Description(props: Rows["description"]) {
   return (
     <View layout={{ gap: 12, paddingBottom: 20 }}>
       <SectionHeading title={m(msg("Description"))} />
-      {detail.body.trim() === "" ? (
+      {visibleCommentMarkdown(detail.body) === "" ? (
         <Text fontSize={15} color={theme.secondary}>
           {m(msg("No description provided."))}
         </Text>
@@ -601,7 +602,7 @@ function CommentRow(props: Rows["comment"]) {
             {formatCompactRelativeTime(comment.createdAt, m, props.nowMs)}
           </Text>
         </View>
-        {comment.body.trim() === "" ? null : <ForgeMarkdown text={comment.body} />}
+        {visibleCommentMarkdown(comment.body) === "" ? null : <ForgeMarkdown text={comment.body} />}
         {comment.reactions !== undefined ? (
           <Reactions
             reactions={comment.reactions}

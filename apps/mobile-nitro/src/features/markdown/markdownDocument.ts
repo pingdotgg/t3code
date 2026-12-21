@@ -58,7 +58,7 @@ const SCHEME = /^[a-z][a-z\d+.-]*:(?!\d)/i;
 const MAX_CACHED = 256;
 
 /** Memoizes by markdown string: rows rebind the same messages as they scroll. */
-function cached<T>(compute: (markdown: string) => T) {
+export function cached<T>(compute: (markdown: string) => T) {
   const cache = new Map<string, T>();
   return (markdown: string): T => {
     let value = cache.get(markdown);

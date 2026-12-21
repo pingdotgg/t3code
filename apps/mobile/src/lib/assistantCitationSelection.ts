@@ -10,8 +10,8 @@ import {
   markdownReferenceDefinitions,
   parseMarkdownDocument,
   withReferenceDefinitions,
-  type MarkdownNode,
 } from "./markdownDocument";
+import type { MarkdownNode } from "@t3tools/client-runtime/markdown-html";
 
 function renderedText(node: MarkdownNode, restoreMath: (value: string) => string): string {
   if (

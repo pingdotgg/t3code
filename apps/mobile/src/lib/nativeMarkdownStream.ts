@@ -5,12 +5,12 @@ import {
   fileLinkChecks,
   markdownForNativeParsing,
   markdownForNativeRendering,
-  markdownHasHtml,
   markdownWithFileEmbeds,
   markdownWithInlineFileLinks,
   markdownWithTableBreaks,
   markdownWithTextDirection,
 } from "./markdownDocument";
+import { markdownHasHtml } from "@t3tools/client-runtime/markdown-html";
 
 export interface NativeMarkdownOptions {
   readonly fileLink: RegExp;

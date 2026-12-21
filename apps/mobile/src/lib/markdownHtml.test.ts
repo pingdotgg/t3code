@@ -3,12 +3,14 @@ import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMark
 import {
   markdownForNativeParsing,
   markdownForNativeRendering,
-  markdownHtmlContent,
-  markdownWithHtml,
   markdownWithFileEmbeds,
   parseMarkdownDocument,
-  type MarkdownNode,
 } from "./markdownDocument";
+import {
+  markdownHtmlContent,
+  markdownWithHtml,
+  type MarkdownNode,
+} from "@t3tools/client-runtime/markdown-html";
 import { markdownImageSources } from "./markdownImageSources";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "./markdownMedia";
 import { resolveMarkdownLinkPresentation } from "./markdownLinks";

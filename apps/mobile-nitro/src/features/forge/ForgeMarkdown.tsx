@@ -48,6 +48,7 @@ import {
   type ForgeMediaLocation,
 } from "./forgeMediaSource.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
+import { forgeMarkdownWithHtml } from "./forgeMarkdownText.ts";
 
 const WEB_URL = /^(?:https?:)?\/\//i;
 const pullRequestMediaKind = makePullRequestMediaKindAtom(fetch);
@@ -367,7 +368,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
         return (
           <Markdown
             key={segment.id}
-            text={segment.text}
+            text={forgeMarkdownWithHtml(segment.text)}
             onLinkPress={onLinkPress}
             onTaskListItemPress={props.onTaskListItemPress}
             renderImage={renderImage}
@@ -412,7 +413,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   if (segments.length === 1 && segments[0]?.kind === "markdown") {
     return (
       <Markdown
-        text={segments[0].text}
+        text={forgeMarkdownWithHtml(segments[0].text)}
         onLinkPress={onLinkPress}
         onTaskListItemPress={props.onTaskListItemPress}
         renderImage={renderImage}

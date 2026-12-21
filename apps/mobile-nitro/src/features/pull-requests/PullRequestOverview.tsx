@@ -31,6 +31,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { confirmAction, copyText, showAlert } from "../../ui/uikit.ts";
 import { singlePullRequestMergeAllowed } from "@t3tools/client-runtime/pull-request-stack";
 import { labelColor, TextButton } from "../forge/ForgeUI.tsx";
+import { visibleCommentMarkdown } from "../forge/forgeMarkdownText.ts";
 import { formatRelativeTimeSentence, updatedAgo } from "@t3tools/client-runtime/relative-time";
 import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import {
@@ -1095,8 +1096,9 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
   const body = props.pr.body;
   const open = expanded.has("description");
   // Nitro cannot measure the markdown before layout, so length stands in for its height.
-  const hasBody = body.trim() !== "";
-  const long = hasBody && (body.length > 600 || hasMoreLines(body, 12));
+  const visible = visibleCommentMarkdown(body);
+  const hasBody = visible !== "";
+  const long = visible.length > 600 || hasMoreLines(visible, 12);
   const collapsed = long && !open;
   return (
     <View layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
