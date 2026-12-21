@@ -1032,6 +1032,31 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
+  it.effect("lists npx agents when npm is not on the host PATH", () => {
+    const agent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-no-npm-",
+      });
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      }).pipe(Effect.provideService(SpawnExecutableResolution, async () => undefined));
+      const result = yield* resolver.search({ query: "" });
+
+      expect(result.agents.map((listed) => listed.id)).toEqual([agent.id]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(makeRegistry(agent)))),
+        ),
+      ),
+    );
+  });
+
   it.effect("discards registry agents with blank names or unsafe versions", () => {
     const distribution = {
       binary: {
