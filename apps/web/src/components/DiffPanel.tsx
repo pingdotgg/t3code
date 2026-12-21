@@ -1136,7 +1136,7 @@ export default function DiffPanel({
       const threadPath = !readable ? null : folder === "." ? filePath : `${folder}/${filePath}`;
       return {
         path: filePath,
-        // A path the file action would refuse (a POSIX folder named `a:repo`) opens in the editor.
+        // A path the file action would refuse (a POSIX path like `a:/repo`) opens in the editor.
         threadPath:
           threadPath !== null &&
           resolveDiffPathForWorkspace({
