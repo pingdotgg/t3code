@@ -2649,6 +2649,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const held = stopped.runs.find((run) => run.status === "queued");
       assert.isTrue(held?.queueHeld);
 
+      // An agent can start a turn without releasing the user's queue. The answer must wait its turn.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:agent`),
+        messageId: MessageId.make(`${threadId}:agent`),
+        threadId,
+        createdBy: "agent",
+        creationSource: "server",
+        text: "Agent follow-up",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
       yield* orchestrator.dispatch({
         type: "runtime-request.respond",
         commandId: CommandId.make("runtime-async-question-suggestion-answer"),
@@ -2664,6 +2676,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       );
       assert.isDefined(answer);
       assert.isTrue(canSuggestPrompt({ appThread: answered.thread, message: answer }));
+      const answerRun = answered.runs.find((run) => run.userMessageId === answer.id);
+      assert.equal(answerRun?.status, "queued");
+      assert.isNotTrue(answerRun?.queueHeld);
       assert.isTrue(answered.runs.find((run) => run.id === held?.id)?.queueHeld);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );

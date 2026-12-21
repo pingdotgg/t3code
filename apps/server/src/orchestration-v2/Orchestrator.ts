@@ -9659,13 +9659,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queueIsHeld = projection.runs.some(
         (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
       );
-      // A fresh occurrence must not inherit another message's hold between consecutive failures.
-      // Stop still holds both scheduled runs and buffered wakes.
+      // Card answers and fresh task occurrences must not inherit another message's hold.
+      // Stop on the active turn still holds answers, scheduled runs and buffered wakes.
       const skipsInheritedHold =
         !worktreeSetupUnresolved &&
         activeRun !== undefined &&
         queueIsHeld &&
-        ((command.createdBy === "agent" && command.creationSource === "provider") ||
+        ((sentByUserFromClient && options?.preserveQueueHold) ||
+          (command.createdBy === "agent" && command.creationSource === "provider") ||
           (freshContext &&
             command.scheduledTaskId !== undefined &&
             command.scheduledTaskId === scheduledRunTaskId(activeRun, projection.turnItems))) &&
