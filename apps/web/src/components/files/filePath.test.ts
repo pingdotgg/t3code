@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { fileBreadcrumbChildren, fileBreadcrumbs, joinHostPath } from "./filePath";
+import {
+  fileBreadcrumbChildren,
+  fileBreadcrumbs,
+  joinHostPath,
+  projectEntryPath,
+  projectPanelPath,
+} from "./filePath";
 
 describe("fileBreadcrumbs", () => {
   it("starts host paths outside the workspace at the filesystem root", () => {
@@ -18,6 +24,25 @@ describe("fileBreadcrumbs", () => {
       "\\\\server",
       "\\\\server\\share",
       "\\\\server\\share\\report.md",
+    ]);
+  });
+});
+
+describe("literal tilde project folders", () => {
+  it("marks workspace-relative tree paths so the server does not expand them as home", () => {
+    expect(projectPanelPath("~/notes.txt")).toBe("./~/notes.txt");
+    expect(projectPanelPath("~\\notes.txt")).toBe("./~\\notes.txt");
+    expect(projectPanelPath("src/notes.txt")).toBe("src/notes.txt");
+    expect(projectEntryPath("./~/notes.txt")).toBe("~/notes.txt");
+    expect(projectEntryPath("./~\\notes.txt")).toBe("~\\notes.txt");
+    expect(projectEntryPath("./src/notes.txt")).toBe("./src/notes.txt");
+  });
+
+  it("keeps breadcrumb labels plain and project navigation workspace-relative", () => {
+    expect(fileBreadcrumbs("project", "./~/notes.txt")).toEqual([
+      { label: "project", path: "", kind: "project" },
+      { label: "~", path: "~", kind: "directory" },
+      { label: "notes.txt", path: "./~/notes.txt", kind: "file" },
     ]);
   });
 });

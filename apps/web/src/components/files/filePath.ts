@@ -11,19 +11,32 @@ export interface FileBreadcrumbChild extends ProjectEntry {
   label: string;
 }
 
+// A tree entry is always workspace-relative, even when the server would expand its prefix as home.
+export function projectPanelPath(path: string): string {
+  return path.startsWith("~/") || path.startsWith("~\\") ? `./${path}` : path;
+}
+
+// The tree and directory listings use the unprefixed entry name.
+export function projectEntryPath(path: string): string {
+  return path.startsWith("./~/") || path.startsWith("./~\\") ? path.slice(2) : path;
+}
+
 export function fileBreadcrumbs(projectName: string, relativePath: string): FileBreadcrumb[] {
   const hostPath = isHostPath(relativePath);
   const windowsPath = isWindowsAbsolutePath(relativePath);
   const separator = windowsPath ? "\\" : "/";
   // `\` is a legal filename character outside Windows paths.
   // The server reads `~\` as home; the rest keeps the usual relative-path spelling.
-  const homePath = relativePath.startsWith("~\\") ? `~/${relativePath.slice(2)}` : relativePath;
+  const homePath = relativePath.startsWith("~\\")
+    ? `~/${relativePath.slice(2)}`
+    : projectEntryPath(relativePath);
   const parts = homePath.split(windowsPath ? /[\\/]/ : "/").filter(Boolean);
   const root = relativePath.startsWith("\\\\") ? "\\\\" : relativePath.startsWith("/") ? "/" : "";
   return [
     ...(hostPath ? [] : [{ label: projectName, path: "", kind: "project" as const }]),
     ...parts.map((part, index) => {
-      const path = root + parts.slice(0, index + 1).join(separator);
+      const entryPath = root + parts.slice(0, index + 1).join(separator);
+      const path = hostPath ? entryPath : projectPanelPath(entryPath);
       return {
         label: part,
         // A bare drive (`C:`) means the drive's current directory; its root is `C:\`.

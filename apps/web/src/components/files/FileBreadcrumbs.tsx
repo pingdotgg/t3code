@@ -27,6 +27,8 @@ import {
   fileBreadcrumbParent,
   fileBreadcrumbs,
   isListableHostFolder,
+  projectEntryPath,
+  projectPanelPath,
 } from "./filePath";
 import { useProjectEntriesQuery } from "./projectFilesQueryState";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -158,7 +160,7 @@ function BreadcrumbMenuContent(props: {
             value={props.currentFilePath}
             onValueChange={(path) => {
               props.onOpenChange(false);
-              props.onOpenFile(path);
+              props.onOpenFile(projectPanelPath(path));
             }}
           >
             {children.map((entry) => {
@@ -229,7 +231,8 @@ function BreadcrumbMenuContent(props: {
 function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: FileBreadcrumb }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const [directoryPath, setDirectoryPath] = useState(props.crumb.path);
+  const rootPath = projectEntryPath(props.crumb.path);
+  const [directoryPath, setDirectoryPath] = useState(rootPath);
   const [shownFor, setShownFor] = useState({
     crumbPath: props.crumb.path,
     relativePath: props.relativePath,
@@ -237,12 +240,12 @@ function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: File
   if (shownFor.crumbPath !== props.crumb.path || shownFor.relativePath !== props.relativePath) {
     setShownFor({ crumbPath: props.crumb.path, relativePath: props.relativePath });
     setOpen(false);
-    setDirectoryPath(props.crumb.path);
+    setDirectoryPath(rootPath);
   }
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
-    if (nextOpen) setDirectoryPath(props.crumb.path);
+    if (nextOpen) setDirectoryPath(rootPath);
   };
 
   return (
@@ -261,14 +264,14 @@ function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: File
       {open ? (
         <BreadcrumbMenuContent
           cwd={props.cwd}
-          currentFilePath={props.relativePath}
+          currentFilePath={projectEntryPath(props.relativePath)}
           directoryPath={directoryPath}
           environmentId={props.environmentId}
           onDirectoryChange={setDirectoryPath}
           onOpenChange={handleOpenChange}
           onOpenFile={props.onOpenFile}
           projectName={props.projectName}
-          rootPath={props.crumb.path}
+          rootPath={rootPath}
           workspaceMutationId={props.workspaceMutationId}
         />
       ) : null}
