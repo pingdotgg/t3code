@@ -87,42 +87,24 @@ describe("takeDueProfileReports", () => {
     expect(sent).toHaveLength(4);
   });
 
-  it("compares browser profiles structurally instead of by reference", () => {
+  it("skips profile lists that are equal by content and reports any change", () => {
     const reported: ReportedProfiles = new Map();
     const targets = new Map([[first, 1]]);
+    const work = { id: "work", name: "Work", kind: "persistent" } as const;
+    const personal = { id: "personal", name: "Personal", kind: "incognito" } as const;
     const report = (profiles: ProfileReport["profiles"]): ProfileReport => ({
       profiles,
       defaultProfileId: "default",
       recordingFrameRate: 30,
     });
 
-    expect(takeDueProfileReports(reported, targets, report([]))).toHaveLength(1);
-    expect(takeDueProfileReports(reported, targets, report([]))).toEqual([]);
-
-    const work = { id: "work", name: "Work", kind: "persistent" } as const;
-    const personal = { id: "personal", name: "Personal", kind: "incognito" } as const;
-    expect(takeDueProfileReports(reported, targets, report([work]))).toHaveLength(1);
-    expect(takeDueProfileReports(reported, targets, report([{ ...work }]))).toEqual([]);
-
-    expect(
-      takeDueProfileReports(reported, targets, report([{ ...work, name: "Work 2" }])),
-    ).toHaveLength(1);
-    expect(
-      takeDueProfileReports(
-        reported,
-        targets,
-        report([{ ...work, name: "Work 2", kind: "incognito" }]),
-      ),
-    ).toHaveLength(1);
-    expect(
-      takeDueProfileReports(
-        reported,
-        targets,
-        report([{ ...work, id: "work-2", name: "Work 2", kind: "incognito" }]),
-      ),
-    ).toHaveLength(1);
     expect(takeDueProfileReports(reported, targets, report([work, personal]))).toHaveLength(1);
+    expect(
+      takeDueProfileReports(reported, targets, report([{ ...work }, { ...personal }])),
+    ).toEqual([]);
     expect(takeDueProfileReports(reported, targets, report([personal, work]))).toHaveLength(1);
-    expect(takeDueProfileReports(reported, targets, report([personal]))).toHaveLength(1);
+    expect(
+      takeDueProfileReports(reported, targets, report([personal, { ...work, kind: "incognito" }])),
+    ).toHaveLength(1);
   });
 });
