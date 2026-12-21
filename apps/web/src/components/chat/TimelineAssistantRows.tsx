@@ -19,6 +19,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
@@ -41,6 +42,7 @@ const REVEAL_MS = 180;
 // Spread each burst over the same time window, even when the next one arrives early.
 // Mount with the current text so scrolling back to a live row never replays its history.
 function useSmoothText(text: string, active: boolean) {
+  const view = useOwnerWindow();
   const [shown, setShown] = useState(text);
   const source = useRef(active ? text : null);
   const arrivals = useRef<Array<{ at: number; size: number }>>([]);
@@ -75,12 +77,12 @@ function useSmoothText(text: string, active: boolean) {
         visible = last ? last.index + last.segment.length : count;
         setShown(text.slice(0, visible));
       }
-      if (visible < text.length) frame = requestAnimationFrame(draw);
+      if (visible < text.length) frame = view.requestAnimationFrame(draw);
       else queue.length = 0;
     }
-    frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
-  }, [text, active]);
+    frame = view.requestAnimationFrame(draw);
+    return () => view.cancelAnimationFrame(frame);
+  }, [text, active, view]);
   return active ? shown : text;
 }
 
