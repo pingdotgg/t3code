@@ -97,7 +97,10 @@ describe("splitPromptIntoComposerSegments", () => {
     ["still being typed", "https://github.com/pingdotgg/t3code/pull/1"],
     ["in a Markdown link", "[fix](https://github.com/pingdotgg/t3code/pull/1) now"],
     ["in inline code", "`curl https://github.com/pingdotgg/t3code/pull/1 now`"],
+    ["in a spaced Markdown link", "[fix]( https://github.com/pingdotgg/t3code/pull/1 ) now"],
     ["in a code block", "```\ncurl https://github.com/pingdotgg/t3code/pull/1 now\n```"],
+    ["in a tilde code block", "~~~\ncurl https://github.com/pingdotgg/t3code/pull/1 now\n~~~"],
+    ["in a code block being typed", "```\ncurl https://github.com/pingdotgg/t3code/pull/1 now"],
     ["running into words", "https://github.com/pingdotgg/t3code/pull/1\u2014exactly as drawn"],
   ])("keeps a known service's URL %s as text", (_name, prompt) => {
     expect(splitPromptIntoComposerSegments(prompt)).toEqual([{ type: "text", text: prompt }]);

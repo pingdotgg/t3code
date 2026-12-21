@@ -58,6 +58,7 @@ describe("buildThreadFindInput", () => {
       query: "File PR",
       theme: "dark",
       noneSelectedLabel: "Nichts ausgewählt",
+      shortLinks: true,
       providerInstanceId,
     });
     expect("skills" in input).toBe(false);
@@ -80,6 +81,7 @@ describe("buildThreadFindInput", () => {
       query: "File PR",
       theme: "light",
       noneSelectedLabel: "Nichts ausgewählt",
+      shortLinks: true,
       start: { entryId: "entry-1", occurrence: 2 },
       offset: 1,
       skills,

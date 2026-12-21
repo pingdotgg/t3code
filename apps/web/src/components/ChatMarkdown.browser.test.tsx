@@ -408,6 +408,33 @@ it("highlights the words of a block whose last word renders as a chip or with a 
   await reading;
 });
 
+it("highlights a short link, and the words around it, by the address read aloud", async () => {
+  const markdown = "Status amber.\n\nAsk in https://acme.slack.com/archives/C0123ABCD";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={undefined} text={markdown} speechOffsets shortLinks />
+    </div>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  onTestFinished(() => readAloudController.stop());
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const spoken = readAloudText(markdown, true);
+  const painted = async (word: string) => {
+    const start = spoken.indexOf(word);
+    await act(() => readAloudWords.emit({ start, end: start + word.length }));
+    return ["block", "word"].map((name) =>
+      [...(CSS.highlights.get(`t3-read-aloud-${name}`) ?? [])].map(String),
+    );
+  };
+  expect(await painted("Ask")).toEqual([["Ask in Slack · acme"], ["Ask"]]);
+  expect(await painted("acme.slack.com")).toEqual([["Ask in Slack · acme"], ["Slack · acme"]]);
+  readAloudController.stop();
+  await reading;
+});
+
 it("highlights and seeks words on either side of raw <br> tags", async () => {
   const markdown = "| Step | Result |\n| --- | --- |\n| Run tests<br>Fix lint | Done |";
   await using screen = await render(

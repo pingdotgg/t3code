@@ -37,6 +37,7 @@ export function buildThreadFindInput({
     query,
     theme,
     noneSelectedLabel,
+    shortLinks: true,
     ...(start ? { start } : {}),
     ...(offset !== 0 ? { offset } : {}),
     ...(serverSkills

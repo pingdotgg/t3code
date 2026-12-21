@@ -21,6 +21,8 @@ const UNSPOKEN_SELECTOR =
 /** A file chip. Read aloud says the ones marked spoken, as the name and lines in their label. */
 const FILE_CHIP_SELECTOR = ".chat-markdown-file-link";
 const FILE_LABEL_SELECTOR = "[data-slot=context-chip-label]";
+/** A link shown by a short label. Read aloud says its URL, so its words are looked up there. */
+const SHORT_LINK_SELECTOR = "a[data-markdown-short-link]";
 /** After the user scrolls, following waits this long and for the word to be back in view. */
 const FOLLOW_PAUSE_MS = 3_000;
 /** Following holds still this long after the pointer lands on a word, so a click hits that word. */
@@ -434,11 +436,14 @@ export function jumpReadAloudOnClick(id: string, markdown: string, event: MouseE
   return from === null ? null : readAloudController.jump(id, from);
 }
 
-/** The text cues are searched in, and the stretch of a text node behind each piece of it. */
+/**
+ * The text cues are searched in, and the stretch of a text node behind each piece of it. A short
+ * link is one piece that holds its URL, so any word of the URL is the whole link.
+ */
 type SpokenText = {
   readonly value: string;
   readonly nodes: ReadonlyArray<{
-    readonly node: Text;
+    readonly node: Text | Element;
     readonly at: number;
     readonly from: number;
     readonly length: number;
@@ -469,8 +474,12 @@ function spokenText(block: HTMLElement, own = false): SpokenText {
   let broke = false;
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const spoken =
+      isText(node) || (isElementOfAnyWindow(node) && node.matches(SHORT_LINK_SELECTOR))
+        ? node
+        : null;
     // A raw `<br>` splits words with no whitespace between them, unless inside unspoken markup.
-    if (!isText(node)) {
+    if (!spoken) {
       if (
         node.nodeName === "BR" &&
         isElementOfAnyWindow(node) &&
@@ -480,9 +489,13 @@ function spokenText(block: HTMLElement, own = false): SpokenText {
         broke = true;
       continue;
     }
+    if (node.parentElement?.closest(SHORT_LINK_SELECTOR)) continue;
     // `own` reads a list item's own words, which end where a block nested in it starts.
     if (own && node.parentElement?.closest(SPEECH_BLOCK_SELECTOR) !== block) break;
-    for (const [index, part] of spokenParts(node, block).entries()) {
+    const parts = isText(spoken)
+      ? spokenParts(spoken, block)
+      : [{ start: 0, end: spoken.childNodes.length }];
+    for (const [index, part] of parts.entries()) {
       // Table cells and blocks render apart but hold no whitespace between them, which would run
       // "Edit" and "edit" together into one word no spoken word matches.
       const container = node.parentElement?.closest(`td, th, ${SPEECH_BLOCK_SELECTOR}`) ?? null;
@@ -490,8 +503,15 @@ function spokenText(block: HTMLElement, own = false): SpokenText {
       else if (index) value += " ";
       broke = false;
       previous = container;
-      nodes.push({ node, at: value.length, from: part.start, length: part.end - part.start });
-      value += node.data.slice(part.start, part.end);
+      nodes.push({
+        node: spoken,
+        at: value.length,
+        from: part.start,
+        length: part.end - part.start,
+      });
+      value += isText(spoken)
+        ? spoken.data.slice(part.start, part.end)
+        : (spoken.getAttribute("href") ?? "");
     }
   }
   return { value, nodes };
@@ -502,6 +522,7 @@ function textOffset(text: SpokenText, node: Node, offset: number) {
   const at = document.createRange();
   at.setStart(node, offset);
   for (const entry of text.nodes) {
+    if (!isText(entry.node) && entry.node.contains(node)) return entry.at;
     if (entry.node === node && offset <= entry.from + entry.length)
       return entry.at + Math.max(offset - entry.from, 0);
     if (at.comparePoint(entry.node, 0) > 0) return entry.at;
@@ -521,8 +542,9 @@ function locate(text: SpokenText, cue: ReadAloudCue | null) {
 function point(text: SpokenText, offset: number, end: boolean) {
   for (let index = text.nodes.length - 1; index >= 0; index--) {
     const entry = text.nodes[index];
-    if (entry && (entry.at < offset || (!end && entry.at === offset)))
-      return { node: entry.node, offset: entry.from + Math.min(offset - entry.at, entry.length) };
+    if (!entry || (entry.at >= offset && (end || entry.at !== offset))) continue;
+    if (!isText(entry.node)) return { node: entry.node, offset: end ? entry.length : 0 };
+    return { node: entry.node, offset: entry.from + Math.min(offset - entry.at, entry.length) };
   }
   return null;
 }

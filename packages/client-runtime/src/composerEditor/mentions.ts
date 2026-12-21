@@ -1,3 +1,4 @@
+import { collectComposerLinks } from "@t3tools/client-runtime/composer-links";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type { AssistantCitation } from "@t3tools/contracts";
@@ -11,8 +12,6 @@ import {
   composerMathRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
-import { externalLinkLabel } from "@t3tools/shared/externalLinkLabel";
-import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 import { markdownMathRanges } from "./markdownMath.ts";
 
 export type ComposerPromptSegment =
@@ -101,36 +100,6 @@ function forEachMentionMatch(
   });
 }
 
-// Also covers fenced blocks, whose fences are longer backtick runs.
-const CODE_SPAN = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/gu;
-const URL_CHARACTERS = /(?<!\S)https?:\/\/[A-Za-z0-9_.~:/?#@!$&,;=%+-]+/g;
-const URL_TRAILING_PUNCTUATION = new Set(".,;:!?_~");
-/** Closing marks may follow a URL; any other character means the URL goes on or was cut short. */
-const URL_END = new RegExp(`[.,;:!?_~*)\\]}"']*(?:\\s|${SCRIPT_PUNCTUATION.source})`, "uy");
-
-/** Bare URLs the sent message shows by a short label. */
-function collectLinkTokens(text: string) {
-  const links = Array.from(text.matchAll(URL_CHARACTERS), ({ 0: url, index: start }) => {
-    let length = url.length;
-    while (URL_TRAILING_PUNCTUATION.has(url[length - 1]!)) length -= 1;
-    return {
-      type: "link" as const,
-      source: url.slice(0, length),
-      start,
-      end: start + length,
-    };
-  }).filter((link) => {
-    URL_END.lastIndex = link.end;
-    return URL_END.test(text) && externalLinkLabel(link.source) !== null;
-  });
-  if (links.length === 0) return links;
-  const code = Array.from(text.matchAll(CODE_SPAN), ({ 0: span, index }) => ({
-    start: index,
-    end: index + span.length,
-  }));
-  return links.filter((link) => !code.some((span) => overlaps(link, span)));
-}
-
 const overlaps = (
   left: { readonly start: number; readonly end: number },
   right: { readonly start: number; readonly end: number },
@@ -146,7 +115,7 @@ function collectTypedTokens(
     ...collectComposerModelMentions(text)
       .filter((mention) => /\s/.test(text[mention.end] ?? ""))
       .map((mention) => ({ ...mention, type: "model" as const })),
-    ...collectLinkTokens(text),
+    ...collectComposerLinks(text).map((link) => ({ ...link, type: "link" as const })),
   ];
   if (typed.length === 0) return [];
   const taken = [

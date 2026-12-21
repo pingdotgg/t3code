@@ -345,6 +345,21 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("finds a link by what the asking client shows for it", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([item("reply", 1, "See https://github.com/pingdotgg/t3code/pull/1 now")]);
+      const count = (query: string, shortLinks?: boolean) =>
+        projection
+          .searchThread({ threadId, query, ...(shortLinks ? { shortLinks } : {}) })
+          .pipe(Effect.map((result) => result.totalMatches));
+      assert.equal(yield* count("t3code#1", true), 1);
+      assert.equal(yield* count("t3code#1"), 0);
+      assert.equal(yield* count("t3code/pull/1"), 1);
+      assert.equal(yield* count("t3code/pull/1", true), 0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("finds the question and same-run answer shown in an answered question card", () =>
     Effect.gen(function* () {
       const projection = yield* setup;

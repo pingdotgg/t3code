@@ -183,7 +183,7 @@ function markdownThreadFindText(
     windowsDrivePaths: boolean | undefined;
     homeDirectory: string | undefined;
     /** Chat messages show a known service's bare URL by its label; plans show it as written. */
-    shortLinks?: boolean;
+    shortLinks?: boolean | undefined;
   },
 ): string[] {
   const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
@@ -405,6 +405,7 @@ export function searchableMessageSegments(
   theme?: "dark" | "light",
   windowsDrivePaths?: boolean,
   homeDirectory?: string,
+  shortLinks?: boolean,
 ): readonly string[] | null {
   if (message.role === "user") {
     // Clients hide this prompt, so find must not match text nobody can see.
@@ -412,7 +413,7 @@ export function searchableMessageSegments(
     const text = message.context ? message.text : upgradeLegacyContextMessage(message.text).text;
     return markdownThreadFindText(text, {
       userMessage: true,
-      shortLinks: true,
+      shortLinks,
       cwd,
       skills,
       theme,
@@ -428,7 +429,7 @@ export function searchableMessageSegments(
     skills,
     lineBreaks: shouldPreserveAssistantLineBreaks(message.text),
     renderInsights: true,
-    shortLinks: true,
+    shortLinks,
     theme,
     windowsDrivePaths,
     homeDirectory,

@@ -83,6 +83,7 @@ class TextKey extends Data.Class<{
   cwd: string | undefined;
   skills: NonNullable<OrchestrationV2SearchThreadInput["skills"]>;
   theme: OrchestrationV2SearchThreadInput["theme"];
+  shortLinks: boolean;
 }> {}
 
 function textKey(
@@ -90,6 +91,7 @@ function textKey(
   cwd: string | undefined,
   skills: TextKey["skills"],
   theme: TextKey["theme"],
+  shortLinks: boolean,
 ) {
   return new TextKey({
     text:
@@ -105,6 +107,7 @@ function textKey(
     cwd,
     skills,
     theme,
+    shortLinks,
   });
 }
 
@@ -139,6 +142,7 @@ function parseText(
         key.theme,
         windowsDrivePaths,
         homeDirectory,
+        key.shortLinks,
       ) ?? []);
 }
 
@@ -318,6 +322,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
         noneSelectedLabel: OrchestrationV2SearchThreadInput.fields.noneSelectedLabel,
+        shortLinks: OrchestrationV2SearchThreadInput.fields.shortLinks,
       }),
     ),
   );
@@ -423,7 +428,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       scans: CompletedScans,
       renderedSnapshot: RenderedSnapshot,
     ) {
-      const { threadId, theme, noneSelectedLabel } = input;
+      const { threadId, theme, noneSelectedLabel, shortLinks = false } = input;
       const active = yield* sql<{ cwd: string | null }>`
       SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd
       FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id
@@ -438,6 +443,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
+        shortLinks,
       });
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
@@ -453,6 +459,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
+        shortLinks,
       });
       const rendered = renderedSnapshot.current;
       if (
@@ -626,7 +633,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = card;
           } else {
             const decoded = yield* decode(row);
-            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
+            const key = textKey(
+              decoded.item,
+              cwd,
+              input.skills ?? [],
+              input.theme,
+              input.shortLinks ?? false,
+            );
             const segments =
               decoded.item.type === "assistant_message" &&
               row.emptyText &&

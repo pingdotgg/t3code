@@ -9,12 +9,23 @@ it("skips the footnotes label that only screen readers get", () => {
   ]);
 });
 
-it("searches a known service's bare URL by the short label chat shows", () => {
+it("searches a known service's bare URL by the label of a client that shortens it", () => {
   const url = "https://github.com/pingdotgg/t3code/pull/1";
   const text = `Fixed in ${url}, see [the fix](${url}) and https://example.com/a.`;
-  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+  const segments = (shortLinks?: boolean) =>
+    searchableMessageSegments(
+      { role: "assistant", text, streaming: false },
+      undefined,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      shortLinks,
+    );
+  expect(segments(true)).toEqual([
     "Fixed in pingdotgg/t3code#1, see the fix and https://example.com/a.",
   ]);
+  expect(segments()).toEqual([`Fixed in ${url}, see the fix and https://example.com/a.`]);
 });
 
 it("searches an alert marker that an insight callout shows as text", () => {
