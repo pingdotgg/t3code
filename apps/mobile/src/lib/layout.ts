@@ -321,7 +321,11 @@ export function deriveFileInspectorPaneLayout(input: {
       return { supported, width: supported ? width : null, gap: supported ? gap : undefined };
     }
     if (window.width < ANDROID_WIDE_INSPECTOR_MIN_WIDTH) {
-      const mainReserve = Math.min(INSPECTOR_MIN_MAIN_WIDTH, splitAt - leadingWidth);
+      const mainReserve = clamp(
+        splitAt - leadingWidth,
+        ANDROID_FOLD_MAIN_MIN_WIDTH,
+        INSPECTOR_MIN_MAIN_WIDTH,
+      );
       const defaultWidth = window.width - splitAt;
       const width = clamp(
         Number.isFinite(input.preferredWidth)
