@@ -50,6 +50,15 @@ describe("token formatting", () => {
       "1M",
     ]);
   });
+
+  it("rounds halfway values up in every unit", () => {
+    expect([2_675, 10_350, 10_350_000, 999_500].map((n) => formatTokens(n))).toEqual([
+      "2.68K",
+      "10.4K",
+      "10.4M",
+      "1M",
+    ]);
+  });
 });
 
 describe("hourly usage formatting", () => {
