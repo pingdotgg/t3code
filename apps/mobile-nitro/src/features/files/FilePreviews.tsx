@@ -131,10 +131,18 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
     void (async () => {
       try {
         // Open pressed again: the first download stays cached until this screen unmounts.
+        // The directory holds only that file; its size is 0 once the system has evicted it.
         if (cached.current === path) {
-          previewCacheFile(path, name);
-          setState("opened");
-          return;
+          const size = await t3Platform()
+            .cacheFilesSize(directory)
+            .catch(() => 0);
+          if (controller.signal.aborted) return;
+          if (size > 0) {
+            previewCacheFile(path, name);
+            setState("opened");
+            return;
+          }
+          cached.current = null;
         }
         const response = await platformFetch(url, { signal: controller.signal });
         if (!response.ok)
@@ -157,7 +165,7 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
       }
     })();
     return () => controller.abort();
-  }, [opening, url, path, name, m]);
+  }, [opening, url, directory, path, name, m]);
   useEffect(
     () => () =>
       void t3Platform()
