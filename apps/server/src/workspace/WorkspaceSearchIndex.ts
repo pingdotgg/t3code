@@ -1998,7 +1998,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       }
       // Ranges come from git too: running the user's pattern in JS could backtrack without bound.
       const ranges = yield* runGitGrep(
-        regexMode && input.useRegex ? gitRegexPattern : input.query,
+        regexMode ? gitRegexPattern : input.query,
         { ...options, regexMode, onlyMatching: true },
         rangePasses,
       );
