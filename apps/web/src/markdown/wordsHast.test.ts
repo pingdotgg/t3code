@@ -9,6 +9,7 @@ import {
   type WordsHastOptions,
 } from "./wordsHast";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+import { resolveMarkdownFileLinkMeta } from "../markdown-links";
 
 const ASSISTANT: WordsHastOptions = {
   math: false,
@@ -120,6 +121,11 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
 ];
 
 describe("wordsHast", () => {
+  it("links a bare drive path with a literal %20 in a name to the file it names", () => {
+    const href = wordsHtml("C:\\work\\report%20old.ts").match(/href="([^"]+)"/)?.[1];
+    expect(resolveMarkdownFileLinkMeta(href)?.targetPath).toBe("C:/work/report%20old.ts");
+  });
+
   it.each(CASES)("renders %j as the remark pipeline did", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);
   });
