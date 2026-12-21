@@ -1154,7 +1154,7 @@ it.effect("rereads the folders that changed since the last symlink scan", () =>
       Effect.sync(() => {
         fsPromises.readdir = (target, ...rest) => {
           const relative = path.relative(cwd, target);
-          if (!relative.startsWith("..")) readFolders.push(relative);
+          if (!relative.startsWith("..")) readFolders.push(relative.split(path.sep).join("/"));
           return readdir(target, ...rest);
         };
         NodeModule.syncBuiltinESMExports();
