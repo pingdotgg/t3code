@@ -122,6 +122,7 @@ function textSidecars(path: string): [string, ...string[]] {
     if (extension === ".epub") return [`${base}-v27.txt`, `${base}-v26.txt`, ...v25];
     return extension === ".docx"
       ? [
+          `${base}-v34.txt`,
           `${base}-v33.txt`,
           `${base}-v32.txt`,
           `${base}-v31.txt`,
