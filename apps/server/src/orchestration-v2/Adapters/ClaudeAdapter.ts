@@ -2683,6 +2683,16 @@ const subagentInstructions =
       },
     });
 
+function claudeWorkspaceDirectories(
+  workspace: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"],
+  cwd: string | null,
+): ReadonlyArray<string> {
+  if (workspace === undefined) return [];
+  return [
+    ...new Set([...workspace.extraRoots, ...workspace.folders.map((folder) => folder.path)]),
+  ].filter((directory) => directory !== cwd);
+}
+
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
@@ -2924,7 +2934,7 @@ export function makeClaudeQueryOptions(input: {
   };
   const additionalDirectories = [
     ...(input.cwd === null ? [] : [input.cwd]),
-    ...(input.workspace?.extraRoots ?? []),
+    ...claudeWorkspaceDirectories(input.workspace, input.cwd),
     ...(input.attachmentsDir === undefined ? [] : [input.attachmentsDir]),
     ...claudeLaunchArgDirectories(input.settings?.launchArgs),
   ];
@@ -5985,6 +5995,7 @@ interface ClaudeLiveQueryContext {
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   nativeThreadId: string;
   readonly settingsCwd: string | null;
+  readonly skillRoots: ReadonlyArray<string>;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
@@ -15841,6 +15852,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             queryPolicy,
             nativeThreadId,
             settingsCwd: turnInput.runtimePolicy.cwd,
+            skillRoots: claudeWorkspaceDirectories(
+              turnInput.runtimePolicy.workspace,
+              turnInput.runtimePolicy.cwd,
+            ),
             launchArgSettings,
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
@@ -16127,41 +16142,55 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             // Plain prompts can launch Claude while skill discovery runs; promotion still needs the
             // installed names cached before the turn begins accepting steers.
-            const loadTurnSkills = userInvocableSkills(
+            const requestedSkillRoots = claudeWorkspaceDirectories(
+              turnInput.runtimePolicy.workspace,
               turnInput.runtimePolicy.cwd,
-              turnInput.runtimePolicy.workspace?.extraRoots,
-            ).pipe(
-              Effect.tap((loaded) =>
-                Effect.sync(() => {
-                  runningTurnSkills.set(turnInput.providerThread.id, {
-                    providerTurnId,
-                    skills: loaded,
-                  });
-                }),
-              ),
             );
+            const loadTurnSkills = (cwd: string | null, extraRoots: ReadonlyArray<string>) =>
+              userInvocableSkills(cwd, extraRoots).pipe(
+                Effect.tap((loaded) =>
+                  Effect.sync(() => {
+                    runningTurnSkills.set(turnInput.providerThread.id, {
+                      providerTurnId,
+                      skills: loaded,
+                    });
+                  }),
+                ),
+              );
             const needsSkillsBeforeMessage =
               promptUuid !== null &&
               !turnInput.resume &&
               (turnInput.message.attachments.length > 0 ||
                 hasClaudeSkillMention(turnInput.message.text));
-            const [skills, queryPolicy] = yield* Effect.all(
+            const queryPolicy = yield* queryPolicyForTurn(turnInput);
+            const [querySession] = yield* Effect.all(
               [
-                needsSkillsBeforeMessage ? loadTurnSkills : Effect.undefined,
-                queryPolicyForTurn(turnInput),
+                openQuery(turnInput, nativeThreadId, queryPolicy),
+                promptUuid !== null && !needsSkillsBeforeMessage
+                  ? loadTurnSkills(turnInput.runtimePolicy.cwd, requestedSkillRoots)
+                  : Effect.void,
               ],
               { concurrency: "unbounded" },
             );
+            const retainedWithDifferentSkillRoots =
+              querySession.settingsCwd !== turnInput.runtimePolicy.cwd ||
+              querySession.skillRoots.join("\0") !== requestedSkillRoots.join("\0");
+            const skills = needsSkillsBeforeMessage
+              ? yield* loadTurnSkills(querySession.settingsCwd, querySession.skillRoots)
+              : promptUuid !== null && retainedWithDifferentSkillRoots
+                ? yield* loadTurnSkills(querySession.settingsCwd, querySession.skillRoots)
+                : undefined;
+            const activeNativeThreadId = querySession.nativeThreadId;
             const pdfReservation = yield* reserveClaudePdfBudget(
-              pdfBudgets.get(nativeThreadId)!,
-              persistAttachmentBudget(nativeThreadId),
+              pdfBudgets.get(activeNativeThreadId) ?? pdfBudgets.get(nativeThreadId)!,
+              persistAttachmentBudget(activeNativeThreadId),
             );
             const promptText = applyClaudePromptEffortPrefix(
               turnInput.message.text,
               compileClaudeModelSelection(turnInput.modelSelection, turnCatalog).promptEffort,
             );
             const appContext = turnInput.appContext ?? [];
-            const delivered = deliveredAppContext.get(nativeThreadId);
+            const delivered = deliveredAppContext.get(activeNativeThreadId);
             let appContextSent = false;
             const userMessage =
               promptUuid === null
@@ -16191,7 +16220,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       attachmentsDir,
                       fileSystem,
                       pdfReservation,
-                      ...(skills === undefined ? {} : { skills }),
+                      ...(needsSkillsBeforeMessage && skills !== undefined ? { skills } : {}),
                       uuid: promptUuid,
                     }).pipe(
                       Effect.map((message) => {
@@ -16206,13 +16235,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                       Effect.provideService(Path.Path, path),
                     );
-            const [querySession] = yield* Effect.all(
-              [
-                openQuery(turnInput, nativeThreadId, queryPolicy),
-                promptUuid !== null && !needsSkillsBeforeMessage ? loadTurnSkills : Effect.void,
-              ],
-              { concurrency: "unbounded" },
-            );
             yield* applySessionTitle(
               querySession.query,
               querySession.nativeThreadId,
@@ -16731,10 +16753,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
             // so a steer naming one would sit unread until this turn ends. Declining runs it next.
             if (hasClaudeSkillMention(turnInput.message.text)) {
-              const skills = yield* userInvocableSkills(
-                currentTurn.input.runtimePolicy.cwd,
-                currentTurn.input.runtimePolicy.workspace?.extraRoots,
-              );
+              const skills = yield* userInvocableSkills(existing.settingsCwd, existing.skillRoots);
               if (planClaudeSkillDispatch(turnInput.message.text, skills) !== undefined) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver: CLAUDE_PROVIDER,

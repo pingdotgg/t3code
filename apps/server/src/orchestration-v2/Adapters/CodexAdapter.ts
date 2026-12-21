@@ -10439,10 +10439,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
               }
+              const unloadedAtGeneration = skillRootsGeneration;
               yield* releaseThreadSkillRoots(
                 nativeThreadId,
                 unloadInput.providerThread.appThreadId,
-              ).pipe(Effect.ignore);
+                unloadedAtGeneration,
+              ).pipe(Effect.ignore, Effect.forkIn(scope));
               // No turn/completed arrives for an unloaded thread, so a Stop Codex never
               // confirmed would otherwise keep its turn open for the life of the session.
               yield* endOrphanTurn(nativeThreadId);
