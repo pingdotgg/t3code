@@ -18,6 +18,7 @@ import {
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
   MessageId,
+  type NodeId,
   type OrchestrationV2ProjectedTurnItem,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
@@ -43,7 +44,7 @@ import {
   type ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
   RunId,
-  type RuntimeRequestId,
+  RuntimeRequestId,
   type ScheduledTaskId,
   ThreadId,
   type TurnItemId,
@@ -1373,6 +1374,39 @@ const make = Effect.gen(function* () {
               messageRoles: ["user"],
               messageRunIds: laterRuns.map((run) => run.id),
             })).messages;
+      const answerRequestIds = laterMessages.flatMap((message) =>
+        message.creationSource === "server" && message.id.startsWith("async-answer:")
+          ? [RuntimeRequestId.make(message.id.slice("async-answer:".length))]
+          : [],
+      );
+      const answeredRunByRequestId = new Map<RuntimeRequestId, RunId>();
+      if (answerRequestIds.length > 0) {
+        const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
+          turnItemRequestIds: answerRequestIds,
+          turnItemTypes: ["user_input_request"],
+        });
+        const nodeIdsWithoutRun = turnItems.flatMap((item) =>
+          item.type === "user_input_request" && item.runId === null && item.nodeId !== null
+            ? [item.nodeId]
+            : [],
+        );
+        const nodeRunById =
+          nodeIdsWithoutRun.length === 0
+            ? new Map<NodeId, RunId>()
+            : new Map(
+                (yield* getProjectThreadRecords(input, ["nodes"], {
+                  nodeIds: nodeIdsWithoutRun,
+                })).nodes.flatMap((node) =>
+                  node.runId === null ? [] : [[node.id, node.runId] as const],
+                ),
+              );
+        for (const item of turnItems) {
+          if (item.type !== "user_input_request") continue;
+          const runId =
+            item.runId ?? (item.nodeId === null ? undefined : nodeRunById.get(item.nodeId));
+          if (runId !== undefined) answeredRunByRequestId.set(item.requestId, runId);
+        }
+      }
       const messagesByRun = Map.groupBy(laterMessages, (message) => message.runId);
       const dropped = new Set<RunId>();
       // Work an earlier run left open is that run's, unless the answering run continues it.
@@ -1401,7 +1435,14 @@ const make = Effect.gen(function* () {
             return [message.delegatedCompletion.parentRunId];
           }
           const sourceRunId = message.notification?.sourceRunId;
-          return sourceRunId === undefined ? [] : [sourceRunId];
+          if (sourceRunId !== undefined) return [sourceRunId];
+          if (message.creationSource === "server" && message.id.startsWith("async-answer:")) {
+            const answeredRunId = answeredRunByRequestId.get(
+              RuntimeRequestId.make(message.id.slice("async-answer:".length)),
+            );
+            return answeredRunId === undefined ? [] : [answeredRunId];
+          }
+          return [];
         });
         if (wakes.some((parentRunId) => !dropped.has(parentRunId))) continue;
         if (wakes.length > 0 || own.some((message) => message.notification === undefined))
@@ -1436,6 +1477,13 @@ const make = Effect.gen(function* () {
           .delegatedTaskResultPending(input.threadId, undefined, watchContinuation)
           .pipe(Effect.mapError(loadError));
         return { resultRun: pending ? undefined : resultRun, runs: records.runs };
+      }
+      if (
+        yield* orchestrator
+          .recoveredQuestionPending(input.threadId, resultRun)
+          .pipe(Effect.mapError(loadError))
+      ) {
+        return { resultRun: undefined, runs: records.runs };
       }
       const pending = yield* Effect.findFirst(
         records.runs.filter((run) => run.id === resultRun.id || runRanAfter(run, resultRun)),
