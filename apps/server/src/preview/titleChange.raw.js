@@ -50,9 +50,12 @@ void new Promise((resolve) => {
       for (let ancestor = title.parentElement; ancestor; ancestor = ancestor.parentElement) {
         observer.observe(ancestor, { childList: true });
       }
-    } else if (!title && body) {
-      // A title the page appends to <body> later still becomes the document title.
-      observer.observe(body, { childList: true });
+    } else if (!title) {
+      // A title appended later beside an inline <svg><title> (or into <body>) becomes the document title.
+      const anchor = document.querySelector("title")?.parentElement ?? body;
+      for (let ancestor = anchor; ancestor; ancestor = ancestor.parentElement) {
+        observer.observe(ancestor, { childList: true });
+      }
     }
   };
   observe();
