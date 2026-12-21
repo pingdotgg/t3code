@@ -340,7 +340,8 @@ const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|
 const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
 const HTML_IMG_OPEN = /<img\b/iy;
 const HTML_TAG_OPEN = /<\/?[a-z][a-z0-9-]*(?=[\s/>])/iy;
-const HTML_SCRIPT_OPEN = /^<(sup|sub)(?=[\s/>])/i;
+const HTML_SCRIPT_OPEN =
+  /^<(sup|sub)(?:[ \t\r\n]+[a-z_:][a-z0-9_.:-]*(?:[ \t\r\n]*=[ \t\r\n]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t\r\n]*>$/i;
 const HTML_SCRIPT_CLOSE = /<\/(sup|sub)[ \t]*>/iy;
 const HTML_SCRIPT_MAYBE = /<su[bp][\s/>]/i;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
@@ -1140,19 +1141,29 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
 export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 
 function scriptPairAt(
-  line: string,
+  text: string,
   openEnd: number,
+  lineEnd: number,
   tag: string,
+  inBlockquote = false,
 ): { readonly text: string; readonly end: number } | null {
-  const open = HTML_SCRIPT_OPEN.exec(tag);
-  if (open === null || /\/\s*>$/.test(tag)) return null;
-  const closeStart = line.indexOf("<", openEnd);
-  if (closeStart < openEnd) return null;
+  const normalizedTag =
+    inBlockquote && tag.includes("\n") ? tag.replace(/\n(?: {0,3}>[ \t]?)+/g, "\n") : tag;
+  const open = HTML_SCRIPT_OPEN.exec(normalizedTag);
+  if (open === null) return null;
+  const closeStart = text.indexOf("<", openEnd);
+  if (closeStart < openEnd || closeStart >= lineEnd) return null;
   HTML_SCRIPT_CLOSE.lastIndex = closeStart;
-  const close = HTML_SCRIPT_CLOSE.exec(line);
-  if (close === null || close[1]!.toLowerCase() !== open[1]!.toLowerCase()) return null;
-  const text = scriptNumber(open[1]!, decodeScriptText(line.slice(openEnd, closeStart)));
-  return text === null ? null : { text, end: closeStart + close[0].length };
+  const close = HTML_SCRIPT_CLOSE.exec(text);
+  if (
+    close === null ||
+    closeStart + close[0].length > lineEnd ||
+    close[1]!.toLowerCase() !== open[1]!.toLowerCase()
+  ) {
+    return null;
+  }
+  const textValue = scriptNumber(open[1]!, decodeScriptText(text.slice(openEnd, closeStart)));
+  return textValue === null ? null : { text: textValue, end: closeStart + close[0].length };
 }
 
 function htmlScriptNumbers(markdown: string): {
@@ -1172,6 +1183,8 @@ function htmlScriptNumbers(markdown: string): {
   }
   const scan = mediaScanSource(markdown);
   const scanDestination = scan.includes("](") ? markdownLinkDestinationScanner(scan) : null;
+  const isInlineDestinationAt = (index: number) =>
+    scanDestination !== null && scan[index] === "(" && scanDestination(index) !== null;
   const hasRefDef = scan.includes("]:");
   let definedRefLabels: ReadonlySet<string> | null = null;
   let out = "";
@@ -1182,11 +1195,13 @@ function htmlScriptNumbers(markdown: string): {
   let afterRefDef = false;
   const openFence = visitMarkdownLines(scan, (line, start, code, boundary) => {
     if (code) {
+      inComment = false;
       openBrackets = 0;
       afterRefDef = false;
       return false;
     }
     if (boundary === "start" || boundary === "around") {
+      inComment = false;
       openBrackets = 0;
       if (boundary === "around") afterRefDef = false;
     }
@@ -1217,8 +1232,9 @@ function htmlScriptNumbers(markdown: string): {
     }
     const inBlockquote = /^[ \t]*>/.test(line);
     const source = scan === markdown ? line : markdown.slice(start, start + line.length);
+    const initialLineCursor = cursor > start ? cursor - start : 0;
     let lineOut = "";
-    let lineCursor = 0;
+    let lineCursor = initialLineCursor;
     while (pos < line.length) {
       const ch = line[pos]!;
       if (ch === "`" && !isEscapedAt(line, pos)) {
@@ -1229,6 +1245,41 @@ function htmlScriptNumbers(markdown: string): {
         continue;
       }
       if (ch === "[" && !isEscapedAt(line, pos)) {
+        if (hasRefDef) {
+          const ref = refLinkLabelAt(scan, start + pos);
+          if (ref !== null && HTML_SCRIPT_MAYBE.test(ref.label)) {
+            definedRefLabels ??= collectDefinedRefLabels(scan);
+            if (definedRefLabels.has(normalizeRefLabel(ref.label))) {
+              const after = ref.end;
+              const isInline = isInlineDestinationAt(after);
+              let isFullRef = false;
+              let collapsed = false;
+              if (!isInline && scan[after] === "[") {
+                if (scan[after + 1] === "]") {
+                  collapsed = true;
+                } else {
+                  const full = refLinkLabelAt(scan, after);
+                  if (
+                    full !== null &&
+                    !isInlineDestinationAt(full.end) &&
+                    definedRefLabels.has(normalizeRefLabel(full.label))
+                  ) {
+                    isFullRef = true;
+                  }
+                }
+              }
+              if (!isInline && !isFullRef) {
+                const skippedEnd = collapsed ? after + 2 : after;
+                if (skippedEnd <= start + line.length) {
+                  pos = skippedEnd - start;
+                  continue;
+                }
+                skipUntil = skippedEnd;
+                break;
+              }
+            }
+          }
+        }
         openBrackets += 1;
         pos += 1;
         continue;
@@ -1241,7 +1292,11 @@ function htmlScriptNumbers(markdown: string): {
           skippedEnd = scanDestination(after)?.end ?? -1;
         } else if (hasRefDef && scan[after] === "[") {
           const ref = refLinkLabelAt(scan, after);
-          if (ref !== null && scan[ref.end] !== "(" && HTML_SCRIPT_MAYBE.test(ref.label)) {
+          if (
+            ref !== null &&
+            !isInlineDestinationAt(ref.end) &&
+            HTML_SCRIPT_MAYBE.test(ref.label)
+          ) {
             definedRefLabels ??= collectDefinedRefLabels(scan);
             if (definedRefLabels.has(normalizeRefLabel(ref.label))) skippedEnd = ref.end;
           }
@@ -1272,7 +1327,7 @@ function htmlScriptNumbers(markdown: string): {
           const tagEnd = start + pos + tag.length;
           if (tagEnd <= start + line.length) {
             const openEnd = pos + tag.length;
-            const pair = scriptPairAt(line, openEnd, tag);
+            const pair = scriptPairAt(line, openEnd, line.length, tag);
             if (pair !== null) {
               lineOut += source.slice(lineCursor, pos) + pair.text;
               lineCursor = pair.end;
@@ -1282,14 +1337,33 @@ function htmlScriptNumbers(markdown: string): {
             pos = openEnd;
             continue;
           }
+          const nextNl = scan.indexOf("\n", tagEnd);
+          const pair = scriptPairAt(
+            scan,
+            tagEnd,
+            nextNl < 0 ? scan.length : nextNl,
+            tag,
+            inBlockquote,
+          );
+          if (pair !== null) {
+            out +=
+              markdown.slice(cursor, start + initialLineCursor) +
+              lineOut +
+              source.slice(lineCursor, pos) +
+              pair.text;
+            cursor = pair.end;
+            skipUntil = pair.end;
+            lineCursor = initialLineCursor;
+            break;
+          }
           skipUntil = tagEnd;
           break;
         }
       }
       pos += 1;
     }
-    if (lineCursor > 0) {
-      out += markdown.slice(cursor, start) + lineOut + source.slice(lineCursor);
+    if (lineCursor > initialLineCursor) {
+      out += markdown.slice(cursor, start + initialLineCursor) + lineOut + source.slice(lineCursor);
       cursor = start + line.length;
     }
     return inComment;

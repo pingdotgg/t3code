@@ -121,6 +121,58 @@ describe("markdownWithHtmlScriptNumbers", () => {
     expect(markdownWithHtmlScriptNumbers("Compare x <a and\n10<sup>6</sup>")).toBe(
       "Compare x <a and\n10⁶",
     );
+    expect(markdownWithHtmlScriptNumbers("10<sup @>6</sup>")).toBe("10<sup @>6</sup>");
+    expect(markdownWithHtmlScriptNumbers('10<sup\nclass="x">6</sup> and 10<sup>7</sup>')).toBe(
+      "10⁶ and 10⁷",
+    );
+    expect(markdownWithHtmlScriptNumbers('> 10<sup\n> class="x">6</sup> and 10<sup>7</sup>')).toBe(
+      "> 10⁶ and 10⁷",
+    );
+    expect(markdownWithHtmlScriptNumbers("<!-- `\n-->\n10<sup>6</sup>\n`")).toBe(
+      "<!-- `\n-->\n10⁶\n`",
+    );
+    expect(markdownWithHtmlScriptNumbers("<!-- comment -->\n    10<sup>6</sup>")).toBe(
+      "<!-- comment -->\n    10<sup>6</sup>",
+    );
+    expect(markdownWithHtmlScriptNumbers("foo <!-- comment -->\n    10<sup>6</sup>")).toBe(
+      "foo <!-- comment -->\n    10⁶",
+    );
+    expect(markdownWithHtmlScriptNumbers("- <!--\n-->\n\n    10<sup>6</sup>")).toBe(
+      "- <!--\n-->\n\n    10<sup>6</sup>",
+    );
+    expect(markdownWithHtmlScriptNumbers("> <!--\n10<sup>6</sup>")).toBe("> <!--\n10⁶");
+    expect(markdownWithHtmlScriptNumbers("- text <!--\n10<sup>6</sup> -->")).toBe(
+      "- text <!--\n10<sup>6</sup> -->",
+    );
+    const refLinks = [
+      "![<sup>6</sup>][]",
+      "![<sup>6</sup>]",
+      "[10<sup>6</sup>][]",
+      "[10<sup>6</sup>]",
+      "[10<sup>6</sup>](https://inline.example)",
+      "[10<sup>6</sup>][<sup>6</sup>]",
+      "",
+      "[<sup>6</sup>]: /plot.png",
+      "[10<sup>6</sup>]: https://example.com",
+    ].join("\n");
+    const convertedRefs = markdownWithHtmlScriptNumbers(refLinks);
+    expect(convertedRefs).toBe(
+      [
+        "![<sup>6</sup>][]",
+        "![<sup>6</sup>]",
+        "[10<sup>6</sup>][]",
+        "[10<sup>6</sup>]",
+        "[10⁶](https://inline.example)",
+        "[10⁶][<sup>6</sup>]",
+        "",
+        "[<sup>6</sup>]: /plot.png",
+        "[10<sup>6</sup>]: https://example.com",
+      ].join("\n"),
+    );
+    expect(markdownParts(convertedRefs).filter((part) => part.kind === "image")).toEqual([
+      { kind: "image", line: 0, image: { alt: "<sup>6</sup>", url: "/plot.png" } },
+      { kind: "image", line: 1, image: { alt: "<sup>6</sup>", url: "/plot.png" } },
+    ]);
     for (const nativeAutolinks of [true, false]) {
       expect(
         preparedMarkdown("[search](https://example.com/?q=<sup>6</sup>)", nativeAutolinks),
@@ -484,6 +536,16 @@ describe("a streaming reply", () => {
       "    -->",
       '<a title="\n10<sup>6</sup>\n" href="https://example.com">10<sup>6</sup></a>.',
     ].join("\n\n"),
+    "collapsed and shortcut reference images and links, comment backticks, and multiline sup tags":
+      [
+        "![<sup>6</sup>][]",
+        "[10<sup>6</sup>][] and [10<sup>6</sup>] and [10<sup>6</sup>][<sup>6</sup>]",
+        '<!-- `\n-->\n10<sup\nclass="x">6</sup>\n`',
+        "<!-- comment -->\n    10<sup>6</sup>",
+        "- <!--\n-->",
+        "    10<sup>6</sup>",
+        "[<sup>6</sup>]: /plot.png\n[10<sup>6</sup>]: https://example.com",
+      ].join("\n\n"),
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>
     [true, false].map((nativeAutolinks) => ({ name, reply, nativeAutolinks })),
