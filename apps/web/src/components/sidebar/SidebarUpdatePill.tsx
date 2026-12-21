@@ -353,10 +353,14 @@ function SidebarUpdateControl() {
     isDownloading,
     showCheckIcon,
   });
+  const canCheckFork = isForkReleaseBuild && updatesDenial === undefined;
   const idleTooltip =
     !showUpdateDetails && !showCheckIcon
-      ? isForkReleaseBuild && updatesDenial === undefined
-        ? { title: gt`Check for fork updates`, detail: null }
+      ? canCheckFork
+        ? {
+            title: gt`Check for updates`,
+            detail: gt`Fork releases and model providers on connected computers`,
+          }
         : getDesktopUpdateIdleTooltip(state, updatesDenial, messages)
       : null;
   const tooltip = runsEverything
@@ -410,6 +414,17 @@ function SidebarUpdateControl() {
       return;
     }
 
+    if (action === "none" && !prefersReducedMotion) {
+      setIsCheckAnimationLatched(true);
+      setCheckAnimationKey((key) => key + 1);
+    }
+    if (action === "none" && canCheckFork) {
+      setProviderCheck("button");
+      await Promise.allSettled([checkForkReleaseFromButton(), checkProviderUpdates()]);
+      setProviderCheck(null);
+      return;
+    }
+
     if (!bridge || !state) return;
     setIsActionPending(true);
 
@@ -425,18 +440,6 @@ function SidebarUpdateControl() {
       return;
     }
 
-    if (!prefersReducedMotion) {
-      setIsCheckAnimationLatched(true);
-      setCheckAnimationKey((key) => key + 1);
-    }
-    if (isForkReleaseBuild) {
-      setProviderCheck("button");
-      const providersChecked = checkProviderUpdates().finally(() => setProviderCheck(null));
-      void Promise.allSettled([checkForkReleaseFromButton(), providersChecked]).then(() =>
-        setIsActionPending(false),
-      );
-      return;
-    }
     const appCheck = bridge
       .checkForUpdate()
       .then((result) => {
@@ -537,7 +540,7 @@ function SidebarUpdateControl() {
     getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
 
   let control: ReactNode = null;
-  if (canRetryUpdateCheck || showUpdateDetails || showCheckIcon) {
+  if (canCheckFork || canRetryUpdateCheck || showUpdateDetails || showCheckIcon) {
     const statusIcon = (
       <DesktopUpdateStatusIcon
         key={showCheckIcon ? checkAnimationKey : iconStatus}

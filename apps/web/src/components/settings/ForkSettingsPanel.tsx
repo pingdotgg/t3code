@@ -201,7 +201,7 @@ const FORK_FEATURES = [
   {
     title: msg("Fork releases"),
     description: msg(
-      "Use the sidebar or the Release row here to download and install fork releases on Mac and Windows. When you update a linked computer running this build or later, it uses the same fork installer and restarts after confirmation.",
+      "Click the refresh icon at the bottom of the sidebar to check for fork releases and model provider updates on connected computers. The Release row here checks only the fork. Linked Mac and Windows computers use the same fork installer and restart after confirmation.",
     ),
   },
 ] as const;
