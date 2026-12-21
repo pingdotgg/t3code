@@ -77,6 +77,14 @@ function excerptWords(node: Node, githubEmoji: boolean, inCode: boolean, parts: 
   if (node instanceof Element) {
     if (block || node.tagName === "IMG") pushBoth(parts, " ");
     if (node.tagName === "PRE") return;
+    // A task list item keeps its tick, as the comment shows it. The x is no word, so it does not
+    // vote on the direction.
+    if (node instanceof HTMLInputElement && node.type === "checkbox") {
+      const checked = node.hasAttribute("checked");
+      parts.words.push(checked ? "[x]" : "[ ]");
+      parts.prose.push(checked ? "[·]" : "[ ]");
+      return;
+    }
     // Footnote markers and the footnote list are not part of the comment's prose.
     if (node.hasAttribute("data-footnotes") || node.hasAttribute("data-footnote-ref")) return;
     // Like collapsed previews: 10<sup>6</sup> is not 106, and a linked footnote inside stays as it is.
