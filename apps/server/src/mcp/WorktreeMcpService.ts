@@ -14,7 +14,7 @@ import {
   type VcsListRefsInput,
   type VcsListRefsResult,
 } from "@t3tools/contracts";
-import { stripLocalBranchPrefix } from "@t3tools/shared/git";
+import { parseWorktreeBaseRef } from "@t3tools/shared/git";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -283,16 +283,17 @@ const make = Effect.gen(function* () {
         startedFromOrigin = true;
       }
     }
+    const base = parseWorktreeBaseRef(baseRef);
     const missingProjectBase =
       input.baseRef === undefined &&
       settings.defaultWorktreeBaseBranch !== null &&
       !startedFromOrigin &&
-      !localBranchNames.includes(stripLocalBranchPrefix(baseRef)) &&
+      (base.kind === "remote" || !localBranchNames.includes(base.name)) &&
       (!projectIsRepository ||
         startFromOrigin ||
-        baseRef.startsWith("refs/heads/") ||
+        base.kind === "local" ||
         !(yield* gitWorkflow
-          .hasCommit({ cwd: projectCwd, refName: `refs/remotes/${baseRef}` })
+          .hasCommit({ cwd: projectCwd, refName: `refs/remotes/${base.name}` })
           .pipe(asOperationFailed("Unable to check the default base branch"))));
     if (
       missingProjectBase &&

@@ -73,12 +73,13 @@ vi.mock("./vcs.ts", () => ({
   vcsEnvironment: {
     readRefs: {
       label: "list refs",
-      run: (_registry: unknown, { input }: { input: { cwd: string } }) =>
+      run: (_registry: unknown, { input }: { input: { cwd: string; query?: string } }) =>
         Effect.succeed({
           refs: [
             { name: input.cwd === "/api" ? "develop" : "development" },
             { name: "origin/topic", isRemote: true },
-          ],
+            { name: "origin/local-only" },
+          ].filter((ref) => ref.name.includes(input.query ?? "")),
           nextCursor: null,
           hasPrimaryRemote: false,
         }),
@@ -225,9 +226,14 @@ it("keeps a missing base editable until a selected repository supplies it or the
   expect(enqueueNewChat.mock.calls[1]?.[0]).toMatchObject({ branch: "release", text: "hello" });
 });
 
-it("recognizes a fully qualified local base without mistaking a tracking ref for it", async () => {
+it("keeps qualified worktree bases in their local or remote namespace", async () => {
   const { pullRequestReference: _pr, ...worktree } = appAtomRegistry.get(newChatDraftAtom)!;
-  for (const baseBranch of ["refs/heads/origin/topic", "refs/heads/development"]) {
+  for (const baseBranch of [
+    "refs/heads/origin/topic",
+    "refs/heads/development",
+    "refs/remotes/origin/local-only",
+    "refs/remotes/origin/topic",
+  ]) {
     appAtomRegistry.set(config, {
       settings: {
         ...DEFAULT_SERVER_SETTINGS,
@@ -239,6 +245,7 @@ it("recognizes a fully qualified local base without mistaking a tracking ref for
   }
   expect(enqueueNewChat.mock.calls.map(([chat]) => chat.branch)).toEqual([
     "refs/heads/development",
+    "refs/remotes/origin/topic",
   ]);
 });
 

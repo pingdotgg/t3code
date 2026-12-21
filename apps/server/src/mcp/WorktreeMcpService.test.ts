@@ -495,20 +495,27 @@ describe("t3_worktree_handoff", () => {
     });
   });
 
-  it.effect("keeps a qualified local project base when the remote has no match", () => {
-    const harness = makeHarness({
-      worktreeBaseMissing: true,
-      defaultWorktreeBaseBranch: "refs/heads/dev",
-    });
-    return Effect.gen(function* () {
-      const result = yield* runHandoff(harness, {
-        branch: "feature/qualified",
-        startFromOrigin: true,
+  it.effect.each([
+    { base: "refs/heads/dev", startFromOrigin: true },
+    { base: "refs/remotes/origin/dev", startFromOrigin: false },
+  ])(
+    "keeps the qualified project base $base without a fresh fetch",
+    ({ base, startFromOrigin }) => {
+      const harness = makeHarness({
+        worktreeBaseMissing: true,
+        defaultWorktreeBaseBranch: base,
+        git: { hasCommit: ({ refName }) => Effect.succeed(refName === "refs/remotes/origin/dev") },
       });
-      expect(result.baseRef).toBe("refs/heads/dev");
-      expect(result.startedFromOrigin).toBe(false);
-    });
-  });
+      return Effect.gen(function* () {
+        const result = yield* runHandoff(harness, {
+          branch: "feature/qualified",
+          startFromOrigin,
+        });
+        expect(result.baseRef).toBe(base);
+        expect(result.startedFromOrigin).toBe(false);
+      });
+    },
+  );
 
   it.effect("hands off from the project's remote base even on a detached checkout", () => {
     const harness = makeHarness({

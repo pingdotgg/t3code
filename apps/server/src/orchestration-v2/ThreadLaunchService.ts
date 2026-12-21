@@ -55,7 +55,7 @@ import {
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
-  stripLocalBranchPrefix,
+  parseWorktreeBaseRef,
 } from "@t3tools/shared/git";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -507,12 +507,12 @@ const make = Effect.gen(function* () {
   const hasLocalBase = (cwd: string, baseRef: string, requireLocalBranch: boolean) => {
     // Git treats `-` as the previous checkout and `:/text` as a commit search.
     if (baseRef.startsWith(":")) return Effect.succeed(true);
-    const refName = requireLocalBranch
-      ? `refs/heads/${stripLocalBranchPrefix(baseRef)}`
-      : baseRef === "-"
-        ? "@{-1}"
-        : baseRef;
-    return git.hasCommit({ cwd, refName });
+    if (requireLocalBranch) {
+      const base = parseWorktreeBaseRef(baseRef);
+      if (base.kind === "remote") return Effect.succeed(false);
+      return git.hasCommit({ cwd, refName: `refs/heads/${base.name}` });
+    }
+    return git.hasCommit({ cwd, refName: baseRef === "-" ? "@{-1}" : baseRef });
   };
 
   const checkWorktreeBase: ThreadLaunchService["Service"]["checkWorktreeBase"] = Effect.fn(

@@ -8,7 +8,7 @@ import {
   type VcsStatusSubscriptionInput,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { stripLocalBranchPrefix, trackedRepositoryBranch } from "@t3tools/shared/git";
+import { parseWorktreeBaseRef, trackedRepositoryBranch } from "@t3tools/shared/git";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -524,11 +524,10 @@ export async function readRefExists<E>(
   },
 ): Promise<boolean | null> {
   const signal = AbortSignal.timeout(5_000);
+  const base = parseWorktreeBaseRef(target.name);
   for (const cwd of [target.cwd, ...(target.selectedRepositories ?? [])]) {
     const tracked = cwd !== target.cwd;
-    const name = tracked
-      ? trackedRepositoryBranch(target.name)
-      : stripLocalBranchPrefix(target.name);
+    const name = tracked ? trackedRepositoryBranch(target.name) : base.name;
     let cursor: number | undefined;
     do {
       const page = await runAtomCommand(
@@ -550,9 +549,9 @@ export async function readRefExists<E>(
       if (page._tag !== "Success") return null;
       if (
         page.value.refs.some((ref) => {
-          if (!ref.isRemote) return ref.name === name;
-          if (tracked) return ref.name === `origin/${name}`;
-          return ref.name === target.name;
+          if (tracked) return ref.name === (ref.isRemote ? `origin/${name}` : name);
+          const kind = ref.isRemote ? "remote" : "local";
+          return ref.name === name && (base.kind === "short" || base.kind === kind);
         })
       )
         return true;

@@ -51,7 +51,7 @@ import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import {
   isOriginRefShadowedByLocal,
   refSearchMatcher,
-  stripLocalBranchPrefix,
+  parseWorktreeBaseRef,
 } from "@t3tools/shared/git";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
@@ -11429,22 +11429,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const remoteNames = (yield* listRemoteNames(input.cwd)).toSorted(
         (left, right) => right.length - left.length,
       );
-      const localName = stripLocalBranchPrefix(input.refName);
-      const localRef = `refs/heads/${localName}`;
+      const base = parseWorktreeBaseRef(input.refName);
+      const localRef = `refs/heads/${base.name}`;
       // Upstream atoms read config even before the tracking ref has been fetched.
       // Match the exact local ref: for-each-ref also returns its descendants.
-      const localBranch = yield* runGitStdout("GitVcsDriver.resolveWorktreeBaseRemote", input.cwd, [
-        "for-each-ref",
-        "--format=%(refname)\t%(upstream:remotename)\t%(upstream:remoteref)",
-        localRef,
-      ]).pipe(
-        Effect.map((stdout) =>
-          stdout
-            .split("\n")
-            .map((line) => line.split("\t"))
-            .find(([refName]) => refName === localRef),
-        ),
-      );
+      const localBranch =
+        base.kind === "remote"
+          ? undefined
+          : yield* runGitStdout("GitVcsDriver.resolveWorktreeBaseRemote", input.cwd, [
+              "for-each-ref",
+              "--format=%(refname)\t%(upstream:remotename)\t%(upstream:remoteref)",
+              localRef,
+            ]).pipe(
+              Effect.map((stdout) =>
+                stdout
+                  .split("\n")
+                  .map((line) => line.split("\t"))
+                  .find(([refName]) => refName === localRef),
+              ),
+            );
       let target: { remoteName: string; branchName: string } | null;
       if (localBranch) {
         // A remote of "." tracks another local branch; it is not a remote name.
@@ -11454,11 +11457,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? { remoteName, branchName: merge.slice("refs/heads/".length) }
             : null;
       } else {
-        target = parseRemoteRefWithRemoteNames(input.refName, remoteNames);
+        target =
+          base.kind === "local" ? null : parseRemoteRefWithRemoteNames(base.name, remoteNames);
+        if (base.kind === "remote" && !target) return null;
       }
       const { remoteName, branchName } = target ?? {
         remoteName: "origin",
-        branchName: localName,
+        branchName: base.name,
       };
       // `<remote>/HEAD` is the remote's default-branch pointer, not a branch it can serve, and
       // a revision expression such as `HEAD~1`, `@{-1}` or `:/text` is no branch name at all.

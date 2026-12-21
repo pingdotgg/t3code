@@ -10907,6 +10907,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "release",
         );
         assert.equal(changes.baseRef, "upstream/release");
+        yield* git(cwd, ["branch", "upstream/release", "stable"]);
+        assert.deepEqual(
+          yield* driver.fetchWorktreeBaseCommit({ cwd, refName: "refs/remotes/upstream/release" }),
+          { commitSha: remoteHead, remoteRefName: "upstream/release" },
+        );
       }),
     );
 
