@@ -1,5 +1,5 @@
 import { msg, T, useMessages } from "gt-react";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { confirmDialogsFor } from "../confirmDialog";
 import { useOwnerWindow } from "../lib/ownerWindow";
@@ -14,6 +14,7 @@ import {
   AlertDialogTitle,
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
 import type { MessageResolver } from "../i18n/messages";
 
 type ConfirmationCopy = {
@@ -61,12 +62,14 @@ export function ConfirmDialogHost() {
   const m = useMessages();
   const queue = confirmDialogsFor(useOwnerWindow());
   const state = useSyncExternalStore(queue.subscribe, queue.read, queue.read);
+  const [remembered, setRemembered] = useState(false);
 
   const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
-  const onCancel = () => queue.respond(state, false);
-  const onConfirm = () => queue.respond(state, true);
+  const rememberLabel = state.status === "idle" ? undefined : state.rememberLabel;
+  const onCancel = () => queue.respond(state, false, rememberLabel !== undefined && remembered);
+  const onConfirm = () => queue.respond(state, true, rememberLabel !== undefined && remembered);
 
   return (
     <AlertDialog
@@ -75,7 +78,10 @@ export function ConfirmDialogHost() {
         if (!open) onCancel();
       }}
       onOpenChangeComplete={(open) => {
-        if (!open) queue.completeClose(state);
+        if (!open) {
+          setRemembered(false);
+          queue.completeClose(state);
+        }
       }}
     >
       <AlertDialogPopup>
@@ -85,6 +91,15 @@ export function ConfirmDialogHost() {
             <AlertDialogDescription className="whitespace-pre-line">
               {copy.description}
             </AlertDialogDescription>
+          ) : null}
+          {rememberLabel ? (
+            <label className="mt-2 flex cursor-pointer items-center gap-2.5 text-left text-sm text-foreground select-none">
+              <Checkbox
+                checked={remembered}
+                onCheckedChange={(checked) => setRemembered(checked === true)}
+              />
+              <span>{rememberLabel}</span>
+            </label>
           ) : null}
         </AlertDialogHeader>
         <AlertDialogFooter>

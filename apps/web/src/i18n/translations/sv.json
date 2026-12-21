@@ -10690,6 +10690,7 @@
   "7b8a7cd89a22d822": "Kopiera som PNG",
   "392217ef284328ee": ["Läs tråden på ", ["label"]],
   "ef2f7c9e97179446": ["Tillåta ", ["server"], " att köra ", ["tool"], "?"],
+  "cac15fae137ba9cb": ["Remember my choice for ", ["tool"]],
   "f068d785016c5b55": ["Skicka det här meddelandet från ", ["server"], "?"],
   "87a3348166130447": ["Spara ", ["names"], " från ", ["server"], "?"],
   "bdbb9f9945e2b8cf": "Avsluta helskärm",
@@ -22582,6 +22583,20 @@
   "c05d6d0dace18dc4": "Bara agenter som arbetar i det här projektet får dem.",
   "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
   "87fb3f6be3f8e816": ["Återkalla godkännandet för ", ["tool"]],
+  "c925b4e336812abd": "MCP app tool permissions",
+  "e579f21884105477": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " remembered"],
+        "other": [["count"], " remembered"]
+      }
+    ]
+  ],
+  "28d43eb84348964a": [["server"], " · Always allowed"],
+  "807643e0187ff42b": [["server"], " · Always declined"],
+  "1d757b697f85bc50": ["Reset permission for ", ["tool"], " on ", ["server"]],
   "f0636125267e255b": ["Kunde inte logga ut från ", ["server"]],
   "7f29049c25857579": ["Utloggad från ", ["server"]],
   "50c4ca8304c74866": ["Det gick inte att ta bort ", ["server"]],

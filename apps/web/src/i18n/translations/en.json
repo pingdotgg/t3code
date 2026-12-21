@@ -10589,6 +10589,7 @@
   "7b8a7cd89a22d822": "Copy as PNG",
   "392217ef284328ee": ["Read the thread on ", ["label"]],
   "ef2f7c9e97179446": ["Allow ", ["server"], " to run ", ["tool"], "?"],
+  "cac15fae137ba9cb": ["Remember my choice for ", ["tool"]],
   "f068d785016c5b55": ["Send this message from ", ["server"], "?"],
   "87a3348166130447": ["Save ", ["names"], " from ", ["server"], "?"],
   "bdbb9f9945e2b8cf": "Exit full screen",
@@ -22456,6 +22457,20 @@
   "c05d6d0dace18dc4": "Only agents working in this project get these.",
   "a9a28873cfcc18bd": "These servers apply to the whole environment. Select All projects to change them.",
   "87fb3f6be3f8e816": ["Revoke approval for ", ["tool"]],
+  "c925b4e336812abd": "MCP app tool permissions",
+  "e579f21884105477": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " remembered"],
+        "other": [["count"], " remembered"]
+      }
+    ]
+  ],
+  "28d43eb84348964a": [["server"], " · Always allowed"],
+  "807643e0187ff42b": [["server"], " · Always declined"],
+  "1d757b697f85bc50": ["Reset permission for ", ["tool"], " on ", ["server"]],
   "f0636125267e255b": ["Couldn't sign out of ", ["server"]],
   "7f29049c25857579": ["Signed out of ", ["server"]],
   "50c4ca8304c74866": ["Couldn't remove ", ["server"]],

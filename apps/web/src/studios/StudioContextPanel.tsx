@@ -1374,6 +1374,7 @@ export function StudioContextPanel({
           <ProjectIconPickerDialog
             current={studio.projectIcon ?? null}
             projectName={studio.title}
+            title={gt`Choose Studio icon`}
             open={iconPickerOpen}
             onOpenChange={setIconPickerOpen}
             onSelect={handleSelectIcon}

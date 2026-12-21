@@ -10138,6 +10138,7 @@
   "7b8a7cd89a22d822": "PNG로 복사",
   "392217ef284328ee": [["label"], "의 스레드 읽기"],
   "ef2f7c9e97179446": [["server"], "이(가) ", ["tool"], "을(를) 실행하도록 허용할까요?"],
+  "cac15fae137ba9cb": ["Remember my choice for ", ["tool"]],
   "f068d785016c5b55": [["server"], "에서 이 메시지를 보낼까요?"],
   "87a3348166130447": [["server"], "에서 ", ["names"], "을(를) 저장할까요?"],
   "bdbb9f9945e2b8cf": "전체 화면 종료",
@@ -21670,6 +21671,20 @@
   "c05d6d0dace18dc4": "이 프로젝트에서 작업하는 에이전트만 받습니다.",
   "a9a28873cfcc18bd": "이 서버들은 환경 전체에 적용됩니다. 변경하려면 모든 프로젝트를 선택하세요.",
   "87fb3f6be3f8e816": [["tool"], " 승인 취소"],
+  "c925b4e336812abd": "MCP app tool permissions",
+  "e579f21884105477": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " remembered"],
+        "other": [["count"], " remembered"]
+      }
+    ]
+  ],
+  "28d43eb84348964a": [["server"], " · Always allowed"],
+  "807643e0187ff42b": [["server"], " · Always declined"],
+  "1d757b697f85bc50": ["Reset permission for ", ["tool"], " on ", ["server"]],
   "f0636125267e255b": ["로그아웃하지 못했습니다: ", ["server"]],
   "7f29049c25857579": ["로그아웃함: ", ["server"]],
   "50c4ca8304c74866": [["server"], "을(를) 삭제하지 못했습니다"],

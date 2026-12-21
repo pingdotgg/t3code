@@ -9948,6 +9948,7 @@
   "7b8a7cd89a22d822": "复制为 PNG",
   "392217ef284328ee": ["读取 ", ["label"], " 上的会话"],
   "ef2f7c9e97179446": ["允许 ", ["server"], " 运行 ", ["tool"], " 吗？"],
+  "cac15fae137ba9cb": ["Remember my choice for ", ["tool"]],
   "f068d785016c5b55": ["要发送这条来自 ", ["server"], " 的消息吗？"],
   "87a3348166130447": ["要保存来自 ", ["server"], " 的 ", ["names"], " 吗？"],
   "bdbb9f9945e2b8cf": "退出全屏",
@@ -21390,6 +21391,20 @@
   "c05d6d0dace18dc4": "只有在此项目中工作的智能体才会获取它们。",
   "a9a28873cfcc18bd": "这些服务器适用于整个环境。选择“所有项目”即可更改。",
   "87fb3f6be3f8e816": ["撤销对 ", ["tool"], " 的批准"],
+  "c925b4e336812abd": "MCP app tool permissions",
+  "e579f21884105477": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " remembered"],
+        "other": [["count"], " remembered"]
+      }
+    ]
+  ],
+  "28d43eb84348964a": [["server"], " · Always allowed"],
+  "807643e0187ff42b": [["server"], " · Always declined"],
+  "1d757b697f85bc50": ["Reset permission for ", ["tool"], " on ", ["server"]],
   "f0636125267e255b": ["无法退出登录：", ["server"]],
   "7f29049c25857579": ["已退出登录：", ["server"]],
   "50c4ca8304c74866": ["无法移除 ", ["server"]],

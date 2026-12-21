@@ -10784,6 +10784,7 @@
   "7b8a7cd89a22d822": "Copier en PNG",
   "392217ef284328ee": ["Lire le fil sur ", ["label"]],
   "ef2f7c9e97179446": ["Autoriser ", ["server"], " à exécuter ", ["tool"], " ?"],
+  "cac15fae137ba9cb": ["Remember my choice for ", ["tool"]],
   "f068d785016c5b55": ["Envoyer ce message depuis ", ["server"], " ?"],
   "87a3348166130447": ["Enregistrer ", ["names"], " depuis ", ["server"], " ?"],
   "bdbb9f9945e2b8cf": "Quitter le plein écran",
@@ -22772,6 +22773,20 @@
   "c05d6d0dace18dc4": "Seuls les agents qui travaillent dans ce projet les reçoivent.",
   "a9a28873cfcc18bd": "Ces serveurs s'appliquent à tout l'environnement. Sélectionnez Tous les projets pour les modifier.",
   "87fb3f6be3f8e816": ["Révoquer l’autorisation de ", ["tool"]],
+  "c925b4e336812abd": "MCP app tool permissions",
+  "e579f21884105477": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " remembered"],
+        "other": [["count"], " remembered"]
+      }
+    ]
+  ],
+  "28d43eb84348964a": [["server"], " · Always allowed"],
+  "807643e0187ff42b": [["server"], " · Always declined"],
+  "1d757b697f85bc50": ["Reset permission for ", ["tool"], " on ", ["server"]],
   "f0636125267e255b": ["Impossible de se déconnecter de ", ["server"]],
   "7f29049c25857579": ["Déconnecté de ", ["server"]],
   "50c4ca8304c74866": ["Impossible de retirer ", ["server"]],

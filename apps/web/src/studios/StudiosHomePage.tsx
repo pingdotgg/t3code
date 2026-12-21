@@ -28,6 +28,7 @@ import {
   FolderInputIcon,
   LayersIcon,
   MoreHorizontalIcon,
+  PaletteIcon,
   PlusIcon,
   SearchIcon,
   SlidersHorizontalIcon,
@@ -137,7 +138,17 @@ export function StudiosHomePage() {
   const [name, setName] = useState("");
   const [instructions, setInstructions] = useState("");
   const [projectIcon, setProjectIcon] = useState<ProjectIconOverride | null>(null);
-  const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [iconPickerTarget, setIconPickerTarget] = useState<
+    | { readonly kind: "new" }
+    | {
+        readonly kind: "existing";
+        readonly environmentId: EnvironmentId;
+        readonly id: ProjectId;
+        readonly title: string;
+        readonly projectIcon: ProjectIconOverride | null;
+      }
+    | null
+  >(null);
   const [linkedProjectIds, setLinkedProjectIds] = useState<ReadonlyArray<ProjectId>>([]);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
   const [contextProjectQuery, setContextProjectQuery] = useState("");
@@ -584,7 +595,7 @@ export function StudiosHomePage() {
                           <button
                             type="button"
                             aria-label={gt`Choose Studio icon`}
-                            onClick={() => setIconPickerOpen(true)}
+                            onClick={() => setIconPickerTarget({ kind: "new" })}
                             className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-muted/70 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                           />
                         }
@@ -949,6 +960,20 @@ export function StudiosHomePage() {
                               </MenuItem>
                               <MenuItem
                                 onClick={() =>
+                                  setIconPickerTarget({
+                                    kind: "existing",
+                                    environmentId: studio.environmentId,
+                                    id: studio.id,
+                                    title: studio.title,
+                                    projectIcon: studio.projectIcon ?? null,
+                                  })
+                                }
+                              >
+                                <PaletteIcon className="size-4" />
+                                <T>Change icon</T>
+                              </MenuItem>
+                              <MenuItem
+                                onClick={() =>
                                   convertBackToProject(studio.environmentId, studio.id)
                                 }
                               >
@@ -1075,14 +1100,34 @@ export function StudiosHomePage() {
         </WorkspacePageContainer>
       </ScrollArea>
 
-      {iconPickerOpen ? (
+      {iconPickerTarget ? (
         <Suspense fallback={null}>
           <ProjectIconPickerDialog
-            current={projectIcon}
-            projectName={trimmedName || gt`New Studio`}
-            open={iconPickerOpen}
-            onOpenChange={setIconPickerOpen}
-            onSelect={(icon) => setProjectIcon(icon)}
+            current={iconPickerTarget.kind === "new" ? projectIcon : iconPickerTarget.projectIcon}
+            projectName={
+              iconPickerTarget.kind === "new"
+                ? trimmedName || gt`New Studio`
+                : iconPickerTarget.title
+            }
+            title={gt`Choose Studio icon`}
+            open
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) setIconPickerTarget(null);
+            }}
+            onSelect={(icon) => {
+              if (iconPickerTarget.kind === "new") {
+                setProjectIcon(icon);
+                return;
+              }
+              void updateProject({
+                environmentId: iconPickerTarget.environmentId,
+                input: {
+                  projectId: iconPickerTarget.id,
+                  faviconPath: null,
+                  projectIcon: icon,
+                },
+              });
+            }}
           />
         </Suspense>
       ) : null}

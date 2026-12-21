@@ -28,7 +28,12 @@ import { flushSync } from "react-dom";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { APP_BASE_NAME, APP_VERSION } from "~/branding";
-import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
+import {
+  isConfirmDialogActive,
+  requestConfirmDialog,
+  requestRememberableConfirmDialog,
+} from "~/confirmDialog";
+import { authorizeMcpAppToolCall } from "~/mcpAppToolDecisions";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
@@ -272,6 +277,16 @@ export function McpAppFrame(props: {
       }
       return approved;
     };
+    const askRememberable = async (message: string, rememberLabel: string) => {
+      flushSync(() => setDisplayMode("inline"));
+      const result = await requestRememberableConfirmDialog(message, rememberLabel);
+      if (result === undefined) {
+        throw new McpAppHostRefusal({
+          message: `${APP_BASE_NAME} could not ask for approval here.`,
+        });
+      }
+      return result;
+    };
     const scope = () => {
       const { environmentId, threadId, itemId } = readLive().props;
       return { environmentId, input: { threadId, itemId } };
@@ -306,10 +321,14 @@ export function McpAppFrame(props: {
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
         if (!info.value.readOnly) {
-          const approved = await ask(
-            `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
+          const toolLabel = info.value.title ?? name;
+          const approved = await authorizeMcpAppToolCall(app.server, name, () =>
+            askRememberable(
+              `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: toolLabel }}?`)}\n${JSON.stringify(args, null, 2)}`,
+              m(msg`Remember my choice for ${{ tool: toolLabel }}`),
+            ),
           );
-          if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
+          if (!approved) throw new McpAppHostRefusal({ message: "Declined by the user." });
         }
         requireCurrentDocument();
         const result = await readLive().callTool({

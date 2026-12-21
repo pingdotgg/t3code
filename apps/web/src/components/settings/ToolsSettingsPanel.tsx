@@ -19,11 +19,16 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import {
+  clearMcpAppToolDecisions,
+  revokeMcpAppToolDecision,
+  useMcpAppToolDecisions,
+} from "../../mcpAppToolDecisions";
 import { readThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
@@ -132,6 +137,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           (member) => member.environmentId === environmentId && member.id === projectId,
         ),
     ) ?? [];
+  const mcpAppToolDecisions = useMcpAppToolDecisions();
   const checkouts = new Map<ProjectId, { label: string; workspaceRoot: string }>();
   if (failures.length || rememberedApprovals.length) {
     for (const group of groups) {
@@ -390,6 +396,48 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                 })
               }
             >
+              <T>Reset all</T>
+            </Button>
+          </div>
+        </FoldedSettingsSection>
+      ) : null}
+      {mcpAppToolDecisions.length > 0 ? (
+        <FoldedSettingsSection
+          id="mcp-app-tool-permissions"
+          title={gt`MCP app tool permissions`}
+          summary={gt`${plural(
+            { count: mcpAppToolDecisions.length },
+            {
+              one: part`${{ count: mcpAppToolDecisions.length }} remembered`,
+              other: part`${{ count: mcpAppToolDecisions.length }} remembered`,
+            },
+          )}`}
+        >
+          {mcpAppToolDecisions.map((entry) => {
+            const detail =
+              entry.decision === "allow"
+                ? gt`${{ server: entry.server }} · Always allowed`
+                : gt`${{ server: entry.server }} · Always declined`;
+            return (
+              <SettingsRow
+                key={`${entry.server}\0${entry.tool}`}
+                title={entry.tool}
+                description={detail}
+                control={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={gt`Reset permission for ${{ tool: entry.tool }} on ${{ server: entry.server }}`}
+                    onClick={() => revokeMcpAppToolDecision(entry.server, entry.tool)}
+                  >
+                    <T>Reset</T>
+                  </Button>
+                }
+              />
+            );
+          })}
+          <div className="flex justify-end px-3 py-2 sm:px-4">
+            <Button variant="ghost" size="sm" onClick={() => clearMcpAppToolDecisions()}>
               <T>Reset all</T>
             </Button>
           </div>

@@ -20,6 +20,7 @@ import {
 import {
   isStudioProject,
   type EnvironmentId,
+  type ProjectIconOverride,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -33,6 +34,7 @@ import {
   CircleCheckIcon,
   EllipsisIcon,
   LayersIcon,
+  PaletteIcon,
   PanelRightIcon,
   PlusIcon,
   RotateCcwIcon,
@@ -41,6 +43,8 @@ import {
   Undo2Icon,
 } from "lucide-react";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -98,6 +102,12 @@ import {
   sortStudioSidebarThreads,
   studioThreadBucket,
 } from "./studioThreads";
+
+const ProjectIconPickerDialog = lazy(() =>
+  import("~/components/settings/ProjectIconPickerDialog").then((module) => ({
+    default: module.ProjectIconPickerDialog,
+  })),
+);
 
 const SIDEBAR_STUDIOS_OPEN_STORAGE_KEY = "cue:sidebar-studios-open";
 const SIDEBAR_STUDIO_COLLAPSED_STORAGE_KEY = "cue:sidebar-studio-collapsed-ids";
@@ -290,6 +300,12 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
     CollapsedStudioIdsSchema,
   );
   const [showAllStudioKeys, setShowAllStudioKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [iconPickerStudio, setIconPickerStudio] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly id: ProjectId;
+    readonly title: string;
+    readonly projectIcon: ProjectIconOverride | null;
+  } | null>(null);
   const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
 
   const projects = useProjects();
@@ -630,6 +646,19 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
                             <T>Context &amp; instructions</T>
                           </MenuItem>
                           <MenuItem
+                            onClick={() =>
+                              setIconPickerStudio({
+                                environmentId: studio.environmentId,
+                                id: studio.id,
+                                title: studio.title,
+                                projectIcon: studio.projectIcon ?? null,
+                              })
+                            }
+                          >
+                            <PaletteIcon className="size-4" />
+                            <T>Change icon</T>
+                          </MenuItem>
+                          <MenuItem
                             onClick={() => convertBackToProject(studio.environmentId, studio.id)}
                           >
                             <Undo2Icon className="size-4" />
@@ -743,6 +772,29 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
           </div>
         </CollapsiblePanel>
       )}
+      {iconPickerStudio ? (
+        <Suspense fallback={null}>
+          <ProjectIconPickerDialog
+            current={iconPickerStudio.projectIcon}
+            projectName={iconPickerStudio.title}
+            title={gt`Choose Studio icon`}
+            open
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) setIconPickerStudio(null);
+            }}
+            onSelect={(icon) => {
+              void updateProject({
+                environmentId: iconPickerStudio.environmentId,
+                input: {
+                  projectId: iconPickerStudio.id,
+                  faviconPath: null,
+                  projectIcon: icon,
+                },
+              });
+            }}
+          />
+        </Suspense>
+      ) : null}
     </Collapsible>
   );
 }

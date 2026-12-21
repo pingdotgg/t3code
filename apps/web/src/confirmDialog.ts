@@ -2,11 +2,27 @@ import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contra
 
 import { useThreadPopoutStore } from "./threadPopoutStore";
 
+export interface RememberableConfirmDialogResult {
+  readonly confirmed: boolean;
+  readonly remembered: boolean;
+}
+
 type Confirmation = {
   readonly message: string;
   readonly variant: ConfirmDialogVariant;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
+  readonly rememberLabel?: string;
 };
+
+type PendingConfirmation =
+  | (Confirmation & {
+      readonly kind: "boolean";
+      readonly resolve: (confirmed: boolean) => void;
+    })
+  | (Confirmation & {
+      readonly kind: "rememberable";
+      readonly resolve: (result: RememberableConfirmDialogResult) => void;
+    });
 
 type ConfirmDialogState =
   | { readonly status: "idle" }
@@ -16,7 +32,7 @@ const idleState: ConfirmDialogState = { status: "idle" };
 
 function createConfirmDialogQueue() {
   let state: ConfirmDialogState = idleState;
-  const pending: Array<Confirmation & { resolve: (confirmed: boolean) => void }> = [];
+  const pending: Array<PendingConfirmation> = [];
   const listeners = new Set<() => void>();
 
   function publish(next: ConfirmDialogState) {
@@ -27,13 +43,27 @@ function createConfirmDialogQueue() {
   function showNext() {
     const next = pending[0];
     if (!next) return publish(idleState);
-    const { message, variant, initialFocus } = next;
-    publish({ status: "confirming", message, variant, initialFocus });
+    const { message, variant, initialFocus, rememberLabel } = next;
+    publish({
+      status: "confirming",
+      message,
+      variant,
+      initialFocus,
+      ...(rememberLabel === undefined ? {} : { rememberLabel }),
+    });
+  }
+
+  function resolveEntry(entry: PendingConfirmation, confirmed: boolean, remembered: boolean) {
+    if (entry.kind === "rememberable") {
+      entry.resolve({ confirmed, remembered });
+    } else {
+      entry.resolve(confirmed);
+    }
   }
 
   function reset() {
     listeners.clear();
-    for (const confirmation of pending.splice(0)) confirmation.resolve(false);
+    for (const confirmation of pending.splice(0)) resolveEntry(confirmation, false, false);
     state = idleState;
   }
 
@@ -49,6 +79,7 @@ function createConfirmDialogQueue() {
       if (listeners.size === 0) return undefined;
       return new Promise<boolean>((resolve) => {
         pending.push({
+          kind: "boolean",
           message,
           variant: options?.variant ?? "default",
           initialFocus: options?.initialFocus,
@@ -57,10 +88,25 @@ function createConfirmDialogQueue() {
         if (state.status === "idle") showNext();
       });
     },
+    requestRememberable(message: string, rememberLabel: string, options?: ConfirmDialogOptions) {
+      if (listeners.size === 0) return undefined;
+      return new Promise<RememberableConfirmDialogResult>((resolve) => {
+        pending.push({
+          kind: "rememberable",
+          message,
+          variant: options?.variant ?? "default",
+          initialFocus: options?.initialFocus,
+          rememberLabel,
+          resolve,
+        });
+        if (state.status === "idle") showNext();
+      });
+    },
     // A late click or animation callback must never answer the next question.
-    respond(shown: ConfirmDialogState, confirmed: boolean) {
+    respond(shown: ConfirmDialogState, confirmed: boolean, remembered = false) {
       if (state !== shown || state.status !== "confirming") return;
-      pending.shift()?.resolve(confirmed);
+      const entry = pending.shift();
+      if (entry) resolveEntry(entry, confirmed, remembered);
       publish({ ...state, status: "closing" });
     },
     completeClose(shown: ConfirmDialogState) {
@@ -97,6 +143,17 @@ export function requestConfirmDialog(
 ): Promise<boolean> | undefined {
   if (view?.closed) return undefined;
   return confirmDialogsFor(view).request(message, options);
+}
+
+/** Like `requestConfirmDialog`, with an opt-in checkbox to remember the allow or cancel choice. */
+export function requestRememberableConfirmDialog(
+  message: string,
+  rememberLabel: string,
+  options?: ConfirmDialogOptions,
+  view = workingWindow(),
+): Promise<RememberableConfirmDialogResult> | undefined {
+  if (view?.closed) return undefined;
+  return confirmDialogsFor(view).requestRememberable(message, rememberLabel, options);
 }
 
 export function isConfirmDialogActive(): boolean {
