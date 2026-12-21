@@ -114,6 +114,7 @@ interface IncludePath {
   readonly type: FileSystem.File.Type;
 }
 
+// A symlink loop (ELOOP, mapped to BadResource) resolves nowhere, like a dangling link.
 function isMissingOrUnreadable(error: PlatformError.PlatformError): boolean {
   const { reason } = error;
   return (
