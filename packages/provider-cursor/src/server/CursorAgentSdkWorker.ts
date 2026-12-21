@@ -233,6 +233,9 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           session.send({
             message: req.message,
             ...(req.options === undefined ? {} : { options: req.options }),
+            ...(req.localModelCatalog === undefined
+              ? {}
+              : { localModelCatalog: req.localModelCatalog }),
             ...(req.summarize === undefined ? {} : { summarize: req.summarize }),
             ...(req.resume === undefined ? {} : { resume: req.resume }),
             onDelta: (update) =>

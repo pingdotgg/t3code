@@ -908,6 +908,9 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                     sessionId,
                     message: sendInput.message,
                     ...(sendInput.options === undefined ? {} : { options: sendInput.options }),
+                    ...(sendInput.localModelCatalog === undefined
+                      ? {}
+                      : { localModelCatalog: sendInput.localModelCatalog }),
                     ...(sendInput.summarize === undefined
                       ? {}
                       : { summarize: sendInput.summarize }),

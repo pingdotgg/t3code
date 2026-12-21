@@ -3103,16 +3103,18 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 ...mcpServers,
               };
               for (const name of blocked) delete turnMcpServers[name];
+              const sdkModels = adapterOptions.getSdkModels?.() ?? [];
               const sdkRun = yield* agent.session
                 .send({
                   message,
                   summarize: compacted,
                   resume: resume === "native",
+                  ...(sdkModels.length === 0 ? {} : { localModelCatalog: sdkModels }),
                   options: {
                     model: cursorSdkModelSelection(
                       turnInput.modelSelection,
                       adapterOptions.getModels?.() ?? [],
-                      adapterOptions.getSdkModels?.() ?? [],
+                      sdkModels,
                     ),
                     mode: turnInput.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
                     ...(Object.keys(turnMcpServers).length === 0

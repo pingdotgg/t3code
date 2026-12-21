@@ -125,6 +125,7 @@ export interface CursorAgentSdkPrewarmInput {
 export interface CursorAgentSdkSendInput<Error> {
   readonly message: string | SDKUserMessage;
   readonly options?: Omit<SendOptions, "onDelta">;
+  readonly localModelCatalog?: ReadonlyArray<SDKModel>;
   readonly onDelta?: (update: InteractionUpdate) => Effect.Effect<void, Error>;
   /** Runs `agent.summarize()` instead, which takes no message or options. */
   readonly summarize?: boolean;
@@ -580,10 +581,9 @@ const localCwd = (options: AgentOptions): string | undefined =>
 const LOCAL_MODEL_CATALOG_ENV = "CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON";
 
 /**
- * Feeds T3's model catalog to `@cursor/sdk` through its process-wide catalog env so
- * `Agent.create()` skips the blocking `GET /v1/models` check. One worker serves every Cursor
- * instance, so every request that creates an agent here reports its API key: the shortcut turns
- * off for good once a second key shows up, and a catalog the user set themselves is never touched.
+ * Feeds T3's model catalog to `@cursor/sdk` via its process-wide env so opens and sends skip
+ * `GET /v1/models`. Shared across Cursor instances in one worker, so the shortcut turns off once a
+ * second API key appears and never touches a user-set env override.
  */
 export function makeLocalModelCatalogEnvSync() {
   let managed = false;
@@ -708,7 +708,6 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         try: sdk.load,
         catch: (cause) => runnerError(cause, `agent.${input.operation}`),
       });
-      syncLocalModelCatalogEnv(input.localModelCatalog, input.options);
       if (input.options.local?.sandboxOptions?.enabled === false) {
         yield* primeCursorSandboxSupport(input.options);
       }
@@ -773,12 +772,14 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               })
             : undefined;
         const openedAgent = yield* Effect.tryPromise({
-          try: () =>
-            input.operation === "create"
+          try: () => {
+            syncLocalModelCatalogEnv(input.localModelCatalog, input.options);
+            return input.operation === "create"
               ? Agent.create(effectiveOptions)
               : resolvedStorePlatform === undefined
                 ? Agent.resume(input.agentId!, effectiveOptions)
-                : resolvedStorePlatform.resumeAgent(input.agentId!, effectiveOptions),
+                : resolvedStorePlatform.resumeAgent(input.agentId!, effectiveOptions);
+          },
           catch: (cause) => runnerError(cause, `agent.${input.operation}`),
         });
         yield* log({
@@ -864,6 +865,11 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           };
 
           const startSdkRun = () => {
+            const sendModel = sendInput.options?.model ?? input.options.model;
+            syncLocalModelCatalogEnv(sendInput.localModelCatalog, {
+              ...(input.options.apiKey === undefined ? {} : { apiKey: input.options.apiKey }),
+              ...(sendModel === undefined ? {} : { model: sendModel }),
+            });
             if (sendInput.summarize === true) return agent.summarize();
             const options: SendOptions = {
               ...sendInput.options,

@@ -84,6 +84,7 @@ export type CursorWorkerRequest =
       readonly sessionId: number;
       readonly message: string | SDKUserMessage;
       readonly options?: Omit<SendOptions, "onDelta">;
+      readonly localModelCatalog?: ReadonlyArray<SDKModel>;
       readonly summarize?: boolean;
       readonly resume?: boolean;
       readonly listenBackgroundShells?: boolean;

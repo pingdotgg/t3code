@@ -170,7 +170,27 @@ const layerTest = CursorAgentSdk.layer.pipe(
   Layer.provide(NodeServices.layer),
 );
 
-// The SDK reads its catalog env when Agent.create validates the model, so record it there.
+// The SDK reads its catalog env when Agent.create or agent.send validates the model.
+function recordCatalogEnvAtSend() {
+  const envKey = "CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON";
+  const prev = process.env[envKey];
+  delete process.env[envKey];
+  const sendImpl = cursorSdkMock.send.getMockImplementation()!;
+  const seen: Array<string | undefined> = [];
+  cursorSdkMock.send.mockImplementation(async (message, options) => {
+    seen.push(process.env[envKey]);
+    return sendImpl(message, options);
+  });
+  return {
+    seen,
+    restore: () => {
+      cursorSdkMock.send.mockImplementation(sendImpl);
+      if (prev === undefined) delete process.env[envKey];
+      else process.env[envKey] = prev;
+    },
+  };
+}
+
 function recordCatalogEnvAtCreate() {
   const envKey = "CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON";
   const prev = process.env[envKey];
@@ -705,5 +725,46 @@ describe("CursorAgentSdkRunner", () => {
         Effect.scoped,
         Effect.provide(CursorSdk.layer.pipe(Layer.provideMerge(NodeServices.layer))),
       ),
+  );
+
+  it.effect("synchronizes the managed model catalog env before each send on a reused session", () =>
+    Effect.gen(function* () {
+      const catalogSeenBySend = yield* Effect.acquireRelease(
+        Effect.sync(recordCatalogEnvAtSend),
+        (recording) => Effect.sync(recording.restore),
+      ).pipe(Effect.map((recording) => recording.seen));
+
+      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const initialCatalog = [{ id: "model-a", displayName: "Model A" }];
+      const refreshedCatalog = [
+        { id: "model-a", displayName: "Model A" },
+        { id: "model-b", displayName: "Model B" },
+      ];
+      const session = yield* runner.open({
+        operation: "create",
+        options: { apiKey: "key-a", model: { id: "model-a" } },
+        localModelCatalog: initialCatalog,
+        threadId: ThreadId.make("reused-catalog-sync"),
+        providerSessionId: ProviderSessionId.make("reused-catalog-sync"),
+      });
+
+      const firstRun = yield* session.send({
+        message: "switch to refreshed model",
+        options: { model: { id: "model-b" } },
+        localModelCatalog: refreshedCatalog,
+      });
+      yield* firstRun.wait;
+
+      const secondRun = yield* session.send({
+        message: "switch to uncached model",
+        options: { model: { id: "model-c" } },
+        localModelCatalog: refreshedCatalog,
+      });
+      yield* secondRun.wait;
+
+      yield* session.close;
+
+      assert.deepStrictEqual(catalogSeenBySend, [JSON.stringify(refreshedCatalog), undefined]);
+    }).pipe(Effect.provide(layerTest)),
   );
 });
