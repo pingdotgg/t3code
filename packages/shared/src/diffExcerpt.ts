@@ -8,6 +8,8 @@ export interface DiffExcerptLine {
   readonly content: string;
 }
 
+export const DIFF_EXCERPT_TRUNCATION_MARKER = "\n… truncated …";
+
 export function diffChangeMarker(change: DiffExcerptLine["change"]): string {
   if (change === "add") return "+";
   if (change === "delete") return "-";
@@ -22,25 +24,42 @@ export function findDiffExcerpt(
   lines: ReadonlyArray<Pick<DiffExcerptLine, "change" | "content">>,
   excerpt: string,
   nearIndex: number,
+  expectedLineCount?: number,
 ): { startIndex: number; endIndex: number } | null {
-  const quoted = excerpt.split("\n").filter((line) => !line.startsWith("@@"));
+  const truncated = excerpt.endsWith(DIFF_EXCERPT_TRUNCATION_MARKER);
+  const body = truncated ? excerpt.slice(0, -DIFF_EXCERPT_TRUNCATION_MARKER.length) : excerpt;
+  const rawLines = body.split("\n");
+  let hasPartialLastLine = false;
+  if (truncated) {
+    const last = rawLines.at(-1);
+    if (last === "" || last === "@" || last?.startsWith("@@")) {
+      rawLines.pop();
+    } else {
+      hasPartialLastLine = true;
+    }
+  }
+  const quoted = rawLines.filter((line) => !line.startsWith("@@"));
   if (quoted.length === 0) return null;
   const contents = quoted.map((line) => line.slice(1));
+  const partialIndex = hasPartialLastLine ? quoted.length - 1 : -1;
   const matchesAt = (index: number) =>
     quoted.every((text, offset) => {
       const line = lines[index + offset];
-      return (
-        line !== undefined &&
-        line.content === contents[offset] &&
-        diffChangeMarker(line.change) === text[0]
-      );
+      if (line === undefined || diffChangeMarker(line.change) !== text[0]) return false;
+      const content = contents[offset]!;
+      return offset === partialIndex ? line.content.startsWith(content) : line.content === content;
     });
   let match = nearIndex >= 0 && matchesAt(nearIndex) ? nearIndex : -1;
   for (let index = 0; match !== nearIndex && index + quoted.length <= lines.length; index += 1) {
     if (!matchesAt(index)) continue;
     if (match < 0 || Math.abs(index - nearIndex) < Math.abs(match - nearIndex)) match = index;
   }
-  return match < 0 ? null : { startIndex: match, endIndex: match + quoted.length - 1 };
+  if (match < 0) return null;
+  const span =
+    truncated && expectedLineCount !== undefined && Number.isInteger(expectedLineCount)
+      ? Math.max(quoted.length, expectedLineCount)
+      : quoted.length;
+  return { startIndex: match, endIndex: Math.min(match + span - 1, lines.length - 1) };
 }
 
 interface DiffExcerptMatch {
@@ -61,6 +80,7 @@ export function findDiffExcerptInRows<Line extends DiffExcerptLine & { readonly 
   rows: ReadonlyArray<Line | { readonly kind: "hunk" }>,
   excerpt: string,
   nearIndex: number,
+  expectedLineCount?: number,
 ): { readonly lines: ReadonlyArray<Line>; readonly found: DiffExcerptMatch | null } {
   let entry = rowsExcerptCache.get(rows);
   if (!entry) {
@@ -68,10 +88,10 @@ export function findDiffExcerptInRows<Line extends DiffExcerptLine & { readonly 
     rowsExcerptCache.set(rows, entry);
   }
   const lines = entry.lines as ReadonlyArray<Line>;
-  const key = `${nearIndex}\n${excerpt}`;
+  const key = `${nearIndex}\n${expectedLineCount ?? ""}\n${excerpt}`;
   let found = entry.found.get(key);
   if (found === undefined) {
-    found = findDiffExcerpt(lines, excerpt, nearIndex);
+    found = findDiffExcerpt(lines, excerpt, nearIndex, expectedLineCount);
     entry.found.set(key, found);
   }
   return { lines, found };
