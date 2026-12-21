@@ -85,6 +85,12 @@ export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGi
   defaultValue: () => false,
 });
 
+/** Git's answers in one pull request lookup, where the registry and the host ask the same again. */
+export const LookupGitAnswers = Context.Reference<Map<string, VcsProcessOutput> | null>(
+  "t3/vcs/VcsProcess/LookupGitAnswers",
+  { defaultValue: () => null },
+);
+
 /** CheckpointStore admits one preparation at a time and its Git commands run serially. */
 export const CheckpointPreparation = Context.Reference<boolean>("t3/vcs/CheckpointPreparation", {
   defaultValue: () => false,
@@ -518,7 +524,21 @@ export const make = Effect.gen(function* () {
     return yield* background ? backgroundProcesses.withPermits(1)(keyed) : keyed;
   });
 
-  return VcsProcess.of({ run });
+  const runOncePerLookup = Effect.fnUntraced(function* (input: VcsProcessInput) {
+    const answers = input.command === "git" ? yield* LookupGitAnswers : null;
+    if (answers === null || input.env !== undefined) return yield* run(input);
+    const args = input.args.join("\0").replace(`-C\0${input.cwd}\0`, "");
+    const question = `${input.cwd}\0${input.allowNonZeroExit}\0${args}`;
+    const known = answers.get(question);
+    if (known !== undefined) return known;
+    const answer = yield* run(input);
+    // Exit 1 is a config key that is not set. A failed or cut answer is asked for again.
+    const complete = answer.exitCode <= 1 && !answer.stdoutTruncated;
+    if (complete && /^(?:remote|config)\0/.test(args)) answers.set(question, answer);
+    return answer;
+  });
+
+  return VcsProcess.of({ run: runOncePerLookup });
 });
 
 export const layer = Layer.effect(VcsProcess, make).pipe(Layer.provide(ProcessRunner.layer));

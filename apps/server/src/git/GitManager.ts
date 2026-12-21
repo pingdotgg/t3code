@@ -101,6 +101,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { type GitManagerFailureReason, GitManagerServiceError } from "@t3tools/contracts";
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { isAliasOfUpstreamHead, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -1813,6 +1814,7 @@ export const make = Effect.gen(function* () {
       return withActivePrLookupGitReads(
         cwd,
         Effect.gen(function* () {
+          yield* preloadHostingConfig(cwd, branch, yield* prLookupGitReads);
           const { headContext, lookup } = yield* resolveLookupHeadContext(cwd, details);
           if (!lookup) {
             return { latest: null, headContext };
@@ -1832,7 +1834,7 @@ export const make = Effect.gen(function* () {
           if (latest !== null) yield* noteLookupState(latest);
           return { latest, headContext };
         }),
-      );
+      ).pipe(Effect.provideService(VcsProcess.LookupGitAnswers, new Map()));
     },
     {
       capacity: PR_LOOKUP_CACHE_CAPACITY,
@@ -2155,9 +2157,13 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     return handle?.context?.provider ?? provider;
   });
-  const resolveHostingProviderForLocalStatus = (cwd: string, branch: string | null) =>
+  const preloadHostingConfig = (
+    cwd: string,
+    branch: string | null,
+    lookup: SharedPrLookupGitReads | null,
+  ) =>
     Effect.suspend(() => {
-      const reads: SharedPrLookupGitReads = {
+      const reads: SharedPrLookupGitReads = lookup ?? {
         open: true,
         queriedProvider: false,
         cwd,
@@ -2167,8 +2173,8 @@ export const make = Effect.gen(function* () {
         remoteUrls: new Map(),
       };
       // One config read answers both the branch's remote and that remote's URL.
-      const preload = Effect.gen(function* () {
-        if (branch === null) return;
+      return Effect.gen(function* () {
+        if (branch === null || reads.configValues.has(`branch.${branch}.remote`)) return reads;
         const readAtMs = yield* Clock.currentTimeMillis;
         const result = yield* gitCore
           .execute({
@@ -2179,7 +2185,7 @@ export const make = Effect.gen(function* () {
           })
           .pipe(Effect.orElseSucceed(() => null));
         // Exit 1 means no key matched; anything else falls back to the individual reads.
-        if (result === null || result.exitCode > 1 || result.stdoutTruncated) return;
+        if (result === null || result.exitCode > 1 || result.stdoutTruncated) return reads;
         const entries = result.stdout.split("\0").map((entry) => entry.split(/\n([^]*)/, 2));
         const branchKey = `branch.${branch}.remote`;
         const remote = trimAsciiWhitespace(
@@ -2191,8 +2197,12 @@ export const make = Effect.gen(function* () {
           const urls = entries.filter(([key]) => key === urlKey).map(([, value]) => value ?? "");
           reads.remoteUrls.set(name, { readAtMs, value: yield* fetchUrlFrom(cwd, urls) });
         }
+        return reads;
       });
-      return Effect.andThen(preload, resolveHostingProvider(cwd, branch)).pipe(
+    });
+  const resolveHostingProviderForLocalStatus = (cwd: string, branch: string | null) =>
+    Effect.flatMap(preloadHostingConfig(cwd, branch, null), (reads) =>
+      resolveHostingProvider(cwd, branch).pipe(
         Effect.provideService(prLookupGitReads, reads),
         Effect.ensuring(
           Effect.sync(() => {
@@ -2205,8 +2215,8 @@ export const make = Effect.gen(function* () {
             localStatusGitReads.set(cwd, reads);
           }),
         ),
-      );
-    });
+      ),
+    );
 
   const resolveRemoteRepositoryContext = Effect.fn("resolveRemoteRepositoryContext")(function* (
     cwd: string,

@@ -448,6 +448,52 @@ describe("VcsProcess.run", () => {
     }),
   );
 
+  it.effect("asks about remotes once per lookup and folder, and again after a failure", () =>
+    Effect.gen(function* () {
+      const asked: string[] = [];
+      let exitCode = 128;
+      const service = yield* VcsProcess.make.pipe(
+        Effect.provideService(
+          ProcessRunner.ProcessRunner,
+          ProcessRunner.ProcessRunner.of({
+            run: ({ cwd }) =>
+              Effect.sync(() => {
+                asked.push(`${cwd}`);
+                const code = ChildProcessSpawner.ExitCode(exitCode);
+                exitCode = 0;
+                return {
+                  stdout: `remotes of ${cwd}`,
+                  stderr: "",
+                  code,
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }),
+          }),
+        ),
+      );
+      const remotes = (cwd: string, ...folder: ReadonlyArray<string>) =>
+        service
+          .run({ ...baseInput, cwd, args: [...folder, "remote", "-v"], allowNonZeroExit: true })
+          .pipe(Effect.map(({ stdout }) => stdout));
+      const lookup = Effect.suspend(() =>
+        Effect.all([remotes("/a"), remotes("/a"), remotes("/b"), remotes("/a", "-C", "/a")]).pipe(
+          Effect.provideService(VcsProcess.LookupGitAnswers, new Map()),
+        ),
+      );
+      const answers = ["remotes of /a", "remotes of /a", "remotes of /b", "remotes of /a"];
+
+      expect(yield* lookup).toEqual(answers);
+      expect(asked).toEqual(["/a", "/a", "/b"]);
+      asked.length = 0;
+      expect(yield* lookup).toEqual(answers);
+      expect(asked).toEqual(["/a", "/b"]);
+    }),
+  );
+
   it.effect("keeps git from opening a folder laid out as a bare repository", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
