@@ -750,6 +750,7 @@ export const Composer = memo(function Composer(props: {
     selectionStart = text.length,
     selectionEnd = selectionStart,
   ) => {
+    acceptedSuggestion.current = null;
     draftRef.current = text;
     track(text, { start: selectionStart, end: selectionEnd });
     setDraft(text);
@@ -2007,14 +2008,23 @@ export const Composer = memo(function Composer(props: {
                     const end = offeredPromptSuggestion.length;
                     replaceDraft(offeredPromptSuggestion);
                     // Android's IME reports the typed space's caret after we move it to the end.
-                    acceptedSuggestion.current = {
+                    const accepted = {
                       text: offeredPromptSuggestion,
                       typedCaret: state.text.length,
                     };
+                    acceptedSuggestion.current = accepted;
                     // UIKit places its caret after the typed space once this edit returns.
-                    requestAnimationFrame(() => editor.current?.setSelection(end, end));
+                    requestAnimationFrame(() => {
+                      editor.current?.setSelection(end, end);
+                      // Expire once acceptance settles so a later tap at the typed caret is honored.
+                      requestAnimationFrame(() => {
+                        if (acceptedSuggestion.current === accepted)
+                          acceptedSuggestion.current = null;
+                      });
+                    });
                     return;
                   }
+                  acceptedSuggestion.current = null;
                   const previous = draftRef.current;
                   draftRef.current = state.text;
                   setDraft(state.text);
