@@ -39,6 +39,7 @@ import {
   type ReviewBranchCommitsInput,
   type ReviewDiffChangeType,
   type ReviewDiffFileContentsInput,
+  type ReviewDiffFileInput,
   type ReviewDiffPreviewInput,
   type ReviewDiffFileStat,
   type ReviewDiffPreviewSource,
@@ -436,6 +437,48 @@ function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
     });
   }
   return { files, rawByPath, binaryPaths };
+}
+
+// The patch of each file. Git prints a type change, such as a file that became a symlink, as a
+// deletion and a creation under the same header line.
+function splitReviewPatch(patch: string): string[] {
+  const sections: string[] = [];
+  let previousHeader: string | undefined;
+  for (let start = 0; start < patch.length;) {
+    const next = patch.indexOf("\ndiff --git ", start);
+    const end = next === -1 ? patch.length : next + 1;
+    const section = patch.slice(start, end);
+    // With its newline, so that a header cut by the output limit never equals the one before.
+    const header = section.slice(0, section.indexOf("\n") + 1);
+    if (header === previousHeader) sections[sections.length - 1] += section;
+    else sections.push(section);
+    previousHeader = header;
+    start = end;
+  }
+  return sections;
+}
+
+// Whether the header of a patch section names exactly this file. Without a rename the a/ and b/
+// tokens have equal length, even with spaces or C quoting.
+function reviewSectionNamesFile(section: string, file: ReviewDiffFileStat): boolean {
+  const rename =
+    /^.*\n(?:(?:old|new) mode \d+\n)*similarity index \d+%\nrename from (.*)\nrename to (.*)\n/.exec(
+      section,
+    );
+  if (rename !== null || file.previousPath !== null) {
+    return (
+      rename !== null &&
+      unquoteGitPatchPath(rename[1]!) === file.previousPath &&
+      unquoteGitPatchPath(rename[2]!) === file.path
+    );
+  }
+  const header = section.slice("diff --git ".length, section.indexOf("\n"));
+  const middle = Math.floor(header.length / 2);
+  return (
+    header[middle] === " " &&
+    unquoteGitPatchPath(header.slice(0, middle)) === `a/${file.path}` &&
+    unquoteGitPatchPath(header.slice(middle + 1)) === `b/${file.path}`
+  );
 }
 
 function diffAppendedReviewFiles(
@@ -7490,17 +7533,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return stdout.trim();
   });
 
-  const prepareUntrackedReviewIndexOrReason = Effect.fn("prepareUntrackedReviewIndex")(function* (
+  const listUntrackedReviewPaths = (
     cwd: string,
     pathArgs: ReadonlyArray<string>,
-    onlyPath: string | undefined,
-    allowPartial: boolean,
-    knownIndexPath?: string,
+    isolated: boolean,
     gitConfigArgs: ReadonlyArray<string> = [],
-  ) {
-    // Only the untracked path itself in the pathspec: a rename's tracked previous path needs its
-    // real index entry.
-    const isolated = onlyPath !== undefined && pathArgs.length === 1;
+  ) => {
     const listUntracked = (withTree: boolean) =>
       executeGit(
         "GitVcsDriver.review.listUntracked",
@@ -7519,7 +7557,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     // An isolated index skips prepareReviewIndex's staged-deletion read, so --with-tree drops them
     // here. It fails only without a HEAD, where nothing can be a staged deletion.
-    const untracked = yield* (
+    return (
       isolated
         ? listUntracked(true).pipe(
             Effect.filterOrElse(
@@ -7528,15 +7566,33 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           )
         : listUntracked(false)
-    ).pipe(
-      Effect.catchTags({
-        GitCommandError: (error) =>
-          Effect.succeed({ unavailable: `Could not list untracked files: ${error.detail}` }),
-      }),
-    );
+    ).pipe(Effect.map(splitNullSeparatedGitStdoutPaths));
+  };
+
+  const prepareUntrackedReviewIndexOrReason = Effect.fn("prepareUntrackedReviewIndex")(function* (
+    cwd: string,
+    pathArgs: ReadonlyArray<string>,
+    onlyPath: string | undefined,
+    allowPartial: boolean,
+    knownIndexPath?: string,
+    gitConfigArgs: ReadonlyArray<string> = [],
+    /** What `pathArgs` name, when all of it is already listed as untracked. */
+    listed?: ReadonlyArray<string>,
+  ) {
+    // Only the untracked path itself in the pathspec: a rename's tracked previous path needs its
+    // real index entry.
+    const isolated = listed !== undefined || (onlyPath !== undefined && pathArgs.length === 1);
+    const untracked =
+      listed ??
+      (yield* listUntrackedReviewPaths(cwd, pathArgs, isolated, gitConfigArgs).pipe(
+        Effect.catchTags({
+          GitCommandError: (error) =>
+            Effect.succeed({ unavailable: `Could not list untracked files: ${error.detail}` }),
+        }),
+      ));
     if ("unavailable" in untracked) return untracked;
     // ls-files lists a nested repository with a trailing slash; its diff path has none.
-    const paths = splitNullSeparatedGitStdoutPaths(untracked).filter(
+    const paths = untracked.filter(
       (candidate) =>
         onlyPath === undefined || candidate === onlyPath || candidate === `${onlyPath}/`,
     );
@@ -7572,11 +7628,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const prepareUntrackedReviewIndex = (
     cwd: string,
     pathArgs: ReadonlyArray<string>,
-    onlyPath?: string,
+    onlyPath: string | undefined,
+    listed: ReadonlyArray<string> | undefined,
   ) =>
-    prepareUntrackedReviewIndexOrReason(cwd, pathArgs, onlyPath, true).pipe(
-      Effect.map((result) => ("unavailable" in result ? null : result)),
-    );
+    prepareUntrackedReviewIndexOrReason(
+      cwd,
+      pathArgs,
+      onlyPath,
+      true,
+      undefined,
+      undefined,
+      listed,
+    ).pipe(Effect.map((result) => ("unavailable" in result ? null : result)));
 
   const resolveReviewMergeBase = Effect.fn("resolveReviewMergeBase")(function* (
     cwd: string,
@@ -7966,14 +8029,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return entry;
   });
 
-  const getReviewDiffPreview = Effect.fn("getReviewDiffPreview")(function* (
+  const hashReviewDiff = (cwd: string, diff: string, files: ReadonlyArray<ReviewDiffFileStat>) =>
+    digest.digest(Digest.sha256, new TextEncoder().encode(JSON.stringify([diff, files]))).pipe(
+      Effect.map(Hex.encode),
+      Effect.mapError(
+        (cause) =>
+          new GitCommandError({
+            operation: "GitVcsDriver.getReviewDiffPreview.hash",
+            command: "crypto.digest SHA-256",
+            cwd,
+            detail: "Failed to hash review diff.",
+            cause,
+          }),
+      ),
+    );
+
+  const reviewPathspecs = (files: ReadonlyArray<ReviewDiffFileInput>) =>
+    files
+      .flatMap((file) => [file.path, ...(file.previousPath ? [file.previousPath] : [])])
+      .map((path) => `:(top,literal)${path}`);
+
+  // `group` holds `input.file` and any files read with it, which then share its Git processes.
+  // `untracked` lists them as `ls-files` does when Git tracks none of them.
+  const readReviewDiffPreview = Effect.fn("readReviewDiffPreview")(function* (
     input: ReviewDiffPreviewInput,
+    group: ReadonlyArray<ReviewDiffFileInput> = input.file ? [input.file] : [],
+    untracked?: ReadonlyArray<string>,
   ) {
-    const pathArgs = input.file
-      ? [input.file.path, ...(input.file.previousPath ? [input.file.previousPath] : [])].map(
-          (path) => `:(top,literal)${path}`,
-        )
-      : [];
+    const pathArgs = reviewPathspecs(group);
     const patchLimit = input.file
       ? REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES
       : REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES;
@@ -8016,30 +8099,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     const cwd = repository.worktreeRoot;
-    const hashDiff = (diff: string, files: ReadonlyArray<ReviewDiffFileStat>) =>
-      digest.digest(Digest.sha256, new TextEncoder().encode(JSON.stringify([diff, files]))).pipe(
-        Effect.map(Hex.encode),
-        Effect.mapError(
-          (cause) =>
-            new GitCommandError({
-              operation: "GitVcsDriver.getReviewDiffPreview.hash",
-              command: "crypto.digest SHA-256",
-              cwd,
-              detail: "Failed to hash review diff.",
-              cause,
-            }),
-        ),
-      );
     // Share one 1 MiB content-hash budget and per-path caches across comparison sources in a
-    // single preview request so omitting `sourceKind` never doubles working-tree reads.
-    let unreservedHashBytes = REVIEW_FILE_FINGERPRINT_TOTAL_BYTES;
+    // single preview request so omitting `sourceKind` never doubles working-tree reads. A group
+    // has room to hash each of its files twice: before the patch and to confirm it afterwards.
+    let unreservedHashBytes = Math.max(
+      REVIEW_FILE_FINGERPRINT_TOTAL_BYTES,
+      group.length * 2 * REVIEW_FILE_FINGERPRINT_MAX_BYTES,
+    );
     // Serialize reads that grow beyond their stat reservation so concurrent growing files
     // cannot starve each other or overshoot the shared 1 MiB budget.
     const growthSemaphore = Semaphore.makeUnsafe(1);
     type HashedContent = { readonly hash: string; readonly bytes: Uint8Array };
     const workingTreeHashCache = new Map<string, Deferred.Deferred<HashedContent | null>>();
     const symlinkTargetHashCache = new Map<string, Deferred.Deferred<HashedContent | null>>();
-    // What a single-file read's fingerprints hashed, so the patch's header can confirm that Git
+    // What a file read's fingerprints hashed, so the patch's header can confirm that Git
     // diffed the same blobs and modes.
     type FingerprintedContent = {
       readonly meta: ParsedReviewRawMeta;
@@ -8750,7 +8823,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // Git consults the index for automatic CRLF conversion only. A working-tree
         // encoding can introduce CR during decoding, before Git normalizes newlines.
         const paths = new Set<string>();
-        // Ask Git to inspect the index blob only for the initial stat of a single text patch.
+        // Ask Git to inspect the index blobs only for the initial stat of a file read.
         // On confirmation we just need the entry's OID, which is part of the fingerprint.
         let probeEol = false;
         for (const [i, entry] of planned.entries()) {
@@ -8759,10 +8832,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const conversion = conversions.get(entry.file);
           if (!content.bytes.includes(13) && !conversion?.encoded) continue;
           paths.add(entry.file.path);
-          probeEol =
+          probeEol ||=
             input.file !== undefined &&
             options.probeEol === true &&
-            planned.length === 1 &&
+            (group.length > 1 || planned.length === 1) &&
             !parsed.binaryPaths.has(entry.file.path) &&
             conversion?.autoEol === true &&
             Buffer.from(
@@ -8832,7 +8905,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Whether a patch section diffed exactly the blobs and modes a fingerprint hashed. Git prints
     // them in the section header, which a pure rename without a mode change omits.
     const patchShowsContent = Effect.fnUntraced(function* (
-      file: ReviewDiffFileStat,
       content: FingerprintedContent | undefined,
       section: string | undefined,
       env: NodeJS.ProcessEnv | undefined,
@@ -8843,8 +8915,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       let modes: [string | null, string | null] = [null, null];
       let binary = false;
       let hunks = false;
-      let renamedFrom: string | null = null;
-      let renamedTo: string | null = null;
       for (const line of section.split("\n")) {
         if (line.startsWith("@@")) {
           hunks = true;
@@ -8859,27 +8929,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (mode[1] === "old") modes[0] = mode[2]!;
           else if (mode[1] === "new") modes[1] = mode[2]!;
           else modes = mode[1] === "new file" ? ["000000", mode[2]!] : [mode[2]!, "000000"];
-        } else if (line.startsWith("rename from ")) {
-          renamedFrom = unquoteGitPatchPath(line.slice("rename from ".length));
-        } else if (line.startsWith("rename to ")) {
-          renamedTo = unquoteGitPatchPath(line.slice("rename to ".length));
         } else if (/^Binary files .* differ$/.test(line)) binary = true;
       }
       if (binary !== content.binary || (oids === null && hunks)) return false;
-      if (file.previousPath !== null) {
-        if (renamedFrom !== file.previousPath || renamedTo !== file.path) return false;
-      } else {
-        if (renamedFrom !== null || renamedTo !== null) return false;
-        // Without a rename the a/ and b/ tokens have equal length, even with spaces or C quoting.
-        const header = section.slice("diff --git ".length, section.indexOf("\n"));
-        const middle = Math.floor(header.length / 2);
-        if (
-          header[middle] !== " " ||
-          unquoteGitPatchPath(header.slice(0, middle)) !== `a/${file.path}` ||
-          unquoteGitPatchPath(header.slice(middle + 1)) !== `b/${file.path}`
-        )
-          return false;
-      }
       // No mode in the header: Git saw the same mode on both sides.
       const [oldMode, newMode] =
         modes[0] === null && modes[1] === null ? [meta.oldMode, meta.oldMode] : modes;
@@ -8913,6 +8965,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         .pipe(Effect.orElseSucceed(() => null));
       return converted !== null && Hex.encode(converted) === newOid;
     });
+    // The output limit can cut the last file. A group leaves that file out, unless it is the first
+    // one, which a read of it alone cuts at the same place.
+    const finishPatch = (result: GitVcsDriver.ExecuteGitResult) => {
+      const stdout = collapseBinaryFormatPatches(result.stdout);
+      if (!result.stdoutTruncated || group.length < 2) return { ...result, stdout };
+      const sections = splitReviewPatch(stdout);
+      const cutLine = result.stdout.slice(result.stdout.lastIndexOf("\n") + 1);
+      if (sections.length < 2 && !"diff --git ".startsWith(cutLine)) return { ...result, stdout };
+      // A cut header line can be the second one of the file above, as in a type change.
+      const whole = sections.slice(0, cutLine.startsWith("diff --git ") ? -2 : -1);
+      return { ...result, stdout: whole.join(""), stdoutTruncated: false };
+    };
     // A file read's patch reads the repo again after its stat. Keep a fingerprint only when the
     // patch's header shows Git diffed the hashed content and a stat after the patch, with nothing
     // cached, still agrees, so clients re-read the rest.
@@ -8922,28 +8986,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       restat: Effect.Effect<ReadonlyArray<ReviewDiffFileStat>, E, R>,
       env?: NodeJS.ProcessEnv,
     ) {
-      if (files.every((file) => file.fingerprint === undefined)) return [...files];
+      const sections = splitReviewPatch(patch);
+      const shown = files.map((file) =>
+        file.fingerprint === undefined
+          ? undefined
+          : sections.find((section) => reviewSectionNamesFile(section, file)),
+      );
+      const unconfirmed = ({ fingerprint: _stale, ...file }: ReviewDiffFileStat) => file;
+      if (shown.every((section) => section === undefined)) return files.map(unconfirmed);
       workingTreeHashCache.clear();
       symlinkTargetHashCache.clear();
       pathAttributes.clear();
       indexEntries.clear();
       conversionConfigDeferred = undefined;
-      // `--patch` prints one `diff --git` section per numstat record, in the same order.
-      const sections = patch
-        .split(/^(?=diff --git )/m)
-        .filter((section) => section.startsWith("diff --git "));
       const [after, shownByPatch] = yield* Effect.all(
         [
           restat,
           Effect.forEach(
             files,
-            (file, index) =>
-              patchShowsContent(
-                file,
-                fingerprintedContent.get(file),
-                sections.length === files.length ? sections[index] : undefined,
-                env,
-              ),
+            (file, index) => patchShowsContent(fingerprintedContent.get(file), shown[index], env),
             { concurrency: "unbounded" },
           ),
         ],
@@ -8958,9 +9019,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               next.previousPath === file.previousPath &&
               next.fingerprint === file.fingerprint,
           );
-        if (confirmed) return file;
-        const { fingerprint: _stale, ...unverified } = file;
-        return unverified;
+        return confirmed ? file : unconfirmed(file);
       });
     });
     if (input.commitSha !== undefined || input.file?.sourceKind === "commit") {
@@ -9005,19 +9064,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               cwd,
               [...diffArgs, ...patchArgs, commit.parent, commit.sha, "--", ...pathArgs],
               { maxOutputBytes: patchLimit, appendTruncationMarker: true },
-            ).pipe(
-              Effect.map((result) => ({
-                ...result,
-                stdout: collapseBinaryFormatPatches(result.stdout),
-              })),
-            );
+            ).pipe(Effect.map(finishPatch));
       // Attributes and config can still change what Git diffs between two fixed commits.
       const files =
         input.file === undefined
           ? stats
           : yield* confirmFingerprints(stats, patch.stdout, readCommitStats);
       const { subject } = yield* Fiber.join(message);
-      const diffHash = yield* hashDiff(patch.stdout, files);
+      const diffHash = yield* hashReviewDiff(cwd, patch.stdout, files);
       return {
         cwd: input.cwd,
         generatedAt: yield* DateTime.now,
@@ -9102,17 +9156,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // A file the preview did not list as new is stat-ed against the real index first. `git diff`
     // lists an indexed path as anything but deleted, and `ls-files --others` never lists one.
     const indexedRef =
-      input.file && !input.trackedOnly && input.file.changeType && input.file.changeType !== "new"
+      input.file &&
+      !input.trackedOnly &&
+      untracked === undefined &&
+      group.every((file) => file.changeType && file.changeType !== "new")
         ? (dirtyRef ?? review.mergeBase)
         : null;
     const indexedStat = indexedRef === null ? undefined : yield* readStats(indexedRef);
     const indexed =
-      indexedStat?.files.some(
-        (file) =>
-          file.path === input.file?.path &&
-          file.changeType !== undefined &&
-          file.changeType !== "deleted",
-      ) === true;
+      indexedStat !== undefined &&
+      group.every(({ path }) =>
+        indexedStat.files.some(
+          (file) =>
+            file.path === path && file.changeType !== undefined && file.changeType !== "deleted",
+        ),
+      );
     const readPatch = (ref: string, env: NodeJS.ProcessEnv | undefined, allowNonZeroExit = false) =>
       executeGit(
         "GitVcsDriver.getReviewDiffPreview.patch",
@@ -9125,9 +9183,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           stopAtOutputLimit: true,
           env,
         },
-      ).pipe(
-        Effect.map((result) => ({ ...result, stdout: collapseBinaryFormatPatches(result.stdout) })),
-      );
+      ).pipe(Effect.map(finishPatch));
     const readTrackedDiff = Effect.fn("GitVcsDriver.getReviewDiffPreview.tracked")(function* (
       ref: string | null,
       env?: NodeJS.ProcessEnv,
@@ -9170,14 +9226,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return { ...patch, files };
     });
     const [dirtyTrackedResult, baseResult, completionUnchanged] = yield* Effect.gen(function* () {
-      const untracked =
+      const index =
         input.trackedOnly || indexed
           ? { env: undefined, omitted: false }
-          : yield* prepareUntrackedReviewIndex(cwd, pathArgs, input.file?.path);
+          : yield* prepareUntrackedReviewIndex(
+              cwd,
+              pathArgs,
+              group.length === 1 ? group[0]?.path : undefined,
+              untracked,
+            );
       // Untracked files left out make the file list partial, so the bounded patch is sent instead.
-      const complete = untracked !== null && !untracked.omitted;
+      const complete = index !== null && !index.omitted;
       // With no untracked files to add, the tracked read already is the complete diff.
-      if (tracked !== undefined && complete && untracked.env === undefined) {
+      if (tracked !== undefined && complete && index.env === undefined) {
         return [tracked.dirty, tracked.base, true] as const;
       }
       const mode = !complete
@@ -9187,18 +9248,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : "patch";
       const [dirty, base] =
         review.mergeBase === dirtyRef
-          ? yield* readTrackedDiff(dirtyRef, untracked?.env, mode).pipe(
+          ? yield* readTrackedDiff(dirtyRef, index?.env, mode).pipe(
               Effect.map((result) => [result, result] as const),
             )
           : yield* Effect.all(
               [
-                readTrackedDiff(dirtyRef, untracked?.env, mode),
-                readTrackedDiff(review.mergeBase, untracked?.env, mode),
+                readTrackedDiff(dirtyRef, index?.env, mode),
+                readTrackedDiff(review.mergeBase, index?.env, mode),
               ],
               { concurrency: 2 },
             );
-      if (untracked && "refresh" in untracked && untracked.refresh)
-        yield* Fiber.await(untracked.refresh);
+      if (index && "refresh" in index && index.refresh) yield* Fiber.await(index.refresh);
       if (complete) return [dirty, base, false] as const;
       const incomplete = (ref: string | null, result: typeof dirty) =>
         ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };
@@ -9233,8 +9293,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const dirtyDiff = dirtyTrackedResult.stdout;
     const baseDiff = baseResult.stdout;
     const [dirtyDiffHash, baseDiffHash] = yield* Effect.all([
-      hashDiff(dirtyDiff, dirtyFiles ?? []),
-      hashDiff(baseDiff, baseFiles ?? []),
+      hashReviewDiff(cwd, dirtyDiff, dirtyFiles ?? []),
+      hashReviewDiff(cwd, baseDiff, baseFiles ?? []),
     ]);
 
     const sources: ReviewDiffPreviewSource[] = [
@@ -9320,6 +9380,99 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(input.trackedOnly ? { incomplete: true } : {}),
       ...(completionToken === undefined ? {} : { completionToken }),
     };
+  });
+
+  // Answers each file of a group as a read of that file alone would. A file it leaves out, such as
+  // one past the output limit, needs a read of its own. Tracked files, untracked files and renames
+  // are read apart: an index that holds an untracked file beside others is a copy of the whole one.
+  // Apart, each kind takes the Git processes of one file.
+  const readReviewFileGroup = Effect.fn("readReviewFileGroup")(function* (
+    input: ReviewDiffPreviewInput,
+    files: ReadonlyArray<ReviewDiffFileInput>,
+  ) {
+    const { sourceKind } = files[0]!;
+    if (files.some((file) => file.sourceKind !== sourceKind)) {
+      return yield* new GitCommandError({
+        operation: "GitVcsDriver.getReviewDiffPreview",
+        command: "git diff",
+        cwd: input.cwd,
+        detail: "Review source selectors must agree.",
+      });
+    }
+    const readPart = Effect.fnUntraced(function* (part: {
+      readonly files: ReadonlyArray<ReviewDiffFileInput>;
+      readonly trackedOnly?: boolean;
+      readonly untracked?: ReadonlyArray<string>;
+    }) {
+      const preview = yield* readReviewDiffPreview(
+        { ...input, file: part.files[0]!, trackedOnly: part.trackedOnly === true },
+        part.files,
+        part.untracked,
+      );
+      const shared: ReviewDiffPreviewSource | undefined = preview.sources.find(
+        (source) => source.kind === sourceKind,
+      );
+      const sections = splitReviewPatch(shared?.diff ?? "");
+      return yield* Effect.forEach(
+        part.files,
+        Effect.fnUntraced(function* ({ path, previousPath, changeType }) {
+          const stat = shared?.files?.find(
+            (file) => file.path === path && file.previousPath === previousPath,
+          );
+          // Without its index entry a changed file looks deleted here, and is untracked.
+          if (!stat || (changeType === "change" && stat.changeType === "deleted")) return [];
+          const diff = sections.find((section) => reviewSectionNamesFile(section, stat));
+          if (!shared || diff === undefined) return [];
+          const diffHash = yield* hashReviewDiff(input.cwd, diff, [stat]);
+          return [{ ...shared, diff, diffHash, files: [stat] }];
+        }),
+      );
+    });
+    const readParts = (parts: ReadonlyArray<Parameters<typeof readPart>[0]>) =>
+      Effect.forEach(
+        parts.filter((part) => part.files.length > 0),
+        readPart,
+        { concurrency: "unbounded" },
+      ).pipe(Effect.map((sources) => sources.flat(2)));
+    const answer = { cwd: input.cwd, generatedAt: yield* DateTime.now };
+    const repository = yield* resolveReviewRepository(input.cwd, false);
+    // Stay well below Windows' command-line limit.
+    if (repository === null || reviewPathspecs(files).join(" ").length > 8_000) {
+      return { ...answer, sources: [] };
+    }
+    if (sourceKind === "commit") return { ...answer, sources: yield* readParts([{ files }]) };
+    const others = files.filter((file) => file.previousPath === null);
+    const maybeUntracked = others.filter((file) => file.changeType !== "change");
+    const listed =
+      maybeUntracked.length === 0
+        ? []
+        : yield* listUntrackedReviewPaths(
+            repository.worktreeRoot,
+            reviewPathspecs(maybeUntracked),
+            true,
+          );
+    // ls-files lists a nested repository with a trailing slash; its diff path has none.
+    const untracked = new Map(listed.map((path) => [path.replace(/\/$/, ""), path]));
+    return {
+      ...answer,
+      sources: yield* readParts([
+        { files: others.filter((file) => !untracked.has(file.path)), trackedOnly: true },
+        {
+          files: others.filter((file) => untracked.has(file.path)),
+          untracked: others.flatMap((file) => untracked.get(file.path) ?? []),
+        },
+        { files: files.filter((file) => file.previousPath !== null) },
+      ]),
+    };
+  });
+
+  const getReviewDiffPreview = Effect.fn("getReviewDiffPreview")(function* ({
+    files,
+    ...input
+  }: ReviewDiffPreviewInput) {
+    return files === undefined
+      ? yield* readReviewDiffPreview(input)
+      : yield* readReviewFileGroup(input, files);
   });
 
   const reviewDiffFileError = (
