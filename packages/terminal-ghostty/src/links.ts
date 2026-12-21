@@ -328,7 +328,7 @@ const GIT_CONFIG_FILE_PATTERN = new RegExp(
 );
 // macOS `assert`, Swift runtime errors and gdb breakpoints name the source as compiled, e.g. `..., file main.c, line 12.`.
 // The path runs to the comma, spaces included.
-const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
+const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 // Swift's ends at the line number, which a row cut off by the viewport may not show whole.
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");

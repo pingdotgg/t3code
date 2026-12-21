@@ -508,8 +508,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v26.txt");
-        expect(NodeFS.readFileSync(path + "-v26.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v27.txt");
+        expect(NodeFS.readFileSync(path + "-v27.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -1725,7 +1725,7 @@ describe("DocumentText", () => {
                       : item.ext === "pptx"
                         ? path + "-v27.txt"
                         : item.ext === "epub"
-                          ? path + "-v26.txt"
+                          ? path + "-v27.txt"
                           : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
@@ -1890,7 +1890,7 @@ describe("DocumentText", () => {
       const { local, central, end } = buildZip({
         mimetype: "application/epub+zip",
         "META-INF/container.xml":
-          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path=" EPUB/content.opf " media-type="application/oebps-package+xml"/></rootfiles></container>',
         "EPUB/content.opf":
           '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
           '<manifest><item id=" ch " href=" text/ch001.xhtml#start " media-type="application/xhtml+xml"/>' +
@@ -1903,6 +1903,28 @@ describe("DocumentText", () => {
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
         "## Chapter 1\nHarbor opens at dawn.\n\n## Chapter 2\nHarbor opens at dawn.",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("reads an EPUB package whose ZIP entry name has outer spaces and an encoded path", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "spaced-package.epub");
+      const { local, central, end } = buildZip({
+        mimetype: "application/epub+zip",
+        "META-INF/container.xml":
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path=" My%20Book/content.opf " media-type="application/oebps-package+xml"/></rootfiles></container>',
+        " My Book/content.opf ":
+          '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
+          '<manifest><item id="ch" href="ch.xhtml" media-type="application/xhtml+xml"/></manifest>' +
+          '<spine><itemref idref="ch"/></spine></package>',
+        " My Book/ch.xhtml":
+          '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Harbor opens at dawn.</p></body></html>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
+        "## Chapter 1\nHarbor opens at dawn.",
       );
     }).pipe(Effect.provide(layer)),
   );
