@@ -78,7 +78,15 @@ const DISCUSSION_ROW_LAYOUT = {
   alignItems: "center" as const,
   gap: 8,
 };
-const COMMIT_ROW_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const, gap: 8 };
+const COMMIT_ROW_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 8,
+  minHeight: 32,
+  marginTop: -4,
+  paddingTop: 2,
+  paddingBottom: 2,
+};
 const FOOTER_LAYOUT = {
   flexDirection: "row" as const,
   flexWrap: "wrap" as const,
@@ -416,12 +424,19 @@ export const TimelineDiscussionRow = memo(function TimelineDiscussionRow(props: 
 
 export const TimelineCommitRow = memo(function TimelineCommitRow(props: {
   readonly commit: PullRequestCommit;
+  readonly params: PullRequestParams;
 }) {
   const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { commit } = props;
   return (
     <TimelineEvent icon="smallcircle.filled.circle">
-      <View layout={COMMIT_ROW_LAYOUT}>
+      <Pressable
+        onPress={() =>
+          navigation.push("PullRequestDiff", { ...props.params, commit: commit.oid, path: "" })
+        }
+        layout={COMMIT_ROW_LAYOUT}
+      >
         <Avatar actor={commit.authors?.[0] ?? null} size={22} />
         <Text
           fontSize={14}
@@ -435,7 +450,8 @@ export const TimelineCommitRow = memo(function TimelineCommitRow(props: {
         <Text fontSize={11} color={theme.secondary}>
           {commit.oid.slice(0, 7)}
         </Text>
-      </View>
+        <Icon name="chevron.right" size={12} color={theme.iconMuted} />
+      </Pressable>
     </TimelineEvent>
   );
 });
@@ -469,7 +485,7 @@ export function ActivityEventRow(props: {
         <TimelineDiscussionRow thread={event.thread} params={props.params} nowMs={props.nowMs} />
       );
     case "commit":
-      return <TimelineCommitRow commit={event.commit} />;
+      return <TimelineCommitRow commit={event.commit} params={props.params} />;
   }
 }
 

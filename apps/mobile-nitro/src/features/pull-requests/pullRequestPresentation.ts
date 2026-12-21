@@ -13,7 +13,62 @@ import type {
 import { msg, plural, part, select } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import type { Theme } from "../../ui/theme.ts";
+
+export type PullRequestParams = DetailRoutes["PullRequest"];
+export type PullRequestDiffParams = PullRequestParams & { readonly commit?: string };
+
+export function pullRequestTarget(
+  params: Pick<PullRequestParams, "environmentId" | "projectId" | "repository" | "number" | "host">,
+) {
+  return {
+    environmentId: params.environmentId,
+    input: {
+      projectId: params.projectId,
+      repository: params.repository,
+      number: params.number,
+      ...(params.host ? { host: params.host } : {}),
+    },
+  };
+}
+
+export function pullRequestDiffTarget(
+  params: Pick<
+    PullRequestDiffParams,
+    "environmentId" | "projectId" | "repository" | "number" | "host" | "commit"
+  >,
+) {
+  const target = pullRequestTarget(params);
+  const commit = params.commit?.trim();
+  return commit ? { ...target, input: { ...target.input, commit } } : target;
+}
+
+export function pullRequestCommitDiffSubtitle(
+  input: {
+    readonly commit: string;
+    readonly fileCount: number | null;
+    readonly headline: string | null | undefined;
+    readonly hideTests: boolean;
+    readonly hiddenTestCount: number;
+  },
+  resolve: MessageResolver,
+): string {
+  const count = input.fileCount;
+  const headline = input.headline?.trim();
+  return [
+    input.commit.slice(0, 7),
+    count !== null
+      ? resolve(
+          msg`${plural({ count }, { one: part`${{ count }} file`, other: part`${{ count }} files` })}`,
+        )
+      : null,
+    input.hideTests && input.hiddenTestCount > 0 ? resolve(msg("test files hidden")) : null,
+    headline || null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 /** Select key for `{term, select, mr {…} cr {…} other {…}}` messages; takes the host's noun. */
 export function changeRequestTermKind(term: string): "pr" | "mr" | "cr" {

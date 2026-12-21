@@ -29,7 +29,12 @@ import {
   withShownPullRequestStats,
 } from "./pullRequestList.ts";
 import type { PullRequestActionSubject } from "@t3tools/client-runtime/pull-request-actions";
-import { pullRequestReviewSummary, resolveMergeMethod } from "./pullRequestPresentation.ts";
+import {
+  pullRequestCommitDiffSubtitle,
+  pullRequestDiffTarget,
+  pullRequestReviewSummary,
+  resolveMergeMethod,
+} from "./pullRequestPresentation.ts";
 
 const projectId = ProjectId.make("project");
 
@@ -327,5 +332,103 @@ describe("pull request merge method", () => {
     expect(resolveMergeMethod(detail, null, "rebase", "merge")).toBe("rebase");
     expect(resolveMergeMethod(detail, null, "squash", "rebase")).toBe("rebase");
     expect(resolveMergeMethod(detail, null, null, null)).toBe("merge");
+  });
+});
+
+describe("pullRequestDiffTarget", () => {
+  const baseParams = {
+    environmentId: EnvironmentId.make("env-1"),
+    projectId,
+    repository: "t3/code",
+    number: 42,
+    title: "Add commit diffs",
+  };
+
+  it("omits commit for PR diffs and blank commits, and preserves optional host", () => {
+    expect(pullRequestDiffTarget(baseParams)).toEqual({
+      environmentId: baseParams.environmentId,
+      input: {
+        projectId,
+        repository: "t3/code",
+        number: 42,
+      },
+    });
+    expect(
+      pullRequestDiffTarget({ ...baseParams, host: "github.example.com", commit: "   " }),
+    ).toEqual({
+      environmentId: baseParams.environmentId,
+      input: {
+        projectId,
+        host: "github.example.com",
+        repository: "t3/code",
+        number: 42,
+      },
+    });
+  });
+
+  it("includes trimmed commit when provided", () => {
+    expect(
+      pullRequestDiffTarget({
+        ...baseParams,
+        host: "github.com",
+        commit: "  abcdef1234567890  ",
+      }),
+    ).toEqual({
+      environmentId: baseParams.environmentId,
+      input: {
+        projectId,
+        host: "github.com",
+        repository: "t3/code",
+        number: 42,
+        commit: "abcdef1234567890",
+      },
+    });
+  });
+});
+
+describe("pullRequestCommitDiffSubtitle", () => {
+  it("joins short SHA, file count, hidden test files, and trimmed headline", () => {
+    expect(
+      pullRequestCommitDiffSubtitle(
+        {
+          commit: "abcdef1234567890",
+          fileCount: 3,
+          headline: "  Fix race condition  ",
+          hideTests: true,
+          hiddenTestCount: 1,
+        },
+        mSource,
+      ),
+    ).toBe("abcdef1 · 3 files · test files hidden · Fix race condition");
+  });
+
+  it("uses singular file count and omits hidden-test notice when none are hidden", () => {
+    expect(
+      pullRequestCommitDiffSubtitle(
+        {
+          commit: "1234567890abcdef",
+          fileCount: 1,
+          headline: "Tighten types",
+          hideTests: true,
+          hiddenTestCount: 0,
+        },
+        mSource,
+      ),
+    ).toBe("1234567 · 1 file · Tighten types");
+  });
+
+  it("shows only the short SHA while loading without metadata", () => {
+    expect(
+      pullRequestCommitDiffSubtitle(
+        {
+          commit: "deadbeefcafebabe",
+          fileCount: null,
+          headline: "   ",
+          hideTests: false,
+          hiddenTestCount: 0,
+        },
+        mSource,
+      ),
+    ).toBe("deadbee");
   });
 });

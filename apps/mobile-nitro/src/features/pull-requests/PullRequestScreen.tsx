@@ -510,7 +510,9 @@ function EventDiscussionRow(props: Rows["eventDiscussion"]) {
 }
 
 function EventCommitRow(props: Rows["eventCommit"]) {
-  return <TimelineCommitRow commit={props.commit} />;
+  const overview = useContext(OverviewContext);
+  if (overview === null) return null;
+  return <TimelineCommitRow commit={props.commit} params={overview.params} />;
 }
 
 function FiltersRow(props: Rows["filters"]) {

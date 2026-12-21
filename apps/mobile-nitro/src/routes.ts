@@ -82,9 +82,14 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly initialSummary?: PullRequestListEntry | PullRequestSummary;
   };
   /** A pull request's changed files; `PullRequestDiff` shows them, opened at `path`. */
-  PullRequestFiles: DetailRoutes["PullRequest"];
+  PullRequestFiles: DetailRoutes["PullRequest"] & {
+    /** A single commit's SHA in this pull request; absent for the full PR diff. */
+    readonly commit?: string;
+  };
   PullRequestDiff: DetailRoutes["PullRequest"] & {
     readonly path?: string;
+    /** A single commit's SHA in this pull request; absent for the full PR diff. */
+    readonly commit?: string;
     /** A draft line comment written on an older head; the next line pressed moves it there. */
     readonly replacingDraftId?: string;
     /** Lines of `path` drawn selected, as a review guide excerpt opens them. */

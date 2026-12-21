@@ -30,6 +30,7 @@ import { ListMessage } from "../forge/ForgeUI.tsx";
 import { getCachedNativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts";
 import { type ReviewDiffHandle, ReviewDiffView } from "../review/ReviewDiffView.tsx";
 import {
+  pullRequestCommitDiffSubtitle,
   pullRequestTarget,
   usePullRequestDiff,
   usePullRequestFilesViewed,
@@ -43,12 +44,16 @@ import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 /** Files opened or closed by hand; the rest follow their viewed mark (viewed files start closed). */
 type FoldChoices = ReadonlyMap<string, boolean>;
 
+const EMPTY_FOLDS: FoldChoices = new Map();
+const EMPTY_PATHS: ReadonlySet<string> = new Set();
+
 /** apps/mobile's PullRequestFile route: the whole diff in the native surface, opened at `path`. */
 export function PullRequestDiffScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestDiff"];
+  const commit = params.commit?.trim() || undefined;
   const pullRequest = pullRequestTarget(params);
   const detail = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(pullRequest)), () => null);
   const activity = AsyncResult.getOrElse(
@@ -58,20 +63,43 @@ export function PullRequestDiffScreen() {
   const permissions = usePullRequestPermissions(params.environmentId, detail);
   const reviewDraft = usePullRequestReviewDraft(params);
   const diff = usePullRequestDiff(params);
-  const viewed = usePullRequestFilesViewed(params, detail);
+  const viewed = usePullRequestFilesViewed(params, commit ? null : detail);
   const [hideTests, setHideTests] = useState(false);
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
   const setWordWrap = (update: (current: boolean) => boolean) =>
     setWordWrapOverride((current) => update(current ?? defaultWordWrap));
-  const [folds, setFolds] = useState<FoldChoices>(new Map());
   // The head the shown diff was read at; line comments anchor to it, as in apps/mobile.
   const scopeKey = pullRequestReviewKey(params);
+  const diffScope = `${scopeKey}:${commit ?? "all"}`;
+  const [foldState, setFoldState] = useState<{
+    readonly scope: string;
+    readonly choices: FoldChoices;
+  }>({ scope: diffScope, choices: EMPTY_FOLDS });
+  const folds = foldState.scope === diffScope ? foldState.choices : EMPTY_FOLDS;
+  const updateFolds = (update: (current: FoldChoices) => FoldChoices) =>
+    setFoldState((current) => ({
+      scope: diffScope,
+      choices: update(current.scope === diffScope ? current.choices : EMPTY_FOLDS),
+    }));
+  const [commitViewedState, setCommitViewedState] = useState<{
+    readonly scope: string;
+    readonly paths: ReadonlySet<string>;
+  }>({ scope: diffScope, paths: EMPTY_PATHS });
+  const commitViewed =
+    commitViewedState.scope === diffScope ? commitViewedState.paths : EMPTY_PATHS;
+  const toggleCommitViewed = (path: string) =>
+    setCommitViewedState((current) => {
+      const next = new Set(current.scope === diffScope ? current.paths : EMPTY_PATHS);
+      if (!next.delete(path)) next.add(path);
+      return { scope: diffScope, paths: next };
+    });
   const [diffHead, setDiffHead] = useState({ scopeKey, sha: detail?.headSha ?? null });
   if (diffHead.scopeKey !== scopeKey || (diffHead.sha === null && detail?.headSha))
     setDiffHead({ scopeKey, sha: detail?.headSha ?? null });
-  const staleDiff = Boolean(diffHead.sha && detail?.headSha && diffHead.sha !== detail.headSha);
+  const staleDiff =
+    !commit && Boolean(diffHead.sha && detail?.headSha && diffHead.sha !== detail.headSha);
   const parsed = withoutTestFiles(diff.parsed, hideTests);
   const baseData = useMemo(() => getCachedNativeReviewDiffData({ parsedDiff: parsed }), [parsed]);
   const reviewThreads = activity?.reviewThreads;
@@ -79,23 +107,29 @@ export function PullRequestDiffScreen() {
     () =>
       annotatePullRequestDiff(
         baseData,
-        staleDiff ? [] : (reviewThreads ?? []),
-        reviewDraft.draft.comments,
+        commit || staleDiff ? [] : (reviewThreads ?? []),
+        commit ? [] : reviewDraft.draft.comments,
         diffHead.sha ?? undefined,
         m,
       ),
-    [baseData, staleDiff, reviewThreads, reviewDraft.draft.comments, diffHead.sha, m],
+    [baseData, commit, staleDiff, reviewThreads, reviewDraft.draft.comments, diffHead.sha, m],
   );
   const handle = useRef<ReviewDiffHandle | null>(null);
-  const { draftId: replacingDraftId, resetOnReload } = reviewDraftReplacement(
+  const replacement = reviewDraftReplacement(
     reviewDraft.draft,
     reviewDraft.ready ? diffHead.sha : null,
     params.replacingDraftId,
   );
+  const replacingDraftId = commit ? undefined : replacement.draftId;
+  const resetOnReload = commit ? undefined : replacement.resetOnReload;
   const canCommentOnDiff =
-    permissions.canInlineComment && !staleDiff && !diff.pending && diff.error === null;
+    !commit && permissions.canInlineComment && !staleDiff && !diff.pending && diff.error === null;
 
   const reload = () => {
+    if (commit) {
+      diff.refresh();
+      return;
+    }
     if (resetOnReload) navigation.setParams(resetOnReload);
     // The host keeps each file's revision for a while and would answer a changed file as viewed.
     void runAtomCommand(
@@ -116,6 +150,7 @@ export function PullRequestDiffScreen() {
     });
   };
   const commentOnLine = (rowId: string) => {
+    if (commit) return;
     const row = data.rows.find((entry) => entry.id === rowId);
     const file = data.files.find((entry) => entry.id === row?.fileId);
     if (row === undefined || file === undefined || diffHead.sha === null) return;
@@ -169,7 +204,9 @@ export function PullRequestDiffScreen() {
   useEffect(() => {
     if (needsNextPage) loadMore();
   }, [loadMore, needsNextPage]);
-  const viewedIds = data.files.filter((file) => viewed.isViewed(file.path)).map((file) => file.id);
+  const viewedIds = data.files
+    .filter((file) => (commit ? commitViewed.has(file.path) : viewed.isViewed(file.path)))
+    .map((file) => file.id);
   const collapsedIds = data.files
     .filter((file) => folds.get(file.id) ?? (file.id !== target?.id && viewedIds.includes(file.id)))
     .map((file) => file.id);
@@ -187,7 +224,7 @@ export function PullRequestDiffScreen() {
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const scrollToChangedFile = (fileId: string) => {
     setSelectedFileId(fileId);
-    setFolds((current) => new Map(current).set(fileId, false));
+    updateFolds((current) => new Map(current).set(fileId, false));
     handle.current?.scrollToFile(fileId);
   };
   const jumpToFile = () => {
@@ -212,8 +249,8 @@ export function PullRequestDiffScreen() {
     ? null
     : {
         active: "files",
-        ...(data.files.length > 0 ? { revealKey: scopeKey } : {}),
-        revision: `${scopeKey}:${hideTests}:${diff.pending}:${diff.nextCursor}:${data.files.map((file) => file.id).join(",")}:${viewedIds.join(",")}:${selectedFileId ?? target?.id ?? ""}`,
+        ...(data.files.length > 0 ? { revealKey: diffScope } : {}),
+        revision: `${diffScope}:${hideTests}:${diff.pending}:${diff.nextCursor}:${data.files.map((file) => file.id).join(",")}:${viewedIds.join(",")}:${selectedFileId ?? target?.id ?? ""}`,
         panes: [
           {
             key: "files",
@@ -240,6 +277,20 @@ export function PullRequestDiffScreen() {
         ],
       };
 
+  const commitMeta = commit ? activity?.commits.find((entry) => entry.oid === commit) : undefined;
+  const loadedFileCount = diff.parsed.kind === "files" ? diff.parsed.fileCount : null;
+  const visibleFileCount = parsed.kind === "files" ? parsed.fileCount : null;
+  const hiddenTestCount =
+    loadedFileCount !== null && visibleFileCount !== null
+      ? Math.max(0, loadedFileCount - visibleFileCount)
+      : 0;
+  const commitFileCount =
+    hideTests && hiddenTestCount > 0
+      ? visibleFileCount
+      : commitMeta?.changedFiles !== undefined && visibleFileCount !== null
+        ? Math.max(commitMeta.changedFiles, visibleFileCount)
+        : (commitMeta?.changedFiles ?? visibleFileCount);
+
   const empty =
     data.rows.length === 0
       ? diff.error
@@ -256,16 +307,32 @@ export function PullRequestDiffScreen() {
     <View layout={{ flex: 1 }} style={{ background: theme.codeBackground }}>
       {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
       <NavigationBar
-        {...(staleDiff || replacingDraftId
+        {...(commit
           ? {
               title: {
-                text: m(msg`#${{ number: params.number }} changes`),
-                subtitle: staleDiff
-                  ? m(msg("Branch changed · Reload to comment"))
-                  : m(msg("Tap a line to move the draft")),
+                text: m(msg("Commit changes")),
+                subtitle: pullRequestCommitDiffSubtitle(
+                  {
+                    commit,
+                    fileCount: commitFileCount,
+                    headline: commitMeta?.messageHeadline,
+                    hideTests,
+                    hiddenTestCount,
+                  },
+                  m,
+                ),
               },
             }
-          : {})}
+          : staleDiff || replacingDraftId
+            ? {
+                title: {
+                  text: m(msg`#${{ number: params.number }} changes`),
+                  subtitle: staleDiff
+                    ? m(msg("Branch changed · Reload to comment"))
+                    : m(msg("Tap a line to move the draft")),
+                },
+              }
+            : {})}
         actions={{
           items: [
             ...(staleDiff
@@ -301,7 +368,7 @@ export function PullRequestDiffScreen() {
       ) : (
         <ReviewDiffView
           data={data}
-          contentResetKey={`pr:${params.repository}:${params.number}:${hideTests}`}
+          contentResetKey={`pr:${params.repository}:${params.number}:${commit ?? "all"}:${hideTests}`}
           collapsedFileIds={collapsedIds}
           selectedRowIds={focusedRowIds}
           viewedFileIds={viewedIds}
@@ -313,25 +380,25 @@ export function PullRequestDiffScreen() {
             loadMoreNearEnd(fileId);
           }}
           onToggleFile={(fileId) =>
-            setFolds((current) => new Map(current).set(fileId, !collapsedIds.includes(fileId)))
+            updateFolds((current) => new Map(current).set(fileId, !collapsedIds.includes(fileId)))
           }
-          {...(viewed.supported
+          {...(commit || viewed.supported
             ? {
                 onToggleViewedFile: (fileId: string) => {
                   const file = data.files.find((entry) => entry.id === fileId);
                   if (file === undefined) return;
                   // Marking a file viewed closes it, as on the host.
-                  setFolds((current) => {
+                  updateFolds((current) => {
                     const next = new Map(current);
                     next.delete(fileId);
                     return next;
                   });
-                  void viewed.toggle(file.path);
+                  if (commit) toggleCommitViewed(file.path);
+                  else void viewed.toggle(file.path);
                 },
               }
             : {})}
-          onPressLine={commentOnLine}
-          onToggleComment={openComment}
+          {...(commit ? {} : { onPressLine: commentOnLine, onToggleComment: openComment })}
           onPullToRefresh={reload}
         />
       )}

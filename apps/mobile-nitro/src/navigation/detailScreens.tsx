@@ -122,7 +122,9 @@ export function detailScreens(m: MessageResolver) {
         name="PullRequestDiff"
         component={SideSafePullRequestDiff}
         options={({ route }) => ({
-          title: m(msg`#${{ number: route.params.number }} changes`),
+          title: route.params.commit?.trim()
+            ? m(msg("Commit changes"))
+            : m(msg`#${{ number: route.params.number }} changes`),
         })}
       />
       <DetailStack.Screen

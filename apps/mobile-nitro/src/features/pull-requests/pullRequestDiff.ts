@@ -1,11 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestDetail } from "@t3tools/contracts";
+import type { PullRequestDetail, PullRequestFilesViewedResult } from "@t3tools/contracts";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useCallback, useMemo, useState } from "react";
 
-import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
   filesViewedReadsFamily,
@@ -21,30 +20,57 @@ import {
   type PullRequestDiffPage,
 } from "../review/pullRequestDiffPages.ts";
 import type { ReviewParsedDiff } from "../review/reviewModel.ts";
+import {
+  pullRequestCommitDiffSubtitle,
+  pullRequestDiffTarget,
+  pullRequestTarget,
+  type PullRequestDiffParams,
+  type PullRequestParams,
+} from "./pullRequestPresentation.ts";
 
-export type PullRequestParams = DetailRoutes["PullRequest"];
-
-export function pullRequestTarget(params: PullRequestParams) {
-  return {
-    environmentId: params.environmentId,
-    input: {
-      projectId: params.projectId,
-      repository: params.repository,
-      number: params.number,
-      ...(params.host ? { host: params.host } : {}),
-    },
-  };
-}
+export {
+  pullRequestCommitDiffSubtitle,
+  pullRequestDiffTarget,
+  pullRequestTarget,
+  type PullRequestDiffParams,
+  type PullRequestParams,
+};
 
 const NO_PAGES: ReadonlyArray<PullRequestDiffPage> = [];
 const NO_LOADS = new Map();
+const NO_FILES_VIEWED: Atom.Atom<AsyncResult.AsyncResult<PullRequestFilesViewedResult, never>> =
+  Atom.make(AsyncResult.initial<PullRequestFilesViewedResult, never>(false));
 
 /**
- * The pull request's diff, page by page as `loadMore` asks, parsed into review files. Like
- * apps/mobile's usePullRequestDiff without commit diffs or loading withheld files one by one.
+ * The pull request's (or single commit's) diff, page by page as `loadMore` asks, parsed into review
+ * files. Like apps/mobile's usePullRequestDiff without loading withheld files one by one.
  */
-export function usePullRequestDiff(params: PullRequestParams) {
-  const target = useMemo(() => pullRequestTarget(params), [params]);
+export function usePullRequestDiff(params: PullRequestDiffParams) {
+  const { environmentId, projectId, repository, number, host, commit } = params;
+  const trimmedCommit = commit?.trim() || undefined;
+  const prTarget = useMemo(
+    () =>
+      pullRequestTarget({
+        environmentId,
+        projectId,
+        repository,
+        number,
+        ...(host ? { host } : {}),
+      }),
+    [environmentId, host, number, projectId, repository],
+  );
+  const target = useMemo(
+    () =>
+      pullRequestDiffTarget({
+        environmentId,
+        projectId,
+        repository,
+        number,
+        ...(host ? { host } : {}),
+        ...(trimmedCommit ? { commit: trimmedCommit } : {}),
+      }),
+    [environmentId, host, number, projectId, repository, trimmedCommit],
+  );
   const key = JSON.stringify(target);
   const [state, setState] = useState<{
     readonly key: string;
@@ -78,8 +104,8 @@ export function usePullRequestDiff(params: PullRequestParams) {
     setState({ key, cursor: null, pages: NO_PAGES });
     appAtomRegistry.refresh(pullRequests.diff(target));
     // The viewed marks shown beside these files may predate the change being reloaded.
-    appAtomRegistry.refresh(pullRequests.filesViewed(target));
-  }, [key, target]);
+    if (!trimmedCommit) appAtomRegistry.refresh(pullRequests.filesViewed(prTarget));
+  }, [key, prTarget, target, trimmedCommit]);
   return useMemo(
     () => ({
       parsed,
@@ -112,7 +138,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const supported = Boolean(pr?.capabilities.viewedFiles);
   const allowed = useAtomValue(pullRequests.setFilesViewed.permissionAtom(target.environmentId));
-  const result = useAtomValue(pullRequests.filesViewed(target));
+  const result = useAtomValue(supported ? pullRequests.filesViewed(target) : NO_FILES_VIEWED);
   const server = supported ? AsyncResult.getOrElse(result, () => null) : null;
   const key = filesViewedReadsKey(target);
   const reads = useAtomValue(filesViewedReadsFamily(key));

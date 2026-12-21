@@ -23,6 +23,7 @@ import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import type { ReviewRenderableFile } from "../review/reviewModel.ts";
 import {
   pullRequestTarget,
+  type PullRequestDiffParams,
   usePullRequestDiff,
   usePullRequestFilesViewed,
   withoutTestFiles,
@@ -168,7 +169,7 @@ function Summary(props: { readonly text: string }) {
  * or popping between them keeps the same list.
  */
 export interface PullRequestFilesInspector {
-  readonly params: DetailRoutes["PullRequest"];
+  readonly params: PullRequestDiffParams;
   /** The diff's loaded pages, so a file the list shows is one the diff can scroll to. */
   readonly diff?: ReturnType<typeof usePullRequestDiff>;
   readonly selectedPath?: string | null;
@@ -190,9 +191,10 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
     useAtomValue(pullRequests.detail(pullRequestTarget(params))),
     () => null,
   );
+  const commit = params.commit?.trim() || undefined;
   const ownDiff = usePullRequestDiff(params);
   const diff = inspector?.diff ?? ownDiff;
-  const viewed = usePullRequestFilesViewed(params, detail);
+  const viewed = usePullRequestFilesViewed(params, commit ? null : detail);
   const [ownHideTests, setOwnHideTests] = useState(false);
   const hideTests = inspector?.hideTests ?? ownHideTests;
   const toggleHideTests = inspector?.onToggleHideTests ?? (() => setOwnHideTests((hide) => !hide));
@@ -313,7 +315,14 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
     <ActionsContext.Provider value={actions}>
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
-          {...(inspector === undefined ? {} : { title: { text: m(msg("Files changed")) } })}
+          {...(inspector === undefined
+            ? {}
+            : {
+                title: {
+                  text: m(msg("Files changed")),
+                  ...(commit ? { subtitle: commit.slice(0, 7) } : {}),
+                },
+              })}
           filters={{
             items: [
               {
