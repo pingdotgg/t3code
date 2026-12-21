@@ -251,6 +251,26 @@ export function selectRetainedTurnFoldAssistantIds(
   return retained;
 }
 
+const SUPERSEDED_NON_WORK_ITEM_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+  "system_notice",
+  "notification",
+  "handoff",
+  "fork",
+  "run_interrupt_request",
+  "run_interrupt_result",
+  "secret_request",
+  "feedback_request",
+  "handoff_request",
+  "link_request",
+]);
+
+/** Non-message turn items that count as work after a pre-steer reply in a superseded attempt. */
+export function turnItemCountsAsSupersededWork(
+  itemType: OrchestrationV2TurnItem["type"] | undefined,
+): boolean {
+  return itemType === undefined || !SUPERSEDED_NON_WORK_ITEM_TYPES.has(itemType);
+}
+
 export type SupersededAttemptOutputEntry<Id extends string = string> =
   | {
       readonly kind: "assistant";

@@ -3,6 +3,7 @@ export {
   selectRetainedSupersededAttemptAssistantIds,
   selectRetainedTurnFoldAssistantIds,
   selectTurnFoldSteerAnswerIds,
+  turnItemCountsAsSupersededWork,
   turnItemFoldReplyEntry,
   type SupersededAttemptOutputEntry,
   type TurnFoldReplyEntry,

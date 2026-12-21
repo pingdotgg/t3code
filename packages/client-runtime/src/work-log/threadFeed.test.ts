@@ -4,7 +4,9 @@ import {
   EnvironmentId,
   MessageId,
   RuntimeRequestId,
+  ContextHandoffId,
   NodeId,
+  PlanId,
   ProviderInstanceId,
   ProviderDriverKind,
   ProviderThreadId,
@@ -2104,6 +2106,317 @@ describe("buildThreadFeed", () => {
       }
     },
   );
+
+  it.each([
+    ["foreground todo_list before steer", "todo_list", 8, undefined, false],
+    ["background todo_list started before reply", "todo_list", 1, undefined, true],
+    ["late todo_list started after supersession", "todo_list", 11, undefined, true],
+    ["final_answer before foreground todo_list", "todo_list", 8, "final_answer", true],
+    ["foreground subagent before steer", "subagent", 8, undefined, false],
+    ["foreground proposed_plan before steer", "proposed_plan", 8, undefined, false],
+    ["handoff divider before steer", "handoff", 8, undefined, true],
+    ["run_interrupt_result before steer", "run_interrupt_result", 8, undefined, true],
+    ["deferredWork anchor covering reply ordinal", "deferred", 1, undefined, false],
+  ] as const)(
+    "matches web superseded retention on mobile for %s: retained=%s",
+    (_label, kind, second, phase, retained) => {
+      const at = (s: number) => `2026-06-20T00:00:${String(s).padStart(2, "0")}.000Z`;
+      const firstRootNodeId = NodeId.make("node-attempt-1");
+      const secondRootNodeId = NodeId.make("node-attempt-2");
+      const attempts = [
+        {
+          id: RunAttemptId.make("attempt-1"),
+          runId,
+          attemptOrdinal: 1,
+          rootNodeId: firstRootNodeId,
+          providerInstanceId: ProviderInstanceId.make("provider-instance-1"),
+          providerThreadId: ProviderThreadId.make("provider-thread-1"),
+          providerTurnId: null,
+          reason: "initial",
+          status: "superseded",
+          startedAt: DateTime.makeUnsafe(at(0)),
+          completedAt: DateTime.makeUnsafe(at(10)),
+        },
+        {
+          id: RunAttemptId.make("attempt-2"),
+          runId,
+          attemptOrdinal: 2,
+          rootNodeId: secondRootNodeId,
+          providerInstanceId: ProviderInstanceId.make("provider-instance-1"),
+          providerThreadId: ProviderThreadId.make("provider-thread-1"),
+          providerTurnId: null,
+          reason: "steering_restart",
+          status: "completed",
+          startedAt: DateTime.makeUnsafe(at(10)),
+          completedAt: DateTime.makeUnsafe(at(14)),
+        },
+      ] satisfies ReadonlyArray<OrchestrationV2RunAttempt>;
+
+      const trailingItem = (): OrchestrationV2TurnItem => {
+        const ts = DateTime.makeUnsafe(at(second));
+        const base = {
+          id: TurnItemId.make("item-extra"),
+          threadId,
+          runId,
+          nodeId: firstRootNodeId,
+          ordinal: kind === "deferred" ? 1 : 3,
+          providerThreadId: ProviderThreadId.make("provider-thread-1"),
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          status: "completed" as const,
+          startedAt: ts,
+          updatedAt: ts,
+          completedAt: ts,
+          title: null,
+        };
+        switch (kind) {
+          case "todo_list":
+            return {
+              ...base,
+              type: "todo_list",
+              planId: PlanId.make("plan-1"),
+              steps: [{ id: "step-1", text: "Check tests", status: "running" }],
+            };
+          case "subagent":
+            return {
+              ...base,
+              type: "subagent",
+              subagentId: NodeId.make("sub-1"),
+              origin: "app_owned",
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: ProviderInstanceId.make("provider-instance-1"),
+              childThreadId: ThreadId.make("child-1"),
+              prompt: "Check",
+              result: "Done",
+            };
+          case "proposed_plan":
+            return {
+              ...base,
+              type: "proposed_plan",
+              planId: PlanId.make("plan-2"),
+              markdown: "# Plan",
+              streaming: false,
+            };
+          case "handoff":
+            return {
+              ...base,
+              type: "handoff",
+              contextHandoffId: ContextHandoffId.make("handoff-1"),
+              fromProviderThreadIds: [ProviderThreadId.make("provider-thread-1")],
+              toProviderThreadId: ProviderThreadId.make("provider-thread-2"),
+              fromProviderInstanceIds: [ProviderInstanceId.make("provider-instance-1")],
+              toProviderInstanceId: ProviderInstanceId.make("provider-instance-1"),
+              strategy: "delta_since_target_last_seen",
+            };
+          case "run_interrupt_result":
+            return {
+              ...base,
+              type: "run_interrupt_result",
+              message: "Interrupted by steer",
+            };
+          case "deferred":
+            return {
+              ...command(at(1)),
+              id: TurnItemId.make("item-extra"),
+              nodeId: firstRootNodeId,
+              ordinal: 1,
+              deferredWork: { cursor: "old-work", itemCount: 200, lastOrdinal: 200 },
+            };
+        }
+      };
+      const oldReplyItem: OrchestrationV2TurnItem = {
+        ...assistantMessage(at(4)),
+        id: TurnItemId.make("item-old-reply"),
+        messageId: MessageId.make("old-reply"),
+        nodeId: firstRootNodeId,
+        ordinal: 2,
+        text: "Short answer.",
+        ...(phase === undefined ? {} : { phase }),
+      };
+      const items: OrchestrationV2TurnItem[] = [
+        { ...userMessage(at(0)), nodeId: firstRootNodeId, ordinal: 0 },
+        ...(kind === "deferred"
+          ? [trailingItem(), oldReplyItem]
+          : [
+              {
+                ...command(at(1)),
+                id: TurnItemId.make("item-initial-work"),
+                nodeId: firstRootNodeId,
+                ordinal: 1,
+              },
+              oldReplyItem,
+              trailingItem(),
+            ]),
+        {
+          ...userMessage(at(10)),
+          id: TurnItemId.make("item-steer"),
+          messageId: MessageId.make("steer"),
+          inputIntent: "steer",
+          nodeId: secondRootNodeId,
+          ordinal: 4,
+        },
+        {
+          ...assistantMessage(at(14)),
+          id: TurnItemId.make("item-new-reply"),
+          messageId: MessageId.make("new-reply"),
+          nodeId: secondRootNodeId,
+          ordinal: 5,
+          text: "Final answer.",
+        },
+      ];
+      const feed = buildThreadFeed(
+        items.map((item, index) => projected(item, index)),
+        { attempts },
+      );
+      expect(
+        feed.some(
+          (entry) =>
+            entry.type === "activity-group" &&
+            entry.activities.some((activity) => activity.projectedItem.item.type === "todo_list"),
+        ),
+      ).toBe(false);
+      for (const visibility of ["showAll", "hideSuccessful", "hideAll", "zen"] as const) {
+        const presented = deriveThreadFeedPresentation(
+          feed,
+          { runId, status: "completed", startedAt: at(0), completedAt: at(14) },
+          new Set(),
+          new Set(),
+          null,
+          false,
+          undefined,
+          { toolCallVisibility: visibility, revealedMessageId: null },
+        );
+        expect(
+          presented.some((row) => row.type === "message" && row.message.id === "old-reply"),
+        ).toBe(retained);
+      }
+    },
+  );
+
+  it("ignores trailing settled whitespace-only assistant items when retaining pre-steer replies on mobile", () => {
+    const at = (s: number) => `2026-06-20T00:00:${String(s).padStart(2, "0")}.000Z`;
+    const firstRootNodeId = NodeId.make("node-attempt-1");
+    const secondRootNodeId = NodeId.make("node-attempt-2");
+    const attempts = [
+      {
+        id: RunAttemptId.make("attempt-1"),
+        runId,
+        attemptOrdinal: 1,
+        rootNodeId: firstRootNodeId,
+        providerInstanceId: ProviderInstanceId.make("provider-instance-1"),
+        providerThreadId: ProviderThreadId.make("provider-thread-1"),
+        providerTurnId: null,
+        reason: "initial",
+        status: "superseded",
+        startedAt: DateTime.makeUnsafe(at(0)),
+        completedAt: DateTime.makeUnsafe(at(10)),
+      },
+      {
+        id: RunAttemptId.make("attempt-2"),
+        runId,
+        attemptOrdinal: 2,
+        rootNodeId: secondRootNodeId,
+        providerInstanceId: ProviderInstanceId.make("provider-instance-1"),
+        providerThreadId: ProviderThreadId.make("provider-thread-1"),
+        providerTurnId: null,
+        reason: "steering_restart",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(10)),
+        completedAt: DateTime.makeUnsafe(at(14)),
+      },
+    ] satisfies ReadonlyArray<OrchestrationV2RunAttempt>;
+
+    for (const status of ["completed", "interrupted"] as const) {
+      const baseFeed = buildThreadFeed(
+        [
+          projected({ ...userMessage(at(0)), nodeId: firstRootNodeId, ordinal: 0 }, 0),
+          projected(
+            {
+              ...assistantMessage(at(4)),
+              id: TurnItemId.make("item-old-reply"),
+              messageId: MessageId.make("old-reply"),
+              nodeId: firstRootNodeId,
+              ordinal: 1,
+              text: "Short answer.",
+            },
+            1,
+          ),
+          projected(
+            {
+              ...userMessage(at(10)),
+              id: TurnItemId.make("item-steer"),
+              messageId: MessageId.make("steer"),
+              inputIntent: "steer",
+              nodeId: secondRootNodeId,
+              ordinal: 3,
+            },
+            2,
+          ),
+          projected(
+            {
+              ...assistantMessage(at(14)),
+              id: TurnItemId.make("item-new-reply"),
+              messageId: MessageId.make("new-reply"),
+              nodeId: secondRootNodeId,
+              ordinal: 4,
+              text: "Final answer.",
+            },
+            3,
+          ),
+        ],
+        { attempts },
+      );
+      const blankItem: OrchestrationV2TurnItem = {
+        ...assistantMessage(at(6)),
+        id: TurnItemId.make(`item-blank-${status}`),
+        messageId: MessageId.make(`blank-${status}`),
+        nodeId: firstRootNodeId,
+        ordinal: 2,
+        status,
+        completedAt: status === "completed" ? DateTime.makeUnsafe(at(6)) : null,
+        text: "   \n\t ",
+      };
+      const blankEntry: ThreadFeedEntry = {
+        type: "message",
+        id: blankItem.messageId,
+        createdAt: at(6),
+        message: {
+          id: blankItem.messageId,
+          role: "assistant",
+          text: blankItem.text,
+          attachments: [],
+          runId,
+          streaming: false,
+          visibility: "local",
+          sourceThreadId: threadId,
+          createdAt: at(6),
+          updatedAt: at(6),
+          attempt: attempts[0]!,
+          projectedItem: projected(blankItem, 99),
+        },
+      };
+      const spliced = [baseFeed[0]!, baseFeed[1]!, blankEntry, ...baseFeed.slice(2)];
+      for (const visibility of ["showAll", "hideAll", "zen"] as const) {
+        const presented = deriveThreadFeedPresentation(
+          spliced,
+          { runId, status: "completed", startedAt: at(0), completedAt: at(14) },
+          new Set(),
+          new Set(),
+          null,
+          false,
+          undefined,
+          { toolCallVisibility: visibility, revealedMessageId: null },
+        );
+        expect(
+          presented.some((row) => row.type === "message" && row.message.id === "old-reply"),
+        ).toBe(true);
+        expect(
+          presented.some((row) => row.type === "message" && row.message.id === blankItem.messageId),
+        ).toBe(false);
+      }
+    }
+  });
 });
 
 describe("retained v2 feed presentation", () => {

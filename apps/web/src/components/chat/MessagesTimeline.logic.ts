@@ -3,6 +3,7 @@ import { type M, mSource, msg, plural, part } from "gt-react";
 import {
   selectRetainedSupersededAttemptAssistantIds,
   selectRetainedTurnFoldAssistantIds,
+  turnItemCountsAsSupersededWork,
   turnItemFoldReplyEntry,
   type SupersededAttemptOutputEntry,
   type TurnFoldReplyEntry,
@@ -877,7 +878,7 @@ function retainedAssistantReplyEntryIds(
   const outputEntries: SupersededAttemptOutputEntry<string>[] = [];
   for (const entry of timelineEntries) {
     if (entry.kind === "message") {
-      if (entry.message.role !== "assistant") continue;
+      if (entry.message.role !== "assistant" || isBlankSettledReply(entry.message)) continue;
       const item =
         entry.projectedItem?.item.type === "assistant_message"
           ? entry.projectedItem.item
@@ -899,12 +900,20 @@ function retainedAssistantReplyEntryIds(
         ordinal: item?.ordinal,
       });
     } else if (
-      entry.kind === "work" &&
       entry.attempt?.status === "superseded" &&
-      entry.entry.itemType !== "system_notice" &&
-      entry.entry.itemType !== "notification"
+      ((entry.kind === "work" &&
+        turnItemCountsAsSupersededWork(
+          entry.entry.itemType ?? entry.entry.projectedItem?.item.type,
+        )) ||
+        (entry.kind === "event" && turnItemCountsAsSupersededWork(entry.projectedItem.item.type)) ||
+        entry.kind === "proposed-plan")
     ) {
-      const item = entry.entry.projectedItem?.item;
+      const item =
+        entry.kind === "work"
+          ? entry.entry.projectedItem?.item
+          : entry.kind === "event"
+            ? entry.projectedItem.item
+            : undefined;
       outputEntries.push({
         kind: "work",
         attemptId: entry.attempt.id,
@@ -912,7 +921,7 @@ function retainedAssistantReplyEntryIds(
         attemptCompletedAt: entry.attempt.completedAt,
         startedAt: item?.startedAt,
         createdAt: entry.createdAt,
-        ordinal: item?.ordinal,
+        ordinal: entry.kind === "proposed-plan" ? entry.historyOrdinal : item?.ordinal,
         hasDeferredWork: item?.deferredWork !== undefined,
         deferredWorkLastOrdinal: item?.deferredWork?.lastOrdinal,
       });

@@ -5,6 +5,7 @@ import { linkRequestTargetName } from "../linkRequest.ts";
 import {
   selectRetainedSupersededAttemptAssistantIds,
   selectRetainedTurnFoldAssistantIds,
+  turnItemCountsAsSupersededWork,
   turnItemFoldReplyEntry,
   type SupersededAttemptOutputEntry,
   type TurnFoldReplyEntry,
@@ -185,6 +186,11 @@ export interface LocalThreadMessage {
   readonly updatedAt: string;
 }
 
+type HiddenSupersededWork = Extract<
+  SupersededAttemptOutputEntry<MessageId>,
+  { readonly kind: "work" }
+>;
+
 type RawThreadFeedEntry = (
   | {
       readonly type: "message";
@@ -233,11 +239,18 @@ type RawThreadFeedEntry = (
       readonly revision: string;
       readonly app: McpAppReference;
     }
+  | {
+      readonly type: "hidden-superseded-work";
+      readonly createdAt: string;
+      readonly work: HiddenSupersededWork;
+    }
 ) & { readonly historyEndOrdinal?: number | undefined };
 
 export type ThreadFeedEntry = ThreadFeedEntryContent & {
   readonly continuesWorkLog?: boolean;
   readonly historyEndOrdinal?: number | undefined;
+  readonly supersededHiddenWorkBefore?: ReadonlyArray<HiddenSupersededWork> | undefined;
+  readonly supersededHiddenWorkAfter?: ReadonlyArray<HiddenSupersededWork> | undefined;
 };
 
 export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | undefined {
@@ -1256,10 +1269,15 @@ function groupAdjacentActivities(
   childrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>,
   activeAttemptId: RunAttemptId | undefined,
   onRestart?: (entryIndex: number, groupedLength: number) => void,
-): ThreadFeedEntry[] {
+): {
+  readonly grouped: ThreadFeedEntry[];
+  readonly leadingHiddenWork: ReadonlyArray<HiddenSupersededWork>;
+} {
   const grouped: ThreadFeedEntry[] = [];
+  const leadingHiddenWork: HiddenSupersededWork[] = [];
   let firstActivityEntry: Extract<RawThreadFeedEntry, { readonly type: "activity" }> | null = null;
   let openGroupActivities: ThreadFeedActivity[] = [];
+  let openGroupHiddenWork: HiddenSupersededWork[] = [];
   const flushGroup = () => {
     if (firstActivityEntry === null) return;
     const cached = activityGroupsCache.get(firstActivityEntry.activity);
@@ -1280,12 +1298,34 @@ function groupAdjacentActivities(
       activityGroupsCache.set(firstActivityEntry.activity, group);
       grouped.push(group);
     }
+    if (openGroupHiddenWork.length > 0) {
+      grouped[grouped.length - 1] = {
+        ...grouped[grouped.length - 1]!,
+        supersededHiddenWorkAfter: openGroupHiddenWork,
+      };
+      openGroupHiddenWork = [];
+    }
     firstActivityEntry = null;
     openGroupActivities = [];
   };
 
   for (let entryIndex = 0; entryIndex < entries.length; entryIndex += 1) {
     const entry = entries[entryIndex]!;
+    if (entry.type === "hidden-superseded-work") {
+      if (firstActivityEntry !== null) {
+        openGroupHiddenWork.push(entry.work);
+      } else if (grouped.length > 0) {
+        const last = grouped[grouped.length - 1]!;
+        grouped[grouped.length - 1] = {
+          ...last,
+          supersededHiddenWorkAfter: [...(last.supersededHiddenWorkAfter ?? []), entry.work],
+        };
+        onRestart?.(entryIndex, grouped.length);
+      } else {
+        leadingHiddenWork.push(entry.work);
+      }
+      continue;
+    }
     if (entry.type === "activity") {
       const item = entry.activity.projectedItem.item;
       if (
@@ -1345,7 +1385,7 @@ function groupAdjacentActivities(
     }
   }
   flushGroup();
-  return grouped;
+  return { grouped, leadingHiddenWork };
 }
 
 function computeElapsedMs(startIso: string, endIso: string): number | null {
@@ -1521,13 +1561,28 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
     : null;
 }
 
+function isBlankSettledFeedReply(message: ThreadFeedMessage): boolean {
+  return (
+    message.role === "assistant" &&
+    !message.streaming &&
+    message.attachments.length === 0 &&
+    !/\S/.test(message.text)
+  );
+}
+
 function retainedFeedAssistantReplyIds(
   feed: ReadonlyArray<ThreadFeedEntry>,
 ): ReadonlySet<MessageId> {
   const outputEntries: SupersededAttemptOutputEntry<MessageId>[] = [];
   for (const entry of feed) {
-    if (entry.type === "message") {
-      if (entry.message.role !== "assistant") continue;
+    if (entry.supersededHiddenWorkBefore !== undefined) {
+      outputEntries.push(...entry.supersededHiddenWorkBefore);
+    }
+    if (
+      entry.type === "message" &&
+      entry.message.role === "assistant" &&
+      !isBlankSettledFeedReply(entry.message)
+    ) {
       const item =
         entry.message.projectedItem?.item.type === "assistant_message"
           ? entry.message.projectedItem.item
@@ -1551,14 +1606,13 @@ function retainedFeedAssistantReplyIds(
     } else if (entry.type === "activity-group") {
       for (const activity of entry.activities) {
         const attempt = activity.attempt;
+        const item = activity.projectedItem.item;
         if (
           attempt?.status !== "superseded" ||
-          activity.workEntry.itemType === "system_notice" ||
-          activity.workEntry.itemType === "notification"
+          !turnItemCountsAsSupersededWork(activity.workEntry.itemType ?? item.type)
         ) {
           continue;
         }
-        const item = activity.projectedItem.item;
         outputEntries.push({
           kind: "work",
           attemptId: attempt.id,
@@ -1572,12 +1626,16 @@ function retainedFeedAssistantReplyIds(
         });
       }
     }
+    if (entry.supersededHiddenWorkAfter !== undefined) {
+      outputEntries.push(...entry.supersededHiddenWorkAfter);
+    }
   }
   return selectRetainedSupersededAttemptAssistantIds(outputEntries);
 }
 
 function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyEntry[] {
   if (entry.type === "message" && entry.message.role === "assistant") {
+    if (isBlankSettledFeedReply(entry.message)) return [];
     const assistantItem =
       entry.message.projectedItem?.item.type === "assistant_message"
         ? entry.message.projectedItem.item
@@ -3519,7 +3577,30 @@ export function buildThreadFeed(
     const row: ThreadHistoryRow = visibleTurnItems[index]!;
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork && !row.workAnchorId) continue;
-    if (item.type === "todo_list" || item.type === "checkpoint") continue;
+    if (item.type === "checkpoint") continue;
+    if (item.type === "todo_list") {
+      const attempt = resolveAttempt(item);
+      if (attempt?.status === "superseded") {
+        const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
+        entries.push({
+          type: "hidden-superseded-work",
+          createdAt,
+          work: {
+            kind: "work",
+            attemptId: attempt.id,
+            attemptStatus: attempt.status,
+            attemptCompletedAt: attempt.completedAt,
+            startedAt: item.startedAt,
+            createdAt,
+            ordinal: item.ordinal,
+            hasDeferredWork: item.deferredWork !== undefined,
+            deferredWorkLastOrdinal: item.deferredWork?.lastOrdinal,
+          },
+        });
+        entryRows.push(index);
+      }
+      continue;
+    }
     if (turnItemIsWithdrawnReply(item)) continue;
     if (
       item.type === "user_message" &&
@@ -3712,19 +3793,48 @@ export function buildThreadFeed(
       else entries.splice(insertionIndex, 0, entry);
     }
   }
-  const grouped = groupAdjacentActivities(
+  const { grouped, leadingHiddenWork } = groupAdjacentActivities(
     entries,
     delegatedChildrenByRun,
     options?.attempts?.findLast((attempt) => attempt.status === "running")?.id,
     // Anchored messages shift entries away from their rows; such a build is not reused.
     anchoredMessages.length > 0
       ? undefined
-      : (entryIndex, groupedLength) =>
-          restarts.push({
-            row: entryRows[entryIndex]! + 1,
-            feedLength: prefix.length + groupedLength,
-          }),
+      : (entryIndex, groupedLength) => {
+          const row = entryRows[entryIndex]! + 1;
+          const feedLength = prefix.length + groupedLength;
+          const last = restarts.at(-1);
+          if (last !== undefined && last.feedLength === feedLength) {
+            restarts[restarts.length - 1] = { row, feedLength };
+          } else {
+            restarts.push({ row, feedLength });
+          }
+        },
   );
+  if (leadingHiddenWork.length > 0) {
+    if (prefix.length > 0) {
+      const last = prefix[prefix.length - 1]!;
+      prefix[prefix.length - 1] = {
+        ...last,
+        supersededHiddenWorkAfter: [
+          ...(last.supersededHiddenWorkAfter ?? []),
+          ...leadingHiddenWork,
+        ],
+      };
+      if (restarts.at(-1)?.feedLength === prefix.length) {
+        restarts.pop();
+      }
+    } else if (grouped.length > 0) {
+      const first = grouped[0]!;
+      grouped[0] = {
+        ...first,
+        supersededHiddenWorkBefore: [
+          ...leadingHiddenWork,
+          ...(first.supersededHiddenWorkBefore ?? []),
+        ],
+      };
+    }
+  }
   const feed = prefix.length === 0 ? grouped : prefix.concat(grouped);
   if (cache) {
     cache.feedBuild =

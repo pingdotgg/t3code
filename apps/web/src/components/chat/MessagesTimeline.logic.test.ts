@@ -2013,6 +2013,190 @@ describe("v2 run and attempt history", () => {
         }
       },
     );
+
+    it.each([
+      [
+        "foreground subagent event",
+        {
+          id: "subagent-entry",
+          kind: "event" as const,
+          createdAt: at(8),
+          attempt: supersededAttempt,
+          projectedItem: {
+            item: {
+              type: "subagent",
+              startedAt: DateTime.makeUnsafe(at(8)),
+              ordinal: 3,
+              status: "completed",
+            },
+          } as never,
+        },
+        false,
+      ],
+      [
+        "background subagent event started before reply",
+        {
+          id: "subagent-bg-entry",
+          kind: "event" as const,
+          createdAt: at(1),
+          attempt: supersededAttempt,
+          projectedItem: {
+            item: {
+              type: "subagent",
+              startedAt: DateTime.makeUnsafe(at(1)),
+              ordinal: 3,
+              status: "completed",
+            },
+          } as never,
+        },
+        true,
+      ],
+      [
+        "foreground proposed plan",
+        {
+          id: "plan-entry",
+          kind: "proposed-plan" as const,
+          createdAt: at(8),
+          historyOrdinal: 3,
+          attempt: supersededAttempt,
+          proposedPlan: {
+            id: "plan-1" as never,
+            runId,
+            planMarkdown: "# Plan",
+            status: "active" as const,
+            createdAt: at(8),
+            updatedAt: at(8),
+          },
+        },
+        false,
+      ],
+      [
+        "interrupt result event",
+        {
+          id: "interrupt-entry",
+          kind: "event" as const,
+          createdAt: at(8),
+          attempt: supersededAttempt,
+          projectedItem: {
+            item: {
+              type: "run_interrupt_result",
+              startedAt: DateTime.makeUnsafe(at(8)),
+              ordinal: 3,
+              status: "completed",
+            },
+          } as never,
+        },
+        true,
+      ],
+      [
+        "trailing completed whitespace-only assistant item",
+        {
+          id: "blank-completed-entry",
+          kind: "message" as const,
+          createdAt: at(6),
+          attempt: supersededAttempt,
+          message: {
+            id: MessageId.make("blank-completed-entry"),
+            role: "assistant" as const,
+            text: "   ",
+            runId,
+            createdAt: at(6),
+            updatedAt: at(6),
+            streaming: false,
+          },
+          projectedItem: {
+            item: {
+              type: "assistant_message",
+              status: "completed",
+              completedAt: DateTime.makeUnsafe(at(6)),
+            },
+          } as never,
+        },
+        true,
+      ],
+      [
+        "trailing interrupted whitespace-only assistant item",
+        {
+          id: "blank-interrupted-entry",
+          kind: "message" as const,
+          createdAt: at(6),
+          attempt: supersededAttempt,
+          message: {
+            id: MessageId.make("blank-interrupted-entry"),
+            role: "assistant" as const,
+            text: "\n\t ",
+            runId,
+            createdAt: at(6),
+            updatedAt: at(6),
+            streaming: false,
+          },
+          projectedItem: {
+            item: {
+              type: "assistant_message",
+              status: "interrupted",
+              completedAt: null,
+            },
+          } as never,
+        },
+        true,
+      ],
+    ] as const)(
+      "classifies %s after a superseded reply consistently: retained=%s",
+      (_label, trailingEntry, retained) => {
+        for (const visibility of ["showAll", "hideAll", "zen"] as const) {
+          const rows = deriveMessagesTimelineRows({
+            toolCallVisibility: visibility,
+            timelineEntries: [
+              {
+                id: "prompt-entry",
+                kind: "message",
+                createdAt: at(0),
+                attempt: supersededAttempt,
+                message: {
+                  id: MessageId.make("prompt-entry"),
+                  role: "user",
+                  text: "Start",
+                  runId,
+                  inputIntent: "turn_start",
+                  createdAt: at(0),
+                  updatedAt: at(0),
+                  streaming: false,
+                },
+              },
+              assistantEntry("old-reply-entry", supersededAttempt, 4),
+              trailingEntry,
+              {
+                id: "steer-user-entry",
+                kind: "message",
+                createdAt: at(10),
+                attempt: nextAttempt,
+                message: {
+                  id: MessageId.make("steer-user-entry"),
+                  role: "user",
+                  text: "Pivot",
+                  runId,
+                  inputIntent: "steer",
+                  createdAt: at(10),
+                  updatedAt: at(10),
+                  streaming: false,
+                },
+              },
+              assistantEntry("new-reply-entry", nextAttempt, 14),
+            ],
+            latestRun: {
+              runId,
+              status: "completed",
+              startedAt: at(0),
+              completedAt: at(14),
+            },
+            isWorking: false,
+            turnDiffSummaries: [],
+            supportsConversationRollback: false,
+          });
+          expect(rows.some((row) => row.id === "old-reply-entry")).toBe(retained);
+        }
+      },
+    );
   });
 
   it.each([
