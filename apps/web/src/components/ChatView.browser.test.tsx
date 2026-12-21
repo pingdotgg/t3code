@@ -1517,7 +1517,7 @@ it("dragging a timeline selection downward across the composer does not select p
 
   // Selecting inside the composer itself still works after the timeline drag finishes.
   await userEvent.click(editor);
-  await userEvent.keyboard("{Meta>}a{/Meta}");
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
   expect(window.getSelection()?.toString()).toContain("unsent draft text");
   window.getSelection()?.removeAllRanges();
 });
