@@ -3,6 +3,7 @@ import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import { useMessages, msg } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -32,7 +33,11 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const running = useRef(0);
   const waiting = useRef<Array<() => void>>([]);
 
-  const startRequest = (directoryPath: string, refresh: boolean): Promise<void> => {
+  const startRequest = (
+    directoryPath: string,
+    refresh: boolean,
+    readAgain = false,
+  ): Promise<void> => {
     loaded.current.add(directoryPath);
     requested.current.add(directoryPath);
     stale.current.delete(directoryPath);
@@ -58,6 +63,8 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
       .then((result) => {
         // A request is dropped from `requests` when its folder disappears, so its read is stale.
         if (!active.current || !result || requests.current.get(directoryPath) !== request) return;
+        // Queued while this request is registered, so it shares a refresh already waiting on it.
+        if (readAgain) void load(directoryPath, true);
         if (result._tag === "Success") {
           const children = result.value.entries.filter(
             (entry) =>
@@ -167,11 +174,26 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the root directory read on mount and marks the hook inactive so late reads are ignored
   useEffect(() => {
     active.current = true;
-    if (!requests.current.has("") && !loaded.current.has("")) void startRequest("", false);
+    if (!requests.current.has("") && !loaded.current.has("")) {
+      const root = projectEnvironment.listEntries({
+        environmentId,
+        input: { cwd, directoryPath: "" },
+      });
+      // This read joins a root listing already in flight, as one a closed explorer left behind,
+      // which may predate the latest workspace mutation, so one fresh read follows it.
+      const joined = Option.exists(
+        appAtomRegistry
+          .getNodes()
+          .get(root.initialValueTarget ?? root)
+          ?.valueOption() ?? Option.none(),
+        (result) => result.waiting,
+      );
+      void startRequest("", false, joined);
+    }
     return () => {
       active.current = false;
     };
-  }, [startRequest]);
+  }, [cwd, environmentId, startRequest]);
 
   // A folder read fails at once while its environment is unreachable; read it again once a new
   // session is up rather than leaving the error until someone retries by hand.

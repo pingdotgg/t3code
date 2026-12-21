@@ -214,3 +214,19 @@ it("reads a folder that failed while unreachable again once a new session is up"
   });
   await expect.element(screen.getByText("README.md")).toBeInTheDocument();
 });
+
+it("reads the root again when a new explorer joins a listing a closed one left pending", async () => {
+  const state = setup();
+  // The hook probe does not navigate.
+  await using screen = await render(<state.Probe key="closed" />, { router: false });
+  await screen.rerender(<state.Probe key="reopened" />);
+  expect(state.calls).toHaveLength(1);
+
+  await state.settle(0);
+  expect(state.calls).toHaveLength(2);
+  const entry = { path: "new.ts", kind: "file" } as const;
+  await state.settle(1, [entry]);
+  expect(state.calls).toHaveLength(2);
+  expect(state.view.entries).toEqual([entry]);
+  expect(state.view.isPending).toBe(false);
+});
