@@ -54,6 +54,7 @@ import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { abortComposerDraftOperations } from "../../state/composerDraftOperations";
 import {
   appendComposerDraftAttachments,
   type ComposerDraftInsertion,
@@ -659,6 +660,10 @@ export function NewTaskFlowProvider(
     const target = { environmentId: project.environmentId, projectId: project.id };
     const current = readFlow().draftKey;
     if (current !== null && isNewTaskDraftKey(current)) {
+      const currentEnvironmentId = getComposerDraftSnapshot(current).project?.environmentId;
+      if (currentEnvironmentId !== undefined && currentEnvironmentId !== project.environmentId) {
+        abortComposerDraftOperations(current);
+      }
       retargetNewTaskDraft(current, target, options);
       return current;
     }
@@ -682,7 +687,7 @@ export function NewTaskFlowProvider(
   };
 
   const selectEnvironment = (environmentId: EnvironmentId) => {
-    if (isCrossEnvironmentSecuredDraft(environmentId)) {
+    if (latestSwitchRef.current !== null || isCrossEnvironmentSecuredDraft(environmentId)) {
       return;
     }
     const match = resolveEnvironmentProjectMatch(
@@ -738,6 +743,9 @@ export function NewTaskFlowProvider(
       latestSwitchRef.current = null;
       setSwitchingToEnvironmentId(null);
       return true;
+    }
+    if (latestSwitchRef.current !== null) {
+      return false;
     }
     if (isCrossEnvironmentSecuredDraft(environmentId)) {
       latestSwitchRef.current = null;

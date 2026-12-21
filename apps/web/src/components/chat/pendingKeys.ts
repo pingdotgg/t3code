@@ -100,7 +100,6 @@ export function usePastedSecretSaveQueue<InsertAt>({
     readonly targetKey: string;
     readonly insertAt?: InsertAt;
   } | null>(null);
-  const secureKeysRef = useRef<(pending?: Keys, insertAt?: InsertAt) => void>(() => {});
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drop queued secret saves for a previous draft after switching threads
   useLayoutEffect(() => {
@@ -109,32 +108,69 @@ export function usePastedSecretSaveQueue<InsertAt>({
     }
   }, [targetKey]);
 
-  const secureKeys = (pending: Keys = getPendingKeys(targetKey), insertAt?: InsertAt) => {
-    if (!canSave) return;
-    const draftKey = targetKey;
-    if (savingRef.current) {
-      queuedSave.current =
-        insertAt === undefined ? { targetKey: draftKey } : { targetKey: draftKey, insertAt };
-      return;
-    }
+  const readLatest = useStableCallback(() => ({
+    targetKey,
+    canSave,
+    onBegin,
+    onEnd,
+    runSave,
+  }));
+
+  function runAttempt(
+    draftKey: string,
+    pending: Keys,
+    insertAt: InsertAt | undefined,
+    begin: ((targetKey: string) => void) | undefined,
+    end: ((targetKey: string) => void) | undefined,
+    save: (pending: Keys, insertAt?: InsertAt) => Promise<void>,
+  ) {
     savingRef.current = true;
     setSavingKeysTargetKey(draftKey);
-    onBegin?.(draftKey);
-    void runSave(pending, insertAt).finally(() => {
-      onEnd?.(draftKey);
-      savingRef.current = false;
-      setSavingKeysTargetKey((current) => (current === draftKey ? null : current));
-      const queued = queuedSave.current;
-      queuedSave.current = null;
-      if (queued !== null && isMountedRef.current && queued.targetKey === targetKeyRef.current) {
-        secureKeysRef.current(getPendingKeys(queued.targetKey), queued.insertAt);
+    let began = false;
+    const finish = () => {
+      try {
+        if (began) end?.(draftKey);
+      } finally {
+        savingRef.current = false;
+        setSavingKeysTargetKey((current) => (current === draftKey ? null : current));
+        const queued = queuedSave.current;
+        queuedSave.current = null;
+        if (queued !== null && isMountedRef.current && queued.targetKey === targetKeyRef.current) {
+          const latest = readLatest();
+          const nextPending = getPendingKeys(queued.targetKey);
+          if (latest.canSave && nextPending.length > 0 && latest.targetKey === queued.targetKey) {
+            runAttempt(
+              queued.targetKey,
+              nextPending,
+              queued.insertAt,
+              latest.onBegin,
+              latest.onEnd,
+              latest.runSave,
+            );
+          }
+        }
       }
-    });
+    };
+    let promise: Promise<void>;
+    try {
+      begin?.(draftKey);
+      began = true;
+      promise = save(pending, insertAt);
+    } catch {
+      finish();
+      return;
+    }
+    void promise.catch(() => {}).finally(finish);
+  }
+
+  const secureKeys = (pending: Keys = getPendingKeys(targetKey), insertAt?: InsertAt) => {
+    if (!canSave || pending.length === 0) return;
+    if (savingRef.current) {
+      queuedSave.current = insertAt === undefined ? { targetKey } : { targetKey, insertAt };
+      return;
+    }
+    runAttempt(targetKey, pending, insertAt, onBegin, onEnd, runSave);
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the latest handler so queued saves after a draft switch run with the new closure
-  useLayoutEffect(() => {
-    secureKeysRef.current = secureKeys;
-  });
   const secureKeysStable = useStableCallback(secureKeys);
 
   return { savingKeys, secureKeys, secureKeysStable };

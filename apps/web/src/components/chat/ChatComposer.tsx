@@ -4148,8 +4148,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     canSave: canStorePastedSecrets && !duplicateNames,
     isMountedRef: composerMountedRef,
     targetKeyRef: attachmentTargetKeyRef,
-    onBegin: pendingDraftWork.begin,
-    onEnd: pendingDraftWork.end,
+    onBegin: (draftKey) => pendingDraftWork.begin(draftKey),
+    onEnd: (draftKey) => pendingDraftWork.end(draftKey),
     runSave: saveKeys,
   });
   const openAddSecret = useStableCallback(() =>

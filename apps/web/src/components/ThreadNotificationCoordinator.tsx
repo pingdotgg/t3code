@@ -791,9 +791,7 @@ export function startThreadNotifications(
     );
     const groups = buildSidebarProjectSnapshots(
       {
-        projects: registry
-          .get(environmentProjects.projectsAtom)
-          .filter((project) => !excludedEnvironmentIds.has(project.environmentId)),
+        projects: registry.get(environmentProjects.projectsAtom),
         excludedEnvironmentIds,
         settings,
         groupScratchProjects: true,

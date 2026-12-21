@@ -3,6 +3,7 @@ import { act } from "react";
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import { EnvironmentId, ProjectId, WorkspaceRootId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
@@ -30,6 +31,26 @@ const scratch = project("scratch", "/scratch");
 const harness = vi.hoisted(() => ({
   platform: process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios",
   projects: undefined as readonly EnvironmentProject[] | undefined,
+  projectScopes: undefined as
+    | ReadonlyArray<{
+        key: string;
+        title: string;
+        representative: EnvironmentProject;
+        projects: readonly EnvironmentProject[];
+        projectRefs: readonly [];
+        pinned: boolean;
+        archived: boolean;
+      }>
+    | undefined,
+  selectedEnvironmentId: undefined as EnvironmentId | undefined,
+  hasSecuredKeys: false,
+  routeDraft: {
+    text: "",
+    attachments: [] as const,
+    project: undefined as
+      | { readonly environmentId: EnvironmentId; readonly projectId: ProjectId }
+      | undefined,
+  },
   multiRepositoryWorkspaces: false,
   canOperate: true,
   setProject: vi.fn(),
@@ -165,7 +186,10 @@ vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: string) =>
     command === "create" ? harness.createProject : harness.openScratch,
 }));
-vi.mock("../../state/use-composer-drafts", () => ({ retargetSavedNewTaskDraft: vi.fn() }));
+vi.mock("../../state/use-composer-drafts", () => ({
+  retargetSavedNewTaskDraft: vi.fn(),
+  useComposerDraft: () => harness.routeDraft,
+}));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   useRemoteConnectionStatus: () => ({
     connectedEnvironments: [
@@ -189,7 +213,7 @@ vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
 }));
 vi.mock("./new-task-flow-provider", () => ({
   useNewTaskFlow: () => ({
-    projectScopes: [
+    projectScopes: harness.projectScopes ?? [
       {
         key: "app",
         title: "app",
@@ -200,7 +224,8 @@ vi.mock("./new-task-flow-provider", () => ({
         archived: false,
       },
     ],
-    selectedEnvironmentId: environmentId,
+    selectedEnvironmentId: harness.selectedEnvironmentId ?? environmentId,
+    hasSecuredKeys: harness.hasSecuredKeys,
     setProject: harness.setProject,
   }),
 }));
@@ -445,3 +470,79 @@ if (harness.platform === "android") {
     expect(harness.setProject).toHaveBeenCalledWith(regular);
   });
 }
+
+it("locks project selection and scratch targets to the draft environment when saved secrets are present", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const remoteApp = { ...project("app", "/remote/app"), environmentId: secondEnvironmentId };
+  const remoteOnly = {
+    ...project("remote-only", "/remote/only"),
+    environmentId: secondEnvironmentId,
+  };
+  harness.projects = [regular, scratch, remoteApp, remoteOnly];
+  harness.projectScopes = [
+    {
+      key: "shared-app",
+      title: "app",
+      representative: remoteApp,
+      projects: [remoteApp, regular],
+      projectRefs: [],
+      pinned: false,
+      archived: false,
+    },
+    {
+      key: "remote-only",
+      title: "remote-only",
+      representative: remoteOnly,
+      projects: [remoteOnly],
+      projectRefs: [],
+      pinned: false,
+      archived: false,
+    },
+  ];
+  harness.selectedEnvironmentId = secondEnvironmentId;
+  harness.routeDraft = {
+    text: pastedSecretReference("API_KEY", `/state/secrets/files/${"a".repeat(32)}`),
+    attachments: [],
+    project: { environmentId, projectId: regular.id },
+  };
+  harness.setProject.mockClear();
+  harness.openScratch.mockReset().mockResolvedValue({ _tag: "Success", value: scratch });
+  harness.selectDetail.mockClear();
+
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _cleanup = {
+    [Symbol.dispose]() {
+      act(() => root.unmount());
+      harness.projects = undefined;
+      harness.projectScopes = undefined;
+      harness.selectedEnvironmentId = undefined;
+      harness.hasSecuredKeys = false;
+      harness.routeDraft = { text: "", attachments: [], project: undefined };
+    },
+  };
+
+  act(() =>
+    root.render(<NewTaskRouteScreen route={{ params: { draftId: "secured-draft" } } as never} />),
+  );
+  expect(container.textContent).toContain(
+    "Machine is locked while this draft contains saved secrets. Remove them to switch machines.",
+  );
+  expect(container.querySelector('[aria-label="remote-only"]')).toBeNull();
+  expect(container.querySelector('[aria-label="app"]')).not.toBeNull();
+
+  await act(async () => container.querySelector<HTMLElement>('[aria-label="No project"]')!.click());
+  expect(harness.openScratch).toHaveBeenCalledWith({ environmentId, input: {} });
+
+  // Also locks a live draft thread route when flow.hasSecuredKeys is true.
+  harness.routeDraft = { text: "", attachments: [], project: undefined };
+  harness.selectedEnvironmentId = environmentId;
+  harness.hasSecuredKeys = true;
+  act(() => root.render(<NewTaskRouteScreen route={{ params: undefined } as never} />));
+  expect(container.textContent).toContain(
+    "Machine is locked while this draft contains saved secrets. Remove them to switch machines.",
+  );
+  expect(container.querySelector('[aria-label="remote-only"]')).toBeNull();
+  await act(async () => container.querySelector<HTMLElement>('[aria-label="app"]')!.click());
+  expect(harness.setProject).toHaveBeenCalledWith(regular);
+});

@@ -14245,7 +14245,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         );
         assert.isTrue(
           plan.some((detail) =>
-            /USING INDEX orchestration_v2_projection_runs_last_executed_idx \(thread_id=\? AND <expr>=\? AND completed_at>\?\)/.test(
+            /USING (COVERING )?INDEX orchestration_v2_projection_runs_last_executed_idx \(thread_id=\? AND <expr>=\? AND completed_at>\?\)/.test(
               detail,
             ),
           ),
@@ -14616,7 +14616,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         );
         assert.isTrue(
           providerThreadPlan.some((detail) =>
-            /USING INDEX orchestration_v2_projection_provider_threads_owner_idx/.test(detail),
+            /USING (COVERING )?INDEX orchestration_v2_projection_provider_threads_owner_idx/.test(
+              detail,
+            ),
           ),
           `Expected owner index seek for owner-linked provider threads, got: ${providerThreadPlan.join(" | ")}`,
         );

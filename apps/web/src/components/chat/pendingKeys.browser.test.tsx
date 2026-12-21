@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import { expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { pendingDraftWork } from "./pendingDraftWork";
 import {
   appendPendingKeys,
   clearPendingKeysWhere,
@@ -14,6 +15,7 @@ type SaveCall = {
   readonly keyNames: readonly string[];
   readonly insertAt: number | undefined;
   readonly resolve: () => void;
+  readonly reject: (reason?: unknown) => void;
 };
 
 function Harness({
@@ -21,11 +23,17 @@ function Harness({
   calls,
   lifecycle,
   onSecure,
+  onBegin = (key) => lifecycle.push(`begin:${key}`),
+  onEnd = (key) => lifecycle.push(`end:${key}`),
+  saveImpl,
 }: {
   readonly targetKey: string;
   readonly calls: SaveCall[];
   readonly lifecycle: string[];
   readonly onSecure: (fn: (insertAt?: number) => void) => void;
+  readonly onBegin?: (key: string) => void;
+  readonly onEnd?: (key: string) => void;
+  readonly saveImpl?: () => Promise<void>;
 }) {
   const isMountedRef = useRef(true);
   const targetKeyRef = useRef(targetKey);
@@ -44,17 +52,20 @@ function Harness({
     canSave: true,
     isMountedRef,
     targetKeyRef,
-    onBegin: (key) => lifecycle.push(`begin:${key}`),
-    onEnd: (key) => lifecycle.push(`end:${key}`),
+    onBegin,
+    onEnd,
     runSave: (pending, insertAt) =>
-      new Promise<void>((resolve) => {
-        calls.push({
-          targetKey,
-          keyNames: pending.map((item) => item.name),
-          insertAt,
-          resolve,
-        });
-      }),
+      saveImpl
+        ? saveImpl()
+        : new Promise<void>((resolve, reject) => {
+            calls.push({
+              targetKey,
+              keyNames: pending.map((item) => item.name),
+              insertAt,
+              resolve,
+              reject,
+            });
+          }),
   });
   useLayoutEffect(() => {
     onSecure((insertAt) => secureKeys(keys, insertAt));
@@ -139,4 +150,122 @@ it("isolates saving state and runs queued saves against the current draft closur
     "begin:thread:b",
     "end:thread:b",
   ]);
+});
+
+it("tracks real PendingDraftWork, skips empty queues, and recovers from rejected or throwing saves", async () => {
+  using stack = new DisposableStack();
+  stack.defer(() => clearPendingKeysWhere(() => true));
+
+  const calls: SaveCall[] = [];
+  const lifecycle: string[] = [];
+  let secure: (insertAt?: number) => void = () => {};
+  const setSecure = (fn: (insertAt?: number) => void) => {
+    secure = fn;
+  };
+
+  function Seed({ targetKey, name, value }: { targetKey: string; name: string; value: string }) {
+    const [, setKeys] = usePendingKeys(targetKey, targetKey);
+    const seededRef = useRef(false);
+    useLayoutEffect(() => {
+      if (seededRef.current) return;
+      seededRef.current = true;
+      setKeys((current) => appendPendingKeys(current, [{ name, value, text: value }]));
+    }, [name, setKeys, value]);
+    return null;
+  }
+
+  await using screen = await render(
+    <Harness
+      targetKey="thread:empty"
+      calls={calls}
+      lifecycle={lifecycle}
+      onSecure={setSecure}
+      onBegin={(draftKey) => pendingDraftWork.begin(draftKey)}
+      onEnd={(draftKey) => pendingDraftWork.end(draftKey)}
+    />,
+  );
+
+  // Empty pending list does not start or lock draft work.
+  secure(1);
+  expect(calls).toHaveLength(0);
+  expect(pendingDraftWork.has("thread:empty")).toBe(false);
+  await expect.element(screen.getByTestId("saving")).toHaveTextContent("false");
+
+  // Seed a real key and verify rejected saves release PendingDraftWork without locking.
+  await screen.rerender(
+    <>
+      <Seed targetKey="thread:real" name="KEY_REAL" value="secret-real" />
+      <Harness
+        targetKey="thread:real"
+        calls={calls}
+        lifecycle={lifecycle}
+        onSecure={setSecure}
+        onBegin={(draftKey) => pendingDraftWork.begin(draftKey)}
+        onEnd={(draftKey) => pendingDraftWork.end(draftKey)}
+      />
+    </>,
+  );
+
+  secure(10);
+  expect(pendingDraftWork.has("thread:real")).toBe(true);
+  await expect.element(screen.getByTestId("saving")).toHaveTextContent("true");
+  expect(calls).toHaveLength(1);
+
+  calls[0]!.reject(new Error("network failed"));
+  await expect.element(screen.getByTestId("saving")).toHaveTextContent("false");
+  expect(pendingDraftWork.has("thread:real")).toBe(false);
+
+  // Synchronous throw in onBegin never calls onEnd or locks the queue.
+  await screen.rerender(
+    <Harness
+      targetKey="thread:real"
+      calls={calls}
+      lifecycle={lifecycle}
+      onSecure={setSecure}
+      onBegin={() => {
+        throw new Error("begin failed");
+      }}
+      onEnd={(draftKey) => pendingDraftWork.end(draftKey)}
+    />,
+  );
+  secure(11);
+  await expect.element(screen.getByTestId("saving")).toHaveTextContent("false");
+  expect(pendingDraftWork.has("thread:real")).toBe(false);
+
+  // Synchronous throw in runSave releases the begun claim symmetrically.
+  await screen.rerender(
+    <Harness
+      targetKey="thread:real"
+      calls={calls}
+      lifecycle={lifecycle}
+      onSecure={setSecure}
+      onBegin={(draftKey) => pendingDraftWork.begin(draftKey)}
+      onEnd={(draftKey) => pendingDraftWork.end(draftKey)}
+      saveImpl={() => {
+        throw new Error("sync save failed");
+      }}
+    />,
+  );
+  secure(12);
+  await expect.element(screen.getByTestId("saving")).toHaveTextContent("false");
+  expect(pendingDraftWork.has("thread:real")).toBe(false);
+
+  // Queue remains usable after failures.
+  await screen.rerender(
+    <Harness
+      targetKey="thread:real"
+      calls={calls}
+      lifecycle={lifecycle}
+      onSecure={setSecure}
+      onBegin={(draftKey) => pendingDraftWork.begin(draftKey)}
+      onEnd={(draftKey) => pendingDraftWork.end(draftKey)}
+    />,
+  );
+  secure(13);
+  expect(pendingDraftWork.has("thread:real")).toBe(true);
+  await expect.element(screen.getByTestId("saving")).toHaveTextContent("true");
+  expect(calls).toHaveLength(2);
+  calls[1]!.resolve();
+  await expect.element(screen.getByTestId("saving")).toHaveTextContent("false");
+  expect(pendingDraftWork.has("thread:real")).toBe(false);
 });

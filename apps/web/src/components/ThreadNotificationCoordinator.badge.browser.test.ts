@@ -254,8 +254,10 @@ function setup() {
   state.mode = "notifications";
   state.inApp = false;
   state.settingsListeners.clear();
-  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
-  stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+  stack.defer(() =>
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] }),
+  );
   registry.set(environmentIdsAtom, ["one", "two"]);
   state.shells.set("one", shell());
   state.shells.set("two", shell());
@@ -670,4 +672,65 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+});
+
+it("silences excluded environments and ignores stale excluded IDs", async () => {
+  await using app = setup();
+  const titles = () => TestNotification.sent.map(({ title }) => title);
+  app.start();
+
+  // An active notification on "two" closes once "two" is excluded.
+  state.shells.set(
+    "two",
+    shell({
+      latestTurn: {
+        turnId: "turn-two-1",
+        state: "completed",
+        completedAt: "2026-09-13T07:00:01.000Z",
+      },
+    }),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  const twoNotification = TestNotification.sent[0]!;
+
+  useUiStateStore.setState({
+    sidebarExcludedEnvironmentIds: [EnvironmentId.make("two"), EnvironmentId.make("removed")],
+  });
+  expect(twoNotification.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  // Subsequent events from excluded "two" stay silent.
+  state.shells.set(
+    "two",
+    shell({
+      latestTurn: { turnId: "turn-two-2", state: "running", completedAt: null },
+    }),
+  );
+  state.shells.set(
+    "two",
+    shell({
+      latestTurn: {
+        turnId: "turn-two-2",
+        state: "completed",
+        completedAt: "2026-09-13T07:00:05.000Z",
+      },
+    }),
+  );
+  await Promise.resolve();
+  expect(TestNotification.sent).toHaveLength(1);
+
+  // A stale excluded ID ("removed") must not silence live environment "one".
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: {
+        turnId: "turn-one-1",
+        state: "completed",
+        completedAt: "2026-09-13T07:00:06.000Z",
+      },
+    }),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(titles()).toEqual(["Thread completed", "Thread completed"]);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
 });

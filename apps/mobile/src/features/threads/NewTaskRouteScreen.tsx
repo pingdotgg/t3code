@@ -20,6 +20,7 @@ import {
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject, type CreateProjectInput } from "@t3tools/client-runtime/state/projects";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { workspaceCreateInput } from "@t3tools/client-runtime/operations/create-workspace";
 import { AuthOrchestrationOperateScope, CommandId, ProjectId } from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
@@ -46,7 +47,7 @@ import { projectEnvironment } from "../../state/projects";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { uuidv4 } from "../../lib/uuid";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
+import { retargetSavedNewTaskDraft, useComposerDraft } from "../../state/use-composer-drafts";
 import { useRemoteConnectionStatus } from "../../state/use-remote-environment-registry";
 import type { WorkspaceState } from "../../state/workspaceModel";
 import type { MessageResolver } from "../../i18n/messages";
@@ -194,7 +195,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
   const [choosingMultiple, setChoosingMultiple] = useState(false);
-  const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const flow = useNewTaskFlow();
+  const { projectScopes, selectedEnvironmentId, setProject } = flow;
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -208,6 +210,18 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const routeDraftId = Array.isArray(route.params?.draftId)
     ? route.params.draftId[0]
     : route.params?.draftId;
+  const routeDraft = useComposerDraft(routeDraftId ?? null);
+  const rootNav = navigation.getState()?.routeNames.includes("NewTaskProject")
+    ? navigation
+    : navigation.getParent();
+  const rootNavState = rootNav?.getState();
+  const precedingThreadRoute = rootNavState?.routes[rootNavState.index - 1];
+  const lockedEnvironmentId =
+    routeDraftId === undefined && isDraftThreadRoute(precedingThreadRoute) && flow.hasSecuredKeys
+      ? selectedEnvironmentId
+      : routeDraftId !== undefined && pastedSecretReferenceFiles(routeDraft.text).length > 0
+        ? (routeDraft.project?.environmentId ?? null)
+        : null;
   const incomingShareSubtitle = incomingShare
     ? incomingShare.attachments.length === 0
       ? gt`Choose a project for what you shared`
@@ -232,12 +246,30 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const screenTitle = incomingShare ? gt`Start a task` : gt`Choose project`;
   const projectEmptyState = deriveProjectEmptyState(catalogState, m);
   const serverConfigs = useServerConfigs();
-  const listScopes = pickableProjectGroups(projectScopes).filter(
+  const rawListScopes = pickableProjectGroups(projectScopes).filter(
     (scope) =>
       !scope.projects.every((project) =>
         isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
       ),
   );
+  const listScopes =
+    lockedEnvironmentId === null
+      ? rawListScopes
+      : rawListScopes.flatMap((scope) => {
+          const lockedProjects = scope.projects.filter(
+            (project) =>
+              project.environmentId === lockedEnvironmentId &&
+              !isScratchProject(
+                project,
+                serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot,
+              ),
+          );
+          if (lockedProjects.length === 0) return [];
+          const representative = lockedProjects.includes(scope.representative)
+            ? scope.representative
+            : lockedProjects[0]!;
+          return [{ ...scope, projects: lockedProjects, representative }];
+        });
   const visibleScopes = filterProjectScopes(listScopes, searchText);
   const resumedDestinationKeyRef = useRef<string | null>(null);
   const reservedDestinationProject = incomingShare?.destination
@@ -248,20 +280,29 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       ) ?? null)
     : null;
   const { connectedEnvironments } = useRemoteConnectionStatus();
+  const availableEnvironments =
+    lockedEnvironmentId === null
+      ? connectedEnvironments
+      : connectedEnvironments.filter(
+          (environment) => environment.environmentId === lockedEnvironmentId,
+        );
   const connectedEnvironmentIds = new Set(
-    connectedEnvironments
+    availableEnvironments
       .filter((environment) => environment.connectionState === "connected")
       .map((environment) => environment.environmentId),
   );
   const permittedEnvironments = useEnvironmentsWithScope(
-    connectedEnvironments,
+    availableEnvironments,
     AuthOrchestrationOperateScope,
   );
   const allowedToChooseMultiple =
     Platform.OS === "android" && !routeShareId && routeDraftId === undefined;
   const combinableProjects = allowedToChooseMultiple
     ? listCombinableProjects({
-        projects,
+        projects:
+          lockedEnvironmentId === null
+            ? projects
+            : projects.filter((project) => project.environmentId === lockedEnvironmentId),
         connectedEnvironmentIds,
         permittedEnvironments,
         serverConfigs,
@@ -276,9 +317,9 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const scratchOption =
     reservedDestinationProject === null
       ? resolveNewTaskScratchOption({
-          environments: connectedEnvironments,
+          environments: availableEnvironments,
           serverConfigs,
-          selectedEnvironmentId,
+          selectedEnvironmentId: lockedEnvironmentId ?? selectedEnvironmentId,
         })
       : null;
   const canStartScratch = scratchOption?.ready === true;
@@ -499,6 +540,13 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               : {}),
           }}
         >
+          {lockedEnvironmentId !== null ? (
+            <View className="rounded-xl bg-grouped-card px-4 py-3">
+              <Text textRole="footnote" className="text-foreground-muted">
+                {gt`Machine is locked while this draft contains saved secrets. Remove them to switch machines.`}
+              </Text>
+            </View>
+          ) : null}
           {combinableProjects.length > 0 ? (
             <NavigationRow
               className="rounded-xl bg-grouped-card"

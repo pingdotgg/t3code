@@ -35,7 +35,14 @@ import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/n
 import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Keyboard, Platform, Pressable, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
@@ -532,28 +539,52 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     canStore: canAddSecret,
     canFill: props.canOperateThread,
   });
-  const [addingSecret, setAddingSecret] = useState<{
+  type AddingSecretSession = {
     readonly draftKey: string;
+    readonly environmentId: EnvironmentId;
     readonly target: ComposerDraftInsertion;
     readonly takenNames: readonly string[];
-  } | null>(null);
-  // The sheet belongs to the draft it opened for; switching threads closes it.
-  if (addingSecret !== null && addingSecret.draftKey !== composerDraftKey) {
+  };
+  const [addingSecret, setAddingSecret] = useState<AddingSecretSession | null>(null);
+  // The sheet belongs to the draft and machine it opened for; switching either closes it.
+  const activeAddingSecret =
+    addingSecret !== null &&
+    addingSecret.draftKey === composerDraftKey &&
+    addingSecret.environmentId === props.environmentId
+      ? addingSecret
+      : null;
+  if (addingSecret !== null && activeAddingSecret === null) {
     setAddingSecret(null);
   }
+  const activeSecretSheetRef = useRef<AddingSecretSession | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the active secret sheet session current for async insertion callbacks
+  useLayoutEffect(() => {
+    activeSecretSheetRef.current = activeAddingSecret;
+    return () => {
+      activeSecretSheetRef.current = null;
+    };
+  }, [activeAddingSecret]);
   // A caret, never a selection: edits made while the sheet is open must not be replaced.
-  const openAddSecret = (target: ComposerDraftInsertion) =>
-    setAddingSecret({
+  const openAddSecret = (target: ComposerDraftInsertion) => {
+    const session: AddingSecretSession = {
       draftKey: composerDraftKey,
+      environmentId: props.environmentId,
       target: { ...target, end: target.start },
       takenNames: pastedSecretReferenceFiles(target.text).map((ref) => ref.name),
-    });
-  const insertSecretReference = (reference: string) => {
-    if (addingSecret?.draftKey !== composerDraftKey) return;
-    const target = addingSecret.target;
+    };
+    activeSecretSheetRef.current = session;
+    setAddingSecret(session);
+  };
+  const insertSecretReference = (session: AddingSecretSession, reference: string) => {
+    if (activeSecretSheetRef.current !== session) return;
+    const draftEnvironmentId = getComposerDraftSnapshot(session.draftKey).project?.environmentId;
+    if (draftEnvironmentId !== undefined && draftEnvironmentId !== session.environmentId) {
+      return;
+    }
+    const target = session.target;
     const before = target.text[target.start - 1];
     const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
-    insertComposerDraftText(composerDraftKey, `${prefix}${reference} `, target);
+    insertComposerDraftText(session.draftKey, `${prefix}${reference} `, target);
   };
   const composerMenu = useComposerCommandMenu({
     projects,
@@ -1092,17 +1123,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                   : {})}
               />
-              {addingSecret && addingSecret.draftKey === composerDraftKey ? (
+              {activeAddingSecret ? (
                 <ComposerAddSecretSheet
-                  key={addingSecret.draftKey}
-                  environmentId={props.environmentId}
+                  key={`${activeAddingSecret.environmentId}:${activeAddingSecret.draftKey}`}
+                  environmentId={activeAddingSecret.environmentId}
                   threadId={props.selectedThread.id}
-                  takenNames={addingSecret.takenNames}
-                  onAdded={insertSecretReference}
+                  takenNames={activeAddingSecret.takenNames}
+                  onAdded={(reference) => insertSecretReference(activeAddingSecret, reference)}
                   onClose={() =>
-                    setAddingSecret((current) =>
-                      current?.draftKey === addingSecret.draftKey ? null : current,
-                    )
+                    setAddingSecret((current) => (current === activeAddingSecret ? null : current))
                   }
                 />
               ) : null}
