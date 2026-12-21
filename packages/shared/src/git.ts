@@ -279,7 +279,6 @@ function* gitConfigLines(configText: string) {
 }
 
 function parseGitConfigValue(raw: string): string {
-  raw = trimGitWhitespace(raw, "start");
   let out = "";
   let end = 0;
   let quoted = false;
@@ -297,6 +296,7 @@ function parseGitConfigValue(raw: string): string {
       continue;
     }
     if (!quoted && (char === "#" || char === ";")) break;
+    if (!quoted && GIT_WHITESPACE.has(char) && end === 0) continue;
     out += char;
     if (quoted || !GIT_WHITESPACE.has(char)) end = out.length;
   }
