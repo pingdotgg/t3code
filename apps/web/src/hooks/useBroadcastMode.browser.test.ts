@@ -1,3 +1,5 @@
+import { Editor } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
 import { expect, it, vi } from "vite-plus/test";
 import { maskBroadcastText } from "./useBroadcastMode";
 
@@ -60,4 +62,70 @@ it("masks pasted and streamed credentials without editing the underlying message
   await expectMasked("192.0.2.1");
   preview.remove();
   await expectMasked();
+});
+
+it("keeps broadcast highlight attributes on the ProseMirror host inside Tiptap editors", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  using _container = { [Symbol.dispose]: () => container.remove() };
+  const editor = new Editor({
+    element: container,
+    extensions: [StarterKit],
+    content: "<p>Contact demo@example.org</p><p>Server 192.0.2.1</p>",
+  });
+  using _editor = { [Symbol.dispose]: () => editor.destroy() };
+
+  const host = editor.view.dom;
+  let totalMutations = 0;
+  let innerHighlightMutations = 0;
+  const observer = new MutationObserver((records) => {
+    totalMutations += records.length;
+    for (const record of records) {
+      if (
+        record.type === "attributes" &&
+        record.attributeName === "data-broadcast-highlight" &&
+        record.target !== host
+      ) {
+        innerHighlightMutations += 1;
+      }
+    }
+  });
+  observer.observe(host, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+  });
+  using _observer = { [Symbol.dispose]: () => observer.disconnect() };
+
+  const stop = maskBroadcastText(document);
+  using _mask = { [Symbol.dispose]: () => stop?.() };
+
+  const expectMasked = (...expected: string[]) =>
+    vi.waitFor(() => {
+      const masked = Array.from(CSS.highlights.get("broadcast") ?? [], (range) =>
+        range.startContainer.textContent?.slice(range.startOffset, range.endOffset),
+      );
+      expect(masked).toEqual(expected);
+    });
+  const expectHostOnlyHighlight = (present: boolean) => {
+    expect(host.hasAttribute("data-broadcast-highlight")).toBe(present);
+    for (const paragraph of host.querySelectorAll("p")) {
+      expect(paragraph.hasAttribute("data-broadcast-highlight")).toBe(false);
+    }
+  };
+
+  await expectMasked("demo@example.org", "192.0.2.1");
+  expectHostOnlyHighlight(true);
+
+  editor.commands.setContent("<p>Public line</p><p>Server 192.0.2.1</p>");
+  await expectMasked("192.0.2.1");
+  expectHostOnlyHighlight(true);
+
+  editor.commands.setContent("<p>Public line</p><p>Another safe line</p>");
+  await expectMasked();
+  await vi.waitFor(() => expectHostOnlyHighlight(false));
+
+  expect(innerHighlightMutations).toBe(0);
+  expect(totalMutations).toBeLessThan(50);
 });

@@ -5,6 +5,15 @@ import { useClientSettings, useClientSettingsHydrated } from "./useSettings";
 
 const textBlock = "p, .line, [data-line], li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
 
+function broadcastAttributeTarget(element: Element | null): Element | null {
+  // ProseMirror ignores attribute mutations on its contenteditable host, but rebuilds inner nodes.
+  let host: Element | null = null;
+  for (let current = element; current; current = current.parentElement) {
+    if ("isContentEditable" in current && current.isContentEditable) host = current;
+  }
+  return host ?? element;
+}
+
 function inlineText(root: Node) {
   const block = isElementOfAnyWindow(root) && root.matches(textBlock);
   const parts: Array<{ node: Node; start: number; end: number }> = [];
@@ -54,6 +63,9 @@ export function maskBroadcastText(doc: Document) {
   const observers = new Map<Document | ShadowRoot, MutationObserver>();
   type MaskedRange = { range: StaticRange; owner: Element | null };
   const ranges = new Map<Node, MaskedRange[]>();
+  const ownerCounts = new Map<Element, number>();
+  const maskedBlocks = new Map<Node, Element>();
+  const maskedBlockCounts = new Map<Element, number>();
 
   // Rich text and syntax highlighting can split a single credential across inline spans.
   const dirty = new Set<Node>();
@@ -63,22 +75,60 @@ export function maskBroadcastText(doc: Document) {
     dirty.add(block || container);
   }
 
-  function clearRanges(root: Node) {
+  function releaseRanges(root: Node, candidateOwners: Set<Element>, candidateMasks: Set<Element>) {
     for (const { range, owner } of ranges.get(root) ?? []) {
       mask?.delete(range);
-      owner?.removeAttribute("data-broadcast-highlight");
+      if (!owner) continue;
+      const count = (ownerCounts.get(owner) ?? 0) - 1;
+      if (count > 0) ownerCounts.set(owner, count);
+      else {
+        ownerCounts.delete(owner);
+        candidateOwners.add(owner);
+      }
     }
     ranges.delete(root);
+    const masked = maskedBlocks.get(root);
+    if (!masked) return;
+    maskedBlocks.delete(root);
+    const count = (maskedBlockCounts.get(masked) ?? 0) - 1;
+    if (count > 0) maskedBlockCounts.set(masked, count);
+    else {
+      maskedBlockCounts.delete(masked);
+      candidateMasks.add(masked);
+    }
+  }
+
+  function pruneAttributes(candidateOwners: Set<Element>, candidateMasks: Set<Element>) {
+    for (const owner of candidateOwners) {
+      if (!ownerCounts.has(owner)) owner.removeAttribute("data-broadcast-highlight");
+    }
+    for (const target of candidateMasks) {
+      if (!maskedBlockCounts.has(target)) target.removeAttribute("data-broadcast-mask");
+    }
   }
 
   function flush() {
-    for (const root of dirty) clearRanges(root);
+    const candidateOwners = new Set<Element>();
+    const candidateMasks = new Set<Element>();
+    for (const root of dirty) releaseRanges(root, candidateOwners, candidateMasks);
     for (const root of dirty) {
       if (!root.isConnected) continue;
       const { text, parts } = inlineText(root);
       if (!mask) {
-        if (isElementOfAnyWindow(root) && !root.matches("input, textarea")) {
-          root.toggleAttribute("data-broadcast-mask", text.search(sensitive) >= 0);
+        if (
+          isElementOfAnyWindow(root) &&
+          !root.matches("input, textarea") &&
+          text.search(sensitive) >= 0
+        ) {
+          const target = broadcastAttributeTarget(root);
+          if (target) {
+            maskedBlocks.set(root, target);
+            maskedBlockCounts.set(target, (maskedBlockCounts.get(target) ?? 0) + 1);
+            candidateMasks.delete(target);
+            if (!target.hasAttribute("data-broadcast-mask")) {
+              target.toggleAttribute("data-broadcast-mask", true);
+            }
+          }
         }
         continue;
       }
@@ -97,9 +147,16 @@ export function maskBroadcastText(doc: Document) {
               endOffset: Math.min(part.end, end) - part.start,
             });
             mask.add(range);
-            const owner =
-              part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
-            owner?.toggleAttribute("data-broadcast-highlight", true);
+            const owner = broadcastAttributeTarget(
+              part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null),
+            );
+            if (owner) {
+              ownerCounts.set(owner, (ownerCounts.get(owner) ?? 0) + 1);
+              candidateOwners.delete(owner);
+              if (!owner.hasAttribute("data-broadcast-highlight")) {
+                owner.toggleAttribute("data-broadcast-highlight", true);
+              }
+            }
             painted.push({ range, owner });
           }
           if (part.end >= end) break;
@@ -109,6 +166,7 @@ export function maskBroadcastText(doc: Document) {
       if (painted.length) ranges.set(root, painted);
     }
     dirty.clear();
+    pruneAttributes(candidateOwners, candidateMasks);
   }
 
   function scanField(node: Node) {
@@ -127,7 +185,7 @@ export function maskBroadcastText(doc: Document) {
     while (node) {
       if (node.nodeType === Node.TEXT_NODE) queue(node.parentNode);
       else if (isElementOfAnyWindow(node)) {
-        if (ranges.has(node)) dirty.add(node);
+        if (ranges.has(node) || maskedBlocks.has(node)) dirty.add(node);
         scanField(node);
         const shadow = node.shadowRoot;
         if (shadow && node.isConnected && !observers.has(shadow)) observe(shadow);
@@ -188,7 +246,11 @@ export function maskBroadcastText(doc: Document) {
   flush();
   return () => {
     for (const root of observers.keys()) disconnect(root);
-    for (const root of ranges.keys()) clearRanges(root);
+    const candidateOwners = new Set<Element>();
+    const candidateMasks = new Set<Element>();
+    for (const root of ranges.keys()) releaseRanges(root, candidateOwners, candidateMasks);
+    for (const root of maskedBlocks.keys()) releaseRanges(root, candidateOwners, candidateMasks);
+    pruneAttributes(candidateOwners, candidateMasks);
     registry?.delete("broadcast");
   };
 }

@@ -5,7 +5,8 @@
 
 /* In forced colors, Chromium needs the highlight rule on the originating element. */
 ::highlight(broadcast),
-[data-broadcast-highlight]::highlight(broadcast) {
+[data-broadcast-highlight]::highlight(broadcast),
+[data-broadcast-highlight][contenteditable] ::highlight(broadcast) {
   color: transparent;
   background-color: #808080;
   text-shadow: none;
@@ -18,7 +19,7 @@
     background-color: Canvas;
   }
 
-  :where([data-broadcast-highlight]) > :not([data-broadcast-highlight]) {
+  :where([data-broadcast-highlight]:not([contenteditable])) > :not([data-broadcast-highlight]) {
     forced-color-adjust: auto;
   }
 }
