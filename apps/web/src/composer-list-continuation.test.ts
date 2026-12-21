@@ -247,6 +247,10 @@ describe("composer list indentation", () => {
       "1. a\n   1. a1\n2. b\n\t1. x\n   2. y\n3. c",
       "1. a\n   1. a1\n   2. b\n       1. x\n   3. y\n2. c",
     ],
+    [
+      "1. a\n     1. a1\n2. b\n\t1. x\n     2. y\n3. c",
+      "1. a\n     1. a1\n     2. b\n         1. x\n     3. y\n2. c",
+    ],
   ])(
     "renumbers unselected former sub-items while Tab moves selected ones in %j",
     (value, expected) => {

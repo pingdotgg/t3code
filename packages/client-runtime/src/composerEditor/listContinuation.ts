@@ -125,8 +125,9 @@ function renumberFollowingItems(
   // far that column moved, where the selection being lifted ends, and whether the lifted item
   // went on numbering its parent's list.
   lifted = { contentColumn: 0, shift: 0, selectedEnd: 0, continues: true },
-  // Tab skips selected former sub-items because they move deeper instead of staying behind.
-  skipSelected = false,
+  // Set by Tab to the indented item's original indent width: its selected sub-items move
+  // deeper with it instead of staying behind, so they are skipped rather than ending the list.
+  movedFromWidth: number | null = null,
 ): { end: number; text: string } | null {
   const baseWidth = indentWidth(marker.indent);
   let padding: string | undefined;
@@ -155,13 +156,9 @@ function renumberFollowingItems(
     const line = value.slice(lineStart, lineEnd);
     const width = indentWidth(line);
     const selected = lineStart < lifted.selectedEnd;
-    // A selected line moves away with its parent, so only a line left behind ends the list.
-    if (
-      line.trim() === "" ||
-      width < baseWidth ||
-      (skipSelected && !selected && !line.startsWith(marker.indent))
-    )
-      break;
+    if (line.trim() === "") break;
+    if (movedFromWidth !== null && selected && width > movedFromWidth) continue;
+    if (width < baseWidth || (movedFromWidth !== null && !line.startsWith(marker.indent))) break;
     while (parents.length && parents[parents.length - 1]!.column > width) parents.pop();
     if (width > baseWidth) {
       // A child the lifted item keeps short of its content column would take the padded
@@ -200,7 +197,6 @@ function renumberFollowingItems(
       }
       continue;
     }
-    if (selected && skipSelected) continue;
     const parsed = parseListMarker(line);
     if (parsed?.marker.kind !== "ordered" || parsed.marker.delimiter !== marker.delimiter) break;
 
@@ -583,7 +579,7 @@ function indentListLine(value: string, start: number, selectedEnd = 0): Composer
         tokens,
         Number.parseInt(number.text, 10) + 1,
         { contentColumn: 0, shift: 0, selectedEnd, continues: true },
-        true,
+        width,
       );
       following =
         adopted && renumbered
