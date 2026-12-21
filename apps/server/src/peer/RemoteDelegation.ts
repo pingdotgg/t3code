@@ -379,7 +379,7 @@ const make = Effect.gen(function* () {
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
           // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
-          // Shared or omitted isolation stays in the peer project's checkout even when the peer defaults new threads to worktrees.
+          // Shared is explicit so the peer's own new-thread default (possibly worktree) does not apply.
           workspaceStrategy:
             input.isolation === "worktree"
               ? { type: "worktree" as const, startFromOrigin: true }

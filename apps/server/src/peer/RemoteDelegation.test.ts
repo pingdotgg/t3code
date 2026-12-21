@@ -256,13 +256,12 @@ const boxWakeRunId = RunId.make("run:box-wake");
 const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
 const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
+  const workspaceRoot = options?.workspaceRoot;
   const projects =
-    options?.workspaceRoot === undefined
+    workspaceRoot === undefined
       ? boxProjects
       : boxProjects.map((project) =>
-          project.id === boxProject
-            ? { ...project, workspaceRoot: options.workspaceRoot! }
-            : project,
+          project.id === boxProject ? { ...project, workspaceRoot } : project,
         );
   const runId = boxRunId;
   const interrupts = new Set<string>();
@@ -2684,75 +2683,67 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect(
-  "shared and omitted isolation stay in the peer project root when the peer defaults to worktrees",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const repo = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-remote-delegation-repo-",
-        });
-        const runGit = (args: ReadonlyArray<string>) =>
-          spawner
-            .exitCode(ChildProcess.make("git", [...args], { cwd: repo }))
-            .pipe(Effect.tap((code) => Effect.sync(() => expect(code).toBe(0))));
-        yield* runGit(["init", "-b", "main"]);
-        yield* runGit([
-          "-c",
-          "user.email=test@example.com",
-          "-c",
-          "user.name=Test",
-          "commit",
-          "--allow-empty",
-          "-m",
-          "init",
-        ]);
-        const { thread, a } = yield* setupDelegation({
-          box: { defaultThreadEnvMode: "worktree", workspaceRoot: repo },
-        });
+it.effect("delegations stay in the peer project root unless worktree isolation is asked for", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const repo = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-remote-delegation-repo-",
+      });
+      const runGit = (args: ReadonlyArray<string>) =>
+        spawner
+          .exitCode(ChildProcess.make("git", [...args], { cwd: repo }))
+          .pipe(Effect.tap((code) => Effect.sync(() => expect(code).toBe(0))));
+      yield* runGit(["init", "-b", "main"]);
+      yield* runGit([
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "init",
+      ]);
+      // The peer defaults new threads to worktrees, which a task without worktree isolation must not inherit.
+      const { thread, a } = yield* setupDelegation({
+        box: { defaultThreadEnvMode: "worktree", workspaceRoot: repo },
+      });
+      const target = {
+        environmentId: box.environmentId,
+        providerInstanceId: instanceId,
+        model: "gpt-5.4",
+      };
 
-        const shared = yield* a.call("delegate_task", {
-          task: "Inspect the repo in place.",
-          target: {
-            environmentId: box.environmentId,
-            providerInstanceId: instanceId,
-            model: "gpt-5.4",
-          },
-          isolation: "shared",
-          clientRequestId: "shared-on-worktree-box",
-        });
-        expect(shared.isError, JSON.stringify(shared.content)).toBe(false);
-        expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toEqual({ type: "root" });
+      const shared = yield* a.call("delegate_task", {
+        task: "Inspect the repo in place.",
+        target,
+        isolation: "shared",
+        clientRequestId: "shared",
+      });
+      expect(shared.isError, JSON.stringify(shared.content)).toBe(false);
+      expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toEqual({ type: "root" });
 
-        const omitted = yield* a.call("delegate_task", {
-          task: "Inspect the repo with default isolation.",
-          target: {
-            environmentId: box.environmentId,
-            providerInstanceId: instanceId,
-            model: "gpt-5.4",
-          },
-          clientRequestId: "omitted-on-worktree-box",
-        });
-        expect(omitted.isError, JSON.stringify(omitted.content)).toBe(false);
-        expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toEqual({ type: "root" });
+      const omitted = yield* a.call("delegate_task", {
+        task: "Inspect the repo with default isolation.",
+        target,
+        clientRequestId: "omitted",
+      });
+      expect(omitted.isError, JSON.stringify(omitted.content)).toBe(false);
+      expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toEqual({ type: "root" });
 
-        const worktree = yield* a.call("delegate_task", {
-          task: "Edit in a separate worktree.",
-          target: {
-            environmentId: box.environmentId,
-            providerInstanceId: instanceId,
-            model: "gpt-5.4",
-          },
-          isolation: "worktree",
-          clientRequestId: "worktree-on-worktree-box",
-        });
-        expect(worktree.isError, JSON.stringify(worktree.content)).toBe(false);
-        expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toMatchObject({
-          type: "worktree",
-          startFromOrigin: true,
-        });
-      }),
-    ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer))),
+      const worktree = yield* a.call("delegate_task", {
+        task: "Edit in a separate worktree.",
+        target,
+        isolation: "worktree",
+        clientRequestId: "worktree",
+      });
+      expect(worktree.isError, JSON.stringify(worktree.content)).toBe(false);
+      expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toMatchObject({
+        type: "worktree",
+        startFromOrigin: true,
+      });
+    }),
+  ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer))),
 );
