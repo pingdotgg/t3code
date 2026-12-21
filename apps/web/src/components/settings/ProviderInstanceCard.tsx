@@ -776,7 +776,6 @@ interface ProviderInstanceCardProps {
   readonly onUpdate: (nextInstance: ProviderInstanceConfig) => Promise<boolean>;
   readonly onDelete?: (() => void) | undefined;
   readonly headerAction?: ReactNode | undefined;
-  readonly account?: ReactNode;
   readonly setup?: ReactNode;
   readonly runtime?: ReactNode;
   readonly hiddenModels: ReadonlyArray<string>;
@@ -851,7 +850,6 @@ export function ProviderInstanceCard({
   onUpdate,
   onDelete,
   headerAction,
-  account,
   setup,
   runtime,
   hiddenModels,
@@ -1441,7 +1439,6 @@ export function ProviderInstanceCard({
     <>
       <SettingsSection title={displayName} icon={titleIconNode} headerAction={editorHeaderAction}>
         <SettingsRow title={gt`Status`} status={statusContent} />
-        {account}
         <SettingsRow
           title={gt`Display name`}
           control={

@@ -38,6 +38,8 @@ const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 const PROBE_TIMEOUT_MS = 30_000;
 
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
+const FAILED_MESSAGE = "Could not read Antigravity limits. Refresh provider status to retry.";
+
 function signedOutLimits(checkedAt: string) {
   return {
     ...makeUnavailableUsageLimits({
@@ -48,7 +50,6 @@ function signedOutLimits(checkedAt: string) {
     needsSignIn: true as const,
   };
 }
-const FAILED_MESSAGE = "Could not read Antigravity limits. Refresh provider status to retry.";
 
 const UsageBucket = Schema.Struct({
   id: Schema.String,

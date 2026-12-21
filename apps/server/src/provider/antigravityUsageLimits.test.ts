@@ -179,6 +179,7 @@ describe("Antigravity usage limits", () => {
         });
         const limits = yield* usage.probe;
         expect(limits.windows).toEqual([]);
+        expect(limits.needsSignIn).toBe(true);
         expect(limits.unavailable).toMatchObject({
           reason: "unsupported",
           message: expect.stringContaining("Sign in"),
@@ -328,6 +329,7 @@ describe("Antigravity usage limits", () => {
         name: "a signed-out CLI",
         script: "echo 'Error: Please sign in to view account usage.' >&2; exit 1",
         expected: { reason: "unsupported", message: expect.stringContaining("Sign in") },
+        needsSignIn: true,
       },
       {
         name: "a failed read",
@@ -339,13 +341,14 @@ describe("Antigravity usage limits", () => {
         script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{}}}'`,
         expected: { reason: "probeFailed" },
       },
-    ])("reports $name as unavailable", ({ script, version, expected }) =>
+    ])("reports $name as unavailable", ({ script, version, expected, needsSignIn }) =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
         const limits = yield* usage.probe;
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
+        expect(limits.needsSignIn).toBe(needsSignIn);
       }).pipe(Effect.scoped),
     );
 
