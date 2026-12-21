@@ -10129,6 +10129,40 @@
   "bd4f319919f61b8c": "Körningen avbröts",
   "499d4cb718be8538": "Användningsgränsen har nåtts",
   "257edec5a125ff6e": "Leverantörsfel",
+  "8d7d4c2cb1e435e6": ["Försöker igen med leverantören (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Leverantören återhämtade sig (", ["progress"], " försök)"],
+        "other": ["Leverantören återhämtade sig (", ["progress"], " försök)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Användningsgränsen nåddes efter ", ["progress"], " försök"],
+        "other": ["Användningsgränsen nåddes efter ", ["progress"], " försök"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Leverantörsfel efter ", ["progress"], " försök"],
+        "other": ["Leverantörsfel efter ", ["progress"], " försök"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Nya försök med leverantören stoppades (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Försöker igen om ", ["delay"], " ms."],
+  "6a566abbb26c0730": ["Försöker igen om ", ["delay"], " s."],
   "dd4c9171aa1932db": "Kontext överlämnad",
   "93518930036bf744": "Tråden forkades",
   "680804065f42e3a9": "Tråden skapades",
