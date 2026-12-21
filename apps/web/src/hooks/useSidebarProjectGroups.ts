@@ -220,7 +220,10 @@ export function sortLogicalProjectsByRanks<
     .map(({ project }) => project);
 }
 
-export function useSidebarProjectGroupViews(environmentId: EnvironmentId | null = null) {
+export function useSidebarProjectGroupViews(
+  environmentId: EnvironmentId | null = null,
+  excludedEnvironmentIds?: ReadonlySet<EnvironmentId>,
+) {
   const projects = useProjects();
   const { botProjectKeys, nonBotProjectKeys } = useAtomValue(botProjectMembershipAtom);
   const projectOrder = useUiStateStore((store) => store.projectOrder);
@@ -247,10 +250,11 @@ export function useSidebarProjectGroupViews(environmentId: EnvironmentId | null 
   const labels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
-  const buildGroups = (visibleProjects: typeof ordered) =>
+  const buildGroups = (visibleProjects: typeof ordered, excluded?: ReadonlySet<EnvironmentId>) =>
     buildSidebarProjectSnapshots(
       {
         projects: visibleProjects,
+        excludedEnvironmentIds: excluded,
         groupScratchProjects: true,
         settings: groupingSettings,
         primaryEnvironmentId,
@@ -261,19 +265,23 @@ export function useSidebarProjectGroupViews(environmentId: EnvironmentId | null 
   const ordered = sortOrder === "manual" ? orderedProjects : sidebarProjects;
   const allGroups = buildGroups(ordered);
   const allGroupsByKey = new Map(allGroups.map((group) => [group.projectKey, group] as const));
+  const hasExcluded = (excludedEnvironmentIds?.size ?? 0) > 0;
   const visibleGroups =
-    environmentId === null
+    environmentId === null && !hasExcluded
       ? allGroups
-      : buildGroups(ordered.filter((project) => project.environmentId === environmentId)).map(
-          (group) => ({
-            ...group,
-            pinned: allGroupsByKey.get(group.projectKey)?.pinned ?? group.pinned,
-          }),
-        );
+      : buildGroups(
+          environmentId === null
+            ? ordered
+            : ordered.filter((project) => project.environmentId === environmentId),
+          excludedEnvironmentIds,
+        ).map((group) => ({
+          ...group,
+          pinned: allGroupsByKey.get(group.projectKey)?.pinned ?? group.pinned,
+        }));
   const projectGroups = sortLogicalProjectsByRanks(visibleGroups, ranks);
   return { allGroupsByKey, projectGroups };
 }
 
-export function useSidebarProjectGroups() {
-  return useSidebarProjectGroupViews().projectGroups;
+export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<EnvironmentId>) {
+  return useSidebarProjectGroupViews(null, excludedEnvironmentIds).projectGroups;
 }
