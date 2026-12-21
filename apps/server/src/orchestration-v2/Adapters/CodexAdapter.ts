@@ -7750,10 +7750,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const completionHasClass =
                 failureCode != null &&
                 !codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failureCode);
-              const networkPermissionRevoked = isCodexNetworkPermissionRevoked(
-                input.failureMessage ?? previousFailure?.nativeMessage,
-                failureCode ?? previousFailure?.nativeCode,
-              );
+              // Only report recycling when retirement was actually triggered (non-retrying revocation
+              // or failed native completion), not from a retryable-only notice that timed out locally.
+              const networkPermissionRevoked =
+                pendingRetirementCause !== undefined ||
+                isCodexNetworkPermissionRevoked(input.failureMessage, failureCode);
               let failure = networkPermissionRevoked
                 ? makeProviderFailure({
                     message: CODEX_NETWORK_PERMISSION_REVOKED_MESSAGE,
