@@ -99,6 +99,12 @@ const VALGRIND_FRAME_LOCATION_PATTERN = new RegExp(
   String.raw`^==\d+== +(?:at|by) 0x[\dA-F]+: .+ \((?! )((?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+)\)$`,
   "du",
 );
+// rustc points at a Rust source as given after an arrow, e.g. ` --> src/main.rs:2:18`.
+// The path runs to the line and column that end the row, spaces included.
+const RUSTC_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^ *--> )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+$`,
+  "u",
+);
 // psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
 // The path runs to the line, spaces included.
 const PSQL_LOCATION_PATTERN = new RegExp(
@@ -134,6 +140,11 @@ const CODESPELL_LOCATION_PATTERN = new RegExp(
 const ROFF_PREFIXES = ["troff:", "tbl:", "pic:", "eqn:", "refer:", "soelim:", "mandoc: "];
 const ROFF_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^(?:(?:troff|tbl|pic|eqn|refer|soelim): ?|mandoc: ))(?!\s)(?:${BARE_CHAR}|[ /])+:\d+(?::\d+)?(?=: )`,
+  "u",
+);
+// GNU m4 names its input file as given, after the program, e.g. `m4:my dir/macros.m4:3: cannot open ...`.
+const M4_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^m4:)(?!\s)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: )`,
   "u",
 );
 // ChkTeX names a LaTeX file as given, after the message number, e.g. `Warning 26 in doc.tex line 3: ...`.
@@ -243,9 +254,9 @@ const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
 const BASH_SPACED_SCRIPT_PATTERN =
   /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?=[^:"`<>\r\n]* )[^:"`<>\r\n]*[^\s:\\/"'`<>\r\n]|(?=[^:|[\]"`<>\r\n]*[\\/])(?=[^:|[\]"`<>\r\n]* )[\p{L}\p{M}\p{N}._$@](?:[^\s:|[\]"`<>]| (?! ))*[^\s:\\/"'`<>|[\]]|(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash))(?=: line \d+: )/u;
 // Lua does not quote a script path with spaces in an error, after the program, or in a traceback,
-// e.g. `lua: my dir/t.lua:2: boom` and `\tmy dir/t.lua:2: in main chunk`.
+// e.g. `lua: my dir/t.lua:2: boom`, `luajit: my dir/t.lua:2: boom` and `\tmy dir/t.lua:2: in main chunk`.
 const LUA_SPACED_LOCATION_PATTERN = new RegExp(
-  String.raw`^(?:luac?(?:5\.\d)?: |\s+(?=\S)(?=[^:]*\.lua:\d+: in ))((?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+\.lua:\d+)(?=: )`,
+  String.raw`^(?:lua(?:c|jit)?(?:5\.\d)?: |\s+(?=\S)(?=[^:]*\.lua:\d+: in ))((?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+\.lua:\d+)(?=: )`,
   "du",
 );
 // Icarus Verilog does not quote paths with spaces either, e.g. `my dir/bad.v:3: syntax error`.
@@ -901,10 +912,22 @@ function extractUnframedLinks(
     const text = trimClosingDelimiters(raw, emphasis);
     const uri = new URL(text);
     const position = /:(\d+)(?::(\d+))?$/u.exec(uri.pathname + uri.search + uri.hash);
-    const filename = uri.pathname.slice(0, position?.index).replace(/^\/([a-z])%3a\//iu, "/$1:/");
+    // Only a Node stack frame reads a line and column after its query or fragment; an ordinary
+    // file URL keeps its own query and fragment, including a literal trailing `:number`.
+    const filePosition =
+      position && (location !== undefined || position.index < uri.pathname.length)
+        ? position
+        : null;
+    const filename = uri.pathname
+      .slice(0, filePosition?.index)
+      .replace(/^\/([a-z])%3a\//iu, "/$1:/");
     if (filename === "/" || /%00|^\/(?:\/|%2f|%5c)/iu.test(filename)) return [];
-    const hash = position ? `#L${position[1]}${position[2] ? `C${position[2]}` : ""}` : uri.hash;
-    return [{ kind: "path", text: `file://${filename}${hash}`, start, end: start + text.length }];
+    const trailing = filePosition
+      ? `#L${filePosition[1]}${filePosition[2] ? `C${filePosition[2]}` : ""}`
+      : `${uri.search}${uri.hash}`;
+    return [
+      { kind: "path", text: `file://${filename}${trailing}`, start, end: start + text.length },
+    ];
   });
   const urlMatches = collectMatches(
     line,
@@ -929,6 +952,7 @@ function extractUnframedLinks(
     ? ROFF_LOCATION_PATTERN.exec(separatedLine)
     : null;
   const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
+  const m4File = separatedLine.startsWith("m4:") ? M4_LOCATION_PATTERN.exec(separatedLine) : null;
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
   const rakuFrame =
     continues || !separatedLine.includes(".raku line ")
@@ -963,6 +987,7 @@ function extractUnframedLinks(
     (docutilsFile?.[0].includes(" ") ? docutilsFile : null) ??
     (pydocstyleFile?.[0].includes(" ") ? pydocstyleFile : null) ??
     (roffFile?.[0].includes(" ") ? roffFile : null) ??
+    (m4File?.[0].includes(" ") ? m4File : null) ??
     (swigFile?.[0].includes(" ") ? swigFile : null) ??
     (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
@@ -972,7 +997,7 @@ function extractUnframedLinks(
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, SWIG, Google Test, doctest, hadolint, checkbashisms, Raku, groovyc or dash path or a Go frame
+  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Raku, groovyc or dash path or a Go frame
   // may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
@@ -1020,6 +1045,10 @@ function extractUnframedLinks(
   const valgrindFrameFile = valgrindFrame?.indices?.[1]
     ? { 0: valgrindFrame[1] ?? "", index: valgrindFrame.indices[1][0] }
     : null;
+  const rustcFile =
+    continues || !separatedLine.includes("--> ")
+      ? null
+      : RUSTC_LOCATION_PATTERN.exec(separatedLine);
   const psqlFile =
     continues || !separatedLine.startsWith("psql:")
       ? null
@@ -1065,12 +1094,14 @@ function extractUnframedLinks(
       ...(includeFile ? [includeFile] : []),
       ...(gdbFrameFile ? [gdbFrameFile] : []),
       ...(valgrindFrameFile ? [valgrindFrameFile] : []),
+      ...(rustcFile ? [rustcFile] : []),
       ...(psqlFile ? [psqlFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
       ...(xsltprocFile ? [xsltprocFile] : []),
       ...(hadolintFile && hadolintFile !== spaced ? [hadolintFile] : []),
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile && roffFile !== spaced ? [roffFile] : []),
+      ...(m4File && m4File !== spaced ? [m4File] : []),
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
       ...(cSourceFile ? [cSourceFile] : []),
