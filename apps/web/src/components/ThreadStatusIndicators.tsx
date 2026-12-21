@@ -61,6 +61,7 @@ import {
 } from "./chat/rightPanelSurfacePreload";
 import { Button } from "./ui/button";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
+import { threadPopoutWindow } from "../threadPopoutStore";
 import { preloadThreadTerminalDrawer } from "./PersistentThreadTerminals";
 
 import { useEnvironmentQuery } from "../state/query";
@@ -1156,7 +1157,9 @@ export function ThreadTerminalStatusButton({
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            const view = event.currentTarget.ownerDocument.defaultView;
+            // A popped-out thread draws its drawer and panel in its own window.
+            const view =
+              threadPopoutWindow(threadRef) ?? event.currentTarget.ownerDocument.defaultView;
             revealThreadTerminal(threadRef, terminalId, {
               sheetLayout: view !== null && readRightPanelSheetLayout(view),
             });
