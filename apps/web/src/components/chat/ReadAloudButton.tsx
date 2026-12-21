@@ -23,16 +23,6 @@ type ReadAloudButtonProps = {
   windowsDrivePaths: boolean | undefined;
 };
 
-type ReadAloudButtonAction = ReturnType<typeof readAloudButtonAction>;
-type ReadAloudButtonState = ReadAloudButtonAction | `error:${string}`;
-
-function getReadAloudButtonState(id: string): ReadAloudButtonState {
-  const snapshot = readAloudController.getSnapshot();
-  const action = readAloudButtonAction(snapshot, id);
-  if (action !== "read") return action;
-  return snapshot.id === id && snapshot.error ? `error:${snapshot.error}` : "read";
-}
-
 export function ReadAloudButton(props: ReadAloudButtonProps) {
   const settings = useClientSettings((value) => value.readAloud);
   if (settings.provider === "off") return null;
@@ -45,15 +35,16 @@ function EnabledReadAloudButton({
   settings,
   windowsDrivePaths,
 }: ReadAloudButtonProps & { settings: ReadAloudSettings }) {
-  const status = useSyncExternalStore(readAloudController.subscribe, () =>
-    getReadAloudButtonState(id),
+  const action = useSyncExternalStore(readAloudController.subscribe, () =>
+    readAloudButtonAction(readAloudController.getSnapshot(), id),
   );
+  const error = useSyncExternalStore(readAloudController.subscribe, () => {
+    const state = readAloudController.getSnapshot();
+    return state.id === id ? state.error : undefined;
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loading the environment's local model while replies are on screen hides its startup from the first click.
   useEffect(() => warmReadAloud(settings), [settings]);
   const gt = useGT();
-  const error = status.startsWith("error:") ? status.slice(6) : undefined;
-  const action: ReadAloudButtonAction =
-    status === "cancel" || status === "stop" || status === "resume" ? status : "read";
   const reading = action !== "read";
   const label =
     action === "stop" || action === "cancel"
