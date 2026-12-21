@@ -1408,6 +1408,39 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("answers a 304 with the value it already decoded instead of decoding again", () =>
+    Effect.gen(function* () {
+      const runs = encodeJson({
+        workflow_runs: [
+          {
+            id: 10,
+            name: "CI",
+            status: "in_progress",
+            html_url: "https://github.com/acme/web/actions/runs/10",
+            pull_requests: [{ number: 7 }],
+          },
+        ],
+      });
+      const read = Effect.flatMap(GitHubPullRequestApi.GitHubPullRequestApi, (cli) =>
+        cli.listUnfinishedWorkflowRuns({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          headSha: "a".repeat(40),
+        }),
+      );
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output(runs, false, false, { etag: 'W/"runs"' })),
+      );
+      const first = yield* read;
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output("", false, false, {}, 304)));
+      const second = yield* read;
+
+      expect(callAt(1)).toMatchObject({ ifNoneMatch: 'W/"runs"' });
+      expect(second).toBe(first);
+    }),
+  );
+
   it.effect("reads a host that refuses the stacks preview as not stacked", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(

@@ -413,7 +413,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   );
   const agents = row.agents;
   return (
-    <div className="border-b border-border/60 pb-2 pt-1">
+    <div className="border-b border-border/60 pb-2 pt-1 select-none">
       <div
         className={cn(
           "flex min-w-0 gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums",
@@ -520,7 +520,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
         liveAnswerPreview ??
         gt`Thinking`
       }
-      iconName="brain"
+      iconName={row.label === undefined ? "brain" : "bot"}
       iconNode={
         providerStarting === null ? undefined : (
           <ProviderStartingIcon

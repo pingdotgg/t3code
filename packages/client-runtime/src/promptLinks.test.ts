@@ -184,6 +184,7 @@ describe("parseNewThreadLink", () => {
     for (const repo of [
       "https://github.com/a/b/issues/9",
       "https://gitlab.com/group/project/-/issues/9",
+      "https://gitlab.com/groups/gitlab-org",
       "https://github.com/a/b/c",
       "https://bitbucket.org/ws/web/downloads",
       "https://source.tanstack.com/@TanStack/router/settings",

@@ -6,16 +6,17 @@ import { expect, it } from "vite-plus/test";
 import { revisionedQuery, workingTreeStatusRevision } from "./revisionedQuery.ts";
 
 const decodeStatus = Schema.decodeSync(VcsStatusResult);
-const status = (insertions: number, path = "a.txt", refName = "dev") =>
+const status = (insertions: number, headSha = "sha-a") =>
   decodeStatus({
     isRepo: true,
     hasPrimaryRemote: true,
     isDefaultRef: false,
-    refName,
+    refName: "dev",
+    headSha,
     hasWorkingTreeChanges: insertions > 0,
     workingTree: {
       rootPath: "/repo",
-      files: insertions > 0 ? [{ path, insertions, deletions: 0 }] : [],
+      files: insertions > 0 ? [{ path: "a.txt", insertions, deletions: 0 }] : [],
       insertions,
       deletions: 0,
     },
@@ -46,6 +47,11 @@ it("rereads the Uncommitted list when Git status reports a commit no mutation ma
   read(status(0));
   await Promise.resolve();
   expect(reads).toBe(2);
+
+  // A pull or reset moves HEAD with the same totals.
+  read(status(0, "sha-b"));
+  await Promise.resolve();
+  expect(reads).toBe(3);
   dirty();
 });
 it("rereads the Uncommitted list when filesOmitted uses filesDigest at the same totals", async () => {
