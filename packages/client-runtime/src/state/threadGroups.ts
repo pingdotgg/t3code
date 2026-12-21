@@ -1,5 +1,5 @@
 import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
-import type { ThreadGroup } from "@t3tools/contracts";
+import type { ProjectIconColor, ThreadGroup } from "@t3tools/contracts";
 import {
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
@@ -10,6 +10,14 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import type { ThreadListSection } from "./threadList.ts";
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
+
+export function threadGroupIcons(threads: readonly Listed[]) {
+  const icons = new Map<string, NonNullable<ThreadGroup["icon"]>>();
+  for (const { group, archivedAt } of threads) {
+    if (archivedAt === null && group?.icon && !icons.has(group.id)) icons.set(group.id, group.icon);
+  }
+  return icons;
+}
 
 export function threadGroups<T extends Grouped>(threads: readonly T[]) {
   const groups = new Map<string, T[]>();
@@ -56,6 +64,40 @@ export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[]) {
     (thread.group && pinnedGroups.has(thread.group.id) ? pinned : stay).push(thread);
   }
   active.push(...stay);
+}
+
+type Pinnable = Grouped & {
+  readonly archivedAt: string | null;
+  readonly pinnedAt?: string | null | undefined;
+};
+
+const NO_PIN_TARGETS: readonly never[] = [];
+
+/** Pinning promotes snoozed and settled threads, so those group headings do not offer it. */
+export function threadGroupPinnable(section: ThreadListSection) {
+  return section !== "snoozed" && section !== "settled";
+}
+
+/** Every unarchived pinned thread, by group. */
+export function pinnedThreadsByGroup<T extends Pinnable>(threads: readonly T[]) {
+  return threadGroups(
+    threads.filter((thread) => thread.archivedAt === null && thread.pinnedAt != null),
+  );
+}
+
+/**
+ * What a group heading's Pin group acts on: the threads under it. Under Pinned it unpins, and also
+ * reaches pinned members the list hides (other projects, snoozed, settled), since any of them would
+ * bring the group back to Pinned.
+ */
+export function threadGroupPinTargets<T extends Pinnable>(
+  heading: { readonly section: ThreadListSection; readonly groupId: string },
+  members: readonly T[],
+  pinnedByGroup: ReadonlyMap<string, readonly T[]>,
+): readonly T[] {
+  return heading.section === "pinned"
+    ? (pinnedByGroup.get(heading.groupId) ?? NO_PIN_TARGETS)
+    : members;
 }
 
 type GroupMember = Pick<
@@ -153,10 +195,14 @@ export interface ThreadGroupRow {
   /** The group name and member count, on the first row of the group only. */
   readonly heading: string | null;
   readonly differences: GroupDifferences;
+  readonly color: ProjectIconColor | undefined;
 }
 
 export function groupRowsEqual(a: ThreadGroupRow | undefined, b: ThreadGroupRow | undefined) {
-  return a === b || (a?.heading === b?.heading && a?.differences === b?.differences);
+  return (
+    a === b ||
+    (a?.heading === b?.heading && a?.differences === b?.differences && a?.color === b?.color)
+  );
 }
 
 // Native virtual lists render a heading with the first row so that shelf offsets
@@ -164,11 +210,13 @@ export function groupRowsEqual(a: ThreadGroupRow | undefined, b: ThreadGroupRow 
 // shelf when `threads` is one page of it: a group with members below the page counts as "3+".
 export function threadGroupRows(
   threads: readonly EnvironmentThreadShell[],
+  icons: ReturnType<typeof threadGroupIcons>,
   loaded: readonly EnvironmentThreadShell[] = threads,
 ) {
   const rows = new Map<EnvironmentThreadShell, ThreadGroupRow>();
   const loadedGroups = loaded === threads ? null : threadGroups(loaded);
   for (const [id, members] of threadGroups(threads)) {
+    const icon = icons.get(id);
     const differences = groupDifferences(members, (t) => `${t.environmentId}:${t.projectId}`);
     const more = (loadedGroups?.get(id)?.length ?? 0) > members.length ? "+" : "";
     for (const thread of members) {
@@ -176,6 +224,7 @@ export function threadGroupRows(
         heading:
           thread === members[0] ? `${thread.group!.name}  ·  ${members.length}${more}` : null,
         differences,
+        color: icon && icon.kind !== "emoji" ? icon.color : undefined,
       });
     }
   }
@@ -242,7 +291,7 @@ type Listed = Grouped & {
  * The groups a thread can join: one per id among the unarchived `threads`, by name. A group
  * whose members have all settled is left out; reopen it to add threads again.
  */
-export function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
+function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
   // A member that joined from an older client may lack the icon.
   return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
     .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
@@ -284,6 +333,7 @@ export function threadGroupName(raw: string) {
     .replace(/\p{Cc}/gu, " ")
     .trim()
     .slice(0, 80)
+    .replace(/\p{Surrogate}$/u, "")
     .trim();
   return name.length > 0 ? name : null;
 }

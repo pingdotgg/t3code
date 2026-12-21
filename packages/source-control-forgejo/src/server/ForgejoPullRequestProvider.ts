@@ -305,10 +305,13 @@ export const make = Effect.gen(function* () {
     function* (input: ProviderRepositoryRef & { readonly number: number }) {
       const { items, truncated } = yield* page(
         { ...input, path: `${issuePath(input)}/timeline` },
-        ForgejoTimelineEvent,
+        // Forgejo sends null for an event it cannot render, such as a reference to a deleted issue.
+        Schema.NullOr(ForgejoTimelineEvent),
         TIMELINE_LIMIT,
       );
-      return truncated ? undefined : forgejoAutoMergeScheduled(items);
+      return truncated
+        ? undefined
+        : forgejoAutoMergeScheduled(items.filter((item) => item !== null));
     },
     Effect.catchTags({
       PullRequestProviderError: (error) =>
@@ -740,8 +743,9 @@ export const make = Effect.gen(function* () {
                       id: user.login,
                       kind: "user" as const,
                       isRequested:
-                        pr.requested_reviewers?.some((reviewer) => reviewer.login === user.login) ??
-                        false,
+                        pr.requested_reviewers?.some(
+                          (reviewer) => reviewer?.login === user.login,
+                        ) ?? false,
                     },
                   ]
                 : [];
