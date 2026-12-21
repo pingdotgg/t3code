@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -17,6 +17,7 @@ import {
 import * as T3Server from "./T3Server.ts";
 import {
   ComposerRequestError,
+  type SideChatStart,
   type DraftRef,
   IDLE_ACTIVITY,
   ComposerApi,
@@ -103,6 +104,8 @@ export interface ComposerApiMemoryOptions {
   readonly failSend?: boolean;
   readonly onDiscardSideChat?: (threadId: ThreadId) => void;
   readonly onForkSideChat?: (threadId: ThreadId) => void;
+  /** Side chat messages find an earlier send of theirs that went unanswered. */
+  readonly unconfirmedSideChat?: boolean;
   readonly onLaunch?: (input: LaunchThreadInput) => void;
   /** The banner stack's environment state, so a test can drive offline and update notices. */
   readonly notices?: Stream.Stream<ComposerEnvironmentNotices>;
@@ -266,6 +269,39 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
             options?.onForkSideChat?.(threadId);
             return ThreadId.make("thread-side-1");
           }),
+        // apps/web's useSideChat: a side chat its message never reached is dropped.
+        sendSideChat: (message) =>
+          Effect.sync(() => {
+            options?.onForkSideChat?.(message.threadId);
+            options?.onSend?.({ ...message, threadId: ThreadId.make("thread-side-1") });
+          }).pipe(
+            Effect.andThen(
+              options?.failSend === true
+                ? Effect.sync(() =>
+                    options.onDiscardSideChat?.(ThreadId.make("thread-side-1")),
+                  ).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        new ComposerRequestError({ operation: "sendPrompt", cause: "offline" }),
+                      ),
+                    ),
+                  )
+                : Effect.succeed<SideChatStart>(
+                    options?.unconfirmedSideChat === true
+                      ? {
+                          _tag: "Unconfirmed",
+                          attempt: {
+                            sourceThreadId: message.threadId,
+                            commandId: CommandId.make("command-side-1"),
+                            turnKey: null,
+                          },
+                          detail: null,
+                        }
+                      : { _tag: "Started", threadId: ThreadId.make("thread-side-1") },
+                  ),
+            ),
+          ),
+        forgetSideChatAttempt: () => Effect.void,
         discardSideChat: (threadId) => Effect.sync(() => options?.onDiscardSideChat?.(threadId)),
         restartAgentSession: () => Effect.void,
         notices: () => options?.notices ?? Stream.succeed(NO_NOTICES),

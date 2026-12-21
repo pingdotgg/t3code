@@ -70,23 +70,35 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
   /** Message sends close the socket after the server accepted them while this returns true. */
   losesMessages: () => boolean = () => false,
   uploads: Layer.Layer<AttachmentUploads.AttachmentUploads> = AttachmentUploadsFixtures.layerMemory,
+  /** Whether a lost message send was committed before the socket closed. */
+  landsLostMessages = true,
 ) {
   const forks: Array<Extract<OrchestrationV2Command, { type: "thread.fork" }>> = [];
   const dispatched: Array<OrchestrationV2Command> = [];
+  const committed: Array<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = [];
   const session = yield* SubscriptionRef.make(Option.none<RpcSession>());
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
       Effect.gen(function* () {
         dispatched.push(command);
         if (command.type === "message.dispatch" && losesMessages()) {
+          if (landsLostMessages) committed.push(command);
           yield* SubscriptionRef.set(session, Option.some(makeSession()));
           return yield* socketClosed;
         }
+        if (command.type === "message.dispatch") committed.push(command);
         if (command.type !== "thread.fork") return { sequence: 0 };
         forks.push(command);
         if (!losesForks()) return { sequence: forks.length };
         yield* SubscriptionRef.set(session, Option.some(makeSession()));
         return yield* socketClosed;
+      }),
+    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input: { readonly threadId: ThreadId }) =>
+      Effect.succeed({
+        thread: { id: input.threadId, archivedAt: null, deletedAt: null },
+        runs: committed
+          .filter((command) => command.threadId === input.threadId)
+          .map((command) => ({ userMessageId: command.messageId })),
       }),
   } as unknown as WsRpcProtocolClient;
   const makeSession = (): RpcSession => ({
@@ -155,6 +167,7 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
                 threads: forks.map((fork) => ({
                   id: fork.targetThreadId,
                   runtimeMode: "full-access",
+                  archivedAt: null,
                   latestRunId: null,
                   latestUserMessageAt: null,
                 })),
@@ -184,32 +197,71 @@ it.effect("a side chat fork lost to a reconnect is resent once with the same ids
   }),
 );
 
-it.effect("a side chat question whose reply was lost resends until the server answers", () =>
+const sideChatQuestion = {
+  threadId: sourceThreadId,
+  text: "Why did the build fail?",
+  provider: ProviderInstanceId.make("codex"),
+  model: "gpt-5",
+  modelOptions: [],
+  attachments: [],
+  dispatchMode: "auto" as const,
+  freshContext: false,
+  threadMentions: [],
+  compactFirst: false,
+};
+const messageSends = (dispatched: ReadonlyArray<OrchestrationV2Command>) =>
+  dispatched.filter((command) => command.type === "message.dispatch");
+
+it.effect(
+  "a side chat question whose reply was lost is not resent; again opens where it landed",
+  () =>
+    Effect.gen(function* () {
+      let lost = 0;
+      const { composer, dispatched, forks } = yield* makeComposer(
+        () => false,
+        undefined,
+        () => lost++ === 0,
+      );
+
+      yield* Effect.flip(composer.sendSideChat(sideChatQuestion, null));
+      expect(messageSends(dispatched)).toHaveLength(1);
+
+      const again = yield* composer.sendSideChat(sideChatQuestion, null);
+      assert.deepStrictEqual(again, { _tag: "Started", threadId: forks[0]!.targetThreadId });
+      expect(messageSends(dispatched)).toHaveLength(1);
+      expect(forks).toHaveLength(1);
+    }),
+);
+
+it.effect("a side chat question that may not have landed asks before starting another", () =>
   Effect.gen(function* () {
     let lost = 0;
-    const { composer, dispatched } = yield* makeComposer(
+    const { composer, dispatched, forks } = yield* makeComposer(
       () => false,
       undefined,
-      () => lost++ < 3,
+      () => lost++ === 0,
+      undefined,
+      false,
     );
-    const question = {
-      threadId: sourceThreadId,
-      text: "Why did the build fail?",
-      provider: ProviderInstanceId.make("codex"),
-      model: "gpt-5",
-      modelOptions: [],
-      attachments: [],
-      dispatchMode: "auto" as const,
-      freshContext: false,
-      threadMentions: [],
-      compactFirst: false,
-    };
 
-    yield* composer.sendPrompt(question, { resendUntilAnswered: true });
+    yield* Effect.flip(composer.sendSideChat(sideChatQuestion, null));
+    const unconfirmed = yield* composer.sendSideChat(sideChatQuestion, null);
+    assert.strictEqual(unconfirmed._tag, "Unconfirmed");
+    expect(messageSends(dispatched)).toHaveLength(1);
 
-    const sends = dispatched.filter((command) => command.type === "message.dispatch");
-    expect(sends).toHaveLength(4);
-    expect(new Set(sends.map((command) => command.commandId)).size).toBe(1);
+    // An edited draft is a different message, so it starts its own side chat meanwhile.
+    const edited = yield* composer.sendSideChat({ ...sideChatQuestion, text: "And now?" }, null);
+    assert.strictEqual(edited._tag, "Started");
+    assert.strictEqual((yield* composer.sendSideChat(sideChatQuestion, null))._tag, "Unconfirmed");
+
+    if (unconfirmed._tag === "Unconfirmed") {
+      yield* composer.forgetSideChatAttempt(unconfirmed.attempt);
+    }
+    const restarted = yield* composer.sendSideChat(sideChatQuestion, null);
+    assert.strictEqual(restarted._tag, "Started");
+    expect(forks).toHaveLength(3);
+    expect(new Set(forks.map((fork) => fork.targetThreadId)).size).toBe(3);
+    expect(messageSends(dispatched)).toHaveLength(3);
   }),
 );
 

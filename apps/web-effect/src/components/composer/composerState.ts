@@ -52,6 +52,7 @@ import {
   PickerTab,
   ProjectMention,
   RuntimeModeValue,
+  SideChatAttempt,
   StashEntry,
   StoredDraft,
   StoredDraftFile,
@@ -1225,6 +1226,17 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     previews: Schema.Record(Schema.String, Schema.String),
   },
   SucceededStartSideChat: { threadId: ThreadId },
+  /**
+   * apps/web's useSideChat: a side chat message sent before may have landed, so it was not sent
+   * again. The draft comes back, and `warning` asks whether to forget that attempt.
+   */
+  UnconfirmedSideChat: {
+    attempt: SideChatAttempt,
+    warning: Schema.String,
+    text: Schema.String,
+    attachments: Schema.Array(UploadedAttachment),
+    previews: Schema.Record(Schema.String, Schema.String),
+  },
   /** A send that waited on uploads failed; its draft takes it back from `HeldSendFailures`. */
   ReceivedHeldSendFailures: {},
   /** The files a failed held send waited for, back from the page's queue as tiles. */

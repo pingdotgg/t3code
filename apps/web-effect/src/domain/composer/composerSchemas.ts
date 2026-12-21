@@ -1,5 +1,6 @@
 import { ThreadGroup } from "@t3tools/contracts";
 import {
+  CommandId,
   EnvironmentContextRecord,
   EnvironmentId,
   EnvironmentIdentificationMode,
@@ -348,6 +349,14 @@ export const SendPromptInput = Schema.Struct({
   ),
 });
 export type SendPromptInput = typeof SendPromptInput.Type;
+
+/** A side chat message whose send went unanswered, kept until it is confirmed or forgotten. */
+export const SideChatAttempt = Schema.Struct({
+  sourceThreadId: ThreadId,
+  commandId: CommandId,
+  turnKey: Schema.NullOr(Schema.String),
+});
+export type SideChatAttempt = typeof SideChatAttempt.Type;
 
 /** apps/web's environment connection presentation phases, short of connected. */
 export const ConnectionPhase = Schema.Literals([

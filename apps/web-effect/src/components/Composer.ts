@@ -80,6 +80,12 @@ import {
   serializeComposerFileLink,
 } from "@t3tools/shared/composerTrigger";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+import {
+  FORGET_SIDE_CHAT_ATTEMPT,
+  FORGET_SIDE_CHAT_WARNING,
+  SIDE_CHAT_UNCONFIRMED,
+} from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
+import { Confirmations } from "../ui/Confirmations.ts";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   collectProviderUsageLimits,
@@ -304,6 +310,7 @@ import {
   type PullRequestMention,
   RuntimeModeValue,
   SendPromptInput,
+  SideChatAttempt,
   StoredDraft,
   type StoredDraftFile,
   type ThreadMention,
@@ -1188,37 +1195,79 @@ export class StartSideChat extends Command.Service<StartSideChat>()("t3/Composer
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
       // The side chat takes this composer's permission mode, and its message this model.
-      return ({ input, runtimeMode, previews, locale }) =>
-        api.forkSideChat(input.threadId, runtimeMode).pipe(
-          Effect.tap((threadId) =>
-            input.text.length > 0 || input.attachments.length > 0
-              ? api
-                  .sendPrompt(
-                    {
-                      ...input,
-                      threadId,
-                      titleSeed: deriveThreadTitleSeed(
-                        { text: input.text, attachments: input.attachments },
-                        messagesFor(locale),
-                      ),
-                    },
-                    { resendUntilAnswered: true },
-                  )
-                  // apps/web drops the side chat its message never reached.
-                  .pipe(Effect.tapError(() => api.discardSideChat(threadId)))
-              : Effect.void,
-          ),
+      return ({ input, runtimeMode, previews, locale }) => {
+        const m = messagesFor(locale);
+        const draft = {
+          text: `/side ${input.text}`.trim(),
+          attachments: [...input.attachments],
+          previews: previews ?? {},
+        };
+        const started: Effect.Effect<ComposerApi.SideChatStart, ComposerApi.ComposerError> =
+          input.text.length > 0 || input.attachments.length > 0
+            ? api.sendSideChat(
+                {
+                  ...input,
+                  titleSeed: deriveThreadTitleSeed(
+                    { text: input.text, attachments: input.attachments },
+                    m,
+                  ),
+                },
+                runtimeMode,
+              )
+            : api
+                .forkSideChat(input.threadId, runtimeMode)
+                .pipe(Effect.map((threadId) => ({ _tag: "Started" as const, threadId })));
+        return started.pipe(
           Effect.match({
-            onSuccess: (threadId) => ComposerMessage.SucceededStartSideChat({ threadId }),
+            onSuccess: (start) =>
+              start._tag === "Started"
+                ? ComposerMessage.SucceededStartSideChat({ threadId: start.threadId })
+                : ComposerMessage.UnconfirmedSideChat({
+                    attempt: start.attempt,
+                    warning: [m(SIDE_CHAT_UNCONFIRMED), m(FORGET_SIDE_CHAT_WARNING), start.detail]
+                      .filter(Boolean)
+                      .join("\n\n"),
+                    ...draft,
+                  }),
             onFailure: (error) =>
               ComposerMessage.FailedSend({
                 message: ComposerApi.composerErrorText(error),
-                text: `/side ${input.text}`.trim(),
-                attachments: [...input.attachments],
-                previews: previews ?? {},
+                ...draft,
               }),
           }),
         );
+      };
+    }),
+  );
+}
+
+/** apps/web's useSideChat: asks whether to forget a side chat message that went unanswered. */
+class AskForgetSideChatAttempt extends Command.Service<AskForgetSideChatAttempt>()(
+  "t3/ComposerAskForgetSideChatAttempt",
+  {
+    args: {
+      attempt: SideChatAttempt,
+      warning: Schema.String,
+      locale: Schema.optional(Schema.String),
+    },
+    success: Component.Noop,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const confirmations = yield* Confirmations;
+      return ({ attempt, warning, locale }) =>
+        confirmations
+          .ask({
+            title: messagesFor(locale)(FORGET_SIDE_CHAT_ATTEMPT),
+            description: warning,
+            destructive: true,
+          })
+          .pipe(
+            Effect.flatMap((forget) => (forget ? api.forgetSideChatAttempt(attempt) : Effect.void)),
+            Effect.as(Component.noop),
+          );
     }),
   );
 }
@@ -10318,6 +10367,10 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     SucceededStartSideChat: ($, { threadId }) =>
       $.emit(ComposerEvents.StartedSideChat({ threadId })),
+    UnconfirmedSideChat: ($, { attempt, warning, ...draft }) =>
+      restoreFailedSend($, { message: "", ...draft })
+        .evolve({ uploadError: null })
+        .run(AskForgetSideChatAttempt.make({ attempt, warning, locale: $.reads.i18n.locale })),
     CancelledFreshSession: ($) =>
       $.evolve({ freshSession: false }).emit(ComposerEvents.ChangedFreshSession({ armed: false })),
     ToggledKeepFullHistory: ($) => $.evolve({ keepFullHistory: (keep) => !keep }),
@@ -12255,6 +12308,7 @@ export const Composer = ComposerNoDeps.pipe(
       SendPrompt.layer,
       SendQueuedMessage.layer,
       StartSideChat.layer,
+      AskForgetSideChatAttempt.layer,
       StartVoice.layer,
       PrewarmDictation.layer,
       OpenVoiceDestinationSettings.layer,

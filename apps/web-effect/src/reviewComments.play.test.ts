@@ -31,6 +31,7 @@ import * as ComposerApi from "./services/ComposerApi.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+import { Confirmations } from "./ui/Confirmations.ts";
 import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import { Toast } from "./ui/index.ts";
 
@@ -57,7 +58,7 @@ const HostedComposer = Html.component({
           }),
       }),
   })
-  .pipe(Component.provide(ImageLightbox.layer));
+  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
 
 const threadId = ThreadId.make("thread-1");
 const key = threadKey({ environmentId: memoryEnvironmentId, threadId });

@@ -106,6 +106,25 @@ layer(
   );
 });
 
+layer(
+  StartSideChat.layer.pipe(
+    Layer.provideMerge(ComposerApiFixtures.makeMemory({ unconfirmedSideChat: true })),
+  ),
+)("StartSideChat unconfirmed", (it) => {
+  it.effect("gives the draft back with apps/web's warning when an earlier send may land", () =>
+    Effect.gen(function* () {
+      const result = yield* StartSideChat.make({ input: sideChatInput, runtimeMode: null }).effect;
+      assert.strictEqual(result._tag, "UnconfirmedSideChat");
+      if (result._tag !== "UnconfirmedSideChat") return;
+      assert.strictEqual(result.text, "/side Why this way?");
+      assert.strictEqual(
+        result.warning,
+        "Delivery is unconfirmed. The original message may still arrive.\n\nYour draft will stay here. If you forget this attempt, sending again starts a separate side chat.",
+      );
+    }),
+  );
+});
+
 const uploadArgs = {
   key: "env\u0000thread-1",
   threadId: ThreadId.make("thread-1"),
