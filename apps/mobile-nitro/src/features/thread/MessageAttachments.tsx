@@ -275,25 +275,24 @@ export function UserMessageMedia(props: {
 }
 
 /**
- * apps/mobile's MessageAttachmentFile: a card with the file's icon, name, type and size that opens
- * its viewer. `download` adds the share button apps/mobile gives a message of only files.
+ * apps/mobile's MessageAttachmentFile: a card with the file's icon, name, type, size, viewer tap,
+ * and inline download button.
  */
 export function AttachmentFileCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly attachment: ChatAttachment;
   readonly maxWidth: number;
-  readonly download?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
   const { attachment } = props;
   const open = useOpenAttachment(props.threadRef);
+  const duration = voiceMessageDuration(attachment);
   const url = useAssetUrlState(
-    props.download ? props.threadRef.environmentId : null,
+    duration === null ? props.threadRef.environmentId : null,
     attachmentResource(attachment),
   );
-  const duration = voiceMessageDuration(attachment);
   if (duration !== null) {
     return (
       <Pressable onPress={() => open(attachment)} layout={{ alignSelf: "flex-start" }}>
@@ -350,24 +349,22 @@ export function AttachmentFileCard(props: {
         </View>
         <Icon name="chevron.right" size={12} color={theme.muted} />
       </Pressable>
-      {props.download ? (
-        <Pressable
-          onPress={share}
-          layout={{
-            width: 44,
-            minHeight: 44,
-            marginRight: 4,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Icon
-            name="arrow.down"
-            size={16}
-            color={url._tag === "Success" ? theme.muted : theme.tertiary}
-          />
-        </Pressable>
-      ) : null}
+      <Pressable
+        onPress={share}
+        layout={{
+          width: 44,
+          minHeight: 44,
+          marginRight: 4,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Icon
+          name="arrow.down"
+          size={16}
+          color={url._tag === "Success" ? theme.muted : theme.tertiary}
+        />
+      </Pressable>
     </View>
   );
 }

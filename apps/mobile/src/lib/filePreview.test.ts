@@ -670,4 +670,72 @@ describe("ThreadFeed previews", () => {
       await act(async () => root.unmount());
     }
   });
+
+  it("renders an inline download button for file attachments sent with text", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const threadId = ThreadId.make("thread-1");
+    const messageId = MessageId.make("message-2");
+    const timestamp = "2026-10-20T00:00:00.000Z";
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      await act(async () =>
+        root.render(
+          createElement(ThreadFeed, {
+            environmentId: EnvironmentId.make("environment-1"),
+            threadId,
+            detailRef: null,
+            threadTitle: "preview",
+            workspaceRoot: "/repo",
+            feed: [
+              {
+                type: "message",
+                id: messageId,
+                createdAt: timestamp,
+                message: {
+                  id: messageId,
+                  role: "user",
+                  text: "Here is the deck.",
+                  attachments: [
+                    {
+                      type: "file",
+                      id: "att-1",
+                      name: "deck.apkg",
+                      mimeType: "application/octet-stream",
+                      sizeBytes: 1024,
+                    },
+                  ],
+                  createdAt: timestamp,
+                  updatedAt: timestamp,
+                  runId: null,
+                  streaming: false,
+                  visibility: "local",
+                  sourceThreadId: threadId,
+                },
+              },
+            ],
+            queuedMessages: [],
+            dispatchingMessageId: null,
+            onEditPendingMessage: null,
+            contentPresentation: { kind: "ready" },
+            latestRun: null,
+            activeWorkStartedAt: null,
+            listRef: { current: null },
+            freeze: { value: false } as Parameters<typeof ThreadFeed>[0]["freeze"],
+            contentInsetEndAdjustment: { value: 0 } as Parameters<
+              typeof ThreadFeed
+            >[0]["contentInsetEndAdjustment"],
+            anchorMessageId: null,
+            keyboardOffset: 0,
+          }),
+        ),
+      );
+      const downloadButton = container.querySelector<HTMLButtonElement>(
+        `[aria-label="Download deck.apkg"]`,
+      );
+      expect(downloadButton).not.toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
 });
