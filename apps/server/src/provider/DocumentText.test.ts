@@ -269,7 +269,7 @@ describe("DocumentText", () => {
           '<form:time form:name="Call" xml:id="callTime" form:id="callTime" form:current-value="PT9H5M12S"/>' +
           '<form:time form:name="Midnight" xml:id="midnightTime" form:id="midnightTime" form:current-value="P0D"/>' +
           '<form:time form:name="Check" xml:id="checkTime" form:id="checkTime" form:current-value="PT14H30M5.500000000S"/>' +
-          '<form:time form:name="Hour" xml:id="hourTime" form:id="hourTime" form:current-value="PT14H"/>' +
+          '<form:time form:name="Late" xml:id="lateTime" form:id="lateTime" form:current-value="PT25H"/>' +
           '<form:time form:name="Raw" xml:id="rawTime" form:id="rawTime" form:current-value="PT90M"/>' +
           '<form:number form:name="Count" xml:id="count" form:id="count" form:value="1" form:current-value="42"/>' +
           '<form:number form:name="Cleared Count" xml:id="clearedCount" form:id="clearedCount" form:value="1"/>' +
@@ -286,14 +286,14 @@ describe("DocumentText", () => {
           '<text:p>Amount:<draw:control text:anchor-type="as-char" draw:control="amount"/> / <draw:control text:anchor-type="as-char" draw:control="clearedAmount"/>done</text:p>' +
           '<text:p>Due:<draw:control text:anchor-type="as-char" draw:control="due"/> / <draw:control text:anchor-type="as-char" draw:control="clearedDue"/>done</text:p>' +
           '<text:p>Start:<draw:control text:anchor-type="as-char" draw:control="startTime"/> / <draw:control text:anchor-type="as-char" draw:control="clearedTime"/>done</text:p>' +
-          '<text:p>Times:<draw:control text:anchor-type="as-char" draw:control="meetTime"/> / <draw:control text:anchor-type="as-char" draw:control="callTime"/> / <draw:control text:anchor-type="as-char" draw:control="midnightTime"/> / <draw:control text:anchor-type="as-char" draw:control="checkTime"/> / <draw:control text:anchor-type="as-char" draw:control="hourTime"/> / <draw:control text:anchor-type="as-char" draw:control="rawTime"/></text:p>' +
+          '<text:p>Times:<draw:control text:anchor-type="as-char" draw:control="meetTime"/> / <draw:control text:anchor-type="as-char" draw:control="callTime"/> / <draw:control text:anchor-type="as-char" draw:control="midnightTime"/> / <draw:control text:anchor-type="as-char" draw:control="checkTime"/> / <draw:control text:anchor-type="as-char" draw:control="lateTime"/> / <draw:control text:anchor-type="as-char" draw:control="rawTime"/></text:p>' +
           '<text:p>Count:<draw:control text:anchor-type="as-char" draw:control="count"/> / <draw:control text:anchor-type="as-char" draw:control="clearedCount"/>done</text:p>' +
           '<text:p><draw:control text:anchor-type="as-char" draw:control="fixedLabel"/>ok<draw:control text:anchor-type="as-char" draw:control="emptyLabel"/>end</text:p>' +
           "</office:text></office:body></office:document-content>",
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
-        "Invoice 42\n☒ Paid in full\nCopy ☐ Sent today\nSigned ☒\n☐ Late\n☐ Open\nAB\nDelivery: ◉ Express / ○ Standard / ◉ / ○ Pickup / ○ Courier\nStatus: Approved ( Q4 )\nTags: Alpha, Beta ; Cleared:done\nRelease: Published / end\nShip to: Brussels / done\nNotes: Line 1 Line 2 / done\nAmount: 1234.5 / done\nDue: 2026-12-20 / done\nStart: 14:30:00 / done\nTimes: 14:30 / 09:05:12 / 00:00 / 14:30:05.5 / 14:00 / PT90M\nCount: 42 / done\nReference: okend",
+        "Invoice 42\n☒ Paid in full\nCopy ☐ Sent today\nSigned ☒\n☐ Late\n☐ Open\nAB\nDelivery: ◉ Express / ○ Standard / ◉ / ○ Pickup / ○ Courier\nStatus: Approved ( Q4 )\nTags: Alpha, Beta ; Cleared:done\nRelease: Published / end\nShip to: Brussels / done\nNotes: Line 1 Line 2 / done\nAmount: 1234.5 / done\nDue: 2026-12-20 / done\nStart: 14:30:00 / done\nTimes: 14:30 / 09:05:12 / 00:00 / 14:30:05.5 / PT25H / PT90M\nCount: 42 / done\nReference: okend",
       );
     }).pipe(Effect.provide(layer)),
   );

@@ -386,7 +386,7 @@ function formatOdfFormTime(raw: string) {
   const time = /^PT(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.(\d+))?S)?$/.exec(raw);
   if (!time) return raw;
   const [, hours = "0", minutes = "0", seconds, fraction = ""] = time;
-  if (Number(minutes) >= 60 || Number(seconds ?? 0) >= 60) return raw;
+  if (Number(hours) >= 24 || Number(minutes) >= 60 || Number(seconds ?? 0) >= 60) return raw;
   const clock = `${hours.padStart(2, "0")}:${minutes.padStart(2, "0")}`;
   if (seconds === undefined) return clock;
   const digits = /^\d*[1-9]/.exec(fraction)?.[0] ?? "";
