@@ -241,6 +241,7 @@ import {
   insertInlineContextReference,
   inlineContextReferenceReplacement,
   leadingBoundary,
+  trailingBoundary,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   attachmentContextRecord,
@@ -2661,7 +2662,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!trigger) return;
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
-      const replacement = `${serializeComposerFileLink(item.path)} `;
+      const link = serializeComposerFileLink(item.path);
+      const replacement = `${link}${trailingBoundary(snapshot.value, trigger.rangeEnd, link)}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2791,7 +2793,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         return;
       }
-      const replacement = `$${item.skill.name} `;
+      const skill = `$${item.skill.name}`;
+      const replacement = `${skill}${trailingBoundary(snapshot.value, trigger.rangeEnd, skill)}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2813,9 +2816,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return;
       }
       const comment = buildPullRequestReferenceContext(item.pullRequest);
-      const replacement = `${formatInlineContextReference(
-        reviewCommentContextReference(comment),
-      )} `;
+      const reference = formatInlineContextReference(reviewCommentContextReference(comment));
+      const replacement = `${reference}${trailingBoundary(snapshot.value, trigger.rangeEnd, reference)}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2837,7 +2839,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const shell = readThreadShell(item.thread);
       if (!shell) return;
       const record = threadContextRecord(item.thread, shell.title);
-      const replacement = `${formatInlineContextReference(threadContextReference(record))} `;
+      const reference = formatInlineContextReference(threadContextReference(record));
+      const replacement = `${reference}${trailingBoundary(snapshot.value, trigger.rangeEnd, reference)}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2856,7 +2859,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (item.type === "model") {
       if (trigger.kind !== "path") return;
-      const replacement = `${formatComposerModelMention(item.instanceId, item.model)} `;
+      const mention = formatComposerModelMention(item.instanceId, item.model);
+      const replacement = `${mention}${trailingBoundary(snapshot.value, trigger.rangeEnd, mention)}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2873,7 +2877,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (item.type === "environment") {
       if (trigger.kind !== "path") return;
       const record = environmentContextRecord(item.environmentId, item.label);
-      const replacement = `${formatInlineContextReference(environmentContextReference(record))} `;
+      const reference = formatInlineContextReference(environmentContextReference(record));
+      const replacement = `${reference}${trailingBoundary(snapshot.value, trigger.rangeEnd, reference)}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -3607,6 +3612,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     position: "cursor" | "end" | number,
     options?: {
       ensureLeadingBoundary?: boolean;
+      ensureTrailingBoundary?: boolean;
       citationCommentAnchor?: AssistantCitationSourceAnchor;
       reservedDraftKey?: string;
       clipboardPaste?: PastedComposerClipboard;
@@ -3632,6 +3638,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           ? prompt.length
           : position;
     const boundary = options?.ensureLeadingBoundary ? leadingBoundary(prompt, cursor) : "";
+    if (options?.ensureTrailingBoundary) text += trailingBoundary(prompt, cursor, text);
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
     return applyPromptReplacement(
       cursor,
@@ -3676,8 +3683,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           });
         }
         const text = references.map(formatInlineContextReference).join(" ");
-        const inserted = insertComposerTextStable(`${text} `, "cursor", {
+        const inserted = insertComposerTextStable(text, "cursor", {
           ensureLeadingBoundary: true,
+          ensureTrailingBoundary: true,
           focus,
         });
         if (!inserted) {
@@ -3757,11 +3765,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) {
       return false;
     }
-    const text = `${paths
+    const links = paths
       .map((path) => (isLiteralPendingAnswer ? path : serializeComposerFileLink(path)))
-      .join(" ")} `;
+      .join(" ");
     const prompt = promptRef.current;
     const selection = options.selection ?? readLiveComposerSelection();
+    const text = `${links}${trailingBoundary(prompt, selection.end, links)}`;
     const inserted = applyPromptReplacementStable(
       selection.start,
       extendReplacementRangeForTrailingSpace(prompt, selection.end, text),
@@ -4300,8 +4309,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const insertContextReferencesAtCaret = (
     references: ReadonlyArray<ComposerContextReference>,
   ): boolean =>
-    insertComposerText(`${references.map(formatInlineContextReference).join(" ")} `, "cursor", {
+    insertComposerText(references.map(formatInlineContextReference).join(" "), "cursor", {
       ensureLeadingBoundary: true,
+      ensureTrailingBoundary: true,
     });
   const insertContextReferencesAtCaretStable = useStableCallback(insertContextReferencesAtCaret);
   const setContextInsertionHandler = useComposerDraftStore(
@@ -4423,11 +4433,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         canOperateThread &&
         !activePendingIsResponding &&
         activePendingProgress?.activeQuestion?.allowCustomAnswer !== false;
-      const text = `${records
+      const references = records
         .map((record) => formatInlineContextReference(threadContextReference(record)))
-        .join(" ")} `;
+        .join(" ");
       const snapshot = readComposerSnapshotStable();
       const cursor = snapshot.expandedCursor;
+      const text = `${references}${trailingBoundary(snapshot.value, cursor, references)}`;
       const inserted =
         canAnswer &&
         applyPromptReplacementStable(

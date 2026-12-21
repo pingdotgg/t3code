@@ -8,6 +8,7 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
+import { trailingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
@@ -789,11 +790,15 @@ export const Composer = memo(function Composer(props: {
           !sameTrigger(triggerAt(draftRef.current, selection.current), menuTrigger))
       )
         return false;
+      // The menu ends a chip with a space, which would unpair a closing `*` or `~~` after it.
+      const chip = replacement.endsWith(" ") ? replacement.slice(0, -1) : null;
       const result = replaceTextRange(
         draftRef.current,
         menuTrigger.rangeStart,
         menuTrigger.rangeEnd,
-        replacement,
+        chip === null
+          ? replacement
+          : `${chip}${trailingBoundary(draftRef.current, menuTrigger.rangeEnd, chip)}`,
       );
       replaceDraft(result.text, result.cursor);
       return true;

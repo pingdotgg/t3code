@@ -43,6 +43,39 @@ describe("detectComposerMenuTrigger", () => {
   });
 });
 
+describe("resolveComposerCommandSelection", () => {
+  const skill = {
+    id: "skill:review",
+    type: "skill",
+    skill: { name: "review", path: "/skills/review/SKILL.md", enabled: true },
+    label: "review",
+    description: "",
+  } as const;
+  const path = {
+    id: "path:src/a.md",
+    type: "path",
+    path: "src/a.md",
+    kind: "file",
+    label: "a.md",
+    description: "src",
+  } as const;
+
+  it.each([
+    ["**use $rev** next", skill, "**use $review** next"],
+    ["**see @a** next", path, "**see [a.md](src/a.md)** next"],
+    // Neither chip reads as one right before `**—`, so the space that ends it stays.
+    ["**use $rev**—see", skill, "**use $review **—see"],
+    ["**see @a**—see", path, "**see [a.md](src/a.md) **—see"],
+  ] as const)("ends a chip picked in %s without unpairing the bold", (draftMessage, item, text) => {
+    const rangeEnd = draftMessage.indexOf("**", 2);
+    const rangeStart = draftMessage.lastIndexOf(" ", rangeEnd) + 1;
+    expect(
+      resolveComposerCommandSelection({ draftMessage, trigger: { rangeStart, rangeEnd }, item })
+        .text,
+    ).toBe(text);
+  });
+});
+
 describe("mobile slash commands", () => {
   it("keeps a provider's native /plan", () => {
     const items = buildComposerSlashCommandItems({

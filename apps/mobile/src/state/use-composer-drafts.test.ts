@@ -827,6 +827,27 @@ describe("mobile composer drafts", () => {
     );
   });
 
+  it("keeps bold text bold when an attachment goes before or replaces its end", () => {
+    const file = {
+      id: "bold",
+      type: "file" as const,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      fileUri: "file:///notes.txt",
+    };
+    const reference = "[notes.txt](t3-context://v1/file/bold)";
+    for (const [key, selection, text] of [
+      ["environment-1:bold-end-thread", { start: 9, end: 9 }, `hi **bold ${reference}**`],
+      ["environment-1:bold-replace-thread", { start: 5, end: 9 }, `hi **${reference}**`],
+    ] as const) {
+      setComposerDraftText(key, "hi **bold**");
+      const insertion = captureComposerDraftInsertion(key, selection);
+      appendComposerDraftAttachments(key, [file], { appendReference: true, insertion });
+      expect(getComposerDraftSnapshot(key).text).toBe(text);
+    }
+  });
+
   it("inserts context at the saved caret and retains its payload through persistence and restore", () => {
     const draftKey = "context-environment:context-thread";
     const record = {

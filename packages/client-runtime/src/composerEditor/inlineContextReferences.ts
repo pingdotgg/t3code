@@ -5,6 +5,7 @@ import {
   isInsideMarkdownCode,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { collectComposerPromptInlineTokens } from "./mentions.ts";
 import { flanksPunctuation, inlineMarkdownUnitMarks } from "./richText.ts";
 
 export interface ComposerContextReference {
@@ -77,6 +78,44 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
   return " ";
 }
 
+/**
+ * The space that ends inserted chip text, or nothing before a closing `*` or `~~`, which a space
+ * would leave literal. `text` is what goes in at `end` and ends with the chip.
+ */
+export function trailingBoundary(prompt: string, end: number, text: string): "" | " " {
+  const next = prompt[end] ?? "";
+  if (next !== "*" && next !== "~") return " ";
+  const lineStart = prompt.lastIndexOf("\n", end - 1) + 1;
+  const lineEnd = prompt.indexOf("\n", end);
+  const marks = inlineMarkdownUnitMarks(
+    prompt.slice(lineStart, lineEnd === -1 ? undefined : lineEnd),
+  );
+  const at = end - lineStart;
+  const inner = marks[at - 1];
+  if (marks[at] !== null || !inner?.length) return " ";
+  let after = at;
+  while (after < marks.length && marks[after] === null) after += 1;
+  const outer = marks[after] ?? [];
+  let runEnd = end;
+  while (prompt[runEnd] === next) runEnd += 1;
+  // A chip ends with punctuation, so the run stays a closer only before the same flanking.
+  if (
+    !flanksPunctuation(Array.from(prompt.slice(runEnd, runEnd + 2))[0] ?? "") ||
+    !inner.some((mark) => !outer.includes(mark)) ||
+    isInsideMarkdownCode(prompt, end)
+  ) {
+    return " ";
+  }
+  // Each chip reads its own end: a model waits for whitespace, a file link or skill for what
+  // may follow the run. Where the chip would not survive, the space stays.
+  const rest = prompt.slice(end, lineEnd === -1 ? undefined : lineEnd + 1);
+  return collectComposerPromptInlineTokens(`${text}${rest}`).some(
+    (token) => token.end === text.length,
+  )
+    ? ""
+    : " ";
+}
+
 export function inlineContextReferenceReplacement(
   prompt: string,
   selection: { start: number; end: number },
@@ -84,10 +123,11 @@ export function inlineContextReferenceReplacement(
 ): { start: number; end: number; text: string } {
   const start = Math.max(0, Math.min(prompt.length, Math.floor(selection.start)));
   const end = Math.max(start, Math.min(prompt.length, Math.floor(selection.end)));
+  const text = references.map(formatInlineContextReference).join(" ");
   return {
     start,
     end: prompt[end] === " " ? end + 1 : end,
-    text: `${leadingBoundary(prompt, start)}${references.map(formatInlineContextReference).join(" ")} `,
+    text: `${leadingBoundary(prompt, start)}${text}${trailingBoundary(prompt, end, text)}`,
   };
 }
 

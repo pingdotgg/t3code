@@ -7,7 +7,9 @@ import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich
 import {
   formatInlineContextReference,
   insertInlineContextReference,
+  inlineContextReferenceReplacement,
   leadingBoundary,
+  trailingBoundary,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { captureComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import { ComposerMarkdownSourceExtension } from "@t3tools/client-runtime/composer-editor/markdown-source";
@@ -216,5 +218,77 @@ it("omits the leading space only after paired opening Markdown delimiters", () =
     ["**` x ` bar**", 7],
   ] as const) {
     expect(leadingBoundary(prompt, start), JSON.stringify([prompt, start])).toBe(" ");
+  }
+});
+
+it("omits the trailing space only before a closing delimiter the chip survives", () => {
+  const ref = formatInlineContextReference(image);
+  expect(insertInlineContextReference("hi **bold**", 9, image).prompt).toBe(`hi **bold ${ref}**`);
+  expect(insertInlineContextReference("*word*", 5, image).prompt).toBe(`*word ${ref}*`);
+  expect(insertInlineContextReference("~~word~~ x", 6, image).prompt).toBe(`~~word ${ref}~~ x`);
+  expect(inlineContextReferenceReplacement("hi **bold**", { start: 5, end: 9 }, [image]).text).toBe(
+    ref,
+  );
+  const link = "[a.md](src/a.md)";
+  const model = "model:codex/gpt-6.1";
+  for (const [prompt, end, chip] of [
+    ["hi **bold**—see", 9, ref],
+    ["~~**bold**~~ x", 8, ref],
+    ["hi **bold** next", 9, link],
+    ["hi **bold**。", 9, link],
+    ["**use $rev** next", 10, "$review"],
+    ["**use $rev**.", 10, "$review"],
+  ] as const) {
+    expect(trailingBoundary(prompt, end, chip), JSON.stringify([prompt, chip])).toBe("");
+  }
+
+  for (const [prompt, end, chip] of [
+    ["hi bold next", 7, ref],
+    ["hi **bold**x", 9, ref],
+    ["a**b**", 1, ref],
+    ["`**bold**`", 7, ref],
+    ["```md\n**bold**\n```", 12, ref],
+    // A chip that would stop reading as one keeps its space.
+    ["**use $rev**—see", 10, "$review"],
+    ["hi **bold**—see", 9, link],
+    ["hi **bold**", 9, link],
+    ["**use @gpt** next", 10, model],
+    ["**use @gpt**—see", 10, model],
+    ["**use @gpt**。", 10, model],
+    ["hi **bold** next", 9, "/tmp/literal"],
+  ] as const) {
+    expect(trailingBoundary(prompt, end, chip), JSON.stringify([prompt, chip])).toBe(" ");
+  }
+});
+
+it("keeps bold text bold after pasting an image at its end", () => {
+  const editor = createEditor(
+    {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "hi " },
+            { type: "text", text: "bold", marks: [{ type: "bold" }] },
+          ],
+        },
+      ],
+    },
+    [ComposerMarkdownSourceExtension],
+  );
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    editor.commands.setTextSelection(4);
+    // The caret shows `**bold**` as source; place it before the closing `**`.
+    editor.commands.setTextSelection(10);
+    expect(captureComposerAttachmentInsertion(editor, () => "draft").insert([image, image])).toBe(
+      true,
+    );
+    editor.commands.setTextSelection(1);
+    const ref = formatInlineContextReference(image);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`hi **bold ${ref} ${ref}**`);
+  } finally {
+    editor.destroy();
   }
 });
