@@ -30,13 +30,13 @@ function copiedText(target: Element) {
 
 describe("ReadOnlySourcePreview", () => {
   it("opens a find field on mod+f after a click in the file, as the editable view does", async () => {
-    const source = 'export const needle = "findme";\n';
+    const source = `export const needle = "${"findme".repeat(3000)}";\n`;
     await getSyntaxHighlighterPromise("typescript");
     await using screen = await render(
       <>
         <p>Surrounding workspace chrome</p>
         <div className="flex h-100 flex-col">
-          <ReadOnlySourcePreview name="other.ts" text={source} />
+          <ReadOnlySourcePreview name="other.ts" text={source} wordWrap />
         </div>
       </>,
     );
@@ -44,6 +44,7 @@ describe("ReadOnlySourcePreview", () => {
     const firstRow = () => root.querySelector("[data-line]");
     await vi.waitFor(() => expect(firstRow()?.textContent).toContain("needle"));
 
+    expect(firstRow()!.getBoundingClientRect().height).toBeLessThan(100);
     await userEvent.click(firstRow()!);
     await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
 
@@ -62,6 +63,7 @@ describe("ReadOnlySourcePreview", () => {
       ]),
     );
 
+    expect(CSS.highlights.get("diffs-search-match")?.size).toBe(0);
     // Mod+A inside the Find input keeps native input selection instead of selecting the file.
     await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
     expect(findInput!.selectionStart).toBe(0);

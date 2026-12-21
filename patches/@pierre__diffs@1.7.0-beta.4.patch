@@ -470,3 +470,33 @@ index d1fa4d5d79ba70b6cd990b0ac9df5206fe55b58d..8762624a075174f5d9f35224cf091596
      }
    },
    "publishConfig": {
+diff --git a/dist/components/VirtualizedFile.js b/dist/components/VirtualizedFile.js
+index 39d2805012..bc604d1862 100644
+--- a/dist/components/VirtualizedFile.js
++++ b/dist/components/VirtualizedFile.js
+@@ -123,3 +123,3 @@ var VirtualizedFile = class extends File {
+ 		this.cache.ghostTextRows = ghostTextRows;
+-		const measureAllRows = overflow !== "scroll" || this.lineAnnotations.length > 0 || typeof process !== "undefined" && process.env.NODE_ENV === "development" && this.getSimpleVirtualizer()?.config.resizeDebugging === true;
++		const measureAllRows = overflow !== "scroll" || this.pre?.querySelector("[data-long-line]") != null || this.lineAnnotations.length > 0 || typeof process !== "undefined" && process.env.NODE_ENV === "development" && this.getSimpleVirtualizer()?.config.resizeDebugging === true;
+ 		if (this.placeHolder != null || !measureAllRows && this.cache.heights.size === 0 && this.cache.fileAnnotationHeight === 0) {
+diff --git a/dist/layout/FileLayout.js b/dist/layout/FileLayout.js
+index 2ef0e205c4..09058bc5e5 100644
+--- a/dist/layout/FileLayout.js
++++ b/dist/layout/FileLayout.js
+@@ -109,3 +109,5 @@ var FileLayout = class {
+ 		const base = rows.additionRow(model, line);
+-		const content = this.#cells.line(base, { "data-line-type": "context" }, lineNumber, void 0, lineIndexText);
++		const properties = { "data-line-type": "context" };
++		if (model.lineText(line).length > 10000) properties["data-long-line"] = "";
++		const content = this.#cells.line(base, properties, lineNumber, void 0, lineIndexText);
+ 		return {
+diff --git a/dist/search/SearchHighlighter.js b/dist/search/SearchHighlighter.js
+index 22d85aa225..b71def2f2a 100644
+--- a/dist/search/SearchHighlighter.js
++++ b/dist/search/SearchHighlighter.js
+@@ -59,2 +59,5 @@ var SearchHighlighter = class SearchHighlighter {
+ 	paintLine(row, matches) {
++		// Painting thousands of ranges on one line can stall the renderer. Keep navigation intact.
++		if (row.hasAttribute("data-long-line") || this.ranges.length + matches.length > 2000)
++			matches = matches.filter((match) => match.current);
+ 		const document = row.ownerDocument;
