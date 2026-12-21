@@ -91,13 +91,17 @@ describe("environment voice input", () => {
     const postProcess = vi.fn(() => null);
     const harness = createHarness({
       getRecordingHandler: () => attach,
+      recordingDurationMillis: () => 1234,
       getTranscriber,
       postProcess,
     });
     await harness.controller.start();
     expect(harness.controller.currentState.phase).toBe("recording");
     await harness.controller.stop();
-    expect(attach).toHaveBeenCalledWith("file:///voice.m4a", { signal: expect.any(AbortSignal) });
+    expect(attach).toHaveBeenCalledWith("file:///voice.m4a", {
+      durationMillis: 1234,
+      signal: expect.any(AbortSignal),
+    });
     expect(getTranscriber).not.toHaveBeenCalled();
     expect(postProcess).not.toHaveBeenCalled();
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);

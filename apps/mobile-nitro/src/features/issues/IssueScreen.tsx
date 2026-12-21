@@ -44,7 +44,7 @@ import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl } from "../../ui/uikit.ts";
-import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
 import {
@@ -1019,48 +1019,50 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     />
   );
   return (
-    <IssueContext.Provider value={{ params, moveTo, loadOlder }}>
-      {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
-      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-        <NavigationBar
-          title={{
-            text: detail?.displayKey ?? params.issueKey,
-            subtitle: connected ? params.scope : m(msg`${{ scope: params.scope }} · Offline`),
-          }}
-          {...(canUseInspector && detail !== null
-            ? {
-                actions: {
-                  items: [
-                    {
-                      id: "details",
-                      title: m(msg("Issue details")),
-                      systemImage: "info.circle",
-                    },
-                  ],
-                  onSelect: toggleDetailsInspector,
-                },
-              }
-            : {})}
-          menu={{ title: m(msg("Issue actions")), items: menuItems }}
-        />
-        {showComposer ? (
-          // Native keyboard avoidance: the composer (last child) rides the keyboard.
-          <KeyboardInset layout={{ flex: 1 }}>
-            {list}
-            <CommentComposer
-              placeholder={
-                access?.comment === true
-                  ? m(msg("Leave a comment"))
-                  : (access?.blocked ?? m(msg("You cannot comment here.")))
-              }
-              bottomInset={bottomInset}
-              onSend={sendComment}
-            />
-          </KeyboardInset>
-        ) : (
-          list
-        )}
-      </View>
-    </IssueContext.Provider>
+    <ForgeChangeRequest changeRequest={detail && { provider: detail.tracker, url: detail.url }}>
+      <IssueContext.Provider value={{ params, moveTo, loadOlder }}>
+        {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
+        <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+          <NavigationBar
+            title={{
+              text: detail?.displayKey ?? params.issueKey,
+              subtitle: connected ? params.scope : m(msg`${{ scope: params.scope }} · Offline`),
+            }}
+            {...(canUseInspector && detail !== null
+              ? {
+                  actions: {
+                    items: [
+                      {
+                        id: "details",
+                        title: m(msg("Issue details")),
+                        systemImage: "info.circle",
+                      },
+                    ],
+                    onSelect: toggleDetailsInspector,
+                  },
+                }
+              : {})}
+            menu={{ title: m(msg("Issue actions")), items: menuItems }}
+          />
+          {showComposer ? (
+            // Native keyboard avoidance: the composer (last child) rides the keyboard.
+            <KeyboardInset layout={{ flex: 1 }}>
+              {list}
+              <CommentComposer
+                placeholder={
+                  access?.comment === true
+                    ? m(msg("Leave a comment"))
+                    : (access?.blocked ?? m(msg("You cannot comment here.")))
+                }
+                bottomInset={bottomInset}
+                onSend={sendComment}
+              />
+            </KeyboardInset>
+          ) : (
+            list
+          )}
+        </View>
+      </IssueContext.Provider>
+    </ForgeChangeRequest>
   );
 }

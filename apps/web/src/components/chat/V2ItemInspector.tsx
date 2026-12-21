@@ -1,4 +1,5 @@
-import { T, Var, useGT } from "gt-react";
+import { T, Var, useGT, useMessages } from "gt-react";
+import { providerErrorPresentation } from "@t3tools/client-runtime/work-log/presentation";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type {
   EnvironmentId,
@@ -364,7 +365,9 @@ function ToolCallBody(
 
 export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspectorProps) {
   const gt = useGT();
-  const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const formatDiffCount = new Intl.NumberFormat(locale).format;
   // Command rows stream their output, including the final output, from the server.
   const environmentStreamsOutput = useCommandOutputStreaming(props.environmentId);
   const streamsOutput =
@@ -565,7 +568,9 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         />
       ) : null}
       {item.type === "system_notice" ? <StructuredValue value={item.message} /> : null}
-      {item.type === "error" ? <StructuredValue value={item.failure.message} /> : null}
+      {item.type === "error" ? (
+        <StructuredValue value={providerErrorPresentation(item, m, locale).detail} />
+      ) : null}
       {item.type === "todo_list" ? (
         <StructuredValue
           value={item.steps

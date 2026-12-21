@@ -136,8 +136,8 @@ it("uploads a picked attachment once, after its environment has reconnected", ()
 
   atoms.set(phase, "reconnecting");
   atoms.set(config, null);
-  atoms.set(config, serverConfig);
   atoms.set(phase, "connected");
+  atoms.set(config, serverConfig);
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
 });
 

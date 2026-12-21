@@ -1,0 +1,91 @@
+html {
+  background: var(--background);
+  color: var(--foreground);
+  font:
+    calc(15px * var(--zoom)) / 1.65 system-ui,
+    sans-serif;
+}
+body {
+  box-sizing: border-box;
+  margin: 20px auto;
+  padding: 32px;
+  width: calc(100% - 40px);
+  max-width: calc(860px * var(--zoom));
+  min-height: calc(100vh - 40px);
+  display: flow-root;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 420px) {
+  body {
+    padding: 20px;
+    width: calc(100% - 24px);
+    margin: 12px auto;
+  }
+}
+body[data-output="true"] {
+  margin: 0;
+  padding: 16px;
+  width: 100%;
+  min-height: 0;
+}
+h1,
+h2,
+h3 {
+  line-height: 1.25;
+}
+img {
+  max-width: 100%;
+  height: auto;
+}
+table {
+  border-collapse: collapse;
+  min-width: 100%;
+  max-width: 100%;
+}
+td,
+th {
+  border: 1px solid var(--border);
+  padding: 6px 12px;
+  text-align: left;
+}
+th,
+tr:nth-child(even) {
+  background: var(--background);
+}
+pre,
+span[data-odf-whitespace],
+p[data-rtf-whitespace] {
+  white-space: pre-wrap;
+}
+[data-odf-normal-weight] {
+  font-weight: 400;
+}
+[data-odf-normal-style] {
+  font-style: normal;
+}
+ul[data-odf-unmarked] > li {
+  list-style: none;
+}
+li[data-odf-suffix]::marker {
+  content: attr(data-odf-prefix) counter(list-item, var(--odf-counter, decimal))
+    attr(data-odf-suffix) " ";
+}
+li[data-odf-format] {
+  --odf-counter: decimal;
+}
+li[data-odf-format="a"] {
+  --odf-counter: lower-alpha;
+}
+li[data-odf-format="A"] {
+  --odf-counter: upper-alpha;
+}
+li[data-odf-format="i"] {
+  --odf-counter: lower-roman;
+}
+li[data-odf-format="I"] {
+  --odf-counter: upper-roman;
+}
+* {
+  scrollbar-width: thin;
+}

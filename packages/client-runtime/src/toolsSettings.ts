@@ -1,5 +1,7 @@
 import {
+  isManagedSettingPath,
   isSuggestedMcpServerName,
+  type ManagedPolicySummary,
   type AgentMcpServer,
   type AgentMcpServerSource,
   type McpGatewayServer,
@@ -8,6 +10,7 @@ import {
   type ProjectId,
   type ServerSettings,
 } from "@t3tools/contracts";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { msg, type Msg } from "gt-i18n";
 
@@ -30,6 +33,7 @@ export type McpServerNoteTone = "ready" | "muted" | "warning" | "error";
 export interface McpServerNote {
   readonly kind: McpServerNoteKind;
   readonly tone: McpServerNoteTone;
+  readonly unreachableReason?: McpGatewayServer["unreachableReason"];
 }
 
 export interface GroupedMcpServers {
@@ -113,7 +117,7 @@ export function mcpServerNote(
     case "labs-off":
     default:
       if (server.signIn === "unreachable") {
-        return { kind: "unreachable", tone: "error" };
+        return { kind: "unreachable", tone: "error", unreachableReason: server.unreachableReason };
       }
       if (server.signIn === "no-sign-in") {
         return config?.transport.type === "http" && config.transport.headers.length > 0
@@ -205,19 +209,28 @@ function sameAddress(found: McpServerTransport, saved: McpServerTransport): bool
   );
 }
 
-// Variables or headers match by name, and `${NAME}` references by value too; a written value
-// is re-entered on import, so it can't be compared.
+// Variables or headers pair up one to one by name (HTTP header names ignore case), and `${NAME}`
+// references by value too; a written value is re-entered on import, so it can't be compared.
 function sameVariables(found: McpServerTransport, saved: McpServerTransport): boolean {
-  const ours = variablesOf(saved);
   const theirs = variablesOf(found);
-  return (
-    ours.length === theirs.length &&
-    theirs.every((variable) =>
-      ours.some(
-        (own) => own.name === variable.name && (variable.sensitive || own.value === variable.value),
-      ),
-    )
-  );
+  const remaining = [...variablesOf(saved)];
+  if (remaining.length !== theirs.length) return false;
+  const key = (name: string) => (found.type === "http" ? name.toLowerCase() : name);
+  // Pair exact values first so a sensitive entry, which matches any value, can't take their partner.
+  const ordered = [
+    ...theirs.filter((variable) => !variable.sensitive),
+    ...theirs.filter((variable) => variable.sensitive),
+  ];
+  return ordered.every((variable) => {
+    const match = remaining.findIndex(
+      (own) =>
+        key(own.name) === key(variable.name) &&
+        (variable.sensitive || own.value === variable.value),
+    );
+    if (match === -1) return false;
+    remaining.splice(match, 1);
+    return true;
+  });
 }
 
 /**
@@ -237,6 +250,32 @@ export function isAgentMcpServerInT3(
       sameAddress(transport, config.transport) &&
       sameVariables(transport, config.transport),
   );
+}
+
+export function mcpServerStartup(
+  settings: ServerSettings | null,
+  policy: ManagedPolicySummary | undefined,
+  name: string,
+  server: McpServerConfig | AgentMcpServer | undefined,
+) {
+  if (!settings?.mcpGatewayEnabled || server?.transport?.type !== "stdio") return null;
+  const agent = "sources" in server;
+  if (
+    agent &&
+    !server.sources.some(
+      (source) => source.driver === "claudeAgent" && source.project === undefined,
+    )
+  ) {
+    return null;
+  }
+  return {
+    value: settings.eagerMcpServers?.includes(name) ?? false,
+    disabled:
+      isManagedSettingPath(policy, "eagerMcpServers") ||
+      (agent
+        ? isAgentMcpServerOff(settings, name)
+        : isManagedSettingPath(policy, `mcpServers.${name}`)),
+  };
 }
 
 export function sortAgentMcpServers(
@@ -325,6 +364,14 @@ export function mcpServerNoteCopy(
         ),
       };
     case "unreachable":
+      if (note.unreachableReason === "untrusted-certificate") {
+        return {
+          label: msg({ context: "MCP server status" })`Untrusted certificate`,
+          detail: msg(
+            "T3 Code couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the T3 Code server.",
+          ),
+        };
+      }
       return {
         label: msg({ context: "MCP server did not answer" })`Unreachable`,
         detail: msg("Couldn't reach it to check for a sign-in."),
@@ -346,7 +393,7 @@ export function mcpServerNoteCopy(
     case "local":
       return {
         label: msg({ context: "MCP server runs locally as a command" })`Local`,
-        detail: msg("Runs on this machine; agents start it themselves."),
+        detail: msg("Runs on this machine."),
       };
     case "insecure":
       return {

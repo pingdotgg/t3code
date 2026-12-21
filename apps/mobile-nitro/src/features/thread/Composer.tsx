@@ -506,7 +506,9 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
         minWidth: 0,
       }}
     >
-      {summary.driver === null ? null : <ProviderIcon driver={summary.driver} size={16} />}
+      {summary.driver === null ? null : (
+        <ProviderIcon driver={summary.driver} iconUrl={summary.iconUrl} size={16} />
+      )}
       {props.compact ? null : (
         <Text
           fontSize={13}
@@ -962,11 +964,16 @@ export const Composer = memo(function Composer(props: {
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
-        ? async (path, { signal }) =>
+        ? (path, { signal, durationMillis }) =>
             addVoiceRecording({
               key: composerDraftKey(props.threadRef),
               environmentId,
-              pcm: await getNativeVoice().decodeRecording(path),
+              path,
+              driver: audioModel?.driver,
+              durationMillis,
+              capabilities: picks.config?.environment.capabilities,
+              selectableModels: picks.options,
+              decode: () => getNativeVoice().decodeRecording(path),
               signal,
               maxBytes: maxAudioBytes,
               existingCount: keptAttachments.length,
@@ -1378,12 +1385,13 @@ export const Composer = memo(function Composer(props: {
     }
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
+    const keptFullHistory = compaction.readKeepFullHistory();
     // A fresh session drops what a compaction would summarize; a picked follow-up mode sends as is.
     const compactFirst =
       !freshContext &&
       approvals.length === 0 &&
       followUp === undefined &&
-      compaction.compactsOnSend(reviewComments.text);
+      compaction.compactsOnSend(reviewComments.text, keptFullHistory);
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
@@ -1407,7 +1415,8 @@ export const Composer = memo(function Composer(props: {
     } else {
       reviewComments.commit();
       if (freshContext) setFreshSessionPending(composerKey, false);
-      setKeepFullHistory(composerKey, false);
+      // A toggle made while this send was in flight belongs to the next message.
+      if (keptFullHistory) setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
         props.threadRef,
         reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",

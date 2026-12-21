@@ -112,6 +112,14 @@ const NO_ENVIRONMENT_CATALOG_ATOM = Atom.make<null>(null);
 const NO_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<null>(null);
 const NO_CONNECTION_PHASE_ATOM = Atom.make<undefined>(undefined);
 
+/** Whether `environmentId` is in this client's catalog. Unrelated environment changes do not re-render. */
+export function useEnvironmentSaved(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null ? NO_ENVIRONMENT_CATALOG_ATOM : environmentCatalog.catalogValueAtom,
+    (catalog) => environmentId !== null && catalog !== null && catalog.entries.has(environmentId),
+  );
+}
+
 /** The environment's label, or null when this client has no such environment. Connection changes do not re-render. */
 export function useEnvironmentLabel(environmentId: EnvironmentId | null): string | null {
   return useAtomValue(

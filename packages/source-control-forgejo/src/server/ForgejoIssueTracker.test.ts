@@ -381,6 +381,23 @@ describe("ForgejoIssueTracker", () => {
           closesIssue: false,
         },
       ]);
+
+      // Servers omitting `draft` still mark WIP-titled linked PRs as drafts.
+      const legacyWipApi = yield* tracker((input) =>
+        input.path === "repos/acme/web/pulls/50"
+          ? {
+              stdout: encode({
+                number: 50,
+                title: "WIP: fix(web): keep composer focus",
+                html_url: "https://forgejo.test:3000/acme/web/pulls/50",
+                state: "open",
+                merged: false,
+              }),
+            }
+          : answer(input.path),
+      );
+      const legacyIssue = yield* legacyWipApi.getIssue(TARGET);
+      expect(legacyIssue.linkedPullRequests[0]?.isDraft).toBe(true);
     }),
   );
 

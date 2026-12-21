@@ -1440,6 +1440,59 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   expect(focusedKeys).toEqual([]);
 });
 
+it("a confirmed sidebar rename shows the new title while the server is saving it", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("rename-pending", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "thread.metadata.update",
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  const row = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLElement>(
+      `[role="button"][data-sidebar-row="${threadKey}"]`,
+    );
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  await userEvent.click(page.elementLocator(row));
+  await userEvent.keyboard("{F2}");
+  const input = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLInputElement>(
+      `[data-sidebar-row="${threadKey}"] input`,
+    );
+    expect(element).toHaveFocus();
+    return element!;
+  });
+  await userEvent.fill(page.elementLocator(input), "Deployment tasks");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("thread.metadata.update"),
+  );
+
+  await vi.waitFor(() =>
+    expect(document.querySelector(`[data-sidebar-row="${threadKey}"] input`)).toBeNull(),
+  );
+  expect(document.querySelector(`[data-sidebar-row="${threadKey}"]`)?.textContent).toContain(
+    "Deployment tasks",
+  );
+  expect(document.querySelector(`[data-sidebar-row="${threadKey}"]`)?.textContent).not.toContain(
+    thread.title,
+  );
+});
+
 it("/fork in an embedded side chat forks from its last completed response", async () => {
   await page.viewport(1400, 900);
   const parent = threadWithHistory("parent-fork", 1);

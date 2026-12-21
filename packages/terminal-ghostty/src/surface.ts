@@ -2480,15 +2480,11 @@ export class GhosttyTerminalSurface {
     this.scrollViewport(offset - state.offset);
   }
 
-  private updateScrollbar(): void {
-    const state = this.readScrollbarState();
+  private updateScrollbar(state: GhosttyScrollbar | null, mountHeight: number): void {
     const geometry =
       state === null
         ? null
-        : terminalScrollbarGeometry(
-            state,
-            Math.max(0, this.mount.clientHeight - CONTENT_PADDING * 2),
-          );
+        : terminalScrollbarGeometry(state, Math.max(0, mountHeight - CONTENT_PADDING * 2));
     this.scrollbar.hidden = geometry === null;
     if (state === null || geometry === null) return;
     this.scrollbar.setAttribute("aria-valuemin", "0");
@@ -2564,7 +2560,9 @@ export class GhosttyTerminalSurface {
       window.cancelAnimationFrame(this.frame);
       this.frame = 0;
     }
-    if (this.mount.clientWidth === 0 || this.mount.clientHeight === 0) {
+    // Read layout only here: every DOM write below comes after the last layout read.
+    const mountHeight = this.mount.clientHeight;
+    if (this.mount.clientWidth === 0 || mountHeight === 0) {
       this.hasSize = false;
       this.forceFullRender = true;
       this.cancelRender();
@@ -2582,8 +2580,6 @@ export class GhosttyTerminalSurface {
     }
     const previousBackground = this.snapshot?.background;
     this.snapshot = this.core.snapshot();
-    const output = this.snapshot.rowData.map(accessibleRowText).join("").trimEnd();
-    if (this.accessibleOutput.textContent !== output) this.accessibleOutput.textContent = output;
     // Only a full render repaints the padding around the rows in the new default background.
     if (previousBackground && !ghosttyColorsEqual(previousBackground, this.snapshot.background)) {
       this.forceFullRender = true;
@@ -2623,6 +2619,8 @@ export class GhosttyTerminalSurface {
         ? { selectionBackground: this.theme.selectionBackground }
         : {}),
     });
+    const output = this.snapshot.rowData.map(accessibleRowText).join("").trimEnd();
+    if (this.accessibleOutput.textContent !== output) this.accessibleOutput.textContent = output;
     this.positionInput();
     this.syncInputMirror(this.snapshot);
     this.renderedCursorY =
@@ -2632,7 +2630,7 @@ export class GhosttyTerminalSurface {
     if (this.scrollbarDirty) {
       this.explicitHoverRange = null;
       this.scrollbarDirty = false;
-      this.updateScrollbar();
+      this.updateScrollbar(scrollState, mountHeight);
     }
     this.forceFullRender = false;
     this.scheduleCursorBlink();

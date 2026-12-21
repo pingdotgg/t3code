@@ -161,7 +161,7 @@ function finiteNonNegative(value: number): number {
   return Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
-function categoryGroup(
+export function categoryGroup(
   category: ResourceTelemetryProcessCategory,
 ): "backend" | "electron" | "monitor" {
   if (category === "resource-monitor") return "monitor";
@@ -459,6 +459,123 @@ function aggregate(
   };
 }
 
+// Older monitors include arguments in command. Expose only names and fixed provider labels.
+function processCommandLabel(name: string, command: string): string {
+  return SCRIPT_RUNTIME.test(name.toLowerCase())
+    ? (matchProviderGroup(command.toLowerCase()) ?? name)
+    : name;
+}
+
+const FIXED_COMMAND_LABELS: ReadonlySet<string> = new Set(
+  PROVIDER_GROUPS.map(([, label]) => label),
+);
+
+/** Current monitors send the process name or a fixed provider label, never a command line. */
+export function isFixedCommandLabel(name: string, command: string): boolean {
+  return command === name || FIXED_COMMAND_LABELS.has(command);
+}
+
+/** Counter deltas and the normalized row for one process whose tree placement is already known. */
+export function sampleProcessDelta(input: {
+  readonly process: ResourceMonitorProcessSample;
+  readonly identityKey: string;
+  readonly previous: ProcessState | undefined;
+  readonly counterSampledAtMs: number;
+  readonly sampledAt: DateTime.Utc;
+  readonly category: ResourceTelemetryProcessCategory;
+  readonly childPids: ReadonlyArray<number>;
+  readonly depth: number;
+  readonly command: string;
+  readonly electronMetric: DesktopElectronProcessMetric | undefined;
+  readonly updatePrevious: boolean;
+}): ProcessDelta {
+  const { process, previous, electronMetric } = input;
+  const elapsedMs = previous ? input.counterSampledAtMs - previous.sampledAtMs : 0;
+  const cpuTimeDelta = previous
+    ? delta({
+        current: process.cpuTimeMs,
+        previous: previous.process.cpuTimeMs,
+        elapsedMs,
+      })
+    : 0;
+  const ioReadDelta = previous
+    ? delta({
+        current: process.ioReadBytes,
+        previous: previous.process.ioReadBytes,
+        elapsedMs,
+      })
+    : 0;
+  const ioWriteDelta = previous
+    ? delta({
+        current: process.ioWriteBytes,
+        previous: previous.process.ioWriteBytes,
+        elapsedMs,
+      })
+    : 0;
+  const firstSeenAt = previous?.process.firstSeenAt ?? input.sampledAt;
+  const preservePreviousRates = !input.updatePrevious && previous !== undefined;
+  const cpuPercent = preservePreviousRates
+    ? previous.process.cpuPercent
+    : previous && elapsedMs > 0 && elapsedMs <= MAX_DELTA_INTERVAL_MS
+      ? (cpuTimeDelta / elapsedMs) * 100
+      : finiteNonNegative(process.cpuPercent);
+  const normalizedProcess: ResourceTelemetryProcess = {
+    identity: {
+      pid: process.pid,
+      startTimeMs: process.startTimeMs,
+    },
+    ppid: process.ppid,
+    childPids: input.childPids,
+    depth: input.depth,
+    name: process.name,
+    command: input.command,
+    status: process.status,
+    category: input.category,
+    cpuPercent: finiteNonNegative(cpuPercent),
+    cpuTimeMs: process.cpuTimeMs,
+    residentBytes: process.residentBytes,
+    peakResidentBytes: Math.max(
+      process.residentBytes,
+      electronMetric?.peakWorkingSetBytes ?? 0,
+      previous?.process.peakResidentBytes ?? 0,
+    ),
+    virtualBytes: process.virtualBytes,
+    ioReadBytes: process.ioReadBytes,
+    ioWriteBytes: process.ioWriteBytes,
+    ioReadBytesPerSecond: preservePreviousRates
+      ? previous.process.ioReadBytesPerSecond
+      : elapsedMs > 0
+        ? finiteNonNegative((ioReadDelta * 1_000) / elapsedMs)
+        : 0,
+    ioWriteBytesPerSecond: preservePreviousRates
+      ? previous.process.ioWriteBytesPerSecond
+      : elapsedMs > 0
+        ? finiteNonNegative((ioWriteDelta * 1_000) / elapsedMs)
+        : 0,
+    ioSemantics: process.ioSemantics,
+    runTimeMs: process.runTimeMs,
+    firstSeenAt,
+    lastSeenAt: input.sampledAt,
+    ...(electronMetric
+      ? {
+          electronType: electronMetric.type,
+          ...(electronMetric.serviceName
+            ? { electronServiceName: electronMetric.serviceName }
+            : {}),
+          idleWakeupsPerSecond: electronMetric.idleWakeupsPerSecond,
+        }
+      : {}),
+  };
+  return {
+    identityKey: input.identityKey,
+    category: input.category,
+    cpuTimeMs: cpuTimeDelta,
+    ioReadBytes: ioReadDelta,
+    ioWriteBytes: ioWriteDelta,
+    process: normalizedProcess,
+  };
+}
+
 export function mergeProcesses(input: MergeProcessesInput): MergeProcessesResult {
   const nativeProcesses = Option.match(input.nativeSnapshot, {
     onNone: () => [] as ReadonlyArray<ResourceMonitorProcessSample>,
@@ -598,33 +715,10 @@ export function mergeProcesses(input: MergeProcessesInput): MergeProcessesResult
   const processDeltas: ProcessDelta[] = [];
   for (const process of processes) {
     const identityKey = processIdentityKey(process.pid, process.startTimeMs);
-    const previous = input.previous.get(identityKey);
     const counterSampledAtMs =
       nativeProcessPids === undefined || nativeProcessPids.has(process.pid)
         ? nativeCounterSampledAtMs
         : desktopCounterSampledAtMs;
-    const elapsedMs = previous ? counterSampledAtMs - previous.sampledAtMs : 0;
-    const cpuTimeDelta = previous
-      ? delta({
-          current: process.cpuTimeMs,
-          previous: previous.process.cpuTimeMs,
-          elapsedMs,
-        })
-      : 0;
-    const ioReadDelta = previous
-      ? delta({
-          current: process.ioReadBytes,
-          previous: previous.process.ioReadBytes,
-          elapsedMs,
-        })
-      : 0;
-    const ioWriteDelta = previous
-      ? delta({
-          current: process.ioWriteBytes,
-          previous: previous.process.ioWriteBytes,
-          elapsedMs,
-        })
-      : 0;
     const electronMetric = hasElectronMetrics
       ? matchElectronMetric(process, metricsByPid)
       : undefined;
@@ -640,76 +734,24 @@ export function mergeProcesses(input: MergeProcessesInput): MergeProcessesResult
               : isElectronDescendant(process.pid, processesByPid, electronPids, input.serverPid)
                 ? inferredElectronCategory(process)
                 : "server-child";
-    const firstSeenAt = previous?.process.firstSeenAt ?? sampledAt;
-    const preservePreviousRates = !input.updatePrevious && previous !== undefined;
-    const cpuPercent = preservePreviousRates
-      ? previous.process.cpuPercent
-      : previous && elapsedMs > 0 && elapsedMs <= MAX_DELTA_INTERVAL_MS
-        ? (cpuTimeDelta / elapsedMs) * 100
-        : finiteNonNegative(process.cpuPercent);
-    const lowerName = process.name.toLowerCase();
-    const normalizedProcess: ResourceTelemetryProcess = {
-      identity: {
-        pid: process.pid,
-        startTimeMs: process.startTimeMs,
-      },
-      ppid: process.ppid,
+    const processDelta = sampleProcessDelta({
+      process,
+      identityKey,
+      previous: input.previous.get(identityKey),
+      counterSampledAtMs,
+      sampledAt,
+      category,
       childPids: childrenByParent.get(process.pid) ?? [],
       depth: depths.get(process.pid) ?? 0,
-      name: process.name,
-      // Older monitors include arguments in command. Expose only names and fixed provider labels.
-      command: SCRIPT_RUNTIME.test(lowerName)
-        ? (matchProviderGroup(process.command.toLowerCase()) ?? process.name)
-        : process.name,
-      status: process.status,
-      category,
-      cpuPercent: finiteNonNegative(cpuPercent),
-      cpuTimeMs: process.cpuTimeMs,
-      residentBytes: process.residentBytes,
-      peakResidentBytes: Math.max(
-        process.residentBytes,
-        electronMetric?.peakWorkingSetBytes ?? 0,
-        previous?.process.peakResidentBytes ?? 0,
-      ),
-      virtualBytes: process.virtualBytes,
-      ioReadBytes: process.ioReadBytes,
-      ioWriteBytes: process.ioWriteBytes,
-      ioReadBytesPerSecond: preservePreviousRates
-        ? previous.process.ioReadBytesPerSecond
-        : elapsedMs > 0
-          ? finiteNonNegative((ioReadDelta * 1_000) / elapsedMs)
-          : 0,
-      ioWriteBytesPerSecond: preservePreviousRates
-        ? previous.process.ioWriteBytesPerSecond
-        : elapsedMs > 0
-          ? finiteNonNegative((ioWriteDelta * 1_000) / elapsedMs)
-          : 0,
-      ioSemantics: process.ioSemantics,
-      runTimeMs: process.runTimeMs,
-      firstSeenAt,
-      lastSeenAt: sampledAt,
-      ...(electronMetric
-        ? {
-            electronType: electronMetric.type,
-            ...(electronMetric.serviceName
-              ? { electronServiceName: electronMetric.serviceName }
-              : {}),
-            idleWakeupsPerSecond: electronMetric.idleWakeupsPerSecond,
-          }
-        : {}),
-    };
+      command: processCommandLabel(process.name, process.command),
+      electronMetric,
+      updatePrevious: input.updatePrevious,
+    });
     nextPrevious.set(identityKey, {
-      process: normalizedProcess,
+      process: processDelta.process,
       sampledAtMs: counterSampledAtMs,
     });
-    processDeltas.push({
-      identityKey,
-      category,
-      cpuTimeMs: cpuTimeDelta,
-      ioReadBytes: ioReadDelta,
-      ioWriteBytes: ioWriteDelta,
-      process: normalizedProcess,
-    });
+    processDeltas.push(processDelta);
   }
   const { processes: ordered, deltas: orderedDeltas } = orderProcessTree(
     processDeltas,

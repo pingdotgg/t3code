@@ -670,7 +670,7 @@ it.effect(
           'content="1;url=http://localhost:7001/settings/providers?instanceId=codex_work"',
         );
         assert.notInclude(response.body, "secret-code");
-        assert.include(response.body, 'history.replaceState(null,"","/auth/callback")');
+        assert.match(response.body, /history\.replaceState\(null,\s*"",\s*"\/auth\/callback"\)/);
         assert.notInclude(response.body, "authorization-code");
         assert.notInclude(response.body, "initial-access");
         assert.notInclude(response.body, "hidden@example.test");

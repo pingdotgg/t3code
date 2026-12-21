@@ -26,7 +26,7 @@ import {
   type SettingsSecretValue,
   type VoiceTranscriptionDestination,
 } from "@t3tools/contracts";
-import { effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import { voiceM4aMode, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import { T3Voice } from "app-t3voice";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
@@ -213,6 +213,8 @@ function makeEnvironmentTranscriber(
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+  const mode = voiceM4aMode(prepared.descriptor?.capabilities);
+  const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
@@ -244,6 +246,9 @@ function makeEnvironmentTranscriber(
           )
         : "auto";
     },
+    readM4a: useM4a
+      ? async (path) => new Uint8Array(await getNativeVoice().readRecording(path))
+      : undefined,
     decode: async (path) => new Uint8Array(await getNativeVoice().decodeRecording(path)),
     upload: async (pcm, signal) =>
       (

@@ -427,6 +427,12 @@ describe("Regressions: Provider turn startup", () => {
       message:
         "The audio input is too long. Please remove or replace the affected audio attachment and try again.",
     },
+    {
+      name: "[#61812] audio data URL too long",
+      code: "other",
+      message:
+        '{"type":"error","status":400,"error":{"message":"Invalid \'input[6].content[2].audio_url\': string too long. Expected a string with maximum length 52428800, but got a string with length 52437814 instead.","type":"invalid_request_error","param":"input[6].content[2].audio_url","code":"string_above_max_length"}}',
+    },
   ])("leaves the native thread after Codex rejects its stored input ($name)", (row) => {
     const thread = Thread.ref("rejected-native-input");
     return Story.make({ name: "rejected-native-input" })(
@@ -440,9 +446,9 @@ describe("Regressions: Provider turn startup", () => {
       Story.when(Thread.send(thread, "Text only follow-up")),
       Story.turnStarts(thread, /Text only follow-up$/),
       Story.projection(thread, ({ providerThreads }) => {
-        assert.notEqual(
-          providerThreads[0]?.nativeThreadRef?.nativeId,
-          `native:codex:${thread}`,
+        assert.match(
+          providerThreads[0]?.nativeThreadRef?.nativeId ?? "",
+          new RegExp(`^native:codex:${thread}:fresh-\\d+$`),
           "the follow-up must leave the native thread that holds the rejected input",
         );
       }),

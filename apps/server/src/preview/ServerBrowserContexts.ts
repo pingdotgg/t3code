@@ -21,20 +21,22 @@ interface CdpSession {
   createChildSession(...args: ReadonlyArray<unknown>): CdpSession;
 }
 
+/** Playwright's in-process object behind a client one. A Playwright update may move what it holds. */
+const implOf = <Impl>(client: Browser | BrowserContext | Page) => {
+  const { _connection: connection } = client as unknown as {
+    readonly _connection?: { readonly toImpl?: (client: unknown) => Impl | undefined };
+  };
+  return connection?.toImpl?.(client);
+};
+
 // The headless shell binds no BadgeService for service workers and kills the renderer of a
 // worker that calls navigator.setAppBadge. Playwright resumes each worker itself, so the stub
 // can only go in ahead of that resume through its in-process session; without it nothing is stubbed.
 const stubWorkerBadges = (client: Browser | BrowserContext) => {
-  const { _connection: connection } = client as unknown as {
-    readonly _connection?: {
-      readonly toImpl?: (
-        client: unknown,
-      ) =>
-        | { readonly _session?: CdpSession; readonly _browser?: { readonly _session?: CdpSession } }
-        | undefined;
-    };
-  };
-  const impl = connection?.toImpl?.(client);
+  const impl = implOf<{
+    readonly _session?: CdpSession;
+    readonly _browser?: { readonly _session?: CdpSession };
+  }>(client);
   const root = impl?._browser?._session ?? impl?._session;
   if (!root) return;
   const createChildSession = root.createChildSession.bind(root);
@@ -185,6 +187,44 @@ const setPreviewPermissions = async (context: BrowserContext, page: Page) => {
     await created.detach().catch(constVoid);
     throw cause;
   }
+};
+
+/**
+ * Stops and starts the frames of a headless page by hiding it like a background tab, so its timers
+ * and sockets go on. Chromium counts the focus emulation Playwright turns on for each page as
+ * someone watching it, and only the session that turned it on can turn it off. Without that session
+ * the page paints on.
+ */
+export const pagePainting = async (page: Page) => {
+  const session = implOf<{
+    readonly delegate?: { readonly _mainFrameSession?: { readonly _client?: CdpSession } };
+  }>(page)?.delegate?._mainFrameSession?._client;
+  const target = (await session?.send("Browser.getWindowForTarget").catch(constVoid)) as
+    | { readonly windowId: number }
+    | undefined;
+  if (!session || !target) return undefined;
+  const { windowId } = target;
+  const emulateFocus = (enabled: boolean) =>
+    session.send("Emulation.setFocusEmulationEnabled", { enabled }).catch(constVoid);
+  const setWindow = (windowState: "normal" | "minimized") =>
+    session.send("Browser.setWindowBounds", { windowId, bounds: { windowState } }).catch(constVoid);
+  let fullscreen = false;
+  // The commands leave at once, so whatever the caller sends next finds the page as it asked.
+  return (painting: boolean) => {
+    if (painting) {
+      if (!fullscreen) void setWindow("normal");
+      void emulateFocus(true);
+      return;
+    }
+    fullscreen = false;
+    void emulateFocus(false);
+    void setWindow("minimized");
+    // Chromium does not minimize a page in fullscreen, and "normal" would take it out of that.
+    void session.send("Browser.getWindowBounds", { windowId }).then((window) => {
+      const { bounds } = window as { readonly bounds: { readonly windowState?: string } };
+      fullscreen = bounds.windowState === "fullscreen";
+    }, constVoid);
+  };
 };
 
 export class ServerBrowserContexts {

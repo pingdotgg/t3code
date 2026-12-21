@@ -324,7 +324,15 @@ interface ThreadState {
     | { readonly name: string; readonly directory: string; readonly credential: string }
     | undefined;
   /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
-  userMcp: Array<{ readonly name: string; readonly directory: string }>;
+  userMcp: Array<{
+    readonly name: string;
+    readonly directory: string;
+    start?: {
+      readonly fiber: Fiber.Fiber<void>;
+      /** Ends with the start, or before it when that takes too long. */
+      readonly wait: Fiber.Fiber<unknown>;
+    };
+  }>;
   instructions: string | undefined;
 }
 
@@ -4812,10 +4820,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     // Gone counts as removed: OpenCode forgets runtime servers when it restarts or evicts a Location.
-    const removeMcp = (mcp: { readonly name: string; readonly directory: string }) =>
-      Effect.suspend(() =>
-        client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }),
-      ).pipe(
+    const removeMcp = (mcp: ThreadState["userMcp"][number]) =>
+      Effect.suspend(() => (mcp.start ? Fiber.interrupt(mcp.start.fiber) : Effect.void)).pipe(
+        Effect.andThen(() =>
+          client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }),
+        ),
         Effect.catchTags({ McpServerNotFoundError: () => Effect.void }),
         Effect.timeout("5 seconds"),
         Effect.as(true),
@@ -4874,45 +4883,76 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       let fresh = false;
       const toAdd = servers.map((server) => {
         const name = `${prefix}-${server.name}`;
-        // Tracked before the add, so Stop also removes one an interruption cut short.
-        if (!state.userMcp.some((mcp) => mcp.name === name && mcp.directory === directory)) {
-          state.userMcp.push({ name, directory });
+        let mcp = state.userMcp.find(
+          (entry) => entry.name === name && entry.directory === directory,
+        );
+        if (mcp === undefined) {
+          mcp = { name, directory };
+          // Tracked before the add, so Stop also removes one an interruption cut short.
+          state.userMcp.push(mcp);
           fresh = true;
         }
-        return { server, name };
+        return { server, mcp };
       });
-      // Re-adding an unchanged config keeps its existing connection.
       yield* Effect.forEach(
         toAdd,
-        ({ server, name }) =>
-          client.mcp
-            .add({
-              server: name,
-              location: { directory },
-              config:
-                server.transport.type === "stdio"
-                  ? new Mcp.LocalConfig({
-                      type: "local",
-                      command: [server.transport.command, ...server.transport.args],
-                      environment: mcpServerVariableRecord(server.transport.env),
-                    })
-                  : new Mcp.RemoteConfig({
-                      type: "remote",
-                      url: server.transport.url,
-                      headers: mcpServerVariableRecord(server.transport.headers),
-                    }),
-            })
-            .pipe(
-              Effect.timeout(INVENTORY_TIMEOUT),
+        Effect.fnUntraced(function* ({ server, mcp }) {
+          // One start at a time: a second one beside it could connect the server twice.
+          // Its settings stay the same meanwhile: T3 reads them only when it attaches the thread.
+          if (mcp.start === undefined || mcp.start.fiber.pollUnsafe() !== undefined) {
+            // OpenCode adds one server of a directory at a time and connects it before the next, so
+            // one that hangs would hold up all others. Added disabled, each connects on its own.
+            const config =
+              server.transport.type === "stdio"
+                ? new Mcp.LocalConfig({
+                    type: "local",
+                    command: [server.transport.command, ...server.transport.args],
+                    environment: mcpServerVariableRecord(server.transport.env),
+                    disabled: true,
+                  })
+                : new Mcp.RemoteConfig({
+                    type: "remote",
+                    url: server.transport.url,
+                    headers: mcpServerVariableRecord(server.transport.headers),
+                    disabled: true,
+                  });
+            const target = { server: mcp.name, location: { directory } };
+            const fiber = yield* client.mcp.add({ ...target, config }).pipe(
+              Effect.andThen(client.mcp.list({ location: { directory } })),
+              // The answer can get lost, and asking again changes nothing.
+              Effect.retry({ times: 2 }),
+              Effect.flatMap(({ data }) =>
+                // Re-adding an unchanged config keeps its connection. Connecting would restart it.
+                data.some(({ name, status }) => name === mcp.name && status.status === "disabled")
+                  ? client.mcp.connect(target)
+                  : Effect.void,
+              ),
+              // Longer than OpenCode tries: a connect cut short can leave the server pending.
+              Effect.timeout("1 minute"),
               Effect.catchCause((cause) =>
-                Effect.logWarning("Could not add an MCP server to OpenCode.", {
+                Effect.logWarning("Could not start an MCP server in OpenCode.", {
                   server: server.name,
                   errorTag: causeErrorTag(cause),
                   reasonCount: cause.reasons.length,
                 }),
               ),
-            ),
-        { concurrency: 8, discard: true },
+              Effect.forkIn(sessionScope, { startImmediately: true }),
+            );
+            const wait = yield* Fiber.await(fiber).pipe(
+              Effect.timeoutOrElse({
+                duration: INVENTORY_TIMEOUT,
+                orElse: () =>
+                  Effect.logWarning("An MCP server in OpenCode is still starting.", {
+                    server: server.name,
+                  }),
+              }),
+              Effect.forkIn(sessionScope, { startImmediately: true }),
+            );
+            mcp.start = { fiber, wait };
+          }
+          yield* Fiber.await(mcp.start.wait);
+        }),
+        { concurrency: "unbounded", discard: true },
       );
       // As for T3's server: before 2.2.6 a new server's tools load 100 ms after it connects.
       if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {

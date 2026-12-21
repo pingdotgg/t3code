@@ -305,6 +305,7 @@ class GlobalVoiceSession {
     });
     this.controller = new VoiceInputController({
       recorder: this.recorder,
+      recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       getTranscriber: () => {

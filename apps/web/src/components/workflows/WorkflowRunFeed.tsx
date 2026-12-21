@@ -50,7 +50,9 @@ import {
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
+import { visibleClock } from "../../lib/visibleClock";
 import { useQuietThreadShellSelector } from "../../state/entities";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { type MessageResolver } from "../../i18n/messages";
@@ -138,8 +140,9 @@ const noTick = () => 0;
 /** The clock a run is told by: to the second while it is under way, to the minute after. */
 function useRunNowMs(live: boolean): number {
   const minute = useNowMs();
+  const clock = visibleClock(secondTick, useOwnerWindow());
   const second = useSyncExternalStore(
-    live ? secondTick.subscribe : never,
+    live ? clock.subscribe : never,
     live ? secondTick.getSnapshot : noTick,
     live ? secondTick.getSnapshot : noTick,
   );

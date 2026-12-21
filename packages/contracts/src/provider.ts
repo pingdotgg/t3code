@@ -112,6 +112,8 @@ export const McpGatewayServer = Schema.Struct({
    * a command), `unreachable` when nothing answered to tell.
    */
   signIn: Schema.Literals(["signed-in", "signed-out", "no-sign-in", "unreachable"]),
+  /** Older clients still show the generic sign-in check failure. */
+  unreachableReason: Schema.optionalKey(Schema.Literal("untrusted-certificate")),
 });
 export type McpGatewayServer = typeof McpGatewayServer.Type;
 

@@ -158,6 +158,11 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
         "https://x.com/a_ https://x.com/b_",
         `${link("https://x.com/a_")} ${link("https://x.com/b_")}`,
       ],
+      [
+        "\uFEFFSee https://example.com/a_ and www.example.com/b~",
+        `See ${link("https://example.com/a_")} and ${link("www.example.com/b~")}`,
+      ],
+      ["\uFEFF\uFEFFSee https://example.com/a_", `\uFEFFSee ${link("https://example.com/a_")}`],
     ] as const) {
       expect(shape(processor.runSync(processor.parse(markdown), markdown) as Root), markdown).toBe(
         expected,
@@ -784,4 +789,26 @@ it("keys image sources by the host path the renderer loads", () => {
     "/tmp/a&b.png",
     "/abs/five&six.webp",
   ]);
+});
+
+it("keeps fence meta on code blocks nested in block containers", () => {
+  const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
+  const markdown = [
+    "- item",
+    "",
+    "  ```ts title=a.ts",
+    "  a",
+    "  ```",
+    "",
+    "> ```ts title=b.ts",
+    "> b",
+    "> ```",
+  ].join("\n");
+  const metas: unknown[] = [];
+  const visit = (node: Root | RootContent) => {
+    if (node.type === "code") metas.push(node.data?.hProperties?.dataCodeMeta);
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(processor.runSync(processor.parse(markdown), markdown) as Root);
+  expect(metas).toEqual(["title=a.ts", "title=b.ts"]);
 });

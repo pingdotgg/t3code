@@ -259,6 +259,11 @@ function transformCodexDirectives(node: MarkdownAstNode, source: string, insideL
   }
 }
 
+const hasCodexDirectiveMarker = (markdown: string) =>
+  markdown.includes(`:${CODEX_FILE_CITATION_NAME}`) ||
+  markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`) ||
+  markdown.includes(`::${CODEX_ARTIFACT_TEMPLATE_NAME}`);
+
 // Remark consumes one leading BOM and excludes it from AST offsets, so the
 // transform slices a once-stripped source and matches shift back past the BOM.
 const bomLength = (markdown: string) => (markdown.startsWith("\uFEFF") ? 1 : 0);
@@ -271,6 +276,7 @@ function attachCodexDirectives(this: Processor) {
   fromMarkdownExtensions.push(CODEX_DIRECTIVE_FROM_MARKDOWN);
 
   return (tree: unknown, file: MarkdownFile) => {
+    if (typeof file.value === "string" && !hasCodexDirectiveMarker(file.value)) return;
     const source = String(file.value);
     transformCodexDirectives(tree as MarkdownAstNode, source.slice(bomLength(source)));
   };
@@ -374,13 +380,7 @@ export function renderCodexInlineDirectivesAsMarkdown(
 }
 
 export function renderCodexDirectivesForCopy(markdown: string): string {
-  if (
-    !markdown.includes(`:${CODEX_FILE_CITATION_NAME}`) &&
-    !markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`) &&
-    !markdown.includes(`::${CODEX_ARTIFACT_TEMPLATE_NAME}`)
-  ) {
-    return markdown;
-  }
+  if (!hasCodexDirectiveMarker(markdown)) return markdown;
 
   return renderDirectiveMatches(markdown, (match) => {
     if (match.markdown !== undefined) return match.markdown;

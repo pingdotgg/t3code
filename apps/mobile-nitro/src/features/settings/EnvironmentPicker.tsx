@@ -4,6 +4,10 @@ import type {
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  isSettingsConfigPending,
+  isSettingsScopeConfigPending,
+} from "@t3tools/client-runtime/state/shared-settings";
 import { hasToolsSettings } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -43,6 +47,10 @@ export const settingsTargetsAtom = Atom.make((get): ReadonlyArray<SettingsTarget
   }
   return targets;
 }).pipe(Atom.withLabel("nitro:settings-targets"));
+
+export const settingsConfigPendingAtom = Atom.make((get): boolean =>
+  isSettingsConfigPending(get(environmentPresentations.presentationsAtom).values()),
+).pipe(Atom.withLabel("nitro:settings-config-pending"));
 
 /** `null` means every connected environment is selected (multi-environment scope). */
 const selectedEnvironmentIdsAtom = Atom.make<ReadonlySet<EnvironmentId> | null>(null).pipe(
@@ -120,6 +128,16 @@ export function useSettingsScopeFilter() {
     [projects, groupingMode, m, locale],
   );
 
+  const scopeConfigPending = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    (presentations) =>
+      isSettingsScopeConfigPending(presentations, {
+        selectedIds,
+        selectedProjectKey,
+        projectGroups,
+      }),
+  );
+
   const selectableProjectGroups = useMemo(
     () =>
       projectGroups.filter((group) =>
@@ -133,6 +151,7 @@ export function useSettingsScopeFilter() {
   return {
     availableTargets,
     selectedTargets,
+    scopeConfigPending,
     selectedIds,
     projectGroups,
     selectableProjectGroups,

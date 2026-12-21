@@ -591,13 +591,14 @@ const make = Effect.gen(function* () {
             signIn:
               signIn === "signedIn" && stillHolds
                 ? ("signed-in" as const)
-                : signIn === "signedIn"
+                : signIn === "signedIn" || signIn === "signedOut"
                   ? ("signed-out" as const)
-                  : signIn === "signedOut"
-                    ? ("signed-out" as const)
-                    : signIn === "unreachable"
-                      ? ("unreachable" as const)
-                      : ("no-sign-in" as const),
+                  : signIn === "unreachable" || signIn === "untrustedCertificate"
+                    ? ("unreachable" as const)
+                    : ("no-sign-in" as const),
+            ...(signIn === "untrustedCertificate"
+              ? { unreachableReason: "untrusted-certificate" as const }
+              : {}),
           };
         }),
       { concurrency: 4 },

@@ -14,11 +14,11 @@ export function relayFailureReason(cause: unknown, m: M): string | null {
       if (current.relayError) {
         return current.relayError._tag === "RelayInternalError"
           ? m(msg("T3 Connect is unavailable. Try again."))
-          : relayRequestFailureDetail(current);
+          : relayRequestFailureDetail(current, m);
       }
       if (current.status === 504) return m(msg("T3 Connect timed out. Try again."));
       if ((current.status ?? 0) >= 500) return m(msg("T3 Connect is unavailable. Try again."));
-      return relayRequestFailureDetail(current);
+      return relayRequestFailureDetail(current, m);
     }
     current = current.cause;
   }

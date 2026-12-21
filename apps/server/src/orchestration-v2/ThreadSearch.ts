@@ -802,6 +802,16 @@ const reuseSubjects = Effect.fn("ThreadSearch.reuseSubjects")(function* <
   return { subjects, kept };
 });
 
+const sameScope = (
+  left: ReadonlyArray<ProjectId> | undefined,
+  right: ReadonlyArray<ProjectId> | undefined,
+) =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.length === right.length &&
+    left.every((projectId, index) => projectId === right[index]));
+
 const isUntouchedAutomated = (
   createdBy: string | null | undefined,
   latestUserMessageAt: string | null,
@@ -1198,6 +1208,17 @@ export const make = Effect.gen(function* () {
   });
 
   let olderSettledSubjects = new Map<ThreadId, OlderSettledSubject>();
+  // The last search's candidates, in row order, reused while its connection has seen no commit:
+  // data_version moves on other connections' commits, total_changes() on its own.
+  let olderSettledCandidates: {
+    readonly connection: unknown;
+    readonly dataVersion: number;
+    readonly writes: number;
+    readonly before: string;
+    readonly projectIds: ReadonlyArray<ProjectId> | undefined;
+    readonly environmentLabel: string | null;
+    readonly subjects: ReadonlyArray<OlderSettledSubject>;
+  } | null = null;
   const olderSettledSubject = (
     row: typeof OlderSettledTitleRow.Type,
     environmentLabel: string | null,
@@ -1252,17 +1273,60 @@ export const make = Effect.gen(function* () {
   )(function* ({ query, before, projectIds, environmentLabel, messageThreadIds }) {
     const normalizedQuery = foldSearchQuery(query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const rows = yield* read(
-      olderSettledTitleCandidates({ before, projectIds: projectIds ?? null }),
-    );
     const label = environmentLabel ?? null;
-    const { subjects: candidates, kept } = yield* reuseSubjects(
-      rows,
-      olderSettledSubjects,
-      (subject) => subject.environmentLabel === label,
-      (row) => olderSettledSubject(row, label),
+    const found = yield* read(
+      Effect.gen(function* () {
+        const readRows = olderSettledTitleCandidates({ before, projectIds: projectIds ?? null });
+        const [connection, depth] = Option.getOrThrow(
+          yield* Effect.serviceOption(sql.transactionService),
+        );
+        // Inside a caller's transaction a rollback could undo what this search read, so no reuse.
+        if (depth > 0) return { rows: yield* readRows, version: null };
+        const [probe] = yield* sql<{ readonly dataVersion: number; readonly writes: number }>`
+          SELECT data_version AS "dataVersion", total_changes() AS writes FROM pragma_data_version
+        `;
+        const version = { connection, dataVersion: probe!.dataVersion, writes: probe!.writes };
+        const cached = olderSettledCandidates;
+        if (
+          cached !== null &&
+          cached.connection === version.connection &&
+          cached.dataVersion === version.dataVersion &&
+          cached.writes === version.writes &&
+          cached.before === before &&
+          sameScope(cached.projectIds, projectIds) &&
+          cached.environmentLabel === label
+        ) {
+          return { subjects: cached.subjects };
+        }
+        return { rows: yield* readRows, version };
+      }),
     );
-    olderSettledSubjects = kept;
+    let candidates: ReadonlyArray<OlderSettledSubject>;
+    if ("subjects" in found) {
+      candidates = found.subjects;
+    } else {
+      const reused = yield* reuseSubjects(
+        found.rows,
+        olderSettledSubjects,
+        (subject) => subject.environmentLabel === label,
+        (row) => olderSettledSubject(row, label),
+      );
+      candidates = reused.subjects;
+      olderSettledSubjects = reused.kept;
+      if (found.version !== null) {
+        // Past the subject bounds reuseSubjects keeps nothing, and neither does this.
+        olderSettledCandidates =
+          reused.kept.size === candidates.length
+            ? {
+                ...found.version,
+                before,
+                projectIds: projectIds && [...projectIds],
+                environmentLabel: label,
+                subjects: candidates,
+              }
+            : null;
+      }
+    }
     const ranked = yield* rankTitles({
       candidates,
       normalizedQuery,

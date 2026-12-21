@@ -589,7 +589,7 @@ export const make = Effect.gen(function* () {
           [readPull("getViewerPermissions", input), viewerOf(input.host)],
           { concurrency: 2 },
         );
-        return permissionsOf(pull, viewer);
+        return { ...permissionsOf(pull, viewer), headSha: pull.headSha };
       },
     ),
 

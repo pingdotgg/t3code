@@ -8,11 +8,13 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   deriveThreadSubagentsOverview,
+  deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
   resolveSubagentPillSegment,
   type SubagentThreadTarget,
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
+  type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import type {
@@ -134,6 +136,26 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
       childShellsComplete: familySettled,
     });
   }, [descendantShells, familySettled, hasRunningSubagent, subagentsSource, threadRef]);
+}
+
+/** This turn's agents, without the archived children the agents screen leaves out. */
+function useThreadTurnSubagents(threadRef: ScopedThreadRef): ThreadTurnSubagents | null {
+  const familySettled = useAtomValue(
+    threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId),
+    (result) => threadFamilyRead(result) === "settled",
+  );
+  const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
+  const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
+  return useMemo(
+    () =>
+      subagentsSource === null
+        ? null
+        : deriveThreadTurnSubagents(subagentsSource, {
+            shells: descendantShells,
+            childShellsComplete: familySettled,
+          }),
+    [descendantShells, familySettled, subagentsSource],
+  );
 }
 
 /**
@@ -647,8 +669,7 @@ export function ThreadStatusPills(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
-  // The turn still names an archived child; the agents screen leaves it out.
+  const turn = useThreadTurnSubagents(props.threadRef);
   const agents = props.hasSubagents ? resolveSubagentPillSegment(turn, m) : null;
   if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
   return (

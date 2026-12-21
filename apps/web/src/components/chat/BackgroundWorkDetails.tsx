@@ -322,17 +322,18 @@ function BackgroundWorkDetailsContent(
             >
               {other.map(({ task, title, command, commandAsTitle, outputItemId, item }, index) => {
                 const isLast = index === other.length - 1 && watches.length === 0;
+                const waiting = item?.status === "waiting" || backgroundWorkHoldsCompletion([task]);
                 const status = (
                   <BackgroundWorkStatus
                     label={
-                      (item ? item.status === "waiting" : backgroundWorkHoldsCompletion([task]))
+                      waiting
                         ? gt({ context: "status of background work" })`Waiting`
                         : gt({ context: "status of background work" })`Running`
                     }
                     timing={
                       item?.startedAt
                         ? {
-                            status: item.status,
+                            status: waiting && item.status === "running" ? "waiting" : item.status,
                             startedAt: DateTime.formatIso(item.startedAt),
                             completedAt: null,
                           }

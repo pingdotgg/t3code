@@ -729,3 +729,19 @@ it("keeps device-only voice preferences read-only while a project is selected", 
   ])
     expect(locator.element().closest("[inert]")).not.toBeNull();
 });
+
+it("keeps Refresh microphones live while a project is selected", async () => {
+  using _scope = vi.mocked(useOptionalSettingsScope).mockImplementation(() => {
+    const context = useSettingsScope();
+    return { ...context, scope: { ...context.scope, kind: "project" } as typeof context.scope };
+  });
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+  const refresh = screen.getByRole("button", { name: "Refresh microphones" });
+  await expect.element(refresh).toBeInTheDocument();
+  expect(refresh.element().closest("[inert]")).toBeNull();
+});

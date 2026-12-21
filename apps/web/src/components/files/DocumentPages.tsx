@@ -5,6 +5,9 @@ import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { useTheme } from "~/hooks/useTheme";
 import { observeResize } from "~/lib/observeResize";
+import template from "./documentPages.html?raw";
+import css from "./documentPages.css?inline";
+import { previewHtml } from "./previewHtml";
 
 export function sanitizeDocumentHtml(source: string): string {
   const fragment = DOMPurify.sanitize(source, {
@@ -86,9 +89,12 @@ export function sanitizeDocumentHtml(source: string): string {
 
 function documentColors() {
   const style = getComputedStyle(document.documentElement);
-  return ["background", "foreground", "card", "border"].map((token) =>
-    style.getPropertyValue(`--${token}`),
-  );
+  return {
+    background: style.getPropertyValue("--background"),
+    foreground: style.getPropertyValue("--foreground"),
+    card: style.getPropertyValue("--card"),
+    border: style.getPropertyValue("--border"),
+  };
 }
 
 export default function DocumentPages(props: {
@@ -113,8 +119,14 @@ export default function DocumentPages(props: {
   const stopObserving = useRef<(() => void) | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Disconnect the iframe body's resize observer when the document unmounts.
   useEffect(() => () => stopObserving.current?.(), []);
-  const html = sanitizeDocumentHtml(props.html);
-  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>:root{color-scheme:${resolvedTheme}}html{background:${colors[0]};color:${colors[1]};font:${15 * zoom}px/1.65 system-ui,sans-serif}body{box-sizing:border-box;margin:${props.output ? "0" : "20px auto"};padding:${props.output ? "16px" : "32px"};width:${props.output ? "100%" : "calc(100% - 40px)"};max-width:${860 * zoom}px;min-height:${props.output ? "0" : "calc(100vh - 40px)"};display:flow-root;background:${colors[2]};overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}img{max-width:100%;height:auto}table{border-collapse:collapse;min-width:100%;max-width:100%}td,th{border:1px solid ${colors[3]};padding:6px 12px;text-align:left}th{background:${colors[0]}}tr:nth-child(even){background:${colors[0]}}pre,span[data-odf-whitespace],p[data-rtf-whitespace]{white-space:pre-wrap}[data-odf-normal-weight]{font-weight:400}[data-odf-normal-style]{font-style:normal}ul[data-odf-unmarked]>li{list-style:none}li[data-odf-suffix]::marker{content:attr(data-odf-prefix) counter(list-item,var(--odf-counter,decimal)) attr(data-odf-suffix) " "}li[data-odf-format]{--odf-counter:decimal}li[data-odf-format=a]{--odf-counter:lower-alpha}li[data-odf-format=A]{--odf-counter:upper-alpha}li[data-odf-format=i]{--odf-counter:lower-roman}li[data-odf-format=I]{--odf-counter:upper-roman}*{scrollbar-width:thin}${props.output ? "" : "@media(max-width:420px){body{padding:20px;width:calc(100% - 24px);margin:12px auto}}"}</style></head><body>${html}</body></html>`;
+  const srcDoc = previewHtml(template, {
+    css,
+    theme: resolvedTheme,
+    ...colors,
+    zoom: String(zoom),
+    output: String(props.output ?? false),
+    content: sanitizeDocumentHtml(props.html),
+  });
   return (
     <>
       {!props.output ? (

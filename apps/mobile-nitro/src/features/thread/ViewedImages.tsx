@@ -12,7 +12,8 @@ import { useAssetUrlState } from "../../state/assets.ts";
 import { environmentThreadDetails, projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { useAssetImageLoader } from "../../ui/assetImages.ts";
+import { svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { TIMELINE_GUTTER, useTimelineEmbedWidth } from "./embedWidth.ts";
@@ -78,6 +79,8 @@ export function ViewedImage(props: {
   const theme = useTheme();
   const m = useMessages();
   const state = useAssetUrlState(props.environmentId, props.asset.resource);
+  const svg = /\.svg$/i.test(props.asset.resource.path);
+  const bitmap = useAssetImageLoader(props.environmentId, props.asset.resource, svg ? null : state);
   const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
@@ -101,13 +104,10 @@ export function ViewedImage(props: {
       </View>
     );
   }
-  const url = state.url + props.asset.srcFragment;
   return (
     <Image
       image={
-        /\.svg$/i.test(props.asset.resource.path)
-          ? svgImageLoaderFor(url, SVG_THUMBNAIL_PIXEL_SIZE)
-          : imageLoaderFor(url)
+        bitmap ?? svgImageLoaderFor(state.url + props.asset.srcFragment, SVG_THUMBNAIL_PIXEL_SIZE)
       }
       resizeMode="contain"
       layout={size}

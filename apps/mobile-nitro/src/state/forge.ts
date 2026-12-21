@@ -231,7 +231,9 @@ export function findCachedPullRequestSummary(
   if (snapshot !== null) {
     for (const thread of snapshot.threads) {
       if (thread.projectId !== target.projectId || thread.pullRequests === undefined) continue;
-      const link = thread.pullRequests.find(matches);
+      const link = thread.pullRequests.find(
+        (candidate) => candidate.source !== "stack-dismissed" && matches(candidate),
+      );
       if (link?.snapshot != null) {
         const snap = link.snapshot;
         return {

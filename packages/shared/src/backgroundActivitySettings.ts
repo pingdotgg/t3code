@@ -125,24 +125,16 @@ export function normalizeBackgroundActivitySettings(
     };
   }
 
+  const baseProfile = getBackgroundActivityBaseProfile(backgroundActivity);
   const resolved = resolveBackgroundActivitySettings(backgroundActivity);
-  const profiles: ReadonlyArray<BackgroundActivityProfile> = [
-    getBackgroundActivityBaseProfile(backgroundActivity),
-    "balanced",
-    "performance",
-    "battery-saver",
-  ];
-  for (const profile of profiles) {
-    if (resolvedSettingsEqual(resolved, PRESET_SETTINGS[profile])) {
-      return {
-        schemaVersion: 1,
-        profile,
-        overrides: {},
-      };
-    }
+  if (resolvedSettingsEqual(resolved, PRESET_SETTINGS[baseProfile])) {
+    return {
+      schemaVersion: 1,
+      profile: baseProfile,
+      overrides: {},
+    };
   }
 
-  const baseProfile = getBackgroundActivityBaseProfile(backgroundActivity);
   const preset = PRESET_SETTINGS[baseProfile];
   const overrides: BackgroundActivitySettings["overrides"] = {
     ...(!durationsEqual(resolved.automaticGitFetchInterval, preset.automaticGitFetchInterval)

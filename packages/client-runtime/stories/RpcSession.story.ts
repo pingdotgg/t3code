@@ -908,6 +908,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
       let emulateOldServer = false;
       let nextServerTime = T0;
       let currentProviders: ServerConfigType["providers"] = [TEST_PROVIDER];
+      const answers: Array<"snapshot" | "snapshotUnchanged"> = [];
 
       return Story.make({
         name: "rpc-known-config-digest",
@@ -934,8 +935,10 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
             typeof input.knownConfigDigest === "string" &&
             input.knownConfigDigest === serverConfigSnapshotDigest(current)
           ) {
+            answers.push("snapshotUnchanged");
             return serverConfigSnapshotUnchangedEvent(current);
           }
+          answers.push("snapshot");
           return Rpc.compactSnapshot(current, {
             providers: current.providers,
             settings: current.settings,
@@ -975,6 +978,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           host,
           "expands snapshotUnchanged with fresh stamps",
           ({ initialConfig }) => {
+            expect(answers).toEqual(["snapshot", "snapshotUnchanged"]);
             expect(initialConfig.serverTime).toBe(T1);
             expect(initialConfig.providers[0]?.checkedAt).toBe(T1);
             expect(initialConfig.settings.defaultAutoPull).toBe(true);
@@ -1007,6 +1011,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         Story.advance("5 seconds"),
         Story.Client.awaitConnected(host, { minGeneration: 3 }),
         Rpc.expectSession(host, "accepts full snapshot from older server", ({ initialConfig }) => {
+          expect(answers).toEqual(["snapshot", "snapshotUnchanged", "snapshot"]);
           expect(initialConfig.settings.defaultAutoPull).toBe(true);
         }),
       );

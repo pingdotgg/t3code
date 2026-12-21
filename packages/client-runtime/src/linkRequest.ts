@@ -48,10 +48,23 @@ export function linkedEnvironmentNames(input: {
   );
   return new Map(
     input.links.map(
-      (link) => [link.environmentId, names.get(link.environmentId) ?? link.label] as const,
+      (link) => [link.environmentId, linkName(link, names.get(link.environmentId))] as const,
     ),
   );
 }
+
+/** `linkedEnvironmentNames` for one machine, for callers that watch only that machine's local label. */
+export function linkedEnvironmentName(input: {
+  readonly links: ReadonlyArray<PeerLinkName>;
+  readonly environmentId: EnvironmentId;
+  readonly localLabel: string | null;
+}): string | undefined {
+  const link = input.links.findLast((entry) => entry.environmentId === input.environmentId);
+  return link === undefined ? undefined : linkName(link, input.localLabel);
+}
+
+const linkName = (link: PeerLinkName, localLabel: string | null | undefined): string =>
+  localLabel ?? link.label;
 
 /** The access a request opens with: the agent's suggestion, else supervised. */
 export const linkRequestDefaultAccess = (
