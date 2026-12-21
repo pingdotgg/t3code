@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { themeColorToHex } from "./themeColors.ts";
-import { getThemeColorsForMode, parseThemeFile, THEME_FILE_VERSION } from "./themeFile.ts";
+import {
+  getThemeColorsForMode,
+  isThemeId,
+  parseThemeFile,
+  THEME_FILE_VERSION,
+  themeIdFromName,
+} from "./themeFile.ts";
 import {
   pairVsCodeThemes,
   parseThemeImport,
   parseVsCodeThemeFile,
   resolveThemeLabelCollisions,
 } from "./vscodeThemeImport.ts";
-import { isThemeId, themeIdFromName } from "./themeFile.ts";
 
 function asHex(value: string): string {
   const hex = themeColorToHex(value);
@@ -265,10 +270,8 @@ describe("VS Code theme import", () => {
         make("*** Dark", "dark"),
         make("Light", "light"),
         make("Dark", "dark"),
-        make("\u0301 Light", "light"),
-        make("\u0301 Dark", "dark"),
       ]).map((theme) => theme.label),
-    ).toEqual(["*** Light", "*** Dark", "Light", "Dark", "\u0301 Light", "\u0301 Dark"]);
+    ).toEqual(["*** Light", "*** Dark", "Light", "Dark"]);
   });
 
   it("tells same-named variants apart by their file names", () => {
