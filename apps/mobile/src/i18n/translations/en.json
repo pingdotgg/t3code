@@ -8300,6 +8300,7 @@
   "a5f87c8cf33a6fcb": "No microphone found.",
   "1772cf06f647b1bf": "Voice recording was interrupted.",
   "5b8c82da953a2290": "Voice input stopped when the app moved to the background.",
+  "05ea8d19eccc5b27": ["Could not finish voice recording: ", ["reason"]],
   "1d14864a4e15c953": "Could not finish voice recording.",
   "30ddc1e7b6b674a5": "The draft changed while voice input was running. The transcript was not added.",
   "b41988d3bac56d0c": "No speech was detected.",

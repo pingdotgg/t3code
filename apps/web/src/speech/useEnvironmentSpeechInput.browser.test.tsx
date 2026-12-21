@@ -727,6 +727,9 @@ it("keeps a raw recording when the transcription connection changes", async () =
     await screen.rerender(<Probe />);
     expect(mocks.voice.state.phase).toBe("error");
     await act(() => mocks.voice.start());
+    expect(mocks.voice.state).toMatchObject({ errorCode: "finish-failed", recordingKept: true });
+    await act(() => mocks.voice.cancel());
+    await act(() => mocks.voice.start());
     await act(() => mocks.voice.stop());
     expect(mocks.transcribeCalls).toEqual(["env-b"]);
   } finally {

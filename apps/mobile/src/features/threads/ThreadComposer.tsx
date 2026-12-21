@@ -667,6 +667,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         floating={!showsCommandMenu}
         error={voiceInput.state.error}
         code={voiceInput.state.errorCode}
+        onRetry={composerLocked ? undefined : voiceInput.retry}
         onDismiss={voiceInput.cancel}
       />
     ) : null;
@@ -1362,7 +1363,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   rawAudio={acceptsAudio && rawAudioEnabled === true}
                   isAvailable={voiceInput.isAvailable}
                   disabled={isSubmissionLocked}
-                  onStart={startVoiceInput}
+                  onStart={voiceInput.retry ?? startVoiceInput}
                   onStop={voiceInput.stop}
                   onCancel={voiceInput.cancel}
                 />

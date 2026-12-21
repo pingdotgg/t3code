@@ -23,6 +23,8 @@ export type Dictation = {
   readonly rawAudio: boolean;
   readonly levels: ReadonlyArray<number>;
   readonly start: () => void;
+  /** Attaches the raw recording a failure kept, even if the model has changed since. */
+  readonly retry: (() => void) | undefined;
   readonly stop: () => void;
   readonly cancel: () => void;
   /** A send tapped while dictating waits for the transcript. */
@@ -63,23 +65,29 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
   }, [micVisible, prewarmConnection]);
   const pendingSend = global.pendingSend?.ownerKey === draft.ownerKey ? global.pendingSend : null;
 
+  const start = () => {
+    const captured = draftRef.current;
+    const snapshot = globalVoiceSession.getSnapshot();
+    if (
+      captured.disabled ||
+      captured.ownerKey !== draft.ownerKey ||
+      !snapshot.focusedOwners.has(captured.ownerKey) ||
+      voiceInputBlocksSubmission(snapshot.state)
+    )
+      return;
+    void globalVoiceSession.start(captured);
+  };
+
   return {
     state,
     isAvailable,
     rawAudio: isOwner && global.rawAudio,
     levels: isOwner ? global.levels : EMPTY_LEVELS,
-    start: () => {
-      const captured = draftRef.current;
-      const snapshot = globalVoiceSession.getSnapshot();
-      if (
-        captured.disabled ||
-        captured.ownerKey !== draft.ownerKey ||
-        !snapshot.focusedOwners.has(captured.ownerKey) ||
-        voiceInputBlocksSubmission(snapshot.state)
-      )
-        return;
-      void globalVoiceSession.start(captured);
-    },
+    start,
+    // The current handler knows the draft's current attachment count.
+    retry: state.recordingKept
+      ? () => (draftRef.current.recordingHandler ? start() : void globalVoiceSession.retry())
+      : undefined,
     stop: () => globalVoiceSession.stop(),
     cancel: () => globalVoiceSession.cancel(draft.ownerKey),
     sendQueued: pendingSend !== null,

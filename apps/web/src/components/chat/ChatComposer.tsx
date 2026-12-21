@@ -2394,7 +2394,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     attachAudio: async (wav) => {
       const file = recordingFile(wav);
       const { staged } = await stageComposerAttachments([file]);
-      if (!staged) throw new Error(gt`Could not finish voice recording.`);
+      // Staging has already said why.
+      if (!staged) throw new Error();
       saveVoiceRecording(file);
     },
     environmentId,

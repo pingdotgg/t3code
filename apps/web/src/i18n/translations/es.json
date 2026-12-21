@@ -3925,6 +3925,7 @@
   "9f7fb2408b2b8d4c": "No se pudo iniciar la grabación de voz.",
   "1772cf06f647b1bf": "Se interrumpió la grabación de voz.",
   "5b8c82da953a2290": "La entrada de voz se detuvo al pasar la app a segundo plano.",
+  "05ea8d19eccc5b27": ["No se pudo terminar la grabación de voz: ", ["reason"]],
   "1d14864a4e15c953": "No se pudo terminar la grabación de voz.",
   "30ddc1e7b6b674a5": "El borrador cambió mientras la entrada de voz estaba activa. No se añadió la transcripción.",
   "b41988d3bac56d0c": "No se detectó voz.",

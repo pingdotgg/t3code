@@ -22,6 +22,7 @@ import Animated, {
 import { ComposerSurface } from "../../components/ComposerSurface";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
@@ -224,6 +225,8 @@ export function ComposerDictationError(props: {
   readonly error: string | null;
   readonly code?: VoiceInputErrorCode | undefined;
   readonly floating?: boolean;
+  /** Present when the failed recording was kept. */
+  readonly onRetry?: (() => void) | undefined;
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
@@ -254,6 +257,7 @@ export function ComposerDictationError(props: {
       >
         {props.error}
       </Text>
+      {props.onRetry ? <Button label={gt`Retry`} size="compact" onPress={props.onRetry} /> : null}
       {heardNothing ? null : (
         <Pressable
           accessibilityLabel={gt`Dismiss voice input error`}
@@ -320,9 +324,11 @@ export function ComposerDictationButton(props: {
             ? gt`Stop voice input`
             : openSettings
               ? gt`Open microphone settings`
-              : props.rawAudio
-                ? gt`Raw audio`
-                : gt`Start dictation`
+              : props.state.recordingKept
+                ? gt`Retry`
+                : props.rawAudio
+                  ? gt`Raw audio`
+                  : gt`Start dictation`
       }
       disabled={busy || (!recording && props.disabled)}
       icon={recording ? "stop.fill" : "mic"}

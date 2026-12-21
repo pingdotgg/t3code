@@ -1,9 +1,11 @@
 import {
+  errorDisplayMessage,
   messageFromError,
   resolveMarkedText,
   translatableMessage,
   type MarkedText,
 } from "../errors/translatable.ts";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { replaceTextRange } from "@t3tools/shared/composerTrigger";
 
@@ -67,6 +69,8 @@ export type VoiceInputState = {
   readonly i18nMessage?: MarkedText;
   readonly errorAction: "retry" | "settings" | null;
   readonly errorCode?: VoiceInputErrorCode;
+  /** The failed recording is still on the device, and the next start retries it. */
+  readonly recordingKept?: true;
 };
 
 export type VoiceInputFailure = ReturnType<typeof messageFromError> & {
@@ -127,7 +131,10 @@ export type VoiceInputControllerDependencies = {
   readonly configureRecording: () => Promise<void>;
   readonly releaseRecording: () => Promise<void>;
   readonly deleteRecording: (uri: string) => void;
-  /** Keep a recording whose transcription failed so the next start retries it without recording again. */
+  /**
+   * Keep a recording whose transcription failed so the next start retries it without recording
+   * again. One its recording handler could not attach is always kept.
+   */
   readonly retryFailedRecording?: boolean;
   /**
    * Optional cleanup of the transcript before insertion. Returning null skips it for this
@@ -384,6 +391,18 @@ function transcriptionFailure(error: unknown): VoiceInputFailure {
   };
 }
 
+function finishFailure(error: unknown): VoiceInputFailure {
+  const reason = errorDisplayMessage(error);
+  return {
+    ...translatableMessage(
+      reason === null
+        ? msg("Could not finish voice recording.")
+        : msg`Could not finish voice recording: ${{ reason }}`,
+    ),
+    code: "finish-failed",
+  };
+}
+
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
 export class VoiceInputController {
@@ -405,7 +424,9 @@ export class VoiceInputController {
   private retryRecording: {
     uri: string;
     ownerKey: string;
-    transcription: PreparedVoiceTranscription;
+    /** Null for a raw recording, which its handler attaches. */
+    transcription: PreparedVoiceTranscription | null;
+    durationMillis?: number | undefined;
   } | null = null;
 
   constructor(dependencies: VoiceInputControllerDependencies) {
@@ -452,7 +473,8 @@ export class VoiceInputController {
       this.recordingHandler = this.dependencies.getRecordingHandler?.() ?? null;
       if (
         this.retryRecording &&
-        (this.recordingHandler || this.retryRecording.ownerKey !== initiatingDraft.ownerKey)
+        ((this.recordingHandler === null) !== (this.retryRecording.transcription !== null) ||
+          this.retryRecording.ownerKey !== initiatingDraft.ownerKey)
       ) {
         this.retryRecording = null;
         this.deleteOwnedRecordings();
@@ -461,8 +483,9 @@ export class VoiceInputController {
         this.recordingUri = this.retryRecording.uri;
         this.capturedDraft = initiatingDraft;
         this.transcription = this.retryRecording.transcription;
+        const { durationMillis } = this.retryRecording;
         this.retryRecording = null;
-        await this.finishRecording(true, this.recordingUri);
+        await this.finishRecording(true, this.recordingUri, durationMillis);
         return;
       }
       const transcriber = this.recordingHandler ? null : this.dependencies.getTranscriber();
@@ -650,6 +673,7 @@ export class VoiceInputController {
   private async finishRecording(
     alreadyStopped: boolean,
     completedUri: string | null,
+    durationMillis?: number,
   ): Promise<void> {
     if (this.finishing || (this.state.phase !== "recording" && this.state.phase !== "preparing"))
       return;
@@ -659,7 +683,6 @@ export class VoiceInputController {
 
     let pendingRelease: Promise<void> | undefined;
     try {
-      let durationMillis: number | undefined;
       if (this.recordingHandler && !alreadyStopped) {
         // Native meters reset on stop. If unavailable, the WAV fallback carries its own duration.
         try {
@@ -676,6 +699,7 @@ export class VoiceInputController {
       const recordingUri = this.recordingUri;
       if (this.recordingHandler && recordingUri && this.transcriptionAbortController) {
         if (this.dependencies.readDraft()?.ownerKey !== this.capturedDraft?.ownerKey) {
+          this.keepRawRecording(durationMillis);
           this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
           return;
         }
@@ -798,16 +822,30 @@ export class VoiceInputController {
       this.setState(IDLE_STATE);
     } catch (error) {
       if (this.isCurrent(operationToken)) {
-        if (this.recordingHandler && isVoiceTranscriptionError(error)) {
-          this.setFailure(transcriptionFailure(error), "retry");
-          return;
-        }
-        this.setError(msg("Could not finish voice recording."), "retry", "finish-failed");
+        Effect.runSync(Effect.logWarning("Could not finish the voice recording.", error));
+        // The handler reports a recording that can never attach as "preparation-failed".
+        if (errorCode(error) !== "preparation-failed") this.keepRawRecording(durationMillis);
+        this.setFailure(
+          this.recordingHandler && isVoiceTranscriptionError(error)
+            ? transcriptionFailure(error)
+            : finishFailure(error),
+          "retry",
+        );
       }
     } finally {
       this.finishing = false;
       await this.releaseResources(pendingRelease);
     }
+  }
+
+  private keepRawRecording(durationMillis: number | undefined): void {
+    if (!this.recordingHandler || !this.recordingUri || !this.capturedDraft) return;
+    this.retryRecording = {
+      uri: this.recordingUri,
+      ownerKey: this.capturedDraft.ownerKey,
+      transcription: null,
+      durationMillis,
+    };
   }
 
   private async discardRecording(failure: VoiceInputFailure | null): Promise<void> {
@@ -895,6 +933,7 @@ export class VoiceInputController {
       errorAction,
       ...(failure.code === undefined ? {} : { errorCode: failure.code }),
       ...(failure.i18nMessage === undefined ? {} : { i18nMessage: failure.i18nMessage }),
+      ...(this.retryRecording ? { recordingKept: true } : {}),
     });
   }
 

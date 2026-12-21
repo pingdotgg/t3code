@@ -624,15 +624,13 @@ async function copyM4aRecording(
     await picker.importAttachmentFiles([`file://${encodeURI(path)}`], pickerOptions(1))
   ).attachments;
   if (!file) {
-    throw new VoiceTranscriptionError({
-      code: "transcription-failed",
-      message: mNow(msg("This recording couldn’t be read. Try recording again.")),
-    });
+    // The copy failed, not the recording, so a retry can still attach it.
+    throw new Error(mNow(msg("Could not attach file")));
   }
   if (file.sizeBytes > limit) {
     await t3Platform().removeCacheFiles(file.path);
     throw new VoiceTranscriptionError({
-      code: "transcription-failed",
+      code: "preparation-failed",
       message: fileAttachmentTooLargeMessage(mNow(msg("Audio")), limit, mNow),
     });
   }
@@ -643,7 +641,7 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
   const pcm = new Uint8Array(buffer);
   if (!pcm.length || pcm.length % 2) {
     throw new VoiceTranscriptionError({
-      code: "transcription-failed",
+      code: "preparation-failed",
       message: mNow(msg("This recording couldn’t be read. Try recording again.")),
     });
   }
@@ -651,7 +649,7 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
   const name = `recording-${Date.now()}.wav`;
   if (wav.byteLength > limit) {
     throw new VoiceTranscriptionError({
-      code: "transcription-failed",
+      code: "preparation-failed",
       message: fileAttachmentTooLargeMessage(mNow(msg("Audio")), limit, mNow),
     });
   }

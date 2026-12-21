@@ -291,7 +291,7 @@ describe("global voice input", () => {
   });
 
   it.each([false, true])(
-    "can stop while disabled but only records again after re-enabling dictation (raw audio %s)",
+    "can stop while disabled but only retries after re-enabling dictation (raw audio %s)",
     async (rawAudio) => {
       let enabled = true;
       const { session, recorder, prepare } = createSession({ canStart: () => enabled });
@@ -301,13 +301,12 @@ describe("global voice input", () => {
           throw new Error("Transcription failed");
         },
       });
+      const attach = vi
+        .fn(async () => undefined)
+        .mockRejectedValueOnce(new Error("Recording failed"));
       const target = {
         ...createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }),
-        recordingHandler: rawAudio
-          ? async () => {
-              throw new Error("Recording failed");
-            }
-          : null,
+        recordingHandler: rawAudio ? attach : null,
       };
       await session.start(target);
       enabled = false;
@@ -322,11 +321,9 @@ describe("global voice input", () => {
 
       enabled = true;
       await session.retry();
-      if (rawAudio) {
-        expect(recorder.record).toHaveBeenCalledOnce();
-        await session.start(target);
-      }
-      expect(recorder.record).toHaveBeenCalledTimes(2);
+      // A raw recording that failed to attach is kept, so its retry does not record again.
+      expect(attach).toHaveBeenCalledTimes(rawAudio ? 2 : 0);
+      expect(recorder.record).toHaveBeenCalledTimes(rawAudio ? 1 : 2);
       session.cancel("first");
     },
   );

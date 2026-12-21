@@ -116,9 +116,11 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const label = idle
     ? retries
       ? gt`Retry transcription`
-      : props.rawAudio
-        ? gt`Record audio`
-        : gt`Start voice input`
+      : props.state.recordingKept
+        ? gt`Retry`
+        : props.rawAudio
+          ? gt`Record audio`
+          : gt`Start voice input`
     : recording
       ? gt`Stop voice input`
       : phase === "transcribing" && props.rawAudio
@@ -194,6 +196,7 @@ export function ComposerSpeechControls(
         error={props.state.error}
         errorAction={props.state.errorAction}
         errorCode={props.state.errorCode}
+        recordingKept={props.state.recordingKept}
         disabled={props.disabled ?? false}
         cancelShortcutLabel="Esc"
         onRetry={props.onStart}
@@ -353,6 +356,7 @@ export function ComposerSpeechNotice(props: {
         error={props.state.error}
         errorAction={props.state.errorAction}
         errorCode={props.state.errorCode}
+        recordingKept={props.state.recordingKept}
         disabled={props.disabled ?? false}
         cancelShortcutLabel="Esc"
         onRetry={props.onStart}

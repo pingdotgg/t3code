@@ -450,9 +450,11 @@ function ComposerNotice(props: {
   readonly text: string;
   readonly detail?: string;
   readonly tone?: "danger";
+  readonly onRetry?: (() => void) | undefined;
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const color = props.tone === "danger" ? theme.danger : theme.muted;
   return (
     <View
@@ -475,6 +477,16 @@ function ComposerNotice(props: {
           </Text>
         ) : null}
       </View>
+      {props.onRetry ? (
+        <Pressable
+          onPress={props.onRetry}
+          layout={{ height: 32, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
+        >
+          <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
+            {m(msg("Retry"))}
+          </Text>
+        </Pressable>
+      ) : null}
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
@@ -1716,7 +1728,11 @@ export const Composer = memo(function Composer(props: {
       {dictation.isAvailable || dictating ? (
         <RoundButton
           icon={phase === "recording" ? "stop.fill" : "mic"}
-          onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
+          onPress={
+            phase === "recording"
+              ? dictation.stop
+              : (dictation.retry ?? (() => void startVoiceInput()))
+          }
           filled={false}
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}
@@ -1919,6 +1935,7 @@ export const Composer = memo(function Composer(props: {
             icon="exclamationmark.circle"
             text={dictation.state.error}
             tone="danger"
+            onRetry={canEdit ? dictation.retry : undefined}
             onDismiss={dictation.cancel}
           />
         )

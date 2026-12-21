@@ -284,9 +284,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     state.phase === "error" &&
     state.errorCode === "transcription-failed" &&
     !snapshot.target?.attachRecording;
+  // A recording that failed to attach stays with this session until it is retried or dismissed.
+  const keptRecording = state.recordingKept === true && Boolean(snapshot.target?.attachRecording);
   const rawAudio = voiceInputBlocksSubmission(state)
     ? Boolean(snapshot.target?.attachRecording)
-    : !retryingDictation && rawAudioChoice === true && input.acceptsAudio === true;
+    : keptRecording ||
+      (!retryingDictation && rawAudioChoice === true && input.acceptsAudio === true);
   // One microphone: another draft's recording leaves this editor without voice input until it ends.
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
@@ -601,6 +604,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const start = useStableCallback(async () => {
     if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
       return;
+    if (keptRecording) {
+      await session?.start(createTarget());
+      return;
+    }
     if (session !== destinationSession && session?.state.phase === "error") session.cancel();
     if (rawAudio) {
       if (destinationSession) await destinationSession.start(createTarget());

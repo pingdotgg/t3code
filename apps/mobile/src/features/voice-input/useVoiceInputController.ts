@@ -158,6 +158,8 @@ export function useVoiceInputController(input: {
       session.getSnapshot().pendingSendOwnerKey !== input.ownerKey,
     blocksSubmission: isBusy,
     start,
+    /** Attaches the raw recording a failure kept, even if the model has changed since. */
+    retry: state.recordingKept ? () => void session.retry() : undefined,
     stop: global.stop,
     cancel: global.cancel,
     discard: useCallback(() => session.cancel(input.ownerKey), [session, input.ownerKey]),

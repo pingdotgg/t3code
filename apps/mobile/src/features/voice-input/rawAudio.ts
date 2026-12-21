@@ -73,7 +73,7 @@ export async function attachVoiceRecording(input: {
     }
   } catch (error) {
     if (isComposerFileValidationError(error)) {
-      throw new VoiceTranscriptionError({ code: "transcription-failed", message: error.message });
+      throw new VoiceTranscriptionError({ code: "preparation-failed", message: error.message });
     }
     throw error;
   } finally {
@@ -86,7 +86,7 @@ async function createWavAttachment(uri: string, maxBytes: number, cancelled: () 
   if (cancelled()) return null;
   if (!pcm.length || pcm.length % 2) {
     throw new VoiceTranscriptionError({
-      code: "transcription-failed",
+      code: "preparation-failed",
       ...translatableMessage(msg("This recording couldn’t be read. Try recording again.")),
     });
   }
@@ -95,7 +95,7 @@ async function createWavAttachment(uri: string, maxBytes: number, cancelled: () 
   if (contents.byteLength > maxBytes) {
     const m = await getMessages();
     throw new VoiceTranscriptionError({
-      code: "unavailable",
+      code: "preparation-failed",
       message: fileAttachmentTooLargeMessage(m(msg("Audio")), maxBytes, m),
     });
   }

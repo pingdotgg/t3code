@@ -29,6 +29,7 @@ export function VoiceInputErrorPill(props: {
   error: string | null;
   errorAction: "retry" | "settings" | null;
   errorCode?: VoiceInputErrorCode | undefined;
+  recordingKept?: boolean | undefined;
   disabled?: boolean;
   cancelShortcutLabel?: string | null;
   size?: "default" | "compact" | undefined;
@@ -49,7 +50,9 @@ export function VoiceInputErrorPill(props: {
           label: gt`Retry transcription`,
           text: gt({ context: "verb, retries transcription" })`Retry`,
         }
-      : { label: gt`Record again`, text: gt`Record again` };
+      : props.recordingKept
+        ? { label: gt`Retry`, text: gt`Retry` }
+        : { label: gt`Record again`, text: gt`Record again` };
   return (
     <VoiceInputPill tone="error" size={props.size}>
       <SharedTooltipTrigger
