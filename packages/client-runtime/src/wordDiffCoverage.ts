@@ -1,15 +1,6 @@
 const MAX_LINE_LENGTH = 1_000;
-const SIMILAR_PREFIX_LENGTH = 12;
 const ASCII_ONLY = /^[\x00-\x7f]*$/;
 const NON_WHITESPACE_TOKEN = /\w+|\S/g;
-
-function sharePrefix(left: string, right: string): boolean {
-  if (left.length < SIMILAR_PREFIX_LENGTH || right.length < SIMILAR_PREFIX_LENGTH) return false;
-  for (let index = 0; index < SIMILAR_PREFIX_LENGTH; index += 1) {
-    if (left.charCodeAt(index) !== right.charCodeAt(index)) return false;
-  }
-  return true;
-}
 
 // True only when jsdiff `diffWordsWithSpace` must highlight over `maxCoverage` of both ASCII lines.
 // Its ASCII non-whitespace tokens are `\w+` runs or single characters; matching them ignoring order
@@ -22,7 +13,6 @@ export function wordDiffCannotStayWithinCoverage(
   if (
     deletionLine.length > MAX_LINE_LENGTH ||
     additionLine.length > MAX_LINE_LENGTH ||
-    sharePrefix(deletionLine, additionLine) ||
     !ASCII_ONLY.test(deletionLine) ||
     !ASCII_ONLY.test(additionLine)
   ) {
