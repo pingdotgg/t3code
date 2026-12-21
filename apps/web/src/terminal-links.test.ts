@@ -1088,6 +1088,20 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ["my dir/a.c:5", ["dir/a.c:5"]],
+    ["/tmp/my dir/a.cpp:7:3", ["/tmp/my", "dir/a.cpp:7:3"]],
+  ])(
+    "opens the spaced source of the ASan summary %j, with its bare paths as fallbacks",
+    (text, inner) => {
+      expect(
+        extractTerminalLinks(`SUMMARY: AddressSanitizer: heap-use-after-free ${text} in main`).map(
+          (link) => [link.text, link.start, (link.inner ?? []).map((path) => path.text)],
+        ),
+      ).toEqual([[text, 47, inner]]);
+    },
+  );
+
+  it.each([
     ["./spec/my dir/a_spec.rb:2", ["./spec/my", "dir/a_spec.rb:2"]],
     ["/tmp/spec/my dir/a_spec.rb:2", ["/tmp/spec/my", "dir/a_spec.rb:2"]],
   ])("opens the spaced spec of the RSpec rerun line for %j at its line", (text, inner) => {
