@@ -3749,6 +3749,10 @@
   "f50c2c167df8c59e": "Nie udało się załadować danych T3 Connect.",
   "3d04fa76db44a4c8": ["To połączenie wymaga ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " nie jest połączony."],
+  "90583bc6c3d3a1fa": "Połącz ponownie, aby zastosować zmianę",
+  "72d9c55f7465a745": "Dekoder wyłączony po błędzie",
+  "890823f8ff6058fe": "Serwer nie wybrał kodeka",
+  "33c58458d3e097f9": "Żądanie kolumn przez standardowe połączenie WebSocket",
   "0521142bfed308ba": [
     "Zdalny punkt końcowy środowiska ",
     ["url"],

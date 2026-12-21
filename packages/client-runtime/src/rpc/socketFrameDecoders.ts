@@ -86,6 +86,7 @@ const supportsDeflate = (): boolean => {
 // A codec whose stream failed to decode is not offered again until the app restarts, so a broken
 // decoder costs one reconnect instead of a reconnect loop.
 const failedCodecs = new Set<SocketFrameCodec>();
+export const hasFailedSocketFrameCodec = () => failedCodecs.size > 0;
 
 export const markSocketFrameCodecFailed = (codec: SocketFrameCodec): void => {
   failedCodecs.add(codec);

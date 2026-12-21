@@ -148,6 +148,15 @@ function makeEnvironmentSessionAtoms<R, E>(
     ),
   );
 
+  const compactSyncSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const live = AsyncResult.getOrElse(get(transportSessionAtom(environmentId)), () =>
+        Option.none<RpcSession>(),
+      );
+      return Option.getOrNull(live)?.compactSyncSnapshot?.();
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`compact-sync:${environmentId}`)),
+  );
+
   const sessionStateAtom = Atom.family((environmentId: EnvironmentId) => {
     let consecutiveFailures = 0;
     let backoffConnection: RpcSession | null = null;
@@ -204,6 +213,7 @@ function makeEnvironmentSessionAtoms<R, E>(
     sessionStateAtom,
     sessionStateValueAtom,
     transportSessionAtom,
+    compactSyncSnapshotAtom,
   };
 }
 

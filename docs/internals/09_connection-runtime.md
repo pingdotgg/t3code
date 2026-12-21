@@ -99,6 +99,11 @@ stays the default because it costs a client nothing; the codecs cover what it ca
   T3 Connect socket may carry raw JSON. A codec inside binary frames survives both. The server
   uses its `deflate` codec only on an upgrade that arrived without the offer: where the extension
   works, every client already inflates it natively.
+- **Uploads are a separate opt-in.** A browser uses binary requests only when the environment
+  advertises support and the socket opens without WebSocket compression. Each binary request is a
+  complete raw deflate stream. Its dictionary is the last 1 KiB of decoded binary requests on
+  that socket. Text requests leave the dictionary unchanged, so large requests can stay in text
+  and the server can cap inflation independently for each message.
 - **zstd pays only where it is decoded natively.** One zstd context per socket sends about a fifth
   fewer bytes than permessage-deflate for less server CPU, at 3 MiB a socket instead of 0.3. A
   JavaScript decoder on Hermes costs more time than the bytes save, so a client offers `zstd` only

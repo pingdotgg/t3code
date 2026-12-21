@@ -65,7 +65,10 @@ const readFailure = (message: string, cause?: unknown) =>
 export function decodeSocketFrames(
   socket: Socket.Socket,
   decoders: SocketFrameDecoders,
-  options?: { readonly onDecodeError?: (codec: SocketFrameCodec) => void },
+  options?: {
+    readonly onDecodeError?: (codec: SocketFrameCodec) => void;
+    readonly onDecoded?: (codec: SocketFrameCodec, bytes: number, message: string) => void;
+  },
 ): Socket.Socket {
   return Socket.make({
     reader: Effect.gen(function* () {
@@ -104,7 +107,9 @@ export function decodeSocketFrames(
             if (active === null) throw new Error("Binary socket frame without a codec");
             const { codec, decoder } = active;
             try {
-              out.push(await decoder.decode(frame));
+              const message = await decoder.decode(frame);
+              options?.onDecoded?.(codec, frame.byteLength, message);
+              out.push(message);
             } catch (cause) {
               options?.onDecodeError?.(codec);
               throw cause;
@@ -148,5 +153,65 @@ export function decodeSocketFrames(
       return { upgrade: reader.upgrade, pull };
     }),
     writer: socket.writer,
+  });
+}
+
+export const SOCKET_UPLOAD_QUERY_PARAM = "frameUploads";
+export const SOCKET_UPLOAD_MAX_BYTES = 64 * 1024;
+// One KiB captures repeated RPC envelopes and subscription options without retaining large bodies.
+export function makeUploadDictionary() {
+  const buffer = new Uint8Array(1024);
+  let used = 0;
+  return {
+    get bytes() {
+      return buffer.subarray(buffer.length - used);
+    },
+    append(bytes: Uint8Array) {
+      const tail = bytes.subarray(-buffer.length);
+      buffer.copyWithin(0, tail.length);
+      buffer.set(tail, buffer.length - tail.length);
+      used = Math.min(buffer.length, used + tail.length);
+    },
+  };
+}
+
+export const loadUploadDeflate = Effect.promise(() =>
+  import("fflate").then(
+    ({ deflateSync }) => deflateSync,
+    () => undefined,
+  ),
+);
+
+/**
+ * Browsers cannot sync-flush CompressionStream. Each binary request is instead a complete
+ * raw deflate block with the tail of earlier compressed requests as its dictionary.
+ * Plain messages never advance it, including requests too big for synchronous compression.
+ */
+export function encodeSocketUploads(
+  socket: Socket.Socket,
+  deflate: typeof import("fflate").deflateSync,
+  enabled: () => boolean,
+  onCompressed?: (raw: number, compressed: number) => void,
+): Socket.Socket {
+  const text = new TextEncoder();
+  const dictionary = makeUploadDictionary();
+  const encode = (chunk: string | Uint8Array) => {
+    if (!enabled() || typeof chunk !== "string" || chunk.length > SOCKET_UPLOAD_MAX_BYTES)
+      return chunk;
+    const bytes = text.encode(chunk);
+    if (bytes.byteLength > SOCKET_UPLOAD_MAX_BYTES) return chunk;
+    const compressed = deflate(bytes, { level: 1, mem: 3, dictionary: dictionary.bytes });
+    if (compressed.byteLength >= bytes.byteLength) return chunk;
+    dictionary.append(bytes);
+    onCompressed?.(bytes.byteLength, compressed.byteLength);
+    return compressed;
+  };
+  return Socket.make({
+    reader: socket.reader,
+    writer: Effect.map(socket.writer, (writer) => ({
+      write: (chunk) =>
+        Effect.suspend(() => writer.write(Socket.isCloseEvent(chunk) ? chunk : encode(chunk))),
+      writeAll: (chunks) => Effect.suspend(() => writer.writeAll(Arr.map(chunks, encode))),
+    })),
   });
 }

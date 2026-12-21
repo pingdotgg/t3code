@@ -22,7 +22,8 @@ import {
   savePreferences,
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { formatCompactSync } from "@t3tools/client-runtime/rpc";
+import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -169,6 +170,12 @@ function LabsWarningPoint(props: {
   );
 }
 
+function CompactSyncDetails({ environmentId, label }: LabsEnvironment) {
+  const m = useMessages();
+  const snapshot = useAtomValue(environmentSession.compactSyncSnapshotAtom(environmentId));
+  return <Note>{`${label} · ${formatCompactSync(snapshot, m)}`}</Note>;
+}
+
 function LabsSettings() {
   const m = useMessages();
   const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
@@ -221,6 +228,10 @@ function LabsSettings() {
           onChange={(value) => void savePreferences({ compactSyncEnabled: value })}
         />
       </GroupedSection>
+      {compactSyncEnabled &&
+        environments.map((environment) => (
+          <CompactSyncDetails key={environment.environmentId} {...environment} />
+        ))}
       {threadGroups.length === 0 ? null : (
         <GroupedSection
           key="groups"

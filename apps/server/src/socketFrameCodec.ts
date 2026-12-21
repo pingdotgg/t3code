@@ -3,6 +3,8 @@ import * as NodeZlib from "node:zlib";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   isSocketFrameCodecAccepted,
+  makeUploadDictionary,
+  SOCKET_UPLOAD_MAX_BYTES,
   type SocketFrameCodec,
   SOCKET_FRAME_LENGTH_BYTES,
   socketFrameCodecAccepted,
@@ -170,5 +172,39 @@ export function encodeSocketFrames(socket: Socket.Socket, codec: SocketFrameCode
         writeAll: (chunks) => inOrder(Effect.forEach(chunks, send, { discard: true })),
       };
     }),
+  });
+}
+
+/** One dictionary per authenticated socket. Inflate serially, with a hard output limit per frame. */
+export function decodeSocketUploads(socket: Socket.Socket): Socket.Socket {
+  const dictionary = makeUploadDictionary();
+  const decode = (chunk: Uint8Array | string) => {
+    if (typeof chunk === "string") return Effect.succeed(chunk);
+    return Effect.callback<string, Socket.SocketError>((resume) => {
+      const fail = (cause: unknown) =>
+        resume(
+          Effect.fail(new Socket.SocketError({ reason: new Socket.SocketReadError({ cause }) })),
+        );
+      if (chunk.byteLength > SOCKET_UPLOAD_MAX_BYTES) {
+        fail(new Error("Compressed request is too large"));
+        return;
+      }
+      NodeZlib.inflateRaw(
+        chunk,
+        { dictionary: dictionary.bytes, maxOutputLength: SOCKET_UPLOAD_MAX_BYTES },
+        (error, bytes) => {
+          if (error) return fail(error);
+          dictionary.append(bytes);
+          resume(Effect.succeed(bytes.toString("utf8")));
+        },
+      );
+    });
+  };
+  return Socket.make({
+    writer: socket.writer,
+    reader: Effect.map(socket.reader, (reader) => ({
+      upgrade: reader.upgrade,
+      pull: Effect.flatMap(reader.pull, (chunks) => Effect.forEach(chunks, decode)),
+    })),
   });
 }

@@ -7614,6 +7614,10 @@
   "f50c2c167df8c59e": "T3-Connect-Daten konnten nicht geladen werden.",
   "3d04fa76db44a4c8": ["Diese Verbindung erfordert ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " ist nicht verbunden."],
+  "90583bc6c3d3a1fa": "Zum Anwenden erneut verbinden",
+  "72d9c55f7465a745": "Decoder nach einem Fehler deaktiviert",
+  "890823f8ff6058fe": "Server hat keinen Codec ausgewählt",
+  "33c58458d3e097f9": "Spalten werden über eine normale WebSocket-Verbindung angefordert",
   "0521142bfed308ba": [
     "Der Endpunkt der Remote-Umgebung ",
     ["url"],

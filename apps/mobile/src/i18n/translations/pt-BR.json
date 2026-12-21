@@ -7591,6 +7591,10 @@
   "f50c2c167df8c59e": "Não foi possível carregar os dados do T3 Connect.",
   "3d04fa76db44a4c8": ["Esta conexão exige ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " não está conectado."],
+  "90583bc6c3d3a1fa": "Reconecte para aplicar a alteração",
+  "72d9c55f7465a745": "Decodificador desativado após um erro",
+  "890823f8ff6058fe": "O servidor não selecionou um codec",
+  "33c58458d3e097f9": "Solicitando colunas por uma conexão WebSocket padrão",
   "0521142bfed308ba": [
     "O endpoint do ambiente remoto ",
     ["url"],

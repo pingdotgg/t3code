@@ -4,12 +4,16 @@ import {
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
+import { useAtomValue } from "@effect/atom-react";
+import { formatCompactSync } from "@t3tools/client-runtime/rpc";
+import { environmentSession } from "~/state/session";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { FlaskConicalIcon } from "lucide-react";
 import { useState } from "react";
 import {
   AgentFeedbackMode,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
+  type EnvironmentId,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
@@ -280,7 +284,24 @@ function ThreadPopoutWindowsRow() {
   );
 }
 
+function CompactSyncDetails({
+  environmentId,
+  label,
+}: {
+  environmentId: EnvironmentId;
+  label: string;
+}) {
+  const m = useMessages();
+  const snapshot = useAtomValue(environmentSession.compactSyncSnapshotAtom(environmentId));
+  return (
+    <span className="block tabular-nums">
+      {label} · {formatCompactSync(snapshot, m)}
+    </span>
+  );
+}
+
 function CompactSyncRow() {
+  const scope = useOptionalSettingsScope();
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -289,7 +310,19 @@ function CompactSyncRow() {
     <SettingsRow
       {...searchableSetting("compact-sync")}
       devicePreference
-      description={gt`Use less data when syncing with your machines. Takes effect the next time the app connects.`}
+      description={
+        <>
+          {gt`Use less data when syncing with your machines. Takes effect the next time the app connects.`}
+          {settings.compactSyncEnabled &&
+            scope?.connectedEnvironments.map((environment) => (
+              <CompactSyncDetails
+                key={environment.environmentId}
+                environmentId={environment.environmentId}
+                label={environment.label}
+              />
+            ))}
+        </>
+      }
       control={
         <Switch
           checked={settings.compactSyncEnabled}

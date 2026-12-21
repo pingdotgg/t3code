@@ -926,6 +926,9 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
 ) {
   const remote = mode === "remote";
   const frameCodecs = remote ? yield* CLIENT_SOCKET_FRAME_CODECS : [];
+  // The server picks the deflate codec only for an upgrade that lost its permessage-deflate offer,
+  // as behind a tunnel, so a deflate-only run leaves the offer out.
+  const offerExtension = remote && !(frameCodecs.length === 1 && frameCodecs[0] === "deflate");
   const acceptEncoding = remote ? "zstd, gzip" : "identity";
   const sessionSubject = remote ? "cloud-connect" : "desktop-bootstrap";
 
@@ -1177,13 +1180,13 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         openMeasuredWsClient({
           url: wsUrl,
           cookie: "",
-          perMessageDeflate: remote,
+          perMessageDeflate: offerExtension,
           frameParts: true,
           frameCodecs,
         }).pipe(
           Effect.tap((socket) =>
             Effect.sync(() => {
-              if (remote) {
+              if (offerExtension) {
                 assert.include(socket.recorder.negotiatedExtensions(), "permessage-deflate");
               } else {
                 assert.equal(socket.recorder.negotiatedExtensions(), "");

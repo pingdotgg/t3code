@@ -3094,6 +3094,10 @@
   "f50c2c167df8c59e": "Kunde inte läsa in data från T3 Connect.",
   "3d04fa76db44a4c8": ["Den här anslutningen kräver ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " är inte ansluten."],
+  "90583bc6c3d3a1fa": "Anslut igen för att tillämpa ändringen",
+  "72d9c55f7465a745": "Avkodaren inaktiverades efter ett fel",
+  "890823f8ff6058fe": "Servern valde ingen kodek",
+  "33c58458d3e097f9": "Begär kolumner via en vanlig WebSocket-anslutning",
   "0521142bfed308ba": [
     "Fjärrmiljöns slutpunkt ",
     ["url"],

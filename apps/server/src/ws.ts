@@ -258,6 +258,7 @@ import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import {
+  decodeSocketUploads,
   encodeSocketFrames,
   offersPerMessageDeflate,
   selectSocketFrameCodec,
@@ -349,6 +350,7 @@ import * as RelayClient from "@t3tools/shared/relayClient";
 import {
   parseSocketFrameCodecs,
   SOCKET_FRAME_CODECS_QUERY_PARAM,
+  SOCKET_UPLOAD_QUERY_PARAM,
 } from "@t3tools/shared/socketFrameCodec";
 import {
   parseSocketAckWindow,
@@ -5171,6 +5173,7 @@ export const makeWsRoute = <E, R>(
         return httpEffect;
       }).pipe(Effect.provide(RpcSerialization.layerJson));
       const splitFrames = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
+      const deflateUploads = url.value.searchParams.get(SOCKET_UPLOAD_QUERY_PARAM) === "deflate";
       const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
         Effect.provideService(
           HttpServerRequest.HttpServerRequest,
@@ -5181,8 +5184,9 @@ export const makeWsRoute = <E, R>(
               // Parts are split from the text and then compressed one by one, so a part still
               // bounds what one frame costs a slow link and what one compression call costs.
               value: Effect.map(request.upgrade, (upgraded) => {
+                const incoming = deflateUploads ? decodeSocketUploads(upgraded) : upgraded;
                 const socket =
-                  frameCodec === undefined ? upgraded : encodeSocketFrames(upgraded, frameCodec);
+                  frameCodec === undefined ? incoming : encodeSocketFrames(incoming, frameCodec);
                 return withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket);
               }),
             },

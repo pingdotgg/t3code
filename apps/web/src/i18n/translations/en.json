@@ -3035,6 +3035,10 @@
   "f50c2c167df8c59e": "Could not load T3 Connect data.",
   "3d04fa76db44a4c8": ["This connection requires ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " is not connected."],
+  "90583bc6c3d3a1fa": "Reconnect to apply",
+  "72d9c55f7465a745": "Decoder disabled after an error",
+  "890823f8ff6058fe": "Server did not select a codec",
+  "33c58458d3e097f9": "Requesting columns over a standard WebSocket",
   "0521142bfed308ba": [
     "Remote environment endpoint ",
     ["url"],

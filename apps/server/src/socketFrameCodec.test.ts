@@ -1,6 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   decodeSocketFrames,
+  encodeSocketUploads,
+  loadUploadDeflate,
+  SOCKET_UPLOAD_MAX_BYTES,
   type SocketFrameCodec,
   socketFrameCodecAccepted,
 } from "@t3tools/shared/socketFrameCodec";
@@ -17,6 +20,7 @@ import * as Socket from "effect/socket/Socket";
 
 import { nodeSocketFrameDecoders } from "../testkit/SocketFrameDecoders.ts";
 import {
+  decodeSocketUploads,
   encodeSocketFrames,
   offersPerMessageDeflate,
   selectSocketFrameCodec,
@@ -103,6 +107,35 @@ describe("socketFrameCodec", () => {
         assert.strictEqual(frames.length, 2 * (1 + parts));
         assert.deepStrictEqual(yield* readBack(written), [small, large, small, large]);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps the request dictionary in sync across text, binary and batched writes", () =>
+    Effect.gen(function* () {
+      const { socket, written } = makeSink();
+      const deflate = yield* loadUploadDeflate;
+      assert.isDefined(deflate);
+      let stripped = false;
+      const writer = yield* encodeSocketUploads(socket, deflate, () => stripped).writer;
+      const request = JSON.stringify({ method: "subscribeThread", value: noisyText(540) });
+      const large = "€".repeat(Math.ceil(SOCKET_UPLOAD_MAX_BYTES / 3));
+      yield* writer.write(request);
+      stripped = true;
+      yield* writer.writeAll([request, "x", large, request]);
+      assert.strictEqual(written[0], request);
+      assert.instanceOf(written[1], Uint8Array);
+      assert.strictEqual(written[2], "x");
+      assert.strictEqual(written[3], large);
+      assert.isBelow((written[4] as Uint8Array).byteLength, 32);
+      const source = Socket.make({
+        reader: Effect.succeed({
+          upgrade: () => Effect.void,
+          pull: Effect.succeed(written as [string, Uint8Array, string, string, Uint8Array]),
+        }),
+        writer: Effect.never,
+      });
+      const reader = yield* decodeSocketUploads(source).reader;
+      assert.deepStrictEqual(yield* reader.pull, [request, request, "x", large, request]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("frees the context with the socket and fails later writes instead of hanging", () =>

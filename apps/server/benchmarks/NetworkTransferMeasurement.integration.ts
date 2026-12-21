@@ -6,6 +6,9 @@ import * as NodeWS from "@effect/platform-node/NodeWS";
 import { WsRpcGroup } from "@t3tools/contracts";
 import {
   decodeSocketFrames,
+  encodeSocketUploads,
+  loadUploadDeflate,
+  SOCKET_UPLOAD_QUERY_PARAM,
   SOCKET_FRAME_CODECS_QUERY_PARAM,
   type SocketFrameCodec,
   type SocketFrameDecoder,
@@ -270,6 +273,7 @@ export interface WebSocketTransferRecorder {
   ) => globalThis.WebSocket;
   readonly totals: () => BidirectionalWebSocketTransferTotals;
   readonly recordDecodedFrame: (bytes: number) => void;
+  readonly recordUploadSavings: (bytes: number) => void;
   readonly negotiatedExtensions: () => string;
   /** Resolves after upgrade; later totals exclude the upgrade exchange. */
   readonly awaitOpen: Effect.Effect<void>;
@@ -472,6 +476,9 @@ function makeWebSocketTransferRecorder(options?: {
       });
       return nextSocket as unknown as globalThis.WebSocket;
     },
+    recordUploadSavings: (bytes) => {
+      txDecodedBytes += bytes;
+    },
     recordDecodedFrame: (bytes) => {
       rxDecodedBytes += bytes;
     },
@@ -540,6 +547,8 @@ function withSocketOptIns(
   }
   if (optIns.frameCodecs.length > 0) {
     parsed.searchParams.set(SOCKET_FRAME_CODECS_QUERY_PARAM, optIns.frameCodecs.join(","));
+    if (optIns.frameCodecs.includes("deflate"))
+      parsed.searchParams.set(SOCKET_UPLOAD_QUERY_PARAM, "deflate");
   }
   return parsed.toString();
 }
@@ -575,13 +584,22 @@ function layerCountingWsRpcProtocol(input: {
     zstd: countingDecoder(nodeSocketFrameDecoders.zstd),
     deflate: countingDecoder(nodeSocketFrameDecoders.deflate),
   };
-  const framed = (socket: Socket.Socket) => {
-    const decoded = frameCodecs.length > 0 ? decodeSocketFrames(socket, frameDecoders) : socket;
+  const framed = Effect.fnUntraced(function* (socket: Socket.Socket) {
+    const deflate = frameCodecs.includes("deflate") ? yield* loadUploadDeflate : undefined;
+    const sending = deflate
+      ? encodeSocketUploads(
+          socket,
+          deflate,
+          () => input.recorder.negotiatedExtensions() === "",
+          (raw, compressed) => input.recorder.recordUploadSavings(raw - compressed),
+        )
+      : socket;
+    const decoded = frameCodecs.length > 0 ? decodeSocketFrames(sending, frameDecoders) : sending;
     return frameParts ? joinSocketFrameParts(decoded) : decoded;
-  };
+  });
   const socketLayer =
     frameParts || frameCodecs.length > 0
-      ? Layer.effect(Socket.Socket, Effect.map(Effect.service(Socket.Socket), framed)).pipe(
+      ? Layer.effect(Socket.Socket, Effect.flatMap(Effect.service(Socket.Socket), framed)).pipe(
           Layer.provide(baseSocketLayer),
         )
       : baseSocketLayer;
