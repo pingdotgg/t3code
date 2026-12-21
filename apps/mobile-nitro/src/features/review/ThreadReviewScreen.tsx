@@ -154,7 +154,13 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       ),
     [thread],
   );
-  const [storedSectionId, setStoredSectionId] = useState<string | null>(null);
+  // A file link's Open diff names a turn and a file in it; the selection starts on that turn.
+  const target = inspector === undefined ? routeParams : null;
+  const [storedSectionId, setStoredSectionId] = useState<string | null>(() =>
+    target?.turnCount === undefined
+      ? null
+      : getReviewSectionIdForCheckpoint({ checkpointTurnCount: target.turnCount }),
+  );
   const baseSections = buildReviewSectionItems({
     checkpoints,
     gitSections,
@@ -214,14 +220,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   // Pending comments live in an app atom; a refreshed diff moves the lines they quote.
   useEffect(() => {
     if (sectionId === undefined || parsed.kind !== "files") return;
-    relocateReviewComments(
-      threadRef,
-      sectionId,
-      parsed.files.map((file) => ({
-        path: file.path,
-        lines: file.rows.filter((row) => row.kind === "line"),
-      })),
-    );
+    relocateReviewComments(threadRef, sectionId, parsed.files);
   }, [parsed, sectionId, threadRef]);
   const comments = useMemo(
     () =>
@@ -511,6 +510,14 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         <ReviewDiffView
           data={data}
           contentResetKey={sectionKey}
+          initialFileId={
+            target?.path !== undefined &&
+            target.turnCount !== undefined &&
+            section?.id ===
+              getReviewSectionIdForCheckpoint({ checkpointTurnCount: target.turnCount })
+              ? data.files.find((file) => file.path === target.path)?.id
+              : undefined
+          }
           collapsedFileIds={[...collapsed]}
           viewedFileIds={[...viewed]}
           selectedRowIds={selectedRowIds}

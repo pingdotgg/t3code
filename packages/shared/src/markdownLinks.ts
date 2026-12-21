@@ -559,17 +559,18 @@ export function isRelativeFilePath(path: string): boolean {
   );
 }
 
-function looksLikePosixFilesystemPath(path: string): boolean {
+function looksLikePosixFilesystemPath(path: string, hasLinePosition = false): boolean {
   if (!path.startsWith("/")) return false;
   if (POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
   if (POSITION_SUFFIX_PATTERN.test(path)) return true;
   const basename = path.slice(path.lastIndexOf("/") + 1);
+  if (hasLinePosition && basename.length > 0) return true;
   return EXTENSIONLESS_FILE_NAMES.has(basename) || FILE_EXTENSION_PATTERN.test(basename.trimEnd());
 }
 
-function looksLikeFilePath(path: string, authoredPath: string): boolean {
+function looksLikeFilePath(path: string, authoredPath: string, hasLinePosition = false): boolean {
   if (isWindowsAbsolutePath(path) || RELATIVE_PATH_PREFIX_PATTERN.test(path)) return true;
-  if (path.startsWith("/")) return looksLikePosixFilesystemPath(authoredPath);
+  if (path.startsWith("/")) return looksLikePosixFilesystemPath(authoredPath, hasLinePosition);
   if (EXTENSIONLESS_FILE_NAMES.has(path) || DOTFILE_NAME_PATTERN.test(path)) return true;
   return RELATIVE_FILE_PATH_PATTERN.test(authoredPath) || RELATIVE_FILE_NAME_PATTERN.test(path);
 }
@@ -644,7 +645,7 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
 function parseFilePathLink(path: string, hash: string, isFileUrl = false): FilePathPosition | null {
   const position = splitFilePathPosition(path, hash);
   return !ELIDED_PATH_SEGMENT_PATTERN.test(position.path) &&
-    (isFileUrl || looksLikeFilePath(position.path, path))
+    (isFileUrl || looksLikeFilePath(position.path, path, position.line !== undefined))
     ? position
     : null;
 }
@@ -711,9 +712,11 @@ function tableColumnCount(row: string): number {
 }
 
 function isTableDelimiter(header: string, line: string): boolean {
+  const first = line[0];
+  if (first !== "|" && first !== ":" && first !== "-" && first !== " ") return false;
   return (
     header.trimEnd() !== "|" &&
-    /[|:]/.test(line) &&
+    (line.includes("|") || line.includes(":")) &&
     TABLE_DELIMITER_PATTERN.test(line) &&
     tableColumnCount(line) === tableColumnCount(header)
   );
@@ -792,7 +795,7 @@ function recoveredListStartsWithParagraph(
 
 // Normalize lone CR without changing offsets or splitting CRLF into two line endings.
 function normalizeLoneCarriageReturns(text: string): string {
-  return text.replace(/\r(?!\n)/g, "\n");
+  return text.includes("\r") ? text.replace(/\r(?!\n)/g, "\n") : text;
 }
 
 export function extractInlineCodeSpans(text: string): string[] {
@@ -876,14 +879,12 @@ export function visitMarkdownLines(
         // A fence written inside indented code ends with that code.
         if (!fence.indented || indent >= 4) {
           visit(line, start, true);
-          const closer = FENCE_CLOSER_PATTERN.exec(content)?.[1];
-          if (
-            closer?.startsWith(fence.marker[0]!) &&
-            closer.length >= fence.marker.length &&
-            (fence.indented || indent <= 3)
-          ) {
-            fence = null;
-            paragraph = false;
+          if ((fence.indented || indent <= 3) && content[0] === fence.marker[0]) {
+            const closer = FENCE_CLOSER_PATTERN.exec(content)?.[1];
+            if (closer && closer.length >= fence.marker.length) {
+              fence = null;
+              paragraph = false;
+            }
           }
           continue;
         }
@@ -917,7 +918,9 @@ export function visitMarkdownLines(
         paragraph = false;
         break;
       }
-      const opener = FENCE_OPENER_PATTERN.exec(content)?.[1];
+      const first = content[0];
+      const opener =
+        first === "`" || first === "~" ? FENCE_OPENER_PATTERN.exec(content)?.[1] : undefined;
       if (indent >= 4) {
         if (!paragraph && !closedContainer) indentedCode = true;
         // Inside a paragraph, indented backticks are inline delimiters, not a fence.
@@ -942,13 +945,16 @@ export function visitMarkdownLines(
         readIndent();
         continue;
       }
-      if (THEMATIC_BREAK_PATTERN.test(content)) {
+      if (
+        (first === "-" || first === "*" || first === "_") &&
+        THEMATIC_BREAK_PATTERN.test(content)
+      ) {
         // A rule holds no inline text, so it is blanked like code and ends labels like a blank line.
         visit(line, start, true);
         paragraph = false;
         break;
       }
-      const footnote = FOOTNOTE_DEFINITION_PATTERN.exec(content);
+      const footnote = content.startsWith("[^") ? FOOTNOTE_DEFINITION_PATTERN.exec(content) : null;
       if (footnote) {
         containers.push(4);
         position += indent + footnote[0].length;
@@ -956,7 +962,13 @@ export function visitMarkdownLines(
         readIndent();
         continue;
       }
-      const item = LIST_MARKER_PATTERN.exec(content);
+      const item =
+        first === "-" ||
+        first === "+" ||
+        first === "*" ||
+        (first !== undefined && first >= "0" && first <= "9")
+          ? LIST_MARKER_PATTERN.exec(content)
+          : null;
       const emptyItem = item?.[0].length === content.length;
       // Only a non-empty item, numbered 1 if ordered, starts a list in the middle of a block.
       if (
@@ -984,7 +996,8 @@ export function visitMarkdownLines(
         continue;
       }
       const heading =
-        ATX_HEADING_PATTERN.test(content) || (paragraph && SETEXT_UNDERLINE_PATTERN.test(content));
+        (first === "#" && ATX_HEADING_PATTERN.test(content)) ||
+        (paragraph && (first === "=" || first === "-") && SETEXT_UNDERLINE_PATTERN.test(content));
       visit(
         line,
         start,
@@ -1306,20 +1319,15 @@ function bareFilePath(source: string): string | null {
   if (path.endsWith("/") && source.startsWith("...", end)) return null;
   const drive = isWindowsDrivePath(path);
   const hashPosition = HASH_POSITION_PATTERN.exec(path)?.[0];
-  if (
-    !drive &&
-    !hashPosition &&
-    !POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix)) &&
-    !POSITION_SUFFIX_PATTERN.test(path)
-  )
+  const position = hashPosition ?? POSITION_SUFFIX_PATTERN.exec(path)?.[0];
+  if (!drive && !position && !POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix)))
     return null;
   // Prose ends a path at whitespace, so `/Users/me/Library/Application Support/...` must not link.
-  const filePath = hashPosition ? path.slice(0, -hashPosition.length) : path;
+  const filePath = position ? path.slice(0, -position.length) : path;
   const basename = filePath.slice(nameStart(filePath, drive));
   if (
-    !POSITION_SUFFIX_PATTERN.test(path) &&
-    !FILE_EXTENSION_PATTERN.test(basename) &&
-    !EXTENSIONLESS_FILE_NAMES.has(basename)
+    basename.length === 0 ||
+    (!position && !FILE_EXTENSION_PATTERN.test(basename) && !EXTENSIONLESS_FILE_NAMES.has(basename))
   )
     return null;
   if (/[?#]/.test(filePath)) return null;

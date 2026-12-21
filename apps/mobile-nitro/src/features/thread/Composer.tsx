@@ -163,6 +163,14 @@ import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
+import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
+import { openComposerSecretSheet } from "./ComposerSecretSheet.tsx";
+import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
+import {
+  pastedSecretReferenceFiles,
+  pastedSecretsInEdit,
+  secretRequestPrivacyNote,
+} from "@t3tools/client-runtime/secret-request";
 import {
   assistantCitationDraftWithinLimit,
   openAssistantCitationSheet,
@@ -840,6 +848,101 @@ export const Composer = memo(function Composer(props: {
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.fileAttachments !== undefined,
   );
+  const supportsPastedSecretFiles = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.pastedSecretFiles === true,
+  );
+  const mayStorePastedSecret = useAtomValue(
+    serverEnvironment.storePastedSecret.permissionAtom(environmentId),
+  );
+  const canAddSecret = canOperate && mayStorePastedSecret && supportsPastedSecretFiles;
+  // Null once this composer unmounts, so a save that finishes later leaves the draft alone.
+  const latestDraftKey = useRef<string | null>(draftKey);
+  useLayoutEffect(() => {
+    latestDraftKey.current = draftKey;
+    return () => {
+      latestDraftKey.current = null;
+    };
+  });
+  const latestAddSecret = useRef(() => {});
+  useLayoutEffect(() => {
+    // The sheet is async; the reference goes where the caret was if the draft is unchanged.
+    latestAddSecret.current = () => {
+      const key = draftKey;
+      const captured = draftRef.current;
+      const at = Math.min(selection.current?.start ?? captured.length, captured.length);
+      openComposerSecretSheet({
+        environmentId,
+        threadId: props.threadRef.threadId,
+        takenNames: pastedSecretReferenceFiles(captured).map((ref) => ref.name),
+        onAdded: (reference) => {
+          if (latestDraftKey.current !== key) return;
+          const current = draftRef.current;
+          const position = current === captured ? at : current.length;
+          const before = current[position - 1];
+          const text = `${before !== undefined && !/\s/u.test(before) ? " " : ""}${reference} `;
+          latestReplaceDraft.current(
+            current.slice(0, position) + text + current.slice(position),
+            position + text.length,
+          );
+        },
+      });
+    };
+  });
+  const [addSecret] = useState(() => () => latestAddSecret.current());
+  const securingPaste = useRef(false);
+  // While pasted keys save, the draft holds neither the key nor its reference; sending waits.
+  const [savingPaste, setSavingPaste] = useState(false);
+  const offerToSecurePastedKeys = (previous: string, next: string) => {
+    if ((!canAddSecret && !canOperate) || securingPaste.current) return;
+    const paste = pastedSecretsInEdit(previous, next);
+    if (paste === null) return;
+    const key = draftKey;
+    const [only] = paste.secrets;
+    // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
+    if (
+      canOperate &&
+      only !== undefined &&
+      paste.secrets.length === 1 &&
+      paste.text === "" &&
+      fillPendingSecretRequest(environmentId, props.threadRef.threadId, only.value, () => {
+        // Taken only once the request is confirmed; a cancelled one leaves the paste as typed.
+        if (latestDraftKey.current !== key || draftRef.current !== next) return;
+        latestReplaceDraft.current(next.slice(0, paste.start) + next.slice(paste.end), paste.start);
+      })
+    ) {
+      return;
+    }
+    if (!canAddSecret) return;
+    securingPaste.current = true;
+    void confirmSecurePaste(paste)
+      .then(async (confirmed) => {
+        // An edit made while the alert was up leaves the paste as typed.
+        if (!confirmed || latestDraftKey.current !== key || draftRef.current !== next) return;
+        const removed = next.slice(0, paste.start) + paste.text + next.slice(paste.end);
+        const caret = paste.start + paste.text.length;
+        latestReplaceDraft.current(removed, caret);
+        setSavingPaste(true);
+        const references = await storePastedKeys({
+          environmentId,
+          threadId: props.threadRef.threadId,
+          paste,
+          draft: removed,
+        }).finally(() => setSavingPaste(false));
+        if (references.length === 0 || latestDraftKey.current !== key) return;
+        const current = draftRef.current;
+        const position = current === removed ? caret : current.length;
+        const before = current[position - 1];
+        const text = `${before !== undefined && !/\s/u.test(before) ? " " : ""}${references.join(" ")} `;
+        latestReplaceDraft.current(
+          current.slice(0, position) + text + current.slice(position),
+          position + text.length,
+        );
+      })
+      .finally(() => {
+        securingPaste.current = false;
+      });
+  };
 
   const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
@@ -894,7 +997,7 @@ export const Composer = memo(function Composer(props: {
       }
     },
   });
-  const editable = canEdit && !dictation.sendQueued;
+  const editable = canEdit && !dictation.sendQueued && !savingPaste;
 
   const latestSkillExpand = useRef<ComposerSkillExpand>(() => {});
   const latestSkillInsert = useRef<
@@ -1021,7 +1124,7 @@ export const Composer = memo(function Composer(props: {
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
   const sendBlocked =
     workspaceBlocked || attachmentBlock !== null || operateDenied || modelUnavailable;
-  const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight;
+  const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight && !savingPaste;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.
   const canSendDictation =
@@ -1487,6 +1590,11 @@ export const Composer = memo(function Composer(props: {
 
   // A citation chip opens AssistantCitationSheet; file/thread chips open their target.
   const openChip = (source: string, start: number, end: number) => {
+    const [secret] = pastedSecretReferenceFiles(source);
+    if (secret !== undefined) {
+      void showAlert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, m));
+      return;
+    }
     const cited = collectAssistantCitations(source)[0];
     if (cited !== undefined) {
       const citation = cited.citation;
@@ -1570,6 +1678,7 @@ export const Composer = memo(function Composer(props: {
       size={BUTTON}
       enabled={editable}
       supportsFiles={supportsFiles}
+      {...(canAddSecret ? { onAddSecret: addSecret } : {})}
       onPick={(source) =>
         void pickDraftAttachments({
           key: draftKey,
@@ -1702,6 +1811,7 @@ export const Composer = memo(function Composer(props: {
         cwd={cwd}
         onEdit={menuEdit}
         onExpandSkill={menuExpandSkill}
+        onAddSecret={canAddSecret ? addSecret : null}
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
@@ -1884,18 +1994,23 @@ export const Composer = memo(function Composer(props: {
                 }}
                 onChange={(state) => {
                   // Mobile has no Tab key; a leading space has no other use in an empty draft.
-                  if (offeredPromptSuggestion !== null && state.text === " ") {
+                  if (
+                    offeredPromptSuggestion !== null &&
+                    (state.text === " " || state.text === "\u3000")
+                  ) {
                     const end = offeredPromptSuggestion.length;
                     replaceDraft(offeredPromptSuggestion);
                     // UIKit places its caret after the typed space once this edit returns.
                     requestAnimationFrame(() => editor.current?.setSelection(end, end));
                     return;
                   }
+                  const previous = draftRef.current;
                   draftRef.current = state.text;
                   setDraft(state.text);
                   setComposerDraftText(draftKey, state.text);
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd });
                   editor.current?.setChips(state.text, chipsFor(state.text));
+                  offerToSecurePastedKeys(previous, state.text);
                 }}
                 onSelectionChange={(state) =>
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd })

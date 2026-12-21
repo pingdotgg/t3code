@@ -597,6 +597,122 @@ describe("large text preview recovery", () => {
       URL.revokeObjectURL(changed);
     }
   });
+
+  it("reloads page 1 after the first worker meta reports fewer than a full page", async () => {
+    const src = "https://example.test/gb18030-chunked.txt";
+    const encoder = new TextEncoder();
+    const gbWord = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4]);
+    const encodeLine = (index: number) => {
+      const prefix = encoder.encode(`row-${String(index).padStart(3, "0")} `);
+      const line = new Uint8Array(prefix.length + gbWord.length * 12 + 1);
+      line.set(prefix);
+      for (let i = 0; i < 12; i++) line.set(gbWord, prefix.length + i * gbWord.length);
+      line[line.length - 1] = 0x0a;
+      return line;
+    };
+    const concat = (parts: Uint8Array[]) => {
+      const total = parts.reduce((sum, part) => sum + part.length, 0);
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const part of parts) {
+        out.set(part, offset);
+        offset += part.length;
+      }
+      return out;
+    };
+    const firstChunk = concat(Array.from({ length: 10 }, (_, i) => encodeLine(i)));
+    const secondChunk = concat(Array.from({ length: 110 }, (_, i) => encodeLine(i + 10)));
+    const full = concat([firstChunk, secondChunk]);
+    const realFetch = globalThis.fetch.bind(globalThis);
+    using _fetch = stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) !== src) return realFetch(input, init);
+        return new Response(full, {
+          status: 206,
+          headers: {
+            "content-length": String(full.length),
+            "content-range": `bytes 0-${full.length - 1}/${full.length}`,
+          },
+        });
+      }),
+    );
+    const workerUrls: string[] = [];
+    const NativeWorker = Worker;
+    let firstMetaSeen = false;
+    let indexed = false;
+    using _worker = stubGlobal(
+      "Worker",
+      class extends NativeWorker {
+        constructor(url: string | URL, options?: WorkerOptions) {
+          const target = String(url);
+          const wrapperUrl = URL.createObjectURL(
+            new Blob(
+              [
+                `const queued = [];
+const forward = (event) => queued.push(event);
+self.addEventListener("message", forward);
+const realFetch = self.fetch.bind(self);
+const firstChunk = new Uint8Array(${JSON.stringify([...firstChunk])});
+const secondChunk = new Uint8Array(${JSON.stringify([...secondChunk])});
+self.fetch = async (input, init) => {
+  if (String(input) !== ${JSON.stringify(src)}) return realFetch(input, init);
+  let sent = 0;
+  return new Response(
+    new ReadableStream({
+      pull(controller) {
+        if (sent === 0) controller.enqueue(firstChunk);
+        else if (sent === 1) controller.enqueue(secondChunk);
+        else controller.close();
+        sent++;
+      },
+    }),
+    {
+      status: 200,
+      headers: { "content-length": String(firstChunk.length + secondChunk.length) },
+    },
+  );
+};
+await import(${JSON.stringify(target)});
+self.removeEventListener("message", forward);
+for (const event of queued) self.dispatchEvent(new MessageEvent("message", { data: event.data }));`,
+              ],
+              { type: "text/javascript" },
+            ),
+          );
+          workerUrls.push(wrapperUrl);
+          super(wrapperUrl, options);
+          this.addEventListener("message", (event: MessageEvent<TextPreviewResult>) => {
+            if (event.data.type !== "meta") return;
+            if (!firstMetaSeen && event.data.count <= 32) firstMetaSeen = true;
+            if (event.data.complete) indexed = true;
+          });
+        }
+      },
+    );
+    try {
+      await using screen = await render(
+        <div style={{ display: "flex", flexDirection: "column", height: 400, width: 600 }}>
+          <LargeTextViewer name="gb18030-chunked.txt" src={src} delimiter={null} />
+        </div>,
+      );
+      await vi.waitFor(() => expect(firstMetaSeen && indexed).toBe(true), { timeout: 10_000 });
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("120 lines"));
+      const viewport = screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
+      await act(() => {
+        viewport.scrollTop = 32 * 29;
+        viewport.dispatchEvent(new Event("scroll", { bubbles: true }));
+      });
+      await vi.waitFor(() => {
+        const row = screen.container.querySelector('[data-preview-row="32"]')?.textContent ?? "";
+        expect(row).toContain("row-032 ");
+        expect(row).toContain("中文");
+        expect(row).not.toContain("\uFFFD");
+      });
+    } finally {
+      for (const workerUrl of workerUrls) URL.revokeObjectURL(workerUrl);
+    }
+  });
 });
 describe("standalone Mermaid previews", () => {
   it.each([
