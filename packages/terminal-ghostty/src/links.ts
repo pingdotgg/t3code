@@ -239,6 +239,12 @@ const KSH_SPACED_LOCATION_PATTERN = new RegExp(
   String.raw`^(?=[^:]* )(?!\s)(?:[A-Za-z]:)?(?:${BARE_CHAR}|[\\/]|(?<!\\) )+\.\p{L}[\p{L}\p{N}]*\[\d+\](?=: )`,
   "u",
 );
+// JSHint names a file as given, e.g. `my dir/a.js: line 3, col 5, Missing semicolon.`.
+// The path runs to the line, spaces included, and needs a folder.
+const JSHINT_FILE_PATTERN = new RegExp(
+  String.raw`^(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+,)`,
+  "u",
+);
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
 // The path runs to the line, spaces included.
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
@@ -1059,6 +1065,10 @@ function extractUnframedLinks(
     continues || !separatedLine.includes("]: ")
       ? null
       : KSH_SPACED_LOCATION_PATTERN.exec(separatedLine);
+  const jshintFile =
+    continues || !separatedLine.includes(": line ")
+      ? null
+      : JSHINT_FILE_PATTERN.exec(separatedLine);
   const prettierFile =
     continues || !separatedLine.startsWith("[error] ") || !separatedLine.includes(": SyntaxError: ")
       ? null
@@ -1112,6 +1122,7 @@ function extractUnframedLinks(
     (kshSpacedFile?.[0].includes(" ") && !kshSpacedFile[0].includes("\\ ")
       ? kshSpacedFile
       : null) ??
+    (jshintFile?.[0].includes(" ") ? jshintFile : null) ??
     (prettierFile?.[0].includes(" ") ? prettierFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (terraformFile?.[0].includes(" ") ? terraformFile : null) ??
