@@ -386,6 +386,7 @@ describe("extractTerminalLinks", () => {
     ["  in sub f at t.raku line 1", "t.raku", "t.raku:1"],
     ["  in block <unit> at t.raku line 2", "t.raku", "t.raku:2"],
     ["  in sub at at t.raku line 1", "t.raku", "t.raku:1"],
+    ["  in block <unit> at Foo.rakumod line 2", "Foo.rakumod", "Foo.rakumod:2"],
   ])("opens the script of the Raku stack frame %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
@@ -396,6 +397,8 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["  in block <unit> at my dir/t.raku line 2", "my dir/t.raku"],
     ["  in sub f at /home/dev/my app/t.raku line 1", "/home/dev/my app/t.raku"],
+    ["  in sub f at my dir/Foo.rakumod line 1", "my dir/Foo.rakumod"],
+    ["  in block <unit> at my dir/01-basic.rakutest line 5", "my dir/01-basic.rakutest"],
   ])("opens the spaced script of the Raku stack frame %j at its line", (line, path) => {
     const start = line.indexOf(path);
     const row = line.slice(-1);
@@ -2279,29 +2282,6 @@ describe("extractTerminalLinks", () => {
     [`end of a wrapped string" then "src/my file.ts"`, ["src/my file.ts"]],
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
-  });
-  it("links .rakumod and .rakutest files in Raku stack frames", () => {
-    expect(extractTerminalLinks("  in block <unit> at Foo.rakumod line 2")).toEqual([
-      { kind: "path", text: "Foo.rakumod:2", start: 21, end: 32 },
-    ]);
-    expect(extractTerminalLinks("  in sub f at my dir/Foo.rakumod line 1")).toEqual([
-      {
-        kind: "path",
-        text: "my dir/Foo.rakumod:1",
-        start: 14,
-        end: 32,
-        inner: [{ kind: "path", text: "dir/Foo.rakumod:1", start: 17, end: 32 }],
-      },
-    ]);
-    expect(extractTerminalLinks("  in block <unit> at my dir/01-basic.rakutest line 5")).toEqual([
-      {
-        kind: "path",
-        text: "my dir/01-basic.rakutest:5",
-        start: 21,
-        end: 45,
-        inner: [{ kind: "path", text: "dir/01-basic.rakutest:5", start: 24, end: 45 }],
-      },
-    ]);
   });
 });
 
