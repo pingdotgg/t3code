@@ -84,6 +84,7 @@ import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -2003,18 +2004,48 @@ const make = Effect.gen(function* () {
         ...(inheritedCandidate === undefined ? [] : [inheritedCandidate]),
         ...healthyCandidates.filter((candidate) => candidate !== inheritedCandidate),
       ];
+      const now = yield* Clock.currentTimeMillis;
+      const requestedModel = input.target?.model;
+      /** Whether this instance is at its usage limit for the model it would run, if it has one. */
+      const quotaFor = Effect.fnUntraced(function* (candidate: ServerProvider) {
+        const model =
+          requestedModel === undefined
+            ? candidate === inheritedCandidate
+              ? input.parent.thread.modelSelection.model
+              : yield* instanceDefaultModel(candidate)
+            : (antigravitySuffixedModel(candidate, requestedModel)?.model ??
+              advertisedModel(candidate, requestedModel)?.slug ??
+              (candidate.models.length === 0 ||
+              modelCatalogSwitchedByOptions(candidate, requestedModel, input.target?.options)
+                ? requestedModel
+                : undefined));
+        return {
+          runsModel: model !== undefined,
+          spent: model !== undefined && exhaustedUsageWindow(candidate, now, model) !== undefined,
+        };
+      });
+      // The first enabled instance runs the task unless it is at its usage limit and a later
+      // one can run the model with quota left.
+      let firstEnabled: ServerProvider | undefined;
       for (const candidate of orderedCandidates) {
-        const enabledForProject =
-          input.skipProjectEnablementFilter === true ||
-          (yield* threadManagement.isProviderInstanceEnabledForProject({
-            projectId: input.parent.thread.projectId,
-            instanceId: candidate.instanceId,
-          }));
-        if (enabledForProject) {
+        // A retry replays its accepted command, so it resolves as it did before quota counted.
+        if (input.skipProjectEnablementFilter === true) {
           instanceId = candidate.instanceId;
           break;
         }
+        const enabledForProject = yield* threadManagement.isProviderInstanceEnabledForProject({
+          projectId: input.parent.thread.projectId,
+          instanceId: candidate.instanceId,
+        });
+        if (!enabledForProject) continue;
+        const quota = yield* quotaFor(candidate);
+        if (!quota.spent && (firstEnabled === undefined || quota.runsModel)) {
+          instanceId = candidate.instanceId;
+          break;
+        }
+        firstEnabled ??= candidate;
       }
+      instanceId ??= firstEnabled?.instanceId;
       if (instanceId === undefined) {
         return yield* failure(
           "provider_unavailable",
