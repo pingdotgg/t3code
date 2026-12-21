@@ -872,7 +872,8 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
     // that cannot open drive paths.
     parts.push(
       isWindowsDrivePath(path)
-        ? link(driveFileUrl(path), path, { dataBareDrivePath: "" })
+        ? // A path in prose holds no escapes: `%20` in it is part of the file's name.
+          link(driveFileUrl(path.replaceAll("%", "%25")), path, { dataBareDrivePath: "" })
         : link(path, path),
     );
     offset = index + path.length;
