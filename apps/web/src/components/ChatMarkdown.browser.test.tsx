@@ -471,6 +471,30 @@ it.each([
   await reading;
 });
 
+it("highlights an inline-code path inside a link label as written", async () => {
+  const markdown = "See [`/tmp/a.ts`](https://example.com) then `/tmp/a.ts`";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd="/tmp/project" text={markdown} speechOffsets />
+    </div>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const spoken = readAloudText(markdown, true);
+  expect(spoken).toBe("See /tmp/a.ts then a.ts.");
+  const pathAt = spoken.indexOf("/tmp/a.ts");
+  await act(() => readAloudWords.emit({ start: pathAt, end: pathAt + "/tmp/a.ts".length }));
+  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String)).toEqual(["/tmp/a.ts"]);
+  const fileAt = spoken.lastIndexOf("a.ts");
+  await act(() => readAloudWords.emit({ start: fileAt, end: fileAt + "a.ts".length }));
+  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String)).toEqual(["a.ts"]);
+  readAloudController.stop();
+  await reading;
+});
+
 it("finds a paragraph whose last word is a rendered formula, not an earlier heading that starts alike", async () => {
   settingsOverrides.mathRenderingEnabled = true;
   const spokenMath: Record<string, string> = {

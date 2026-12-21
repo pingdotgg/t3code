@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import {
   EnvironmentId,
   ClaudeSettings,
@@ -772,6 +773,23 @@ it.layer(
           status.slashCommands.map((command) => command.name),
           ["compact", "goal", "feedback"],
         );
+      }),
+    );
+
+    it.effect("does not adopt a version from a non-Codex binary's --version output (#40696)", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const { binaryPath } = yield* writeFakeCodexCli(
+          [
+            `if [ "$1" = "--version" ]; then printf 'noop tool 4.0.0\\n1.2.3\\n'; exit 0; fi`,
+            `echo "noop: a wrapper, not Codex"; exit 1`,
+          ].join("\n"),
+        );
+
+        const status = yield* checkCodexProviderStatus(decodeCodexSettings({ binaryPath }));
+
+        assert.strictEqual(status.status, "error");
+        assert.strictEqual(status.version, null);
       }),
     );
 
@@ -3454,6 +3472,35 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    it.effect("runs the Claude version and capabilities checks concurrently (#40141)", () =>
+      Effect.gen(function* () {
+        const versionStarted = yield* Deferred.make<void>();
+        const probeStarted = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make(() =>
+          Deferred.succeed(versionStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(probeStarted)),
+            Effect.as(mockHandle({ stdout: "2.1.0\n", stderr: "", code: 0 })),
+          ),
+        );
+        const check = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          () =>
+            Deferred.succeed(probeStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(versionStarted)),
+              Effect.andThen(claudeCapabilities({ subscriptionType: "max" })()),
+            ),
+          { ANTHROPIC_BASE_URL: "" },
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 minute");
+        const status = yield* Fiber.join(check);
+        assert.strictEqual(status.version, "2.1.0");
+        assert.strictEqual(status.status, "ready");
+      }),
+    );
+
     it.effect("adds models Claude Code reports that the catalog does not know", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(
