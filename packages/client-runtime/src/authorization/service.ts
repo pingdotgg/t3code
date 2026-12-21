@@ -405,16 +405,23 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       identity: ClientCapabilities.CloudSessionIdentity,
     ) {
       const bootstrap = yield* obtainBootstrap(environmentId, identity);
-      const descriptor = yield* fetchDescriptor(bootstrap.endpoint.httpBaseUrl, "relay").pipe(
+      // The relay verified the host's signed mint response, so the descriptor
+      // read can overlap the exchange instead of costing another tunnel round trip.
+      const reading = yield* fetchDescriptor(bootstrap.endpoint.httpBaseUrl, "relay").pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.withSpan("environment.authorization.descriptor"),
+        Effect.forkChild,
       );
-      if (descriptor.environmentId !== environmentId) {
-        return yield* environmentMismatchError({
-          expected: environmentId,
-          actual: descriptor.environmentId,
-        });
-      }
+      const readDescriptor = Effect.fnUntraced(function* () {
+        const descriptor = yield* Fiber.join(reading);
+        if (descriptor.environmentId !== environmentId) {
+          return yield* environmentMismatchError({
+            expected: environmentId,
+            actual: descriptor.environmentId,
+          });
+        }
+        return descriptor;
+      });
       const bootstrapProof = yield* signer
         .createProof({
           method: "POST",
@@ -436,14 +443,19 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         dpopProof: bootstrapProof,
         clientMetadata: presentation.metadata,
       }).pipe(
-        Effect.mapError((error) =>
+        Effect.catch((error) =>
           error._tag === "EnvironmentConnectApprovalPendingError"
-            ? approvalPendingError(descriptor.label, thumbprint, error.traceId)
-            : mapRemoteDpopEnvironmentError(error),
+            ? readDescriptor().pipe(
+                Effect.flatMap((descriptor) =>
+                  Effect.fail(approvalPendingError(descriptor.label, thumbprint, error.traceId)),
+                ),
+              )
+            : Effect.fail(mapRemoteDpopEnvironmentError(error)),
         ),
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.withSpan("environment.authorization.accessToken.exchange"),
       );
+      const descriptor = yield* readDescriptor();
       const issuedAt = yield* Clock.currentTimeMillis;
       const token = new TokenStore.RemoteDpopAccessToken({
         environmentId: descriptor.environmentId,
