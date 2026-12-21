@@ -169,20 +169,15 @@ const openCodeRetryFailure = (
   const limit = usageLimitFromMessage(message);
   const usageLimit =
     reason === "account_rate_limit" || reason === "free_tier_limit" || limit !== undefined;
+  // OpenCode may use retry-after-ms for next and retry-after for the reset message.
   const next = Number.isFinite(status.next) ? status.next : nowMs;
-  // OpenCode words a Go limit's "reset in" and schedules its retry from the same retry-after header.
-  const resetAt =
-    limit?.resetAt ??
-    (reason === "account_rate_limit" && /\breset in \d/iu.test(message ?? "") && next > nowMs
-      ? DateTime.formatIso(DateTime.makeUnsafe(next))
-      : null);
   return {
     failure: makeProviderFailure({
       message,
       code: reason ?? null,
       class: usageLimit ? "usage_limit" : "provider_error",
       retryable: true,
-      resetAt,
+      resetAt: limit?.resetAt ?? null,
     }),
     retryDelayMs: Math.max(0, Math.trunc(next - nowMs)),
   };
@@ -1697,6 +1692,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         ) {
           if (part.type === "text" && (part.ignored === true || part.synthetic === true)) return;
           if (part.text.length === 0) return;
+          // Completion replays parts that may predate the retry.
+          if (!forceCompleted && turn.retry !== null) yield* settleRetry(state, turn);
           const emittedAt = yield* DateTime.now;
           const isCompleted = forceCompleted || part.time?.end !== undefined;
           const startedAt = dateTimeFromEpoch(part.time?.start, emittedAt);
@@ -3138,9 +3135,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             if (!turn.isRoot) yield* projectChildUserPart(state, turn, part);
             return;
           }
-          if (part.type === "text" || part.type === "reasoning" || part.type === "tool") {
-            yield* settleRetry(state, turn);
-          }
           if (part.type === "step-finish") {
             const usage = turn.usage;
             const ownership = usage.assistantOwnershipByMessageId.get(part.messageID);
@@ -3174,6 +3168,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               yield* emitTextPart(state, turn, part);
               return;
             case "tool":
+              yield* settleRetry(state, turn);
               yield* emitToolPart(state, turn, part);
               return;
             default:
@@ -3184,7 +3179,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         const handlePartDelta = Effect.fnUntraced(function* (
           event: Extract<OpenCodeEvent, { type: "message.part.delta" }>,
         ) {
-          if (event.properties.field !== "text") return;
+          if (event.properties.field !== "text" || event.properties.delta.length === 0) return;
           const state = threads.get(event.properties.sessionID);
           const turn = state?.activeTurn;
           const current = turn?.parts.get(event.properties.partID);
@@ -3197,7 +3192,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           ) {
             return;
           }
-          yield* settleRetry(state, turn);
           const updated = { ...current, text: current.text + event.properties.delta };
           turn.parts.set(updated.id, updated);
           yield* emitTextPart(state, turn, updated);

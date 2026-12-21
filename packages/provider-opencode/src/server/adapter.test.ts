@@ -931,40 +931,25 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         });
         const freeTierMessage =
           "You've used today's free messages. They reset at Dec 19, 2026, 10:21 PM.";
-        const freeTierRetry = (attempt: number, next: number) => ({
+        const retryEvent = (
+          message: string,
+          next: number,
+          attempt: number,
+          action?: Record<string, string>,
+        ) => ({
           type: "session.status",
           properties: {
             sessionID: "root",
-            status: {
-              type: "retry",
-              attempt,
-              message: freeTierMessage,
-              next,
-            },
-          },
-        });
-        const retryEvent = (attempt: number, next: number) => ({
-          type: "session.status",
-          properties: {
-            sessionID: "root",
-            status: {
-              type: "retry",
-              attempt,
-              message: "Usage limit reached. It will reset in 1 hour.",
-              action: {
-                reason: "account_rate_limit",
-                provider: "opencode-go",
-                title: "Usage limit reached",
-                message: "Go usage limit exceeded.",
-                label: "Usage",
-              },
-              next,
-            },
+            status: { type: "retry", attempt, message, next, action },
           },
         });
         const turn = yield* thread.startTurn("hello");
         const next = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
-        yield* push(ev.user(promptIds[0]!), ev.status("busy"), freeTierRetry(2, next));
+        yield* push(
+          ev.user(promptIds[0]!),
+          ev.status("busy"),
+          retryEvent(freeTierMessage, next, 2),
+        );
         const runningEvent = yield* harness.awaitEventOf(
           "turn_item.updated",
           (event) => event.turnItem.type === "error" && event.turnItem.status === "running",
@@ -994,12 +979,13 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
 
         const failedTurn = yield* thread.startTurn("second");
-        const retryNext = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
-        const expectedRetryResetAt = DateTime.formatIso(DateTime.makeUnsafe(retryNext));
+        const expectedRetryResetAt = "2026-12-19T22:21:00.000Z";
         yield* push(
           ev.user(promptIds[1]!),
           ev.status("busy"),
-          retryEvent(1, retryNext),
+          ev.text("part-before-retry", "msg-before", "Starting"),
+          retryEvent(`You've hit your session limit · Resets at ${expectedRetryResetAt}`, next, 1),
+          ev.text("part-empty", "msg-retry", ""),
           ev.error("APIError", { message: "Rate limit exceeded" }),
         );
         const terminal = yield* failedTurn.awaitTerminal();
@@ -1020,6 +1006,27 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             : assert.fail("expected failed error turn item");
         assert.equal(failed.retry?.attempt, 1);
         assert.equal(failed.failure.resetAt, expectedRetryResetAt);
+
+        const goTurn = yield* thread.startTurn("third");
+        const goMessage = "Usage limit reached. It will reset in 1 hour.";
+        yield* push(
+          ev.user(promptIds[2]!),
+          ev.status("busy"),
+          retryEvent(goMessage, DateTime.toEpochMillis(yield* DateTime.now) + 60_000, 1, {
+            reason: "account_rate_limit",
+            provider: "opencode-go",
+            title: "Go limit reached",
+            message: goMessage,
+            label: "open settings",
+          }),
+          ev.error("APIError", { message: "Rate limit exceeded" }),
+        );
+        const goTerminal = yield* goTurn.awaitTerminal();
+        assert.equal(goTerminal.status, "failed");
+        if (goTerminal.status === "failed") {
+          assert.isUndefined(goTerminal.failure.resetAt);
+          assert.equal(goTerminal.retry?.retryDelayMs, 60_000);
+        }
       }),
   );
 
