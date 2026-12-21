@@ -175,7 +175,13 @@ export function claudeRateLimitEventToUpdate(
   const usedPercent = info.utilization * 100;
   const resetsAt = isoFromEpochSeconds(info.resetsAt);
   if (type in WINDOWS) {
-    return { windows: [makeWindow(type, usedPercent, resetsAt)] };
+    const window = makeWindow(type, usedPercent, resetsAt);
+    if (resetsAt) {
+      return { windows: [window] };
+    }
+    // Omit duration without a reset so borrowed weekly timestamps do not gain session pace.
+    const { windowDurationMins: _, ...withoutDuration } = window;
+    return { windows: [withoutDuration] };
   }
   if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
     return { windows: [scopedWindow(names.overageIncluded, usedPercent, resetsAt)] };
