@@ -145,6 +145,62 @@ function formatHeaderDiffSummary(
 
 const EMPTY_REVIEW_FILES: ReadonlyArray<ReviewRenderableFile> = [];
 
+type ReviewPatchQuery = ReturnType<typeof reviewEnvironment.diffFilePatch>;
+type ReviewGitSource = NonNullable<ReviewSectionItem["source"]>;
+// Kept per source so scrolling builds only the newly requested files' queries; the runtime
+// serializes every target it is handed, so re-asking for earlier files is not free.
+const reviewPatchQueries = new WeakMap<
+  ReviewGitSource,
+  Map<string, Array<ReviewPatchQuery | undefined>>
+>();
+
+function reviewPatchQuery(
+  target: {
+    readonly environmentId: EnvironmentId;
+    readonly cwd: string;
+    readonly source: ReviewGitSource;
+    readonly scope: string;
+  },
+  index: number,
+): ReviewPatchQuery | null {
+  const { environmentId, cwd, source, scope } = target;
+  const file = source.files?.[index];
+  if (!file) return null;
+  let byScope = reviewPatchQueries.get(source);
+  if (!byScope) {
+    byScope = new Map();
+    reviewPatchQueries.set(source, byScope);
+  }
+  let queries = byScope.get(scope);
+  if (!queries) {
+    queries = [];
+    byScope.set(scope, queries);
+  }
+  const cached = queries[index];
+  if (cached) return cached;
+  const query = reviewEnvironment.diffFilePatch({
+    environmentId,
+    input: {
+      cacheKey: scope,
+      // Newer preview revisions refresh patches read under an older one.
+      preview: { cwd, sourceKind: source.kind },
+      request: {
+        cwd,
+        ...(source.baseRef ? { baseRef: source.baseRef } : {}),
+        ...(source.mergeBase ? { mergeBase: source.mergeBase } : {}),
+        file: {
+          path: file.path,
+          previousPath: file.previousPath,
+          ...(file.changeType ? { changeType: file.changeType } : {}),
+          sourceKind: source.kind,
+        },
+      },
+    },
+  });
+  queries[index] = query;
+  return query;
+}
+
 export function useReviewDiffData(input: {
   readonly threadKey: string | null;
   readonly environmentId: EnvironmentId | undefined;
@@ -207,27 +263,9 @@ export function useReviewDiffData(input: {
     () =>
       !environmentId || !cwd || !lazySource
         ? []
-        : (lazySource.files ?? []).map((file, index) =>
+        : (lazySource.files ?? []).map((_, index) =>
             indices.has(index)
-              ? reviewEnvironment.diffFilePatch({
-                  environmentId,
-                  input: {
-                    cacheKey: scope,
-                    // Newer preview revisions refresh patches read under an older one.
-                    preview: { cwd, sourceKind: lazySource.kind },
-                    request: {
-                      cwd,
-                      ...(lazySource.baseRef ? { baseRef: lazySource.baseRef } : {}),
-                      ...(lazySource.mergeBase ? { mergeBase: lazySource.mergeBase } : {}),
-                      file: {
-                        path: file.path,
-                        previousPath: file.previousPath,
-                        ...(file.changeType ? { changeType: file.changeType } : {}),
-                        sourceKind: lazySource.kind,
-                      },
-                    },
-                  },
-                })
+              ? reviewPatchQuery({ environmentId, cwd, source: lazySource, scope }, index)
               : null,
           ),
     [environmentId, cwd, lazySource, indices, scope],
