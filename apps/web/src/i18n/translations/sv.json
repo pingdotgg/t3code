@@ -3638,10 +3638,6 @@
   "b194c0c461e28712": ["Feedback skickad till OpenAI.\n\nTråd-ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Kunde inte skicka feedback till OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Ett fel uppstod.",
-  "7c3356f5c9b20257": "<1 min",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " d"],
   "99176868269d7231": "Mer",
   "768276567a03861e": "Markera som klar",
   "9d8419ae066f8832": "Ändra ordning",
@@ -7702,16 +7698,6 @@
   "b89d7e6572690055": "Öppna en yta",
   "2793dc72905c1a3f": "Öppna webbläsaren i en profil",
   "59e0c9a6a91c48b9": ["Stäng ", ["title"]],
-  "b952fbb801c799b7": "Stäng",
-  "3d4f552f2b9dab67": [
-    "Öppna nedan: ",
-    ["open"],
-    " av ",
-    ["total"],
-    ", ",
-    ["review"],
-    " väntar på granskning"
-  ],
   "6e4a986b9b073dd8": ["Slå på ljudet för ", ["title"]],
   "95a2c55a4faf398d": ["Stäng av ljudet för ", ["title"]],
   "875970433cb2726c": "Namn på enhetsflik",
@@ -7929,14 +7915,6 @@
   "abfca5724188e907": "Arbetar",
   "738ac7479292dfc6": "Snoozade",
   "663f4b255cfd45d7": "Klara",
-  "d46359963e99038c": "Andra uppgifter",
-  "4175c0ccde2c5196": [["machine"], " +", ["count"]],
-  "05fdb2e995bea0e3": "Offline",
-  "f2ce694ffd7f5719": "Godkänn",
-  "2f7cee7519630fea": "Inmatning",
-  "a7542c6fe9976650": "Kör",
-  "fe07ba6ae0a25865": "Fel",
-  "bcde0d717ba291f6": "Klar",
   "3fa8f2db539948b2": "Läser in",
   "b655b62eded46c1a": "Kunde inte läsa in äldre trådar. Försök igen",
   "08ff4b5e32bc46b8": "Inga matchande projekt.",
@@ -9382,6 +9360,11 @@
   "984c25ffcae69300": "Lägg till backend",
   "08570ee0982df89d": "Parkopplar...",
   "3bbae7c96b6cbfc3": "Öppna app",
+  "b2df1f5aabfaddb7": "Lägg till i meddelandet",
+  "27418c5d14b935cf": "Använd bokstäver, siffror och understreck, och börja med en bokstav eller ett understreck.",
+  "706af922fb7e59d9": "Det här meddelandet har redan en nyckel med det namnet.",
+  "cabc718fa1a5c436": "Värde",
+  "34aabf4a37fed1e5": "Lägg till en hemlighet",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
@@ -9605,11 +9588,13 @@
   ],
   "a13e3bbafd7c8946": "Bifoga filer",
   "0ebf9046d78c81e0": "Bifoga filer eller en mapp",
+  "6b9a9acebe42c1e4": "Bifoga",
+  "e5c66582b2bd9e12": "Bifoga filer eller en hemlighet",
   "3e04fb123bbf31b4": "Utkastets bilaga kunde inte sparas lokalt och kan gå förlorad vid navigering.",
   "81709882b9996586": "Bifoga filer",
-  "4b560e8031503fc3": "Bifoga filer eller en mapp",
   "5f1018e6ac1d0b37": "Filer…",
   "5170ee5a3814cc69": "Mapp…",
+  "faa1b39d65f7cb62": "Hemlighet…",
   "7f8baa751c911108": "Detaljer om meddelandet",
   "40a8b4e2270637a2": ["Visa hela titeln: ", ["title"]],
   "2deeb2e7526036bb": "Visa titeldetaljer",
@@ -10755,11 +10740,6 @@
   "de15a761c845d969": "Föregående träff",
   "0a64b8e3c2f85eed": "Nästa träff",
   "a5c773ea160bd33a": "Stäng sökningen",
-  "fe9f048043973ae1": "Kortkommando för bot ej tillgängligt",
-  "b041322ef466203a": [
-    ["shortcut"],
-    " används redan av en annan app, så det globala kortkommandot för boten kunde inte registreras."
-  ],
   "4a4f474fd09e90fd": ["Flyttas till ", ["machine"]],
   "735861fe5a3126ac": ["Fortsätter på ", ["machine"]],
   "54636ba8f7b5d514": "Den här tråden flyttades hit via en begränsad länk",
@@ -10780,7 +10760,6 @@
   "be370e07948a1bd6": ["Öppna på ", ["machine"]],
   "8b89c0dbe806dc05": ["Det gick inte att flytta till ", ["machine"]],
   "54aa046892677e0e": "Försök igen",
-  "1f63cee36e1e7e39": ["Could not read token usage from ", ["machines"], "."],
   "ad21c43bec138cbf": ["Det gick inte att flytta tråden till ", ["machine"]],
   "eb1ec0903b8ed338": "Den här datorn har inga länkade datorer.",
   "36b67972144524cb": "Länka en i Inställningar",
@@ -11489,6 +11468,7 @@
   "0eb20c05c6f7254f": "Gränsen för bilagor har nåtts.",
   "ee0fa654072fd5eb": "Utkastet avvisade den här bilagan (dubblett eller gränsen för bilagor nådd).",
   "9b9e4718603d7ee4": "Byt svarsmodell för den här tråden",
+  "d081e3732b61a373": "Lägg till en nyckel eller ett lösenord, hålls utanför chatten",
   "7622fc5f36567f48": "Ställ en sidofråga i en ny sidochatt",
   "fc03ea4f0b8998b7": "Samma som /side",
   "18617c48ad63b6fb": "Forka från det senaste svaret",
@@ -11959,35 +11939,6 @@
   "15d0b952ce2b6cf7": "Hantera tunnlar",
   "2851d4a61427a90d": "Du har slut på tunnlar (de kostar oss pengar).",
   "923433741e1c10a2": "Ansluten",
-  "9b3d816c3d485fa9": "Last sync",
-  "5903dd8a647ddb91": "Senaste kontroll",
-  "a99e1a2c1c047ace": "Automatiskt byte",
-  "0a16b2984770bd43": "Återgå automatiskt",
-  "b447d6cc43e835b5": "På",
-  "30090ddf6ea5fb94": [["schedules"], " tasks · ", ["queued"], " queued"],
-  "3cd0c3ec69c24550": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " uppgift"],
-        "other": [["count"], " uppgifter"]
-      }
-    ]
-  ],
-  "d5235a244d6cd4fc": "Git-backup",
-  "8f761dd2e82d6d3d": "Synkar…",
-  "ea9332c4741b2afe": "Sync now",
-  "08b6c2cfe79acd94": "Flyttar…",
-  "d25399ea863f2f44": "Återgå till huvuddator",
-  "660c4433182003c4": "Flytta till reserv",
-  "210fab48f4168aeb": "Kör boten här",
-  "da1703dc4609dc83": "Take over now",
-  "84eddb719f2b00f1": ["Kan inte nå ", ["peer"], ". Börja köra boten på den här datorn direkt?"],
-  "22e97d8bb1117d22": "Ja, ta över",
-  "30d111e6141aea1d": "Sluta synka mellan dessa två datorer? Botens chattar och filer sparas kvar på båda.",
-  "821f9ba51ec7d31d": "Ja, koppla bort",
-  "7f31d61ae024495d": "Koppla bort synk",
   "55deb73d09aefc3a": "Väntar på godkännande…",
   "54749e4dbf685fcb": "Återansluter…",
   "98d972592024c01a": "Kunde inte öppna länken",
@@ -12250,115 +12201,6 @@
   "b4a42c255cfd77b7": "Aviseringstext",
   "e17631514b1249e7": "Skicka",
   "abf353ad9fc0ef97": "Okänd",
-  "2f22e7fee6a141bb": "Flyttar boten…",
-  "b0ceba684dd0ca6e": "Sync off",
-  "080b48a0da16ef4a": "Autobyte av",
-  "bad2f5d7a7d04215": "Manuellt byte",
-  "547227b3c4ad4285": "Kontrollerar status…",
-  "6469a8d84e55429a": "Botdator offline",
-  "189e06a041cdd287": "Reserv offline",
-  "b0203afe55499e3f": "Sync error",
-  "238838387c58558a": "Väntar på första synk",
-  "eb63630570d8e976": "Synk försenad",
-  "c051d4444f5bee35": "Reserv redo",
-  "2ab237276a869ef6": "Kunde inte läsa in länkade datorer. Försök igen om en stund.",
-  "5601c028b528ca69": "Kunde inte slå på botsynk. Försök igen om en stund.",
-  "334fe3e1be7f53fa": "Kunde inte synka just nu. Försök igen om en stund.",
-  "91764684b44c2741": "Kunde inte flytta boten till den andra datorn. Försök igen om en stund.",
-  "dfe92c2c7d806996": "Kunde inte koppla bort botsynk. Försök igen om en stund.",
-  "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
-  "8410eb115c951536": "Botsynk & automatiskt byte",
-  "2c7b6af6b9d5f667": "Andra dator",
-  "c403e9f762b2ea60": "Just nu",
-  "5f67f000cbe681a0": [
-    "Chattar och filer synkas redan med ",
-    ["peer"],
-    ", men automatiskt byte är fortfarande av."
-  ],
-  "034e29d2545755d8": "Filsynk är på, men automatiskt byte är fortfarande av.",
-  "887a2f10ee1297a1": "Bara den här datorn kör boten. Koppla in en andra dator så fortsätter den om den här går offline.",
-  "e3f5f20507d12c51": "Du behöver behörighet att hantera åtkomst på den här datorn för att slå på botsynk.",
-  "48a269e7928b1440": "Checking linked machines…",
-  "def4100bda2037b7": "Ingen annan dator är redo ännu. Länka en uppdaterad dator med full åtkomst i Anslutningar.",
-  "75c58e4a8aa804d5": "Open Connections settings",
-  "edc4ac743d6aaf49": "Ställ in automatiskt byte",
-  "6b2ac7cff9afc42b": "Ställ in synk & automatiskt byte",
-  "b2492052e7cdc353": "Inget ändras förrän du trycker på knappen nedan.",
-  "2e0232ed060b89c5": "Synkar filer",
-  "b14ab312d01d5aac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " otillgänglig dator"],
-        "other": [["count"], " otillgängliga datorer"]
-      }
-    ]
-  ],
-  "853a90c90009a18c": "Vilken dator ska köra boten i vanliga fall?",
-  "03a3717f556955ec": "Kör boten i vanliga fall",
-  "450088733217b2e1": "Tar över om den andra stannar",
-  "61fdb22f0fdb9d95": "Så fungerar det när det är på",
-  "7291799270b261d1": "Ta över automatiskt vid avbrott",
-  "3c284adce071af66": "Återgå till huvuddatorn automatiskt",
-  "d178e9aa925f86a6": "Flyttar tillbaka boten när huvuddatorn återansluter och har synkat klart.",
-  "3af9e04b5ebdc1b4": "Säkerhetskopiera botmappen till Git regelbundet",
-  "0049499eae60bfab": "Skickar automatiskt nya commits i botmappen till fjärrarkivet.",
-  "3a9d9e3ceb1a5c3d": "Slår på…",
-  "0cb84aad66158a0a": "Slå på automatiskt byte",
-  "dd877f9a224c6fcd": "Slå på synk & automatiskt byte",
-  "08523e5b0d743830": "Flyttar boten till den andra datorn. Vänta en stund medan chattar och scheman synkas.",
-  "78b7f067e87d4aa4": ["Kontrollerar med ", ["peer"], " vilken dator som ska köra boten."],
-  "410ed985a013d419": [
-    "Kan inte nå ",
-    ["peer"],
-    ". Den här datorn fortsätter köra boten och ändringar synkas när den återansluter."
-  ],
-  "1032bf82a052dfa3": [
-    "Kan inte nå ",
-    ["peer"],
-    ". Den här datorn tar över automatiskt om den fortsätter vara offline."
-  ],
-  "27cc65c2074b822c": [
-    "Kan inte nå ",
-    ["peer"],
-    ". Automatiskt byte är av, så använd knappen nedan om den här datorn ska ta över."
-  ],
-  "fdb05c0c0c8d2714": ["Synk misslyckades: ", ["error"]],
-  "7f0726b16bb1478a": [
-    "Den här datorn kör boten istället för ",
-    ["preferred"],
-    ". Den byter tillbaka automatiskt när ",
-    ["preferred"],
-    " återansluter och är i kapp."
-  ],
-  "62754cbb56cad294": [
-    "Den här datorn kör boten istället för ",
-    ["preferred"],
-    ". Flytta tillbaka boten nedan när ",
-    ["preferred"],
-    " är redo."
-  ],
-  "39fa9e6eb89d595c": "Båda datorerna ändrades offline. Nästa synk slår ihop dem och sparar en säkerhetskopia.",
-  "bff4441424c7486b": ["Väntar på att den första synkningen med ", ["peer"], " ska bli klar."],
-  "8212b9261530777f": "Synkningen tar längre tid än vanligt. Prova att synka nu.",
-  "403d80f8737f50e0": "Synk är på, men automatiskt byte är av. Du kan fortfarande flytta boten manuellt nedan.",
-  "22bbdbb309f253fb": "Lämnar över till den andra datorn…",
-  "2c4856224e76caea": "Tog över medan huvuddatorn var borta.",
-  "878509cd97dfa039": "Kontrollerar anslutningen innan schemalagda uppgifter återupptas.",
-  "fc56fa9db533edc0": "Den här datorn kör din bot just nu.",
-  "891531e308b53a69": "Kan inte nå den här datorn just nu.",
-  "8162ef9821738cb6": "Kör din bot just nu · Ansluten.",
-  "996366c1f7a60514": "Gör sig redo att köra boten…",
-  "1dff058b0a56b966": "Redo att ta över om den andra datorn stannar.",
-  "0107cd5a13e28aa6": "Synkad och väntar (endast manuellt byte).",
-  "eab6208837a8308e": "Offline just nu. Kan inte ta över förrän den återansluter.",
-  "3a551a6bdf5f940a": "Återansluten · Redo att ta tillbaka boten.",
-  "ca9781a771aa94c1": "Redo att ta över om den här datorn stannar · Ansluten.",
-  "2bef906499327c40": "Synkad och väntar · Ansluten.",
-  "65f4e5fac7c82553": "Kör boten nu",
-  "56d300c474f0ae16": "Huvuddator",
-  "dfcf31bf4aa6b7f3": "Reservdator",
   "0765135698602fa1": "Latitud",
   "36a71e4aa21e0b7a": "Longitud",
   "90487122b9954f87": "Platsförval",
@@ -16924,28 +16766,6 @@
   "b29f24537a1881ef": "Enhetskällor",
   "9c72ac25f8113732": "Tillgänglig",
   "9cc5b1693651040e": "Inte tillgänglig",
-  "febe91cda88b4b68": [
-    "Om den aktiva datorn inte svarar på ",
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [["minutes"], " minut"],
-        "other": [["minutes"], " minuter"]
-      }
-    ],
-    " tar den andra datorn över."
-  ],
-  "ed9c6189ff8d6500": [
-    "Om den aktiva datorn inte svarar på ",
-    ["seconds"],
-    " sekunder tar den andra datorn över."
-  ],
-  "ce932b2eeb714547": "Av (endast manuellt)",
-  "2ec1ba5167604022": ["På (efter ", ["minutes"], " min offline)"],
-  "d73ef1bb42029ae4": ["På (efter ", ["seconds"], " s offline)"],
-  "2efe69857fe01cd0": "Det gick inte att stänga uppgifterna.",
-  "7e9a39a24c86c620": "Det gick inte att stänga uppgiften.",
   "e8f6b55327ac71ed": [["source"], ": ", ["platform"], " tillgänglig"],
   "2644167696e563e0": [["source"], ": ", ["platform"], " inte tillgänglig"],
   "28ae40441a7b3ab3": [["platform"], " tillgänglig på vissa"],
@@ -16965,7 +16785,6 @@
   "2cf70b56d2730517": "Kopiera hela spårnings-id:t",
   "9af1bc483925f286": ["Fäll ihop ", ["name"]],
   "5ea671b718c8311f": ["Fäll ut ", ["name"]],
-  "7bf3de04eeab472b": [["count"], " slutförda"],
   "c46e85ad555813b3": "Inga aktiva underordnade processer hittades.",
   "37ebcf30468d3996": ["Rotprocess ", ["name"]],
   "cbff403bb81f8934": ["Underordnad process ", ["name"]],
@@ -19143,15 +18962,6 @@
   "1782dacf498be3dc": "Repokonventioner",
   "06365705636b0fb8": "Conventional Commits",
   "f9f3f5a213e56730": "Aldrig",
-  "5058aa377648d306": [["seconds"], "s ago"],
-  "8764ad5f9410d0e3": [["minutes"], "m ago"],
-  "6c5b2e15fa6344de": [["hours"], "h ago"],
-  "8d49d0f775e5de4d": "Kräver full åtkomst",
-  "f5597a1137d32a3f": "Länken har gått ut",
-  "98cd8d47ed1aaae6": "Offline just nu",
-  "5a9d3d2bbacd2454": "Kräver T3 Code-uppdatering",
-  "ec13cdc4890aec29": "Bot ej konfigurerad",
-  "6fecad02ee1919b1": "Kopplad till en annan dator",
   "747a2a601e144c99": "Modell för textgenerering",
   "a0eb7688cfcce321": "Modell för versionshanteringstexter",
   "efc2eb36edee473b": "Ärv",
@@ -19273,6 +19083,7 @@
   "8093a166374c3111": "Panelanimeringar",
   "4289aa2fe13992f5": "Språk",
   "3ac964c639e5b2de": "Tidsformat",
+  "652e3e4292197762": "Bara när en tråd behöver dig",
   "6a994710fa6038b8": "Aviseringar i appen",
   "34e6a30e96e3a25c": "Projektgruppering",
   "c1ad7ceaf68ebad5": "Projektordning",
@@ -19452,6 +19263,7 @@
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Senaste",
+  "80a5a5cada75eaa6": "Godkännanden, frågor och fel. Avslutade turer förblir tysta.",
   "cbf6a6bbc17e75e1": "Visa ett popup-meddelande när en annan tråd blir klar, misslyckas eller behöver indata eller godkännande medan appen har fokus.",
   "83ca942c7163904f": "Slå ihop matchande repon från olika miljöer.",
   "609da998ca13521e": "Ordningen på projekt i sidofältets projektväljare och kommandopaletten.",
@@ -21422,6 +21234,7 @@
   "6481013eafb34fdb": "pull request inaktivitet markera som klar automatiskt merge stäng sidofält",
   "f1c5283ef348ebb4": "tråd tidsgräns aktivitet sidofält",
   "06fc34ffaa476b64": "avisering ljud varning slutförd indata godkännande skrivbord",
+  "0aa70bdc67e51816": "avisering ljud tyst slutförd klar godkännande indata fel",
   "e53926e46882fb86": "avisering toast popup slutförd indata godkännande fel",
   "5ac8ffe5a0115823": "språk lokal översättning svenska swedish english engelska deutsch tyska español spanska français franska português portugisiska brasil brasiliansk kinesiska 中文 japanska 日本語 koreanska 한국어 ryska русский sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "tidsstämpel klocka språk system webbläsare os 12 timmar 24 timmar",
@@ -21721,14 +21534,6 @@
   "f2c2d92538d121a6": "Misslyckades",
   "615d2fdc0a93bb24": "Väckt",
   "3289313a9cc92802": "Klar",
-  "f737517f7be2a8ec": "Behöver dig",
-  "eab3fd4279e99419": "Begäran",
-  "1608dbbddc22cddb": "Gräns",
-  "5bf688f08bf7780d": "Startar",
-  "0964e9719da624f0": "Väntar",
-  "f4b056615cc773a2": "Ansluter",
-  "e5b800e0d4b49627": "Offline",
-  "f99789117147adb3": "Merge",
   "915c92ecde05b381": "Väntar",
   "231c9f85d96ddef0": ["Ärende ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -23880,6 +23685,331 @@
   "d474542c17ada902": "Lägg till åsidosättning",
   "8077d6efcae6cf94": "Läser in ärenden",
   "cd87cdd348f8dc82": "Kunde inte läsa in ärenden",
+  "8d152cc8a5489b5d": "Värde",
+  "9f42ea1a264a99bd": [
+    "Öppnades ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Stängdes ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Uppdaterades ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Begärd ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "frågade ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "besvarades ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "av dig, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "av ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · startade ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "945d51eefb352167": "En gäst har skickat ett meddelande till tråden. Läs det innan du snoozar tråden.",
+  "1e7db752035af50b": "Tråden håller fortfarande på att starta en omgång. Försök igen när den körs.",
+  "b952fbb801c799b7": "Stäng",
+  "3d4f552f2b9dab67": [
+    "Öppna nedan: ",
+    ["open"],
+    " av ",
+    ["total"],
+    ", ",
+    ["review"],
+    " väntar på granskning"
+  ],
+  "d46359963e99038c": "Andra uppgifter",
+  "4175c0ccde2c5196": [["machine"], " +", ["count"]],
+  "05fdb2e995bea0e3": "Offline",
+  "f2ce694ffd7f5719": "Godkänn",
+  "2f7cee7519630fea": "Inmatning",
+  "a7542c6fe9976650": "Kör",
+  "fe07ba6ae0a25865": "Fel",
+  "bcde0d717ba291f6": "Klar",
+  "fe9f048043973ae1": "Kortkommando för bot ej tillgängligt",
+  "b041322ef466203a": [
+    ["shortcut"],
+    " används redan av en annan app, så det globala kortkommandot för boten kunde inte registreras."
+  ],
+  "1f63cee36e1e7e39": ["Could not read token usage from ", ["machines"], "."],
+  "9b3d816c3d485fa9": "Last sync",
+  "5903dd8a647ddb91": "Senaste kontroll",
+  "a99e1a2c1c047ace": "Automatiskt byte",
+  "0a16b2984770bd43": "Återgå automatiskt",
+  "b447d6cc43e835b5": "På",
+  "30090ddf6ea5fb94": [["schedules"], " tasks · ", ["queued"], " queued"],
+  "3cd0c3ec69c24550": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " uppgift"],
+        "other": [["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "d5235a244d6cd4fc": "Git-backup",
+  "8f761dd2e82d6d3d": "Synkar…",
+  "ea9332c4741b2afe": "Sync now",
+  "08b6c2cfe79acd94": "Flyttar…",
+  "d25399ea863f2f44": "Återgå till huvuddator",
+  "660c4433182003c4": "Flytta till reserv",
+  "210fab48f4168aeb": "Kör boten här",
+  "da1703dc4609dc83": "Take over now",
+  "84eddb719f2b00f1": ["Kan inte nå ", ["peer"], ". Börja köra boten på den här datorn direkt?"],
+  "22e97d8bb1117d22": "Ja, ta över",
+  "30d111e6141aea1d": "Sluta synka mellan dessa två datorer? Botens chattar och filer sparas kvar på båda.",
+  "821f9ba51ec7d31d": "Ja, koppla bort",
+  "7f31d61ae024495d": "Koppla bort synk",
+  "2f22e7fee6a141bb": "Flyttar boten…",
+  "b0ceba684dd0ca6e": "Sync off",
+  "080b48a0da16ef4a": "Autobyte av",
+  "bad2f5d7a7d04215": "Manuellt byte",
+  "547227b3c4ad4285": "Kontrollerar status…",
+  "6469a8d84e55429a": "Botdator offline",
+  "189e06a041cdd287": "Reserv offline",
+  "b0203afe55499e3f": "Sync error",
+  "238838387c58558a": "Väntar på första synk",
+  "eb63630570d8e976": "Synk försenad",
+  "c051d4444f5bee35": "Reserv redo",
+  "2ab237276a869ef6": "Kunde inte läsa in länkade datorer. Försök igen om en stund.",
+  "5601c028b528ca69": "Kunde inte slå på botsynk. Försök igen om en stund.",
+  "334fe3e1be7f53fa": "Kunde inte synka just nu. Försök igen om en stund.",
+  "91764684b44c2741": "Kunde inte flytta boten till den andra datorn. Försök igen om en stund.",
+  "dfe92c2c7d806996": "Kunde inte koppla bort botsynk. Försök igen om en stund.",
+  "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
+  "8410eb115c951536": "Botsynk & automatiskt byte",
+  "2c7b6af6b9d5f667": "Andra dator",
+  "c403e9f762b2ea60": "Just nu",
+  "5f67f000cbe681a0": [
+    "Chattar och filer synkas redan med ",
+    ["peer"],
+    ", men automatiskt byte är fortfarande av."
+  ],
+  "034e29d2545755d8": "Filsynk är på, men automatiskt byte är fortfarande av.",
+  "887a2f10ee1297a1": "Bara den här datorn kör boten. Koppla in en andra dator så fortsätter den om den här går offline.",
+  "e3f5f20507d12c51": "Du behöver behörighet att hantera åtkomst på den här datorn för att slå på botsynk.",
+  "48a269e7928b1440": "Checking linked machines…",
+  "def4100bda2037b7": "Ingen annan dator är redo ännu. Länka en uppdaterad dator med full åtkomst i Anslutningar.",
+  "75c58e4a8aa804d5": "Open Connections settings",
+  "edc4ac743d6aaf49": "Ställ in automatiskt byte",
+  "6b2ac7cff9afc42b": "Ställ in synk & automatiskt byte",
+  "b2492052e7cdc353": "Inget ändras förrän du trycker på knappen nedan.",
+  "2e0232ed060b89c5": "Synkar filer",
+  "b14ab312d01d5aac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " otillgänglig dator"],
+        "other": [["count"], " otillgängliga datorer"]
+      }
+    ]
+  ],
+  "853a90c90009a18c": "Vilken dator ska köra boten i vanliga fall?",
+  "03a3717f556955ec": "Kör boten i vanliga fall",
+  "450088733217b2e1": "Tar över om den andra stannar",
+  "61fdb22f0fdb9d95": "Så fungerar det när det är på",
+  "7291799270b261d1": "Ta över automatiskt vid avbrott",
+  "3c284adce071af66": "Återgå till huvuddatorn automatiskt",
+  "d178e9aa925f86a6": "Flyttar tillbaka boten när huvuddatorn återansluter och har synkat klart.",
+  "3af9e04b5ebdc1b4": "Säkerhetskopiera botmappen till Git regelbundet",
+  "0049499eae60bfab": "Skickar automatiskt nya commits i botmappen till fjärrarkivet.",
+  "3a9d9e3ceb1a5c3d": "Slår på…",
+  "0cb84aad66158a0a": "Slå på automatiskt byte",
+  "dd877f9a224c6fcd": "Slå på synk & automatiskt byte",
+  "08523e5b0d743830": "Flyttar boten till den andra datorn. Vänta en stund medan chattar och scheman synkas.",
+  "78b7f067e87d4aa4": ["Kontrollerar med ", ["peer"], " vilken dator som ska köra boten."],
+  "410ed985a013d419": [
+    "Kan inte nå ",
+    ["peer"],
+    ". Den här datorn fortsätter köra boten och ändringar synkas när den återansluter."
+  ],
+  "1032bf82a052dfa3": [
+    "Kan inte nå ",
+    ["peer"],
+    ". Den här datorn tar över automatiskt om den fortsätter vara offline."
+  ],
+  "27cc65c2074b822c": [
+    "Kan inte nå ",
+    ["peer"],
+    ". Automatiskt byte är av, så använd knappen nedan om den här datorn ska ta över."
+  ],
+  "fdb05c0c0c8d2714": ["Synk misslyckades: ", ["error"]],
+  "7f0726b16bb1478a": [
+    "Den här datorn kör boten istället för ",
+    ["preferred"],
+    ". Den byter tillbaka automatiskt när ",
+    ["preferred"],
+    " återansluter och är i kapp."
+  ],
+  "62754cbb56cad294": [
+    "Den här datorn kör boten istället för ",
+    ["preferred"],
+    ". Flytta tillbaka boten nedan när ",
+    ["preferred"],
+    " är redo."
+  ],
+  "39fa9e6eb89d595c": "Båda datorerna ändrades offline. Nästa synk slår ihop dem och sparar en säkerhetskopia.",
+  "bff4441424c7486b": ["Väntar på att den första synkningen med ", ["peer"], " ska bli klar."],
+  "8212b9261530777f": "Synkningen tar längre tid än vanligt. Prova att synka nu.",
+  "403d80f8737f50e0": "Synk är på, men automatiskt byte är av. Du kan fortfarande flytta boten manuellt nedan.",
+  "22bbdbb309f253fb": "Lämnar över till den andra datorn…",
+  "2c4856224e76caea": "Tog över medan huvuddatorn var borta.",
+  "878509cd97dfa039": "Kontrollerar anslutningen innan schemalagda uppgifter återupptas.",
+  "fc56fa9db533edc0": "Den här datorn kör din bot just nu.",
+  "891531e308b53a69": "Kan inte nå den här datorn just nu.",
+  "8162ef9821738cb6": "Kör din bot just nu · Ansluten.",
+  "996366c1f7a60514": "Gör sig redo att köra boten…",
+  "1dff058b0a56b966": "Redo att ta över om den andra datorn stannar.",
+  "0107cd5a13e28aa6": "Synkad och väntar (endast manuellt byte).",
+  "eab6208837a8308e": "Offline just nu. Kan inte ta över förrän den återansluter.",
+  "3a551a6bdf5f940a": "Återansluten · Redo att ta tillbaka boten.",
+  "ca9781a771aa94c1": "Redo att ta över om den här datorn stannar · Ansluten.",
+  "2bef906499327c40": "Synkad och väntar · Ansluten.",
+  "65f4e5fac7c82553": "Kör boten nu",
+  "56d300c474f0ae16": "Huvuddator",
+  "dfcf31bf4aa6b7f3": "Reservdator",
+  "febe91cda88b4b68": [
+    "Om den aktiva datorn inte svarar på ",
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [["minutes"], " minut"],
+        "other": [["minutes"], " minuter"]
+      }
+    ],
+    " tar den andra datorn över."
+  ],
+  "ed9c6189ff8d6500": [
+    "Om den aktiva datorn inte svarar på ",
+    ["seconds"],
+    " sekunder tar den andra datorn över."
+  ],
+  "ce932b2eeb714547": "Av (endast manuellt)",
+  "2ec1ba5167604022": ["På (efter ", ["minutes"], " min offline)"],
+  "d73ef1bb42029ae4": ["På (efter ", ["seconds"], " s offline)"],
+  "2efe69857fe01cd0": "Det gick inte att stänga uppgifterna.",
+  "7e9a39a24c86c620": "Det gick inte att stänga uppgiften.",
+  "7bf3de04eeab472b": [["count"], " slutförda"],
+  "5058aa377648d306": [["seconds"], "s ago"],
+  "8764ad5f9410d0e3": [["minutes"], "m ago"],
+  "6c5b2e15fa6344de": [["hours"], "h ago"],
+  "8d49d0f775e5de4d": "Kräver full åtkomst",
+  "f5597a1137d32a3f": "Länken har gått ut",
+  "98cd8d47ed1aaae6": "Offline just nu",
+  "5a9d3d2bbacd2454": "Kräver T3 Code-uppdatering",
+  "ec13cdc4890aec29": "Bot ej konfigurerad",
+  "6fecad02ee1919b1": "Kopplad till en annan dator",
+  "f737517f7be2a8ec": "Behöver dig",
+  "eab3fd4279e99419": "Begäran",
+  "1608dbbddc22cddb": "Gräns",
+  "5bf688f08bf7780d": "Startar",
+  "0964e9719da624f0": "Väntar",
+  "f4b056615cc773a2": "Ansluter",
+  "e5b800e0d4b49627": "Offline",
+  "f99789117147adb3": "Merge",
   "af5e130a92634d3d": "Boten väntar på dig. Dess begäran finns bland stegen.",
   "36d7b7ccc946d61e": "Visa alla steg",
   "6c9d758466296e19": "Uppdaterar statusetiketter",

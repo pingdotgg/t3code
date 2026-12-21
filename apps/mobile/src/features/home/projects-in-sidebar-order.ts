@@ -1,60 +1,29 @@
 import { useAtomValue } from "@effect/atom-react";
-import { sortProjectsByGroupOrder } from "@t3tools/client-runtime/state/project-grouping";
+import { homeProjectGroupOrder } from "@t3tools/client-runtime/state/home-project-scopes";
 import {
-  isBotThreadId,
-  type ScopedProjectRef,
-  type SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
+  sameProjectGroupOrder,
+  sortProjectsByGroupOrder,
+} from "@t3tools/client-runtime/state/project-grouping";
+import { isBotThreadId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
-import { buildHomeProjectScopes, sortHomeProjectScopes } from "./homeThreadList";
-
-type ProjectOrder = readonly {
-  readonly memberProjectRefs: readonly ScopedProjectRef[];
-  readonly pinned: boolean;
-  readonly archived: boolean;
-}[];
-const sameProjectOrder = (previous: ProjectOrder, next: ProjectOrder) =>
-  previous.length === next.length &&
-  previous.every((group, index) => {
-    const members = next[index]!.memberProjectRefs;
-    return (
-      group.pinned === next[index]!.pinned &&
-      group.archived === next[index]!.archived &&
-      group.memberProjectRefs.length === members.length &&
-      group.memberProjectRefs.every(
-        (ref, member) =>
-          ref.environmentId === members[member]!.environmentId &&
-          ref.projectId === members[member]!.projectId,
-      )
-    );
-  });
 
 // Thread shells change on every agent tick, but the sidebar order they decide rarely does. The
 // equality check keeps screens that list projects from re-rendering on each tick.
 const sidebarProjectOrderFamily = Atom.family((mode: SidebarProjectGroupingMode) =>
   Atom.make((get) =>
-    sortHomeProjectScopes({
-      scopes: buildHomeProjectScopes({
-        projects: get(environmentProjects.projectsAtom),
-        environmentId: null,
-        projectGroupingMode: mode,
-      }),
+    homeProjectGroupOrder({
+      projects: get(environmentProjects.projectsAtom),
       // The bot talks all day; its activity must not lift No project above real work.
       threads: get(environmentThreadShells.threadShellsAtom).filter(
         (thread) => !isBotThreadId(thread.id),
       ),
-      pendingTasks: [],
-      projectSortOrder: "updated_at",
-    }).map((scope) => ({
-      memberProjectRefs: scope.projectRefs,
-      pinned: scope.pinned,
-      archived: scope.archived,
-    })),
-  ).pipe(Atom.withEquality(sameProjectOrder)),
+      projectGroupingMode: mode,
+    }),
+  ).pipe(Atom.withEquality(sameProjectGroupOrder)),
 );
 
 export function useProjectsInSidebarOrder<Project extends { id: string; environmentId: string }>(

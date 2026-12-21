@@ -530,6 +530,35 @@ describe("extractTerminalLinks", () => {
     ).toEqual([{ text, start: 0, end: text.length }]);
   });
 
+  it.each([
+    [
+      "my dir/Dockerfile:1 DL3006 warning: Always tag the version of an image explicitly",
+      "my dir/Dockerfile:1",
+      ["dir/Dockerfile:1"],
+    ],
+    [
+      "./my dir/Dockerfile:2 DL3003 warning: Use WORKDIR to switch to a directory",
+      "./my dir/Dockerfile:2",
+      ["./my", "dir/Dockerfile:2"],
+    ],
+    [
+      "/tmp/my dir/Dockerfile:2 SC2164 warning: Use 'cd ... || exit' or 'cd ... || return' in case cd fails.",
+      "/tmp/my dir/Dockerfile:2",
+      ["/tmp/my", "dir/Dockerfile:2"],
+    ],
+  ])(
+    "opens the spaced Dockerfile of the hadolint rule %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, 0, inner]]);
+    },
+  );
+
   it("links nothing for hadolint's standard input", () => {
     expect(extractTerminalLinks("-:2 DL3008 warning: Pin versions in apt get install.")).toEqual(
       [],
@@ -545,6 +574,13 @@ describe("extractTerminalLinks", () => {
     ["troff: ls.1:4: warning: can't find font 'Q'", "ls.1:4"],
     ["tbl:table.ms:4: error: premature end of file", "table.ms:4"],
     ["mandoc: ls.1:3:2: ERROR: skipping unknown macro: .foo bar", "ls.1:3:2"],
+    [
+      "troff:/tmp/a372/plain/ls.1:3: warning: name 'bogus' not defined [-w mac]",
+      "/tmp/a372/plain/ls.1:3",
+    ],
+    ["pic:p.ms:3: error: newline in string", "p.ms:3"],
+    ["eqn:e.ms:1: error: syntax error", "e.ms:1"],
+    ["refer:r.ms:2: error: unknown command 'foo'", "r.ms:2"],
   ])("opens the document of the roff diagnostic %j at its line", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
@@ -561,6 +597,26 @@ describe("extractTerminalLinks", () => {
         .filter((match) => match.start === 8)
         .map(({ text, start, end }) => ({ text, start, end })),
     ).toEqual([{ text, start: 8, end: 8 + text.length }]);
+  });
+
+  it.each([
+    ["troff:my dir/ls.1:3: warning: name 'bogus' not defined [-w mac]", "my dir/ls.1:3"],
+    [
+      "troff:/tmp/a372/my dir/ls.1:3: warning: name 'bogus' not defined [-w mac]",
+      "/tmp/a372/my dir/ls.1:3",
+    ],
+    ["tbl:my dir/t.ms:4: error: unexpected end of input", "my dir/t.ms:4"],
+    [
+      "soelim:./my dir/s.ms:1: error: cannot open 'nosuch.ms': No such file or directory",
+      "./my dir/s.ms:1",
+    ],
+  ])("opens the spaced document of the groff message %j at its line", (line, text) => {
+    const start = line.indexOf(":") + 1;
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === start)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start, end: start + text.length }]);
   });
 
   it("links nothing for a troff warning on standard input", () => {
@@ -701,6 +757,27 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["my dir/m.i:3: Error: Syntax error in input(1).", "my dir/m.i:3", ["dir/m.i:3"]],
+    ["./my dir/m.i:3: Error: Syntax error in input(1).", "./my dir/m.i:3", ["./my", "dir/m.i:3"]],
+    [
+      "/tmp/my dir/ex.i:2: Warning 401: Nothing known about base class 'Bar'. Ignored.",
+      "/tmp/my dir/ex.i:2",
+      ["/tmp/my", "dir/ex.i:2"],
+    ],
+  ])(
+    "opens the spaced file of the SWIG message %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, 0, inner]]);
+    },
+  );
+
+  it.each([
     ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
     ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
   ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
@@ -709,6 +786,35 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text: `${path}:3`, start, end: start + path.length },
     ]);
   });
+
+  it.each([
+    [
+      "possible bashism in my dir/b.sh line 3 ('function' is useless):",
+      "my dir/b.sh",
+      ["dir/b.sh:3"],
+    ],
+    [
+      "possible bashism in ./my dir/b.sh line 3 ($RANDOM):",
+      "./my dir/b.sh",
+      ["./my", "dir/b.sh:3"],
+    ],
+    [
+      "possible bashism in /tmp/my dir/b.sh line 3 ('function' is useless):",
+      "/tmp/my dir/b.sh",
+      ["/tmp/my", "dir/b.sh:3"],
+    ],
+  ])(
+    "opens the spaced script of the checkbashisms warning %j, with its bare paths as fallbacks",
+    (line, path, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((match) => match.text),
+        ]),
+      ).toEqual([[`${path}:3`, 20, inner]]);
+    },
+  );
 
   it("opens the source file of a flawfinder hit at its line", () => {
     expect(extractTerminalLinks("bad.c:2:  [5] (buffer) gets:")).toEqual([
@@ -805,6 +911,14 @@ describe("extractTerminalLinks", () => {
     ["fatal: bad config line 10 in file .git/config", ".git/config", "10"],
     ["fatal: bad config line 2 in file .gitmodules", ".gitmodules", "2"],
     ["fatal: bad config line 1 in file /home/dev/.gitconfig", "/home/dev/.gitconfig", "1"],
+    ["fatal: bad config line 1 in file my dir/cfg", "my dir/cfg", "1"],
+    ["fatal: bad config line 1 in file /home/my home/.gitconfig", "/home/my home/.gitconfig", "1"],
+    ["fatal: bad config line 1 in file C:/Users/A B/.gitconfig", "C:/Users/A B/.gitconfig", "1"],
+    [
+      String.raw`fatal: bad config line 1 in file C:\Users\A B\.gitconfig`,
+      String.raw`C:\Users\A B\.gitconfig`,
+      "1",
+    ],
   ])("opens the file of the Git config error %j at its line", (line, path, row) => {
     const start = line.length - path.length;
     expect(extractTerminalLinks(line)).toEqual([

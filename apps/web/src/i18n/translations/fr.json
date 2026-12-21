@@ -3692,10 +3692,6 @@
   "b194c0c461e28712": ["Commentaires envoyés à OpenAI.\n\nID du fil : `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Impossible d’envoyer les commentaires à OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Une erreur s’est produite.",
-  "7c3356f5c9b20257": "<1 min",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " j"],
   "99176868269d7231": "Plus",
   "768276567a03861e": "Clore",
   "9d8419ae066f8832": "Réordonner",
@@ -7811,16 +7807,6 @@
   "b89d7e6572690055": "Ouvrir une surface",
   "2793dc72905c1a3f": "Ouvrir le navigateur dans un profil",
   "59e0c9a6a91c48b9": ["Fermer ", ["title"]],
-  "b952fbb801c799b7": "Fermer",
-  "3d4f552f2b9dab67": [
-    "Ouvertes dessous : ",
-    ["open"],
-    " sur ",
-    ["total"],
-    ", ",
-    ["review"],
-    " en attente de vérification"
-  ],
   "6e4a986b9b073dd8": ["Réactiver le son de ", ["title"]],
   "95a2c55a4faf398d": ["Couper le son de ", ["title"]],
   "875970433cb2726c": "Nom de l’onglet de l’appareil",
@@ -8038,14 +8024,6 @@
   "abfca5724188e907": "En cours",
   "738ac7479292dfc6": "Reportés",
   "663f4b255cfd45d7": "Clos",
-  "d46359963e99038c": "Autres tâches",
-  "4175c0ccde2c5196": [["machine"], " +", ["count"]],
-  "05fdb2e995bea0e3": "Offline",
-  "f2ce694ffd7f5719": "Validation",
-  "2f7cee7519630fea": "Saisie",
-  "a7542c6fe9976650": "En cours",
-  "fe07ba6ae0a25865": "Échec",
-  "bcde0d717ba291f6": "Terminé",
   "3fa8f2db539948b2": "Chargement",
   "b655b62eded46c1a": "Impossible de charger les fils plus anciens. Réessayer",
   "08ff4b5e32bc46b8": "Aucun projet correspondant.",
@@ -9488,6 +9466,11 @@
   "984c25ffcae69300": "Ajouter le backend",
   "08570ee0982df89d": "Appairage...",
   "3bbae7c96b6cbfc3": "Ouvrir l’app",
+  "b2df1f5aabfaddb7": "Ajouter au message",
+  "27418c5d14b935cf": "Utilisez des lettres, des chiffres et des tirets bas, en commençant par une lettre ou un tiret bas.",
+  "706af922fb7e59d9": "Ce message contient déjà une clé portant ce nom.",
+  "cabc718fa1a5c436": "Valeur",
+  "34aabf4a37fed1e5": "Ajouter un secret",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
@@ -9711,11 +9694,13 @@
   ],
   "a13e3bbafd7c8946": "Joindre des fichiers",
   "0ebf9046d78c81e0": "Joindre des fichiers ou un dossier",
+  "6b9a9acebe42c1e4": "Joindre",
+  "e5c66582b2bd9e12": "Joindre des fichiers ou un secret",
   "3e04fb123bbf31b4": "La pièce jointe du brouillon n’a pas pu être enregistrée localement et risque d’être perdue en changeant de page.",
   "81709882b9996586": "Joindre des fichiers",
-  "4b560e8031503fc3": "Joindre des fichiers ou un dossier",
   "5f1018e6ac1d0b37": "Fichiers…",
   "5170ee5a3814cc69": "Dossier…",
+  "faa1b39d65f7cb62": "Secret…",
   "7f8baa751c911108": "Détails de l’avis",
   "40a8b4e2270637a2": ["Afficher le titre complet : ", ["title"]],
   "2deeb2e7526036bb": "Afficher les détails du titre",
@@ -10867,11 +10852,6 @@
   "de15a761c845d969": "Résultat précédent",
   "0a64b8e3c2f85eed": "Résultat suivant",
   "a5c773ea160bd33a": "Fermer la recherche",
-  "fe9f048043973ae1": "Raccourci du bot indisponible",
-  "b041322ef466203a": [
-    ["shortcut"],
-    " est déjà utilisé par une autre app, le raccourci global du bot n’a donc pas pu être enregistré."
-  ],
   "4a4f474fd09e90fd": ["Déplacement vers ", ["machine"]],
   "735861fe5a3126ac": ["Se poursuit sur ", ["machine"]],
   "54636ba8f7b5d514": "Ce fil a été déplacé ici via un lien limité",
@@ -10892,7 +10872,6 @@
   "be370e07948a1bd6": ["Ouvrir sur ", ["machine"]],
   "8b89c0dbe806dc05": ["Impossible de déplacer vers ", ["machine"]],
   "54aa046892677e0e": "Réessayer",
-  "1f63cee36e1e7e39": ["Could not read token usage from ", ["machines"], "."],
   "ad21c43bec138cbf": ["Impossible de déplacer le fil vers ", ["machine"]],
   "eb1ec0903b8ed338": "Cette machine n’a aucune machine associée.",
   "36b67972144524cb": "Associez-en une dans les Paramètres",
@@ -11605,6 +11584,7 @@
   "0eb20c05c6f7254f": "La limite de pièces jointes est atteinte.",
   "ee0fa654072fd5eb": "Le brouillon a refusé cette pièce jointe (doublon ou limite de pièces jointes atteinte).",
   "9b9e4718603d7ee4": "Changer le modèle de réponse de ce fil",
+  "d081e3732b61a373": "Ajouter une clé ou un mot de passe, gardé hors du chat",
   "7622fc5f36567f48": "Poser une question annexe dans une nouvelle discussion annexe",
   "fc03ea4f0b8998b7": "Identique à /side",
   "18617c48ad63b6fb": "Créer un fork depuis la dernière réponse",
@@ -12087,39 +12067,6 @@
   "15d0b952ce2b6cf7": "Gérer les tunnels",
   "2851d4a61427a90d": "Vous n’avez plus de tunnels (ils nous coûtent de l’argent).",
   "923433741e1c10a2": "Connecté",
-  "9b3d816c3d485fa9": "Last sync",
-  "5903dd8a647ddb91": "Dernière vérification",
-  "a99e1a2c1c047ace": "Bascule automatique",
-  "0a16b2984770bd43": "Retour automatique",
-  "b447d6cc43e835b5": "Activé",
-  "30090ddf6ea5fb94": [["schedules"], " tasks · ", ["queued"], " queued"],
-  "3cd0c3ec69c24550": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tâche"],
-        "other": [["count"], " tâches"]
-      }
-    ]
-  ],
-  "d5235a244d6cd4fc": "Sauvegarde Git",
-  "8f761dd2e82d6d3d": "Synchronisation…",
-  "ea9332c4741b2afe": "Sync now",
-  "08b6c2cfe79acd94": "Déplacement…",
-  "d25399ea863f2f44": "Revenir à la principale",
-  "660c4433182003c4": "Passer au secours",
-  "210fab48f4168aeb": "Exécuter le bot ici",
-  "da1703dc4609dc83": "Take over now",
-  "84eddb719f2b00f1": [
-    "Impossible de joindre ",
-    ["peer"],
-    ". Lancer le bot sur cette machine dès maintenant ?"
-  ],
-  "22e97d8bb1117d22": "Oui, prendre le relais",
-  "30d111e6141aea1d": "Arrêter la sync entre ces deux machines ? Les discussions et fichiers du bot restent enregistrés sur les deux.",
-  "821f9ba51ec7d31d": "Oui, déconnecter",
-  "7f31d61ae024495d": "Déconnecter la sync",
   "55deb73d09aefc3a": "En attente d’approbation…",
   "54749e4dbf685fcb": "Reconnexion…",
   "98d972592024c01a": "Impossible d’ouvrir le lien",
@@ -12388,119 +12335,6 @@
   "b4a42c255cfd77b7": "Texte de l’alerte",
   "e17631514b1249e7": "Envoyer",
   "abf353ad9fc0ef97": "Inconnu",
-  "2f22e7fee6a141bb": "Déplacement du bot…",
-  "b0ceba684dd0ca6e": "Sync off",
-  "080b48a0da16ef4a": "Bascule auto désactivée",
-  "bad2f5d7a7d04215": "Bascule manuelle",
-  "547227b3c4ad4285": "Vérification…",
-  "6469a8d84e55429a": "Machine du bot hors ligne",
-  "189e06a041cdd287": "Secours hors ligne",
-  "b0203afe55499e3f": "Sync error",
-  "238838387c58558a": "1re sync en attente",
-  "eb63630570d8e976": "Sync retardée",
-  "c051d4444f5bee35": "Secours prêt",
-  "2ab237276a869ef6": "Impossible de charger les machines liées. Réessayez dans un instant.",
-  "5601c028b528ca69": "Impossible d'activer la sync du bot. Réessayez dans un instant.",
-  "334fe3e1be7f53fa": "Impossible de synchroniser pour le moment. Réessayez dans un instant.",
-  "91764684b44c2741": "Impossible de déplacer le bot vers l'autre machine. Réessayez dans un instant.",
-  "dfe92c2c7d806996": "Impossible de déconnecter la sync du bot. Réessayez dans un instant.",
-  "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
-  "8410eb115c951536": "Sync du bot & bascule auto",
-  "2c7b6af6b9d5f667": "Seconde machine",
-  "c403e9f762b2ea60": "En ce moment",
-  "5f67f000cbe681a0": [
-    "Les discussions et fichiers sont déjà synchronisés avec ",
-    ["peer"],
-    ", mais la bascule auto est encore désactivée."
-  ],
-  "034e29d2545755d8": "La synchronisation des fichiers est active, mais la bascule auto est encore désactivée.",
-  "887a2f10ee1297a1": "Seule cette machine fait tourner le bot. Connectez-en une seconde pour qu'il continue hors ligne.",
-  "e3f5f20507d12c51": "L'autorisation de gestion des accès sur cette machine est requise pour activer la sync du bot.",
-  "48a269e7928b1440": "Checking linked machines…",
-  "def4100bda2037b7": "Aucune autre machine n'est prête. Liez une machine à jour avec un accès complet dans les paramètres de connexions.",
-  "75c58e4a8aa804d5": "Open Connections settings",
-  "edc4ac743d6aaf49": "Configurer la bascule auto",
-  "6b2ac7cff9afc42b": "Configurer la sync & la bascule auto",
-  "b2492052e7cdc353": "Rien ne change tant que vous n'appuyez pas sur le bouton ci-dessous.",
-  "2e0232ed060b89c5": "Fichiers synchronisés",
-  "b14ab312d01d5aac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " machine indisponible"],
-        "other": [["count"], " machines indisponibles"]
-      }
-    ]
-  ],
-  "853a90c90009a18c": "Quelle machine fait tourner le bot habituellement ?",
-  "03a3717f556955ec": "Fait tourner le bot habituellement",
-  "450088733217b2e1": "Prend le relais si l'autre s'arrête",
-  "61fdb22f0fdb9d95": "Comportement une fois activé",
-  "7291799270b261d1": "Prendre le relais automatiquement hors ligne",
-  "3c284adce071af66": "Revenir automatiquement sur la machine habituelle",
-  "d178e9aa925f86a6": "Rend le bot dès que la machine habituelle se reconnecte et se synchronise.",
-  "3af9e04b5ebdc1b4": "Sauvegarder régulièrement le dossier du bot sur Git",
-  "0049499eae60bfab": "Envoie automatiquement les nouveaux commits du dossier du bot vers son dépôt distant.",
-  "3a9d9e3ceb1a5c3d": "Activation…",
-  "0cb84aad66158a0a": "Activer la bascule auto",
-  "dd877f9a224c6fcd": "Activer la sync & la bascule auto",
-  "08523e5b0d743830": "Déplacement du bot vers l'autre machine. Patientez pendant la sync des échanges et tâches.",
-  "78b7f067e87d4aa4": [
-    "Vérification avec ",
-    ["peer"],
-    " pour confirmer quelle machine doit exécuter le bot."
-  ],
-  "410ed985a013d419": [
-    "Impossible de joindre ",
-    ["peer"],
-    ". Cette machine continue de faire tourner le bot et synchronisera dès la reconnexion."
-  ],
-  "1032bf82a052dfa3": [
-    "Impossible de joindre ",
-    ["peer"],
-    ". Cette machine prendra le relais automatiquement si la coupure dure."
-  ],
-  "27cc65c2074b822c": [
-    "Impossible de joindre ",
-    ["peer"],
-    ". La bascule auto est désactivée : utilisez le bouton ci-dessous pour prendre le relais."
-  ],
-  "fdb05c0c0c8d2714": ["Échec de la sync : ", ["error"]],
-  "7f0726b16bb1478a": [
-    "Cette machine exécute le bot à la place de ",
-    ["preferred"],
-    ". Elle le rendra automatiquement dès que ",
-    ["preferred"],
-    " sera reconnectée et à jour."
-  ],
-  "62754cbb56cad294": [
-    "Cette machine exécute le bot à la place de ",
-    ["preferred"],
-    ". Rendez-le ci-dessous quand ",
-    ["preferred"],
-    " sera prête."
-  ],
-  "39fa9e6eb89d595c": "Les deux machines ont changé hors ligne. La prochaine sync les fusionnera en gardant une copie de sauvegarde.",
-  "bff4441424c7486b": ["En attente de la première synchronisation avec ", ["peer"], "."],
-  "8212b9261530777f": "La sync prend plus de temps que d'habitude. Essayez de synchroniser maintenant.",
-  "403d80f8737f50e0": "La sync est active, mais la bascule auto est désactivée. Vous pouvez déplacer le bot manuellement ci-dessous.",
-  "22bbdbb309f253fb": "Passage à l'autre machine…",
-  "2c4856224e76caea": "A pris le relais en l'absence de la machine habituelle.",
-  "878509cd97dfa039": "Vérification de la connexion avant de reprendre les tâches planifiées.",
-  "fc56fa9db533edc0": "Cette machine fait tourner votre bot en ce moment.",
-  "891531e308b53a69": "Impossible de joindre cette machine pour le moment.",
-  "8162ef9821738cb6": "Fait tourner votre bot en ce moment · Connectée.",
-  "996366c1f7a60514": "Préparation du lancement du bot…",
-  "1dff058b0a56b966": "Prête à prendre le relais si l'autre machine s'arrête.",
-  "0107cd5a13e28aa6": "Synchronisée en attente (bascule manuelle seule).",
-  "eab6208837a8308e": "Hors ligne. Ne peut pas prendre le relais avant reconnexion.",
-  "3a551a6bdf5f940a": "Reconnectée · Prête à reprendre le bot.",
-  "ca9781a771aa94c1": "Prête à prendre le relais si cette machine s'arrête · Connectée.",
-  "2bef906499327c40": "Synchronisée en attente · Connectée.",
-  "65f4e5fac7c82553": "Bot actif ici",
-  "56d300c474f0ae16": "Machine habituelle",
-  "dfcf31bf4aa6b7f3": "Machine de secours",
   "0765135698602fa1": "Latitude",
   "36a71e4aa21e0b7a": "Longitude",
   "90487122b9954f87": "Lieu prédéfini",
@@ -17103,29 +16937,7 @@
   "49fbb69dc6e9af91": "Connexion impossible",
   "b29f24537a1881ef": "Sources d’appareils",
   "9c72ac25f8113732": "Disponible",
-  "9cc5b1693651040e": "Indisponible",
-  "febe91cda88b4b68": [
-    "Si la machine active ne répond plus pendant ",
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [["minutes"], " minute"],
-        "other": [["minutes"], " minutes"]
-      }
-    ],
-    ", l'autre prend le relais."
-  ],
-  "ed9c6189ff8d6500": [
-    "Si la machine active ne répond plus pendant ",
-    ["seconds"],
-    " secondes, l'autre prend le relais."
-  ],
-  "ce932b2eeb714547": "Désactivée (manuel seul)",
-  "2ec1ba5167604022": ["Activée (après ", ["minutes"], " min hors ligne)"],
-  "d73ef1bb42029ae4": ["Activée (après ", ["seconds"], " s hors ligne)"],
-  "2efe69857fe01cd0": "Impossible de fermer les tâches.",
-  "7e9a39a24c86c620": "Impossible de fermer la tâche.",
+  "9cc5b1693651040e": "Non disponible",
   "e8f6b55327ac71ed": [["source"], " : ", ["platform"], " disponible"],
   "2644167696e563e0": [["source"], " : ", ["platform"], " non disponible"],
   "28ae40441a7b3ab3": [["platform"], " disponible sur certains"],
@@ -17145,7 +16957,6 @@
   "2cf70b56d2730517": "Copier l’ID de trace complet",
   "9af1bc483925f286": ["Réduire ", ["name"]],
   "5ea671b718c8311f": ["Développer ", ["name"]],
-  "7bf3de04eeab472b": [["count"], " terminées"],
   "c46e85ad555813b3": "Aucun processus descendant actif trouvé.",
   "37ebcf30468d3996": ["Processus racine ", ["name"]],
   "cbff403bb81f8934": ["Processus enfant ", ["name"]],
@@ -19361,15 +19172,6 @@
   "1782dacf498be3dc": "Conventions du dépôt",
   "06365705636b0fb8": "Conventional Commits",
   "f9f3f5a213e56730": "Jamais",
-  "5058aa377648d306": [["seconds"], "s ago"],
-  "8764ad5f9410d0e3": [["minutes"], "m ago"],
-  "6c5b2e15fa6344de": [["hours"], "h ago"],
-  "8d49d0f775e5de4d": "Accès complet requis",
-  "f5597a1137d32a3f": "Lien expiré",
-  "98cd8d47ed1aaae6": "Hors ligne",
-  "5a9d3d2bbacd2454": "Mise à jour T3 Code requise",
-  "ec13cdc4890aec29": "Bot non configuré",
-  "6fecad02ee1919b1": "Déjà associée à une autre machine",
   "747a2a601e144c99": "Modèle de génération de texte",
   "a0eb7688cfcce321": "Modèle de rédaction pour la gestion de versions",
   "efc2eb36edee473b": "Hériter",
@@ -19491,6 +19293,7 @@
   "8093a166374c3111": "Animations des panneaux",
   "4289aa2fe13992f5": "Langue",
   "3ac964c639e5b2de": "Format de l’heure",
+  "652e3e4292197762": "Seulement quand un fil a besoin de vous",
   "6a994710fa6038b8": "Notifications dans l’app",
   "34e6a30e96e3a25c": "Regroupement des projets",
   "c1ad7ceaf68ebad5": "Ordre des projets",
@@ -19670,6 +19473,7 @@
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Dernière",
+  "80a5a5cada75eaa6": "Approbations, questions et échecs. Les tours terminés restent silencieux.",
   "cbf6a6bbc17e75e1": "Affiche une notification quand un autre fil se termine, échoue ou attend une réponse ou une approbation pendant que l’app est active.",
   "83ca942c7163904f": "Regroupe les dépôts identiques de tous les environnements.",
   "609da998ca13521e": "Ordre des projets dans le sélecteur de la barre latérale et dans la palette de commandes.",
@@ -21660,6 +21464,7 @@
   "6481013eafb34fdb": "pull request inactivité clôture automatique fusion fermeture barre latérale",
   "f1c5283ef348ebb4": "fil délai activité barre latérale",
   "06fc34ffaa476b64": "notification son alerte fin saisie approbation bureau",
+  "0aa70bdc67e51816": "notification son silencieux fin terminé approbation saisie échec",
   "e53926e46882fb86": "notification toast popup fin saisie approbation échec",
   "5ac8ffe5a0115823": "langue traduction locale english anglais deutsch allemand español espagnol français french português portugais brasil brésilien chinois 中文 japonais 日本語 coréen 한국어 russe русский suédois swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "horodatage horloge locale système navigateur os 12 heures 24 heures",
@@ -21958,14 +21763,6 @@
   "f2c2d92538d121a6": "Échec",
   "615d2fdc0a93bb24": "Réveillé",
   "3289313a9cc92802": "Terminé",
-  "f737517f7be2a8ec": "Action",
-  "eab3fd4279e99419": "Demande",
-  "1608dbbddc22cddb": "Limite",
-  "5bf688f08bf7780d": "Démarrage",
-  "0964e9719da624f0": "En attente",
-  "f4b056615cc773a2": "Connexion",
-  "e5b800e0d4b49627": "Hors ligne",
-  "f99789117147adb3": "Fusion",
   "915c92ecde05b381": "En attente",
   "231c9f85d96ddef0": ["Ticket ", ["key"], " : ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -24163,6 +23960,339 @@
   "d474542c17ada902": "Ajouter un remplacement",
   "8077d6efcae6cf94": "Chargement des tickets",
   "cd87cdd348f8dc82": "Impossible de charger les tickets",
+  "8d152cc8a5489b5d": "Valeur",
+  "9f42ea1a264a99bd": [
+    "Ouvert ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Fermé ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Mis à jour ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Demandé ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "demandé ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "répondu ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "par vous, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "par ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · démarré ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "945d51eefb352167": "Un invité a envoyé un message à ce fil. Consultez-le avant de reporter le fil.",
+  "1e7db752035af50b": "Ce fil est encore en train de démarrer un tour. Réessayez une fois qu’il est en cours.",
+  "b952fbb801c799b7": "Fermer",
+  "3d4f552f2b9dab67": [
+    "Ouvertes dessous : ",
+    ["open"],
+    " sur ",
+    ["total"],
+    ", ",
+    ["review"],
+    " en attente de vérification"
+  ],
+  "d46359963e99038c": "Autres tâches",
+  "4175c0ccde2c5196": [["machine"], " +", ["count"]],
+  "05fdb2e995bea0e3": "Offline",
+  "f2ce694ffd7f5719": "Validation",
+  "2f7cee7519630fea": "Saisie",
+  "a7542c6fe9976650": "En cours",
+  "fe07ba6ae0a25865": "Échec",
+  "bcde0d717ba291f6": "Terminé",
+  "fe9f048043973ae1": "Raccourci du bot indisponible",
+  "b041322ef466203a": [
+    ["shortcut"],
+    " est déjà utilisé par une autre app, le raccourci global du bot n’a donc pas pu être enregistré."
+  ],
+  "1f63cee36e1e7e39": ["Could not read token usage from ", ["machines"], "."],
+  "9b3d816c3d485fa9": "Last sync",
+  "5903dd8a647ddb91": "Dernière vérification",
+  "a99e1a2c1c047ace": "Bascule automatique",
+  "0a16b2984770bd43": "Retour automatique",
+  "b447d6cc43e835b5": "Activé",
+  "30090ddf6ea5fb94": [["schedules"], " tasks · ", ["queued"], " queued"],
+  "3cd0c3ec69c24550": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tâche"],
+        "other": [["count"], " tâches"]
+      }
+    ]
+  ],
+  "d5235a244d6cd4fc": "Sauvegarde Git",
+  "8f761dd2e82d6d3d": "Synchronisation…",
+  "ea9332c4741b2afe": "Sync now",
+  "08b6c2cfe79acd94": "Déplacement…",
+  "d25399ea863f2f44": "Revenir à la principale",
+  "660c4433182003c4": "Passer au secours",
+  "210fab48f4168aeb": "Exécuter le bot ici",
+  "da1703dc4609dc83": "Take over now",
+  "84eddb719f2b00f1": [
+    "Impossible de joindre ",
+    ["peer"],
+    ". Lancer le bot sur cette machine dès maintenant ?"
+  ],
+  "22e97d8bb1117d22": "Oui, prendre le relais",
+  "30d111e6141aea1d": "Arrêter la sync entre ces deux machines ? Les discussions et fichiers du bot restent enregistrés sur les deux.",
+  "821f9ba51ec7d31d": "Oui, déconnecter",
+  "7f31d61ae024495d": "Déconnecter la sync",
+  "2f22e7fee6a141bb": "Déplacement du bot…",
+  "b0ceba684dd0ca6e": "Sync off",
+  "080b48a0da16ef4a": "Bascule auto désactivée",
+  "bad2f5d7a7d04215": "Bascule manuelle",
+  "547227b3c4ad4285": "Vérification…",
+  "6469a8d84e55429a": "Machine du bot hors ligne",
+  "189e06a041cdd287": "Secours hors ligne",
+  "b0203afe55499e3f": "Sync error",
+  "238838387c58558a": "1re sync en attente",
+  "eb63630570d8e976": "Sync retardée",
+  "c051d4444f5bee35": "Secours prêt",
+  "2ab237276a869ef6": "Impossible de charger les machines liées. Réessayez dans un instant.",
+  "5601c028b528ca69": "Impossible d'activer la sync du bot. Réessayez dans un instant.",
+  "334fe3e1be7f53fa": "Impossible de synchroniser pour le moment. Réessayez dans un instant.",
+  "91764684b44c2741": "Impossible de déplacer le bot vers l'autre machine. Réessayez dans un instant.",
+  "dfe92c2c7d806996": "Impossible de déconnecter la sync du bot. Réessayez dans un instant.",
+  "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
+  "8410eb115c951536": "Sync du bot & bascule auto",
+  "2c7b6af6b9d5f667": "Seconde machine",
+  "c403e9f762b2ea60": "En ce moment",
+  "5f67f000cbe681a0": [
+    "Les discussions et fichiers sont déjà synchronisés avec ",
+    ["peer"],
+    ", mais la bascule auto est encore désactivée."
+  ],
+  "034e29d2545755d8": "La synchronisation des fichiers est active, mais la bascule auto est encore désactivée.",
+  "887a2f10ee1297a1": "Seule cette machine fait tourner le bot. Connectez-en une seconde pour qu'il continue hors ligne.",
+  "e3f5f20507d12c51": "L'autorisation de gestion des accès sur cette machine est requise pour activer la sync du bot.",
+  "48a269e7928b1440": "Checking linked machines…",
+  "def4100bda2037b7": "Aucune autre machine n'est prête. Liez une machine à jour avec un accès complet dans les paramètres de connexions.",
+  "75c58e4a8aa804d5": "Open Connections settings",
+  "edc4ac743d6aaf49": "Configurer la bascule auto",
+  "6b2ac7cff9afc42b": "Configurer la sync & la bascule auto",
+  "b2492052e7cdc353": "Rien ne change tant que vous n'appuyez pas sur le bouton ci-dessous.",
+  "2e0232ed060b89c5": "Fichiers synchronisés",
+  "b14ab312d01d5aac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " machine indisponible"],
+        "other": [["count"], " machines indisponibles"]
+      }
+    ]
+  ],
+  "853a90c90009a18c": "Quelle machine fait tourner le bot habituellement ?",
+  "03a3717f556955ec": "Fait tourner le bot habituellement",
+  "450088733217b2e1": "Prend le relais si l'autre s'arrête",
+  "61fdb22f0fdb9d95": "Comportement une fois activé",
+  "7291799270b261d1": "Prendre le relais automatiquement hors ligne",
+  "3c284adce071af66": "Revenir automatiquement sur la machine habituelle",
+  "d178e9aa925f86a6": "Rend le bot dès que la machine habituelle se reconnecte et se synchronise.",
+  "3af9e04b5ebdc1b4": "Sauvegarder régulièrement le dossier du bot sur Git",
+  "0049499eae60bfab": "Envoie automatiquement les nouveaux commits du dossier du bot vers son dépôt distant.",
+  "3a9d9e3ceb1a5c3d": "Activation…",
+  "0cb84aad66158a0a": "Activer la bascule auto",
+  "dd877f9a224c6fcd": "Activer la sync & la bascule auto",
+  "08523e5b0d743830": "Déplacement du bot vers l'autre machine. Patientez pendant la sync des échanges et tâches.",
+  "78b7f067e87d4aa4": [
+    "Vérification avec ",
+    ["peer"],
+    " pour confirmer quelle machine doit exécuter le bot."
+  ],
+  "410ed985a013d419": [
+    "Impossible de joindre ",
+    ["peer"],
+    ". Cette machine continue de faire tourner le bot et synchronisera dès la reconnexion."
+  ],
+  "1032bf82a052dfa3": [
+    "Impossible de joindre ",
+    ["peer"],
+    ". Cette machine prendra le relais automatiquement si la coupure dure."
+  ],
+  "27cc65c2074b822c": [
+    "Impossible de joindre ",
+    ["peer"],
+    ". La bascule auto est désactivée : utilisez le bouton ci-dessous pour prendre le relais."
+  ],
+  "fdb05c0c0c8d2714": ["Échec de la sync : ", ["error"]],
+  "7f0726b16bb1478a": [
+    "Cette machine exécute le bot à la place de ",
+    ["preferred"],
+    ". Elle le rendra automatiquement dès que ",
+    ["preferred"],
+    " sera reconnectée et à jour."
+  ],
+  "62754cbb56cad294": [
+    "Cette machine exécute le bot à la place de ",
+    ["preferred"],
+    ". Rendez-le ci-dessous quand ",
+    ["preferred"],
+    " sera prête."
+  ],
+  "39fa9e6eb89d595c": "Les deux machines ont changé hors ligne. La prochaine sync les fusionnera en gardant une copie de sauvegarde.",
+  "bff4441424c7486b": ["En attente de la première synchronisation avec ", ["peer"], "."],
+  "8212b9261530777f": "La sync prend plus de temps que d'habitude. Essayez de synchroniser maintenant.",
+  "403d80f8737f50e0": "La sync est active, mais la bascule auto est désactivée. Vous pouvez déplacer le bot manuellement ci-dessous.",
+  "22bbdbb309f253fb": "Passage à l'autre machine…",
+  "2c4856224e76caea": "A pris le relais en l'absence de la machine habituelle.",
+  "878509cd97dfa039": "Vérification de la connexion avant de reprendre les tâches planifiées.",
+  "fc56fa9db533edc0": "Cette machine fait tourner votre bot en ce moment.",
+  "891531e308b53a69": "Impossible de joindre cette machine pour le moment.",
+  "8162ef9821738cb6": "Fait tourner votre bot en ce moment · Connectée.",
+  "996366c1f7a60514": "Préparation du lancement du bot…",
+  "1dff058b0a56b966": "Prête à prendre le relais si l'autre machine s'arrête.",
+  "0107cd5a13e28aa6": "Synchronisée en attente (bascule manuelle seule).",
+  "eab6208837a8308e": "Hors ligne. Ne peut pas prendre le relais avant reconnexion.",
+  "3a551a6bdf5f940a": "Reconnectée · Prête à reprendre le bot.",
+  "ca9781a771aa94c1": "Prête à prendre le relais si cette machine s'arrête · Connectée.",
+  "2bef906499327c40": "Synchronisée en attente · Connectée.",
+  "65f4e5fac7c82553": "Bot actif ici",
+  "56d300c474f0ae16": "Machine habituelle",
+  "dfcf31bf4aa6b7f3": "Machine de secours",
+  "febe91cda88b4b68": [
+    "Si la machine active ne répond plus pendant ",
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [["minutes"], " minute"],
+        "other": [["minutes"], " minutes"]
+      }
+    ],
+    ", l'autre prend le relais."
+  ],
+  "ed9c6189ff8d6500": [
+    "Si la machine active ne répond plus pendant ",
+    ["seconds"],
+    " secondes, l'autre prend le relais."
+  ],
+  "ce932b2eeb714547": "Désactivée (manuel seul)",
+  "2ec1ba5167604022": ["Activée (après ", ["minutes"], " min hors ligne)"],
+  "d73ef1bb42029ae4": ["Activée (après ", ["seconds"], " s hors ligne)"],
+  "2efe69857fe01cd0": "Impossible de fermer les tâches.",
+  "7e9a39a24c86c620": "Impossible de fermer la tâche.",
+  "7bf3de04eeab472b": [["count"], " terminées"],
+  "5058aa377648d306": [["seconds"], "s ago"],
+  "8764ad5f9410d0e3": [["minutes"], "m ago"],
+  "6c5b2e15fa6344de": [["hours"], "h ago"],
+  "8d49d0f775e5de4d": "Accès complet requis",
+  "f5597a1137d32a3f": "Lien expiré",
+  "98cd8d47ed1aaae6": "Hors ligne",
+  "5a9d3d2bbacd2454": "Mise à jour T3 Code requise",
+  "ec13cdc4890aec29": "Bot non configuré",
+  "6fecad02ee1919b1": "Déjà associée à une autre machine",
+  "f737517f7be2a8ec": "Action",
+  "eab3fd4279e99419": "Demande",
+  "1608dbbddc22cddb": "Limite",
+  "5bf688f08bf7780d": "Démarrage",
+  "0964e9719da624f0": "En attente",
+  "f4b056615cc773a2": "Connexion",
+  "e5b800e0d4b49627": "Hors ligne",
+  "f99789117147adb3": "Fusion",
   "af5e130a92634d3d": "Le bot vous attend. Sa demande se trouve parmi les étapes.",
   "36d7b7ccc946d61e": "Afficher toutes les étapes",
   "6c9d758466296e19": "Actualisation des étiquettes d'état",

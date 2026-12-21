@@ -4345,10 +4345,6 @@
   "b194c0c461e28712": ["Opinia wysłana do OpenAI.\n\nIdentyfikator wątku: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Nie udało się wysłać opinii do OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Wystąpił błąd.",
-  "7c3356f5c9b20257": "<1 min",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " godz."],
-  "0494da6b334ce1dc": [["count"], " d."],
   "99176868269d7231": "Więcej",
   "768276567a03861e": "Dokończ",
   "9d8419ae066f8832": "Zmień kolejność",
@@ -8534,16 +8530,6 @@
   "b89d7e6572690055": "Otwórz powierzchnię",
   "2793dc72905c1a3f": "Otwórz przeglądarkę w profilu",
   "59e0c9a6a91c48b9": ["Zamknij ", ["title"]],
-  "b952fbb801c799b7": "Zamknij",
-  "3d4f552f2b9dab67": [
-    "Otwarte poniżej: ",
-    ["open"],
-    " z ",
-    ["total"],
-    ", ",
-    ["review"],
-    " oczekuje na sprawdzenie"
-  ],
   "6e4a986b9b073dd8": ["Wznów dźwięk ", ["title"]],
   "95a2c55a4faf398d": ["Wycisz ", ["title"]],
   "875970433cb2726c": "Nazwa karty urządzenia",
@@ -8767,14 +8753,6 @@
   "abfca5724188e907": "Pracujące",
   "738ac7479292dfc6": "Uśpione",
   "663f4b255cfd45d7": "Dokończone",
-  "d46359963e99038c": "Inne zadania",
-  "4175c0ccde2c5196": [["machine"], " +", ["count"]],
-  "05fdb2e995bea0e3": "Offline",
-  "f2ce694ffd7f5719": "Zgoda",
-  "2f7cee7519630fea": "Wejście",
-  "a7542c6fe9976650": "Działa",
-  "fe07ba6ae0a25865": "Błąd",
-  "bcde0d717ba291f6": "Gotowe",
   "3fa8f2db539948b2": "Wczytywanie",
   "b655b62eded46c1a": "Nie udało się wczytać starszych wątków. Ponów",
   "08ff4b5e32bc46b8": "Brak pasujących projektów.",
@@ -10414,6 +10392,11 @@
   "984c25ffcae69300": "Dodaj backend",
   "08570ee0982df89d": "Parowanie...",
   "3bbae7c96b6cbfc3": "Otwórz aplikację",
+  "b2df1f5aabfaddb7": "Dodaj do wiadomości",
+  "27418c5d14b935cf": "Użyj liter, cyfr i podkreśleń, zaczynając od litery lub podkreślenia.",
+  "706af922fb7e59d9": "Ta wiadomość ma już klucz o tej nazwie.",
+  "cabc718fa1a5c436": "Wartość",
+  "34aabf4a37fed1e5": "Dodaj sekret",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
@@ -10643,11 +10626,13 @@
   ],
   "a13e3bbafd7c8946": "Załącz pliki",
   "0ebf9046d78c81e0": "Załącz pliki lub folder",
+  "6b9a9acebe42c1e4": "Załącz",
+  "e5c66582b2bd9e12": "Załącz pliki lub sekret",
   "3e04fb123bbf31b4": "Nie udało się zapisać załącznika szkicu lokalnie; może zostać utracony przy nawigacji.",
   "81709882b9996586": "Załącz pliki",
-  "4b560e8031503fc3": "Załącz pliki lub folder",
   "5f1018e6ac1d0b37": "Pliki…",
   "5170ee5a3814cc69": "Folder…",
+  "faa1b39d65f7cb62": "Sekret…",
   "7f8baa751c911108": "Szczegóły informacji",
   "40a8b4e2270637a2": ["Pokaż pełny tytuł: ", ["title"]],
   "2deeb2e7526036bb": "Pokaż szczegóły tytułu",
@@ -11820,12 +11805,6 @@
   "de15a761c845d969": "Poprzednie dopasowanie",
   "0a64b8e3c2f85eed": "Następne dopasowanie",
   "a5c773ea160bd33a": "Zamknij wyszukiwanie",
-  "fe9f048043973ae1": "Skrót bota jest niedostępny",
-  "b041322ef466203a": [
-    "Skrót ",
-    ["shortcut"],
-    " jest już używany przez inną aplikację, więc nie udało się zarejestrować globalnego skrótu bota."
-  ],
   "4a4f474fd09e90fd": ["Przenoszenie na ", ["machine"]],
   "735861fe5a3126ac": ["Ciąg dalszy na ", ["machine"]],
   "54636ba8f7b5d514": "Ten wątek został tu przeniesiony przez ograniczone powiązanie",
@@ -11846,7 +11825,6 @@
   "be370e07948a1bd6": ["Otwórz na ", ["machine"]],
   "8b89c0dbe806dc05": ["Nie udało się przenieść na ", ["machine"]],
   "54aa046892677e0e": "Spróbuj ponownie",
-  "1f63cee36e1e7e39": ["Could not read token usage from ", ["machines"], "."],
   "ad21c43bec138cbf": ["Nie udało się przenieść wątku na ", ["machine"]],
   "eb1ec0903b8ed338": "Ten komputer nie ma powiązanych komputerów.",
   "36b67972144524cb": "Powiąż jeden w Ustawieniach",
@@ -12592,6 +12570,7 @@
   "0eb20c05c6f7254f": "Osiągnięto limit załączników.",
   "ee0fa654072fd5eb": "Wersja robocza odrzuciła ten załącznik (duplikat lub osiągnięto limit załączników).",
   "9b9e4718603d7ee4": "Zmień model odpowiedzi dla tego wątku",
+  "d081e3732b61a373": "Dodaj klucz lub hasło, trzymane poza czatem",
   "7622fc5f36567f48": "Zadaj pytanie poboczne w nowym czacie bocznym",
   "fc03ea4f0b8998b7": "To samo co /side",
   "18617c48ad63b6fb": "Forkuj z ostatniej odpowiedzi",
@@ -13092,41 +13071,6 @@
   "15d0b952ce2b6cf7": "Zarządzaj tunelami",
   "2851d4a61427a90d": "Skończyły Ci się tunele (kosztują nas pieniądze).",
   "923433741e1c10a2": "Połączono",
-  "9b3d816c3d485fa9": "Last sync",
-  "5903dd8a647ddb91": "Ostatnie sprawdzenie",
-  "a99e1a2c1c047ace": "Automatyczne przełączanie",
-  "0a16b2984770bd43": "Automatyczny powrót",
-  "b447d6cc43e835b5": "Wł.",
-  "30090ddf6ea5fb94": [["schedules"], " tasks · ", ["queued"], " queued"],
-  "3cd0c3ec69c24550": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " zadanie"],
-        "few": [["count"], " zadania"],
-        "many": [["count"], " zadań"],
-        "other": [["count"], " zadań"]
-      }
-    ]
-  ],
-  "d5235a244d6cd4fc": "Kopia w Git",
-  "8f761dd2e82d6d3d": "Synchronizowanie…",
-  "ea9332c4741b2afe": "Sync now",
-  "08b6c2cfe79acd94": "Przenoszenie…",
-  "d25399ea863f2f44": "Wróć na główne",
-  "660c4433182003c4": "Przenieś na zapas",
-  "210fab48f4168aeb": "Uruchom bota tutaj",
-  "da1703dc4609dc83": "Take over now",
-  "84eddb719f2b00f1": [
-    "Brak połączenia z ",
-    ["peer"],
-    ". Uruchomić bota na tym urządzeniu od razu?"
-  ],
-  "22e97d8bb1117d22": "Tak, przejmij",
-  "30d111e6141aea1d": "Zatrzymać synchronizację tych dwóch urządzeń? Rozmowy i pliki bota pozostaną zapisane na obu.",
-  "821f9ba51ec7d31d": "Tak, rozłącz",
-  "7f31d61ae024495d": "Rozłącz synchronizację",
   "55deb73d09aefc3a": "Oczekiwanie na zatwierdzenie…",
   "54749e4dbf685fcb": "Ponowne łączenie…",
   "98d972592024c01a": "Nie udało się otworzyć linku",
@@ -13392,117 +13336,6 @@
   "b4a42c255cfd77b7": "Tekst alertu",
   "e17631514b1249e7": "Wyślij",
   "abf353ad9fc0ef97": "Nieznane",
-  "2f22e7fee6a141bb": "Przenoszenie bota…",
-  "b0ceba684dd0ca6e": "Sync off",
-  "080b48a0da16ef4a": "Auto-przełączanie wył.",
-  "bad2f5d7a7d04215": "Tylko ręcznie",
-  "547227b3c4ad4285": "Sprawdzanie stanu…",
-  "6469a8d84e55429a": "Urządzenie bota offline",
-  "189e06a041cdd287": "Zapasowe offline",
-  "b0203afe55499e3f": "Sync error",
-  "238838387c58558a": "Czeka na 1. sync",
-  "eb63630570d8e976": "Opóźniona sync",
-  "c051d4444f5bee35": "Zapas gotowy",
-  "2ab237276a869ef6": "Nie udało się wczytać połączonych urządzeń. Spróbuj ponownie za chwilę.",
-  "5601c028b528ca69": "Nie udało się włączyć synchronizacji bota. Spróbuj ponownie za chwilę.",
-  "334fe3e1be7f53fa": "Nie można teraz zsynchronizować. Spróbuj ponownie za chwilę.",
-  "91764684b44c2741": "Nie udało się przenieść bota na drugie urządzenie. Spróbuj ponownie za chwilę.",
-  "dfe92c2c7d806996": "Nie udało się rozłączyć synchronizacji bota. Spróbuj ponownie za chwilę.",
-  "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
-  "8410eb115c951536": "Sync bota i auto-przełączanie",
-  "2c7b6af6b9d5f667": "Drugie urządzenie",
-  "c403e9f762b2ea60": "Teraz",
-  "5f67f000cbe681a0": [
-    "Rozmowy i pliki są już synchronizowane z ",
-    ["peer"],
-    ", ale automatyczne przełączanie jest nadal wyłączone."
-  ],
-  "034e29d2545755d8": "Synchronizacja plików działa, ale automatyczne przełączanie jest nadal wyłączone.",
-  "887a2f10ee1297a1": "Tylko to urządzenie uruchamia bota. Połącz drugie, aby działał dalej, gdy to przejdzie offline.",
-  "e3f5f20507d12c51": "Włączenie synchronizacji bota wymaga uprawnień zarządzania dostępem na tym urządzeniu.",
-  "48a269e7928b1440": "Checking linked machines…",
-  "def4100bda2037b7": "Żadne inne urządzenie nie jest jeszcze gotowe. Połącz zaktualizowane urządzenie z pełnym dostępem w ustawieniach Połączeń.",
-  "75c58e4a8aa804d5": "Open Connections settings",
-  "edc4ac743d6aaf49": "Skonfiguruj auto-przełączanie",
-  "6b2ac7cff9afc42b": "Skonfiguruj sync i auto-przełączanie",
-  "b2492052e7cdc353": "Nic się nie zmieni, dopóki nie klikniesz przycisku poniżej.",
-  "2e0232ed060b89c5": "Synchronizuje pliki",
-  "b14ab312d01d5aac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " niedostępne urządzenie"],
-        "few": [["count"], " niedostępne urządzenia"],
-        "many": [["count"], " niedostępnych urządzeń"],
-        "other": [["count"], " niedostępnych urządzeń"]
-      }
-    ]
-  ],
-  "853a90c90009a18c": "Które urządzenie zwykle uruchamia bota?",
-  "03a3717f556955ec": "Zwykle uruchamia bota",
-  "450088733217b2e1": "Przejmuje pracę, gdy drugie się zatrzyma",
-  "61fdb22f0fdb9d95": "Działanie po włączeniu",
-  "7291799270b261d1": "Automatycznie przejmuj po utracie połączenia",
-  "3c284adce071af66": "Automatycznie wracaj na główne urządzenie",
-  "d178e9aa925f86a6": "Przenosi bota z powrotem, gdy główne urządzenie wróci online i się zsynchronizuje.",
-  "3af9e04b5ebdc1b4": "Regularnie kopiuj folder bota do Git",
-  "0049499eae60bfab": "Automatycznie wysyła nowe commity z folderu bota do zdalnego repozytorium.",
-  "3a9d9e3ceb1a5c3d": "Włączanie…",
-  "0cb84aad66158a0a": "Włącz auto-przełączanie",
-  "dd877f9a224c6fcd": "Włącz sync i auto-przełączanie",
-  "08523e5b0d743830": "Przenoszenie bota na drugie urządzenie. Poczekaj chwilę na synchronizację rozmów i zadań.",
-  "78b7f067e87d4aa4": ["Sprawdzanie z ", ["peer"], ", które urządzenie ma uruchamiać bota."],
-  "410ed985a013d419": [
-    "Brak połączenia z ",
-    ["peer"],
-    ". To urządzenie nadal uruchamia bota, a zmiany zsynchronizują się po powrocie połączenia."
-  ],
-  "1032bf82a052dfa3": [
-    "Brak połączenia z ",
-    ["peer"],
-    ". To urządzenie przejmie bota automatycznie, jeśli rozłączenie się utrzyma."
-  ],
-  "27cc65c2074b822c": [
-    "Brak połączenia z ",
-    ["peer"],
-    ". Auto-przełączanie jest wyłączone, więc użyj przycisku poniżej, aby przejąć bota."
-  ],
-  "fdb05c0c0c8d2714": ["Błąd synchronizacji: ", ["error"]],
-  "7f0726b16bb1478a": [
-    "To urządzenie uruchamia bota zamiast ",
-    ["preferred"],
-    ". Wróci automatycznie, gdy ",
-    ["preferred"],
-    " połączy się i zsynchronizuje."
-  ],
-  "62754cbb56cad294": [
-    "To urządzenie uruchamia bota zamiast ",
-    ["preferred"],
-    ". Przenieś bota z powrotem poniżej, gdy ",
-    ["preferred"],
-    " będzie gotowe."
-  ],
-  "39fa9e6eb89d595c": "Oba urządzenia zmieniły się offline. Następna synchronizacja je połączy i zachowa kopię zapasową.",
-  "bff4441424c7486b": ["Oczekiwanie na zakończenie pierwszej synchronizacji z ", ["peer"], "."],
-  "8212b9261530777f": "Synchronizacja trwa dłużej niż zwykle. Spróbuj zsynchronizować teraz.",
-  "403d80f8737f50e0": "Synchronizacja działa, ale automatyczne przełączanie jest wyłączone. Możesz przenieść bota ręcznie poniżej.",
-  "22bbdbb309f253fb": "Przekazywanie do drugiego urządzenia…",
-  "2c4856224e76caea": "Przejęło bota podczas nieobecności głównego urządzenia.",
-  "878509cd97dfa039": "Sprawdzanie połączenia przed wznowieniem zaplanowanych zadań.",
-  "fc56fa9db533edc0": "To urządzenie uruchamia teraz Twojego bota.",
-  "891531e308b53a69": "Nie można teraz połączyć się z tym urządzeniem.",
-  "8162ef9821738cb6": "Uruchamia teraz Twojego bota · Połączono.",
-  "996366c1f7a60514": "Przygotowanie do uruchomienia bota…",
-  "1dff058b0a56b966": "Gotowe przejąć pracę, jeśli drugie urządzenie się zatrzyma.",
-  "0107cd5a13e28aa6": "Zsynchronizowane i oczekuje (tylko ręczne przełączanie).",
-  "eab6208837a8308e": "Teraz offline. Nie może przejąć pracy przed ponownym połączeniem.",
-  "3a551a6bdf5f940a": "Połączono ponownie · Gotowe odzyskać bota.",
-  "ca9781a771aa94c1": "Gotowe przejąć pracę, jeśli to urządzenie się zatrzyma · Połączono.",
-  "2bef906499327c40": "Zsynchronizowane i oczekuje · Połączono.",
-  "65f4e5fac7c82553": "Bot działa teraz",
-  "56d300c474f0ae16": "Główne urządzenie",
-  "dfcf31bf4aa6b7f3": "Urządzenie zapasowe",
   "0765135698602fa1": "Szerokość",
   "36a71e4aa21e0b7a": "Długość",
   "90487122b9954f87": "Preset lokalizacji",
@@ -18441,30 +18274,6 @@
   "b29f24537a1881ef": "Źródła urządzeń",
   "9c72ac25f8113732": "Dostępne",
   "9cc5b1693651040e": "Niedostępne",
-  "febe91cda88b4b68": [
-    "Jeśli aktywne urządzenie nie odpowiada przez ",
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [["minutes"], " minutę"],
-        "few": [["minutes"], " minuty"],
-        "many": [["minutes"], " minut"],
-        "other": [["minutes"], " minuty"]
-      }
-    ],
-    ", drugie urządzenie przejmuje bota."
-  ],
-  "ed9c6189ff8d6500": [
-    "Jeśli aktywne urządzenie nie odpowiada przez ",
-    ["seconds"],
-    " s, drugie urządzenie przejmuje bota."
-  ],
-  "ce932b2eeb714547": "Wył. (tylko ręcznie)",
-  "2ec1ba5167604022": ["Wł. (po ", ["minutes"], " min offline)"],
-  "d73ef1bb42029ae4": ["Wł. (po ", ["seconds"], " s offline)"],
-  "2efe69857fe01cd0": "Nie udało się zamknąć zadań.",
-  "7e9a39a24c86c620": "Nie udało się zamknąć zadania.",
   "e8f6b55327ac71ed": [["source"], ": ", ["platform"], " dostępne"],
   "2644167696e563e0": [["source"], ": ", ["platform"], " niedostępne"],
   "28ae40441a7b3ab3": [["platform"], " dostępne na niektórych"],
@@ -18484,7 +18293,6 @@
   "2cf70b56d2730517": "Skopiuj pełny Trace ID",
   "9af1bc483925f286": ["Zwiń ", ["name"]],
   "5ea671b718c8311f": ["Rozwiń ", ["name"]],
-  "7bf3de04eeab472b": ["Ukończono: ", ["count"]],
   "c46e85ad555813b3": "Nie znaleziono aktywnych procesów potomnych.",
   "37ebcf30468d3996": ["Proces główny ", ["name"]],
   "cbff403bb81f8934": ["Proces potomny ", ["name"]],
@@ -20737,15 +20545,6 @@
   "1782dacf498be3dc": "Konwencje repozytorium",
   "06365705636b0fb8": "Conventional Commits",
   "f9f3f5a213e56730": "Nigdy",
-  "5058aa377648d306": [["seconds"], "s ago"],
-  "8764ad5f9410d0e3": [["minutes"], "m ago"],
-  "6c5b2e15fa6344de": [["hours"], "h ago"],
-  "8d49d0f775e5de4d": "Wymaga pełnego dostępu",
-  "f5597a1137d32a3f": "Połączenie wygasło",
-  "98cd8d47ed1aaae6": "Teraz offline",
-  "5a9d3d2bbacd2454": "Wymaga aktualizacji T3 Code",
-  "ec13cdc4890aec29": "Bot nieskonfigurowany",
-  "6fecad02ee1919b1": "Połączone z innym urządzeniem",
   "747a2a601e144c99": "Model generowania tekstu",
   "a0eb7688cfcce321": "Model agenta zapisu kontroli wersji",
   "efc2eb36edee473b": "Dziedzicz",
@@ -20875,6 +20674,7 @@
   "8093a166374c3111": "Animacje paneli",
   "4289aa2fe13992f5": "Język",
   "3ac964c639e5b2de": "Format czasu",
+  "652e3e4292197762": "Tylko gdy wątek Cię potrzebuje",
   "6a994710fa6038b8": "Powiadomienia w aplikacji",
   "34e6a30e96e3a25c": "Grupowanie projektów",
   "c1ad7ceaf68ebad5": "Kolejność projektów",
@@ -21054,6 +20854,7 @@
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Najnowsza",
+  "80a5a5cada75eaa6": "Zatwierdzenia, pytania i niepowodzenia. Zakończone tury nie wysyłają powiadomień.",
   "cbf6a6bbc17e75e1": "Pokazuj powiadomienie, gdy inny wątek kończy się, kończy się niepowodzeniem lub wymaga danych wejściowych lub zatwierdzenia, gdy ta aplikacja ma fokus.",
   "83ca942c7163904f": "Łącz pasujące repozytoria między środowiskami.",
   "609da998ca13521e": "Kolejność projektów w selektorze projektów na pasku bocznym i palecie poleceń.",
@@ -23087,6 +22888,7 @@
   "6481013eafb34fdb": "pull request bezczynność automatyczne dokończenie scal zamknij panel boczny",
   "f1c5283ef348ebb4": "wątek limit czasu aktywność panel boczny",
   "06fc34ffaa476b64": "powiadomienie dźwięk alert zakończenie wejście zatwierdzenie pulpit",
+  "0aa70bdc67e51816": "powiadomienie dźwięk cisza zakończenie zakończone zatwierdzenie wejście niepowodzenie",
   "e53926e46882fb86": "powiadomienie toast wyskakujące zakończenie wejście zatwierdzenie niepowodzenie",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "znacznik czasu zegar ustawienia regionalne system przeglądarka system operacyjny 12 godzinny 24 godzinny",
@@ -23453,14 +23255,6 @@
   "f2c2d92538d121a6": "Niepowodzenie",
   "615d2fdc0a93bb24": "Obudzony",
   "3289313a9cc92802": "Gotowe",
-  "f737517f7be2a8ec": "Wymaga",
-  "eab3fd4279e99419": "Prośba",
-  "1608dbbddc22cddb": "Limit",
-  "5bf688f08bf7780d": "Start",
-  "0964e9719da624f0": "Czeka",
-  "f4b056615cc773a2": "Łączy",
-  "e5b800e0d4b49627": "Offline",
-  "f99789117147adb3": "Merge",
   "915c92ecde05b381": "Oczekujące",
   "231c9f85d96ddef0": ["Zgłoszenie ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -25753,6 +25547,342 @@
   "d474542c17ada902": "Dodaj nadpisanie",
   "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
   "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
+  "8d152cc8a5489b5d": "Wartość",
+  "9f42ea1a264a99bd": [
+    "Otwarto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Zamknięto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Zaktualizowano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Żądanie ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "zapytano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "odpowiedziano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "przez ciebie, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "przez ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · uruchomiono ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "945d51eefb352167": "Gość wysłał wiadomość do tego wątku. Przejrzyj ją, zanim uśpisz wątek.",
+  "1e7db752035af50b": "Ten wątek wciąż rozpoczyna turę. Spróbuj ponownie, gdy będzie działał.",
+  "b952fbb801c799b7": "Zamknij",
+  "3d4f552f2b9dab67": [
+    "Otwarte poniżej: ",
+    ["open"],
+    " z ",
+    ["total"],
+    ", ",
+    ["review"],
+    " oczekuje na sprawdzenie"
+  ],
+  "d46359963e99038c": "Inne zadania",
+  "4175c0ccde2c5196": [["machine"], " +", ["count"]],
+  "05fdb2e995bea0e3": "Offline",
+  "f2ce694ffd7f5719": "Zgoda",
+  "2f7cee7519630fea": "Wejście",
+  "a7542c6fe9976650": "Działa",
+  "fe07ba6ae0a25865": "Błąd",
+  "bcde0d717ba291f6": "Gotowe",
+  "fe9f048043973ae1": "Skrót bota jest niedostępny",
+  "b041322ef466203a": [
+    "Skrót ",
+    ["shortcut"],
+    " jest już używany przez inną aplikację, więc nie udało się zarejestrować globalnego skrótu bota."
+  ],
+  "1f63cee36e1e7e39": ["Could not read token usage from ", ["machines"], "."],
+  "9b3d816c3d485fa9": "Last sync",
+  "5903dd8a647ddb91": "Ostatnie sprawdzenie",
+  "a99e1a2c1c047ace": "Automatyczne przełączanie",
+  "0a16b2984770bd43": "Automatyczny powrót",
+  "b447d6cc43e835b5": "Wł.",
+  "30090ddf6ea5fb94": [["schedules"], " tasks · ", ["queued"], " queued"],
+  "3cd0c3ec69c24550": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " zadanie"],
+        "few": [["count"], " zadania"],
+        "many": [["count"], " zadań"],
+        "other": [["count"], " zadań"]
+      }
+    ]
+  ],
+  "d5235a244d6cd4fc": "Kopia w Git",
+  "8f761dd2e82d6d3d": "Synchronizowanie…",
+  "ea9332c4741b2afe": "Sync now",
+  "08b6c2cfe79acd94": "Przenoszenie…",
+  "d25399ea863f2f44": "Wróć na główne",
+  "660c4433182003c4": "Przenieś na zapas",
+  "210fab48f4168aeb": "Uruchom bota tutaj",
+  "da1703dc4609dc83": "Take over now",
+  "84eddb719f2b00f1": [
+    "Brak połączenia z ",
+    ["peer"],
+    ". Uruchomić bota na tym urządzeniu od razu?"
+  ],
+  "22e97d8bb1117d22": "Tak, przejmij",
+  "30d111e6141aea1d": "Zatrzymać synchronizację tych dwóch urządzeń? Rozmowy i pliki bota pozostaną zapisane na obu.",
+  "821f9ba51ec7d31d": "Tak, rozłącz",
+  "7f31d61ae024495d": "Rozłącz synchronizację",
+  "2f22e7fee6a141bb": "Przenoszenie bota…",
+  "b0ceba684dd0ca6e": "Sync off",
+  "080b48a0da16ef4a": "Auto-przełączanie wył.",
+  "bad2f5d7a7d04215": "Tylko ręcznie",
+  "547227b3c4ad4285": "Sprawdzanie stanu…",
+  "6469a8d84e55429a": "Urządzenie bota offline",
+  "189e06a041cdd287": "Zapasowe offline",
+  "b0203afe55499e3f": "Sync error",
+  "238838387c58558a": "Czeka na 1. sync",
+  "eb63630570d8e976": "Opóźniona sync",
+  "c051d4444f5bee35": "Zapas gotowy",
+  "2ab237276a869ef6": "Nie udało się wczytać połączonych urządzeń. Spróbuj ponownie za chwilę.",
+  "5601c028b528ca69": "Nie udało się włączyć synchronizacji bota. Spróbuj ponownie za chwilę.",
+  "334fe3e1be7f53fa": "Nie można teraz zsynchronizować. Spróbuj ponownie za chwilę.",
+  "91764684b44c2741": "Nie udało się przenieść bota na drugie urządzenie. Spróbuj ponownie za chwilę.",
+  "dfe92c2c7d806996": "Nie udało się rozłączyć synchronizacji bota. Spróbuj ponownie za chwilę.",
+  "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
+  "8410eb115c951536": "Sync bota i auto-przełączanie",
+  "2c7b6af6b9d5f667": "Drugie urządzenie",
+  "c403e9f762b2ea60": "Teraz",
+  "5f67f000cbe681a0": [
+    "Rozmowy i pliki są już synchronizowane z ",
+    ["peer"],
+    ", ale automatyczne przełączanie jest nadal wyłączone."
+  ],
+  "034e29d2545755d8": "Synchronizacja plików działa, ale automatyczne przełączanie jest nadal wyłączone.",
+  "887a2f10ee1297a1": "Tylko to urządzenie uruchamia bota. Połącz drugie, aby działał dalej, gdy to przejdzie offline.",
+  "e3f5f20507d12c51": "Włączenie synchronizacji bota wymaga uprawnień zarządzania dostępem na tym urządzeniu.",
+  "48a269e7928b1440": "Checking linked machines…",
+  "def4100bda2037b7": "Żadne inne urządzenie nie jest jeszcze gotowe. Połącz zaktualizowane urządzenie z pełnym dostępem w ustawieniach Połączeń.",
+  "75c58e4a8aa804d5": "Open Connections settings",
+  "edc4ac743d6aaf49": "Skonfiguruj auto-przełączanie",
+  "6b2ac7cff9afc42b": "Skonfiguruj sync i auto-przełączanie",
+  "b2492052e7cdc353": "Nic się nie zmieni, dopóki nie klikniesz przycisku poniżej.",
+  "2e0232ed060b89c5": "Synchronizuje pliki",
+  "b14ab312d01d5aac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " niedostępne urządzenie"],
+        "few": [["count"], " niedostępne urządzenia"],
+        "many": [["count"], " niedostępnych urządzeń"],
+        "other": [["count"], " niedostępnych urządzeń"]
+      }
+    ]
+  ],
+  "853a90c90009a18c": "Które urządzenie zwykle uruchamia bota?",
+  "03a3717f556955ec": "Zwykle uruchamia bota",
+  "450088733217b2e1": "Przejmuje pracę, gdy drugie się zatrzyma",
+  "61fdb22f0fdb9d95": "Działanie po włączeniu",
+  "7291799270b261d1": "Automatycznie przejmuj po utracie połączenia",
+  "3c284adce071af66": "Automatycznie wracaj na główne urządzenie",
+  "d178e9aa925f86a6": "Przenosi bota z powrotem, gdy główne urządzenie wróci online i się zsynchronizuje.",
+  "3af9e04b5ebdc1b4": "Regularnie kopiuj folder bota do Git",
+  "0049499eae60bfab": "Automatycznie wysyła nowe commity z folderu bota do zdalnego repozytorium.",
+  "3a9d9e3ceb1a5c3d": "Włączanie…",
+  "0cb84aad66158a0a": "Włącz auto-przełączanie",
+  "dd877f9a224c6fcd": "Włącz sync i auto-przełączanie",
+  "08523e5b0d743830": "Przenoszenie bota na drugie urządzenie. Poczekaj chwilę na synchronizację rozmów i zadań.",
+  "78b7f067e87d4aa4": ["Sprawdzanie z ", ["peer"], ", które urządzenie ma uruchamiać bota."],
+  "410ed985a013d419": [
+    "Brak połączenia z ",
+    ["peer"],
+    ". To urządzenie nadal uruchamia bota, a zmiany zsynchronizują się po powrocie połączenia."
+  ],
+  "1032bf82a052dfa3": [
+    "Brak połączenia z ",
+    ["peer"],
+    ". To urządzenie przejmie bota automatycznie, jeśli rozłączenie się utrzyma."
+  ],
+  "27cc65c2074b822c": [
+    "Brak połączenia z ",
+    ["peer"],
+    ". Auto-przełączanie jest wyłączone, więc użyj przycisku poniżej, aby przejąć bota."
+  ],
+  "fdb05c0c0c8d2714": ["Błąd synchronizacji: ", ["error"]],
+  "7f0726b16bb1478a": [
+    "To urządzenie uruchamia bota zamiast ",
+    ["preferred"],
+    ". Wróci automatycznie, gdy ",
+    ["preferred"],
+    " połączy się i zsynchronizuje."
+  ],
+  "62754cbb56cad294": [
+    "To urządzenie uruchamia bota zamiast ",
+    ["preferred"],
+    ". Przenieś bota z powrotem poniżej, gdy ",
+    ["preferred"],
+    " będzie gotowe."
+  ],
+  "39fa9e6eb89d595c": "Oba urządzenia zmieniły się offline. Następna synchronizacja je połączy i zachowa kopię zapasową.",
+  "bff4441424c7486b": ["Oczekiwanie na zakończenie pierwszej synchronizacji z ", ["peer"], "."],
+  "8212b9261530777f": "Synchronizacja trwa dłużej niż zwykle. Spróbuj zsynchronizować teraz.",
+  "403d80f8737f50e0": "Synchronizacja działa, ale automatyczne przełączanie jest wyłączone. Możesz przenieść bota ręcznie poniżej.",
+  "22bbdbb309f253fb": "Przekazywanie do drugiego urządzenia…",
+  "2c4856224e76caea": "Przejęło bota podczas nieobecności głównego urządzenia.",
+  "878509cd97dfa039": "Sprawdzanie połączenia przed wznowieniem zaplanowanych zadań.",
+  "fc56fa9db533edc0": "To urządzenie uruchamia teraz Twojego bota.",
+  "891531e308b53a69": "Nie można teraz połączyć się z tym urządzeniem.",
+  "8162ef9821738cb6": "Uruchamia teraz Twojego bota · Połączono.",
+  "996366c1f7a60514": "Przygotowanie do uruchomienia bota…",
+  "1dff058b0a56b966": "Gotowe przejąć pracę, jeśli drugie urządzenie się zatrzyma.",
+  "0107cd5a13e28aa6": "Zsynchronizowane i oczekuje (tylko ręczne przełączanie).",
+  "eab6208837a8308e": "Teraz offline. Nie może przejąć pracy przed ponownym połączeniem.",
+  "3a551a6bdf5f940a": "Połączono ponownie · Gotowe odzyskać bota.",
+  "ca9781a771aa94c1": "Gotowe przejąć pracę, jeśli to urządzenie się zatrzyma · Połączono.",
+  "2bef906499327c40": "Zsynchronizowane i oczekuje · Połączono.",
+  "65f4e5fac7c82553": "Bot działa teraz",
+  "56d300c474f0ae16": "Główne urządzenie",
+  "dfcf31bf4aa6b7f3": "Urządzenie zapasowe",
+  "febe91cda88b4b68": [
+    "Jeśli aktywne urządzenie nie odpowiada przez ",
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [["minutes"], " minutę"],
+        "few": [["minutes"], " minuty"],
+        "many": [["minutes"], " minut"],
+        "other": [["minutes"], " minuty"]
+      }
+    ],
+    ", drugie urządzenie przejmuje bota."
+  ],
+  "ed9c6189ff8d6500": [
+    "Jeśli aktywne urządzenie nie odpowiada przez ",
+    ["seconds"],
+    " s, drugie urządzenie przejmuje bota."
+  ],
+  "ce932b2eeb714547": "Wył. (tylko ręcznie)",
+  "2ec1ba5167604022": ["Wł. (po ", ["minutes"], " min offline)"],
+  "d73ef1bb42029ae4": ["Wł. (po ", ["seconds"], " s offline)"],
+  "2efe69857fe01cd0": "Nie udało się zamknąć zadań.",
+  "7e9a39a24c86c620": "Nie udało się zamknąć zadania.",
+  "7bf3de04eeab472b": ["Ukończono: ", ["count"]],
+  "5058aa377648d306": [["seconds"], "s ago"],
+  "8764ad5f9410d0e3": [["minutes"], "m ago"],
+  "6c5b2e15fa6344de": [["hours"], "h ago"],
+  "8d49d0f775e5de4d": "Wymaga pełnego dostępu",
+  "f5597a1137d32a3f": "Połączenie wygasło",
+  "98cd8d47ed1aaae6": "Teraz offline",
+  "5a9d3d2bbacd2454": "Wymaga aktualizacji T3 Code",
+  "ec13cdc4890aec29": "Bot nieskonfigurowany",
+  "6fecad02ee1919b1": "Połączone z innym urządzeniem",
+  "f737517f7be2a8ec": "Wymaga",
+  "eab3fd4279e99419": "Prośba",
+  "1608dbbddc22cddb": "Limit",
+  "5bf688f08bf7780d": "Start",
+  "0964e9719da624f0": "Czeka",
+  "f4b056615cc773a2": "Łączy",
+  "e5b800e0d4b49627": "Offline",
+  "f99789117147adb3": "Merge",
   "af5e130a92634d3d": "Bot czeka na Ciebie. Jego prośba jest wśród kroków.",
   "36d7b7ccc946d61e": "Pokaż wszystkie kroki",
   "6c9d758466296e19": "Odświeżanie etykiet stanu",

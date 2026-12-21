@@ -180,6 +180,7 @@ import {
   useBotQuestionAnswers,
   useBotQuestions,
 } from "./BotQuestions";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { BotTokenUsagePage } from "./BotTokenUsagePage";
 import { closeMobileBotTodos, useBotTodos } from "./botTodoClose";
 import { requestMobileBotTodoDelete } from "./botTodoDelete";
@@ -2270,11 +2271,14 @@ function ThreadAgentRow(props: {
 
 function WorkingFor(props: { readonly startedAt: string | null }) {
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const startedAtMs = props.startedAt === null ? null : Date.parse(props.startedAt);
   const nowMs = useVisibleElapsedClock(startedAtMs);
   if (startedAtMs === null) return null;
   return (
-    <ElapsedLabel>{formatLiveDuration(Math.max(0, nowMs - startedAtMs), messages)}</ElapsedLabel>
+    <ElapsedLabel>
+      {formatLiveDuration(Math.max(0, nowMs - startedAtMs), messages, locale)}
+    </ElapsedLabel>
   );
 }
 
@@ -2734,6 +2738,7 @@ function BotLiveStatusSection(props: {
   const { botShell, botRef } = props;
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const navigation = useNavigation();
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const unsnoozeThread = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
@@ -2756,7 +2761,7 @@ function BotLiveStatusSection(props: {
   const { background } = splitPendingBackgroundWork(tasks, messages);
   const hasDelivery = hasAnyThreadDeliveryStatus(botShell?.deliveryStatus);
   const goalPresentation =
-    botShell?.goal != null ? presentProviderGoal(botShell.goal, working, messages) : null;
+    botShell?.goal != null ? presentProviderGoal(botShell.goal, working, messages, locale) : null;
 
   const [nowIso] = useState(() => new Date().toISOString());
   const snoozed = botShell !== null && effectiveSnoozed(botShell, { now: nowIso });

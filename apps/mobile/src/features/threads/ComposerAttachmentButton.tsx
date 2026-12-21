@@ -19,6 +19,7 @@ const MODEL_SETTINGS_MENU_ACTION: MenuAction = {
   title: msg("Model & reasoning"),
   image: "slider.horizontal.3",
 };
+const SECRET_MENU_ACTION: MenuAction = { id: "secret", title: msg("Add Secret"), image: "lock" };
 
 export function ComposerAttachmentButton(props: {
   readonly disabled?: boolean;
@@ -28,6 +29,8 @@ export function ComposerAttachmentButton(props: {
   readonly onPickMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickFiles?: () => Promise<void>;
   readonly onOpenModelSettings?: () => void;
+  /** Present when the environment can keep a key out of chat. */
+  readonly onAddSecret?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -56,6 +59,7 @@ export function ComposerAttachmentButton(props: {
     ...MEDIA_MENU_ACTIONS,
     ...(props.supportsFiles && props.onPickFiles ? [FILES_MENU_ACTION] : []),
     ...(props.onOpenModelSettings ? [MODEL_SETTINGS_MENU_ACTION] : []),
+    ...(props.onAddSecret ? [SECRET_MENU_ACTION] : []),
   ];
 
   return (
@@ -85,6 +89,8 @@ export function ComposerAttachmentButton(props: {
               void props.onPickFiles?.();
             } else if (nativeEvent.event === "model-settings") {
               props.onOpenModelSettings?.();
+            } else if (nativeEvent.event === "secret") {
+              props.onAddSecret?.();
             }
           }}
         >

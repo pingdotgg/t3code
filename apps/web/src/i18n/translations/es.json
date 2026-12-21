@@ -3663,10 +3663,6 @@
   "b194c0c461e28712": ["Comentarios enviados a OpenAI.\n\nID del hilo: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["No se pudieron enviar los comentarios a OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Se produjo un error.",
-  "7c3356f5c9b20257": "<1 min",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " d"],
   "99176868269d7231": "Más",
   "768276567a03861e": "Resolver",
   "9d8419ae066f8832": "Reordenar",
@@ -7764,16 +7760,6 @@
   "b89d7e6572690055": "Abrir una vista",
   "2793dc72905c1a3f": "Abrir el navegador en un perfil",
   "59e0c9a6a91c48b9": ["Cerrar ", ["title"]],
-  "b952fbb801c799b7": "Cerrar",
-  "3d4f552f2b9dab67": [
-    "Abiertas debajo: ",
-    ["open"],
-    " de ",
-    ["total"],
-    ", ",
-    ["review"],
-    " pendientes de revisión"
-  ],
   "6e4a986b9b073dd8": ["Activar sonido de ", ["title"]],
   "95a2c55a4faf398d": ["Silenciar ", ["title"]],
   "875970433cb2726c": "Nombre de la pestaña del dispositivo",
@@ -7991,14 +7977,6 @@
   "abfca5724188e907": "En curso",
   "738ac7479292dfc6": "Pospuestos",
   "663f4b255cfd45d7": "Resueltos",
-  "d46359963e99038c": "Otras tareas",
-  "4175c0ccde2c5196": [["machine"], " +", ["count"]],
-  "05fdb2e995bea0e3": "Offline",
-  "f2ce694ffd7f5719": "Aprobación",
-  "2f7cee7519630fea": "Entrada",
-  "a7542c6fe9976650": "En curso",
-  "fe07ba6ae0a25865": "Falló",
-  "bcde0d717ba291f6": "Listo",
   "3fa8f2db539948b2": "Cargando",
   "b655b62eded46c1a": "No se pudieron cargar los hilos anteriores. Reintentar",
   "08ff4b5e32bc46b8": "No hay proyectos que coincidan.",
@@ -9426,6 +9404,11 @@
   "984c25ffcae69300": "Añadir backend",
   "08570ee0982df89d": "Emparejando...",
   "3bbae7c96b6cbfc3": "Abrir app",
+  "b2df1f5aabfaddb7": "Añadir al mensaje",
+  "27418c5d14b935cf": "Usa letras, dígitos y guiones bajos, empezando por una letra o un guion bajo.",
+  "706af922fb7e59d9": "Este mensaje ya tiene una clave con ese nombre.",
+  "cabc718fa1a5c436": "Valor",
+  "34aabf4a37fed1e5": "Añadir un secreto",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
@@ -9649,11 +9632,13 @@
   ],
   "a13e3bbafd7c8946": "Adjuntar archivos",
   "0ebf9046d78c81e0": "Adjuntar archivos o una carpeta",
+  "6b9a9acebe42c1e4": "Adjuntar",
+  "e5c66582b2bd9e12": "Adjuntar archivos o un secreto",
   "3e04fb123bbf31b4": "No se pudo guardar localmente el adjunto del borrador y puede perderse al navegar.",
   "81709882b9996586": "Adjuntar archivos",
-  "4b560e8031503fc3": "Adjuntar archivos o una carpeta",
   "5f1018e6ac1d0b37": "Archivos…",
   "5170ee5a3814cc69": "Carpeta…",
+  "faa1b39d65f7cb62": "Secreto…",
   "7f8baa751c911108": "Detalles del aviso",
   "40a8b4e2270637a2": ["Mostrar el título completo: ", ["title"]],
   "2deeb2e7526036bb": "Mostrar detalles del título",
@@ -10790,11 +10775,6 @@
   "de15a761c845d969": "Coincidencia anterior",
   "0a64b8e3c2f85eed": "Coincidencia siguiente",
   "a5c773ea160bd33a": "Cerrar búsqueda",
-  "fe9f048043973ae1": "Atajo del bot no disponible",
-  "b041322ef466203a": [
-    ["shortcut"],
-    " ya está en uso por otra app, por lo que no se pudo registrar el atajo global del bot."
-  ],
   "4a4f474fd09e90fd": ["Moviendo a ", ["machine"]],
   "735861fe5a3126ac": ["Continúa en ", ["machine"]],
   "54636ba8f7b5d514": "Este hilo se movió aquí a través de un vínculo limitado",
@@ -10815,7 +10795,6 @@
   "be370e07948a1bd6": ["Abrir en ", ["machine"]],
   "8b89c0dbe806dc05": ["No se pudo mover a ", ["machine"]],
   "54aa046892677e0e": "Volver a intentar",
-  "1f63cee36e1e7e39": ["Could not read token usage from ", ["machines"], "."],
   "ad21c43bec138cbf": ["No se pudo mover el hilo a ", ["machine"]],
   "eb1ec0903b8ed338": "Esta máquina no tiene máquinas vinculadas.",
   "36b67972144524cb": "Vincula una en Ajustes",
@@ -11529,6 +11508,7 @@
   "0eb20c05c6f7254f": "Se alcanzó el límite de adjuntos.",
   "ee0fa654072fd5eb": "El borrador rechazó este adjunto (duplicado o límite de adjuntos alcanzado).",
   "9b9e4718603d7ee4": "Cambiar el modelo de respuesta de este hilo",
+  "d081e3732b61a373": "Añadir una clave o contraseña, fuera del chat",
   "7622fc5f36567f48": "Hacer una pregunta aparte en un chat lateral nuevo",
   "fc03ea4f0b8998b7": "Igual que /side",
   "18617c48ad63b6fb": "Bifurcar desde la última respuesta",
@@ -12003,39 +11983,6 @@
   "15d0b952ce2b6cf7": "Gestionar túneles",
   "2851d4a61427a90d": "Te has quedado sin túneles (nos cuestan dinero).",
   "923433741e1c10a2": "Conectado",
-  "9b3d816c3d485fa9": "Last sync",
-  "5903dd8a647ddb91": "Última comprobación",
-  "a99e1a2c1c047ace": "Cambio automático",
-  "0a16b2984770bd43": "Regreso automático",
-  "b447d6cc43e835b5": "Activado",
-  "30090ddf6ea5fb94": [["schedules"], " tasks · ", ["queued"], " queued"],
-  "3cd0c3ec69c24550": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tarea"],
-        "other": [["count"], " tareas"]
-      }
-    ]
-  ],
-  "d5235a244d6cd4fc": "Respaldo Git",
-  "8f761dd2e82d6d3d": "Sincronizando…",
-  "ea9332c4741b2afe": "Sync now",
-  "08b6c2cfe79acd94": "Moviendo…",
-  "d25399ea863f2f44": "Volver al principal",
-  "660c4433182003c4": "Mover al respaldo",
-  "210fab48f4168aeb": "Ejecutar bot aquí",
-  "da1703dc4609dc83": "Take over now",
-  "84eddb719f2b00f1": [
-    "No se puede contactar con ",
-    ["peer"],
-    ". ¿Empezar a ejecutar el bot en este equipo ahora mismo?"
-  ],
-  "22e97d8bb1117d22": "Sí, tomar el relevo",
-  "30d111e6141aea1d": "¿Dejar de sincronizar estos dos equipos? Los chats y archivos del bot se conservarán en ambos.",
-  "821f9ba51ec7d31d": "Sí, desconectar",
-  "7f31d61ae024495d": "Desconectar sincronización",
   "55deb73d09aefc3a": "Esperando aprobación…",
   "54749e4dbf685fcb": "Reconectando…",
   "98d972592024c01a": "No se pudo abrir el enlace",
@@ -12308,115 +12255,6 @@
   "b4a42c255cfd77b7": "Texto de la alerta",
   "e17631514b1249e7": "Enviar",
   "abf353ad9fc0ef97": "Desconocido",
-  "2f22e7fee6a141bb": "Moviendo bot…",
-  "b0ceba684dd0ca6e": "Sync off",
-  "080b48a0da16ef4a": "Cambio auto. desactivado",
-  "bad2f5d7a7d04215": "Cambio manual",
-  "547227b3c4ad4285": "Comprobando estado…",
-  "6469a8d84e55429a": "Equipo del bot sin conexión",
-  "189e06a041cdd287": "Respaldo sin conexión",
-  "b0203afe55499e3f": "Sync error",
-  "238838387c58558a": "Primera sync pendiente",
-  "eb63630570d8e976": "Sync retrasada",
-  "c051d4444f5bee35": "Respaldo listo",
-  "2ab237276a869ef6": "No se pudieron cargar los equipos vinculados. Inténtalo de nuevo en un momento.",
-  "5601c028b528ca69": "No se pudo activar la sincronización del bot. Inténtalo de nuevo en un momento.",
-  "334fe3e1be7f53fa": "No se pudo sincronizar ahora. Inténtalo de nuevo en un momento.",
-  "91764684b44c2741": "No se pudo mover el bot al otro equipo. Inténtalo de nuevo en un momento.",
-  "dfe92c2c7d806996": "No se pudo desconectar la sincronización del bot. Inténtalo de nuevo en un momento.",
-  "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
-  "8410eb115c951536": "Sincronización y cambio automático",
-  "2c7b6af6b9d5f667": "Segundo equipo",
-  "c403e9f762b2ea60": "Ahora mismo",
-  "5f67f000cbe681a0": [
-    "Los chats y archivos ya se sincronizan con ",
-    ["peer"],
-    ", pero el cambio automático sigue desactivado."
-  ],
-  "034e29d2545755d8": "La sincronización de archivos está activa, pero el cambio automático sigue desactivado.",
-  "887a2f10ee1297a1": "Solo este equipo ejecuta el bot. Conecta un segundo equipo para que siga funcionando si este se desconecta.",
-  "e3f5f20507d12c51": "Necesitas permiso de gestión de acceso en este equipo para activar la sincronización del bot.",
-  "48a269e7928b1440": "Checking linked machines…",
-  "def4100bda2037b7": "Todavía no hay otro equipo listo. Vincula un equipo actualizado con acceso completo en Ajustes de conexiones.",
-  "75c58e4a8aa804d5": "Open Connections settings",
-  "edc4ac743d6aaf49": "Configurar cambio automático",
-  "6b2ac7cff9afc42b": "Configurar sincronización y cambio automático",
-  "b2492052e7cdc353": "Nada cambiará hasta que pulses el botón de abajo.",
-  "2e0232ed060b89c5": "Sincronizando archivos",
-  "b14ab312d01d5aac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " equipo no disponible"],
-        "other": [["count"], " equipos no disponibles"]
-      }
-    ]
-  ],
-  "853a90c90009a18c": "¿Qué equipo ejecuta el bot normalmente?",
-  "03a3717f556955ec": "Ejecuta el bot normalmente",
-  "450088733217b2e1": "Toma el relevo si el otro se detiene",
-  "61fdb22f0fdb9d95": "Qué hará al activarse",
-  "7291799270b261d1": "Tomar el relevo automáticamente si se desconecta",
-  "3c284adce071af66": "Volver automáticamente al equipo principal",
-  "d178e9aa925f86a6": "Devuelve el bot en cuanto el equipo principal vuelva a conectarse y se sincronice.",
-  "3af9e04b5ebdc1b4": "Respaldar la carpeta del bot en Git periódicamente",
-  "0049499eae60bfab": "Sube automáticamente los nuevos commits de la carpeta del bot a su repositorio remoto.",
-  "3a9d9e3ceb1a5c3d": "Activando…",
-  "0cb84aad66158a0a": "Activar cambio automático",
-  "dd877f9a224c6fcd": "Activar sincronización y cambio automático",
-  "08523e5b0d743830": "Moviendo el bot al otro equipo. Espera un momento mientras se sincronizan chats y horarios.",
-  "78b7f067e87d4aa4": ["Comprobando con ", ["peer"], " qué equipo debe ejecutar el bot."],
-  "410ed985a013d419": [
-    "No se puede contactar con ",
-    ["peer"],
-    ". Este equipo sigue ejecutando el bot y los cambios se sincronizarán al reconectarse."
-  ],
-  "1032bf82a052dfa3": [
-    "No se puede contactar con ",
-    ["peer"],
-    ". Este equipo tomará el relevo automáticamente si sigue desconectado."
-  ],
-  "27cc65c2074b822c": [
-    "No se puede contactar con ",
-    ["peer"],
-    ". El cambio automático está desactivado, así que usa el botón de abajo si quieres que este equipo tome el relevo."
-  ],
-  "fdb05c0c0c8d2714": ["Error de sincronización: ", ["error"]],
-  "7f0726b16bb1478a": [
-    "Este equipo ejecuta el bot en lugar de ",
-    ["preferred"],
-    ". Volverá automáticamente cuando ",
-    ["preferred"],
-    " se reconecte y se ponga al día."
-  ],
-  "62754cbb56cad294": [
-    "Este equipo ejecuta el bot en lugar de ",
-    ["preferred"],
-    ". Devuélvelo abajo cuando ",
-    ["preferred"],
-    " esté listo."
-  ],
-  "39fa9e6eb89d595c": "Ambos equipos cambiaron sin conexión. La próxima sincronización combinará todo y guardará una copia de respaldo.",
-  "bff4441424c7486b": ["Esperando a que termine la primera sincronización con ", ["peer"], "."],
-  "8212b9261530777f": "La sincronización tarda más de lo normal. Prueba a sincronizar ahora.",
-  "403d80f8737f50e0": "La sincronización está activa, pero el cambio automático está desactivado. Puedes mover el bot manualmente abajo.",
-  "22bbdbb309f253fb": "Pasando el bot al otro equipo…",
-  "2c4856224e76caea": "Tomó el relevo mientras el equipo principal no estaba.",
-  "878509cd97dfa039": "Comprobando la conexión antes de reanudar las tareas programadas.",
-  "fc56fa9db533edc0": "Este equipo está ejecutando tu bot ahora mismo.",
-  "891531e308b53a69": "No se puede contactar con este equipo ahora mismo.",
-  "8162ef9821738cb6": "Ejecutando tu bot ahora mismo · Conectado.",
-  "996366c1f7a60514": "Preparándose para ejecutar el bot…",
-  "1dff058b0a56b966": "Listo para tomar el relevo si el otro equipo se detiene.",
-  "0107cd5a13e28aa6": "Sincronizado y en espera (solo cambio manual).",
-  "eab6208837a8308e": "Sin conexión ahora. No puede tomar el relevo hasta que vuelva.",
-  "3a551a6bdf5f940a": "Reconectado · Listo para recuperar el bot.",
-  "ca9781a771aa94c1": "Listo para tomar el relevo si este equipo se detiene · Conectado.",
-  "2bef906499327c40": "Sincronizado y en espera · Conectado.",
-  "65f4e5fac7c82553": "Ejecutando bot ahora",
-  "56d300c474f0ae16": "Equipo principal",
-  "dfcf31bf4aa6b7f3": "Equipo de respaldo",
   "0765135698602fa1": "Latitud",
   "36a71e4aa21e0b7a": "Longitud",
   "90487122b9954f87": "Ubicación predefinida",
@@ -17007,28 +16845,6 @@
   "b29f24537a1881ef": "Orígenes de dispositivos",
   "9c72ac25f8113732": "Disponible",
   "9cc5b1693651040e": "No disponible",
-  "febe91cda88b4b68": [
-    "Si el equipo activo no responde durante ",
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [["minutes"], " minuto"],
-        "other": [["minutes"], " minutos"]
-      }
-    ],
-    ", el otro equipo toma el relevo."
-  ],
-  "ed9c6189ff8d6500": [
-    "Si el equipo activo no responde durante ",
-    ["seconds"],
-    " segundos, el otro equipo toma el relevo."
-  ],
-  "ce932b2eeb714547": "Desactivado (solo manual)",
-  "2ec1ba5167604022": ["Activado (tras ", ["minutes"], " min sin conexión)"],
-  "d73ef1bb42029ae4": ["Activado (tras ", ["seconds"], " s sin conexión)"],
-  "2efe69857fe01cd0": "No se pudieron cerrar las tareas.",
-  "7e9a39a24c86c620": "No se pudo cerrar la tarea.",
   "e8f6b55327ac71ed": [["source"], ": ", ["platform"], " disponible"],
   "2644167696e563e0": [["source"], ": ", ["platform"], " no disponible"],
   "28ae40441a7b3ab3": [["platform"], " disponible en algunos"],
@@ -17048,7 +16864,6 @@
   "2cf70b56d2730517": "Copiar ID de traza completo",
   "9af1bc483925f286": ["Contraer ", ["name"]],
   "5ea671b718c8311f": ["Expandir ", ["name"]],
-  "7bf3de04eeab472b": [["count"], " completadas"],
   "c46e85ad555813b3": "No se encontraron procesos descendientes activos.",
   "37ebcf30468d3996": ["Proceso raíz ", ["name"]],
   "cbff403bb81f8934": ["Proceso hijo ", ["name"]],
@@ -19256,15 +19071,6 @@
   "1782dacf498be3dc": "Convenciones del repositorio",
   "06365705636b0fb8": "Conventional Commits",
   "f9f3f5a213e56730": "Nunca",
-  "5058aa377648d306": [["seconds"], "s ago"],
-  "8764ad5f9410d0e3": [["minutes"], "m ago"],
-  "6c5b2e15fa6344de": [["hours"], "h ago"],
-  "8d49d0f775e5de4d": "Requiere acceso completo",
-  "f5597a1137d32a3f": "Enlace caducado",
-  "98cd8d47ed1aaae6": "Sin conexión ahora",
-  "5a9d3d2bbacd2454": "Requiere actualizar T3 Code",
-  "ec13cdc4890aec29": "Bot sin configurar",
-  "6fecad02ee1919b1": "Vinculado con otro equipo",
   "747a2a601e144c99": "Modelo de generación de texto",
   "a0eb7688cfcce321": "Modelo de escritura para el control de versiones",
   "efc2eb36edee473b": "Heredar",
@@ -19386,6 +19192,7 @@
   "8093a166374c3111": "Animaciones de paneles",
   "4289aa2fe13992f5": "Idioma",
   "3ac964c639e5b2de": "Formato de hora",
+  "652e3e4292197762": "Solo cuando un hilo te necesita",
   "6a994710fa6038b8": "Notificaciones en la app",
   "34e6a30e96e3a25c": "Agrupación de proyectos",
   "c1ad7ceaf68ebad5": "Orden de proyectos",
@@ -19565,6 +19372,7 @@
   "7c0512387c3a42ea": "Estable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Última",
+  "80a5a5cada75eaa6": "Aprobaciones, preguntas y fallos. Los turnos terminados no avisan.",
   "cbf6a6bbc17e75e1": "Muestra un aviso cuando otro hilo termina, falla o necesita una respuesta o aprobación mientras la app está en primer plano.",
   "83ca942c7163904f": "Combina los repositorios coincidentes de distintos entornos.",
   "609da998ca13521e": "Orden de los proyectos en el selector de la barra lateral y en la paleta de comandos.",
@@ -21525,6 +21333,7 @@
   "6481013eafb34fdb": "pull request inactividad resolución automática fusionar cerrar barra lateral",
   "f1c5283ef348ebb4": "hilo tiempo de espera actividad barra lateral",
   "06fc34ffaa476b64": "notificación sonido alerta finalización respuesta aprobación escritorio",
+  "0aa70bdc67e51816": "notificación sonido silencio finalización terminado aprobación respuesta fallo",
   "e53926e46882fb86": "notificación aviso emergente finalización respuesta aprobación error",
   "5ac8ffe5a0115823": "locale traducción english inglés deutsch alemán español spanish français francés português portugués brasil brasileño chino 中文 japonés 日本語 coreano 한국어 ruso русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "marca de tiempo reloj configuración regional sistema navegador so 12 horas 24 horas",
@@ -21833,14 +21642,6 @@
   "f2c2d92538d121a6": "Falló",
   "615d2fdc0a93bb24": "Reactivado",
   "3289313a9cc92802": "Hecho",
-  "f737517f7be2a8ec": "Te necesita",
-  "eab3fd4279e99419": "Solicitud",
-  "1608dbbddc22cddb": "Límite",
-  "5bf688f08bf7780d": "Iniciando",
-  "0964e9719da624f0": "Esperando",
-  "f4b056615cc773a2": "Conectando",
-  "e5b800e0d4b49627": "Sin conexión",
-  "f99789117147adb3": "Fusión",
   "915c92ecde05b381": "Pendiente",
   "231c9f85d96ddef0": ["Incidencia ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -24051,6 +23852,335 @@
   "d474542c17ada902": "Añadir anulación",
   "8077d6efcae6cf94": "Cargando issues",
   "cd87cdd348f8dc82": "No se pudieron cargar las issues",
+  "8d152cc8a5489b5d": "Valor",
+  "9f42ea1a264a99bd": [
+    "Abierto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Cerrado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Actualizado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Solicitado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "preguntado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "respondido ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "por ti, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "por ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · iniciado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "945d51eefb352167": "Un invitado envió un mensaje a este hilo. Revísalo antes de posponer el hilo.",
+  "1e7db752035af50b": "Este hilo aún está iniciando un turno. Vuelve a intentarlo cuando esté en ejecución.",
+  "b952fbb801c799b7": "Cerrar",
+  "3d4f552f2b9dab67": [
+    "Abiertas debajo: ",
+    ["open"],
+    " de ",
+    ["total"],
+    ", ",
+    ["review"],
+    " pendientes de revisión"
+  ],
+  "d46359963e99038c": "Otras tareas",
+  "4175c0ccde2c5196": [["machine"], " +", ["count"]],
+  "05fdb2e995bea0e3": "Offline",
+  "f2ce694ffd7f5719": "Aprobación",
+  "2f7cee7519630fea": "Entrada",
+  "a7542c6fe9976650": "En curso",
+  "fe07ba6ae0a25865": "Falló",
+  "bcde0d717ba291f6": "Listo",
+  "fe9f048043973ae1": "Atajo del bot no disponible",
+  "b041322ef466203a": [
+    ["shortcut"],
+    " ya está en uso por otra app, por lo que no se pudo registrar el atajo global del bot."
+  ],
+  "1f63cee36e1e7e39": ["Could not read token usage from ", ["machines"], "."],
+  "9b3d816c3d485fa9": "Last sync",
+  "5903dd8a647ddb91": "Última comprobación",
+  "a99e1a2c1c047ace": "Cambio automático",
+  "0a16b2984770bd43": "Regreso automático",
+  "b447d6cc43e835b5": "Activado",
+  "30090ddf6ea5fb94": [["schedules"], " tasks · ", ["queued"], " queued"],
+  "3cd0c3ec69c24550": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tarea"],
+        "other": [["count"], " tareas"]
+      }
+    ]
+  ],
+  "d5235a244d6cd4fc": "Respaldo Git",
+  "8f761dd2e82d6d3d": "Sincronizando…",
+  "ea9332c4741b2afe": "Sync now",
+  "08b6c2cfe79acd94": "Moviendo…",
+  "d25399ea863f2f44": "Volver al principal",
+  "660c4433182003c4": "Mover al respaldo",
+  "210fab48f4168aeb": "Ejecutar bot aquí",
+  "da1703dc4609dc83": "Take over now",
+  "84eddb719f2b00f1": [
+    "No se puede contactar con ",
+    ["peer"],
+    ". ¿Empezar a ejecutar el bot en este equipo ahora mismo?"
+  ],
+  "22e97d8bb1117d22": "Sí, tomar el relevo",
+  "30d111e6141aea1d": "¿Dejar de sincronizar estos dos equipos? Los chats y archivos del bot se conservarán en ambos.",
+  "821f9ba51ec7d31d": "Sí, desconectar",
+  "7f31d61ae024495d": "Desconectar sincronización",
+  "2f22e7fee6a141bb": "Moviendo bot…",
+  "b0ceba684dd0ca6e": "Sync off",
+  "080b48a0da16ef4a": "Cambio auto. desactivado",
+  "bad2f5d7a7d04215": "Cambio manual",
+  "547227b3c4ad4285": "Comprobando estado…",
+  "6469a8d84e55429a": "Equipo del bot sin conexión",
+  "189e06a041cdd287": "Respaldo sin conexión",
+  "b0203afe55499e3f": "Sync error",
+  "238838387c58558a": "Primera sync pendiente",
+  "eb63630570d8e976": "Sync retrasada",
+  "c051d4444f5bee35": "Respaldo listo",
+  "2ab237276a869ef6": "No se pudieron cargar los equipos vinculados. Inténtalo de nuevo en un momento.",
+  "5601c028b528ca69": "No se pudo activar la sincronización del bot. Inténtalo de nuevo en un momento.",
+  "334fe3e1be7f53fa": "No se pudo sincronizar ahora. Inténtalo de nuevo en un momento.",
+  "91764684b44c2741": "No se pudo mover el bot al otro equipo. Inténtalo de nuevo en un momento.",
+  "dfe92c2c7d806996": "No se pudo desconectar la sincronización del bot. Inténtalo de nuevo en un momento.",
+  "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
+  "8410eb115c951536": "Sincronización y cambio automático",
+  "2c7b6af6b9d5f667": "Segundo equipo",
+  "c403e9f762b2ea60": "Ahora mismo",
+  "5f67f000cbe681a0": [
+    "Los chats y archivos ya se sincronizan con ",
+    ["peer"],
+    ", pero el cambio automático sigue desactivado."
+  ],
+  "034e29d2545755d8": "La sincronización de archivos está activa, pero el cambio automático sigue desactivado.",
+  "887a2f10ee1297a1": "Solo este equipo ejecuta el bot. Conecta un segundo equipo para que siga funcionando si este se desconecta.",
+  "e3f5f20507d12c51": "Necesitas permiso de gestión de acceso en este equipo para activar la sincronización del bot.",
+  "48a269e7928b1440": "Checking linked machines…",
+  "def4100bda2037b7": "Todavía no hay otro equipo listo. Vincula un equipo actualizado con acceso completo en Ajustes de conexiones.",
+  "75c58e4a8aa804d5": "Open Connections settings",
+  "edc4ac743d6aaf49": "Configurar cambio automático",
+  "6b2ac7cff9afc42b": "Configurar sincronización y cambio automático",
+  "b2492052e7cdc353": "Nada cambiará hasta que pulses el botón de abajo.",
+  "2e0232ed060b89c5": "Sincronizando archivos",
+  "b14ab312d01d5aac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " equipo no disponible"],
+        "other": [["count"], " equipos no disponibles"]
+      }
+    ]
+  ],
+  "853a90c90009a18c": "¿Qué equipo ejecuta el bot normalmente?",
+  "03a3717f556955ec": "Ejecuta el bot normalmente",
+  "450088733217b2e1": "Toma el relevo si el otro se detiene",
+  "61fdb22f0fdb9d95": "Qué hará al activarse",
+  "7291799270b261d1": "Tomar el relevo automáticamente si se desconecta",
+  "3c284adce071af66": "Volver automáticamente al equipo principal",
+  "d178e9aa925f86a6": "Devuelve el bot en cuanto el equipo principal vuelva a conectarse y se sincronice.",
+  "3af9e04b5ebdc1b4": "Respaldar la carpeta del bot en Git periódicamente",
+  "0049499eae60bfab": "Sube automáticamente los nuevos commits de la carpeta del bot a su repositorio remoto.",
+  "3a9d9e3ceb1a5c3d": "Activando…",
+  "0cb84aad66158a0a": "Activar cambio automático",
+  "dd877f9a224c6fcd": "Activar sincronización y cambio automático",
+  "08523e5b0d743830": "Moviendo el bot al otro equipo. Espera un momento mientras se sincronizan chats y horarios.",
+  "78b7f067e87d4aa4": ["Comprobando con ", ["peer"], " qué equipo debe ejecutar el bot."],
+  "410ed985a013d419": [
+    "No se puede contactar con ",
+    ["peer"],
+    ". Este equipo sigue ejecutando el bot y los cambios se sincronizarán al reconectarse."
+  ],
+  "1032bf82a052dfa3": [
+    "No se puede contactar con ",
+    ["peer"],
+    ". Este equipo tomará el relevo automáticamente si sigue desconectado."
+  ],
+  "27cc65c2074b822c": [
+    "No se puede contactar con ",
+    ["peer"],
+    ". El cambio automático está desactivado, así que usa el botón de abajo si quieres que este equipo tome el relevo."
+  ],
+  "fdb05c0c0c8d2714": ["Error de sincronización: ", ["error"]],
+  "7f0726b16bb1478a": [
+    "Este equipo ejecuta el bot en lugar de ",
+    ["preferred"],
+    ". Volverá automáticamente cuando ",
+    ["preferred"],
+    " se reconecte y se ponga al día."
+  ],
+  "62754cbb56cad294": [
+    "Este equipo ejecuta el bot en lugar de ",
+    ["preferred"],
+    ". Devuélvelo abajo cuando ",
+    ["preferred"],
+    " esté listo."
+  ],
+  "39fa9e6eb89d595c": "Ambos equipos cambiaron sin conexión. La próxima sincronización combinará todo y guardará una copia de respaldo.",
+  "bff4441424c7486b": ["Esperando a que termine la primera sincronización con ", ["peer"], "."],
+  "8212b9261530777f": "La sincronización tarda más de lo normal. Prueba a sincronizar ahora.",
+  "403d80f8737f50e0": "La sincronización está activa, pero el cambio automático está desactivado. Puedes mover el bot manualmente abajo.",
+  "22bbdbb309f253fb": "Pasando el bot al otro equipo…",
+  "2c4856224e76caea": "Tomó el relevo mientras el equipo principal no estaba.",
+  "878509cd97dfa039": "Comprobando la conexión antes de reanudar las tareas programadas.",
+  "fc56fa9db533edc0": "Este equipo está ejecutando tu bot ahora mismo.",
+  "891531e308b53a69": "No se puede contactar con este equipo ahora mismo.",
+  "8162ef9821738cb6": "Ejecutando tu bot ahora mismo · Conectado.",
+  "996366c1f7a60514": "Preparándose para ejecutar el bot…",
+  "1dff058b0a56b966": "Listo para tomar el relevo si el otro equipo se detiene.",
+  "0107cd5a13e28aa6": "Sincronizado y en espera (solo cambio manual).",
+  "eab6208837a8308e": "Sin conexión ahora. No puede tomar el relevo hasta que vuelva.",
+  "3a551a6bdf5f940a": "Reconectado · Listo para recuperar el bot.",
+  "ca9781a771aa94c1": "Listo para tomar el relevo si este equipo se detiene · Conectado.",
+  "2bef906499327c40": "Sincronizado y en espera · Conectado.",
+  "65f4e5fac7c82553": "Ejecutando bot ahora",
+  "56d300c474f0ae16": "Equipo principal",
+  "dfcf31bf4aa6b7f3": "Equipo de respaldo",
+  "febe91cda88b4b68": [
+    "Si el equipo activo no responde durante ",
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [["minutes"], " minuto"],
+        "other": [["minutes"], " minutos"]
+      }
+    ],
+    ", el otro equipo toma el relevo."
+  ],
+  "ed9c6189ff8d6500": [
+    "Si el equipo activo no responde durante ",
+    ["seconds"],
+    " segundos, el otro equipo toma el relevo."
+  ],
+  "ce932b2eeb714547": "Desactivado (solo manual)",
+  "2ec1ba5167604022": ["Activado (tras ", ["minutes"], " min sin conexión)"],
+  "d73ef1bb42029ae4": ["Activado (tras ", ["seconds"], " s sin conexión)"],
+  "2efe69857fe01cd0": "No se pudieron cerrar las tareas.",
+  "7e9a39a24c86c620": "No se pudo cerrar la tarea.",
+  "7bf3de04eeab472b": [["count"], " completadas"],
+  "5058aa377648d306": [["seconds"], "s ago"],
+  "8764ad5f9410d0e3": [["minutes"], "m ago"],
+  "6c5b2e15fa6344de": [["hours"], "h ago"],
+  "8d49d0f775e5de4d": "Requiere acceso completo",
+  "f5597a1137d32a3f": "Enlace caducado",
+  "98cd8d47ed1aaae6": "Sin conexión ahora",
+  "5a9d3d2bbacd2454": "Requiere actualizar T3 Code",
+  "ec13cdc4890aec29": "Bot sin configurar",
+  "6fecad02ee1919b1": "Vinculado con otro equipo",
+  "f737517f7be2a8ec": "Te necesita",
+  "eab3fd4279e99419": "Solicitud",
+  "1608dbbddc22cddb": "Límite",
+  "5bf688f08bf7780d": "Iniciando",
+  "0964e9719da624f0": "Esperando",
+  "f4b056615cc773a2": "Conectando",
+  "e5b800e0d4b49627": "Sin conexión",
+  "f99789117147adb3": "Fusión",
   "af5e130a92634d3d": "El bot te está esperando. Su solicitud está entre los pasos.",
   "36d7b7ccc946d61e": "Mostrar todos los pasos",
   "6c9d758466296e19": "Actualizando etiquetas de estado",

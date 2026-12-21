@@ -519,8 +519,10 @@ function withOdsScriptNumbers(
   script: "sup" | "sub" | null = null,
 ): XmlNode {
   if (node.name === "#text") {
-    const value = script && scriptNumber(script, node.text);
-    return value ? { ...node, text: value } : node;
+    // A space formatted with the number, as in "6 ", stays beside the raised digits.
+    const number = node.text.trim();
+    const value = script && scriptNumber(script, number);
+    return value ? { ...node, text: node.text.replace(number, value) } : node;
   }
   const own =
     node.name === "text:span"
@@ -871,6 +873,13 @@ const RTF_CHARACTERS = new Map([
   ["_", "\u2011"],
   ["-", "\u00ad"],
   ["tab", "\t"],
+  // Word's margin- and indent-relative position tabs.
+  ["pmartabql", "\t"],
+  ["pmartabqc", "\t"],
+  ["pmartabqr", "\t"],
+  ["pindtabql", "\t"],
+  ["pindtabqc", "\t"],
+  ["pindtabqr", "\t"],
   ["endash", "–"],
   // oxlint-disable-next-line t3code/no-em-dash-copy -- Preserve the RTF document's punctuation.
   ["emdash", "—"],

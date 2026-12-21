@@ -1822,7 +1822,12 @@ const make = Effect.gen(function* () {
 
   const saveDownload = async (tab: ServerTab, download: Download) => {
     const id = NodeCrypto.randomUUID();
-    const path = NodePath.join(downloadDir(tab), id);
+    // Clients and asset previews pick a viewer from the path's extension.
+    const extension = NodePath.extname(download.suggestedFilename()).toLowerCase();
+    const path = NodePath.join(
+      downloadDir(tab),
+      /^\.[a-z0-9]{1,10}$/.test(extension) ? `${id}${extension}` : id,
+    );
     const navigation =
       download.url() === tab.abortedNavigation?.url ? tab.abortedNavigation.generation : null;
     if (navigation !== null) clearAbortedNavigation(tab);

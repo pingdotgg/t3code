@@ -25,7 +25,7 @@ import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { useSafeArea } from "../../ui/safeArea.ts";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
@@ -39,7 +39,8 @@ interface LabsEnvironment {
 type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled";
+  | "backgroundCompactionEnabled"
+  | "mcpGatewayEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
   void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
@@ -74,7 +75,7 @@ export function LabsScreen() {
 function LabsWarning() {
   const m = useMessages();
   const theme = useTheme();
-  const insets = useSafeArea("bottom");
+  const footerBottom = useFloatingBottom(6, 18);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <ScrollPage gap={36} paddingTop={32} paddingBottom={24} paddingHorizontal={32}>
@@ -115,7 +116,7 @@ function LabsWarning() {
           paddingTop: 12,
           paddingLeft: 24,
           paddingRight: 24,
-          paddingBottom: Math.max(insets.bottom, 18) + 6,
+          paddingBottom: footerBottom,
         }}
       >
         <Button
@@ -236,6 +237,25 @@ function LabsSettings() {
               key={entry.environmentId}
               environment={entry}
               setting="backgroundCompactionEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="mcp-gateway"
+          title={m(msg`Beta: ${{ feature: m(msg("MCP gateway")) }}`)}
+          footer={m(
+            msg(
+              "Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
+            ),
+          )}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="mcpGatewayEnabled"
             />
           ))}
         </GroupedSection>

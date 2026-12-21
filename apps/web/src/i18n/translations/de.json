@@ -3704,10 +3704,6 @@
   "b194c0c461e28712": ["Feedback an OpenAI gesendet.\n\nThread-ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Feedback konnte nicht an OpenAI gesendet werden.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Ein Fehler ist aufgetreten.",
-  "7c3356f5c9b20257": "<1 Min.",
-  "be0b1613de92e6ea": [["count"], " Min."],
-  "2623428ac6566efa": [["count"], " Std."],
-  "0494da6b334ce1dc": [["count"], " T."],
   "99176868269d7231": "Mehr",
   "768276567a03861e": "Erledigen",
   "9d8419ae066f8832": "Neu anordnen",
@@ -7826,16 +7822,6 @@
   "b89d7e6572690055": "Eine Ansicht öffnen",
   "2793dc72905c1a3f": "Browser in einem Profil öffnen",
   "59e0c9a6a91c48b9": [["title"], " schließen"],
-  "b952fbb801c799b7": "Schließen",
-  "3d4f552f2b9dab67": [
-    "Offen darunter: ",
-    ["open"],
-    " von ",
-    ["total"],
-    ", ",
-    ["review"],
-    " warten auf Prüfung"
-  ],
   "6e4a986b9b073dd8": ["Ton für ", ["title"], " einschalten"],
   "95a2c55a4faf398d": [["title"], " stummschalten"],
   "875970433cb2726c": "Name des Geräte-Tabs",
@@ -8053,14 +8039,6 @@
   "abfca5724188e907": "In Arbeit",
   "738ac7479292dfc6": "Zurückgestellt",
   "663f4b255cfd45d7": "Erledigt",
-  "d46359963e99038c": "Weitere Aufgaben",
-  "4175c0ccde2c5196": [["machine"], " +", ["count"]],
-  "05fdb2e995bea0e3": "Offline",
-  "f2ce694ffd7f5719": "Freigabe",
-  "2f7cee7519630fea": "Eingabe",
-  "a7542c6fe9976650": "Läuft",
-  "fe07ba6ae0a25865": "Fehler",
-  "bcde0d717ba291f6": "Fertig",
   "3fa8f2db539948b2": "Wird geladen",
   "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
   "08ff4b5e32bc46b8": "Keine passenden Projekte.",
@@ -9512,6 +9490,11 @@
   "984c25ffcae69300": "Backend hinzufügen",
   "08570ee0982df89d": "Wird gekoppelt...",
   "3bbae7c96b6cbfc3": "App öffnen",
+  "b2df1f5aabfaddb7": "Zur Nachricht hinzufügen",
+  "27418c5d14b935cf": "Verwende Buchstaben, Ziffern und Unterstriche, beginnend mit einem Buchstaben oder Unterstrich.",
+  "706af922fb7e59d9": "Diese Nachricht hat bereits einen Schlüssel mit diesem Namen.",
+  "cabc718fa1a5c436": "Wert",
+  "34aabf4a37fed1e5": "Secret hinzufügen",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " Min. ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " Std. ", ["minutes"], " Min."],
@@ -9735,11 +9718,13 @@
   ],
   "a13e3bbafd7c8946": "Dateien anhängen",
   "0ebf9046d78c81e0": "Dateien oder einen Ordner anhängen",
+  "6b9a9acebe42c1e4": "Anhängen",
+  "e5c66582b2bd9e12": "Dateien oder ein Secret anhängen",
   "3e04fb123bbf31b4": "Der Entwurfsanhang konnte nicht lokal gespeichert werden und geht beim Navigieren möglicherweise verloren.",
   "81709882b9996586": "Dateien anhängen",
-  "4b560e8031503fc3": "Dateien oder einen Ordner anhängen",
   "5f1018e6ac1d0b37": "Dateien…",
   "5170ee5a3814cc69": "Ordner…",
+  "faa1b39d65f7cb62": "Secret…",
   "7f8baa751c911108": "Hinweisdetails",
   "40a8b4e2270637a2": ["Vollständigen Titel anzeigen: ", ["title"]],
   "2deeb2e7526036bb": "Titeldetails anzeigen",
@@ -10921,11 +10906,6 @@
   "de15a761c845d969": "Vorheriger Treffer",
   "0a64b8e3c2f85eed": "Nächster Treffer",
   "a5c773ea160bd33a": "Suche schließen",
-  "fe9f048043973ae1": "Bot-Tastenkürzel nicht verfügbar",
-  "b041322ef466203a": [
-    ["shortcut"],
-    " wird bereits von einer anderen App verwendet, daher konnte das globale Bot-Tastenkürzel nicht registriert werden."
-  ],
   "4a4f474fd09e90fd": ["Wird nach ", ["machine"], " verschoben"],
   "735861fe5a3126ac": ["Wird auf ", ["machine"], " fortgesetzt"],
   "54636ba8f7b5d514": "Dieser Thread wurde über eine eingeschränkte Verknüpfung hierher verschoben",
@@ -10946,7 +10926,6 @@
   "be370e07948a1bd6": ["Auf ", ["machine"], " öffnen"],
   "8b89c0dbe806dc05": ["Verschieben nach ", ["machine"], " fehlgeschlagen"],
   "54aa046892677e0e": "Erneut versuchen",
-  "1f63cee36e1e7e39": ["Could not read token usage from ", ["machines"], "."],
   "ad21c43bec138cbf": ["Der Thread konnte nicht nach ", ["machine"], " verschoben werden"],
   "eb1ec0903b8ed338": "Dieser Rechner hat keine verknüpften Rechner.",
   "36b67972144524cb": "Verknüpfe einen in den Einstellungen",
@@ -11654,6 +11633,7 @@
   "0eb20c05c6f7254f": "Das Limit für Anhänge ist erreicht.",
   "ee0fa654072fd5eb": "Der Entwurf hat diesen Anhang abgelehnt (Duplikat oder Limit für Anhänge erreicht).",
   "9b9e4718603d7ee4": "Antwortmodell für diesen Thread wechseln",
+  "d081e3732b61a373": "Schlüssel oder Passwort hinzufügen, außerhalb des Chats gespeichert",
   "7622fc5f36567f48": "Eine Nebenfrage in einem neuen Nebenchat stellen",
   "fc03ea4f0b8998b7": "Wie /side",
   "18617c48ad63b6fb": "Ab der letzten Antwort forken",
@@ -12131,38 +12111,6 @@
   "15d0b952ce2b6cf7": "Tunnel verwalten",
   "2851d4a61427a90d": "Du hast keine Tunnel mehr (sie kosten uns Geld).",
   "923433741e1c10a2": "Verbunden",
-  "9b3d816c3d485fa9": "Last sync",
-  "5903dd8a647ddb91": "Letzte Prüfung",
-  "a99e1a2c1c047ace": "Automatischer Wechsel",
-  "0a16b2984770bd43": "Automatisch zurückwechseln",
-  "b447d6cc43e835b5": "Ein",
-  "30090ddf6ea5fb94": [["schedules"], " tasks · ", ["queued"], " queued"],
-  "3cd0c3ec69c24550": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Aufgabe"],
-        "other": [["count"], " Aufgaben"]
-      }
-    ]
-  ],
-  "d5235a244d6cd4fc": "Git-Sicherung",
-  "8f761dd2e82d6d3d": "Synchronisiert…",
-  "ea9332c4741b2afe": "Sync now",
-  "08b6c2cfe79acd94": "Wird verschoben…",
-  "d25399ea863f2f44": "Zurück zum Hauptgerät",
-  "660c4433182003c4": "Auf Ersatz verschieben",
-  "210fab48f4168aeb": "Bot hier ausführen",
-  "da1703dc4609dc83": "Take over now",
-  "84eddb719f2b00f1": [
-    ["peer"],
-    " ist nicht erreichbar. Soll der Bot jetzt sofort auf diesem Gerät starten?"
-  ],
-  "22e97d8bb1117d22": "Ja, übernehmen",
-  "30d111e6141aea1d": "Synchronisierung zwischen diesen beiden Geräten beenden? Chats und Dateien bleiben auf beiden Geräten erhalten.",
-  "821f9ba51ec7d31d": "Ja, trennen",
-  "7f31d61ae024495d": "Sync trennen",
   "55deb73d09aefc3a": "Warte auf Genehmigung…",
   "54749e4dbf685fcb": "Verbinde neu…",
   "98d972592024c01a": "Der Link konnte nicht geöffnet werden",
@@ -12430,112 +12378,6 @@
   "b4a42c255cfd77b7": "Hinweistext",
   "e17631514b1249e7": "Senden",
   "abf353ad9fc0ef97": "Unbekannt",
-  "2f22e7fee6a141bb": "Bot wird verschoben…",
-  "b0ceba684dd0ca6e": "Sync off",
-  "080b48a0da16ef4a": "Auto-Wechsel aus",
-  "bad2f5d7a7d04215": "Manueller Wechsel",
-  "547227b3c4ad4285": "Status wird geprüft…",
-  "6469a8d84e55429a": "Bot-Gerät offline",
-  "189e06a041cdd287": "Ersatz offline",
-  "b0203afe55499e3f": "Sync error",
-  "238838387c58558a": "Erster Sync steht aus",
-  "eb63630570d8e976": "Sync verzögert",
-  "c051d4444f5bee35": "Ersatz bereit",
-  "2ab237276a869ef6": "Verbundene Geräte konnten nicht geladen werden. Versuch es gleich noch einmal.",
-  "5601c028b528ca69": "Bot-Sync konnte nicht eingeschaltet werden. Versuch es gleich noch einmal.",
-  "334fe3e1be7f53fa": "Synchronisierung gerade nicht möglich. Versuch es gleich noch einmal.",
-  "91764684b44c2741": "Der Bot konnte nicht auf das andere Gerät verschoben werden. Versuch es gleich noch einmal.",
-  "dfe92c2c7d806996": "Bot-Sync konnte nicht getrennt werden. Versuch es gleich noch einmal.",
-  "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
-  "8410eb115c951536": "Bot-Sync & automatischer Wechsel",
-  "2c7b6af6b9d5f667": "Zweites Gerät",
-  "c403e9f762b2ea60": "Aktueller Stand",
-  "5f67f000cbe681a0": [
-    "Chats und Dateien werden bereits mit ",
-    ["peer"],
-    " synchronisiert, der automatische Wechsel ist aber noch aus."
-  ],
-  "034e29d2545755d8": "Dateisynchronisierung ist an, automatischer Wechsel ist noch aus.",
-  "887a2f10ee1297a1": "Der Bot läuft nur auf diesem Gerät. Verbinde ein zweites Gerät, damit er auch offline weiterläuft.",
-  "e3f5f20507d12c51": "Du brauchst Zugriffsverwaltungsrechte auf diesem Gerät, um Bot-Sync einzuschalten.",
-  "48a269e7928b1440": "Checking linked machines…",
-  "def4100bda2037b7": "Noch kein weiteres Gerät bereit. Verbinde in den Verbindungseinstellungen ein aktualisiertes Gerät mit Vollzugriff.",
-  "75c58e4a8aa804d5": "Open Connections settings",
-  "edc4ac743d6aaf49": "Automatischen Wechsel einrichten",
-  "6b2ac7cff9afc42b": "Sync & automatischen Wechsel einrichten",
-  "b2492052e7cdc353": "Bis du unten klickst, wird nichts geändert.",
-  "2e0232ed060b89c5": "Dateien synchron",
-  "b14ab312d01d5aac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nicht verfügbares Gerät"],
-        "other": [["count"], " nicht verfügbare Geräte"]
-      }
-    ]
-  ],
-  "853a90c90009a18c": "Welches Gerät führt den Bot normalerweise aus?",
-  "03a3717f556955ec": "Führt den Bot normalerweise aus",
-  "450088733217b2e1": "Übernimmt bei Ausfall des anderen Geräts",
-  "61fdb22f0fdb9d95": "Verhalten nach dem Einschalten",
-  "7291799270b261d1": "Bei Ausfall automatisch übernehmen",
-  "3c284adce071af66": "Automatisch zum Hauptgerät zurückkehren",
-  "d178e9aa925f86a6": "Gibt den Bot zurück, sobald das Hauptgerät wieder online und synchronisiert ist.",
-  "3af9e04b5ebdc1b4": "Bot-Ordner regelmäßig per Git sichern",
-  "0049499eae60bfab": "Lädt neue Commits im Bot-Ordner automatisch ins Remote-Repository hoch.",
-  "3a9d9e3ceb1a5c3d": "Wird eingeschaltet…",
-  "0cb84aad66158a0a": "Auto-Wechsel einschalten",
-  "dd877f9a224c6fcd": "Sync & Auto-Wechsel einschalten",
-  "08523e5b0d743830": "Der Bot wechselt zum anderen Gerät. Chats und Zeitpläne werden kurz abgeglichen.",
-  "78b7f067e87d4aa4": ["Prüft mit ", ["peer"], ", welches Gerät den Bot ausführen soll."],
-  "410ed985a013d419": [
-    ["peer"],
-    " ist nicht erreichbar. Dieses Gerät führt den Bot weiter aus und synchronisiert Änderungen nach der Wiederverbindung."
-  ],
-  "1032bf82a052dfa3": [
-    ["peer"],
-    " ist nicht erreichbar. Bleibt es offline, übernimmt dieses Gerät automatisch."
-  ],
-  "27cc65c2074b822c": [
-    ["peer"],
-    " ist nicht erreichbar. Automatischer Wechsel ist aus. nutze den Button unten zum Übernehmen."
-  ],
-  "fdb05c0c0c8d2714": ["Sync fehlgeschlagen: ", ["error"]],
-  "7f0726b16bb1478a": [
-    "Dieses Gerät führt den Bot anstelle von ",
-    ["preferred"],
-    " aus. Es wechselt automatisch zurück, sobald ",
-    ["preferred"],
-    " wieder online und synchronisiert ist."
-  ],
-  "62754cbb56cad294": [
-    "Dieses Gerät führt den Bot anstelle von ",
-    ["preferred"],
-    " aus. Gib ihn unten zurück, sobald ",
-    ["preferred"],
-    " bereit ist."
-  ],
-  "39fa9e6eb89d595c": "Beide Geräte wurden offline geändert. Beim nächsten Sync wird alles zusammengeführt und eine Sicherung erstellt.",
-  "bff4441424c7486b": ["Wartet auf den Abschluss der ersten Synchronisierung mit ", ["peer"], "."],
-  "8212b9261530777f": "Die Synchronisierung dauert länger als üblich. Synchronisiere jetzt manuell.",
-  "403d80f8737f50e0": "Sync ist an, automatischer Wechsel ist aus. Du kannst den Bot unten manuell verschieben.",
-  "22bbdbb309f253fb": "Wird an das andere Gerät übergeben…",
-  "2c4856224e76caea": "Hat übernommen, während das Hauptgerät weg war.",
-  "878509cd97dfa039": "Verbindung wird geprüft, bevor geplante Aufgaben fortgesetzt werden.",
-  "fc56fa9db533edc0": "Dieses Gerät führt deinen Bot gerade aus.",
-  "891531e308b53a69": "Dieses Gerät ist derzeit nicht erreichbar.",
-  "8162ef9821738cb6": "Führt deinen Bot gerade aus · Verbunden.",
-  "996366c1f7a60514": "Bereitet die Übernahme des Bots vor…",
-  "1dff058b0a56b966": "Übernimmt, wenn das andere Gerät ausfällt.",
-  "0107cd5a13e28aa6": "Synchronisiert und bereit (nur manueller Wechsel).",
-  "eab6208837a8308e": "Derzeit offline. Kann erst nach erneuter Verbindung übernehmen.",
-  "3a551a6bdf5f940a": "Wieder verbunden · Bereit für die Rückgabe.",
-  "ca9781a771aa94c1": "Übernimmt, wenn dieses Gerät ausfällt · Verbunden.",
-  "2bef906499327c40": "Synchronisiert und bereit · Verbunden.",
-  "65f4e5fac7c82553": "Bot läuft hier",
-  "56d300c474f0ae16": "Hauptgerät",
-  "dfcf31bf4aa6b7f3": "Ersatzgerät",
   "0765135698602fa1": "Breitengrad",
   "36a71e4aa21e0b7a": "Längengrad",
   "90487122b9954f87": "Standortvorlage",
@@ -17085,28 +16927,6 @@
   "b29f24537a1881ef": "Gerätequellen",
   "9c72ac25f8113732": "Verfügbar",
   "9cc5b1693651040e": "Nicht verfügbar",
-  "febe91cda88b4b68": [
-    "Antwortet das aktive Gerät ",
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [["minutes"], " Minute"],
-        "other": [["minutes"], " Minuten"]
-      }
-    ],
-    " lang nicht, übernimmt das andere Gerät."
-  ],
-  "ed9c6189ff8d6500": [
-    "Antwortet das aktive Gerät ",
-    ["seconds"],
-    " Sekunden lang nicht, übernimmt das andere Gerät."
-  ],
-  "ce932b2eeb714547": "Aus (nur manuell)",
-  "2ec1ba5167604022": ["Ein (nach ", ["minutes"], " Min. offline)"],
-  "d73ef1bb42029ae4": ["Ein (nach ", ["seconds"], " Sek. offline)"],
-  "2efe69857fe01cd0": "Die Aufgaben konnten nicht geschlossen werden.",
-  "7e9a39a24c86c620": "Die Aufgabe konnte nicht geschlossen werden.",
   "e8f6b55327ac71ed": [["source"], ": ", ["platform"], " verfügbar"],
   "2644167696e563e0": [["source"], ": ", ["platform"], " nicht verfügbar"],
   "28ae40441a7b3ab3": [["platform"], " teilweise verfügbar"],
@@ -17126,7 +16946,6 @@
   "2cf70b56d2730517": "Vollständige Trace-ID kopieren",
   "9af1bc483925f286": [["name"], " einklappen"],
   "5ea671b718c8311f": [["name"], " ausklappen"],
-  "7bf3de04eeab472b": [["count"], " erledigt"],
   "c46e85ad555813b3": "Keine laufenden Unterprozesse gefunden.",
   "37ebcf30468d3996": ["Stammprozess ", ["name"]],
   "cbff403bb81f8934": ["Unterprozess ", ["name"]],
@@ -19314,15 +19133,6 @@
   "1782dacf498be3dc": "Repository-Konventionen",
   "06365705636b0fb8": "Conventional Commits",
   "f9f3f5a213e56730": "Nie",
-  "5058aa377648d306": [["seconds"], "s ago"],
-  "8764ad5f9410d0e3": [["minutes"], "m ago"],
-  "6c5b2e15fa6344de": [["hours"], "h ago"],
-  "8d49d0f775e5de4d": "Vollzugriff-Link nötig",
-  "f5597a1137d32a3f": "Verbindung abgelaufen",
-  "98cd8d47ed1aaae6": "Derzeit offline",
-  "5a9d3d2bbacd2454": "T3 Code-Update nötig",
-  "ec13cdc4890aec29": "Bot nicht eingerichtet",
-  "6fecad02ee1919b1": "Mit anderem Gerät verbunden",
   "747a2a601e144c99": "Modell für Textgenerierung",
   "a0eb7688cfcce321": "Modell für Versionskontrolltexte",
   "efc2eb36edee473b": "Übernehmen",
@@ -19444,6 +19254,7 @@
   "8093a166374c3111": "Panel-Animationen",
   "4289aa2fe13992f5": "Sprache",
   "3ac964c639e5b2de": "Uhrzeitformat",
+  "652e3e4292197762": "Nur wenn ein Thread dich braucht",
   "6a994710fa6038b8": "In-App-Benachrichtigungen",
   "34e6a30e96e3a25c": "Projektgruppierung",
   "c1ad7ceaf68ebad5": "Projektreihenfolge",
@@ -19623,6 +19434,7 @@
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Neueste",
+  "80a5a5cada75eaa6": "Genehmigungen, Fragen und Fehler. Fertige Durchläufe bleiben still.",
   "cbf6a6bbc17e75e1": "Einen Hinweis anzeigen, wenn ein anderer Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet, während die App aktiv ist.",
   "83ca942c7163904f": "Gleiche Repositorys aus verschiedenen Umgebungen zusammenfassen.",
   "609da998ca13521e": "Reihenfolge der Projekte in der Projektauswahl der Seitenleiste und in der Befehlspalette.",
@@ -21606,6 +21418,7 @@
   "6481013eafb34fdb": "pull request inaktivität automatisch erledigen merge schließen seitenleiste",
   "f1c5283ef348ebb4": "thread zeitlimit aktivität seitenleiste",
   "06fc34ffaa476b64": "benachrichtigung ton hinweis abschluss eingabe genehmigung desktop",
+  "0aa70bdc67e51816": "benachrichtigung ton still abschluss fertig genehmigung eingabe fehler",
   "e53926e46882fb86": "benachrichtigung toast popup abschluss eingabe genehmigung fehler",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский schwedisch swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "zeitstempel uhr gebietsschema system browser betriebssystem 12 stunden 24 stunden",
@@ -21914,14 +21727,6 @@
   "f2c2d92538d121a6": "Fehlgeschlagen",
   "615d2fdc0a93bb24": "Aufgeweckt",
   "3289313a9cc92802": "Fertig",
-  "f737517f7be2a8ec": "Aktion",
-  "eab3fd4279e99419": "Anfrage",
-  "1608dbbddc22cddb": "Limit",
-  "5bf688f08bf7780d": "Startet",
-  "0964e9719da624f0": "Wartet",
-  "f4b056615cc773a2": "Verbindet",
-  "e5b800e0d4b49627": "Offline",
-  "f99789117147adb3": "Merge",
   "915c92ecde05b381": "Ausstehend",
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -24110,6 +23915,331 @@
   "d474542c17ada902": "Überschreibung hinzufügen",
   "8077d6efcae6cf94": "Issues werden geladen",
   "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
+  "8d152cc8a5489b5d": "Wert",
+  "9f42ea1a264a99bd": [
+    "Geöffnet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Geschlossen ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Aktualisiert ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Angefragt ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "gefragt ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "beantwortet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "von dir, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "von ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · gestartet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "945d51eefb352167": "Ein Gast hat diesem Thread eine Nachricht geschickt. Sieh sie dir an, bevor du den Thread zurückstellst.",
+  "1e7db752035af50b": "Dieser Thread startet noch eine Runde. Versuch es erneut, sobald er läuft.",
+  "b952fbb801c799b7": "Schließen",
+  "3d4f552f2b9dab67": [
+    "Offen darunter: ",
+    ["open"],
+    " von ",
+    ["total"],
+    ", ",
+    ["review"],
+    " warten auf Prüfung"
+  ],
+  "d46359963e99038c": "Weitere Aufgaben",
+  "4175c0ccde2c5196": [["machine"], " +", ["count"]],
+  "05fdb2e995bea0e3": "Offline",
+  "f2ce694ffd7f5719": "Freigabe",
+  "2f7cee7519630fea": "Eingabe",
+  "a7542c6fe9976650": "Läuft",
+  "fe07ba6ae0a25865": "Fehler",
+  "bcde0d717ba291f6": "Fertig",
+  "fe9f048043973ae1": "Bot-Tastenkürzel nicht verfügbar",
+  "b041322ef466203a": [
+    ["shortcut"],
+    " wird bereits von einer anderen App verwendet, daher konnte das globale Bot-Tastenkürzel nicht registriert werden."
+  ],
+  "1f63cee36e1e7e39": ["Could not read token usage from ", ["machines"], "."],
+  "9b3d816c3d485fa9": "Last sync",
+  "5903dd8a647ddb91": "Letzte Prüfung",
+  "a99e1a2c1c047ace": "Automatischer Wechsel",
+  "0a16b2984770bd43": "Automatisch zurückwechseln",
+  "b447d6cc43e835b5": "Ein",
+  "30090ddf6ea5fb94": [["schedules"], " tasks · ", ["queued"], " queued"],
+  "3cd0c3ec69c24550": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Aufgabe"],
+        "other": [["count"], " Aufgaben"]
+      }
+    ]
+  ],
+  "d5235a244d6cd4fc": "Git-Sicherung",
+  "8f761dd2e82d6d3d": "Synchronisiert…",
+  "ea9332c4741b2afe": "Sync now",
+  "08b6c2cfe79acd94": "Wird verschoben…",
+  "d25399ea863f2f44": "Zurück zum Hauptgerät",
+  "660c4433182003c4": "Auf Ersatz verschieben",
+  "210fab48f4168aeb": "Bot hier ausführen",
+  "da1703dc4609dc83": "Take over now",
+  "84eddb719f2b00f1": [
+    ["peer"],
+    " ist nicht erreichbar. Soll der Bot jetzt sofort auf diesem Gerät starten?"
+  ],
+  "22e97d8bb1117d22": "Ja, übernehmen",
+  "30d111e6141aea1d": "Synchronisierung zwischen diesen beiden Geräten beenden? Chats und Dateien bleiben auf beiden Geräten erhalten.",
+  "821f9ba51ec7d31d": "Ja, trennen",
+  "7f31d61ae024495d": "Sync trennen",
+  "2f22e7fee6a141bb": "Bot wird verschoben…",
+  "b0ceba684dd0ca6e": "Sync off",
+  "080b48a0da16ef4a": "Auto-Wechsel aus",
+  "bad2f5d7a7d04215": "Manueller Wechsel",
+  "547227b3c4ad4285": "Status wird geprüft…",
+  "6469a8d84e55429a": "Bot-Gerät offline",
+  "189e06a041cdd287": "Ersatz offline",
+  "b0203afe55499e3f": "Sync error",
+  "238838387c58558a": "Erster Sync steht aus",
+  "eb63630570d8e976": "Sync verzögert",
+  "c051d4444f5bee35": "Ersatz bereit",
+  "2ab237276a869ef6": "Verbundene Geräte konnten nicht geladen werden. Versuch es gleich noch einmal.",
+  "5601c028b528ca69": "Bot-Sync konnte nicht eingeschaltet werden. Versuch es gleich noch einmal.",
+  "334fe3e1be7f53fa": "Synchronisierung gerade nicht möglich. Versuch es gleich noch einmal.",
+  "91764684b44c2741": "Der Bot konnte nicht auf das andere Gerät verschoben werden. Versuch es gleich noch einmal.",
+  "dfe92c2c7d806996": "Bot-Sync konnte nicht getrennt werden. Versuch es gleich noch einmal.",
+  "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
+  "8410eb115c951536": "Bot-Sync & automatischer Wechsel",
+  "2c7b6af6b9d5f667": "Zweites Gerät",
+  "c403e9f762b2ea60": "Aktueller Stand",
+  "5f67f000cbe681a0": [
+    "Chats und Dateien werden bereits mit ",
+    ["peer"],
+    " synchronisiert, der automatische Wechsel ist aber noch aus."
+  ],
+  "034e29d2545755d8": "Dateisynchronisierung ist an, automatischer Wechsel ist noch aus.",
+  "887a2f10ee1297a1": "Der Bot läuft nur auf diesem Gerät. Verbinde ein zweites Gerät, damit er auch offline weiterläuft.",
+  "e3f5f20507d12c51": "Du brauchst Zugriffsverwaltungsrechte auf diesem Gerät, um Bot-Sync einzuschalten.",
+  "48a269e7928b1440": "Checking linked machines…",
+  "def4100bda2037b7": "Noch kein weiteres Gerät bereit. Verbinde in den Verbindungseinstellungen ein aktualisiertes Gerät mit Vollzugriff.",
+  "75c58e4a8aa804d5": "Open Connections settings",
+  "edc4ac743d6aaf49": "Automatischen Wechsel einrichten",
+  "6b2ac7cff9afc42b": "Sync & automatischen Wechsel einrichten",
+  "b2492052e7cdc353": "Bis du unten klickst, wird nichts geändert.",
+  "2e0232ed060b89c5": "Dateien synchron",
+  "b14ab312d01d5aac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nicht verfügbares Gerät"],
+        "other": [["count"], " nicht verfügbare Geräte"]
+      }
+    ]
+  ],
+  "853a90c90009a18c": "Welches Gerät führt den Bot normalerweise aus?",
+  "03a3717f556955ec": "Führt den Bot normalerweise aus",
+  "450088733217b2e1": "Übernimmt bei Ausfall des anderen Geräts",
+  "61fdb22f0fdb9d95": "Verhalten nach dem Einschalten",
+  "7291799270b261d1": "Bei Ausfall automatisch übernehmen",
+  "3c284adce071af66": "Automatisch zum Hauptgerät zurückkehren",
+  "d178e9aa925f86a6": "Gibt den Bot zurück, sobald das Hauptgerät wieder online und synchronisiert ist.",
+  "3af9e04b5ebdc1b4": "Bot-Ordner regelmäßig per Git sichern",
+  "0049499eae60bfab": "Lädt neue Commits im Bot-Ordner automatisch ins Remote-Repository hoch.",
+  "3a9d9e3ceb1a5c3d": "Wird eingeschaltet…",
+  "0cb84aad66158a0a": "Auto-Wechsel einschalten",
+  "dd877f9a224c6fcd": "Sync & Auto-Wechsel einschalten",
+  "08523e5b0d743830": "Der Bot wechselt zum anderen Gerät. Chats und Zeitpläne werden kurz abgeglichen.",
+  "78b7f067e87d4aa4": ["Prüft mit ", ["peer"], ", welches Gerät den Bot ausführen soll."],
+  "410ed985a013d419": [
+    ["peer"],
+    " ist nicht erreichbar. Dieses Gerät führt den Bot weiter aus und synchronisiert Änderungen nach der Wiederverbindung."
+  ],
+  "1032bf82a052dfa3": [
+    ["peer"],
+    " ist nicht erreichbar. Bleibt es offline, übernimmt dieses Gerät automatisch."
+  ],
+  "27cc65c2074b822c": [
+    ["peer"],
+    " ist nicht erreichbar. Automatischer Wechsel ist aus. nutze den Button unten zum Übernehmen."
+  ],
+  "fdb05c0c0c8d2714": ["Sync fehlgeschlagen: ", ["error"]],
+  "7f0726b16bb1478a": [
+    "Dieses Gerät führt den Bot anstelle von ",
+    ["preferred"],
+    " aus. Es wechselt automatisch zurück, sobald ",
+    ["preferred"],
+    " wieder online und synchronisiert ist."
+  ],
+  "62754cbb56cad294": [
+    "Dieses Gerät führt den Bot anstelle von ",
+    ["preferred"],
+    " aus. Gib ihn unten zurück, sobald ",
+    ["preferred"],
+    " bereit ist."
+  ],
+  "39fa9e6eb89d595c": "Beide Geräte wurden offline geändert. Beim nächsten Sync wird alles zusammengeführt und eine Sicherung erstellt.",
+  "bff4441424c7486b": ["Wartet auf den Abschluss der ersten Synchronisierung mit ", ["peer"], "."],
+  "8212b9261530777f": "Die Synchronisierung dauert länger als üblich. Synchronisiere jetzt manuell.",
+  "403d80f8737f50e0": "Sync ist an, automatischer Wechsel ist aus. Du kannst den Bot unten manuell verschieben.",
+  "22bbdbb309f253fb": "Wird an das andere Gerät übergeben…",
+  "2c4856224e76caea": "Hat übernommen, während das Hauptgerät weg war.",
+  "878509cd97dfa039": "Verbindung wird geprüft, bevor geplante Aufgaben fortgesetzt werden.",
+  "fc56fa9db533edc0": "Dieses Gerät führt deinen Bot gerade aus.",
+  "891531e308b53a69": "Dieses Gerät ist derzeit nicht erreichbar.",
+  "8162ef9821738cb6": "Führt deinen Bot gerade aus · Verbunden.",
+  "996366c1f7a60514": "Bereitet die Übernahme des Bots vor…",
+  "1dff058b0a56b966": "Übernimmt, wenn das andere Gerät ausfällt.",
+  "0107cd5a13e28aa6": "Synchronisiert und bereit (nur manueller Wechsel).",
+  "eab6208837a8308e": "Derzeit offline. Kann erst nach erneuter Verbindung übernehmen.",
+  "3a551a6bdf5f940a": "Wieder verbunden · Bereit für die Rückgabe.",
+  "ca9781a771aa94c1": "Übernimmt, wenn dieses Gerät ausfällt · Verbunden.",
+  "2bef906499327c40": "Synchronisiert und bereit · Verbunden.",
+  "65f4e5fac7c82553": "Bot läuft hier",
+  "56d300c474f0ae16": "Hauptgerät",
+  "dfcf31bf4aa6b7f3": "Ersatzgerät",
+  "febe91cda88b4b68": [
+    "Antwortet das aktive Gerät ",
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [["minutes"], " Minute"],
+        "other": [["minutes"], " Minuten"]
+      }
+    ],
+    " lang nicht, übernimmt das andere Gerät."
+  ],
+  "ed9c6189ff8d6500": [
+    "Antwortet das aktive Gerät ",
+    ["seconds"],
+    " Sekunden lang nicht, übernimmt das andere Gerät."
+  ],
+  "ce932b2eeb714547": "Aus (nur manuell)",
+  "2ec1ba5167604022": ["Ein (nach ", ["minutes"], " Min. offline)"],
+  "d73ef1bb42029ae4": ["Ein (nach ", ["seconds"], " Sek. offline)"],
+  "2efe69857fe01cd0": "Die Aufgaben konnten nicht geschlossen werden.",
+  "7e9a39a24c86c620": "Die Aufgabe konnte nicht geschlossen werden.",
+  "7bf3de04eeab472b": [["count"], " erledigt"],
+  "5058aa377648d306": [["seconds"], "s ago"],
+  "8764ad5f9410d0e3": [["minutes"], "m ago"],
+  "6c5b2e15fa6344de": [["hours"], "h ago"],
+  "8d49d0f775e5de4d": "Vollzugriff-Link nötig",
+  "f5597a1137d32a3f": "Verbindung abgelaufen",
+  "98cd8d47ed1aaae6": "Derzeit offline",
+  "5a9d3d2bbacd2454": "T3 Code-Update nötig",
+  "ec13cdc4890aec29": "Bot nicht eingerichtet",
+  "6fecad02ee1919b1": "Mit anderem Gerät verbunden",
+  "f737517f7be2a8ec": "Aktion",
+  "eab3fd4279e99419": "Anfrage",
+  "1608dbbddc22cddb": "Limit",
+  "5bf688f08bf7780d": "Startet",
+  "0964e9719da624f0": "Wartet",
+  "f4b056615cc773a2": "Verbindet",
+  "e5b800e0d4b49627": "Offline",
+  "f99789117147adb3": "Merge",
   "af5e130a92634d3d": "Der Bot wartet auf dich. Seine Anfrage steht bei den Schritten.",
   "36d7b7ccc946d61e": "Alle Schritte anzeigen",
   "6c9d758466296e19": "Statuslabels werden aktualisiert",

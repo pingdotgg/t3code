@@ -70,7 +70,7 @@ import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/p
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
-import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -105,7 +105,11 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
-import { inlineReferencedAttachmentIds, userMessageMarkdown } from "./userMessageText.ts";
+import {
+  inlineReferencedAttachmentIds,
+  userMessageMarkdown,
+  withSecretNames,
+} from "./userMessageText.ts";
 import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
@@ -114,7 +118,7 @@ import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
 import {
   ContextDividerLabel,
   ThreadHandoffRow,
-  ThreadModelSwitchDivider,
+  ThreadModelSwitchNote,
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
 import { ViewedImages } from "./ViewedImages.tsx";
@@ -154,6 +158,18 @@ function useActions(): TimelineActions {
   const actions = useContext(TimelineContext);
   if (actions === null) throw new Error("Timeline rows render inside TimelineContext");
   return actions;
+}
+
+/**
+ * The Cite handler of one message. Its identity has to hold across renders: the
+ * memoized markdown below re-renders and rebinds its native listeners when it changes.
+ */
+function useCiteSelection(messageId: MessageId) {
+  const { threadRef, canQuote, onQuote } = useActions();
+  return useMemo(
+    () => (canQuote ? citeSelection({ ...threadRef, messageId }, onQuote) : undefined),
+    [canQuote, threadRef, messageId, onQuote],
+  );
 }
 
 /** One feed entry as a list cell, with the screen state that changes how it draws. */
@@ -290,6 +306,7 @@ const USER_OUTER_LAYOUT = {
   alignItems: "flex-end",
   gap: 6,
 } as const;
+const MOVED_NOTE_LAYOUT = { alignItems: "flex-end", paddingRight: 16 } as const;
 const USER_ATTRIBUTION_LAYOUT = { marginRight: 4 } as const;
 const USER_BUBBLE_LAYOUT = {
   gap: 8,
@@ -586,7 +603,10 @@ const AutomationMessage = memo(function AutomationMessage(props: {
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
   const taskTitle = useScheduledTaskTitle(threadRef.environmentId, presentation.scheduledTaskId);
-  const body = splitUserMessageFileQuotes(presentation.text, message.context?.records);
+  const body = splitUserMessageFileQuotes(
+    withSecretNames(presentation.text),
+    message.context?.records,
+  );
   const citations = collectAssistantCitations(body.text);
   const withoutRefs = replaceComposerContextReferences(
     body.text,
@@ -605,12 +625,6 @@ const AutomationMessage = memo(function AutomationMessage(props: {
 
   return (
     <View>
-      {modelSwitch ? (
-        <ThreadModelSwitchDivider
-          environmentId={threadRef.environmentId}
-          modelSwitch={modelSwitch}
-        />
-      ) : null}
       <View layout={USER_OUTER_LAYOUT}>
         <View
           layout={
@@ -662,6 +676,12 @@ const AutomationMessage = memo(function AutomationMessage(props: {
             </View>
           ) : null}
         </View>
+        {modelSwitch ? (
+          <ThreadModelSwitchNote
+            environmentId={threadRef.environmentId}
+            modelSwitch={modelSwitch}
+          />
+        ) : null}
         {props.expanded ? (
           <View layout={AUTOMATION_META_LAYOUT}>
             {scheduledTaskId !== undefined ? (
@@ -697,21 +717,33 @@ const UserMessage = memo(function UserMessage(props: {
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
-  if (isThreadMoveMessage(message)) {
-    return (
-      <ThreadMovedDivider
-        fromEnvironmentId={message.linkedSender?.environmentId}
-        toEnvironmentId={threadRef.environmentId}
-      />
-    );
-  }
   const modelSwitch =
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
       : undefined;
+  if (isThreadMoveMessage(message)) {
+    return (
+      <View>
+        <ThreadMovedDivider
+          fromEnvironmentId={message.linkedSender?.environmentId}
+          toEnvironmentId={threadRef.environmentId}
+        />
+        {modelSwitch ? (
+          <View layout={MOVED_NOTE_LAYOUT}>
+            <ThreadModelSwitchNote
+              environmentId={threadRef.environmentId}
+              modelSwitch={modelSwitch}
+            />
+          </View>
+        ) : null}
+      </View>
+    );
+  }
   const presentation = resolveUserMessagePresentation(message);
   const body = splitUserMessageFileQuotes(
-    withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
+    withSecretNames(
+      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
+    ),
     message.context?.records,
   );
   const citations = collectAssistantCitations(body.text);
@@ -753,12 +785,6 @@ const UserMessage = memo(function UserMessage(props: {
     bubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
   return (
     <View>
-      {modelSwitch ? (
-        <ThreadModelSwitchDivider
-          environmentId={threadRef.environmentId}
-          modelSwitch={modelSwitch}
-        />
-      ) : null}
       <View layout={USER_OUTER_LAYOUT}>
         {presentation.attribution === "t3code" ? (
           <Text
@@ -840,6 +866,12 @@ const UserMessage = memo(function UserMessage(props: {
             />
           </View>
         ) : null}
+        {modelSwitch ? (
+          <ThreadModelSwitchNote
+            environmentId={threadRef.environmentId}
+            modelSwitch={modelSwitch}
+          />
+        ) : null}
         <View layout={USER_META_LAYOUT}>
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.createdAt)}
@@ -870,6 +902,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       ? environmentThreadDetails.assistantMessageTextAtom(threadRef, itemId)
       : noStreamingText,
   );
+  const onCite = useCiteSelection(message.id);
   const text = liveText ?? message.text;
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
@@ -884,9 +917,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           text={text}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
-          onCite={
-            canQuote ? citeSelection({ ...threadRef, messageId: message.id }, onQuote) : undefined
-          }
+          onCite={onCite}
           reply={message.projectedItem}
         />
       ) : null}
@@ -1718,6 +1749,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
   const theme = useTheme();
   const m = useMessages();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const onCite = useCiteSelection(MessageId.make(props.planId));
   const canWrite = useAtomValue(
     projectEnvironment.writeFile.permissionAtom(threadRef.environmentId),
   );
@@ -1787,11 +1819,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
         <MessageMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
-          onCite={
-            canQuote
-              ? citeSelection({ ...threadRef, messageId: MessageId.make(props.planId) }, onQuote)
-              : undefined
-          }
+          onCite={onCite}
           text={stripDisplayedPlanMarkdown(props.markdown)}
         />
         <View layout={{ flexDirection: "row" }}>
@@ -2146,6 +2174,7 @@ function SentMessageEntry(props: {
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const { entry } = props;
+  const onCite = useCiteSelection(MessageId.make(entry.itemId));
   const botMessage = entry.botMessage;
   const hasText = entry.text.trim().length > 0;
 
@@ -2180,11 +2209,7 @@ function SentMessageEntry(props: {
       <MessageMarkdown
         threadRef={threadRef}
         workspaceRoot={workspaceRoot}
-        onCite={
-          canQuote
-            ? citeSelection({ ...threadRef, messageId: MessageId.make(entry.itemId) }, onQuote)
-            : undefined
-        }
+        onCite={onCite}
         text={entry.text}
       />
       {botMessage || hasText ? (

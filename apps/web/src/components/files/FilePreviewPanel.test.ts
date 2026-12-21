@@ -572,6 +572,17 @@ describe("document preview contents", () => {
     expect(result.sheets[0]!.rows[0]).toEqual(["10 m²", "H₂O"]);
   });
 
+  it("keeps a raised or lowered ODS number whose span ends in a space", async () => {
+    // LibreOffice Calc keeps a space formatted with the number inside the same span.
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:text-position="sub 58%"/></style:style></office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Units"><table:table-row><table:table-cell office:value-type="string"><text:p>10<text:span text:style-name="T1">6 </text:span>requests, H<text:span text:style-name="T2">2 </text:span>gas</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]!.rows[0]).toEqual(["10⁶ requests, H₂ gas"]);
+  });
+
   it("keeps raised and lowered ion charges in ODS cells", async () => {
     // LibreOffice Calc saves a raised charge such as the 2+ of Ca²⁺ as one span with a text style.
     const archive = new JSZip().file(
@@ -1355,7 +1366,7 @@ describe("document preview contents", () => {
           <li><a href="a.xhtml" aria-labelledby="route north" aria-label="Map"><img alt="Map"/></a></li>
           <li><a href="b.xhtml" aria-labelledby="missing" aria-label="South">Map</a></li>
           <li><a href="a.xhtml#more" aria-labelledby="named">More</a></li>
-        </ol></nav><span id="north">North</span><span id="route">Route</span>
+        </ol></nav><span id="north">North</span><img id="route" aria-hidden="true" alt="Route"/>
         <span id="named" aria-label="Appendix">Ignored</span></body></html>`,
       )
       .file("a.xhtml", '<html><body><p id="more">First</p></body></html>')
@@ -1367,6 +1378,28 @@ describe("document preview contents", () => {
       { index: 0, anchor: "more", title: "Appendix" },
     ]);
     expect(book.chapters[0]?.title).toBe("Route North");
+  });
+
+  it("leaves aria-hidden icon text out of EPUB contents titles", async () => {
+    // Material Symbols draws "menu_book" as an icon; the link's accessible name is "Chapter One".
+    const archive = new JSZip()
+      .file("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml"><span aria-hidden="true" class="icon">menu_book</span> Chapter One</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file("a.xhtml", "<html><body><p>First</p></body></html>");
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "Chapter One" }]);
   });
 
   it("keeps a line break in an EPUB contents label as a space", async () => {

@@ -1061,7 +1061,7 @@ function RunningRow({
           </Text>
           {startedAtMs === null ? null : (
             <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">
-              {formatLiveDuration(Math.max(0, nowMs - startedAtMs), m)}
+              {formatLiveDuration(Math.max(0, nowMs - startedAtMs), m, locale)}
             </Text>
           )}
         </View>

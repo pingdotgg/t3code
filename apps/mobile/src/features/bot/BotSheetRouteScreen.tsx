@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { deriveBotSyncPresentation } from "@t3tools/client-runtime/state/bot-sync";
 import type { BotWorkTab } from "@t3tools/client-runtime/state/bot-work";
@@ -73,7 +74,6 @@ import {
   WorkspaceSettledContentWidthContext,
 } from "../layout/workspace-content-width";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
 import { openSettings } from "../settings/settings-navigation";
 import { BotTimestampRevealConfigContext } from "../threads/BotFeedBubbles";
 import { ComposerAutoFocusContext } from "../threads/ThreadComposer";

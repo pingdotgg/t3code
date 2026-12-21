@@ -3582,10 +3582,6 @@
   "b194c0c461e28712": ["Feedback sent to OpenAI.\n\nThread ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Could not send feedback to OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "An error occurred.",
-  "7c3356f5c9b20257": "<1m",
-  "be0b1613de92e6ea": [["count"], "m"],
-  "2623428ac6566efa": [["count"], "h"],
-  "0494da6b334ce1dc": [["count"], "d"],
   "99176868269d7231": "More",
   "768276567a03861e": "Settle",
   "9d8419ae066f8832": "Reorder",
@@ -7625,16 +7621,6 @@
   "b89d7e6572690055": "Open a surface",
   "2793dc72905c1a3f": "Open browser in a profile",
   "59e0c9a6a91c48b9": ["Close ", ["title"]],
-  "b952fbb801c799b7": "Close",
-  "3d4f552f2b9dab67": [
-    "Open below: ",
-    ["open"],
-    " of ",
-    ["total"],
-    ", ",
-    ["review"],
-    " waiting for review"
-  ],
   "6e4a986b9b073dd8": ["Unmute ", ["title"]],
   "95a2c55a4faf398d": ["Mute ", ["title"]],
   "875970433cb2726c": "Device tab name",
@@ -7852,14 +7838,6 @@
   "abfca5724188e907": "Working",
   "738ac7479292dfc6": "Snoozed",
   "663f4b255cfd45d7": "Settled",
-  "d46359963e99038c": "Other tasks",
-  "4175c0ccde2c5196": [["machine"], " +", ["count"]],
-  "05fdb2e995bea0e3": "Offline",
-  "f2ce694ffd7f5719": "Approval",
-  "2f7cee7519630fea": "Input",
-  "a7542c6fe9976650": "Running",
-  "fe07ba6ae0a25865": "Failed",
-  "bcde0d717ba291f6": "Done",
   "3fa8f2db539948b2": "Loading",
   "b655b62eded46c1a": "Could not load older threads. Retry",
   "08ff4b5e32bc46b8": "No matching projects.",
@@ -9283,6 +9261,11 @@
   "984c25ffcae69300": "Add backend",
   "08570ee0982df89d": "Pairing...",
   "3bbae7c96b6cbfc3": "Open app",
+  "b2df1f5aabfaddb7": "Add to message",
+  "27418c5d14b935cf": "Use letters, digits and underscores, starting with a letter or underscore.",
+  "706af922fb7e59d9": "This message already has a key with that name.",
+  "cabc718fa1a5c436": "Value",
+  "34aabf4a37fed1e5": "Add a secret",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
@@ -9506,11 +9489,13 @@
   ],
   "a13e3bbafd7c8946": "Attach files",
   "0ebf9046d78c81e0": "Attach files or a folder",
+  "6b9a9acebe42c1e4": "Attach",
+  "e5c66582b2bd9e12": "Attach files or a secret",
   "3e04fb123bbf31b4": "Draft attachment could not be saved locally and may be lost on navigation.",
   "81709882b9996586": "Attach files",
-  "4b560e8031503fc3": "Attach files or a folder",
   "5f1018e6ac1d0b37": "Files…",
   "5170ee5a3814cc69": "Folder…",
+  "faa1b39d65f7cb62": "Secret…",
   "7f8baa751c911108": "Notice details",
   "40a8b4e2270637a2": ["Show full title: ", ["title"]],
   "2deeb2e7526036bb": "Show title details",
@@ -10633,11 +10618,6 @@
   "de15a761c845d969": "Previous match",
   "0a64b8e3c2f85eed": "Next match",
   "a5c773ea160bd33a": "Close find",
-  "fe9f048043973ae1": "Bot shortcut unavailable",
-  "b041322ef466203a": [
-    ["shortcut"],
-    " is already in use by another app, so the global bot shortcut could not be registered."
-  ],
   "4a4f474fd09e90fd": ["Moving to ", ["machine"]],
   "735861fe5a3126ac": ["Continues on ", ["machine"]],
   "54636ba8f7b5d514": "This thread was moved here over a limited link",
@@ -10658,7 +10638,6 @@
   "be370e07948a1bd6": ["Open on ", ["machine"]],
   "8b89c0dbe806dc05": ["Could not move to ", ["machine"]],
   "54aa046892677e0e": "Try again",
-  "1f63cee36e1e7e39": ["Could not read token usage from ", ["machines"], "."],
   "ad21c43bec138cbf": ["Could not move the thread to ", ["machine"]],
   "eb1ec0903b8ed338": "This machine has no linked machines.",
   "36b67972144524cb": "Link one in Settings",
@@ -11358,6 +11337,7 @@
   "0eb20c05c6f7254f": "The attachment limit has been reached.",
   "ee0fa654072fd5eb": "The draft rejected this attachment (duplicate or attachment limit reached).",
   "9b9e4718603d7ee4": "Switch response model for this thread",
+  "d081e3732b61a373": "Add a key or password, kept out of chat",
   "7622fc5f36567f48": "Ask a side question in a new side chat",
   "fc03ea4f0b8998b7": "Same as /side",
   "18617c48ad63b6fb": "Fork from the last response",
@@ -11821,39 +11801,6 @@
   "15d0b952ce2b6cf7": "Manage tunnels",
   "2851d4a61427a90d": "You're out of tunnels (they cost us money).",
   "923433741e1c10a2": "Connected",
-  "9b3d816c3d485fa9": "Last sync",
-  "5903dd8a647ddb91": "Last check",
-  "a99e1a2c1c047ace": "Auto-switch",
-  "0a16b2984770bd43": "Auto-return",
-  "b447d6cc43e835b5": "On",
-  "30090ddf6ea5fb94": [["schedules"], " tasks · ", ["queued"], " queued"],
-  "3cd0c3ec69c24550": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " task"],
-        "other": [["count"], " tasks"]
-      }
-    ]
-  ],
-  "d5235a244d6cd4fc": "Git backup",
-  "8f761dd2e82d6d3d": "Syncing…",
-  "ea9332c4741b2afe": "Sync now",
-  "08b6c2cfe79acd94": "Moving…",
-  "d25399ea863f2f44": "Return to main",
-  "660c4433182003c4": "Move to backup",
-  "210fab48f4168aeb": "Run bot here",
-  "da1703dc4609dc83": "Take over now",
-  "84eddb719f2b00f1": [
-    "Cannot reach ",
-    ["peer"],
-    ". Start running the bot on this machine right now?"
-  ],
-  "22e97d8bb1117d22": "Yes, take over",
-  "30d111e6141aea1d": "Stop syncing these two machines? Bot chats and files stay saved on both machines.",
-  "821f9ba51ec7d31d": "Yes, disconnect",
-  "7f31d61ae024495d": "Disconnect sync",
   "55deb73d09aefc3a": "Waiting for approval…",
   "54749e4dbf685fcb": "Reconnecting…",
   "98d972592024c01a": "Could not open the link",
@@ -12115,115 +12062,6 @@
   "b4a42c255cfd77b7": "Alert text",
   "e17631514b1249e7": "Send",
   "abf353ad9fc0ef97": "Unknown",
-  "2f22e7fee6a141bb": "Moving bot…",
-  "b0ceba684dd0ca6e": "Sync off",
-  "080b48a0da16ef4a": "Auto-switch off",
-  "bad2f5d7a7d04215": "Manual switch",
-  "547227b3c4ad4285": "Checking status…",
-  "6469a8d84e55429a": "Bot machine offline",
-  "189e06a041cdd287": "Backup offline",
-  "b0203afe55499e3f": "Sync error",
-  "238838387c58558a": "First sync pending",
-  "eb63630570d8e976": "Sync delayed",
-  "c051d4444f5bee35": "Backup ready",
-  "2ab237276a869ef6": "Could not load linked machines. Try again in a moment.",
-  "5601c028b528ca69": "Could not turn on bot sync. Try again in a moment.",
-  "334fe3e1be7f53fa": "Could not sync right now. Try again in a moment.",
-  "91764684b44c2741": "Could not move the bot to the other machine. Try again in a moment.",
-  "dfe92c2c7d806996": "Could not disconnect bot sync. Try again in a moment.",
-  "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
-  "8410eb115c951536": "Bot sync & auto-switch",
-  "2c7b6af6b9d5f667": "Second machine",
-  "c403e9f762b2ea60": "Right now",
-  "5f67f000cbe681a0": [
-    "Chats and files already sync with ",
-    ["peer"],
-    ", but auto-switch is still off."
-  ],
-  "034e29d2545755d8": "File sync is on, but auto-switch is still off.",
-  "887a2f10ee1297a1": "Only this machine runs the bot. Connect a second machine so it keeps working if this one goes offline.",
-  "e3f5f20507d12c51": "You need access-management permission on this machine to turn on bot sync.",
-  "48a269e7928b1440": "Checking linked machines…",
-  "def4100bda2037b7": "No other machine is ready to connect yet. Link another updated machine with full access in Connections settings.",
-  "75c58e4a8aa804d5": "Open Connections settings",
-  "edc4ac743d6aaf49": "Set up auto-switch",
-  "6b2ac7cff9afc42b": "Set up sync & auto-switch",
-  "b2492052e7cdc353": "Nothing changes until you press the button below.",
-  "2e0232ed060b89c5": "Syncing files",
-  "b14ab312d01d5aac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " unavailable machine"],
-        "other": [["count"], " unavailable machines"]
-      }
-    ]
-  ],
-  "853a90c90009a18c": "Which machine runs the bot normally?",
-  "03a3717f556955ec": "Runs the bot normally",
-  "450088733217b2e1": "Takes over if the other stops",
-  "61fdb22f0fdb9d95": "Behavior when turned on",
-  "7291799270b261d1": "Take over automatically when offline",
-  "3c284adce071af66": "Return to the main machine automatically",
-  "d178e9aa925f86a6": "Moves the bot back once the main machine reconnects and finishes syncing.",
-  "3af9e04b5ebdc1b4": "Back up bot folder to Git regularly",
-  "0049499eae60bfab": "Uploads new commits in the bot folder to its remote repository automatically.",
-  "3a9d9e3ceb1a5c3d": "Turning on…",
-  "0cb84aad66158a0a": "Turn on auto-switch",
-  "dd877f9a224c6fcd": "Turn on sync & auto-switch",
-  "08523e5b0d743830": "Moving the bot to the other machine. Wait a moment while chats and schedules sync.",
-  "78b7f067e87d4aa4": ["Checking with ", ["peer"], " to confirm which machine should run the bot."],
-  "410ed985a013d419": [
-    "Cannot reach ",
-    ["peer"],
-    ". This machine keeps running the bot, and changes will sync once it reconnects."
-  ],
-  "1032bf82a052dfa3": [
-    "Cannot reach ",
-    ["peer"],
-    ". This machine will take over automatically if it stays offline."
-  ],
-  "27cc65c2074b822c": [
-    "Cannot reach ",
-    ["peer"],
-    ". Auto-switch is off, so use the button below if you want this machine to take over."
-  ],
-  "fdb05c0c0c8d2714": ["Sync failed: ", ["error"]],
-  "7f0726b16bb1478a": [
-    "This machine is running the bot in place of ",
-    ["preferred"],
-    ". It will switch back automatically once ",
-    ["preferred"],
-    " reconnects and catches up."
-  ],
-  "62754cbb56cad294": [
-    "This machine is running the bot in place of ",
-    ["preferred"],
-    ". Move the bot back below when ",
-    ["preferred"],
-    " is ready."
-  ],
-  "39fa9e6eb89d595c": "Both machines changed while disconnected. The next sync merges them and keeps a backup copy.",
-  "bff4441424c7486b": ["Waiting for the first sync with ", ["peer"], " to finish."],
-  "8212b9261530777f": "Sync is taking longer than usual. Try syncing now.",
-  "403d80f8737f50e0": "Sync is on, but auto-switch is off. You can still move the bot manually below.",
-  "22bbdbb309f253fb": "Handing off to the other machine…",
-  "2c4856224e76caea": "Took over while the main machine was away.",
-  "878509cd97dfa039": "Checking connection before resuming scheduled tasks.",
-  "fc56fa9db533edc0": "This machine is running your bot right now.",
-  "891531e308b53a69": "Cannot reach this machine right now.",
-  "8162ef9821738cb6": "Running your bot right now · Connected.",
-  "996366c1f7a60514": "Getting ready to run the bot…",
-  "1dff058b0a56b966": "Ready to take over if the other machine stops.",
-  "0107cd5a13e28aa6": "Synced and waiting (manual switch only).",
-  "eab6208837a8308e": "Offline right now. Cannot take over until it reconnects.",
-  "3a551a6bdf5f940a": "Reconnected · Ready to take the bot back.",
-  "ca9781a771aa94c1": "Ready to take over if this machine stops · Connected.",
-  "2bef906499327c40": "Synced and waiting · Connected.",
-  "65f4e5fac7c82553": "Running bot now",
-  "56d300c474f0ae16": "Main machine",
-  "dfcf31bf4aa6b7f3": "Backup machine",
   "0765135698602fa1": "Latitude",
   "36a71e4aa21e0b7a": "Longitude",
   "90487122b9954f87": "Location preset",
@@ -16811,28 +16649,6 @@
   "b29f24537a1881ef": "Device sources",
   "9c72ac25f8113732": "Available",
   "9cc5b1693651040e": "Not available",
-  "febe91cda88b4b68": [
-    "If the running machine stops replying for ",
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [["minutes"], " minute"],
-        "other": [["minutes"], " minutes"]
-      }
-    ],
-    ", the other machine takes over."
-  ],
-  "ed9c6189ff8d6500": [
-    "If the running machine stops replying for ",
-    ["seconds"],
-    " seconds, the other machine takes over."
-  ],
-  "ce932b2eeb714547": "Off (manual only)",
-  "2ec1ba5167604022": ["On (after ", ["minutes"], "m offline)"],
-  "d73ef1bb42029ae4": ["On (after ", ["seconds"], "s offline)"],
-  "2efe69857fe01cd0": "Could not close the to-dos.",
-  "7e9a39a24c86c620": "Could not close the to-do.",
   "e8f6b55327ac71ed": [["source"], ": ", ["platform"], " available"],
   "2644167696e563e0": [["source"], ": ", ["platform"], " not available"],
   "28ae40441a7b3ab3": [["platform"], " available on some"],
@@ -16852,7 +16668,6 @@
   "2cf70b56d2730517": "Copy full trace ID",
   "9af1bc483925f286": ["Collapse ", ["name"]],
   "5ea671b718c8311f": ["Expand ", ["name"]],
-  "7bf3de04eeab472b": [["count"], " completed"],
   "c46e85ad555813b3": "No live descendant processes found.",
   "37ebcf30468d3996": ["Root process ", ["name"]],
   "cbff403bb81f8934": ["Child process ", ["name"]],
@@ -19033,15 +18848,6 @@
   "1782dacf498be3dc": "Repository conventions",
   "06365705636b0fb8": "Conventional Commits",
   "f9f3f5a213e56730": "Never",
-  "5058aa377648d306": [["seconds"], "s ago"],
-  "8764ad5f9410d0e3": [["minutes"], "m ago"],
-  "6c5b2e15fa6344de": [["hours"], "h ago"],
-  "8d49d0f775e5de4d": "Needs full-access link",
-  "f5597a1137d32a3f": "Link expired",
-  "98cd8d47ed1aaae6": "Offline right now",
-  "5a9d3d2bbacd2454": "Needs T3 Code update",
-  "ec13cdc4890aec29": "Bot not set up",
-  "6fecad02ee1919b1": "Paired with another machine",
   "747a2a601e144c99": "Text generation model",
   "a0eb7688cfcce321": "Source control writer model",
   "efc2eb36edee473b": "Inherit",
@@ -19163,6 +18969,7 @@
   "8093a166374c3111": "Panel animations",
   "4289aa2fe13992f5": "Language",
   "3ac964c639e5b2de": "Time format",
+  "652e3e4292197762": "Only when a thread needs you",
   "6a994710fa6038b8": "In-app notifications",
   "34e6a30e96e3a25c": "Project Grouping",
   "c1ad7ceaf68ebad5": "Project order",
@@ -19342,6 +19149,7 @@
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Latest",
+  "80a5a5cada75eaa6": "Approvals, questions and failures. Finished turns stay quiet.",
   "cbf6a6bbc17e75e1": "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
   "83ca942c7163904f": "Combine matching repositories across environments.",
   "609da998ca13521e": "Order of projects in the sidebar project picker and command palette.",
@@ -21276,6 +21084,7 @@
   "6481013eafb34fdb": "pull request inactivity auto-settle merge close sidebar",
   "f1c5283ef348ebb4": "thread timeout activity sidebar",
   "06fc34ffaa476b64": "notification sound alert completion input approval desktop",
+  "0aa70bdc67e51816": "notification sound quiet completion finished approval input failure",
   "e53926e46882fb86": "notification toast popup completion input approval failure",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "timestamp clock locale system browser os 12 hour 24 hour",
@@ -21569,14 +21378,6 @@
   "f2c2d92538d121a6": "Failed",
   "615d2fdc0a93bb24": "Woke",
   "3289313a9cc92802": "Done",
-  "f737517f7be2a8ec": "Needs you",
-  "eab3fd4279e99419": "Request",
-  "1608dbbddc22cddb": "Limited",
-  "5bf688f08bf7780d": "Starting",
-  "0964e9719da624f0": "Waiting",
-  "f4b056615cc773a2": "Connecting",
-  "e5b800e0d4b49627": "Offline",
-  "f99789117147adb3": "Merge",
   "915c92ecde05b381": "Pending",
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -23745,6 +23546,335 @@
   "d474542c17ada902": "Add override",
   "8077d6efcae6cf94": "Loading issues",
   "cd87cdd348f8dc82": "Could not load issues",
+  "8d152cc8a5489b5d": "Value",
+  "9f42ea1a264a99bd": [
+    "Opened ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Closed ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Updated ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Requested ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "asked ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "answered ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "by you, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "by ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · started ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "945d51eefb352167": "A guest sent this thread a message. Review it before snoozing the thread.",
+  "1e7db752035af50b": "This thread is still starting a turn. Try again once it's running.",
+  "b952fbb801c799b7": "Close",
+  "3d4f552f2b9dab67": [
+    "Open below: ",
+    ["open"],
+    " of ",
+    ["total"],
+    ", ",
+    ["review"],
+    " waiting for review"
+  ],
+  "d46359963e99038c": "Other tasks",
+  "4175c0ccde2c5196": [["machine"], " +", ["count"]],
+  "05fdb2e995bea0e3": "Offline",
+  "f2ce694ffd7f5719": "Approval",
+  "2f7cee7519630fea": "Input",
+  "a7542c6fe9976650": "Running",
+  "fe07ba6ae0a25865": "Failed",
+  "bcde0d717ba291f6": "Done",
+  "fe9f048043973ae1": "Bot shortcut unavailable",
+  "b041322ef466203a": [
+    ["shortcut"],
+    " is already in use by another app, so the global bot shortcut could not be registered."
+  ],
+  "1f63cee36e1e7e39": ["Could not read token usage from ", ["machines"], "."],
+  "9b3d816c3d485fa9": "Last sync",
+  "5903dd8a647ddb91": "Last check",
+  "a99e1a2c1c047ace": "Auto-switch",
+  "0a16b2984770bd43": "Auto-return",
+  "b447d6cc43e835b5": "On",
+  "30090ddf6ea5fb94": [["schedules"], " tasks · ", ["queued"], " queued"],
+  "3cd0c3ec69c24550": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task"],
+        "other": [["count"], " tasks"]
+      }
+    ]
+  ],
+  "d5235a244d6cd4fc": "Git backup",
+  "8f761dd2e82d6d3d": "Syncing…",
+  "ea9332c4741b2afe": "Sync now",
+  "08b6c2cfe79acd94": "Moving…",
+  "d25399ea863f2f44": "Return to main",
+  "660c4433182003c4": "Move to backup",
+  "210fab48f4168aeb": "Run bot here",
+  "da1703dc4609dc83": "Take over now",
+  "84eddb719f2b00f1": [
+    "Cannot reach ",
+    ["peer"],
+    ". Start running the bot on this machine right now?"
+  ],
+  "22e97d8bb1117d22": "Yes, take over",
+  "30d111e6141aea1d": "Stop syncing these two machines? Bot chats and files stay saved on both machines.",
+  "821f9ba51ec7d31d": "Yes, disconnect",
+  "7f31d61ae024495d": "Disconnect sync",
+  "2f22e7fee6a141bb": "Moving bot…",
+  "b0ceba684dd0ca6e": "Sync off",
+  "080b48a0da16ef4a": "Auto-switch off",
+  "bad2f5d7a7d04215": "Manual switch",
+  "547227b3c4ad4285": "Checking status…",
+  "6469a8d84e55429a": "Bot machine offline",
+  "189e06a041cdd287": "Backup offline",
+  "b0203afe55499e3f": "Sync error",
+  "238838387c58558a": "First sync pending",
+  "eb63630570d8e976": "Sync delayed",
+  "c051d4444f5bee35": "Backup ready",
+  "2ab237276a869ef6": "Could not load linked machines. Try again in a moment.",
+  "5601c028b528ca69": "Could not turn on bot sync. Try again in a moment.",
+  "334fe3e1be7f53fa": "Could not sync right now. Try again in a moment.",
+  "91764684b44c2741": "Could not move the bot to the other machine. Try again in a moment.",
+  "dfe92c2c7d806996": "Could not disconnect bot sync. Try again in a moment.",
+  "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
+  "8410eb115c951536": "Bot sync & auto-switch",
+  "2c7b6af6b9d5f667": "Second machine",
+  "c403e9f762b2ea60": "Right now",
+  "5f67f000cbe681a0": [
+    "Chats and files already sync with ",
+    ["peer"],
+    ", but auto-switch is still off."
+  ],
+  "034e29d2545755d8": "File sync is on, but auto-switch is still off.",
+  "887a2f10ee1297a1": "Only this machine runs the bot. Connect a second machine so it keeps working if this one goes offline.",
+  "e3f5f20507d12c51": "You need access-management permission on this machine to turn on bot sync.",
+  "48a269e7928b1440": "Checking linked machines…",
+  "def4100bda2037b7": "No other machine is ready to connect yet. Link another updated machine with full access in Connections settings.",
+  "75c58e4a8aa804d5": "Open Connections settings",
+  "edc4ac743d6aaf49": "Set up auto-switch",
+  "6b2ac7cff9afc42b": "Set up sync & auto-switch",
+  "b2492052e7cdc353": "Nothing changes until you press the button below.",
+  "2e0232ed060b89c5": "Syncing files",
+  "b14ab312d01d5aac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " unavailable machine"],
+        "other": [["count"], " unavailable machines"]
+      }
+    ]
+  ],
+  "853a90c90009a18c": "Which machine runs the bot normally?",
+  "03a3717f556955ec": "Runs the bot normally",
+  "450088733217b2e1": "Takes over if the other stops",
+  "61fdb22f0fdb9d95": "Behavior when turned on",
+  "7291799270b261d1": "Take over automatically when offline",
+  "3c284adce071af66": "Return to the main machine automatically",
+  "d178e9aa925f86a6": "Moves the bot back once the main machine reconnects and finishes syncing.",
+  "3af9e04b5ebdc1b4": "Back up bot folder to Git regularly",
+  "0049499eae60bfab": "Uploads new commits in the bot folder to its remote repository automatically.",
+  "3a9d9e3ceb1a5c3d": "Turning on…",
+  "0cb84aad66158a0a": "Turn on auto-switch",
+  "dd877f9a224c6fcd": "Turn on sync & auto-switch",
+  "08523e5b0d743830": "Moving the bot to the other machine. Wait a moment while chats and schedules sync.",
+  "78b7f067e87d4aa4": ["Checking with ", ["peer"], " to confirm which machine should run the bot."],
+  "410ed985a013d419": [
+    "Cannot reach ",
+    ["peer"],
+    ". This machine keeps running the bot, and changes will sync once it reconnects."
+  ],
+  "1032bf82a052dfa3": [
+    "Cannot reach ",
+    ["peer"],
+    ". This machine will take over automatically if it stays offline."
+  ],
+  "27cc65c2074b822c": [
+    "Cannot reach ",
+    ["peer"],
+    ". Auto-switch is off, so use the button below if you want this machine to take over."
+  ],
+  "fdb05c0c0c8d2714": ["Sync failed: ", ["error"]],
+  "7f0726b16bb1478a": [
+    "This machine is running the bot in place of ",
+    ["preferred"],
+    ". It will switch back automatically once ",
+    ["preferred"],
+    " reconnects and catches up."
+  ],
+  "62754cbb56cad294": [
+    "This machine is running the bot in place of ",
+    ["preferred"],
+    ". Move the bot back below when ",
+    ["preferred"],
+    " is ready."
+  ],
+  "39fa9e6eb89d595c": "Both machines changed while disconnected. The next sync merges them and keeps a backup copy.",
+  "bff4441424c7486b": ["Waiting for the first sync with ", ["peer"], " to finish."],
+  "8212b9261530777f": "Sync is taking longer than usual. Try syncing now.",
+  "403d80f8737f50e0": "Sync is on, but auto-switch is off. You can still move the bot manually below.",
+  "22bbdbb309f253fb": "Handing off to the other machine…",
+  "2c4856224e76caea": "Took over while the main machine was away.",
+  "878509cd97dfa039": "Checking connection before resuming scheduled tasks.",
+  "fc56fa9db533edc0": "This machine is running your bot right now.",
+  "891531e308b53a69": "Cannot reach this machine right now.",
+  "8162ef9821738cb6": "Running your bot right now · Connected.",
+  "996366c1f7a60514": "Getting ready to run the bot…",
+  "1dff058b0a56b966": "Ready to take over if the other machine stops.",
+  "0107cd5a13e28aa6": "Synced and waiting (manual switch only).",
+  "eab6208837a8308e": "Offline right now. Cannot take over until it reconnects.",
+  "3a551a6bdf5f940a": "Reconnected · Ready to take the bot back.",
+  "ca9781a771aa94c1": "Ready to take over if this machine stops · Connected.",
+  "2bef906499327c40": "Synced and waiting · Connected.",
+  "65f4e5fac7c82553": "Running bot now",
+  "56d300c474f0ae16": "Main machine",
+  "dfcf31bf4aa6b7f3": "Backup machine",
+  "febe91cda88b4b68": [
+    "If the running machine stops replying for ",
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [["minutes"], " minute"],
+        "other": [["minutes"], " minutes"]
+      }
+    ],
+    ", the other machine takes over."
+  ],
+  "ed9c6189ff8d6500": [
+    "If the running machine stops replying for ",
+    ["seconds"],
+    " seconds, the other machine takes over."
+  ],
+  "ce932b2eeb714547": "Off (manual only)",
+  "2ec1ba5167604022": ["On (after ", ["minutes"], "m offline)"],
+  "d73ef1bb42029ae4": ["On (after ", ["seconds"], "s offline)"],
+  "2efe69857fe01cd0": "Could not close the to-dos.",
+  "7e9a39a24c86c620": "Could not close the to-do.",
+  "7bf3de04eeab472b": [["count"], " completed"],
+  "5058aa377648d306": [["seconds"], "s ago"],
+  "8764ad5f9410d0e3": [["minutes"], "m ago"],
+  "6c5b2e15fa6344de": [["hours"], "h ago"],
+  "8d49d0f775e5de4d": "Needs full-access link",
+  "f5597a1137d32a3f": "Link expired",
+  "98cd8d47ed1aaae6": "Offline right now",
+  "5a9d3d2bbacd2454": "Needs T3 Code update",
+  "ec13cdc4890aec29": "Bot not set up",
+  "6fecad02ee1919b1": "Paired with another machine",
+  "f737517f7be2a8ec": "Needs you",
+  "eab3fd4279e99419": "Request",
+  "1608dbbddc22cddb": "Limited",
+  "5bf688f08bf7780d": "Starting",
+  "0964e9719da624f0": "Waiting",
+  "f4b056615cc773a2": "Connecting",
+  "e5b800e0d4b49627": "Offline",
+  "f99789117147adb3": "Merge",
   "af5e130a92634d3d": "The bot is waiting for you. Its request is among the steps.",
   "36d7b7ccc946d61e": "Show every step",
   "6c9d758466296e19": "Refreshing status labels",

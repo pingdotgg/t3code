@@ -1670,6 +1670,9 @@ function ThreadListRowView(props: ThreadRowData) {
     variant !== "card" &&
     hasAnyThreadDeliveryStatus(thread.deliveryStatus) &&
     !context.rowLayout.hidden.some((token) => token.id === "deliveryStatus");
+  const showsSlimProjectIcon = !context.rowLayout.hidden.some(
+    (token) => token.id === "projectIcon",
+  );
   const grouped = outline !== undefined;
   const replacesProjectIcon =
     selectionMode &&
@@ -1751,7 +1754,7 @@ function ThreadListRowView(props: ThreadRowData) {
         ) : (
           <>
             {selectionCheckbox}
-            {inFolder || project === null ? null : (
+            {inFolder || project === null || !showsSlimProjectIcon ? null : (
               <ProjectFavicon
                 environmentId={thread.environmentId}
                 projectTitle={projectTitle}
