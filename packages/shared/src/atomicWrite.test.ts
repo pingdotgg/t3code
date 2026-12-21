@@ -34,16 +34,16 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-      yield* fs.makeDirectory(path.join(root, "t3-write-abandoned"));
-      yield* fs.writeFileString(path.join(root, "t3-write-abandoned", "contents.tmp"), "partial");
-      yield* fs.utimes(path.join(root, "t3-write-abandoned"), 0, 0);
-      yield* fs.makeDirectory(path.join(root, "t3-write-live"));
+      const abandoned = yield* fs.makeTempDirectory({ directory: root, prefix: "t3-write-" });
+      yield* fs.writeFileString(path.join(abandoned, "contents.tmp"), "partial");
+      yield* fs.utimes(abandoned, 0, 0);
+      const live = yield* fs.makeTempDirectory({ directory: root, prefix: "t3-write-" });
 
       yield* writeFileStringAtomically({ filePath: path.join(root, "cache.json"), contents: "{}" });
 
       assert.deepStrictEqual((yield* fs.readDirectory(root)).toSorted(), [
         "cache.json",
-        "t3-write-live",
+        path.basename(live),
       ]);
     }),
   );
@@ -61,14 +61,19 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       yield* fs.symlink(destination, link);
       const userFolder = path.join(root, "dotfiles", "t3-write-backups");
       yield* fs.makeDirectory(userFolder);
-      yield* fs.writeFileString(path.join(userFolder, "notes.txt"), "mine");
+      yield* fs.writeFileString(path.join(userFolder, "contents.tmp"), "mine");
       yield* fs.utimes(userFolder, 0, 0);
+      const directory = path.dirname(destination);
+      const userTempFolder = yield* fs.makeTempDirectory({ directory, prefix: "t3-write-" });
+      yield* fs.writeFileString(path.join(userTempFolder, "notes.txt"), "mine");
+      yield* fs.utimes(userTempFolder, 0, 0);
 
       yield* writeFileStringAtomically({ filePath: link, contents: "after" });
 
       assert.strictEqual(yield* fs.readLink(link), destination);
       assert.strictEqual(yield* fs.readFileString(destination), "after");
-      assert.strictEqual(yield* fs.readFileString(path.join(userFolder, "notes.txt")), "mine");
+      assert.strictEqual(yield* fs.readFileString(path.join(userFolder, "contents.tmp")), "mine");
+      assert.strictEqual(yield* fs.readFileString(path.join(userTempFolder, "notes.txt")), "mine");
     }),
   );
 

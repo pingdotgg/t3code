@@ -109,8 +109,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-provider-cache-" });
-      const abandoned = path.join(cacheDir, "t3-write-abandoned");
-      yield* fs.makeDirectory(abandoned);
+      const abandoned = yield* fs.makeTempDirectory({ directory: cacheDir, prefix: "t3-write-" });
       yield* fs.writeFileString(path.join(abandoned, "contents.tmp"), "{}");
       // Node reads numeric times as epoch seconds: 2000-01-01, long past any idle threshold.
       yield* fs.utimes(abandoned, 946_684_800, 946_684_800);

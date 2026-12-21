@@ -24,6 +24,8 @@ export const ATOMIC_WRITE_TEMP_PREFIX = "t3-write-";
 // live write, so the first write to each folder per process removes them.
 const ABANDONED_TEMP_DIRECTORY_IDLE_MS = 60 * 60 * 1000;
 const TEMP_FILE_NAME = "contents.tmp";
+// mkdtemp appends exactly six of these, so user folders sharing the prefix never match.
+const TEMP_DIRECTORY_NAME = /^t3-write-[A-Za-z0-9]{6}$/;
 const sweptDirectories = new Set<string>();
 
 // Symlinked targets can sit in user folders: remove only our own file, then the folder non-recursively.
@@ -52,7 +54,7 @@ const removeAbandonedTempDirectories = Effect.fn("atomicWrite.removeAbandonedTem
     const staleBeforeMs = ownMtime.getTime() - ABANDONED_TEMP_DIRECTORY_IDLE_MS;
     for (const name of yield* fs.readDirectory(directory)) {
       const tempPath = path.join(directory, name);
-      if (!name.startsWith(ATOMIC_WRITE_TEMP_PREFIX) || tempPath === ownTempDirectory) continue;
+      if (!TEMP_DIRECTORY_NAME.test(name) || tempPath === ownTempDirectory) continue;
       yield* removeAbandonedTempDirectory(tempPath, staleBeforeMs);
     }
   },
