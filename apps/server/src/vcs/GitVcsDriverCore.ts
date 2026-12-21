@@ -106,6 +106,11 @@ function filterPrivateCheckpointRefs(stdout: string): string {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+// Windows refuses reads of .git/config while another process renames a replacement into place.
+// Bound the wait for that transient failure without hiding permanent config errors.
+const CONFIG_READ_RETRY_MAX_RETRIES = 5;
+const CONFIG_READ_RETRY_BASE_DELAY_MS = 20;
+const CONFIG_READ_RETRY_MAX_DELAY_MS = 200;
 /** T3's record of the branch, named as on the host, that a branch was cut from. */
 const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`;
 /**
@@ -328,6 +333,8 @@ interface ExecuteGitOptions {
   stopAtOutputLimit?: boolean | undefined;
   progress?: GitVcsDriver.ExecuteGitProgress | undefined;
   writesSharedConfig?: boolean | undefined;
+  readsSharedConfig?: boolean | undefined;
+  retryTransientConfigRead?: boolean | undefined;
   pushes?: boolean | undefined;
   raisesOomScore?: boolean | undefined;
 }
@@ -862,6 +869,43 @@ function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
   }
   return null;
 }
+
+// Classify fixed diagnostics only; matched stderr can contain repository paths.
+const TRANSIENT_CONFIG_READ_FAILURE_PATTERNS: ReadonlyArray<RegExp> = [
+  /could not lock config file .+: file exists/i,
+  /unable to create ['"][^'"\r\n]*config\.lock['"]: (?:file exists|permission denied|access is denied|being used by another process)/i,
+  /(?:unable to|could not|failed to|error)\s+(?:read|reading|open|opening|stat|statting|access|accessing)[^\r\n]*(?:config file|config\.lock|[/\\]config\b)/i,
+  /(?:config file|config\.lock|[/\\]config\b)[^\r\n]*(?:permission denied|access is denied|being used by another process|sharing violation|no such file or directory|resource temporarily unavailable|file exists|bad file descriptor|invalid argument)/i,
+];
+
+function isTransientConfigReadFailure(stderr: string): boolean {
+  return TRANSIENT_CONFIG_READ_FAILURE_PATTERNS.some((pattern) => pattern.test(stderr));
+}
+
+const retryTransientConfigRead = <
+  A extends Pick<GitVcsDriver.ExecuteGitResult, "exitCode" | "stderr">,
+>(
+  attempt: () => Effect.Effect<A, GitCommandError>,
+  retries = 0,
+): Effect.Effect<A, GitCommandError> =>
+  attempt().pipe(
+    Effect.flatMap((result) => {
+      if (
+        result.exitCode === 0 ||
+        retries >= CONFIG_READ_RETRY_MAX_RETRIES ||
+        !isTransientConfigReadFailure(result.stderr)
+      ) {
+        return Effect.succeed(result);
+      }
+      const delayMs = Math.min(
+        CONFIG_READ_RETRY_MAX_DELAY_MS,
+        CONFIG_READ_RETRY_BASE_DELAY_MS * 2 ** retries,
+      );
+      return Effect.sleep(Duration.millis(delayMs)).pipe(
+        Effect.andThen(retryTransientConfigRead(attempt, retries + 1)),
+      );
+    }),
+  );
 
 function parseDefaultBranchFromRemoteHeadRef(value: string, remoteName: string): string | null {
   const trimmed = trimAsciiWhitespace(value);
@@ -1527,10 +1571,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const readConfiguredHooks = Effect.fnUntraced(function* (cwd: string) {
     const args = ["config", "--null", "--get-regexp", "^hook\\..+\\.(command|event|enabled)$"];
     // `git config` alone reads only the file `GIT_CONFIG` names, and a push reads all of them.
-    const env = { GIT_CONFIG: undefined };
-    const command = { operation: "GitVcsDriver.configuredHooks", cwd, args, env };
-    const listed = yield* executeRaw({ ...command, allowNonZeroExit: true }).pipe(
-      Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "all" }),
+    const command = {
+      operation: "GitVcsDriver.configuredHooks",
+      cwd,
+      args,
+      env: { GIT_CONFIG: undefined, LANGUAGE: "C" },
+    };
+    // No shared-config lock: every Git command runs this, including those resolving the repository
+    // paths the lock is keyed by. Retrying still covers a config file caught mid-replacement.
+    const listed = yield* retryTransientConfigRead(() =>
+      executeRaw({ ...command, allowNonZeroExit: true }).pipe(
+        Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "all" }),
+      ),
     );
     // Git exits 1 when no key matches.
     if (listed.exitCode === 1 && listed.stdout === "") return [];
@@ -2005,7 +2057,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       );
   };
-  const withSharedConfigLock = makeRepositoryLock();
+  const sharedConfigLocks = new Map<string, Semaphore.Semaphore>();
+  const withSharedConfigDirLock = <A, E>(gitCommonDir: string, effect: Effect.Effect<A, E>) => {
+    let lock = sharedConfigLocks.get(gitCommonDir);
+    if (lock === undefined) {
+      lock = Semaphore.makeUnsafe(1);
+      sharedConfigLocks.set(gitCommonDir, lock);
+    }
+    return lock.withPermit(effect);
+  };
+  const withSharedConfigLock = <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
+    resolveRepositoryPaths(cwd).pipe(
+      Effect.orElseSucceed(() => null),
+      Effect.flatMap((repositoryPaths) =>
+        repositoryPaths === null
+          ? effect
+          : withSharedConfigDirLock(repositoryPaths.gitCommonDir, effect),
+      ),
+    );
+  // Read-only commands only join when repository paths are already cached, so a cold read does not
+  // spawn an extra discovery command; the config-read retry covers that miss.
+  const withCachedSharedConfigLock = <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
+    Cache.getOption(repositoryPathsCache, normalizeRepositoryPathsCacheKey(cwd)).pipe(
+      Effect.orElseSucceed(() => Option.none<GitRepositoryPaths | null>()),
+      Effect.flatMap((cached) =>
+        Option.isNone(cached) || cached.value === null
+          ? effect
+          : withSharedConfigDirLock(cached.value.gitCommonDir, effect),
+      ),
+    );
   // Concurrent creations for one branch would both pass Git's check that no worktree has it,
   // and would pick the same folder, which the loser's failed checkout then deletes.
   const worktreeCreationLocks = yield* KeyedLock.make<string>();
@@ -2062,27 +2142,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ): Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError> => {
     const prePush = options.pushes ? watchPrePushHook(options.progress) : null;
     const progress = prePush?.progress ?? options.progress;
-    return execute({
-      operation,
-      cwd,
-      args,
-      ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
-      ...(options.env !== undefined ? { env: options.env } : {}),
-      allowNonZeroExit: true,
-      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-      ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: options.maxOutputBytes } : {}),
-      ...(options.appendTruncationMarker !== undefined
-        ? { appendTruncationMarker: options.appendTruncationMarker }
-        : {}),
-      ...(options.keepLineCallbacksAfterTruncation
-        ? { keepLineCallbacksAfterTruncation: true }
-        : {}),
-      ...(options.stopAtOutputLimit ? { stopAtOutputLimit: true } : {}),
-      ...(progress ? { progress } : {}),
-      ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
-      ...(options.pushes ? { pushes: true } : {}),
-      ...(options.raisesOomScore ? { raisesOomScore: true } : {}),
-    }).pipe(
+    const runAttempt = () => {
+      const execution = execute({
+        operation,
+        cwd,
+        args,
+        ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
+        ...(options.env !== undefined ? { env: options.env } : {}),
+        allowNonZeroExit: true,
+        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+        ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: options.maxOutputBytes } : {}),
+        ...(options.appendTruncationMarker !== undefined
+          ? { appendTruncationMarker: options.appendTruncationMarker }
+          : {}),
+        ...(options.keepLineCallbacksAfterTruncation
+          ? { keepLineCallbacksAfterTruncation: true }
+          : {}),
+        ...(options.stopAtOutputLimit ? { stopAtOutputLimit: true } : {}),
+        ...(progress ? { progress } : {}),
+        ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
+        ...(options.pushes ? { pushes: true } : {}),
+        ...(options.raisesOomScore ? { raisesOomScore: true } : {}),
+      });
+      return options.readsSharedConfig ? withCachedSharedConfigLock(cwd, execution) : execution;
+    };
+    const attempt = options.retryTransientConfigRead
+      ? retryTransientConfigRead(runAttempt)
+      : runAttempt();
+    return attempt.pipe(
       Effect.flatMap((result) => {
         if (options.allowNonZeroExit || result.exitCode === 0) {
           return Effect.succeed(result);
@@ -2135,6 +2222,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     executeGit(operation, cwd, args, { allowNonZeroExit }).pipe(
       Effect.map((result) => result.stdout),
     );
+
+  const runConfigGitStdout = (
+    operation: string,
+    cwd: string,
+    args: readonly string[],
+    allowNonZeroExit = false,
+  ): Effect.Effect<string, GitCommandError> =>
+    executeGitWithStableDiagnostics(operation, cwd, args, {
+      allowNonZeroExit,
+      readsSharedConfig: true,
+      retryTransientConfigRead: true,
+    }).pipe(Effect.map((result) => result.stdout));
 
   // Pre-2.36 Git rejects worktree list -z; normalize its line fallback to NUL records.
   const executeWorktreeList = Effect.fn("executeWorktreeList")(function* (
@@ -2350,7 +2449,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return null;
     }
 
-    const remoteNames = yield* runGitStdout("GitVcsDriver.listRemoteNames", cwd, ["remote"]).pipe(
+    const remoteNames = yield* runConfigGitStdout("GitVcsDriver.listRemoteNames", cwd, [
+      "remote",
+    ]).pipe(
       Effect.map(parseRemoteNames),
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
     );
@@ -2566,8 +2667,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "--get-regexp",
       "^(core\\.sshcommand|ssh\\.variant)$",
     ];
-    const listed = yield* executeGit(operation, cwd, args, {
+    const listed = yield* executeGitWithStableDiagnostics(operation, cwd, args, {
       allowNonZeroExit: true,
+      readsSharedConfig: true,
+      retryTransientConfigRead: true,
       // Only `git config` honors this selector. Fetch reads the normal config stack.
       env: override("GIT_CONFIG", undefined),
     });
@@ -3150,11 +3253,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const path = yield* Path.Path;
         const fetchCwd =
           path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
-        return yield* executeGit(
+        return yield* executeGitWithStableDiagnostics(
           "GitVcsDriver.statusDetails.primaryRemoteExists",
           fetchCwd,
           ["--git-dir", gitCommonDir, "remote"],
-          { allowNonZeroExit: true },
+          {
+            allowNonZeroExit: true,
+            readsSharedConfig: true,
+            retryTransientConfigRead: true,
+          },
         ).pipe(Effect.map((result) => result.exitCode === 0 && result.stdout.length > 0));
       }),
     {
@@ -3447,12 +3554,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ).pipe(Effect.map((result) => result.exitCode === 0));
 
   const remoteExists: GitVcsDriver.GitVcsDriver["Service"]["remoteExists"] = (input) =>
-    executeGit(
+    executeGitWithStableDiagnostics(
       "GitVcsDriver.remoteExists",
       input.cwd,
       ["remote", "get-url", "--", input.remoteName],
       {
         allowNonZeroExit: true,
+        readsSharedConfig: true,
+        retryTransientConfigRead: true,
       },
     ).pipe(Effect.map((result) => result.exitCode === 0));
 
@@ -3463,7 +3572,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     gitDirArgs: ReadonlyArray<string> = [],
   ): Effect.Effect<ReadonlyArray<string>, GitCommandError> =>
-    runGitStdout("GitVcsDriver.listRemoteNames", cwd, [...gitDirArgs, "remote"]).pipe(
+    runConfigGitStdout("GitVcsDriver.listRemoteNames", cwd, [...gitDirArgs, "remote"]).pipe(
       Effect.map(parseRemoteNamesInGitOrder),
     );
 
@@ -3533,7 +3642,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     refName: string,
   ) {
-    const branchPushRemote = yield* runGitStdout(
+    const branchPushRemote = yield* runConfigGitStdout(
       "GitVcsDriver.resolvePushRemoteName.branchPushRemote",
       cwd,
       ["config", "--get", `branch.${refName}.pushRemote`],
@@ -3543,7 +3652,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return branchPushRemote;
     }
 
-    const pushDefaultRemote = yield* runGitStdout(
+    const pushDefaultRemote = yield* runConfigGitStdout(
       "GitVcsDriver.resolvePushRemoteName.remotePushDefault",
       cwd,
       ["config", "--get", "remote.pushDefault"],
@@ -3656,13 +3765,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const pushesOnlyToFetchUrl = Effect.fn("GitVcsDriver.pushesOnlyToFetchUrl")(
     function* (cwd: string, remoteName: string) {
       const [fetchUrl, pushUrls] = yield* Effect.all([
-        runGitStdout("GitVcsDriver.pushesOnlyToFetchUrl.fetchUrl", cwd, [
+        runConfigGitStdout("GitVcsDriver.pushesOnlyToFetchUrl.fetchUrl", cwd, [
           "remote",
           "get-url",
           "--",
           remoteName,
         ]),
-        runGitStdout("GitVcsDriver.pushesOnlyToFetchUrl.pushUrls", cwd, [
+        runConfigGitStdout("GitVcsDriver.pushesOnlyToFetchUrl.pushUrls", cwd, [
           "remote",
           "get-url",
           "--push",
@@ -3684,7 +3793,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   )(function* (input) {
     const preferredName = sanitizeRemoteName(input.preferredName);
     const normalizedTargetUrl = sourceControlDefinitions.repositoryKeyFromRemote(input.url);
-    const listRemoteFetchUrls = runGitStdout(
+    const listRemoteFetchUrls = runConfigGitStdout(
       "GitVcsDriver.ensureRemote.listRemoteUrls",
       input.cwd,
       ["remote", "-v"],
@@ -3893,11 +4002,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.map(digest.digest(Digest.sha256, new TextEncoder().encode(text)), Hex.encode);
   const readBaseBranchInputsStamp = Effect.fn("GitVcsDriverCore.readBaseBranchInputsStamp")(
     function* (cwd: string, gitCommonDir: string) {
-      const effectiveConfig = yield* executeGit(
+      const effectiveConfig = yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.readBaseBranchInputsStamp",
         cwd,
         ["config", "--list", "-z"],
-        { allowNonZeroExit: true },
+        {
+          allowNonZeroExit: true,
+          readsSharedConfig: true,
+          retryTransientConfigRead: true,
+        },
       );
       if (effectiveConfig.exitCode !== 0 || effectiveConfig.stdoutTruncated) return null;
       const statToken = (target: string) =>
@@ -4248,7 +4361,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "info/grafts",
             ...(branch === null ? ["HEAD"] : []),
           ]),
-          executeGit(operation, cwd, ["config", "--includes", "--list", "-z"], { env: configEnv }),
+          executeGitWithStableDiagnostics(
+            operation,
+            cwd,
+            ["config", "--includes", "--list", "-z"],
+            {
+              env: configEnv,
+              readsSharedConfig: true,
+              retryTransientConfigRead: true,
+            },
+          ),
         ],
         { concurrency: "unbounded" },
       );
@@ -6721,7 +6843,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (result.exitCode !== 0 && isRefLockFailure(result.stderr)) {
       const [remote, mergeRefs, currentBranch, currentSha] = yield* Effect.all([
         readConfigValue(cwd, `branch.${refName}.remote`),
-        runGitStdout(
+        runConfigGitStdout(
           "GitVcsDriver.pullCurrentBranch.mergeRefs",
           cwd,
           ["config", "--get-all", `branch.${refName}.merge`],
@@ -6874,12 +6996,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (hostEnv.GIT_REPLACE_REF_BASE) return null;
     const [result, replaceRefs] = yield* Effect.all(
       [
-        executeGit(
+        executeGitWithStableDiagnostics(
           "GitVcsDriver.getReviewDiffPreview.conversionConfig",
           cwd,
           ["config", "--includes", "--null", "--get-regexp", "^(core\\.|diff\\.|filter\\.)"],
           {
             allowNonZeroExit: true,
+            readsSharedConfig: true,
+            retryTransientConfigRead: true,
             maxOutputBytes: REVIEW_FILE_FINGERPRINT_MAX_BYTES,
             env,
           },
@@ -9333,11 +9457,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (attributes[2] !== "set" || attributes[5] !== "unspecified") return contents;
 
     // Literal filter=unspecified is indistinguishable from an absent filter in check-attr.
-    const filters = yield* executeGit(
+    const filters = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.getReviewDiffFileContents.workingTree.filters",
       repositoryRoot,
       ["config", "--name-only", "--get-regexp", "^filter\\.unspecified\\."],
-      { allowNonZeroExit: true },
+      {
+        allowNonZeroExit: true,
+        readsSharedConfig: true,
+        retryTransientConfigRead: true,
+      },
     );
     if (filters.exitCode !== 1 || filters.stdout.length > 0) return contents;
     // Probe a nonoverlapping keyword so ident conversion runs once on the actual file.
@@ -9412,7 +9540,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   const readConfigValue: GitVcsDriver.GitVcsDriver["Service"]["readConfigValue"] = (cwd, key) =>
-    runGitStdout("GitVcsDriver.readConfigValue", cwd, ["config", "--get", key], true).pipe(
+    runConfigGitStdout("GitVcsDriver.readConfigValue", cwd, ["config", "--get", key], true).pipe(
       Effect.map(trimAsciiWhitespace),
       Effect.map((trimmed) => (trimmed.length > 0 ? trimmed : null)),
     );
@@ -9587,10 +9715,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             }),
           ),
         ),
-        executeGit("GitVcsDriver.listRefs.remoteNames", fetchCwd, [...gitDirArgs, "remote"], {
-          timeoutMs: 5_000,
-          allowNonZeroExit: true,
-        }),
+        executeGitWithStableDiagnostics(
+          "GitVcsDriver.listRefs.remoteNames",
+          fetchCwd,
+          [...gitDirArgs, "remote"],
+          {
+            timeoutMs: 5_000,
+            allowNonZeroExit: true,
+            readsSharedConfig: true,
+            retryTransientConfigRead: true,
+          },
+        ),
       ],
       { concurrency: 2 },
     );
@@ -11069,11 +11204,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       // Upstream atoms read config even before the tracking ref has been fetched.
       // Match the exact local ref: for-each-ref also returns its descendants.
-      const localBranch = yield* runGitStdout("GitVcsDriver.resolveWorktreeBaseRemote", input.cwd, [
-        "for-each-ref",
-        "--format=%(refname)\t%(upstream:remotename)\t%(upstream:remoteref)",
-        `refs/heads/${input.refName}`,
-      ]).pipe(
+      const localBranch = yield* runConfigGitStdout(
+        "GitVcsDriver.resolveWorktreeBaseRemote",
+        input.cwd,
+        [
+          "for-each-ref",
+          "--format=%(refname)\t%(upstream:remotename)\t%(upstream:remoteref)",
+          `refs/heads/${input.refName}`,
+        ],
+      ).pipe(
         Effect.map((stdout) =>
           stdout
             .split("\n")
@@ -11445,10 +11584,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
       const localTrackedBranchCandidate =
         remoteExists && !localInputExists && !localTrackingBranch
-          ? yield* executeGit("GitVcsDriver.switchRef.remoteNames", input.cwd, ["remote"], {
-              timeoutMs: 5_000,
-              allowNonZeroExit: true,
-            }).pipe(
+          ? yield* executeGitWithStableDiagnostics(
+              "GitVcsDriver.switchRef.remoteNames",
+              input.cwd,
+              ["remote"],
+              {
+                timeoutMs: 5_000,
+                allowNonZeroExit: true,
+                readsSharedConfig: true,
+                retryTransientConfigRead: true,
+              },
+            ).pipe(
               Effect.map((result) => {
                 const remoteNames = result.exitCode === 0 ? parseRemoteNames(result.stdout) : [];
                 return (
