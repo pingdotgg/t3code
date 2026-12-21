@@ -145,6 +145,24 @@ describe("workEntryIndicatesToolFailure", () => {
       expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
     },
   );
+
+  // Codex reports a lone search that matches nothing as `failed` with exit code 1.
+  it.each([
+    `/bin/bash -lc 'rg -n "this-string-does-not-exist" src'`,
+    `grep -rn "this-string-does-not-exist" src`,
+    `git grep -n "this-string-does-not-exist"`,
+  ])("does not treat a search with no matches (exit 1) as a failure: %s", (input) => {
+    const entry: WorkLogPresentationEntry = {
+      ...base,
+      tone: "tool",
+      itemType: "command_execution",
+      toolLifecycleStatus: "failed",
+      command: input,
+      structuredPayload: commandItem({ input, status: "failed", exitCode: 1 }),
+    };
+    expect(workEntryIndicatesToolFailure(entry)).toBe(false);
+    expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
+  });
 });
 
 describe("resolveWorkEntryToolPresentation", () => {
