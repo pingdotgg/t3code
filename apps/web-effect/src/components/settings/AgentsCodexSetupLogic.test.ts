@@ -3,11 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import type { AgentsAuthState } from "../../domain/settings/AgentsModel.ts";
 import type { AgentsInstallState } from "../../domain/settings/AgentsProvidersModel.ts";
-import {
-  pickerSelection,
-  settleAuthorizationPage,
-  settleProviderInstall,
-} from "./AgentsCodexSetupLogic.ts";
+import { settleAuthorizationPage, settleProviderInstall } from "./AgentsCodexSetupLogic.ts";
 
 const idleAuth: AgentsAuthState = {
   instanceId: ProviderInstanceId.make("codex_personal"),
@@ -48,12 +44,5 @@ describe("Codex setup logic", () => {
     expect(settleAuthorizationPage(waiting, "f2")).toBe(undefined);
     expect(settleAuthorizationPage(waiting, "f1")).toBe("https://x");
     expect(settleAuthorizationPage({ ...waiting, phase: "cancelled" }, "f1")).toBe(null);
-  });
-
-  it("the picker defaults to the first saved profile", () => {
-    expect(pickerSelection([{ id: "chatgpt" }, { id: "chatgpt-profile:a" }], null)).toBe(
-      "chatgpt-profile:a",
-    );
-    expect(pickerSelection([{ id: "chatgpt" }], null)).toBe("chatgpt-change-account");
   });
 });

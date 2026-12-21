@@ -113,12 +113,14 @@ it.effect("a remote environment shows the paste-back fallback unfolded", () =>
   }).pipe(Effect.provide(codexApp({ primary: codexHost() }))),
 );
 
-it.effect("a saved ChatGPT profile offers Reconnect and the account picker", () =>
+it.effect("a saved ChatGPT profile offers Reconnect and the account picker, on that profile", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.click(HtmlLocator.role("button", { name: "Reconnect account" }));
     yield* play.expect(Locator.text("Reconnect ChatGPT")).toExist();
-    yield* play.expect(Locator.text("work@example.com")).toExist();
+    yield* play
+      .expect(HtmlLocator.role("radio", { name: /work@example\.com/ }))
+      .toHaveAttribute("aria-checked", "true");
     yield* play.expect(HtmlLocator.role("button", { name: "Remove connection" })).toExist();
   }).pipe(
     Effect.provide(
