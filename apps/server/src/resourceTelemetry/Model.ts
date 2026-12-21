@@ -538,12 +538,7 @@ export function mergeProcesses(input: MergeProcessesInput): MergeProcessesResult
         continue;
       }
       const previous = input.previous.get(processIdentityKey(pid, process.startTimeMs));
-      if (
-        previous !== undefined &&
-        previous.process.category === "electron-main" &&
-        previous.process.identity.pid === pid &&
-        previous.process.identity.startTimeMs === process.startTimeMs
-      ) {
+      if (previous?.process.category === "electron-main") {
         explicitElectronRootPids.add(pid);
       }
     }

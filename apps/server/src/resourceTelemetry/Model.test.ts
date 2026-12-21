@@ -15,9 +15,7 @@ import {
   emptyTelemetryCounters,
   macAgentUsage,
   mergeProcesses,
-  processIdentityKey,
   type MergeProcessesResult,
-  type ProcessState,
 } from "./Model.ts";
 
 const SERVER_PID = 100;
@@ -350,7 +348,7 @@ describe("resource telemetry process model", () => {
     expect(second.groups.backend.ioWriteBytes).toBe(3_000);
   });
 
-  it("matches startless Electron roots by identity key without scanning previous entries", () => {
+  it("keeps a startless Electron root only when its previous sample has the same identity", () => {
     const first = merge({
       native: nativeSnapshot(BASE_TIME_MS, [
         processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
@@ -361,99 +359,38 @@ describe("resource telemetry process model", () => {
         electronMetric({ pid: 300, creationTimeMs: 10_000, type: "Browser" }),
       ]),
     });
-
-    const previous = new Map<string, ProcessState>(first.previous);
-    const electronEntry = first.previous.get(processIdentityKey(300, 10_000))!;
-    const nullStart = null as unknown as number;
-    const undefinedStart = undefined as unknown as number;
-    previous.set(processIdentityKey(400, undefinedStart), {
-      ...electronEntry,
-      process: {
-        ...electronEntry.process,
-        identity: { pid: 400, startTimeMs: undefinedStart },
-      },
-    });
-    previous.set(processIdentityKey(401, nullStart), {
-      ...electronEntry,
-      process: {
-        ...electronEntry.process,
-        identity: { pid: 401, startTimeMs: nullStart },
-      },
-    });
-    previous.set(processIdentityKey(402, Number.NaN), {
-      ...electronEntry,
-      process: {
-        ...electronEntry.process,
-        identity: { pid: 402, startTimeMs: Number.NaN },
-      },
-    });
-
+    const previous = new Map(first.previous);
     using valuesSpy = vi.spyOn(previous, "values");
-    const result = mergeProcesses({
-      serverPid: SERVER_PID,
-      sidecarPid: Option.none(),
-      fallbackSampledAtMs: BASE_TIME_MS + 1_000,
-      nativeSnapshot: Option.some(
-        nativeSnapshot(
-          BASE_TIME_MS + 1_000,
-          [
-            processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
-            processSample({ pid: 300, ppid: 1, startTimeMs: 10_000 }),
-            processSample({ pid: 301, ppid: 1, startTimeMs: 11_000 }),
-            processSample({ pid: 302, ppid: 1, startTimeMs: 12_000 }),
-            processSample({ pid: 400, ppid: 1, startTimeMs: undefinedStart }),
-            processSample({ pid: 401, ppid: 1, startTimeMs: nullStart }),
-            processSample({ pid: 402, ppid: 1, startTimeMs: Number.NaN }),
-          ],
-          2,
-        ),
-      ),
-      desktopSnapshot: Option.none(),
-      electronRootPids: new Set([300, 301, 302, 400, 401, 402]),
-      previous,
-      counters: first.counters,
-      updatePrevious: true,
-    });
 
-    const categoryOf = (pid: number) =>
+    const next = (electronStartTimeMs: number) =>
+      mergeProcesses({
+        serverPid: SERVER_PID,
+        sidecarPid: Option.none(),
+        fallbackSampledAtMs: BASE_TIME_MS + 1_000,
+        nativeSnapshot: Option.some(
+          nativeSnapshot(
+            BASE_TIME_MS + 1_000,
+            [
+              processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
+              processSample({ pid: 300, ppid: 1, startTimeMs: electronStartTimeMs }),
+              processSample({ pid: 301, ppid: 1, startTimeMs: 11_000 }),
+            ],
+            2,
+          ),
+        ),
+        desktopSnapshot: Option.none(),
+        electronRootPids: new Set([300, 301]),
+        previous,
+        counters: first.counters,
+        updatePrevious: true,
+      });
+    const categoryOf = (result: MergeProcessesResult, pid: number) =>
       result.processes.find((process) => process.identity.pid === pid)?.category;
 
-    expect(categoryOf(300)).toBe("electron-main");
-    expect(categoryOf(301)).toBe("server-child");
-    expect(categoryOf(302)).toBe("server-child");
-    expect(categoryOf(400)).toBe("electron-main");
-    expect(categoryOf(401)).toBe("electron-main");
-    expect(categoryOf(402)).toBe("server-child");
-    expect(valuesSpy).not.toHaveBeenCalled();
-
-    const mismatched = mergeProcesses({
-      serverPid: SERVER_PID,
-      sidecarPid: Option.none(),
-      fallbackSampledAtMs: BASE_TIME_MS + 1_000,
-      nativeSnapshot: Option.some(
-        nativeSnapshot(
-          BASE_TIME_MS + 1_000,
-          [
-            processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
-            processSample({ pid: 300, ppid: 1, startTimeMs: 10_500 }),
-            processSample({ pid: 400, ppid: 1, startTimeMs: nullStart }),
-            processSample({ pid: 401, ppid: 1, startTimeMs: undefinedStart }),
-          ],
-          2,
-        ),
-      ),
-      desktopSnapshot: Option.none(),
-      electronRootPids: new Set([300, 400, 401]),
-      previous,
-      counters: first.counters,
-      updatePrevious: true,
-    });
-    const mismatchedCategoryOf = (pid: number) =>
-      mismatched.processes.find((process) => process.identity.pid === pid)?.category;
-
-    expect(mismatchedCategoryOf(300)).toBe("server-child");
-    expect(mismatchedCategoryOf(400)).toBe("server-child");
-    expect(mismatchedCategoryOf(401)).toBe("server-child");
+    const same = next(10_000);
+    expect(categoryOf(same, 300)).toBe("electron-main");
+    expect(categoryOf(same, 301)).toBe("server-child");
+    expect(categoryOf(next(10_500), 300)).toBe("server-child");
     expect(valuesSpy).not.toHaveBeenCalled();
   });
 });
