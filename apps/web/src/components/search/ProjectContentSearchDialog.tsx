@@ -146,6 +146,19 @@ const ContentSearchRow = memo(function ContentSearchRow(props: {
   );
 });
 
+/** Groups and places each result array once, not on every selection change. */
+function layoutResults(matches: ReadonlyArray<ProjectContentMatch>, id: number) {
+  const groups = groupContentMatches(matches);
+  return {
+    id,
+    matches,
+    groups,
+    layout: contentSearchListLayout(groups, LIST_SIZES),
+    // Widen the line number column past five digits so numbers from 100,000 up stay inside it.
+    lineNumberWidth: `max(2.5rem, ${Math.max(0, ...matches.map((match) => String(match.lineNumber).length))}ch)`,
+  };
+}
+
 /** The file sections the rendered rows fall in, and the height of the sections around them. */
 function groupsInRange(
   layout: ReturnType<typeof contentSearchListLayout>,
@@ -180,8 +193,6 @@ function OpenContentSearchDialog(props: {
   const [useRegex, setUseRegex] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [scrollSelectionIntoView, setScrollSelectionIntoView] = useState(true);
-  const [range, setRange] = useState(EMPTY_RANGE);
-  const listRef = useRef<HTMLDivElement | null>(null);
 
   const search = useProjectContentSearch(
     {
@@ -196,42 +207,41 @@ function OpenContentSearchDialog(props: {
   );
   const canOpenMatches = search.canReadFiles && !search.isPending && search.error === null;
   const matches = search.matches;
-  const [resultsFor, setResultsFor] = useState(matches);
-  if (resultsFor !== matches) {
-    setResultsFor(matches);
+  const [results, setResults] = useState(() => layoutResults(matches, 0));
+  const [range, setRange] = useState(EMPTY_RANGE);
+  if (results.matches !== matches) {
+    setResults(layoutResults(matches, results.id + 1));
     setSelectedIndex(0);
     setScrollSelectionIntoView(true);
     setRange(EMPTY_RANGE);
   }
-  const groups = groupContentMatches(matches);
-  const layout = contentSearchListLayout(groups, LIST_SIZES);
-  // Widen the line number column past five digits so numbers from 100,000 up stay inside it.
-  const lineNumberWidth = `max(2.5rem, ${Math.max(0, ...matches.map((match) => String(match.lineNumber).length))}ch)`;
+  const { groups, layout, lineNumberWidth } = results;
+  const listRef = useRef<HTMLDivElement | null>(null);
 
-  const showRange = (next: ContentSearchRowRange) =>
-    setRange((current) =>
-      current.start === next.start && current.end === next.end ? current : next,
-    );
-  // Mounts the rows around the viewport whenever the list scrolls or resizes, before paint.
-  const observeList = (list: HTMLDivElement | null) => {
+  const showRange = (next: ContentSearchRowRange) => {
+    if (next.start !== range.start || next.end !== range.end) setRange(next);
+  };
+  const showRowsInView = useStableCallback(() => {
+    const measured = listRef.current ? measureList(listRef.current) : null;
+    if (!measured) return;
+    const { scrollTop, height } = measured;
+    showRange(layout.rangeBetween(scrollTop - OVERSCAN, scrollTop + height + OVERSCAN));
+  });
+  // Stable, so selection renders keep one subscription; each result array mounts a new list.
+  const observeList = useStableCallback((list: HTMLDivElement | null) => {
     listRef.current = list;
     const viewport = list ? measureList(list)?.viewport : undefined;
-    if (!list || !viewport) return;
-    const update = () => {
-      const measured = measureList(list);
-      if (!measured) return;
-      const { scrollTop, height } = measured;
-      showRange(layout.rangeBetween(scrollTop - OVERSCAN, scrollTop + height + OVERSCAN));
-    };
-    update();
-    const stopObserving = observeResize(viewport, update);
-    viewport.addEventListener("scroll", update, { passive: true });
+    if (!viewport) return;
+    viewport.scrollTop = 0;
+    showRowsInView();
+    const stopObserving = observeResize(viewport, showRowsInView);
+    viewport.addEventListener("scroll", showRowsInView, { passive: true });
     return () => {
       listRef.current = null;
       stopObserving();
-      viewport.removeEventListener("scroll", update);
+      viewport.removeEventListener("scroll", showRowsInView);
     };
-  };
+  });
 
   const selectFromKeyboard = (resultIndex: number) => {
     setScrollSelectionIntoView(true);
@@ -367,7 +377,7 @@ function OpenContentSearchDialog(props: {
         </div>
       ) : (
         <ScrollArea className="min-h-0 flex-1" scrollFade>
-          <div className="py-2" ref={observeList}>
+          <div className="py-2" key={results.id} ref={observeList}>
             {renderedGroups.before > 0 ? <div style={spacing(renderedGroups.before)} /> : null}
             {renderedGroups.indexes.map((groupIndex) => {
               const group = groups[groupIndex]!;
