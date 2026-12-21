@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { WindowsSecretAcl } from "../auth/windowsSecretAcl.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
@@ -635,7 +636,10 @@ describe("device targeting across hosts", () => {
         agentLauncher: () =>
           Effect.succeedSome("C:\\Users\\O'Neil\\T3 Code\\O’Brien\\agent-device.cmd"),
       },
-    ).pipe(Effect.provideService(HostProcess.Platform, "win32")),
+    ).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(WindowsSecretAcl, { restrictToCurrentUser: () => true }),
+    ),
   );
 
   it.effect("binds the launcher to the id the device booted with", () => {
