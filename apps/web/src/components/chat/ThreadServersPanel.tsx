@@ -16,7 +16,7 @@ import { isLoopbackHost } from "@t3tools/shared/preview";
 import { useMessages, T, useGT, Var } from "gt-react";
 
 import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
-import { type MouseEvent, useState } from "react";
+import { memo, type MouseEvent, useState } from "react";
 
 import {
   resolveExternalServerUrl,
@@ -57,15 +57,18 @@ interface ThreadServersPanelProps {
   readonly threadId: ThreadId;
 }
 
-/** Local servers the thread's terminals and agent started. Hidden while none run. */
-export function ThreadServersPanel(props: ThreadServersPanelProps) {
+/**
+ * Local servers the thread's terminals and agent started. Hidden while none run. Memoized: the
+ * details card builds this element inside a render prop, so each server config push re-creates it.
+ */
+export const ThreadServersPanel = memo(function ThreadServersPanel(props: ThreadServersPanelProps) {
   return (
     // Adjacent rows share the hover delay, so the next row's tooltip opens at once.
     <TooltipProvider>
       <ThreadServersList key={`${props.environmentId}:${props.threadId}`} {...props} />
     </TooltipProvider>
   );
-}
+});
 
 function ThreadServersList(props: ThreadServersPanelProps) {
   const m = useMessages();
