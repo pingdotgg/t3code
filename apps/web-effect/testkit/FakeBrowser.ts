@@ -58,6 +58,8 @@ class FakeWindow extends EventTarget {
   }
   /** Where the tabs the page opened went, in order. */
   readonly opened: Array<string> = [];
+  /** The sounds the page played, by source, in order. */
+  readonly played: Array<string> = [];
   // A new tab follows the one link the page clicks in it, as `openInNewTab` navigates one.
   open() {
     const opened = this.opened;
@@ -93,17 +95,36 @@ export const layerWindow = (href: string, storage: PageStorage = {}) =>
         if ("window" in globalThis) {
           throw new Error("Another Play's window is still installed.");
         }
+        const page = new FakeWindow(
+          new URL(href),
+          new MemoryStorage(storage.local),
+          new MemoryStorage(storage.session),
+        );
         Object.defineProperty(globalThis, "window", {
-          value: new FakeWindow(
-            new URL(href),
-            new MemoryStorage(storage.local),
-            new MemoryStorage(storage.session),
-          ),
+          value: page,
+          configurable: true,
+          writable: true,
+        });
+        // The page's audio element: playing records its source.
+        Object.defineProperty(globalThis, "Audio", {
+          value: class {
+            preload = "";
+            currentTime = 0;
+            constructor(readonly src: string) {}
+            play() {
+              page.played.push(this.src);
+              return Promise.resolve();
+            }
+          },
           configurable: true,
           writable: true,
         });
       }),
-      () => Effect.sync(() => Reflect.deleteProperty(globalThis, "window")),
+      () =>
+        Effect.sync(() => {
+          Reflect.deleteProperty(globalThis, "window");
+          Reflect.deleteProperty(globalThis, "Audio");
+        }),
     ),
   );
 
@@ -123,6 +144,9 @@ export const storedInTab = Effect.sync((): PageStorage => ({
   local: page().localStorage.entries(),
   session: page().sessionStorage.entries(),
 }));
+
+/** The sounds the page played, by source, in order. */
+export const playedSounds = Effect.sync((): ReadonlyArray<string> => [...page().played]);
 
 /** Where the tabs the page opened went, in order. */
 export const openedTabs = Effect.sync((): ReadonlyArray<string> => [...page().opened]);

@@ -11,6 +11,7 @@ import {
   type ResponseStreamingMode,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -81,6 +82,8 @@ export const ThreadsSettingsModel = Schema.Struct({
   models: Schema.Array(SettingsDataApi.DataModelOption),
   /** The text generation section's Advanced fold. */
   advancedOpen: Schema.Boolean,
+  /** When the server last answered, which snooze rows are ordered from. */
+  now: Schema.Number,
 });
 export type ThreadsSettingsModel = typeof ThreadsSettingsModel.Type;
 
@@ -94,7 +97,7 @@ class UpdateDataSettings extends Command.Service<UpdateDataSettings>()(
   "settings/ThreadsSettings/UpdateDataSettings",
   {
     args: { patch: SettingsDataApi.DataSettingsPatch },
-    success: SettingsDataApi.DataServerSettings,
+    success: Schema.Struct({ settings: SettingsDataApi.DataServerSettings, now: Schema.Number }),
     error: SettingsDataApi.DataError,
     mode: "queue",
   },
@@ -102,7 +105,11 @@ class UpdateDataSettings extends Command.Service<UpdateDataSettings>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsDataApi.SettingsDataApi;
-      return ({ patch }) => api.updateSettings(patch);
+      return ({ patch }) =>
+        Effect.zipWith(api.updateSettings(patch), Clock.currentTimeMillis, (settings, now) => ({
+          settings,
+          now,
+        }));
     }),
   );
 }
@@ -110,10 +117,10 @@ class UpdateDataSettings extends Command.Service<UpdateDataSettings>()(
 export const ThreadsSettingsMessage = UiSchema.TaggedEnum({
   ToggledAdvanced: {},
   JumpedIntoAdvanced: {},
-  ReceivedSettings: { settings: SettingsDataApi.DataServerSettings },
+  ReceivedSettings: { settings: SettingsDataApi.DataServerSettings, now: Schema.Number },
   FailedSettings: { message: Schema.String },
   ChangedSetting: { patch: SettingsDataApi.DataSettingsPatch },
-  SucceededUpdateDataSettings: { settings: SettingsDataApi.DataServerSettings },
+  SucceededUpdateDataSettings: { settings: SettingsDataApi.DataServerSettings, now: Schema.Number },
   FailedUpdateDataSettings: { message: Schema.String },
   UpdatedDraft: { key: DraftKey, value: Schema.String },
   CommittedDraft: { key: DraftKey, value: Schema.String },
@@ -291,7 +298,8 @@ const SLOT_KEY = {
 const saveSettings = (patch: SettingsDataApi.DataSettingsPatch) =>
   UpdateDataSettings.make({ patch }).pipe(
     Command.match({
-      onSuccess: (settings) => ThreadsSettingsMessage.SucceededUpdateDataSettings({ settings }),
+      onSuccess: ({ settings, now }) =>
+        ThreadsSettingsMessage.SucceededUpdateDataSettings({ settings, now }),
       onFailure: (error) =>
         ThreadsSettingsMessage.FailedUpdateDataSettings({
           message: SettingsDataApi.dataErrorText(error),
@@ -346,6 +354,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
       snooze: EMPTY_SNOOZE_ROWS,
       models: [],
       advancedOpen: foldsHoldingTarget($.props.searchTarget, ADVANCED_TARGETS).length > 0,
+      now: 0,
     }).run(FetchProviderModels.make({})),
   update: {
     ToggledAdvanced: ($) => $.evolve({ advancedOpen: (open) => !open }),
@@ -353,10 +362,11 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
     SucceededFetchProviderModels: ($, { models }) => $.evolve({ models }),
     FailedFetchProviderModels: ($, { message }) =>
       $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
-    ReceivedSettings: ($, { settings }) =>
+    ReceivedSettings: ($, { settings, now }) =>
       $.evolve({
         settings: withPendingPatches(settings, $.model.pendingPatches),
-        snooze: (rows) => reconcileSnoozeRows(rows, settings.snoozePresets, new Date()),
+        snooze: (rows) => reconcileSnoozeRows(rows, settings.snoozePresets, new Date(now)),
+        now,
       }),
     FailedSettings: ($, { message }) =>
       $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
@@ -370,10 +380,11 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
             (scoped) => $.set(changeSettings($, scoped)).run(saveSettings(scoped)),
             () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
           ),
-    SucceededUpdateDataSettings: ($, { settings }) =>
+    SucceededUpdateDataSettings: ($, { settings, now }) =>
       $.evolve({
         ...settledWrite(settings, $.model.pendingPatches),
-        snooze: (rows) => reconcileSnoozeRows(rows, settings.snoozePresets, new Date()),
+        snooze: (rows) => reconcileSnoozeRows(rows, settings.snoozePresets, new Date(now)),
+        now,
       }),
     FailedUpdateDataSettings: ($, { message }) =>
       $.evolve({
@@ -381,7 +392,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
         pendingPatches: (patches) => patches.slice(1),
         snooze: (rows) =>
           $.model.settings
-            ? adoptSnoozeRows(rows, $.model.settings.snoozePresets, new Date())
+            ? adoptSnoozeRows(rows, $.model.settings.snoozePresets, new Date($.model.now))
             : rows,
       }),
     UpdatedDraft: ($, { key, value }) => $.evolve({ drafts: (d) => ({ ...d, [key]: value }) }),
@@ -505,9 +516,10 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
         ),
       ).run(saveSettings({ snoozePresets: presets }));
     },
-    SettledSnoozeRows: ($) => $.evolve({ snooze: (rows) => sortSnoozeRows(rows, new Date()) }),
+    SettledSnoozeRows: ($) =>
+      $.evolve({ snooze: (rows) => sortSnoozeRows(rows, new Date($.model.now)) }),
     PressedResetSnoozePresets: ($) => {
-      const rows = adoptSnoozeRows($.model.snooze, DEFAULT_SNOOZE_PRESETS, new Date());
+      const rows = adoptSnoozeRows($.model.snooze, DEFAULT_SNOOZE_PRESETS, new Date($.model.now));
       const presets = rows.presets;
       return $.set(snoozeModel($, rows, presets)).run(saveSettings({ snoozePresets: presets }));
     },
@@ -517,7 +529,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
       ThreadsSettingsMessage.JumpedIntoAdvanced(),
     ),
     dataSettingsSubscription<ThreadsSettingsMessage>(
-      (settings) => ThreadsSettingsMessage.ReceivedSettings({ settings }),
+      (settings, now) => ThreadsSettingsMessage.ReceivedSettings({ settings, now }),
       (message) => ThreadsSettingsMessage.FailedSettings({ message }),
     ),
   ],

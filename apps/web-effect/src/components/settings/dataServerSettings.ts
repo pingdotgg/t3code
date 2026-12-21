@@ -1,5 +1,6 @@
 import { Subscription } from "effect/ui";
 import { EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -9,7 +10,8 @@ import { GetArchiveSnapshot } from "../../queries/settings/GetArchiveSnapshot.ts
 
 /** Follows the connected server's settings for as long as the section is mounted. */
 export const dataSettingsSubscription = <M>(
-  onSettings: (settings: SettingsDataApi.DataServerSettings) => M,
+  /** `now` is when the settings arrived, for the views that order by time. */
+  onSettings: (settings: SettingsDataApi.DataServerSettings, now: number) => M,
   onFailure: (message: string) => M,
 ) =>
   Subscription.make(
@@ -17,7 +19,9 @@ export const dataSettingsSubscription = <M>(
     Stream.unwrap(
       Effect.map(SettingsDataApi.SettingsDataApi, (api) =>
         api.settings.pipe(
-          Stream.map(onSettings),
+          Stream.mapEffect((settings) =>
+            Effect.map(Clock.currentTimeMillis, (now) => onSettings(settings, now)),
+          ),
           Stream.catch((message) => Stream.make(onFailure(message))),
         ),
       ),

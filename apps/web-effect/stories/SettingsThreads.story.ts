@@ -36,7 +36,11 @@ it.effect(
       assert.isTrue(settings.autoResumeLimitedThreads);
       assert.isNull(settings.sidebarAutoSettleAfterDays);
       assert.strictEqual(settings.addProjectBaseDirectory, "~/code");
-      assert.deepStrictEqual(settings.snoozePresets, DEFAULT_SERVER_SETTINGS.snoozePresets);
+      // Saved in the order they next come up, which depends on the time zone.
+      assert.sameDeepMembers(
+        [...settings.snoozePresets],
+        [...DEFAULT_SERVER_SETTINGS.snoozePresets],
+      );
     }).pipe(Effect.provide(settingsApp("/settings/threads"))),
 );
 

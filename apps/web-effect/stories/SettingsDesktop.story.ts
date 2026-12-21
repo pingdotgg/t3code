@@ -1,5 +1,6 @@
 import {
   type DesktopBridge,
+  type DesktopSnapShotEvent,
   type DesktopSnapShotState,
   type DesktopUpdateState,
   EnvironmentId,
@@ -7,7 +8,7 @@ import {
 import type { FakeHost } from "@t3tools/client-runtime/testkit/FakeHost";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,6 +16,7 @@ import { TestClock } from "effect/testing";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
+import { playedSounds, storedLocally } from "../testkit/FakeBrowser.ts";
 import { DESKTOP_WINDOW, IDLE_UPDATE_STATE } from "../testkit/FakeDesktop.ts";
 import { DEFAULT_CAPABILITIES, makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
@@ -152,7 +154,10 @@ it.effect("Settings → About checks, then downloads, then offers to install an 
 it.effect("the sidebar warns while the Intel build runs on Apple Silicon, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
     yield* play.expect(Locator.text("Intel build on Apple Silicon")).toExist();
+    // With no snapshot setup cut short, startup stays where it was.
+    assert.notMatch(router.location().url, /^\/settings/);
   }).pipe(
     Effect.provide(
       desktopApp("/", {
@@ -160,6 +165,129 @@ it.effect("the sidebar warns while the Intel build runs on Apple Silicon, as app
       }),
     ),
   ),
+);
+
+const RESUME_KEY = "t3code:snap-shot-setup-resume:v1";
+const macSnapShots: DesktopSnapShotState = {
+  mode: "direct",
+  shortcut: { kind: "both-shift-keys" },
+  shortcutRegistered: false,
+  shortcutMessage: null,
+  message: null,
+  macPermissions: { screenRecording: false, accessibility: false },
+};
+
+it.effect(
+  "a snapshot setup cut short reopens Settings at Access on startup, and Finish later forgets it",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const access = HtmlLocator.role("button", { name: "Access, step 1" });
+      yield* play.expect(access).toHaveAttribute("aria-current", "step");
+      assert.strictEqual(router.location().url, "/settings/snap-shot");
+      // Capture was off before setup, so closing is Finish later and leaves it off.
+      yield* play.click(HtmlLocator.role("button", { name: "Finish later" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Finish later" })).toBeAbsent();
+      assert.isUndefined((yield* storedLocally).local?.[RESUME_KEY]);
+    }).pipe(
+      Effect.provide(
+        desktopApp(
+          "/",
+          { getSnapShotState: async () => macSnapShots },
+          { storage: { local: { [RESUME_KEY]: "disabled" } } },
+        ),
+      ),
+    ),
+);
+
+it.effect("a browser never resumes a snapshot setup, which only the desktop app has", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    assert.notMatch(router.location().url, /^\/settings/);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({ url: "/", storage: { local: { [RESUME_KEY]: "enabled" } } }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
+
+const setupSeen: Array<string | undefined> = [];
+it.effect("snapshot setup notes how to resume before a macOS permission prompt", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(HtmlLocator.role("switch", { name: "Enable snapshots" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Allow" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Allow" })).toExist();
+    assert.deepStrictEqual(setupSeen, ["disabled"]);
+  }).pipe(
+    Effect.provide(
+      desktopApp("/settings/snap-shot", {
+        getSnapShotState: async () => ({
+          ...macSnapShots,
+          macPermissions: { screenRecording: false, accessibility: true },
+        }),
+        setupSnapShot: async () => {
+          setupSeen.push(
+            Reflect.get(globalThis, "window")?.localStorage.getItem(RESUME_KEY) ?? undefined,
+          );
+        },
+      }),
+    ),
+  ),
+);
+
+const captureListeners = new Set<(event: DesktopSnapShotEvent) => void>();
+const captureStarts = (id: string) =>
+  Effect.sync(() => {
+    for (const listener of captureListeners) listener({ type: "started", id });
+  });
+const captureApp = (playSound: boolean, sound: string) =>
+  desktopApp(
+    "/",
+    {
+      onSnapShotEvent: (listener) => {
+        captureListeners.add(listener);
+        return () => captureListeners.delete(listener);
+      },
+    },
+    {
+      storage: {
+        local: {
+          "t3code:client-settings:v1": `{"snapShotEnabled":true,"snapShotAnimations":false,"snapShotPlaySound":${playSound},"snapShotSound":"${sound}"}`,
+        },
+      },
+    },
+  );
+
+it.effect(
+  "a snapshot capture that starts plays the chosen sound once, as apps/web's coordinator",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      yield* captureStarts("capture-1");
+      yield* captureStarts("capture-1");
+      yield* TestHost.settle;
+      const played = yield* playedSounds;
+      assert.strictEqual(played.length, 1);
+      assert.match(played[0] ?? "", /snap-shot-click/);
+    }).pipe(Effect.provide(captureApp(true, "camera-shutter"))),
+);
+
+it.effect("with the sound off a snapshot capture starts silently", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    yield* captureStarts("capture-1");
+    yield* TestHost.settle;
+    assert.deepStrictEqual(yield* playedSounds, []);
+  }).pipe(Effect.provide(captureApp(false, "soft-pop"))),
 );
 
 const snapShotCalls: Array<string> = [];
