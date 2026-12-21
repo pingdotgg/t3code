@@ -63,11 +63,12 @@ const GO_FRAME_PATTERN = /^\s+((?:\/(?!\/)|[A-Za-z]:\/)[^:]+\.go:\d+)(?: \+0x[0-
 const JOINER = /(?<=[\p{L}\p{M}])[\u200C\u200D](?=[\p{L}\p{M}])/u.source;
 // A bare path keeps ’ between letters or digits, as in `docs/team’s-notes.md`.
 const BARE_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}])|${JOINER})`;
-// GNU Make starts a fatal diagnostic with the file and line, e.g. `Makefile:2: *** missing separator`.
+// GNU Make starts a fatal diagnostic with the file and line, e.g. `Makefile:2: *** missing separator`,
+// as it does a duplicate recipe warning, e.g. `Makefile:5: warning: overriding recipe for target 'all'`.
 // A failed recipe names it in brackets, e.g. `make: *** [Makefile:2: all] Error 1`; a sub-make's
 // `make[1]:` names a makefile in the folder it entered, so it stays unlinked.
 const MAKE_FILE = String.raw`(?:GNUmakefile|[Mm]akefile|${BARE_CHAR}+\.mk):\d+`;
-const MAKE_LOCATION = String.raw`(?:^${MAKE_FILE}(?=: \*{3} )|(?<=^g?make: (?:\*{3} )?\[)${MAKE_FILE}(?=: ))`;
+const MAKE_LOCATION = String.raw`(?:^${MAKE_FILE}(?=: (?:\*{3} |warning: (?:overriding|ignoring old) recipe for target '.+'\s*$))|(?<=^g?make: (?:\*{3} )?\[)${MAKE_FILE}(?=: ))`;
 // Perl's `die` and `warn` name a script or module without a slash, e.g. `Died at app.pl line 3.`, and a
 // Carp frame ends at the line, e.g. `main::f() called at app.pl line 3`.
 const PERL_LOCATION = String.raw`(?<=\bat )${BARE_CHAR}+\.(?:p[lm]|t)(?= line \d+(?:[.,]|$))`;
@@ -400,6 +401,10 @@ const GROOVY_FILE_PATTERN = new RegExp(
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
+// pdb does not quote a spaced absolute path in its `> ` frame or a `where` row, e.g.
+// `> /x/my dir/p.py(2)<module>()`; the path runs to the `(line)` before the function name.
+const PDB_FRAME_PATTERN =
+  /(?<=^[> ] )(?:\/|[A-Za-z]:[\\/])[^\r\n]*?\.pyw?\(\d+\)(?=(?:<\w+>|[\p{L}\p{M}\p{N}_]+)\(\))/u;
 // The `(10:5)` that Babel ends `SyntaxError: /src/App.jsx: Unexpected token (10:5)` with; its
 // column counts from 0, so only the line is read.
 const BABEL_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+):\d+\)\s*$/u;
@@ -1019,6 +1024,7 @@ function extractUnframedLinks(
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
+  const pdbFrame = line.includes(".py") ? PDB_FRAME_PATTERN.exec(line) : null;
   const compilerLocation = TSC_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1];
   const luaLocation = line.includes(".lua:")
     ? LUA_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1]
@@ -1056,9 +1062,10 @@ function extractUnframedLinks(
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
+    (pdbFrame?.[0].includes(" ") ? pdbFrame : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Raku, Perl, groovyc, dash or webpack path
+  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Raku, Perl, groovyc, dash, pdb or webpack path
   // or a Go frame may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
