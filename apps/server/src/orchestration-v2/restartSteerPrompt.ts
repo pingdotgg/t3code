@@ -89,7 +89,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
-    const initialSteers =
+    const initialSteerItems =
       attempt.reason === "initial" && !input.manualResume && !isInitialSteerCommand(providerMessage)
         ? (input.turnItems ?? [])
             .flatMap((item) =>
@@ -98,16 +98,19 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               item.nodeId === attempt.rootNodeId &&
               item.providerThreadId === attempt.providerThreadId &&
               item.providerTurnId === null &&
-              item.status === "completed" &&
+              item.status === "pending" &&
               item.messageId !== providerMessage.id &&
               !item.textOmitted &&
               !isInitialSteerCommand(item) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-                ? [withMessageReferences(item, input.session, false)]
+                ? [item]
                 : [],
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
+    const initialSteers = initialSteerItems.map((item) =>
+      withMessageReferences(item, input.session, false),
+    );
     const promptMessages = [...carriedSteers, providerMessage, ...initialSteers];
     const promptText = promptMessages
       .map((part, index) => renderPromptMessagePart(part, promptMessages[index - 1]?.createdBy))
@@ -118,6 +121,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
       promptText,
       promptAttachments,
       carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
+      initialSteerItems,
     };
   },
 );
