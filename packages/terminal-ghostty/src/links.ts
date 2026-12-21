@@ -268,11 +268,12 @@ const JSHINT_FILE_PATTERN = new RegExp(
   "u",
 );
 // jq names a program file as given, e.g. `jq: error: syntax error, ... at my dir/a.jq, line 3:`.
-// The path runs from the first ` at ` that leaves a file to the line, spaces included.
-const JQ_ERROR_FILE_PATTERN = new RegExp(
-  String.raw`^jq: error: .+? at ((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*), line \d+:`,
-  "du",
-);
+// The path runs from the first ` at ` that leaves a file to the line, spaces included. A path may
+// itself hold ` at `, so the path run before the line is found once and searched, never re-matched.
+const JQ_LINE_SUFFIX_PATTERN = /, line \d+:/u;
+const JQ_PATH_RUN_PATTERN = new RegExp(String.raw`(?:${BARE_CHAR}|[ \\/])+`, "gu");
+const JQ_DRIVE_PATTERN = /^ at [A-Za-z]:$/u;
+const JQ_FILE_PATTERN = /.\.\p{L}[\p{L}\p{M}\p{N}_-]*$/u;
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
 // The path runs to the line, spaces included.
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
@@ -1033,6 +1034,23 @@ export function extractTerminalLinks(
   ].toSorted((a, b) => a.start - b.start);
 }
 
+function jqErrorFile(line: string): { 0: string; index: number } | null {
+  const end = line.search(JQ_LINE_SUFFIX_PATTERN);
+  if (end < 0) return null;
+  const head = line.slice(0, end);
+  let run: RegExpExecArray | undefined;
+  for (const match of head.matchAll(JQ_PATH_RUN_PATTERN)) run = match;
+  if (run === undefined || run.index + run[0].length !== end) return null;
+  // `jq: error: ` is followed by at least one character of message before ` at `.
+  const minAt = "jq: error: x".length;
+  const at =
+    run.index - 6 >= minAt && JQ_DRIVE_PATTERN.test(head.slice(run.index - 6, run.index))
+      ? run.index - 6
+      : head.indexOf(" at ", Math.max(run.index, minAt));
+  if (at < 0 || !JQ_FILE_PATTERN.test(head.slice(Math.max(at + 4, run.index)))) return null;
+  return { 0: head.slice(at + 4), index: at + 4 };
+}
+
 function extractUnframedLinks(
   line: string,
   folder: string | undefined,
@@ -1160,13 +1178,8 @@ function extractUnframedLinks(
     continues || !separatedLine.startsWith("[error] ") || !separatedLine.includes(": SyntaxError: ")
       ? null
       : PRETTIER_SPACED_FILE_PATTERN.exec(separatedLine);
-  const jqMatch =
-    continues || !separatedLine.startsWith("jq: error: ") || !separatedLine.includes(", line ")
-      ? null
-      : JQ_ERROR_FILE_PATTERN.exec(separatedLine);
-  const jqFile = jqMatch?.indices?.[1]
-    ? { 0: jqMatch[1] ?? "", index: jqMatch.indices[1][0] }
-    : null;
+  const jqFile =
+    continues || !separatedLine.startsWith("jq: error: ") ? null : jqErrorFile(separatedLine);
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
