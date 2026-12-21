@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
@@ -150,6 +150,9 @@ vi.mock(import("../localApi"), async (original) => {
   };
 });
 const threadWorktrees = vi.hoisted(() => new Map<string, string>());
+const projects = vi.hoisted(
+  () => [] as { id: string; environmentId: string; workspaceRoot: string }[],
+);
 vi.mock(import("../state/entities"), async (original) => {
   const actual = await original();
   return {
@@ -158,6 +161,7 @@ vi.mock(import("../state/entities"), async (original) => {
       const worktreePath = threadWorktrees.get(ref.threadId);
       return worktreePath === undefined ? actual.readThreadShell(ref as never) : { worktreePath };
     }) as never,
+    useProjects: (() => projects) as never,
   };
 });
 vi.mock(import("../remoteOpen"), async (original) => ({
@@ -581,6 +585,7 @@ function setup() {
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
   threadWorktrees.clear();
+  projects.length = 0;
   contextMenuChoice.value = null;
   workspaceSearch.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
@@ -946,6 +951,42 @@ describe("ChatMarkdown workspace file opens", () => {
 
     await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(2));
     expect(openFile.mock.lastCall?.slice(1)).toEqual(["/scratch/side/shot.png"]);
+  });
+
+  it("a resting mouse looks in the thread's workspace, and a click on that link goes on from there", async () => {
+    setup();
+    threadWorktrees.set(threadRef.threadId, "/repo");
+    projects.push({ id: "b", environmentId: threadRef.environmentId, workspaceRoot: "/other" });
+    workspaceSearch.mockImplementation(async ({ input }: { input: { cwd: string } }) =>
+      AsyncResult.success({
+        entries: input.cwd === "/other" ? [{ path: "src/foo.ts", kind: "file" }] : [],
+      }),
+    );
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("[Absolute](/repo/foo.ts) [relative](foo.ts)", {
+      cwd: "/repo",
+      threadRef,
+    });
+    const [absolute, relative] = screen.container.querySelectorAll("a");
+    using _timers = fakeTimers();
+    const rest = async (link: Element) => {
+      link.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
+      await vi.advanceTimersByTimeAsync(150);
+    };
+    const searched = () => workspaceSearch.mock.calls.map(([{ input }]) => input.cwd);
+
+    // The absolute link names the same target, but opens it as written.
+    await rest(absolute!);
+    await act(async () => relative!.click());
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["/other/src/foo.ts", undefined]);
+
+    workspaceSearch.mockClear();
+    await rest(relative!);
+    expect(searched()).toEqual(["/repo"]);
+    await act(async () => relative!.click());
+    expect(openFile).toHaveBeenCalledTimes(2);
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["/other/src/foo.ts", undefined]);
+    expect(searched()).toEqual(["/repo", "/other"]);
   });
 
   // regression: a reply cites a file its delegate wrote with a leading `./`

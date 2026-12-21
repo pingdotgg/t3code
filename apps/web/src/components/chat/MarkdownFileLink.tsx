@@ -9,7 +9,14 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { ContextMenuSource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { memo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import {
+  memo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { useGT, useMessages } from "gt-react";
 import { FolderIcon } from "lucide-react";
 
@@ -51,6 +58,8 @@ interface MarkdownFileLinkProps {
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenInPanel: (panelPath: string, line: number | undefined) => void;
+  /** The mouse rests on the link: starts what a click has to wait for. */
+  onRest: (panelPath: string, isSmallFile: boolean) => void;
   /** Opens the file in the thread's diff, or null when no turn changed it. */
   resolveOpenInDiff?: (() => (() => void) | null) | undefined;
   resolveDragPath: () => Promise<string>;
@@ -66,6 +75,9 @@ interface MarkdownFileLinkProps {
 }
 
 const MARKDOWN_FILE_LINK_CLASS_NAME = "chat-markdown-file-link";
+const LINK_REST_MS = 100;
+// A rest without a click reads the file for nothing. A larger one, or one of unknown size, waits.
+const READ_AHEAD_MAX_BYTES = 256 * 1024;
 
 export const MarkdownFileLink = memo(function MarkdownFileLink({
   environmentId,
@@ -83,6 +95,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   threadRef,
   onOpen,
   onOpenInPanel,
+  onRest,
   resolveOpenInDiff,
   openInEditorMenuLabel,
   onOpenInBrowser,
@@ -97,7 +110,8 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const m = useMessages();
   const gt = useGT();
   const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
-  const isDirectory = useFileMetadata(environmentId, iconPath)?.kind === "directory";
+  const metadata = useFileMetadata(environmentId, iconPath);
+  const isDirectory = metadata?.kind === "directory";
   const handleOpenInEditor = () => {
     if (!onOpen) {
       return;
@@ -356,9 +370,25 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     canOpenInPanel,
   });
   const chipKind = documentChipKindForFileName(iconPath) ?? "mention";
+  const restTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const restHandlers = {
+    // Moves, not enter: a link that scrolls past a still mouse, or is only crossed, asks for nothing.
+    onPointerMove: (event: ReactPointerEvent) => {
+      clearTimeout(restTimer.current);
+      if (event.pointerType !== "mouse" || !threadRef || !panelPath || isDirectory) return;
+      const link = event.currentTarget;
+      const isSmallFile = (metadata?.byteLength ?? Infinity) <= READ_AHEAD_MAX_BYTES;
+      restTimer.current = setTimeout(() => {
+        // A link that is taken away fires no leave event.
+        if (link.isConnected) onRest(panelPath, isSmallFile);
+      }, LINK_REST_MS);
+    },
+    onPointerLeave: () => clearTimeout(restTimer.current),
+  };
   const handlePrimaryClick = (event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault();
     event.stopPropagation();
+    clearTimeout(restTimer.current);
     if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
       handleOpenInEditor();
       return;
@@ -385,6 +415,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const chip = hasPrimaryAction ? (
     <ContextChip
       {...nativeDrag}
+      {...restHandlers}
       kind={chipKind}
       dir="ltr"
       render={<a href={href} />}
@@ -439,6 +470,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       // Draggable links stop Chromium's triple-click line selection unless text stays selectable.
       <a
         {...nativeDrag}
+        {...restHandlers}
         href={href}
         className="select-text"
         aria-haspopup={hasPrimaryAction ? undefined : "menu"}
@@ -482,6 +514,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.isAppBundle === next.isAppBundle &&
     previous.onOpen === next.onOpen &&
     previous.onOpenInPanel === next.onOpenInPanel &&
+    previous.onRest === next.onRest &&
     previous.resolveOpenInDiff === next.resolveOpenInDiff &&
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
     previous.onOpenInBrowser === next.onOpenInBrowser &&
