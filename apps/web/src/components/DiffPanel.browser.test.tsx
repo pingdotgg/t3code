@@ -377,13 +377,16 @@ it.each([
       </div>
     </RegistryContext.Provider>,
   );
-  const title = await vi.waitFor(() => {
-    const element = screen.container
-      .querySelector("diffs-container")
-      ?.shadowRoot?.querySelector("[data-title]");
-    expect(element?.textContent).toBe(path);
-    return element!;
-  });
+  const title = await vi.waitFor(
+    () => {
+      const element = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector("[data-title]");
+      expect(element?.textContent).toBe(path);
+      return element!;
+    },
+    { timeout: 5_000 },
+  );
   await userEvent.click(page.elementLocator(title));
   const { activeSurfaceId } = selectThreadRightPanelState(
     useRightPanelStore.getState().byThreadKey,

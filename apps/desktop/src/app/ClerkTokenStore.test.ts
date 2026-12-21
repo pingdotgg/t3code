@@ -216,4 +216,202 @@ describe("ClerkTokenStore", () => {
       assert.equal(modeOf(tokenPath), 0o600);
     });
   });
+
+  it("waits for an in-flight Keychain authorization probe before starting the storage timeout", async () => {
+    vi.useFakeTimers();
+    await withStateDir(async (stateDir) => {
+      const directory = NodePath.join(stateDir, "clerk");
+      const tokenPath = NodePath.join(directory, "clerk-tokens.json");
+      NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
+      writeLoose(tokenPath, '{"__clerk_client_jwt":"enc:ciphertext"}\n');
+
+      const probe = Promise.withResolvers<boolean>();
+      let pendingProbe: Promise<boolean> | null = probe.promise;
+      const timeouts: ClerkTokenStorageTimeoutInfo[] = [];
+      const getItemSpy = vi.fn(async () => "decrypted-jwt");
+      const setItemSpy = vi.fn(async () => undefined);
+
+      const storage = openClerkTokenStorage(
+        stateDir,
+        () => ({
+          getItem: getItemSpy,
+          setItem: setItemSpy,
+          removeItem: () => undefined,
+        }),
+        ".",
+        {
+          timeoutMs: 25,
+          onTimeout: (info) => timeouts.push(info),
+          getPendingAvailabilityProbe: () => pendingProbe,
+        },
+      );
+
+      const getPromise = Promise.resolve(storage.getItem("__clerk_client_jwt"));
+      const setPromise = Promise.resolve(storage.setItem("__clerk_client_jwt", "fresh-jwt"));
+
+      // Waiting 40 seconds on macOS Keychain after a Nightly update must not reject Clerk's initial load.
+      await vi.advanceTimersByTimeAsync(40_000);
+      assert.deepEqual(timeouts, []);
+      assert.equal(getItemSpy.mock.calls.length, 0);
+      assert.equal(setItemSpy.mock.calls.length, 0);
+
+      pendingProbe = null;
+      probe.resolve(true);
+
+      assert.equal(await getPromise, "decrypted-jwt");
+      await setPromise;
+      assert.equal(getItemSpy.mock.calls.length, 1);
+      assert.equal(setItemSpy.mock.calls.length, 1);
+      assert.deepEqual(timeouts, []);
+    });
+  });
+
+  it("still enforces the storage timeout if reading hangs after the Keychain probe settles", async () => {
+    vi.useFakeTimers();
+    await withStateDir(async (stateDir) => {
+      const directory = NodePath.join(stateDir, "clerk");
+      const tokenPath = NodePath.join(directory, "clerk-tokens.json");
+      NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
+      writeLoose(tokenPath, '{"__clerk_client_jwt":"enc:ciphertext"}\n');
+
+      const probe = Promise.withResolvers<boolean>();
+      const timeouts: ClerkTokenStorageTimeoutInfo[] = [];
+
+      const storage = openClerkTokenStorage(
+        stateDir,
+        () => ({
+          getItem: () => new Promise<string | null>(() => {}),
+          setItem: async () => undefined,
+          removeItem: () => undefined,
+        }),
+        ".",
+        {
+          timeoutMs: 25,
+          onTimeout: (info) => timeouts.push(info),
+          getPendingAvailabilityProbe: () => probe.promise,
+        },
+      );
+
+      const getPromise = Promise.resolve(storage.getItem("__clerk_client_jwt")).catch(
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+      assert.deepEqual(timeouts, []);
+
+      probe.resolve(true);
+      await Promise.resolve();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(25);
+
+      const error = await getPromise;
+      assert.instanceOf(error, ClerkTokenStorageTimeoutError);
+      assert.deepEqual(timeouts, [{ operation: "getItem", timeoutMs: 25 }]);
+    });
+  });
+
+  it("returns null without re-prompting Keychain when the probe resolves unavailable for an encrypted token", async () => {
+    await withStateDir(async (stateDir) => {
+      const directory = NodePath.join(stateDir, "clerk");
+      const tokenPath = NodePath.join(directory, "clerk-tokens.json");
+      NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
+      writeLoose(tokenPath, '{"__clerk_client_jwt":"enc:ciphertext"}\n');
+
+      const probe = Promise.withResolvers<boolean>();
+      const getItemSpy = vi.fn(async () => "should-not-run");
+
+      const storage = openClerkTokenStorage(
+        stateDir,
+        () => ({
+          getItem: getItemSpy,
+          setItem: async () => undefined,
+          removeItem: () => undefined,
+        }),
+        ".",
+        {
+          getPendingAvailabilityProbe: () => probe.promise,
+        },
+      );
+
+      const resultPromise = Promise.resolve(storage.getItem("__clerk_client_jwt"));
+      probe.resolve(false);
+
+      assert.isNull(await resultPromise);
+      assert.equal(getItemSpy.mock.calls.length, 0);
+      assert.equal(modeOf(tokenPath), 0o600);
+    });
+  });
+
+  it("does not block or shadow in-session tokens or missing encrypted files during a Keychain probe", async () => {
+    await withStateDir(async (stateDir) => {
+      const directory = NodePath.join(stateDir, "clerk");
+      const tokenPath = NodePath.join(directory, "clerk-tokens.json");
+      NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
+
+      const hungProbe = new Promise<boolean>(() => {});
+      let activeProbe: Promise<boolean> | null = hungProbe;
+      const memory = new Map<string, string>();
+      const storage = openClerkTokenStorage(
+        stateDir,
+        () => ({
+          getItem: async (key) => memory.get(key) ?? null,
+          setItem: async (key, value) => {
+            memory.set(key, value);
+          },
+          removeItem: (key) => {
+            memory.delete(key);
+          },
+        }),
+        ".",
+        {
+          getPendingAvailabilityProbe: () => activeProbe,
+        },
+      );
+
+      // No encrypted token on disk: getItem resolves immediately without waiting on Keychain.
+      assert.isNull(await storage.getItem("__clerk_client_jwt"));
+
+      // Simulate signing in while Keychain is unavailable (stored in memoryFallback while stale enc: stays on disk).
+      writeLoose(tokenPath, '{"__clerk_client_jwt":"enc:stale-ciphertext"}\n');
+      activeProbe = null;
+      await storage.setItem("__clerk_client_jwt", "in-memory-jwt");
+
+      // A later background Keychain retry must neither block getItem nor shadow the in-memory token.
+      activeProbe = hungProbe;
+      assert.equal(await storage.getItem("__clerk_client_jwt"), "in-memory-jwt");
+
+      // A removeItem while an earlier setItem is in flight must not leave the key marked as in-session.
+      const slowSet = Promise.withResolvers<void>();
+      const slowStorage = openClerkTokenStorage(
+        stateDir,
+        () => ({
+          getItem: async () => "from-disk",
+          setItem: () => slowSet.promise,
+          removeItem: () => undefined,
+        }),
+        ".",
+        {
+          getPendingAvailabilityProbe: () => activeProbe,
+        },
+      );
+      activeProbe = null;
+      const inFlightSet = Promise.resolve(slowStorage.setItem("__clerk_client_jwt", "stale"));
+      slowStorage.removeItem("__clerk_client_jwt");
+      slowSet.resolve();
+      await inFlightSet;
+
+      const laterProbe = Promise.withResolvers<boolean>();
+      activeProbe = laterProbe.promise;
+      const readAfterRemove = Promise.resolve(slowStorage.getItem("__clerk_client_jwt"));
+      laterProbe.resolve(false);
+      assert.isNull(await readAfterRemove);
+
+      // Reject a symlinked token file instead of reading through it when checking for enc:.
+      storage.removeItem("__clerk_client_jwt");
+      const outsideFile = NodePath.join(stateDir, "outside.json");
+      NodeFS.writeFileSync(outsideFile, '{"__clerk_client_jwt":"enc:secret"}\n', { mode: 0o600 });
+      NodeFS.unlinkSync(tokenPath);
+      NodeFS.symlinkSync(outsideFile, tokenPath);
+      assert.throws(() => storage.getItem("__clerk_client_jwt"), /must be a regular file/);
+    });
+  });
 });

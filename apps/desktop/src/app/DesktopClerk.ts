@@ -22,6 +22,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isExecutableFileWithNode } from "@t3tools/shared/shell";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
+import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -80,6 +81,7 @@ function createDesktopClerkBridge(
   stateDir: string,
   isDevelopment: boolean,
   userDataPath: string,
+  platform: NodeJS.Platform,
   onStorageTimeout: (info: ClerkTokenStorageTimeoutInfo) => void,
 ) {
   return createClerkBridge({
@@ -87,7 +89,15 @@ function createDesktopClerkBridge(
       stateDir,
       (directory) => storage({ path: directory }),
       userDataPath,
-      { onTimeout: onStorageTimeout },
+      {
+        onTimeout: onStorageTimeout,
+        ...(platform === "darwin"
+          ? {
+              getPendingAvailabilityProbe:
+                ElectronSafeStorage.getPendingEncryptionAvailabilityProbe,
+            }
+          : {}),
+      },
     ),
     manageSingleInstanceLock: false,
     passkeys: true,
@@ -163,7 +173,14 @@ export const make = Effect.gen(function* () {
         platform: environment.platform,
         operation: info.operation,
         timeoutMs: info.timeoutMs,
-      }),
+      }).pipe(
+        Effect.withSpan("desktop.clerk.tokenStorageTimeout", {
+          attributes: {
+            operation: info.operation,
+            timeoutMs: info.timeoutMs,
+          },
+        }),
+      ),
     );
   };
 
@@ -174,6 +191,7 @@ export const make = Effect.gen(function* () {
           environment.stateDir,
           environment.isDevelopment,
           userDataPath,
+          environment.platform,
           handleStorageTimeout,
         ),
       catch: (cause) =>

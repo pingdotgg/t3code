@@ -436,9 +436,12 @@ const startup = Effect.gen(function* () {
       backend: Option.getOrElse(selectedBackend, () => "unknown"),
     });
   } else {
-    // macOS may wait on securityd for this probe; warm it before the renderer asks for the
-    // connection catalog so the first credential read does not pay for it.
-    yield* safeStorage.isEncryptionAvailable.pipe(Effect.ignore, Effect.forkScoped);
+    // macOS may wait on securityd for this probe; start it synchronously before the renderer asks
+    // for the connection catalog or Clerk token store so callers share one Keychain prompt.
+    yield* safeStorage.isEncryptionAvailable.pipe(
+      Effect.ignore,
+      Effect.forkScoped({ startImmediately: true }),
+    );
   }
   yield* appIdentity.configure;
   // Sets canInstallUpdates, which the backend bootstrap payload reads.

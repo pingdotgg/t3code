@@ -91,6 +91,15 @@ function markProcessEncryptionAvailable(): boolean {
   return first;
 }
 
+/**
+ * Returns the currently in-flight macOS Keychain availability probe, or `null` when availability
+ * is already cached or no native probe is pending.
+ *
+ * @public
+ */
+export const getPendingEncryptionAvailabilityProbe = (): Promise<boolean> | null =>
+  processEncryptionAvailable ? null : pendingAsyncProbe;
+
 /** @public */
 export const resetEncryptionAvailabilityCacheForTests = (): void => {
   processEncryptionAvailable = false;
