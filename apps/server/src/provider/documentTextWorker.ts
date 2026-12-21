@@ -3042,6 +3042,8 @@ const stripNotebookControls = (text: string) =>
 // and restore the original digits in the already parsed display values.
 function restoreNotebookIntegers(book: unknown, source: string) {
   if (!/(?:\[|,|:)\s*-?\d{16}/u.test(source)) return;
+  // A later duplicate can supersede an earlier match. Record only numbers we actually change.
+  const originals: { parent: object; key: string | number; value: number }[] = [];
   try {
     visitJson(source, {
       onLiteralValue(value: unknown, offset, length, _line, _column, getPath) {
@@ -3069,12 +3071,16 @@ function restoreNotebookIntegers(book: unknown, source: string) {
         const parsed = RawJson.isRawJSON(current) ? Number(current.rawJSON) : current;
         if (parsed !== value) return;
         const digits = source.slice(offset, offset + length);
-        Reflect.set(parent, key, keepUnsafeInteger(String(key), value, { source: digits }));
+        const restored = keepUnsafeInteger(String(key), value, { source: digits });
+        if (current === restored) return;
+        if (typeof current === "number") originals.push({ parent, key, value: current });
+        Reflect.set(parent, key, restored);
       },
     });
   } catch (error) {
-    // Extremely deep nesting can exceed the visitor stack. Keep the parsed cells.
+    // The visitor may have stopped before the last occurrence of a duplicate key.
     if (!(error instanceof RangeError)) throw error;
+    for (const { parent, key, value } of originals) Reflect.set(parent, key, value);
   }
 }
 
