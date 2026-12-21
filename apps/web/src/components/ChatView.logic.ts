@@ -653,7 +653,8 @@ export function resolveThreadDetailsUsageSelection(input: {
     model:
       [input.composerSelection, input.threadSelection].find(
         (selection) => selection?.instanceId === providerInstanceId,
-      )?.model ?? input.activeUsageModel,
+      )?.model ??
+      (input.activeProviderInstanceId === providerInstanceId ? input.activeUsageModel : null),
   };
 }
 

@@ -407,6 +407,18 @@ describe("resolveThreadDetailsUsageSelection", () => {
     ).toEqual({ providerInstanceId: claude2, model: "claude-opus-4-6" });
   });
 
+  it("does not pair the runtime instance with another instance's active model", () => {
+    expect(
+      resolveThreadDetailsUsageSelection({
+        activeProviderInstanceId: claude1,
+        activeUsageModel: "claude-opus-4-6",
+        composerSelection: null,
+        runtimeProviderInstanceId: claude2,
+        threadSelection: selection(claude1, "claude-opus-4-6"),
+      }),
+    ).toEqual({ providerInstanceId: claude2, model: null });
+  });
+
   it("leaves a default Claude thread on its own instance", () => {
     expect(
       resolveThreadDetailsUsageSelection({
