@@ -211,6 +211,12 @@ const DOCUTILS_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: (?:\((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\)|D00[0-5]) )`,
   "u",
 );
+// CMake names a listfile as given, e.g. `CMake Error at my dir/CMakeLists.txt:3 (project):`.
+// The path runs to the line, spaces included.
+const CMAKE_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^CMake (?:Error|Warning)(?: \([^)]+\))? at )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+(?:CMakeLists\.txt|\.cmake):\d+(?= \()`,
+  "u",
+);
 // ksh names a script as invoked, with the line in brackets, e.g. `./my dir/deploy.ksh[4]: foo: not found`.
 // The path runs to the line, spaces included.
 const KSH_SPACED_LOCATION_PATTERN = new RegExp(
@@ -269,13 +275,13 @@ const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
 // Raku ends each frame with its script as run, e.g. `in block <unit> at t.raku line 2`.
 const RAKU_FRAME_FILE_PATTERN = new RegExp(
-  String.raw`(?<=\bat )${BARE_CHAR}+\.raku(?= line \d+$)`,
+  String.raw`(?<=\bat )${BARE_CHAR}+\.raku(?:mod|test)?(?= line \d+$)`,
   "u",
 );
 // A script path with spaces runs from the frame's ` at `, after the kind and name, e.g.
 // `in sub f at my dir/t.raku line 1`. Anchored so a sub named `at` is not read as part of the path.
 const RAKU_SPACED_FRAME_PATTERN = new RegExp(
-  String.raw`^\s*in \S+ \S* at (?!\s)((?:${BARE_CHAR}|[ /])+\.raku) line \d+$`,
+  String.raw`^\s*in \S+ \S* at (?!\s)((?:${BARE_CHAR}|[ /])+\.raku(?:mod|test)?) line \d+$`,
   "du",
 );
 // `php -l` names the file as given, e.g. `Parse error: syntax error, ... in bad.php on line 3`, and
@@ -1020,7 +1026,7 @@ function extractUnframedLinks(
       ? null
       : MINITEST_LOCATION_PATTERN.exec(separatedLine);
   const rakuFrame =
-    continues || !separatedLine.includes(".raku line ")
+    continues || !separatedLine.includes(".raku") || !separatedLine.includes(" line ")
       ? null
       : RAKU_SPACED_FRAME_PATTERN.exec(separatedLine);
   const rakuSpacedFile = rakuFrame?.indices?.[1]
@@ -1095,7 +1101,7 @@ function extractUnframedLinks(
       ? null
       : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
   const rakuFile =
-    continues || !separatedLine.includes(".raku line ")
+    continues || !separatedLine.includes(".raku") || !separatedLine.includes(" line ")
       ? null
       : RAKU_FRAME_FILE_PATTERN.exec(separatedLine);
   const phpError = continues ? null : PHP_ERROR_PATTERN.exec(separatedLine);
@@ -1152,6 +1158,10 @@ function extractUnframedLinks(
       ? XSLTPROC_FILE_PATTERN.exec(separatedLine)
       : null;
   const codespellFile = CODESPELL_LOCATION_PATTERN.exec(separatedLine);
+  const cmakeFile =
+    continues || !separatedLine.startsWith("CMake ")
+      ? null
+      : CMAKE_LOCATION_PATTERN.exec(separatedLine);
   const chktexFile = separatedLine.includes(" line ")
     ? CHKTEX_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1197,6 +1207,7 @@ function extractUnframedLinks(
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile && roffFile !== spaced ? [roffFile] : []),
       ...(m4File && m4File !== spaced ? [m4File] : []),
+      ...(cmakeFile ? [cmakeFile] : []),
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
       ...(cSourceFile ? [cSourceFile] : []),
