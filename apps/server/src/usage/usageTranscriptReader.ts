@@ -404,6 +404,24 @@ async function readZstdFrames(handle: NodeFSP.FileHandle, size: number): Promise
 }
 
 /**
+ * Yields a frame's bytes in fresh buffers, because the decoder keeps a chunk past the next read.
+ * A read stream per frame would leave a close listener on the shared handle for every frame.
+ */
+async function* readZstdFrame(
+  handle: NodeFSP.FileHandle,
+  frame: ZstdFrame,
+): AsyncGenerator<Buffer> {
+  for (let position = frame.start; position < frame.end;) {
+    const buffer = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, frame.end - position));
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
+    // The file can shrink between the walk and this read.
+    if (bytesRead === 0) throw new Error("Truncated Zstandard archive.");
+    position += bytesRead;
+    yield buffer.subarray(0, bytesRead);
+  }
+}
+
+/**
  * Compressed snapshots cache a full parse; decoded byte offsets cannot resume the compressed
  * input. Each frame gets its own awaited pipeline: a composed stream raises a mid-stream decode
  * error outside the iterating loop, where nothing catches it.
@@ -414,23 +432,13 @@ async function decodeZstdChunks(
   onChunk: (chunk: Buffer) => void,
 ): Promise<void> {
   for (const frame of await readZstdFrames(handle, size)) {
-    const decoder = NodeZlib.createZstdDecompress();
     await NodeStreamPromises.pipeline(
-      handle.createReadStream({
-        start: frame.start,
-        end: frame.end - 1,
-        autoClose: false,
-        highWaterMark: READ_CHUNK_BYTES,
-      }),
-      decoder,
+      readZstdFrame(handle, frame),
+      NodeZlib.createZstdDecompress(),
       async (chunks: AsyncIterable<Buffer>) => {
         for await (const chunk of chunks) onChunk(chunk);
       },
     );
-    // The file can shrink between the walk and this read.
-    if (decoder.bytesWritten !== frame.end - frame.start) {
-      throw new Error("Zstandard archive changed while it was read.");
-    }
   }
 }
 
