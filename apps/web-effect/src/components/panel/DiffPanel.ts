@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { bidiTitle } from "../../lib/bidi.ts";
 import { compactCount } from "../../lib/diffStats.ts";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
@@ -141,7 +142,7 @@ import {
 } from "./chrome.ts";
 import { CheckpointTurn, checkpointTurns } from "./checkpointTurns.ts";
 import { toolCallDiff } from "./toolCallDiff.ts";
-import { formatRelativeTimeLabel, formatShortTimestamp } from "../../lib/time.ts";
+import { formatShortTimestamp } from "../../lib/time.ts";
 
 /** A file edit recorded in the thread timeline (a tool call), as ThreadView passes it. */
 export const TimelineDiffFile = Schema.Struct({
@@ -2238,11 +2239,7 @@ export const DiffPanelNoDeps = Html.component({
                                               "shrink-0 text-xs tabular-nums text-muted-foreground",
                                             )
                                             .children(
-                                              formatRelativeTimeLabel(
-                                                commit.committedAt,
-                                                undefined,
-                                                m,
-                                              ),
+                                              formatRelativeTimeLabel(commit.committedAt, m),
                                             ),
                                         ),
                                     ),

@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
@@ -39,7 +40,7 @@ import {
   VirtualList,
 } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
+
 import * as ProjectFavicons from "../../services/ProjectFavicons.ts";
 import { projectFavicon } from "./DataProjectFavicon.ts";
 import { GetArchiveSnapshot } from "../../queries/settings/GetArchiveSnapshot.ts";
@@ -566,7 +567,7 @@ export const ArchivedSettings = Html.component({
       );
       const allGroups = archive ? groupArchive(archive, live) : [];
       const groups = searchArchive(allGroups, model.search);
-      const relative = (iso: string) => formatRelativeTimeLabel(iso, now, m);
+      const relative = (iso: string) => formatRelativeTimeLabel(iso, m, now);
 
       const row = (thread: SettingsDataApi.ArchivedThreadRow) => {
         const ref = threadRefOf(thread);

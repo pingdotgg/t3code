@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { textDirection } from "@t3tools/shared/textDirection";
 import {
   Command,
@@ -8,7 +9,7 @@ import {
   UiSchema,
   type View,
 } from "effect/ui";
-import { formatRelativeTimeLabel } from "../lib/time.ts";
+
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
   allWorkflowRunNodes,
@@ -1709,7 +1710,7 @@ const WorkflowsViewBase = Html.component({
     const definitionsLabel = m(msg({ context: "workflow definition files" })`Definitions`);
     const theme = h.props.theme ?? "dark";
     const nowMs = Date.now();
-    const since = (iso: string) => formatRelativeTimeLabel(iso, nowMs, m);
+    const since = (iso: string) => formatRelativeTimeLabel(iso, m, nowMs);
     // apps/web's WorkspaceBreadcrumb trail; an ancestor is a muted button back to it.
     const ancestor = (message: WorkflowsMessage, label: string) =>
       PlainButton(h, { onPress: message })

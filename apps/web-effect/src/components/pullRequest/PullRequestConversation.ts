@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Mount, type View } from "effect/ui";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
@@ -87,7 +88,7 @@ import {
   type DetailState,
 } from "./pullRequestDetailSchema.ts";
 import type { PullRequestLoaded } from "./pullRequestWrites.ts";
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
+
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.ts";
 import type { PullRequestRefArgs } from "./pullRequestRef.ts";
@@ -189,9 +190,9 @@ export function CommentCard(
             .children(
               comment.editedAt
                 ? m(
-                    msg`${{ time: formatRelativeTimeLabel(comment.createdAt, Date.now(), m) }} (edited)`,
+                    msg`${{ time: formatRelativeTimeLabel(comment.createdAt, m, Date.now()) }} (edited)`,
                   )
-                : formatRelativeTimeLabel(comment.createdAt, Date.now(), m),
+                : formatRelativeTimeLabel(comment.createdAt, m, Date.now()),
             ),
           editable && !editing && editableKind
             ? Button(h, {
@@ -404,7 +405,7 @@ function FinishedCard(
             h.span.class("font-medium text-foreground").children(ActorLabel(h, comment.author)),
             h.span
               .class(`font-mono text-[11px] ${MUTED}`)
-              .children(formatRelativeTimeLabel(comment.createdAt, Date.now(), m)),
+              .children(formatRelativeTimeLabel(comment.createdAt, m, Date.now())),
           ),
         replyCount > 0
           ? h.span
@@ -559,7 +560,7 @@ export function ThreadCard<Out>(
                     .children(comment.author?.login ?? "ghost"),
                   h.span
                     .class(`font-mono ${MUTED}`)
-                    .children(formatRelativeTimeLabel(comment.createdAt, Date.now(), m)),
+                    .children(formatRelativeTimeLabel(comment.createdAt, m, Date.now())),
                   // apps/web edits a reply in place, as a top-level comment.
                   canEditPullRequestComment(detail, { ...comment, kind: "review-comment" }) &&
                     model.editingCommentId !== comment.id

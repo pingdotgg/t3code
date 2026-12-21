@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import {
   type PullRequestAction,
   type PullRequestDetail,
@@ -85,7 +86,6 @@ import {
   type DetailH,
   type DetailState,
 } from "./pullRequestDetailSchema.ts";
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
 
 /** The header Approve's inline confirm, armed apart from the other actions. */
 export const APPROVE_ARM_KEY = "approve-review";
@@ -1526,7 +1526,7 @@ export function PullRequestDetailHeader(
                 m(
                   msg({
                     context: "followed by a relative time such as 5m ago or just now",
-                  })`updated ${{ time: formatRelativeTimeLabel(detail.updatedAt, nowMs, m) }}`,
+                  })`updated ${{ time: formatRelativeTimeLabel(detail.updatedAt, m, nowMs) }}`,
                 ),
               ),
             ),

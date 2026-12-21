@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Mount, type View } from "effect/ui";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { localeOf } from "../../i18n/messages.ts";
@@ -14,7 +15,6 @@ import { msg, plural, part, select } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { FileCode2, MessageSquare } from "lucide";
 
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import { Alert, LinkButton, LucideIcon, PlainButton } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 import {
@@ -190,7 +190,7 @@ const actorMarker = (
           ),
   );
 
-const relative = (iso: string, m: M) => formatRelativeTimeLabel(iso, Date.now(), m);
+const relative = (iso: string, m: M) => formatRelativeTimeLabel(iso, m, Date.now());
 
 function uniqueActors(comments: ReadonlyArray<PullRequestComment>) {
   const actors = new Map<string, PullRequestActor>();

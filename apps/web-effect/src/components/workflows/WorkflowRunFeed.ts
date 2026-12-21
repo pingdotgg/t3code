@@ -1,9 +1,10 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
 import * as Clock from "effect/Clock";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
+
 import { Html, HtmlCommand } from "effect/ui/html";
 import {
   allWorkflowRunNodes,
@@ -662,7 +663,7 @@ export const WorkflowRunFeed = Html.component({
                   : m(msg`Paused at ${{ step: name }}`),
               sub: [
                 attempts > 0 ? nthTry(attempts, m) : null,
-                formatRelativeTimeLabel(run.updatedAt, clockMs, m),
+                formatRelativeTimeLabel(run.updatedAt, m, clockMs),
                 next,
               ]
                 .filter((part) => part !== null)
@@ -708,7 +709,7 @@ export const WorkflowRunFeed = Html.component({
                       ),
                     h.span.children(
                       m(
-                        msg`asked ${{ time: formatRelativeTimeLabel(question.askedAt, clockMs, m) }} · the run waits for you`,
+                        msg`asked ${{ time: formatRelativeTimeLabel(question.askedAt, m, clockMs) }} · the run waits for you`,
                       ),
                     ),
                   ),
@@ -827,7 +828,7 @@ export const WorkflowRunFeed = Html.component({
               .children(readWorkflowQuestion(question).title),
             h.span
               .class("text-xs text-muted-foreground")
-              .children(formatRelativeTimeLabel(question.askedAt, clockMs, m)),
+              .children(formatRelativeTimeLabel(question.askedAt, m, clockMs)),
             Button(h, { size: "xs", onPress: WorkflowRunFeedMessage.PressedDecide() }).children(
               m(msg("Go to decision")),
             ),
@@ -1007,7 +1008,7 @@ export const WorkflowRunFeed = Html.component({
                       .class("mt-1 text-xs text-muted-foreground")
                       .children(
                         m(
-                          msg`answered ${{ time: formatRelativeTimeLabel(answer.answeredAt, clockMs, m) }}`,
+                          msg`answered ${{ time: formatRelativeTimeLabel(answer.answeredAt, m, clockMs) }}`,
                         ),
                       ),
               );
@@ -1235,7 +1236,7 @@ export const WorkflowRunFeed = Html.component({
                   key: "end",
                   tone: run.status === "completed" ? "done" : "quiet",
                   name: endWord,
-                  duration: formatRelativeTimeLabel(run.endedAt ?? run.updatedAt, clockMs, m),
+                  duration: formatRelativeTimeLabel(run.endedAt ?? run.updatedAt, m, clockMs),
                 })
               : null,
           );
@@ -1292,7 +1293,7 @@ export const WorkflowRunFeed = Html.component({
                     ? h.span.class("text-success").children(Icons.check(h, 14))
                     : null,
                 name: endWord,
-                sub: formatRelativeTimeLabel(run.endedAt ?? run.updatedAt, clockMs, m),
+                sub: formatRelativeTimeLabel(run.endedAt ?? run.updatedAt, m, clockMs),
               }),
               run.status !== "completed" && run.detail
                 ? h.p.class("mt-3 text-sm break-words whitespace-pre-wrap").children(run.detail)
@@ -1379,7 +1380,7 @@ export const WorkflowRunFeed = Html.component({
                 h.span.children(run.workflow),
                 h.span.attr("aria-hidden", "true").children("·"),
                 h.span.children(
-                  m(msg`started ${{ time: formatRelativeTimeLabel(run.startedAt, clockMs, m) }}`),
+                  m(msg`started ${{ time: formatRelativeTimeLabel(run.startedAt, m, clockMs) }}`),
                 ),
                 run.status === "paused"
                   ? null

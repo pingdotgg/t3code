@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { View } from "effect/ui";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -52,7 +53,7 @@ import {
   formatDiagnosticsDuration,
   formatHistoryWindowLabel,
 } from "./DataFormat.ts";
-import { formatRelativeTimeLabel, formatRelativeTime } from "../../lib/time.ts";
+import { formatRelativeTime } from "../../lib/time.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Icons } from "../Icons.ts";
 import { DiagnosticsTelemetryExport } from "./DiagnosticsTelemetryExport.ts";
@@ -401,7 +402,7 @@ function visibleProcessTree(
 }
 
 const RelativeNoWrap = (iso: string, m: Messages) =>
-  formatRelativeTimeLabel(iso, Date.now(), m).replaceAll(" ", " ");
+  formatRelativeTimeLabel(iso, m, Date.now()).replaceAll(" ", " ");
 
 const LastChecked = <M>(h: Html.H<M>, at: string | null, m: Messages) => {
   if (at === null) {

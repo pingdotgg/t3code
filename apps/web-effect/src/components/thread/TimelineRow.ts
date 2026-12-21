@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { imageMimeType } from "@t3tools/shared/image";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -135,7 +136,6 @@ import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import {
   formatChatTimestampTooltip,
   formatDayAwareTimestamp,
-  formatRelativeTimeLabel,
   formatUpcomingTimestamp,
 } from "../../lib/time.ts";
 import { middleTruncateName } from "../../lib/attachmentName.ts";
@@ -4882,7 +4882,7 @@ function renderStatus(
         msg`Snoozed, ${{ remaining: snoozeWakeLabel(row.snoozedUntil!, { now: new Date(now).toISOString() }, m) }} left`,
       )
     : row.settledAt
-      ? m(msg`Settled ${{ time: formatRelativeTimeLabel(row.settledAt, now, m) }}`)
+      ? m(msg`Settled ${{ time: formatRelativeTimeLabel(row.settledAt, m, now) }}`)
       : m(msg({ context: "thread status" })`Settled`);
   return h.div
     .attr("data-chat-thread-status-line", "true")
