@@ -2677,24 +2677,48 @@ it.effect("fails a click on a missing target early only when the caller left tim
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
+      const timeout = () =>
+        Promise.reject(Object.assign(new Error("Timeout exceeded."), { name: "TimeoutError" }));
       const waits: Array<unknown> = [];
+      const scrolls: Array<number> = [];
+      // A target that never appears: every wait on it times out and nothing matches.
       contexts[0]!.page.locator.mockImplementation(() => ({
-        waitFor: async (options: unknown) => {
+        waitFor: (options: unknown) => {
           waits.push(options);
+          return timeout();
         },
-        scrollIntoViewIfNeeded: async () => {},
-        boundingBox: async () => ({ x: 0, y: 0, width: 20, height: 20 }),
-        click: async () => {},
-        count: async () => 1,
+        scrollIntoViewIfNeeded: (options: { readonly timeout: number }) => {
+          scrolls.push(options.timeout);
+          return timeout();
+        },
+        count: async () => 0,
       }));
-      yield* broker.invoke({ scope, tabId, operation: "click", input: { selector: "#go" } });
-      yield* broker.invoke({
-        scope,
-        tabId,
-        operation: "click",
-        input: { selector: "#go", timeoutMs: 20_000 },
-      });
+
+      const unset = yield* broker
+        .invoke<void>({ scope, tabId, operation: "click", input: { selector: "#go" } })
+        .pipe(Effect.flip);
+      // The short attachment wait ends the click before any step that uses the full timeout.
       expect(waits).toEqual([{ state: "attached", timeout: 3_000 }]);
+      expect(scrolls).toEqual([]);
+      expect(unset).toMatchObject({ _tag: "PreviewAutomationTimeoutError", timeoutMs: 3_000 });
+      expect(unset.message).toContain("after 3000ms, so nothing was clicked");
+
+      const explicit = yield* broker
+        .invoke<void>({
+          scope,
+          tabId,
+          operation: "click",
+          input: { selector: "#go", timeoutMs: 20_000 },
+          timeoutMs: 20_000,
+        })
+        .pipe(Effect.flip);
+      // The caller's own timeout skips the short wait and reaches the first full-timeout step.
+      expect(waits).toHaveLength(1);
+      expect(scrolls).toHaveLength(1);
+      expect(scrolls[0]).toBeGreaterThan(3_000);
+      expect(explicit).toMatchObject({ _tag: "PreviewAutomationTimeoutError", timeoutMs: 20_000 });
+      expect(explicit.message).toContain("after the timeout");
+      expect(explicit.message).not.toContain("nothing was clicked");
     }),
   ).pipe(Effect.provide(layer)),
 );
