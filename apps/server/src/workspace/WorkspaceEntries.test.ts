@@ -621,12 +621,22 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* git(cwd, ["worktree", "add", path.join(outside, "a")]);
         yield* git(cwd, ["worktree", "add", "--detach", path.join(outside, "b")]);
         const linked = path.join(outside, "a");
+        // Case folding would reorder these two, which matters only once both hold a match.
+        yield* git(cwd, ["worktree", "add", "--detach", ".worktrees/Z"]);
+        yield* git(cwd, ["worktree", "add", "--detach", ".worktrees/alpha"]);
 
         for (const query of ["src/a", "src/ap", "src/app", "src/app.t"]) {
           expect(yield* search(cwd, query)).toEqual(["src/app.ts"]);
           expect(yield* search(linked, query)).toEqual(["src/app.ts"]);
         }
         expect(listings, "redundant git worktree listings").toBe(0);
+        yield* writeTextFile(cwd, ".worktrees/Z/src/new.ts");
+        yield* writeTextFile(cwd, ".worktrees/alpha/src/new.ts");
+        expect(yield* search(cwd, "src/new.ts")).toEqual([
+          ".worktrees/Z/src/new.ts",
+          ".worktrees/alpha/src/new.ts",
+        ]);
+        expect(listings).toBe(1);
 
         // A checkout added or moved inside either workspace is found on the next search.
         yield* git(linked, ["worktree", "add", path.join(cwd, ".worktrees/x")]);
@@ -656,7 +666,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(yield* search(linked)).toEqual([".worktrees/x/src/only.ts"]);
         yield* git(cwd, ["worktree", "unlock", nested]);
         yield* fileSystem.rename(path.join(nested, "git"), path.join(nested, ".git"));
-        expect(listings).toBe(0);
+        expect(listings).toBe(1);
 
         // A layout Git reads differently, here a relative registration, asks Git every time.
         yield* git(cwd, ["worktree", "remove", "--force", path.join(linked, ".worktrees/x")]);
@@ -666,7 +676,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         );
         expect(yield* search(cwd)).toEqual([]);
         expect(yield* search(linked)).toEqual([]);
-        expect(listings).toBe(2);
+        expect(listings).toBe(3);
       }),
     );
 

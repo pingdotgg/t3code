@@ -377,37 +377,30 @@ export const make = Effect.gen(function* () {
         if (registration.nested !== undefined) linkedRoots.push(registration.nested);
       }
       // `worktree list` sorts linked checkouts by path, case-folded under core.ignorecase, while
-      // registrations come in directory order. Orders that setting could change are left to Git.
+      // registrations come in directory order. Orders that setting could change are unordered.
       const sortedRoots = linkedRoots.toSorted((left, right) =>
         left < right ? -1 : left > right ? 1 : 0,
       );
       const previous = (index: number) => sortedRoots[index - 1] ?? "";
-      if (
-        sortedRoots.some(
-          (root, index) =>
-            index > 0 &&
-            (/[^\x20-\x7e]/.test(previous(index) + root) ||
-              previous(index).toLowerCase() >= root.toLowerCase()),
-        )
-      ) {
-        return undefined;
-      }
+      const ordered = !sortedRoots.some(
+        (root, index) =>
+          index > 0 &&
+          (/[^\x20-\x7e]/.test(previous(index) + root) ||
+            previous(index).toLowerCase() >= root.toLowerCase()),
+      );
       const mainRoot = nestedWorktreeRoot(realCwd, path.dirname(admin.commonDir));
-      return { realCwd, roots: mainRoot === undefined ? sortedRoots : [mainRoot, ...sortedRoots] };
+      return {
+        realCwd,
+        roots: mainRoot === undefined ? sortedRoots : [mainRoot, ...sortedRoots],
+        ordered,
+      };
     },
     Effect.timeoutOption(WORKTREE_LAYOUT_READ_TIMEOUT),
     Effect.map(Option.getOrUndefined),
   );
-  // Every checkout of a repository sees every other, so a workspace with linked worktrees
-  // would otherwise run Git per keystroke. Their registrations on disk already name the
-  // roots Git would list.
-  const findNestedWorktreeRoots = Effect.fn("WorkspaceEntries.findNestedWorktreeRoots")(function* (
+  const listNestedWorktreeRoots = Effect.fn("WorkspaceEntries.listNestedWorktreeRoots")(function* (
     cwd: string,
   ) {
-    if (!(yield* HostProcess.isWindows) && !pendingLayoutReads.has(cwd)) {
-      const layout = yield* readNestedWorktreeRoots(cwd);
-      if (layout !== undefined) return layout;
-    }
     const listWorktrees = (args: ReadonlyArray<string>) =>
       vcsProcess
         .run({
@@ -441,7 +434,19 @@ export const make = Effect.gen(function* () {
       const root = nestedWorktreeRoot(realCwd, worktree.slice("worktree ".length));
       return root === undefined ? [] : [root];
     });
-    return { realCwd, roots };
+    return { realCwd, roots, ordered: true };
+  });
+  // Every checkout of a repository sees every other, so a workspace with linked worktrees
+  // would otherwise run Git per keystroke. Their registrations on disk already name the
+  // roots Git would list.
+  const findNestedWorktreeRoots = Effect.fn("WorkspaceEntries.findNestedWorktreeRoots")(function* (
+    cwd: string,
+  ) {
+    if (!(yield* HostProcess.isWindows) && !pendingLayoutReads.has(cwd)) {
+      const layout = yield* readNestedWorktreeRoots(cwd);
+      if (layout !== undefined) return layout;
+    }
+    return yield* listNestedWorktreeRoots(cwd);
   });
 
   const normalizeWorkspaceRoot = Effect.fn("WorkspaceEntries.normalizeWorkspaceRoot")(function* (
@@ -653,9 +658,17 @@ export const make = Effect.gen(function* () {
       (root) => isFile(`${root}/${relativePath}`),
       { concurrency: "unbounded" },
     );
-    return matches
-      .filter((candidate) => candidate !== null)
-      .map((candidate): ProjectEntry => ({ path: candidate, kind: "file" }));
+    let found = matches.filter((candidate) => candidate !== null);
+    // Only several matches need Git's order, which core.ignorecase may change.
+    if (!nested.ordered && found.length > 1) {
+      const listed = yield* listNestedWorktreeRoots(cwd);
+      if (listed !== undefined) {
+        found = listed.roots
+          .map((root) => `${root}/${relativePath}`)
+          .filter((candidate) => found.includes(candidate));
+      }
+    }
+    return found.map((candidate): ProjectEntry => ({ path: candidate, kind: "file" }));
   });
 
   const searchContents: WorkspaceEntries["Service"]["searchContents"] = Effect.fn(
