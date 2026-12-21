@@ -699,6 +699,14 @@ describe("DocumentText", () => {
           "A B\tC D\t\nE\nF",
         ],
         [
+          "cell-note-and-text-box",
+          // LibreOffice and Word start each paragraph of a note or text box with \\pard, even in a cell.
+          String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\intbl Apples{\super \chftn{\*\footnote \chftn\pard\plain {Imported from Spain.}\par \pard\plain {Price set in June.}}}\cell 3\cell\row` +
+            String.raw`\trowd\cellx2000\cellx4000\pard\intbl Pears {\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt\pard\plain Box one.\par \pard\plain Box two.}}}\cell 5\cell\row` +
+            String.raw`\pard After{\footnote\pard\plain Line one.\par\pard\plain Line two.}\par}`,
+          "Apples[Note: Imported from Spain. Price set in June.]\t3\t\nPears Box one. Box two.\t5\t\nAfter[Note: Line one.\nLine two.]",
+        ],
+        [
           "leading-empty-cell",
           String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\cellx6000\pard\intbl\cell Q1\cell Q2\cell\row\trowd\cellx2000\cellx4000\cellx6000\pard\intbl Revenue\cell 100\cell 200\cell\row}`,
           "\tQ1\tQ2\t\nRevenue\t100\t200",
@@ -781,6 +789,11 @@ describe("DocumentText", () => {
         if (name === "nested-table") {
           const stale = path + "-v17.txt";
           NodeFS.writeFileSync(stale, "A A B B \tOuter\t\nDone");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
+        if (name === "cell-note-and-text-box") {
+          const stale = path + "-v18.txt";
+          NodeFS.writeFileSync(stale, "Apples[Note: Imported from Spain.\nPrice set in June.]\t3");
           expect(attachmentStoragePaths(path)).toContain(stale);
         }
         if (name === "encoded-cell-breaks") {
