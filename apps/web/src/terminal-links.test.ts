@@ -1971,6 +1971,15 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("opens the spaced module of a webpack error at its line", () => {
+    expect(
+      extractTerminalLinks("ERROR in ./src/my dir/a.js 5:0-30").map((link) => [
+        link.text,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([["./src/my dir/a.js:5", ["./src/my", "dir/a.js"]]]);
+  });
+
   it("reads no webpack position from a row the viewport cuts off", () => {
     expect(extractTerminalLinks("ERROR in ./src/index.js 5:0-30", undefined, true)).toEqual([
       { kind: "path", text: "./src/index.js", start: 9, end: 23 },
