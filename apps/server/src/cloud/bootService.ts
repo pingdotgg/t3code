@@ -53,6 +53,7 @@ import {
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
+  serviceUnitProgramOf,
   parseServiceState,
   serviceStateActiveVersion,
   serviceStateHasPendingUpdate,
@@ -213,10 +214,10 @@ export function renderBootServicePlist(
   ].join("\n");
 }
 
-const LAUNCHD_INSTALL_HANDOFF_SCRIPT =
+const LAUNCHD_HANDOFF_SCRIPT =
   'plist=$1; target=$2; shift 2; "$@"; status=$?; rm -f "$plist"; launchctl bootout "$target" >/dev/null 2>&1 || true; exit "$status"';
 
-function renderLaunchdInstallHandoffPlist(input: {
+function renderLaunchdHandoffPlist(input: {
   readonly label: string;
   readonly target: string;
   readonly plistPath: string;
@@ -238,7 +239,7 @@ function renderLaunchdInstallHandoffPlist(input: {
     ...[
       "/bin/sh",
       "-c",
-      LAUNCHD_INSTALL_HANDOFF_SCRIPT,
+      LAUNCHD_HANDOFF_SCRIPT,
       "_",
       input.plistPath,
       input.target,
@@ -482,13 +483,6 @@ function launchdManager(input: {
   const unitPath = launchdPlistPath(input.path, input.homeDir);
   const domainTarget = `gui/${input.uid}`;
   const serviceTarget = `${domainTarget}/${BOOT_SERVICE_LAUNCHD_LABEL}`;
-  const enable = {
-    // A persisted `launchctl disable` override refuses bootstrap; clear it.
-    step: "enabling the launch agent",
-    command: "launchctl",
-    args: ["enable", serviceTarget],
-    optional: true,
-  };
   // Unloaded jobs may reject bootout/enable. Bootstrap starts RunAtLoad/KeepAlive jobs; kickstart would restart them.
   return {
     kind: "launchd",
@@ -509,7 +503,13 @@ function launchdManager(input: {
       },
     ],
     activate: [
-      enable,
+      // A persisted `launchctl disable` override refuses bootstrap; clear it.
+      {
+        step: "enabling the launch agent",
+        command: "launchctl",
+        args: ["enable", serviceTarget],
+        optional: true,
+      },
       {
         step: "starting the service",
         command: "launchctl",
@@ -523,18 +523,6 @@ function launchdManager(input: {
         args: ["bootstrap", domainTarget, unitPath],
       },
     ],
-    // Stopping the agent from inside it kills the caller before bootstrap runs.
-    // `restart` does not change the plist, so `kickstart -k` replaces the loaded agent atomically.
-    handoff: {
-      prepare: [enable],
-      restart: [
-        {
-          step: "restarting the service",
-          command: "launchctl",
-          args: ["kickstart", "-k", serviceTarget],
-        },
-      ],
-    },
     // Persisted launchctl disable overrides would block reinstall.
     deactivate: [
       {
@@ -1511,6 +1499,39 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     );
   const handOffRestart = (handoff: BootServiceHandoff) =>
     runSteps(handoff.prepare).pipe(Effect.andThen(stopForRestart(handoff.restart, true)));
+  // `bootout` from inside the launch agent kills this process before `bootstrap` runs, so a
+  // one-shot agent runs the command outside that job. Only a reload picks up a rewritten plist.
+  const handOffToLaunchAgent = Effect.fn("cloud.boot_service.hand_off_to_launch_agent")(function* (
+    program: ReadonlyArray<string>,
+  ) {
+    const domainTarget = `gui/${uid}`;
+    const runtimeDir = path.join(input.baseDir, "runtime");
+    const id = (yield* Random.nextIntBetween(0, 0xffffffff)).toString(16).padStart(8, "0");
+    const label = `${BOOT_SERVICE_LAUNCHD_LABEL}.handoff.${id}`;
+    const plistPath = path.join(runtimeDir, `.handoff-${id}.plist`);
+    const plist = renderLaunchdHandoffPlist({
+      label,
+      target: `${domainTarget}/${label}`,
+      plistPath,
+      program,
+      homeDir,
+      environmentPath,
+      logPath,
+      installBinDir,
+    });
+    yield* fs.makeDirectory(runtimeDir, { recursive: true }).pipe(
+      Effect.andThen(fs.writeFileString(plistPath, plist, { mode: 0o600 })),
+      Effect.mapError((cause) => new BootServiceInstallError({ cause })),
+      Effect.andThen(
+        runStep("handing off to a one-shot launch agent", "launchctl", [
+          "bootstrap",
+          domainTarget,
+          plistPath,
+        ]),
+      ),
+      Effect.onError(() => fs.remove(plistPath, { force: true }).pipe(Effect.ignore)),
+    );
+  });
 
   const install = Effect.fn("cloud.boot_service.install")(function* (options?: {
     readonly allowDowngrade?: boolean;
@@ -1623,53 +1644,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       start &&
       runningInsideService &&
       manager.kind === "launchd" &&
-      uid !== undefined &&
       (yield* launchdJobState) !== "unloaded"
     ) {
-      // Stopping the agent from inside it kills this process before bootstrap runs.
-      // A one-shot launch agent runs the full install outside the service so a rewritten plist is loaded.
-      const domainTarget = `gui/${uid}`;
-      const runtimeDir = path.join(input.baseDir, "runtime");
-      const handoffId = (yield* Random.nextIntBetween(0, 0xffffffff)).toString(16).padStart(8, "0");
-      const handoffLabel = `${BOOT_SERVICE_LAUNCHD_LABEL}.install-handoff.${handoffId}`;
-      const handoffPlistPath = path.join(runtimeDir, `.install-handoff-${handoffId}.plist`);
-      yield* fs
-        .makeDirectory(runtimeDir, { recursive: true })
-        .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
-      const handoffProgram = [
+      yield* handOffToLaunchAgent([
         runtimePaths.entryPath,
         "service",
         "install",
         "--base-dir",
         input.baseDir,
         ...(options?.allowDowngrade === true ? ["--allow-downgrade"] : []),
-      ];
-      yield* fs
-        .writeFileString(
-          handoffPlistPath,
-          renderLaunchdInstallHandoffPlist({
-            label: handoffLabel,
-            target: `${domainTarget}/${handoffLabel}`,
-            plistPath: handoffPlistPath,
-            program: handoffProgram,
-            homeDir,
-            environmentPath,
-            logPath,
-            installBinDir,
-          }),
-          { mode: 0o600 },
-        )
-        .pipe(
-          Effect.mapError((cause) => new BootServiceInstallError({ cause })),
-          Effect.andThen(
-            runStep("handing the install to a one-shot launch agent", "launchctl", [
-              "bootstrap",
-              domainTarget,
-              handoffPlistPath,
-            ]),
-          ),
-          Effect.onError(() => fs.remove(handoffPlistPath, { force: true }).pipe(Effect.ignore)),
-        );
+      ]);
       const unit = yield* readUnit().pipe(
         Effect.mapError((cause) => new BootServiceInstallError({ cause })),
       );
@@ -1814,13 +1798,24 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     if (installedBaseDir === undefined || !(yield* isThisHome(installedBaseDir))) {
       return "skipped" as const;
     }
-    // Writes no state, and the launcher lets an update transition in flight
-    // finish before the queued stop tears it down.
     if (
       runningInsideService &&
-      manager.handoff !== undefined &&
-      (manager.kind !== "launchd" || (yield* launchdJobState) !== "unloaded")
+      manager.kind === "launchd" &&
+      (yield* launchdJobState) !== "unloaded"
     ) {
+      // The unit's own program surely exists; this CLI's version may not be staged.
+      yield* handOffToLaunchAgent([
+        serviceUnitProgramOf(unit.value) ?? launcherPaths.entryPath,
+        "service",
+        "restart",
+        "--base-dir",
+        input.baseDir,
+      ]);
+      return "queued" as const;
+    }
+    // Writes no state, and the launcher lets an update transition in flight
+    // finish before the queued stop tears it down.
+    if (runningInsideService && manager.handoff !== undefined) {
       yield* handOffRestart(manager.handoff);
       return "queued" as const;
     }
