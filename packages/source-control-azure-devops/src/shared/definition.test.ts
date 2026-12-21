@@ -246,4 +246,19 @@ describe("Azure DevOps pull request attachments", () => {
       fileName: "shot.png",
     });
   });
+
+  it("claims attachments on a legacy host and on no host but Azure DevOps Services", () => {
+    const path = "/web/_apis/git/repositories/web/pullRequests/17/attachments/shot.png";
+    expect(
+      definition.mediaUrl?.(new URL(`https://acme.visualstudio.com/DefaultCollection${path}`)),
+    ).toMatchObject({ fileName: "shot.png" });
+    for (const url of [
+      `https://dev.azure.com.example.com/acme${path}`,
+      `https://tfs.example.com/acme${path}`,
+      `https://dev.azure.com${path}`,
+      `https://dev.azure.com/acme${path.replace("shot.png", "a%2Fb.png")}`,
+    ]) {
+      expect(definition.mediaUrl?.(new URL(url))).toBeNull();
+    }
+  });
 });
