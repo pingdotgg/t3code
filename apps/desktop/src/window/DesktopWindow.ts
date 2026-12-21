@@ -88,6 +88,7 @@ import {
   floatingBotPlacementArea,
   floatingBotThrowBoxAt,
   isCursorOnScreenEdge,
+  isFloatingBotCloseShortcutInput,
   isPointInsideFloatingBotFrame,
   isPointOverFloatingBotMargin,
   parseFloatingBotGlassFrame,
@@ -1456,7 +1457,16 @@ export const make = Effect.gen(function* () {
           }
         });
         popout.webContents.setWindowOpenHandler(openWebLink);
-        popout.webContents.on("before-input-event", quitShortcutHandler);
+        popout.webContents.on("before-input-event", (event, input) => {
+          quitShortcutHandler(event, input);
+          if (popout.isDestroyed()) return;
+          const isCloseShortcut = isFloatingBotCloseShortcutInput(input, environment.platform);
+          // Cmd/Ctrl+W reaches the floating bot renderer; DevTools keeps the native menu shortcut.
+          popout.webContents.setIgnoreMenuShortcuts(isCloseShortcut);
+          if (input.type === "keyDown" && input.isAutoRepeat && isCloseShortcut) {
+            event.preventDefault();
+          }
+        });
         popout.webContents.on("will-navigate", (event, url) => {
           event.preventDefault();
           if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
@@ -2273,7 +2283,10 @@ export const make = Effect.gen(function* () {
           holdBackgroundThrottlingOff(main.value.webContents, "floating-bot", false);
         }
         const panel = floatingBotWindow;
-        if (panel && !panel.isDestroyed()) panel.hide();
+        if (panel && !panel.isDestroyed()) {
+          panel.webContents.setIgnoreMenuShortcuts(false);
+          panel.hide();
+        }
         floatingBotPlacement.resetOnHide();
       });
     }).pipe(Effect.withSpan("desktop.window.hideFloatingBot")),

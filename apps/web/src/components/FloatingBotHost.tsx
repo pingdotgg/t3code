@@ -65,6 +65,7 @@ import {
   floatingBotFitWaitMs,
   floatingBotPressMovesPanel,
   floatingBotTargetContentSize,
+  isFloatingBotCloseShortcut,
   NO_FLOATING_BOT_FEED_FADE,
   nextFloatingBotFit,
   resolveFloatingBotWorkLayout,
@@ -391,9 +392,10 @@ export function FloatingBotHost() {
   }, [hasTarget]);
 
   if (target === null) return null;
-  if (isElectron) {
-    return surface === null ? null : <FloatingBotPortalWindow surface={surface} target={target} />;
+  if (surface !== null) {
+    return <FloatingBotPortalWindow surface={surface} target={target} />;
   }
+  if (isElectron) return null;
   return open || mounted ? <FloatingBotInPageOverlay target={target} /> : null;
 }
 
@@ -1178,7 +1180,7 @@ function FloatingBotAirFloatShell({
     };
   }, [desktopPanel, ownerWindow, scheduleGeometrySync]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handles bot.toggle, Esc, Cmd+ArrowUp height toggle, focus sync, and popup click-through
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handles bot.toggle, Cmd/Ctrl+W close, Esc, Cmd+ArrowUp height toggle, focus sync, and popup click-through
   useEffect(() => {
     const doc = ownerWindow.document;
     const isBotToggleEvent = (event: KeyboardEvent): boolean => {
@@ -1200,6 +1202,16 @@ function FloatingBotAirFloatShell({
     };
 
     const onCaptureKeyDown = (event: KeyboardEvent) => {
+      if (
+        desktopPanel &&
+        isFloatingBotCloseShortcut(event, ownerWindow.navigator?.platform ?? navigator.platform)
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat && useFloatingBotStore.getState().open) closeFloatingBot();
+        return;
+      }
+
       if (!useFloatingBotStore.getState().open) return;
       const targetEl = isElementOfAnyWindow(event.target) ? event.target : null;
       const insideStack = targetEl !== null && stackRef.current?.contains(targetEl) === true;

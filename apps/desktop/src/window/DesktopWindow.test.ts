@@ -110,6 +110,7 @@ function makeFakeBrowserWindow() {
     send: vi.fn(),
     setBackgroundThrottling: vi.fn(),
     setIgnoreMenuShortcuts: vi.fn(),
+    setVisualZoomLevelLimits: vi.fn(() => Promise.resolve()),
     setWindowOpenHandler: vi.fn(),
     toggleDevTools: vi.fn(),
   };
@@ -119,7 +120,9 @@ function makeFakeBrowserWindow() {
     focus: vi.fn(),
     getBackgroundColor: vi.fn(() => "#000000"),
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
+    getNativeWindowHandle: vi.fn(() => Buffer.alloc(0)),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
+    hide: vi.fn(),
     isDestroyed: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     isMaximized: vi.fn(() => false),
@@ -134,6 +137,7 @@ function makeFakeBrowserWindow() {
       windowListeners.set(eventName, listener);
     }),
     restore: vi.fn(),
+    setAlwaysOnTop: vi.fn(),
     setBackgroundColor: vi.fn(),
     setAutoHideCursor: vi.fn(),
     setFullScreen: vi.fn(),
@@ -578,6 +582,72 @@ describe("DesktopWindow", () => {
         assert.isFalse(fakeWindow.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect.each([
+    { platform: "darwin" as const, meta: true, control: false },
+    { platform: "win32" as const, meta: false, control: true },
+  ])(
+    "lets $platform floating bot Cmd/Ctrl+W bypass the menu accelerator without touching main",
+    ({ platform, meta, control }) =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const floatingPopout = makeFakeBrowserWindow();
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          platform,
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window");
+          if (!didCreateWindow) {
+            return yield* Effect.die("did-create-window listener was not registered");
+          }
+          didCreateWindow(floatingPopout.window, { frameName: "t3-floating-bot:1" });
+
+          const beforeInput = floatingPopout.webContentsListeners.get("before-input-event");
+          if (!beforeInput) {
+            return yield* Effect.die("floating bot before-input-event listener was not registered");
+          }
+
+          let prevented = false;
+          const event = { preventDefault: () => (prevented = true) };
+          const closeInput = {
+            type: "keyDown",
+            isAutoRepeat: false,
+            key: "w",
+            code: "KeyW",
+            meta,
+            control,
+            alt: false,
+            shift: false,
+          };
+
+          beforeInput(event, closeInput);
+          assert.isFalse(prevented);
+          assert.isTrue(floatingPopout.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
+
+          beforeInput(event, { ...closeInput, isAutoRepeat: true });
+          assert.isTrue(prevented);
+          assert.isTrue(floatingPopout.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
+
+          prevented = false;
+          beforeInput(event, { ...closeInput, meta: !meta, control: !control });
+          assert.isFalse(prevented);
+          assert.isFalse(floatingPopout.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
+
+          beforeInput(event, closeInput);
+          assert.isTrue(floatingPopout.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
+          yield* desktopWindow.hideFloatingBot;
+          assert.isFalse(floatingPopout.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
+          assert.equal(fakeWindow.setIgnoreMenuShortcuts.mock.calls.length, 0);
+        }).pipe(Effect.provide(layer));
+      }),
   );
 
   // Chromium hands the main window's zoom level down to embedded preview
