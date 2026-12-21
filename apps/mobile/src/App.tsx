@@ -8,7 +8,7 @@ import { useLocale } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppState, Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { KeyboardProvider } from "react-native-keyboard-controller";
+import { KeyboardController, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
   CommonActions,
@@ -377,10 +377,14 @@ function SplashScreenCoordinator({
     settleLaunchSplashHomeRows();
     void SplashScreen.hide();
     markLaunchSplashHidden();
-    if (Platform.OS === "android") {
-      // hide() lets Android draw. Give the first frame a chance to paint before starting speech.
-      requestAnimationFrame(() => requestAnimationFrame(markLaunchSettled));
-    }
+    // hide() lets the first frame draw. Give it a chance to paint before deferred startup work.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        markLaunchSettled();
+        // Warming the keyboard blocks the main thread (about 80 ms on iOS), so it waits for launch.
+        KeyboardController.preload();
+      }),
+    );
   }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomeHeld, welcomePending]);
 
   return null;
@@ -436,7 +440,7 @@ function AppContent() {
         onTouchEndCapture={perfProbe?.touchEnd}
         onTouchCancelCapture={perfProbe?.touchEnd}
       >
-        <KeyboardProvider statusBarTranslucent>
+        <KeyboardProvider statusBarTranslucent preload={false}>
           <SafeAreaProvider>
             <StatusBar barStyle={themeAppearance === "dark" ? "light-content" : "dark-content"} />
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
