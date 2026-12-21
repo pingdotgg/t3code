@@ -202,17 +202,10 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         ),
       );
       const better = yield* Effect.gen(function* () {
-        // All checks are already running. Only addresses with equal priority
-        // can win on latency alone.
-        for (let start = 0; start < activeIndex;) {
-          let end = start + 1;
-          if (routeOrder === "responsive") {
-            const kind = connectionRouteKind(routes[start]!);
-            while (end < activeIndex && connectionRouteKind(routes[end]!) === kind) end++;
-          }
-          const winner = yield* Effect.raceAll(answers.slice(start, end)).pipe(Effect.option);
-          if (Option.isSome(winner)) return winner.value;
-          start = end;
+        // Checks run in parallel. Match the supervisor's saved order so its
+        // next route check won't replace a faster address of the same kind.
+        for (const [index, check] of preferred.entries()) {
+          if ((yield* Fiber.join(check)) === "answered") return index;
         }
         return undefined;
       }).pipe(Effect.forkChild);

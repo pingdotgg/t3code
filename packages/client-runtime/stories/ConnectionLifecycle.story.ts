@@ -463,14 +463,15 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
-  it.effect("connects straight to LAN when Wi-Fi joins during a silent tunnel resume", () => {
+  it.effect("resumes a silent tunnel directly on the first learned LAN address", () => {
     const lan = "http://192.168.1.50:3773";
+    const secondLan = "http://192.168.1.51:3773";
     const tailnet = "http://100.64.0.9:3773";
     const tunnel = "https://away.example.test";
     const box = Story.Host.define("return-home", {
       label: "Home",
       httpBaseUrl: lan,
-      aliasOrigins: [tunnel, tailnet],
+      aliasOrigins: [tunnel, secondLan, tailnet],
     });
     return Story.make({
       name: "return-home",
@@ -479,21 +480,28 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     })(
       Story.Relay.linkHost(box, { httpBaseUrl: tunnel }),
       Connection.setEndpoint(box, { httpSilent: true }),
+      Connection.setEndpoint(box, { origin: secondLan, httpSilent: true }),
       Connection.setEndpoint(box, { origin: tailnet, httpSilent: true }),
-      Story.Client.registerBearer(box, { httpBaseUrl: tailnet, connectionId: "bearer:tailnet" }),
-      Story.Client.registerBearer(box, { httpBaseUrl: lan, connectionId: "bearer:lan" }),
       Story.Client.registerRelay(box),
-      Story.advance("600 millis"),
       Story.Client.awaitConnected(box),
+      Connection.pushDiscovery(box, {
+        directEndpoints: [
+          { httpBaseUrl: lan, kind: "lan" },
+          { httpBaseUrl: secondLan, kind: "lan" },
+          { httpBaseUrl: tailnet, kind: "tailnet" },
+        ],
+      }),
+      Story.advance("3 seconds"),
       Connection.expectState(box, { prepared: { targetTag: "RelayConnectionTarget" } }),
       Story.Host.setProbeBehavior(box, { mode: "silent" }),
       Connection.setEndpoint(box, { origin: tunnel, httpSilent: true }),
       Story.Network.wakeup("application-active-long"),
       Story.settle(),
       Story.advance("250 millis"),
-      // Tailscale answers first, but Wi-Fi is the preferred route.
+      // Both lower-ranked addresses answer before the preferred LAN address.
       Connection.setEndpoint(box, { origin: tailnet, httpSilent: false, httpDelay: "15 millis" }),
-      Connection.setEndpoint(box, { httpSilent: false, httpDelay: "40 millis" }),
+      Connection.setEndpoint(box, { origin: secondLan, httpSilent: false, httpDelay: "30 millis" }),
+      Connection.setEndpoint(box, { httpSilent: false, httpDelay: "100 millis" }),
       Connection.setEndpoint(box, { origin: tunnel, httpSilent: false }),
       Story.Network.wakeup("network-changed"),
       Connection.stepUntil(box, {
@@ -505,7 +513,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Connection.expectState(box, {
         phase: "connected",
         generation: 2,
-        prepared: { httpBaseUrl: lan },
+        prepared: { httpBaseUrlContains: lan },
       }),
     );
   });

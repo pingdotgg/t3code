@@ -21,8 +21,8 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   handshake cannot prove a live socket failed, and switching sessions refetches mounted queries.
   On resume, dial the last live route while checking higher-priority addresses. In both
   route orders, hold a ready session for the rest of the route check window measured from
-  resume or the latest change of network type. Checks run together, but a faster answer
-  only wins within the same priority (same kind in responsive order). At the deadline
+  resume or the latest change of network type. Checks run together. Choose in saved
+  order even among addresses of the same kind, as later route checks do. At the deadline
   use the highest-ranked answer so far. Publishing a lower route too soon makes the next
   route check switch sessions and refresh mounted queries again.
   Overlap public host checks when route selection or authorization needs HTTP so a dead
