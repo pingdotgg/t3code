@@ -434,7 +434,10 @@ it.effect.each(["Turn off and open", "Quit"])(
       const ready = yield* Deferred.make<void>();
       const app = yield* runStubbedDesktop({
         localEnvironmentEnabled: true,
-        answerDialog: ({ buttons = [] }) => buttons.indexOf(choice),
+        answerDialog: ({ buttons = [] }) => {
+          assert.include(buttons, choice);
+          return buttons.indexOf(choice);
+        },
         environment: { platform: "win32", isPackaged: false, path, baseDir, stateDir },
         fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
         record: (event) =>
