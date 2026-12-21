@@ -716,6 +716,40 @@ function environmentConnectionAtoms<R, ER>(
   return family;
 }
 
+const queryConnectionAtomsByRuntime = new WeakMap<
+  object,
+  (environmentId: EnvironmentIdType) => Atom.Atom<EnvironmentConnection | null>
+>();
+
+/**
+ * The connection as a query's read sees it. `confirmedResumes` is for thread lists; a socket
+ * that answered a resume probe delivered everything, so queries must not refetch for it.
+ */
+function queryConnectionAtoms<R, ER>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
+) {
+  const existing = queryConnectionAtomsByRuntime.get(runtime);
+  if (existing !== undefined) return existing;
+  const connectionAtom = environmentConnectionAtoms(runtime);
+  const family = Atom.family((environmentId: EnvironmentIdType) =>
+    Atom.make((get): EnvironmentConnection | null => {
+      const next = AsyncResult.getOrElse(get(connectionAtom(environmentId)), () => null);
+      const previous = Option.getOrNull(get.self<EnvironmentConnection | null>());
+      if (previous === null || next === null) return next;
+      const [{ confirmedResumes: _previous, ...previousState }, previousSession] = previous;
+      const [{ confirmedResumes: _next, ...nextState }, nextSession] = next;
+      const same =
+        Option.getOrUndefined(previousSession) === Option.getOrUndefined(nextSession) &&
+        (Object.keys(nextState) as Array<keyof typeof nextState>).every((key) =>
+          Object.is(previousState[key], nextState[key]),
+        );
+      return same ? previous : next;
+    }),
+  );
+  queryConnectionAtomsByRuntime.set(runtime, family);
+  return family;
+}
+
 export function environmentConnectionAtom<R, ER>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
   environmentId: EnvironmentIdType,
@@ -772,7 +806,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   target: { readonly environmentId: EnvironmentIdType; readonly input: Input },
   mountScope?: string,
 ) => Atom.Atom<AsyncResult.AsyncResult<A, E | ER | Error>> {
-  const connectionAtom = environmentConnectionAtoms(runtime);
+  const connectionAtom = queryConnectionAtoms(runtime);
   // `Atom.family` holds members weakly and the mounted layer has no TTL, so each member lives
   // as long as its cache: keyed weakly, this lets both go once the cache's TTL ends.
   const cacheFamily = Atom.family((key: string) => {
@@ -786,10 +820,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         | EnvironmentRegistry.EnvironmentNotRegisteredError
         | EnvironmentRpcUnavailableError
       >((get) => {
-        const connection = AsyncResult.getOrElse(
-          get(connectionAtom(target.environmentId)),
-          () => null,
-        );
+        const connection = get(connectionAtom(target.environmentId));
         // A refetch that returns equal content keeps the previous value's
         // references, so readers of the data skip re-rendering on idle polls.
         const share = (value: A): A =>

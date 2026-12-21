@@ -381,6 +381,23 @@ describe("ForgejoIssueTracker", () => {
           closesIssue: false,
         },
       ]);
+
+      // Servers omitting `draft` still mark WIP-titled linked PRs as drafts.
+      const legacyWipApi = yield* tracker((input) =>
+        input.path === "repos/acme/web/pulls/50"
+          ? {
+              stdout: encode({
+                number: 50,
+                title: "WIP: fix(web): keep composer focus",
+                html_url: "https://forgejo.test:3000/acme/web/pulls/50",
+                state: "open",
+                merged: false,
+              }),
+            }
+          : answer(input.path),
+      );
+      const legacyIssue = yield* legacyWipApi.getIssue(TARGET);
+      expect(legacyIssue.linkedPullRequests[0]?.isDraft).toBe(true);
     }),
   );
 
@@ -520,6 +537,23 @@ describe("ForgejoIssueTracker", () => {
       expect(
         (yield* shortLastPage.listIssues({ ...pagedBase, cursor: "2" })).nextCursor,
       ).toBeNull();
+
+      const labels = [...ISSUE.labels, { id: 4, name: "p1", color: "ffffff" }];
+      const matching = [44, 43, 45].map((number) => ({ ...ISSUE, number, labels }));
+      let firstIssueOpen = true;
+      const limitedApi = yield* tracker(() => ({
+        stdout: encode([ISSUE, ...matching.slice(firstIssueOpen ? 0 : 1)]),
+      }));
+      const query = { ...pagedBase, labels: ["bug", "p1"], limit: 1 };
+      const first = yield* limitedApi.listIssues(query);
+      expect(first.items.map((item) => item.key)).toEqual(["44"]);
+      const resume = { ...query, cursor: first.nextCursor ?? undefined };
+      const second = yield* limitedApi.listIssues(resume);
+      expect(second.items.map((item) => item.key)).toEqual(["43"]);
+      firstIssueOpen = false;
+      const afterClose = yield* limitedApi.listIssues({ ...resume, limit: 2 });
+      expect(afterClose.items.map((item) => item.key)).toEqual(["43", "45"]);
+      expect(afterClose.nextCursor).toBeNull();
     }),
   );
 
