@@ -547,6 +547,13 @@ export const isPreviewEditingShortcut = (
   );
 };
 
+// The app menu's Settings accelerator ("CmdOrCtrl+,") stays live from a focused page on every layout.
+const isPreviewSettingsShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
+  (platform === "darwin" ? input.meta && !input.control : input.control && !input.meta) &&
+  !input.shift &&
+  !input.alt &&
+  input.key === ",";
+
 const isPreviewInputSignal = (value: unknown): value is PreviewInputSignal => {
   if (typeof value !== "object" || value === null || !("kind" in value)) return false;
   if (value.kind === "pointer") {
@@ -1604,7 +1611,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const syncMenuShortcuts = (contents: Electron.WebContents, input: Electron.Input): void => {
       if (input.type !== "keyDown") return;
       contents.setIgnoreMenuShortcuts(
-        !isPreviewEditingShortcut(input, hostPlatform) || !holdsKeyboardFocus(contents),
+        !(
+          isPreviewEditingShortcut(input, hostPlatform) ||
+          isPreviewSettingsShortcut(input, hostPlatform)
+        ) || !holdsKeyboardFocus(contents),
       );
     };
     // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
