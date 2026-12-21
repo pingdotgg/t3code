@@ -125,7 +125,7 @@ export interface ThreadReviewInspectorProps {
 export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewInspectorProps }) {
   const m = useMessages();
   const theme = useTheme();
-  const insets = useSafeArea("left", "right");
+  const insets = useSafeArea("top", "left", "right");
   const selectionBarBottom = useFloatingBottom(12);
   const quoteBarBottom = useFloatingBottom(16);
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -597,7 +597,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         }}
       />
       {discoveryError ? (
-        <View layout={{ gap: 8, padding: 12 }}>
+        <View layout={{ gap: 8, padding: 12, paddingTop: insets.top + 12 }}>
           <Text fontSize={14} color={theme.secondary}>
             {discoveryError}
           </Text>
@@ -612,7 +612,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           <Button compact tone="text" label={m(msg("Retry"))} onPress={refresh} />
         </View>
       ) : null}
-      {empty ? (
+      {empty && discoveryError && !section ? null : empty ? (
         <ListMessage
           {...empty}
           {...(!loading && !discoveryError && discoveryAtom !== null
@@ -623,6 +623,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         <ReviewDiffView
           data={data}
           contentResetKey={sectionKey}
+          hasHeader={discoveryError !== null}
           initialFileId={
             target?.path !== undefined &&
             target.turnCount !== undefined &&

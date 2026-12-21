@@ -92,6 +92,40 @@ it.each([
   });
 });
 
+it("relocates a submodule quote without moving a parent comment on the same file", async () => {
+  const { addReviewComment, appAtomRegistry, pendingReviewCommentsAtom, relocateReviewComments } =
+    await launch();
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("submodule") };
+  const child = {
+    ...target,
+    sectionId: "git:working-tree:packages/auth",
+    filePath: "packages/auth/src/main.ts",
+  };
+  addReviewComment(ref, target, "parent");
+  addReviewComment(ref, child, "child");
+  const line = target.lines[0]!;
+  relocateReviewComments(
+    ref,
+    child.sectionId,
+    [
+      {
+        path: target.filePath,
+        rows: [
+          { ...line, kind: "line", content: "const extra = true;" },
+          { ...line, kind: "line", newLineNumber: 8, newPosition: 8 },
+        ],
+      },
+    ],
+    "packages/auth",
+  );
+  expect(
+    appAtomRegistry.get(pendingReviewCommentsAtom(ref)).map(({ record }) => record),
+  ).toMatchObject([
+    { filePath: target.filePath, startIndex: 0, rangeLabel: "+7" },
+    { filePath: child.filePath, startIndex: 1, rangeLabel: "+8" },
+  ]);
+});
+
 it("stores oversized file quotes and notes within the draft limits", async () => {
   const { addReviewComment, appAtomRegistry, pendingReviewCommentsAtom } = await launch();
   const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("file-quote") };

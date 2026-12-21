@@ -112,6 +112,7 @@ export function ReviewDiffView(
     readonly data: NativeReviewDiffData;
     /** A new key drops the drawn rows and scrolls back to the top. */
     readonly contentResetKey: string;
+    readonly hasHeader?: boolean;
     readonly collapsedFileIds: ReadonlyArray<string>;
     readonly viewedFileIds: ReadonlyArray<string>;
     /** Rows drawn as selected, such as a review comment's range. */
@@ -254,7 +255,7 @@ export function ReviewDiffView(
   return (
     <NativeReviewDiff
       layout={{ flex: 1 }}
-      contentInsetTop={insets.top}
+      contentInsetTop={props.hasHeader ? 0 : insets.top}
       contentInsetBottom={bottomInset + (props.extraBottomInset ?? 0)}
       tokensResetKey={tokensResetKey}
       collapsedFileIdsJson={JSON.stringify(props.collapsedFileIds)}
