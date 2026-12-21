@@ -203,6 +203,12 @@ const C_SOURCE_LOCATION_PATTERN = new RegExp(
   String.raw`^${BARE_CHAR}+\.(?:c(?:c|pp|xx|\+\+)?|h(?:h|pp|xx)?):\d+(?=:? ?$|: )`,
   "u",
 );
+// SwiftLint names a Swift file by its absolute path, spaces included, and ends a rule's title in
+// ` Violation: `, e.g. `/w/my dir/t.swift:1:11: warning: Trailing Semicolon Violation: Lines ...`.
+const SWIFTLINT_SPACED_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+\.swift:\d+:\d+(?=: (?:error|warning): [^:]* Violation: )`,
+  "u",
+);
 // Google Test, doctest and Catch2 do not quote a path with a space in a folder, e.g.
 // `my dir/a_test.cc:3: Failure` and Catch2's `my dir/t.cpp:4: FAILED:` (compact: `: failed: `).
 const C_TEST_SPACED_LOCATION_PATTERN = new RegExp(
@@ -221,6 +227,12 @@ const PYDOCSTYLE_LOCATION_PATTERN = new RegExp(
 // e.g. `README.rst:4: D001 Line too long`. The path runs to the line, spaces included.
 const DOCUTILS_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: (?:\((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\)|D00[0-5]) )`,
+  "u",
+);
+// ShellCheck heads each finding with the script as given, e.g. `In my dir/build.sh line 3:`. A spaced
+// path needs a folder and an extension; the unspaced tail stays as the inner fallback.
+const SHELLCHECK_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^In )(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:$)`,
   "u",
 );
 // Terraform names a file under a folder as given, e.g. `on my dir/main.tf line 3, in resource ...:`.
@@ -257,6 +269,12 @@ const CHECKBASHISMS_FILE_PATTERN = new RegExp(
 // The path runs to the line and column, spaces included.
 const UBSAN_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!\s)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+:\d+(?=: runtime error: )`,
+  "u",
+);
+// RSpec lists each failed example to rerun with its spec as given, e.g. `rspec ./spec/my dir/a_spec.rb:2 # A eq`.
+// The path runs to the line, spaces included.
+const RSPEC_RERUN_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^rspec )(?!\s)(?:${BARE_CHAR}|[ /])+?\.rb:\d+(?= # )`,
   "u",
 );
 // SWIG names an interface file or header as given, e.g. `m2.i:2: Error: Syntax error in input(1).`
@@ -1055,6 +1073,9 @@ function extractUnframedLinks(
   const ubsanFile = separatedLine.includes(": runtime error: ")
     ? UBSAN_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const rspecFile = separatedLine.startsWith("rspec ")
+    ? RSPEC_RERUN_LOCATION_PATTERN.exec(separatedLine)
+    : null;
   const m4File = separatedLine.startsWith("m4:") ? M4_LOCATION_PATTERN.exec(separatedLine) : null;
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
   const minitestFile =
@@ -1071,6 +1092,10 @@ function extractUnframedLinks(
   const perlSpacedFile = separatedLine.includes(" line ")
     ? PERL_SPACED_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const shellcheckFile =
+    continues || !separatedLine.startsWith("In ") || !separatedLine.includes(" line ")
+      ? null
+      : SHELLCHECK_FILE_PATTERN.exec(separatedLine);
   const bibtexFile =
     continues || !separatedLine.includes("--line ")
       ? null
@@ -1122,17 +1147,20 @@ function extractUnframedLinks(
     RUBOCOP_SPACED_LOCATION_PATTERN.exec(line) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
     (cpplintFile?.[0].includes(" ") ? cpplintFile : null) ??
+    (line.includes(" Violation: ") ? SWIFTLINT_SPACED_LOCATION_PATTERN.exec(line) : null) ??
     (docutilsFile?.[0].includes(" ") ? docutilsFile : null) ??
     (pydocstyleFile?.[0].includes(" ") ? pydocstyleFile : null) ??
     (roffFile?.[0].includes(" ") ? roffFile : null) ??
     (m4File?.[0].includes(" ") ? m4File : null) ??
     (swigFile?.[0].includes(" ") ? swigFile : null) ??
     (ubsanFile?.[0].includes(" ") ? ubsanFile : null) ??
+    (rspecFile?.[0].includes(" ") ? rspecFile : null) ??
     (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (minitestFile?.[0].includes(" ") ? minitestFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (perlSpacedFile?.[0].includes(" ") ? perlSpacedFile : null) ??
+    (shellcheckFile?.[0].includes(" ") ? shellcheckFile : null) ??
     (bibtexFile?.[0].includes(" ") ? bibtexFile : null) ??
     (kshSpacedFile?.[0].includes(" ") && !kshSpacedFile[0].includes("\\ ")
       ? kshSpacedFile

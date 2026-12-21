@@ -905,6 +905,21 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "/tmp/my dir/t.swift:1:5: error: Identifier Name Violation: Variable name 'x' should be between 3 and 40 characters long (identifier_name)",
+      "/tmp/my dir/t.swift:1:5",
+    ],
+    [
+      "/tmp/my dir/t.swift:1:11: warning: Trailing Semicolon Violation: Lines should not have trailing semicolons (trailing_semicolon)",
+      "/tmp/my dir/t.swift:1:11",
+    ],
+  ])("opens the spaced file of the SwiftLint violation %j at its position", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
     ["a_test.cc:3: Failure", "a_test.cc:3"],
     ["c_test.cpp:2", "c_test.cpp:2"],
     ["d_test.cpp:3:", "d_test.cpp:3"],
@@ -1061,6 +1076,19 @@ describe("extractTerminalLinks", () => {
       ).toEqual([[text, 0, inner]]);
     },
   );
+
+  it.each([
+    ["./spec/my dir/a_spec.rb:2", ["./spec/my", "dir/a_spec.rb:2"]],
+    ["/tmp/spec/my dir/a_spec.rb:2", ["/tmp/spec/my", "dir/a_spec.rb:2"]],
+  ])("opens the spaced spec of the RSpec rerun line for %j at its line", (text, inner) => {
+    expect(
+      extractTerminalLinks(`rspec ${text} # A eq`).map((link) => [
+        link.text,
+        link.start,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([[text, 6, inner]]);
+  });
 
   it.each([
     ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
@@ -2350,6 +2378,19 @@ describe("extractTerminalLinks", () => {
     [`end of a wrapped string" then "src/my file.ts"`, ["src/my file.ts"]],
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
+  });
+  it("links spaced ShellCheck finding file paths under a folder at their line", () => {
+    const line = "In my dir/build.sh line 3:";
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/build.sh:3",
+      start: 3,
+      end: 18,
+      inner: [{ kind: "path", text: "dir/build.sh:3", start: 6, end: 18 }],
+    });
+    expect(extractTerminalLinks("In file src/a.sh line 3:")[0]?.inner).toEqual([
+      { kind: "path", text: "src/a.sh:3", start: 8, end: 16 },
+    ]);
   });
   it("links spaced CMake error file paths at their line", () => {
     const line = "CMake Error at my dir/CMakeLists.txt:3 (project):";
