@@ -6,11 +6,12 @@ import {
   type IssueListInput,
   type IssueListResult,
 } from "@t3tools/contracts";
+import type { EnvironmentConnectionSummary } from "@t3tools/client-runtime/state/presentation";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 const selectedIssue = {
   who: "all",
@@ -29,9 +30,11 @@ const state = vi.hoisted(() => ({
     >(),
   registry: null as unknown as AtomRegistry.AtomRegistry,
   listError: null as string | null,
+  reload: vi.fn(),
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
+const connections = Atom.make<ReadonlyArray<Partial<EnvironmentConnectionSummary>>>([]);
 
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
@@ -58,6 +61,18 @@ vi.mock(import("~/state/environments"), async (original) => ({
   })) as never,
   useIssuesSupported: () => true,
 }));
+vi.mock(import("~/state/presentation"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    environmentSummaries: {
+      ...actual.environmentSummaries,
+      get environmentsAtom() {
+        return connections as never;
+      },
+    },
+  };
+});
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
@@ -70,7 +85,7 @@ vi.mock(import("~/state/issues"), async (original) => ({
     isPending: false,
     error: state.listError,
     refresh: () => {},
-    reload: () => {},
+    reload: state.reload,
     retry: () => {},
   }),
 }));
@@ -90,11 +105,13 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
+import { LIVE_REFRESH_MIN_INTERVAL_MS } from "~/hooks/useLiveRefresh";
 import { IssuesPage } from "./IssuesPage";
 
 function setup() {
   state.navigate.mockReset();
   state.loadPage.mockReset();
+  state.reload.mockReset();
   state.listError = null;
   const registry = AtomRegistry.make();
   state.registry = registry;
@@ -266,4 +283,44 @@ it("copies the open issue link on Cmd/Ctrl+Shift+C with feedback", async () => {
   });
 
   expect(writeText).toHaveBeenCalledWith("https://github.com/owner/repo/issues/7");
+});
+
+it("waits for a machine that connects, unless it failed to before its first answer", async () => {
+  using setupState = setup();
+  const { registry } = setupState;
+  const live = issuePage("7", "First issue", "next");
+  const saved = { ...live, saved: true };
+  using _timers = fakeTimers();
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <IssuesPage />
+    </RegistryContext>,
+  );
+  const button = screen.getByRole("button", { name: "Refresh issues" });
+  const cases: ReadonlyArray<
+    [EnvironmentConnectionSummary["connectionState"], string | null, IssueListResult, boolean]
+  > = [
+    ["connected", null, live, true],
+    ["connecting", null, saved, false],
+    ["reconnecting", null, saved, false],
+    ["reconnecting", "Down", saved, true],
+    ["reconnecting", null, live, false],
+    ["reconnecting", "Down", live, false],
+    ["error", "Refused", live, true],
+    ["offline", null, saved, true],
+  ];
+  for (const [connectionState, connectionError, answer, settled] of cases) {
+    state.reload.mockClear();
+    await act(() => {
+      registry.set(connections, [{ environmentId, connectionState, connectionError }]);
+      registry.set(answers, [[environmentId, answer]]);
+    });
+    await act(() => vi.advanceTimersByTime(LIVE_REFRESH_MIN_INTERVAL_MS));
+    await act(() => window.dispatchEvent(new Event("focus")));
+    const seen = [state.reload.mock.calls.length === 1, !button.element().hasAttribute("disabled")];
+    expect(seen, `${connectionState}, ${connectionError}, ${"saved" in answer}`).toEqual([
+      settled,
+      settled,
+    ]);
+  }
 });

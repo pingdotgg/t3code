@@ -42,9 +42,11 @@ import {
   finishIssueCommentPost,
   issueCommentDraftAtom,
   issueEntryKey,
+  issueListPersistence,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 describe("issue comment drafts", () => {
   it.each([true, false])(
@@ -484,4 +486,29 @@ describe("createIssueEnvironmentAtoms", () => {
       }),
     ),
   );
+});
+
+describe("issueListPersistence", () => {
+  it.effect("keeps the rows, marked as saved, but no cursor to continue from", () => {
+    const records = new Map<string, string>();
+    const environmentId = EnvironmentId.make("one");
+    const list: IssueListResult = {
+      viewers: {},
+      trackers: [],
+      entries: [entry({ key: "1" })],
+      errors: [{ projectId: ProjectId.make("p"), projectTitle: "App", message: "Rate limited" }],
+      nextCursors: { "github.com acme/app": "cursor" },
+    };
+    return Effect.gen(function* () {
+      yield* issueListPersistence.save(environmentId, "list", list);
+      expect(yield* issueListPersistence.load(environmentId, "list")).toEqual(
+        Option.some({ ...list, errors: [], nextCursors: {}, saved: true }),
+      );
+    }).pipe(
+      Effect.provideService(EnvironmentQueryStore, {
+        load: (_, key) => Effect.sync(() => Option.fromUndefinedOr(records.get(key))),
+        save: (_, key, payload) => Effect.sync(() => void records.set(key, payload)),
+      }),
+    );
+  });
 });
