@@ -12,6 +12,7 @@ import {
   SOCKET_FRAME_PART_BYTES,
   splitLargeSocketFrames,
 } from "@t3tools/shared/socketFrameParts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -109,9 +110,15 @@ describe("socketFrameCodec", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("keeps the request dictionary in sync across text, binary and batched writes", () =>
+  it.effect("keeps uploads in order when an interrupted batch races another write", () =>
     Effect.gen(function* () {
-      const { socket, written } = makeSink();
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const { socket, written } = makeSink((chunk) =>
+        chunk instanceof Uint8Array
+          ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)))
+          : Effect.void,
+      );
       const deflate = yield* loadUploadDeflate;
       assert.isDefined(deflate);
       let stripped = false;
@@ -120,7 +127,13 @@ describe("socketFrameCodec", () => {
       const large = "€".repeat(Math.ceil(SOCKET_UPLOAD_MAX_BYTES / 3));
       yield* writer.write(request);
       stripped = true;
-      yield* writer.writeAll([request, "x", large, request]);
+      const batch = yield* writer.writeAll([request, "x", large]).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      const next = yield* writer.write(request).pipe(Effect.forkChild({ startImmediately: true }));
+      const stop = yield* Fiber.interrupt(batch).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(stop);
+      yield* Fiber.join(next);
       assert.strictEqual(written[0], request);
       assert.instanceOf(written[1], Uint8Array);
       assert.strictEqual(written[2], "x");

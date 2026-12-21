@@ -1,5 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 import * as Socket from "effect/socket/Socket";
 
 // Old clients omit it; old servers ignore it. The value lists the stream codecs the client can
@@ -195,9 +196,13 @@ export function encodeSocketUploads(
 ): Socket.Socket {
   const text = new TextEncoder();
   const dictionary = makeUploadDictionary();
+  // Cancellation is safe while queued. Once encoding advances the dictionary, finish sending
+  // the entire batch before another writer can use those bytes as history.
+  const ordered = Semaphore.makeUnsafe(1);
+  const send = (write: () => Effect.Effect<void, Socket.SocketError>) =>
+    ordered.withPermits(1)(Effect.uninterruptible(Effect.suspend(write)));
   const encode = (chunk: string | Uint8Array) => {
-    if (!enabled() || typeof chunk !== "string" || chunk.length > SOCKET_UPLOAD_MAX_BYTES)
-      return chunk;
+    if (typeof chunk !== "string" || chunk.length > SOCKET_UPLOAD_MAX_BYTES) return chunk;
     const bytes = text.encode(chunk);
     if (bytes.byteLength > SOCKET_UPLOAD_MAX_BYTES) return chunk;
     const compressed = deflate(bytes, { level: 1, mem: 3, dictionary: dictionary.bytes });
@@ -210,8 +215,17 @@ export function encodeSocketUploads(
     reader: socket.reader,
     writer: Effect.map(socket.writer, (writer) => ({
       write: (chunk) =>
-        Effect.suspend(() => writer.write(Socket.isCloseEvent(chunk) ? chunk : encode(chunk))),
-      writeAll: (chunks) => Effect.suspend(() => writer.writeAll(Arr.map(chunks, encode))),
+        Effect.suspend(() =>
+          enabled()
+            ? send(() => writer.write(Socket.isCloseEvent(chunk) ? chunk : encode(chunk)))
+            : writer.write(chunk),
+        ),
+      writeAll: (chunks) =>
+        Effect.suspend(() =>
+          enabled()
+            ? send(() => writer.writeAll(Arr.map(chunks, encode)))
+            : writer.writeAll(chunks),
+        ),
     })),
   });
 }
