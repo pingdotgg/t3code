@@ -765,6 +765,16 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["  from my dir/r.cr:2:3 in 'f'", "my dir/r.cr:2:3"],
+    ["  from my dir/r.cr:4:1 in '__crystal_main'", "my dir/r.cr:4:1"],
+    ["  from /w/my dir/r.cr:2:3 in 'f'", "/w/my dir/r.cr:2:3"],
+  ])("opens the spaced source of the Crystal stack frame %j at its position", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 7, end: 7 + text.length }]);
+  });
+
+  it.each([
     ["bad.cc:1:  Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
     ["bad.cc:1: warning: Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
   ])("opens the file of the cpplint error %j at its line", (line, text) => {
