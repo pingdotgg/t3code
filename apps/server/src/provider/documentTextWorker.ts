@@ -6,7 +6,11 @@ import * as NodeUtil from "node:util";
 import { characterEntities } from "character-entities";
 import { SaxesParser, type SaxesTagPlain } from "saxes";
 import * as Yauzl from "yauzl";
-import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import {
+  notebookOutputGroups,
+  notebookStripEscStrings,
+  notebookStreamText,
+} from "@t3tools/shared/notebookOutput";
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
@@ -3065,7 +3069,9 @@ function* notebook(source: string): Generator<TextPart, void> {
   function outputText(value: unknown, stream = false): string {
     // Notebook fragments can split a terminal escape sequence or a CRLF pair.
     const text = [...lines(value)].join("");
-    return stream ? notebookStreamText(text, stripNotebookControls) : stripNotebookControls(text);
+    return stream
+      ? notebookStreamText(text, stripNotebookControls)
+      : stripNotebookControls(notebookStripEscStrings(text));
   }
   function* cellOutputParts(outputs: readonly unknown[]): Generator<string, void> {
     let needsLineBreak = false;
@@ -3139,7 +3145,7 @@ function* notebook(source: string): Generator<TextPart, void> {
         );
         if ("traceback" in output)
           for (const frame of lines(output.traceback)) {
-            yield* line(stripNotebookControls(frame), true);
+            yield* line(stripNotebookControls(notebookStripEscStrings(frame)), true);
           }
       }
     }
