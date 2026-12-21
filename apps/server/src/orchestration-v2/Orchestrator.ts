@@ -8,8 +8,10 @@ import {
 } from "@t3tools/shared/orchestrationV2QueuedRuns";
 import {
   archivedThreadRecord,
+  settledThreadRecord,
   snoozedThreadRecord,
   unarchivedThreadRecord,
+  unsettledThreadRecord,
   unsnoozedThreadRecord,
   withPullRequestWatch,
 } from "@t3tools/shared/orchestrationV2ThreadRecord";
@@ -6010,48 +6012,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return archivedThreadRecord(thread, now);
         case "thread.unarchive":
           return unarchivedThreadRecord(thread, now);
-        case "thread.settle": {
-          const wasPinned = thread.pinnedAt != null;
-          const alreadySettled =
-            thread.settledOverride === "settled" && thread.settledAt !== null && !wasPinned;
-          return {
-            ...thread,
-            settledOverride: "settled",
-            settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
-            // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
-            limitRecovery: thread.limitRecovery
-              ? { ...thread.limitRecovery, autoResume: false, snooze: false }
-              : thread.limitRecovery,
-            pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
-            // A settled group origin keeps anchoring its group by its reopen time, unless a later
-            // drag placed it instead: then the reopen time would lift the group above that drop.
-            unsettledAt: thread.activeOrderKey == null ? (thread.unsettledAt ?? null) : null,
-            pinnedAt: null,
-            pinOrderKey: null,
-            activeOrderKey: null,
-            activeOrderAt: null,
-            snoozedUntil: null,
-            snoozedAt: null,
-            updatedAt:
-              alreadySettled && thread.snoozedUntil == null && thread.snoozedAt == null
-                ? thread.updatedAt
-                : now,
-          };
-        }
-        case "thread.unsettle": {
-          const alreadyPinnedActive = thread.settledOverride === "active";
-          return {
-            ...thread,
-            settledOverride: "active",
-            settledAt: null,
-            unsettledAt: alreadyPinnedActive
-              ? (thread.unsettledAt ?? null)
-              : restoredUnsettledAt === undefined
-                ? now
-                : restoredUnsettledAt,
-            updatedAt: alreadyPinnedActive ? thread.updatedAt : now,
-          };
-        }
+        case "thread.settle":
+          return settledThreadRecord(thread, command.settledAt, now);
+        case "thread.unsettle":
+          return unsettledThreadRecord(thread, restoredUnsettledAt, now);
         // The commandId deduplicates retries.
         case "thread.snooze":
           return snoozedThreadRecord(thread, snoozedUntil, now);

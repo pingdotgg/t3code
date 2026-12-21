@@ -6,8 +6,10 @@ import type {
 } from "@t3tools/contracts";
 import {
   archivedThreadRecord,
+  settledThreadRecord,
   snoozedThreadRecord,
   unarchivedThreadRecord,
+  unsettledThreadRecord,
   unsnoozedThreadRecord,
 } from "@t3tools/shared/orchestrationV2ThreadRecord";
 import * as DateTime from "effect/DateTime";
@@ -58,28 +60,21 @@ export const recordChange = (
       return {
         threadId: command.threadId,
         type: "thread.settled",
-        change: (current) => ({
-          ...current,
-          settledOverride: "settled",
-          settledAt: command.settledAt ?? now,
-          pinnedAt: null,
-          snoozedUntil: null,
-          snoozedAt: null,
-          updatedAt: now,
-        }),
+        change: (current) => settledThreadRecord(current, command.settledAt, now),
       };
-    case "thread.unsettle":
+    case "thread.unsettle": {
+      const restored = command.restoreUnsettledAt;
       return {
         threadId: command.threadId,
         type: "thread.unsettled",
-        change: (current) => ({
-          ...current,
-          settledOverride: "active",
-          settledAt: null,
-          unsettledAt: now,
-          updatedAt: now,
-        }),
+        change: (current) =>
+          unsettledThreadRecord(
+            current,
+            restored === undefined || restored === null ? restored : DateTime.makeUnsafe(restored),
+            now,
+          ),
       };
+    }
     case "thread.visit":
       return {
         threadId: command.threadId,

@@ -1304,7 +1304,7 @@ describe("Sidebar", () => {
     assert.isFalse(messageSearchFailed(messageSearchOf(s.queries)), "one machine still answered");
   });
 
-  it("holds message results in place once the arrow keys move, as apps/web", () => {
+  it("holds message results in place once the arrow keys move, every machine answered or the settle window passed, as apps/web", () => {
     const remote = EnvironmentId.make("remote");
     const remoteThread = {
       ...threads[1]!,
@@ -1374,6 +1374,19 @@ describe("Sidebar", () => {
       .resolve(HtmlCommand.ScrollIntoView, { found: true });
     held.s.loaded("messageSearchAcross", held.own, better);
     assert.deepStrictEqual(shown(held.s), [remoteThread.ref.threadId, first!.ref.threadId]);
+
+    // Every machine answered: the order is held from then on.
+    assert.isTrue(free.s.model.messageOrder?.locked);
+    // apps/web's settle window: with a machine still answering, the order holds once it passes.
+    const settling = start();
+    const settleWindow = (s: typeof settling.s) =>
+      s.subscriptions.some((key) => key.includes("messageOrderSettle"));
+    assert.isTrue(settleWindow(settling.s));
+    settling.s.send(SidebarMessage.SettledMessageOrder({ query: "zebra" }));
+    assert.isTrue(settling.s.model.messageOrder?.locked);
+    assert.isFalse(settleWindow(settling.s));
+    settling.s.loaded("messageSearchAcross", settling.own, better);
+    assert.deepStrictEqual(shown(settling.s), [remoteThread.ref.threadId, first!.ref.threadId]);
 
     // The older title match lands above the highlighted row; Enter still opens the highlighted one.
     held.s.send(SidebarMessage.PressedSearchKey({ key: "Enter" })).emitted(

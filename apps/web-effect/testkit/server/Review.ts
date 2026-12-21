@@ -70,6 +70,15 @@ const statOf = (file: FakeReviewFile) => ({
   deletions: count(file, "-"),
 });
 
+/** A content hash of the preview, so two previews of different changes never share one. */
+const hashOf = (text: string) => {
+  let hash = 5381;
+  for (let index = 0; index < text.length; index++) {
+    hash = ((hash * 33) ^ text.charCodeAt(index)) >>> 0;
+  }
+  return hash.toString(16);
+};
+
 /** The checkout's review previews, a file's patch at a time when deferred, and turn diffs. */
 export const install = (ctx: ServerContext, options: ReviewOptions = {}) => {
   const baseRef = options.baseRef ?? "main";
@@ -92,9 +101,10 @@ export const install = (ctx: ServerContext, options: ReviewOptions = {}) => {
     baseRef: kind === "working-tree" ? null : baseRef,
     headRef: kind === "working-tree" ? null : headRef,
     diff: patches ? files.map(patchOf).join("") : "",
-    diffHash: `${kind}-${files.length}`,
+    diffHash: hashOf(`${kind}\0${files.map(patchOf).join("\0")}`),
     truncated: false,
-    ...(source.deferred === true ? { patchesDeferred: true } : {}),
+    // As the server, a single file's read never says its patch is deferred.
+    ...(source.deferred === true && !patches ? { patchesDeferred: true } : {}),
     files: files.map(statOf),
   });
 

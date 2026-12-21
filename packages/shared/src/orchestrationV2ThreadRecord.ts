@@ -32,6 +32,63 @@ export const unsnoozedThreadRecord = (thread: ThreadRecord, now: DateTime.Utc): 
   };
 };
 
+/** apps/server thread.settle: settling again keeps the first settle time. */
+export const settledThreadRecord = (
+  thread: ThreadRecord,
+  settledAt: DateTime.Utc | undefined,
+  now: DateTime.Utc,
+): ThreadRecord => {
+  const wasPinned = thread.pinnedAt != null;
+  const alreadySettled =
+    thread.settledOverride === "settled" && thread.settledAt !== null && !wasPinned;
+  return {
+    ...thread,
+    settledOverride: "settled",
+    settledAt: alreadySettled ? thread.settledAt : (settledAt ?? now),
+    // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
+    limitRecovery: thread.limitRecovery
+      ? { ...thread.limitRecovery, autoResume: false, snooze: false }
+      : thread.limitRecovery,
+    pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
+    // A settled group origin keeps anchoring its group by its reopen time, unless a later
+    // drag placed it instead: then the reopen time would lift the group above that drop.
+    unsettledAt: thread.activeOrderKey == null ? (thread.unsettledAt ?? null) : null,
+    pinnedAt: null,
+    pinOrderKey: null,
+    activeOrderKey: null,
+    activeOrderAt: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    updatedAt:
+      alreadySettled && thread.snoozedUntil == null && thread.snoozedAt == null
+        ? thread.updatedAt
+        : now,
+  };
+};
+
+/**
+ * apps/server thread.unsettle: `restoredUnsettledAt` puts back the reopen anchor an undo restores
+ * (undefined: reopened now).
+ */
+export const unsettledThreadRecord = (
+  thread: ThreadRecord,
+  restoredUnsettledAt: DateTime.Utc | null | undefined,
+  now: DateTime.Utc,
+): ThreadRecord => {
+  const alreadyPinnedActive = thread.settledOverride === "active";
+  return {
+    ...thread,
+    settledOverride: "active",
+    settledAt: null,
+    unsettledAt: alreadyPinnedActive
+      ? (thread.unsettledAt ?? null)
+      : restoredUnsettledAt === undefined
+        ? now
+        : restoredUnsettledAt,
+    updatedAt: alreadyPinnedActive ? thread.updatedAt : now,
+  };
+};
+
 /** A pull request link with `watch`, or with the watch it had kept as ended when there is none. */
 export function withPullRequestWatch(
   link: ThreadPullRequestLink,
