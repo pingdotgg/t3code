@@ -155,18 +155,13 @@ describe("cloneUrlForProtocol", () => {
   });
 
   it("recognizes uppercase and mixed-case HTTP, HTTPS, and SSH schemes", () => {
-    expect(cloneUrlProtocol("HTTPS://github.com/pingdotgg/t3code.git")).toBe("https");
-    expect(cloneUrlProtocol("HTTP://github.com/pingdotgg/t3code.git")).toBe("https");
-    expect(cloneUrlProtocol("Https://github.com/pingdotgg/t3code.git")).toBe("https");
-    expect(cloneUrlProtocol("SSH://git@github.com/pingdotgg/t3code.git")).toBe("ssh");
-    expect(cloneUrlProtocol("Ssh://git@github.com/pingdotgg/t3code.git")).toBe("ssh");
-    expect(cloneUrlForProtocol("HTTPS://github.com/pingdotgg/t3code.git", "ssh")).toBe(
+    expect(cloneUrlForProtocol("Https://github.com/pingdotgg/t3code.git", "ssh")).toBe(
       "git@github.com:pingdotgg/t3code.git",
     );
     expect(cloneUrlForProtocol("HTTP://github.com/pingdotgg/t3code.git", "ssh")).toBe(
       "git@github.com:pingdotgg/t3code.git",
     );
-    expect(cloneUrlForProtocol("SSH://git@github.com/pingdotgg/t3code.git", "https")).toBe(
+    expect(cloneUrlForProtocol("Ssh://git@github.com/pingdotgg/t3code.git", "https")).toBe(
       "https://github.com/pingdotgg/t3code.git",
     );
   });

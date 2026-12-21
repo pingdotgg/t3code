@@ -673,15 +673,21 @@ it.effect.each([
   ["Http://github.com/OctoCat/T3Code.git", "http://github.com/OctoCat/T3Code.git"],
   ["SSH://git@github.com/OctoCat/T3Code.git", "ssh://git@github.com/OctoCat/T3Code.git"],
   ["HTTPS://github.com?access_token=abc@secret", "https://github.com/?access_token=abc@secret"],
+  ["HTTPS://code.example/Team/Repo.git", "HTTPS://code.example/Team/Repo.git"],
   ["CustomHelper://host/repo.git", "CustomHelper://host/repo.git"],
 ] as const)(
-  "lowercases standard URI schemes and preserves custom transports in %s before invoking git clone",
+  "normalizes %s for git clone without bypassing insteadOf or changing custom transports",
   ([remoteUrl, expectedUrl]) =>
     Effect.gen(function* () {
       const cloneUrls: Array<string> = [];
       yield* cloneInTemporaryDirectory(
         {
           execute: (input) => {
+            if (input.args[0] === "ls-remote") {
+              const url = input.args.at(-1)!;
+              const rewritten = url.replace("HTTPS://code.example/", "ssh://git@mirror.example/");
+              return Effect.succeed({ ...processOutput(), stdout: `${rewritten}\n` });
+            }
             cloneUrls.push(input.args.at(-2)!);
             return Effect.succeed(processOutput());
           },

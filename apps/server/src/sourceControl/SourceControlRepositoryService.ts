@@ -384,18 +384,27 @@ export const make = Effect.gen(function* () {
         if (stderrTail.length > 4) stderrTail.shift();
       });
     };
-    // Git rejects uppercase http/https/ssh schemes (looking up `git-remote-<SCHEME>`) and misreads
-    // `@` in a pathless URL's query as userinfo, echoing its suffix as the host.
-    const normalizedCloneUrl = cloneUrl
-      .replace(/^(https?|ssh):\/\//i, (_match, scheme: string) => `${scheme.toLowerCase()}://`)
-      .replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)\?/i, "$1/?");
     const provider = input.provider ?? SourceControlProviderKind.make("unknown");
     const timeoutMs = options?.timeoutMs === undefined ? CLONE_TIMEOUT_MS : options.timeoutMs;
-    const clone = git
-      .execute({
+    const cwd = path.dirname(destinationPath);
+    const clone = Effect.gen(function* () {
+      // Git misreads @ in a pathless URL's query as userinfo and echoes its suffix as the host.
+      let url = cloneUrl.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)\?/i, "$1/?");
+      const normalized = url.replace(/^(https?|ssh):\/\//i, (scheme) => scheme.toLowerCase());
+      if (normalized !== url) {
+        // Git matches insteadOf prefixes case-sensitively. Let clone apply a matching rule
+        // once, without storing its expanded URL (which may contain credentials) in origin.
+        const { stdout } = yield* git.execute({
+          operation: "SourceControlRepositoryService.resolveCloneUrl",
+          cwd,
+          args: ["ls-remote", "--get-url", "--", url],
+        });
+        if (stdout.trimEnd() === url) url = normalized;
+      }
+      return yield* git.execute({
         operation: "SourceControlRepositoryService.cloneRepository",
-        cwd: path.dirname(destinationPath),
-        args: ["clone", "--progress", "--", normalizedCloneUrl, path.basename(destinationPath)],
+        cwd,
+        args: ["clone", "--progress", "--", url, path.basename(destinationPath)],
         // The deadline is applied below so a timeout is reported as one, not as git's last line.
         timeoutMs: null,
         // Buffered output is unused and progress can be huge; cap it while retaining line callbacks.
@@ -404,21 +413,19 @@ export const make = Effect.gen(function* () {
         keepLineCallbacksAfterTruncation: true,
         env: CLONE_ENV,
         progress: { onStderrLine },
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new SourceControlRepositoryError({
-              operation: "cloneRepository",
-              provider,
-              detail:
-                stderrTail.length > 0
-                  ? stderrTail.join(" ")
-                  : "The repository could not be cloned.",
-              cause,
-            }),
-        ),
-      );
+      });
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new SourceControlRepositoryError({
+            operation: "cloneRepository",
+            provider,
+            detail:
+              stderrTail.length > 0 ? stderrTail.join(" ") : "The repository could not be cloned.",
+            cause,
+          }),
+      ),
+    );
     const watchedClone = onProgress
       ? clone.pipe(
           Effect.raceFirst(
