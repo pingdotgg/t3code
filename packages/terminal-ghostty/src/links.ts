@@ -63,11 +63,12 @@ const GO_FRAME_PATTERN = /^\s+((?:\/(?!\/)|[A-Za-z]:\/)[^:]+\.go:\d+)(?: \+0x[0-
 const JOINER = /(?<=[\p{L}\p{M}])[\u200C\u200D](?=[\p{L}\p{M}])/u.source;
 // A bare path keeps ’ between letters or digits, as in `docs/team’s-notes.md`.
 const BARE_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}])|${JOINER})`;
-// GNU Make starts a fatal diagnostic with the file and line, e.g. `Makefile:2: *** missing separator`.
+// GNU Make starts a fatal diagnostic with the file and line, e.g. `Makefile:2: *** missing separator`,
+// as it does a duplicate recipe warning, e.g. `Makefile:5: warning: overriding recipe for target 'all'`.
 // A failed recipe names it in brackets, e.g. `make: *** [Makefile:2: all] Error 1`; a sub-make's
 // `make[1]:` names a makefile in the folder it entered, so it stays unlinked.
 const MAKE_FILE = String.raw`(?:GNUmakefile|[Mm]akefile|${BARE_CHAR}+\.mk):\d+`;
-const MAKE_LOCATION = String.raw`(?:^${MAKE_FILE}(?=: \*{3} )|(?<=^g?make: (?:\*{3} )?\[)${MAKE_FILE}(?=: ))`;
+const MAKE_LOCATION = String.raw`(?:^${MAKE_FILE}(?=: (?:\*{3} |warning: (?:overriding|ignoring old) recipe for target '.+'\s*$))|(?<=^g?make: (?:\*{3} )?\[)${MAKE_FILE}(?=: ))`;
 // Perl's `die` and `warn` name a script or module without a slash, e.g. `Died at app.pl line 3.`, and a
 // Carp frame ends at the line, e.g. `main::f() called at app.pl line 3`.
 const PERL_LOCATION = String.raw`(?<=\bat )${BARE_CHAR}+\.(?:p[lm]|t)(?= line \d+(?:[.,]|$))`;
@@ -145,6 +146,11 @@ const XSLTPROC_FILE_PATTERN = new RegExp(
 // The path runs to the line, spaces included.
 const HADOLINT_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?= (?:DL|SC)\d{4} )`,
+  "u",
+);
+// minitest brackets a failed test's Ruby file after the test, e.g. `TestA#test_eq [my dir/t_test.rb:4]:`.
+const MINITEST_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<= \[)(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ /])+\.rb:\d+(?=\]:$)`,
   "u",
 );
 // codespell names a file as given, with the typo and its fix after the line, e.g. `README.md:1: teh ==> the`.
@@ -332,12 +338,15 @@ const FILE_PATH_PATTERN = new RegExp(
 // `[draft]` that makes ls quote it, as in `'Project (1)/Report.pdf'`.
 const QUOTED_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._ ,&!-]|(?<=[\p{L}\p{N}])['’](?=[\p{L}\p{N}])|${JOINER})`;
 const QUOTED_SUFFIX = /(?:\([\p{L}\p{M}\p{N} _-]*\)|\[[\p{L}\p{M}\p{N} _-]*\])/u.source;
+// A first folder can hold the same symbols as a bare path without treating an email as a file.
+const QUOTED_FOLDER = String.raw`(?:${QUOTED_CHAR}|[$+@])+${QUOTED_SUFFIX}?`;
 const QUOTED_PATH_CONTENT_PATTERN = new RegExp(
-  String.raw`^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|${QUOTED_CHAR}+${QUOTED_SUFFIX}?[\\/])[^\r\n]*|${QUOTED_CHAR}+(?:${QUOTED_SUFFIX}(?:\.[\p{L}\p{M}\p{N}_-]+)*)?\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$`,
+  String.raw`^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|${QUOTED_FOLDER}[\\/])[^\r\n]*|${QUOTED_CHAR}+(?:${QUOTED_SUFFIX}(?:\.[\p{L}\p{M}\p{N}_-]+)*)?\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$`,
   "u",
 );
-// A first segment with `,&!` may as well be prose, as in `"cd app && ./run.sh"`.
-const QUOTED_PROSE_PATTERN = /^[^\\/]*[,&!]/u;
+// Keep inner paths in commands like `"cd app && ./run.sh"` and `"$ cat src/a.ts"`, but not
+// a shorter prefix of `"C++/main.cpp copy.cpp"` where the first folder has no space.
+const QUOTED_PROSE_PATTERN = /^(?:[^\\/]*[,&!]|(?=[^\\/]* )[^\\/]*[$+@])/u;
 const POSITION_AFTER_QUOTE_PATTERN = /(?::\d+){0,2}/uy;
 const LATIN_WORD_CHARACTER_PATTERN = /^[\p{Script=Latin}\p{N}]$/u;
 // The prefix of a string literal, as in Python's `b'my dir/a.txt'`.
@@ -396,6 +405,10 @@ const GROOVY_FILE_PATTERN = new RegExp(
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
+// pdb does not quote a spaced absolute path in its `> ` frame or a `where` row, e.g.
+// `> /x/my dir/p.py(2)<module>()`; the path runs to the `(line)` before the function name.
+const PDB_FRAME_PATTERN =
+  /(?<=^[> ] )(?:\/|[A-Za-z]:[\\/])[^\r\n]*?\.pyw?\(\d+\)(?=(?:<\w+>|[\p{L}\p{M}\p{N}_]+)\(\))/u;
 // The `(10:5)` that Babel ends `SyntaxError: /src/App.jsx: Unexpected token (10:5)` with; its
 // column counts from 0, so only the line is read.
 const BABEL_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+):\d+\)\s*$/u;
@@ -995,6 +1008,10 @@ function extractUnframedLinks(
     : null;
   const m4File = separatedLine.startsWith("m4:") ? M4_LOCATION_PATTERN.exec(separatedLine) : null;
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
+  const minitestFile =
+    continues || !separatedLine.endsWith("]:")
+      ? null
+      : MINITEST_LOCATION_PATTERN.exec(separatedLine);
   const rakuFrame =
     continues || !separatedLine.includes(".raku line ")
       ? null
@@ -1011,6 +1028,7 @@ function extractUnframedLinks(
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
+  const pdbFrame = line.includes(".py") ? PDB_FRAME_PATTERN.exec(line) : null;
   const compilerLocation = TSC_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1];
   const luaLocation = line.includes(".lua:")
     ? LUA_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1]
@@ -1040,14 +1058,16 @@ function extractUnframedLinks(
     (ubsanFile?.[0].includes(" ") ? ubsanFile : null) ??
     (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
+    (minitestFile?.[0].includes(" ") ? minitestFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (perlSpacedFile?.[0].includes(" ") ? perlSpacedFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
+    (pdbFrame?.[0].includes(" ") ? pdbFrame : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Raku, Perl, groovyc, dash or webpack path
+  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Raku, Perl, groovyc, dash, pdb or webpack path
   // or a Go frame may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
@@ -1159,6 +1179,7 @@ function extractUnframedLinks(
       ...(xmllintFile ? [xmllintFile] : []),
       ...(xsltprocFile ? [xsltprocFile] : []),
       ...(hadolintFile && hadolintFile !== spaced ? [hadolintFile] : []),
+      ...(minitestFile && minitestFile !== spaced ? [minitestFile] : []),
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile && roffFile !== spaced ? [roffFile] : []),
       ...(m4File && m4File !== spaced ? [m4File] : []),

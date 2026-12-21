@@ -6203,32 +6203,32 @@
   "6201064c845571c1": "Verbinde dich erneut mit der Umgebung und versuche es noch einmal.",
   "973ddef4f49f2163": "Gerät",
   "8d7d4c2cb1e435e6": ["Anbieter wird erneut versucht (", ["progress"], ")"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Anbieter wiederhergestellt (", ["progress"], " Versuche)"],
+        "one": ["Anbieter wiederhergestellt (", ["progress"], " Versuch)"],
         "other": ["Anbieter wiederhergestellt (", ["progress"], " Versuche)"]
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Nutzungslimit nach ", ["progress"], " Versuchen erreicht"],
+        "one": ["Nutzungslimit nach ", ["progress"], " Versuch erreicht"],
         "other": ["Nutzungslimit nach ", ["progress"], " Versuchen erreicht"]
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Anbieterfehler nach ", ["progress"], " Versuchen"],
+        "one": ["Anbieterfehler nach ", ["progress"], " Versuch"],
         "other": ["Anbieterfehler nach ", ["progress"], " Versuchen"]
       }
     ]
