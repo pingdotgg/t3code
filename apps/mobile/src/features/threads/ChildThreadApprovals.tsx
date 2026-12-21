@@ -29,6 +29,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
         </T>
       </AppText>
       <PendingApprovalCard
+        environmentId={entry.thread.environmentId}
         canOperateThread={canRespond}
         approval={entry.approval}
         respondingApprovalId={responding ? entry.approval.requestId : null}
@@ -43,9 +44,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
             const failure = squashAtomCommandFailure(result);
             setError(
-              failure instanceof Error
-                ? failure.message
-                : gt("Failed to submit approval decision."),
+              failure instanceof Error ? failure.message : gt`Failed to submit approval decision.`,
             );
           }
           setResponding(false);

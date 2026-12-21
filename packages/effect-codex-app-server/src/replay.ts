@@ -1,8 +1,8 @@
-import { pipe } from "effect/Function";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -276,6 +276,10 @@ function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<s
     return frame;
   }
   const { cwd: _cwd, model: _model, config, ...params } = record.params as Record<string, unknown>;
+  // Older recordings omitted the source for ordinary threads.
+  if (record.method === "thread/start" && params.threadSource === "user") {
+    delete params.threadSource;
+  }
   if (typeof config !== "object" || config === null) return { ...record, params };
   const owned = Object.fromEntries(
     Object.entries(config as Record<string, unknown>).filter(
@@ -294,13 +298,21 @@ function sameFrame(
   right: unknown,
   ignoredConfigKeys: ReadonlySet<string> = new Set(),
 ): boolean {
-  const normalize = (frame: unknown) =>
-    pipe(
-      normalizeReplayFrame(frame),
-      (request) => normalizeThreadRequest(request, ignoredConfigKeys),
-      stableStringify,
-    );
-  return normalize(left) === normalize(right);
+  const expected = normalizeThreadRequest(normalizeReplayFrame(left), ignoredConfigKeys);
+  const actual = normalizeThreadRequest(normalizeReplayFrame(right), ignoredConfigKeys);
+  // Older recordings predate turn triggers. Keep comparing any trigger the recorder captured.
+  if (
+    Predicate.isObject(expected) &&
+    expected.method === "turn/start" &&
+    Predicate.isObject(expected.params) &&
+    !("turnTrigger" in expected.params) &&
+    Predicate.isObject(actual) &&
+    actual.method === "turn/start" &&
+    Predicate.isObject(actual.params)
+  ) {
+    delete actual.params.turnTrigger;
+  }
+  return stableStringify(expected) === stableStringify(actual);
 }
 
 function normalizeLegacyInboundFrame(value: unknown): unknown {

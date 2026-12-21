@@ -3,7 +3,8 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { textDirection } from "~/textDirection";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 
 import { Button } from "../ui/button";
 import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
@@ -23,7 +24,7 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
   return (
     <div
       role="status"
-      aria-label={gt("Loading issue")}
+      aria-label={gt`Loading issue`}
       className={cn(
         "scrollbar-gutter-both flex h-full min-h-0 flex-col gap-4 overflow-hidden px-4 pt-3 pb-4",
         !seed && "motion-safe:animate-skeleton",
@@ -43,25 +44,27 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Open on {provider}", { provider: tracker.providerName })}
+              aria-label={gt`Open on ${{ provider: tracker.providerName }}`}
               render={<a href={seed.url} target="_blank" rel="noopener noreferrer" />}
             >
               <ExternalLinkIcon aria-hidden className="size-3.5" />
             </Button>
           </PullRequestDetailTitleRow>
           {/* Leaves room for the edit button, so the title wraps the same once loaded. */}
-          <h2 className="pr-7 text-base font-semibold leading-snug">{seed.title}</h2>
+          <h2 className="pr-7 text-base font-semibold leading-snug" dir={textDirection(seed.title)}>
+            {seed.title}
+          </h2>
           <PullRequestMetaLine className="text-xs text-muted-foreground">
             <PullRequestActorLabel actor={seed.author} />
             <span>
               <T>
-                opened <Var>{formatRelativeTimeLabel(seed.createdAt, undefined, messages)}</Var>
+                opened <Var>{formatRelativeTimeLabel(seed.createdAt, messages)}</Var>
               </T>
             </span>
             {seed.closedAt ? (
               <span>
                 <T>
-                  closed <Var>{formatRelativeTimeLabel(seed.closedAt, undefined, messages)}</Var>
+                  closed <Var>{formatRelativeTimeLabel(seed.closedAt, messages)}</Var>
                 </T>
               </span>
             ) : null}

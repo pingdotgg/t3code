@@ -18,7 +18,14 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
   readonly command: Extract<OrchestrationV2Command, { readonly type: "thread.delete" }>;
   readonly projection: Pick<
     OrchestrationV2ThreadProjection,
-    "thread" | "runs" | "attempts" | "nodes" | "runtimeRequests" | "subagents" | "providerSessions"
+    | "thread"
+    | "runs"
+    | "attempts"
+    | "nodes"
+    | "providerTurns"
+    | "runtimeRequests"
+    | "subagents"
+    | "providerSessions"
   >;
   readonly attachmentIds: ReadonlyArray<string>;
   readonly now: DateTime.Utc;
@@ -108,6 +115,33 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
       providerInstanceId: run.providerInstanceId,
       occurredAt: now,
       payload: { ...node, status: "cancelled", completedAt: now },
+    });
+  }
+  const activeRunByAttemptId = new Map(
+    projection.attempts.flatMap((attempt) => {
+      const run = activeRunById.get(attempt.runId);
+      return run === undefined ? [] : [[attempt.id, run] as const];
+    }),
+  );
+  for (const providerTurn of projection.providerTurns) {
+    const run =
+      providerTurn.runAttemptId === null
+        ? undefined
+        : activeRunByAttemptId.get(providerTurn.runAttemptId);
+    if (
+      run === undefined ||
+      (providerTurn.status !== "pending" && providerTurn.status !== "running")
+    ) {
+      continue;
+    }
+    yield* emitEvent({
+      type: "provider-turn.updated",
+      threadId: command.threadId,
+      runId: run.id,
+      nodeId: providerTurn.nodeId,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: { ...providerTurn, status: "cancelled", completedAt: now },
     });
   }
   for (const request of projection.runtimeRequests.filter(
@@ -236,5 +270,11 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
       request: { type: "attachment.cleanup", attachmentIds },
     });
   }
+  effects.push({
+    id: `effect:${command.commandId}:thread-content.purge`,
+    commandId: command.commandId,
+    threadId: command.threadId,
+    request: { type: "thread-content.purge" },
+  });
   return { events, effects };
 });

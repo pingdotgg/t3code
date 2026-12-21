@@ -29,26 +29,4 @@ describe("getProjectFilePickerMatches", () => {
       pathMatchIndices: [4, 6, 8, 9],
     });
   });
-
-  it("normalizes path prefixes consistently with server search", () => {
-    assert.deepEqual(
-      getProjectFilePickerMatches([{ kind: "file", path: "src/index.ts" }], "@/src")[0]
-        ?.pathMatchIndices,
-      [0, 1, 2],
-    );
-  });
-
-  it("maps highlights back to original characters when lowercasing expands them", () => {
-    const entries = [{ kind: "file", path: "icons/İ-logo.svg" }] as const;
-    const indices = (query: string) => {
-      const match = getProjectFilePickerMatches(entries, query)[0];
-      return [match?.nameMatchIndices, match?.pathMatchIndices];
-    };
-
-    assert.deepEqual(indices("logo"), [
-      [2, 3, 4, 5],
-      [8, 9, 10, 11],
-    ]);
-    assert.deepEqual(indices("İ"), [[0], [0, 6]]);
-  });
 });

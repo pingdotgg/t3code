@@ -4,6 +4,7 @@ import {
   type PullRequestListState,
   type PullRequestViewerPermissions,
 } from "@t3tools/contracts";
+import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
 import {
   PullRequestProviderError,
   tailLogLines,
@@ -14,13 +15,19 @@ import {
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Cache from "effect/Cache";
+import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Hash from "effect/Hash";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import { definition } from "../shared/definition.ts";
+import { definition, pullRequestRepository } from "../shared/definition.ts";
 import * as TanStackSourceApi from "./TanStackSourceApi.ts";
+import * as Credentials from "./TanStackSourceCredentials.ts";
 import * as Events from "./tanStackSourceEvents.ts";
 import * as Hosts from "./tanStackSourceHosts.ts";
 import * as Json from "./tanStackSourceJson.ts";
@@ -67,8 +74,27 @@ const decodeLogSteps = Schema.decodeUnknownOption(Schema.fromJsonString(LogSteps
 
 type PullRef = ProviderRepositoryRef & { readonly number: number };
 
+class ViewerLookup {
+  readonly key: string;
+  readonly lookup: Effect.Effect<string, PullRequestProviderError>;
+
+  constructor(key: string, lookup: Effect.Effect<string, PullRequestProviderError>) {
+    this.key = key;
+    this.lookup = lookup;
+  }
+
+  [Equal.symbol](that: unknown): boolean {
+    return that instanceof ViewerLookup && that.key === this.key;
+  }
+  [Hash.symbol](): number {
+    return Hash.string(this.key);
+  }
+}
+
 export const make = Effect.gen(function* () {
   const api = yield* TanStackSourceApi.TanStackSourceApi;
+  const credentials = yield* Credentials.TanStackSourceCredentials;
+  const crypto = yield* Digest.Digest;
   const events = yield* Events.make;
 
   const failure = (operation: string, detail: string, cause?: unknown) =>
@@ -80,7 +106,18 @@ export const make = Effect.gen(function* () {
       ...(cause === undefined ? {} : { cause }),
     });
 
+  /** Pull requests, checks and labels all live on the public repository, never its companion. */
   const repositoryPath = (
+    operation: string,
+    input: ProviderRepositoryRef,
+  ): Effect.Effect<string, PullRequestProviderError> =>
+    contentsRepositoryPath(operation, {
+      ...input,
+      repository: pullRequestRepository(input.repository),
+    });
+
+  /** A private pull request's head commits are only readable from the companion that holds them. */
+  const contentsRepositoryPath = (
     operation: string,
     input: ProviderRepositoryRef,
   ): Effect.Effect<string, PullRequestProviderError> => {
@@ -139,17 +176,53 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((path) => read(operation, input, { path }, Json.SourcePullDetail)),
     );
 
-  const viewers = yield* Cache.makeWith(
-    (host: string) =>
-      read("getViewer", { host }, { path: "/user" }, Json.SourceUser).pipe(
-        Effect.map((user) => user.username),
+  const viewerKey = (credential: Credentials.TanStackSourceCredential) =>
+    crypto.digest(Digest.sha256, new TextEncoder().encode(Redacted.value(credential.token))).pipe(
+      Effect.map((digest) =>
+        JSON.stringify([
+          normalizeHost(credential.host),
+          credential.source,
+          credential.account ?? null,
+          Hex.encode(digest),
+        ]),
       ),
-    {
-      capacity: 4,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? VIEWER_TTL : Duration.zero),
-    },
-  );
-  const viewerOf = (host: string) => Cache.get(viewers, host.toLowerCase());
+      Effect.orDie,
+    );
+
+  const viewers = yield* Cache.makeWith((request: ViewerLookup) => request.lookup, {
+    capacity: 4,
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? VIEWER_TTL : Duration.zero),
+  });
+  const viewerOf = (rawHost: string) => {
+    const host = normalizeHost(rawHost);
+    return credentials.get(host).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PullRequestProviderError({
+            provider: KIND,
+            operation: "getViewer",
+            reason: TanStackSourceApi.credentialFailure(cause),
+            detail: cause.message,
+            cause,
+          }),
+      ),
+      Effect.flatMap((credential) =>
+        viewerKey(credential).pipe(
+          Effect.flatMap((key) =>
+            Cache.get(
+              viewers,
+              new ViewerLookup(
+                key,
+                read("getViewer", { host }, { path: "/user", credential }, Json.SourceUser).pipe(
+                  Effect.map((user) => user.username),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  };
 
   const permissionsOf = (
     pull: Json.SourcePullDetail,
@@ -354,9 +427,9 @@ export const make = Effect.gen(function* () {
                 Json.SourcePulls,
               );
             },
-            keep: (pull) => input.state !== "merged" || pull.state === "merged",
+            keep: (pull) => input.state === "all" || pull.state === input.state,
           });
-        // The service ends a listing at a page without rows, so a page a filter emptied reads on.
+        // Scan ahead so callers usually get a visible row before they need to request another page.
         let listing = yield* readListing(input.cursor?.resumeAfter);
         for (let scans = 1; listing.items.length === 0 && listing.next !== null; scans++) {
           if (scans >= PAGE_LIMIT) break;
@@ -621,7 +694,7 @@ export const make = Effect.gen(function* () {
         if (oldRevision === null || newRevision === null)
           return yield* failure(operation, "TanStack Source has not reported the diff's commits.");
         const readFile = (repository: string, revision: string, filePath: string) =>
-          repositoryPath(operation, { ...input, repository }).pipe(
+          contentsRepositoryPath(operation, { ...input, repository }).pipe(
             Effect.flatMap((base) =>
               read(
                 operation,
@@ -642,7 +715,7 @@ export const make = Effect.gen(function* () {
           [
             input.changeType === "new"
               ? Effect.succeed("")
-              : readFile(input.repository, oldRevision, input.oldPath),
+              : readFile(pullRequestRepository(input.repository), oldRevision, input.oldPath),
             input.changeType === "deleted"
               ? Effect.succeed("")
               : readFile(pull.headRepo ?? input.repository, newRevision, input.newPath),

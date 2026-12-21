@@ -5,8 +5,9 @@ import {
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { resolveEnvironmentMachineKind, type EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 import { useState } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -18,6 +19,10 @@ import {
 } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
+import {
+  providerUpdateCandidatesByEnvironmentAtom,
+  providersByEnvironmentIgnoringCheckedAtAtom,
+} from "./server";
 import { usePreparedConnection } from "./session";
 
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
@@ -25,6 +30,7 @@ export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
   readonly label: string;
   readonly displayUrl: string | null;
   readonly relayManaged: boolean;
+  readonly pinned: boolean;
 }
 
 function projectEnvironmentPresentation(
@@ -37,12 +43,12 @@ function projectEnvironmentPresentation(
     label: presentation.entry.target.label,
     displayUrl: connectionCatalogDisplayUrl(presentation.entry),
     relayManaged: hasRelayRoute(presentation.entry),
+    pinned: presentation.entry.pinned === true,
   };
 }
 
 export function useEnvironments() {
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
+  const isReady = useEnvironmentCatalogReady();
   const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
 
   const environments = [...presentationById.entries()].map(([environmentId, presentation]) =>
@@ -50,8 +56,7 @@ export function useEnvironments() {
   );
 
   return {
-    isReady: catalog.isReady,
-    networkStatus,
+    isReady,
     environments,
     presentationById,
   };
@@ -60,6 +65,16 @@ export function useEnvironments() {
 /** Provider statuses change on every push, so they live apart from the presentations. */
 export function useEnvironmentProviders() {
   return useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+}
+
+/** Provider statuses across environments, ignoring checkedAt-only refreshes. */
+export function useEnvironmentProvidersIgnoringCheckedAt() {
+  return useAtomValue(providersByEnvironmentIgnoringCheckedAtAtom);
+}
+
+/** One-click provider update targets per environment, ignoring checkedAt-only refreshes. */
+export function useProviderUpdateCandidates() {
+  return useAtomValue(providerUpdateCandidatesByEnvironmentAtom);
 }
 
 export function readEnvironmentProviders(environmentId: EnvironmentId) {
@@ -93,6 +108,52 @@ export function useEnvironment(
     : projectEnvironmentPresentation(environmentId, presentation);
 }
 
+const NO_ENVIRONMENT_CATALOG_ATOM = Atom.make<null>(null);
+const NO_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<null>(null);
+const NO_CONNECTION_PHASE_ATOM = Atom.make<undefined>(undefined);
+
+/** The environment's label, or null when this client has no such environment. Connection changes do not re-render. */
+export function useEnvironmentLabel(environmentId: EnvironmentId | null): string | null {
+  return useAtomValue(
+    environmentId === null ? NO_ENVIRONMENT_CATALOG_ATOM : environmentCatalog.catalogValueAtom,
+    (catalog) =>
+      environmentId === null || catalog === null
+        ? null
+        : (catalog.entries.get(environmentId)?.target.label ?? null),
+  );
+}
+
+/** Whether `environmentId` is connected. Unrelated config updates do not re-render. */
+export function useEnvironmentConnected(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? NO_CONNECTION_PHASE_ATOM
+      : environmentPresentations.connectionPhaseAtom(environmentId),
+    (phase) => phase === "connected",
+  );
+}
+
+/** Whether `environmentId` is connected and its server config has loaded. Config updates do not re-render. */
+export function useEnvironmentConnectedWithConfig(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? NO_ENVIRONMENT_PRESENTATION_ATOM
+      : environmentPresentations.presentationAtom(environmentId),
+    (presentation) =>
+      presentation?.connection.phase === "connected" && presentation.serverConfig !== null,
+  );
+}
+
+/** The machine kind the environment reports, for its icon. Unrelated config updates do not re-render. */
+export function useEnvironmentMachineKind(environmentId: EnvironmentId | null) {
+  return useAtomValue(
+    environmentId === null
+      ? NO_ENVIRONMENT_PRESENTATION_ATOM
+      : environmentPresentations.presentationAtom(environmentId),
+    (presentation) => resolveEnvironmentMachineKind(presentation?.serverConfig ?? null),
+  );
+}
+
 export function usePrimaryEnvironment(): EnvironmentPresentation | null {
   return useEnvironment(usePrimaryEnvironmentId());
 }
@@ -118,6 +179,10 @@ export function useRetainedRelayEnvironments() {
   return emptied ? seen : discovery.environments;
 }
 
+export function useEnvironmentCatalogReady() {
+  return useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
+}
+
 export function useEnvironmentIdentities() {
   return useAtomValue(environmentSummaries.identitiesAtom);
 }
@@ -132,6 +197,12 @@ export function useIssuesSupported() {
 
 export function useEnvironmentMachines() {
   return useAtomValue(environmentSummaries.machineByIdAtom);
+}
+
+export function useEnvironmentMachine(environmentId: EnvironmentId | null) {
+  return useAtomValue(environmentSummaries.machineByIdAtom, (machines) =>
+    environmentId === null ? "server" : (machines.get(environmentId) ?? "server"),
+  );
 }
 
 export function useConnectedEnvironmentIds() {

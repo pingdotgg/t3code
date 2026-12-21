@@ -21,28 +21,16 @@ import { Spinner } from "~/components/ui/spinner";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
-import { useNowSecond } from "~/hooks/useNowSecond";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { tickLiveDuration } from "~/lib/tickTextContent";
 import { WorkLogRow } from "./WorkLog";
 
 interface WorktreeSetupCardProps {
   snapshot: WorktreeSetupSnapshot;
+  projectRoot?: string | undefined;
   onCancel: (() => void) | null;
   onWorkLocally: (() => void) | null;
   onOpenTerminal: (() => void) | null;
-}
-
-function elapsedMs(startedAt: string | null, endMs: number): number | null {
-  if (!startedAt) return null;
-  const start = Date.parse(startedAt);
-  if (!Number.isFinite(start) || !Number.isFinite(endMs)) return null;
-  return Math.max(0, endMs - start);
-}
-
-/** Mounted only while setup runs, so finished setups never subscribe to the tick. */
-function LiveElapsed({ startedAt }: { startedAt: string }) {
-  const m = useMessages();
-  const elapsed = elapsedMs(startedAt, useNowSecond());
-  return elapsed === null ? null : <>{formatDuration(elapsed, m)}</>;
 }
 
 /** A finished duration, or a ticking one while setup is still running. */
@@ -56,12 +44,14 @@ function Elapsed({
   live: boolean;
 }) {
   const m = useMessages();
-  if (!startedAt) return null;
+  const locale = useFormattingLocale();
+  const start = Date.parse(startedAt ?? "");
+  if (!Number.isFinite(start)) return null;
   if (endedAt) {
-    const elapsed = elapsedMs(startedAt, Date.parse(endedAt));
-    return elapsed === null ? null : <>{formatDuration(elapsed, m)}</>;
+    const elapsed = Date.parse(endedAt) - start;
+    return Number.isFinite(elapsed) ? formatDuration(Math.max(0, elapsed), m) : null;
   }
-  return live ? <LiveElapsed startedAt={startedAt} /> : null;
+  return live ? <span ref={tickLiveDuration(start, m, locale)} /> : null;
 }
 
 function StageIcon({ status }: { status: WorktreeSetupStage["status"] }) {
@@ -180,7 +170,7 @@ function StageRow({
     stage.status === "pending"
       ? null
       : stage.status === "skipped"
-        ? (stage.detail ?? gt("skipped", { $context: "worktree setup stage status" }))
+        ? (stage.detail ?? gt({ context: "worktree setup stage status" })`skipped`)
         : stage.id === "checkout" && running && stage.percent !== null
           ? `${stage.percent}%`
           : stage.detail;
@@ -251,9 +241,22 @@ function OutputTail({ lines, failed }: { lines: ReadonlyArray<string>; failed: b
   );
 }
 
-function SetupDetails({ snapshot }: { snapshot: WorktreeSetupSnapshot }) {
+function SetupDetails({
+  snapshot,
+  projectRoot,
+}: Pick<WorktreeSetupCardProps, "snapshot" | "projectRoot">) {
   return (
     <dl className="mt-1 mb-1.5 ml-8 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+      {projectRoot ? (
+        <>
+          <dt className="text-foreground/80">
+            <T>Project</T>
+          </dt>
+          <dd className="min-w-0 font-mono">
+            <MiddleTruncate value={projectRoot} className="flex" />
+          </dd>
+        </>
+      ) : null}
       {snapshot.branch ? (
         <>
           <dt className="text-foreground/80">
@@ -326,6 +329,7 @@ function CollapsedSummaryRow({ snapshot }: { snapshot: WorktreeSetupSnapshot }) 
 
 export function WorktreeSetupCard({
   snapshot,
+  projectRoot,
   onCancel,
   onWorkLocally,
   onOpenTerminal,
@@ -335,6 +339,9 @@ export function WorktreeSetupCard({
 }) {
   const gt = useGT();
   const running = snapshot.phase === "running";
+  const checkingProject = snapshot.stages.some(
+    (stage) => stage.id === "check-project" && stage.status === "running",
+  );
   const [detailsOpen, setDetailsOpen] = useState(false);
   const setupStage = snapshot.stages.find((stage) => stage.id === "setup-script");
   const showTerminal = onOpenTerminal && setupStage && setupStage.status !== "pending";
@@ -346,7 +353,7 @@ export function WorktreeSetupCard({
       (setupStage.status === "running" && setupStage.tail.length > 0));
 
   return (
-    <section aria-label={gt("Worktree setup")} data-worktree-setup-phase={snapshot.phase}>
+    <section aria-label={gt`Worktree setup`} data-worktree-setup-phase={snapshot.phase}>
       {showHeader ? <SetupHeaderRow snapshot={snapshot} /> : null}
       {collapsed ? (
         <CollapsedSummaryRow snapshot={snapshot} />
@@ -389,20 +396,37 @@ export function WorktreeSetupCard({
             <T>Open terminal</T>
           </Button>
         ) : null}
-        {onWorkLocally ? (
+        {onWorkLocally && !checkingProject ? (
           <Button type="button" size="xs" variant="ghost-muted" onClick={onWorkLocally}>
             <LaptopIcon aria-hidden />
             <T>Work locally</T>
           </Button>
         ) : null}
-        {onCancel && running ? (
+        {onCancel && running && !checkingProject ? (
           <Button type="button" size="xs" variant="ghost-muted" onClick={onCancel}>
             <XIcon aria-hidden />
             <T>Cancel</T>
           </Button>
         ) : null}
       </div>
-      {detailsOpen ? <SetupDetails snapshot={snapshot} /> : null}
+      {detailsOpen ? (
+        <>
+          <SetupDetails
+            snapshot={snapshot}
+            projectRoot={checkingProject ? projectRoot : undefined}
+          />
+          {collapsed && setupStage?.status === "failed" ? (
+            <>
+              {setupStage.detail ? (
+                <p className="mb-1 ml-8 wrap-anywhere text-xs text-muted-foreground tabular-nums">
+                  {setupStage.detail}
+                </p>
+              ) : null}
+              {setupStage.tail.length > 0 ? <OutputTail lines={setupStage.tail} failed /> : null}
+            </>
+          ) : null}
+        </>
+      ) : null}
     </section>
   );
 }

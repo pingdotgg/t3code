@@ -1,7 +1,70 @@
 import type { ProviderOptionChoice, ProviderOptionDescriptor } from "@t3tools/contracts";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import type { AcpSessionModeState } from "./runtimeModel.ts";
+export interface AcpSessionMode {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+}
+
+export interface AcpSessionModeState {
+  readonly currentModeId: string;
+  readonly availableModes: ReadonlyArray<AcpSessionMode>;
+}
+
+export type AcpSessionSetupResponse =
+  | EffectAcpSchema.ForkSessionResponse
+  | EffectAcpSchema.LoadSessionResponse
+  | EffectAcpSchema.NewSessionResponse
+  | EffectAcpSchema.ResumeSessionResponse;
+
+export function parseSessionModeState(
+  sessionResponse: AcpSessionSetupResponse,
+): AcpSessionModeState | undefined {
+  const modeConfig = sessionResponse.configOptions?.find(
+    (option) => option.category === "mode" && option.type === "select",
+  );
+  const modes =
+    sessionResponse.modes ??
+    (modeConfig?.type === "select"
+      ? {
+          currentModeId: modeConfig.currentValue,
+          availableModes: modeConfig.options
+            .flatMap((option) => ("options" in option ? option.options : [option]))
+            .map((option) => ({
+              id: option.value,
+              name: option.name,
+              description: option.description,
+            })),
+        }
+      : undefined);
+  if (!modes) return undefined;
+  const currentModeId = modes.currentModeId.trim();
+  if (!currentModeId) {
+    return undefined;
+  }
+  const availableModes: Array<AcpSessionMode> = [];
+  for (const mode of modes.availableModes) {
+    const id = mode.id.trim();
+    const name = mode.name.trim();
+    if (!id || !name) {
+      continue;
+    }
+    const description = mode.description?.trim() || undefined;
+    availableModes.push(
+      description !== undefined
+        ? ({ id, name, description } satisfies AcpSessionMode)
+        : ({ id, name } satisfies AcpSessionMode),
+    );
+  }
+  if (availableModes.length === 0) {
+    return undefined;
+  }
+  return {
+    currentModeId,
+    availableModes,
+  };
+}
 
 export const ACP_SESSION_MODE_OPTION_ID = "_t3/session-mode";
 
@@ -19,11 +82,20 @@ const boundedText = (value: string | null | undefined, maximumLength: number): s
 const boundedOpaqueValue = (value: string, maximumLength: number): string | undefined =>
   value.length > 0 && value === value.trim() && value.length <= maximumLength ? value : undefined;
 
-const choiceId = (value: string): string | undefined =>
-  value === "" ? ACP_EMPTY_OPTION_VALUE : boundedOpaqueValue(value, MAX_TEXT_LENGTH);
+// Longer than MAX_TEXT_LENGTH, so no advertised value is ever offered under this ID.
+export const ACP_LITERAL_EMPTY_OPTION_VALUE = `${ACP_EMPTY_OPTION_VALUE}/`.padEnd(257, "_");
+/** The T3 choice ID for an ACP select value, or undefined when T3 cannot offer it. */
+export const acpChoiceId = (value: string): string | undefined =>
+  value === ""
+    ? ACP_EMPTY_OPTION_VALUE
+    : value === ACP_EMPTY_OPTION_VALUE
+      ? ACP_LITERAL_EMPTY_OPTION_VALUE
+      : boundedOpaqueValue(value, MAX_TEXT_LENGTH);
 
 /** Mistral Vibe 3.1 sends its reasoning level under `thinking`, a category ACP reserves but never defined. */
-export const isAcpThoughtLevelOption = (option: EffectAcpSchema.SessionConfigOption): boolean =>
+export const isAcpThoughtLevelOption = (
+  option: Pick<EffectAcpSchema.SessionConfigOption, "category" | "type">,
+): boolean =>
   option.category === "thought_level" ||
   (option.category === "thinking" && option.type === "select");
 
@@ -39,26 +111,49 @@ function selectChoices(
     readonly name: string;
     readonly description?: string | null | undefined;
   }>,
+  currentValue: string | undefined,
 ): ReadonlyArray<ProviderOptionChoice> {
   const seen = new Set<string>();
   const choices: Array<ProviderOptionChoice> = [];
   for (const candidate of candidates) {
-    const id = choiceId(candidate.value);
+    const id = acpChoiceId(candidate.value);
     if (id === undefined || seen.has(id)) continue;
+    // Past the cap only the active choice is added, as one extra row: replacing a row
+    // would make a saved pick of it unknown.
+    if (choices.length >= MAX_OPTION_CHOICES && id !== currentValue) continue;
     seen.add(id);
     const description = boundedText(candidate.description, MAX_DESCRIPTION_LENGTH);
     choices.push({
       id,
-      label: boundedText(candidate.name, MAX_TEXT_LENGTH) || id,
+      label: boundedText(candidate.name, MAX_TEXT_LENGTH) || candidate.value || id,
       ...(description ? { description } : {}),
     });
-    if (choices.length === MAX_OPTION_CHOICES) break;
+    if (
+      choices.length >= MAX_OPTION_CHOICES &&
+      (currentValue === undefined || seen.has(currentValue))
+    ) {
+      break;
+    }
   }
   return choices;
 }
 
+// The extra row for an active choice is left out, so the same list with another
+// active choice still compares equal.
+const cappedChoiceIds = (choices: ReadonlyArray<ProviderOptionChoice>): ReadonlyArray<string> =>
+  choices.slice(0, MAX_OPTION_CHOICES).map((choice) => choice.id);
+
+type AcpSelectConfigOption = Extract<EffectAcpSchema.SessionConfigOption, { type: "select" }>;
+/** Omit `currentValue` when it is unknown; `""` would claim a valid empty choice. */
+type AcpSelectConfigOptionInput = Omit<AcpSelectConfigOption, "currentValue"> & {
+  readonly currentValue?: string | undefined;
+};
+
 export function acpProviderOptionDescriptors(input: {
-  readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined;
+  readonly configOptions:
+    | ReadonlyArray<EffectAcpSchema.SessionConfigOption | AcpSelectConfigOptionInput>
+    | null
+    | undefined;
   readonly modeState: AcpSessionModeState | undefined;
 }): ReadonlyArray<ProviderOptionDescriptor> {
   const descriptors: Array<ProviderOptionDescriptor> = [];
@@ -86,11 +181,14 @@ export function acpProviderOptionDescriptors(input: {
         ...base,
         type: "boolean",
         currentValue: option.currentValue,
+        ...(option.category === "mode" ? { role: "mode" as const } : {}),
       });
       if (descriptors.length === MAX_OPTION_DESCRIPTORS) return descriptors;
       continue;
     }
-    const choices = selectChoices(flattenSelectChoices(option.options));
+    const currentValue =
+      option.currentValue === undefined ? undefined : acpChoiceId(option.currentValue);
+    const choices = selectChoices(flattenSelectChoices(option.options), currentValue);
     if (choices.length === 0) {
       seen.delete(id);
       continue;
@@ -98,9 +196,8 @@ export function acpProviderOptionDescriptors(input: {
     if (option.category === "mode") hasModeCategory = true;
     const isThoughtLevel = isAcpThoughtLevelOption(option);
     if (isThoughtLevel) {
-      mirroredModeChoiceSets.push(new Set(choices.map((choice) => choice.id)));
+      mirroredModeChoiceSets.push(new Set(cappedChoiceIds(choices)));
     }
-    const currentValue = choiceId(option.currentValue);
     descriptors.push({
       ...base,
       type: "select",
@@ -108,25 +205,30 @@ export function acpProviderOptionDescriptors(input: {
       ...(currentValue && choices.some((choice) => choice.id === currentValue)
         ? { currentValue }
         : {}),
-      ...(isThoughtLevel ? { role: "reasoning" as const } : {}),
+      ...(isThoughtLevel
+        ? { role: "reasoning" as const }
+        : option.category === "mode"
+          ? { role: "mode" as const }
+          : {}),
     });
     if (descriptors.length === MAX_OPTION_DESCRIPTORS) return descriptors;
   }
 
   const modeState = input.modeState;
   if (modeState !== undefined && !hasModeCategory) {
+    const currentValue = acpChoiceId(modeState.currentModeId);
     const choices = selectChoices(
       modeState.availableModes.map((mode) => ({
         value: mode.id,
         name: mode.name,
         description: mode.description,
       })),
+      currentValue,
     );
-    const currentValue = choiceId(modeState.currentModeId);
     // Some agents duplicate modes in config options; show each control once.
+    const modeIds = cappedChoiceIds(choices);
     const duplicatesKnownModeDescriptor = mirroredModeChoiceSets.some(
-      (choiceIds) =>
-        choiceIds.size === choices.length && choices.every((choice) => choiceIds.has(choice.id)),
+      (choiceIds) => choiceIds.size === modeIds.length && modeIds.every((id) => choiceIds.has(id)),
     );
     if (
       choices.length > 1 &&
@@ -142,6 +244,7 @@ export function acpProviderOptionDescriptors(input: {
         ...(currentValue && choices.some((choice) => choice.id === currentValue)
           ? { currentValue }
           : {}),
+        role: "mode",
       });
     }
   }

@@ -7,7 +7,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 
-import type { IssueTrackerApi, IssueTrackerError } from "./IssueTracker.ts";
+import type { IssueTrackerApi, IssueTrackerCredential, IssueTrackerError } from "./IssueTracker.ts";
 
 export class IssueTrackerHost extends Context.Service<
   IssueTrackerHost,
@@ -16,7 +16,7 @@ export class IssueTrackerHost extends Context.Service<
       /** Read fresh on each call, so a credential saved in Settings applies without a restart. */
       readonly get: (
         tracker: IssueTrackerKind,
-      ) => Effect.Effect<Option.Option<string>, IssueTrackerError>;
+      ) => Effect.Effect<Option.Option<IssueTrackerCredential>, IssueTrackerError>;
     };
   }
 >()("@t3tools/source-control-core/server/IssueTrackerHost") {}
@@ -39,6 +39,7 @@ export function asIssueTrackerAccount(
   const as = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.provideService(effect, IssueTrackerAccount, accountId);
   const {
+    getIssueSummaries,
     getIssueLink,
     create,
     comment,
@@ -55,6 +56,7 @@ export function asIssueTrackerAccount(
     capabilities: api.capabilities,
     getViewer: (input) => as(api.getViewer(input)),
     listIssues: (input) => as(api.listIssues(input)),
+    getIssueSummaries: getIssueSummaries && ((input) => as(getIssueSummaries(input))),
     getIssue: (input) => as(api.getIssue(input)),
     getComments: (input) => as(api.getComments(input)),
     getIssueLink: getIssueLink && ((input) => as(getIssueLink(input))),
