@@ -206,6 +206,11 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
         Array.from({ length: 20 }, (_, i) => `https://example.com/${i}`).join("，"),
         Array.from({ length: 20 }, (_, i) => link(`https://example.com/${i}`)).join("，"),
       ],
+      [
+        "\uFEFFSee https://example.com/a_ and www.example.com/b~",
+        `See ${link("https://example.com/a_")} and ${link("www.example.com/b~")}`,
+      ],
+      ["\uFEFF\uFEFFSee https://example.com/a_", `\uFEFFSee ${link("https://example.com/a_")}`],
     ] as const) {
       expect(shape(processor.runSync(processor.parse(markdown), markdown) as Root), markdown).toBe(
         expected,
