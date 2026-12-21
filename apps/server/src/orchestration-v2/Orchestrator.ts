@@ -1,4 +1,11 @@
-import { queuedRunCancellationEvents } from "@t3tools/shared/orchestrationV2QueuedRuns";
+import {
+  isAutomaticCompletionRun,
+  queuedRunCancellationEvents,
+  queuedRunEditEvents,
+  queuedRunReorderEvents,
+  queuedRunsInDeliveryOrder,
+  queueReleaseEvents,
+} from "@t3tools/shared/orchestrationV2QueuedRuns";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import type {
@@ -251,7 +258,6 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -14375,83 +14381,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const projection = yield* loadProjectionForCommand(command, ["runs", "messages"], {
       messageRoles: ["user"],
     });
-    const queuedRuns = queuedRunsInDeliveryOrder(projection);
-    const moving = queuedRuns.find((run) => run.id === command.runId);
-    if (moving === undefined) {
+    const reordered = queuedRunReorderEvents(projection, command, yield* DateTime.now);
+    if (Result.isFailure(reordered)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: `Run ${command.runId} is not queued.`,
+        cause: reordered.failure,
       });
     }
-    const movingMessage = projection.messages.find(
-      (candidate) => candidate.id === moving.userMessageId,
-    );
-    if (
-      movingMessage?.delegatedCompletion !== undefined ||
-      movingMessage?.notification !== undefined
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "Automatic completion deliveries cannot be reordered.",
-      });
-    }
-    const automaticRuns = queuedRuns.filter((run) => isAutomaticCompletionRun(projection, run));
-    if (
-      command.beforeRunId !== null &&
-      automaticRuns.some((run) => run.id === command.beforeRunId)
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "Queued messages cannot be reordered ahead of automatic completion delivery.",
-      });
-    }
-    const reorderableRuns = queuedRuns.filter((run) => !isAutomaticCompletionRun(projection, run));
-    const withoutMoving = reorderableRuns.filter((run) => run.id !== command.runId);
-    const beforeIndex =
-      command.beforeRunId === null
-        ? withoutMoving.length
-        : withoutMoving.findIndex((run) => run.id === command.beforeRunId);
-    if (beforeIndex === -1) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Queue target ${command.beforeRunId} is not queued.`,
-      });
-    }
-    const reordered = [
-      ...automaticRuns,
-      ...withoutMoving.slice(0, beforeIndex),
-      moving,
-      ...withoutMoving.slice(beforeIndex),
-    ];
-    const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
-    yield* Effect.forEach(
-      reordered,
-      (run, index) =>
-        Effect.gen(function* () {
-          const queuePosition = index + 1;
-          if (run.queuePosition === queuePosition) {
-            return;
-          }
-          yield* emitEvent({
-            type: "run.updated",
-            threadId: command.threadId,
-            runId: run.id,
-            ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: {
-              ...run,
-              queuePosition,
-            },
-          });
-        }),
-      { concurrency: 1 },
-    );
+    yield* Effect.forEach(reordered.success, (event) => emitEvent(event), { discard: true });
   });
 
   const dispatchQueuedRunCancel = Effect.fn("Orchestrator.dispatchQueuedRunCancel")(function* (
@@ -14668,52 +14607,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const { steerWhenReadyRunId: _, ...queued } = updatedRun;
       updatedRun = queued;
     }
-    if (updatedRun !== queuedRun) {
-      yield* emitEvent({
-        type: "run.updated",
-        threadId: command.threadId,
-        runId: queuedRun.id,
-        ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
-        providerInstanceId: updatedRun.providerInstanceId,
-        occurredAt: now,
-        payload: updatedRun,
-      });
-    }
-    const editedAttachments =
-      command.attachments === undefined ? {} : { attachments: command.attachments };
-    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
-    yield* emitEvent({
-      type: "message.updated",
-      threadId: command.threadId,
-      runId: queuedRun.id,
-      ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
-      providerInstanceId: queuedRun.providerInstanceId,
-      occurredAt: now,
-      payload: withoutGuestAttribution({
-        ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
-        text: command.text,
-        ...editedAttachments,
-        ...(command.context ? { context: command.context } : {}),
-        updatedAt: now,
-      }),
-    });
-    if (queuedTurnItem !== undefined && queuedTurnItem.type === "user_message") {
-      yield* emitEvent({
-        type: "turn-item.updated",
-        threadId: command.threadId,
-        runId: queuedRun.id,
-        ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
-        providerInstanceId: queuedRun.providerInstanceId,
-        occurredAt: now,
-        payload: withoutGuestAttribution({
-          ...queuedTurnItem,
+    yield* Effect.forEach(
+      queuedRunEditEvents({
+        queuedRun,
+        updatedRun,
+        queuedMessage,
+        queuedTurnItem,
+        edit: {
           text: command.text,
-          ...editedAttachments,
-          ...(command.context ? { context: command.context } : {}),
-          updatedAt: now,
-        }),
-      });
-    }
+          attachments: command.attachments,
+          context: command.context,
+          pinsModel: command.modelSelection !== undefined,
+        },
+        now,
+      }),
+      (event) => emitEvent(event),
+      { discard: true },
+    );
     // Thread deletion only cleans files the thread still references.
     const keptAttachmentIds = new Set(
       (command.attachments ?? queuedMessage.attachments).map((attachment) => attachment.id),
@@ -19133,46 +19043,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: "Retry worktree setup or choose a workspace before resuming the queue.",
           });
         }
-        const now = yield* DateTime.now;
-        // A turn-end capture can defer the start; the selected message stays next in line.
-        const messageOrder =
-          selectedRun === undefined
-            ? []
-            : [
-                selectedRun,
-                ...queuedRunsInDeliveryOrder(projection).filter(
-                  (run) => run.id !== selectedRun.id && !isAutomaticCompletionRun(projection, run),
-                ),
-              ];
-        for (const run of queued) {
-          const position = messageOrder.indexOf(run);
-          yield* emit(
-            events,
-            command,
-          )({
-            type: "run.updated",
-            threadId: command.threadId,
-            runId: run.id,
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: {
-              ...run,
-              queueHeld: false,
-              ...(position === -1 ? {} : { queuePosition: position + 1 }),
-            },
-          });
-        }
-        if (queued.length === 0) {
-          yield* emit(
-            events,
-            command,
-          )({
-            type: "thread.metadata-updated",
-            threadId: command.threadId,
-            occurredAt: now,
-            payload: projection.thread,
-          });
-        }
+        const release = queueReleaseEvents({
+          threadId: command.threadId,
+          projection,
+          selectedRun,
+          now: yield* DateTime.now,
+        });
+        yield* Effect.forEach(release, (event) => emit(events, command)(event), {
+          discard: true,
+        });
         break;
       }
       case "queued-run.reorder":

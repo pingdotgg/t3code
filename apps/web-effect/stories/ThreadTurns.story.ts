@@ -168,6 +168,22 @@ const queuedNotes = {
   sizeBytes: 12,
 };
 
+const queuedPrompt = (ordinal: number, messageId: string, runId: string, text: string) =>
+  Timeline.item(THREAD, ordinal, {
+    id: `pending-${messageId}`,
+    type: "user_message",
+    runId,
+    messageId,
+    inputIntent: "queued_turn",
+    text,
+    attachments: [],
+    createdBy: "user",
+    creationSource: "web",
+    status: "pending",
+    startedAt: null,
+    completedAt: null,
+  }).item;
+
 /** The clamp turn with two messages queued behind it, the first holding a picture and notes. */
 const twoQueued = {
   ...clampTurn,
@@ -182,6 +198,12 @@ const twoQueued = {
         : message,
     ),
     Timeline.userMessage(THREAD, "msg-ship", "run-3", "Then ship it"),
+  ],
+  // Each queued message's prompt waits as a pending item until its run starts.
+  turnItems: [
+    ...clampTurn.visibleTurnItems.map((row) => row.item),
+    queuedPrompt(20, "msg-queued", "run-2", "Then write the tests"),
+    queuedPrompt(21, "msg-ship", "run-3", "Then ship it"),
   ],
 };
 
@@ -270,6 +292,16 @@ it.effect(
       );
       yield* sendFirst;
       assert.strictEqual(starts(), 1);
+      // The started message's prompt is its pending item, joined to the turn where it waited.
+      assert.deepStrictEqual(
+        server.threads
+          .projection(THREAD)
+          ?.turnItems.filter(
+            (item) => item.type === "user_message" && item.messageId === "msg-queued",
+          )
+          .map((item) => [item.id, item.ordinal, item.status]),
+        [["pending-msg-queued", 20, "completed"]],
+      );
       yield* play.expect(Locator.text("Then write the tests")).toExist();
       yield* showWholeLists;
       yield* play.expect(HtmlLocator.role("region", { name: "1 queued message" })).toExist();
