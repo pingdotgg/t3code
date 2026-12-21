@@ -65,8 +65,10 @@ export interface FakeServerOptions {
 
 const answerAll = (host: FakeHost, answers: FakeAnswers) => {
   for (const tag of Object.keys(answers) as Array<WsTag>) {
+    const reply = answers[tag];
+    if (reply === undefined) continue;
     // Each entry's reply is typed by its own key; the loop only forgets which key that was.
-    answer(host, tag, answers[tag] as Parameters<typeof answer<typeof tag>>[2]);
+    answer(host, tag, reply as Parameters<typeof answer<typeof tag>>[2]);
   }
 };
 
@@ -106,6 +108,8 @@ const makeRouter = (host: FakeHost, httpAnswers: FakeHttpAnswers) => {
     routes.push({ template, segments: template.split("/"), reply, received });
     return received;
   };
+  const shape = (segments: ReadonlyArray<string>) =>
+    segments.map((segment) => (segment.startsWith(":") ? ":" : segment)).join("/");
   const find = (pathname: string) => {
     for (const route of routes) {
       const params = paramsOf(route, pathname);
@@ -127,11 +131,21 @@ const makeRouter = (host: FakeHost, httpAnswers: FakeHttpAnswers) => {
     add,
     /** Routes a story answers that no area serves. */
     addAnswered: () => {
+      const answered: Array<Route> = [];
       for (const template of Object.keys(httpAnswers)) {
-        if (!routes.some((route) => route.template === template)) {
-          add(template, httpAnswers[template]!);
+        const reply = httpAnswers[template];
+        if (reply === undefined || routes.some((route) => route.template === template)) continue;
+        const segments = template.split("/");
+        const twin = routes.find((route) => shape(route.segments) === shape(segments));
+        if (twin !== undefined) {
+          throw new Error(
+            `httpAnswers "${template}" names the route "${twin.template}" with other parameter names; use that template.`,
+          );
         }
+        answered.push({ template, segments, reply, received: [] });
       }
+      // A literal path a story answers wins over the area's parameterized route it falls under.
+      routes.unshift(...answered);
     },
   };
 };

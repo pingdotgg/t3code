@@ -67,7 +67,10 @@ const watchRecording = (
   const report = (interruption: MicrophoneInterruption) => {
     clearTimeout(muteTimeout);
     muteTimeout = undefined;
-    if (!signal.aborted) onInterrupted(interruption);
+    // A lost device can end its track and stop the context together; report only the first.
+    if (signal.aborted) return;
+    watch.abort();
+    onInterrupted(interruption);
   };
   signal.addEventListener("abort", () => clearTimeout(muteTimeout), { once: true });
   for (const track of stream.getTracks()) {
