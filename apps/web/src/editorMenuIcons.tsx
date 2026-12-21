@@ -1,11 +1,10 @@
 import type { EditorId } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
 import { editorIconOptions } from "./components/editorIcons";
-import { useTheme } from "./hooks/useTheme";
+import { subscribeRenderedAppearance } from "./hooks/useTheme";
 
 const ICON_PIXELS = 32;
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -66,30 +65,75 @@ async function rasterizeEditorIcon(editor: EditorId): Promise<string | null> {
   }
 }
 
-// Keyed by theme and editor list; both change rarely, and each key rasterizes once.
-const editorMenuIconsAtom = Atom.family((key: string) =>
-  Atom.make((get): ReadonlyMap<EditorId, string> => {
-    const editors = key
-      .slice(key.indexOf("|") + 1)
-      .split(",")
-      .filter(Boolean) as EditorId[];
-    // Render outside the reading component's render pass.
-    void Promise.resolve().then(async () => {
-      const icons = new Map<EditorId, string>();
-      for (const editor of editors) {
-        const icon = await rasterizeEditorIcon(editor);
-        if (icon !== null) icons.set(editor, icon);
-      }
-      if (icons.size > 0) get.setSelf(icons);
-    });
-    return NO_ICONS;
-  }).pipe(Atom.keepAlive, Atom.withLabel(`editor-menu-icons:${key}`)),
-);
+const cache = new Map<string, ReadonlyMap<EditorId, string>>();
+const listeners = new Set<() => void>();
+let inkKey: string | undefined;
+let watch: [() => void, MutationObserver] | undefined;
+const readInkKey = () => {
+  if (typeof document === "undefined") return "light";
+  const s = getComputedStyle(document.documentElement);
+  return `${document.documentElement.classList.contains("dark") ? "dark" : "light"}|${s.getPropertyValue("--foreground")}|${s.getPropertyValue("--muted-foreground")}|${s.getPropertyValue("--background")}|${s.getPropertyValue("--appearance-contrast-base")}|${s.getPropertyValue("--appearance-contrast-boost")}`;
+};
+const sync = () => {
+  const next = readInkKey();
+  if (next === inkKey) return;
+  inkKey = next;
+  for (const l of listeners) l();
+};
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  if (!watch && typeof document !== "undefined") {
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributeFilter: ["class", "style", "data-theme-id"] });
+    watch = [subscribeRenderedAppearance(sync), obs];
+    inkKey = readInkKey();
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size || !watch) return;
+    watch[0]();
+    watch[1].disconnect();
+    watch = inkKey = undefined;
+  };
+};
+const setCache = (key: string, value: ReadonlyMap<EditorId, string>) => {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > 8) cache.delete(cache.keys().next().value ?? "");
+  return value;
+};
+const getSnapshot = (editorsKey: string) => {
+  if (!editorsKey) return NO_ICONS;
+  const activeInk = inkKey ?? readInkKey();
+  const key = `${activeInk}|${editorsKey}`;
+  const hit = cache.get(key);
+  if (hit) return setCache(key, hit);
+  setCache(key, NO_ICONS);
+  void Promise.resolve().then(async () => {
+    const dropStale = () => {
+      if (cache.get(key) === NO_ICONS) cache.delete(key);
+    };
+    const icons = new Map<EditorId, string>();
+    for (const editor of editorsKey.split(",") as EditorId[]) {
+      if (readInkKey() !== activeInk) return dropStale();
+      const icon = await rasterizeEditorIcon(editor);
+      if (icon !== null) icons.set(editor, icon);
+    }
+    if (readInkKey() !== activeInk) return dropStale();
+    setCache(key, icons.size ? icons : NO_ICONS);
+    if (icons.size) for (const l of listeners) l();
+  });
+  return NO_ICONS;
+};
 
 /** PNG data URLs of editor logos for context menus; empty until rendered. */
 export function useEditorMenuIcons(
   editors: ReadonlyArray<EditorId>,
 ): ReadonlyMap<EditorId, string> {
-  const { resolvedTheme } = useTheme();
-  return useAtomValue(editorMenuIconsAtom(`${resolvedTheme}|${editors.join(",")}`));
+  const editorsKey = editors.join(",");
+  return useSyncExternalStore(
+    subscribe,
+    () => getSnapshot(editorsKey),
+    () => NO_ICONS,
+  );
 }
