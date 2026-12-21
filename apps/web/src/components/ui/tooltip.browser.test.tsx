@@ -253,7 +253,7 @@ it("waits for the pointer to move before opening on a trigger that appears under
   await expect.element(page.getByText("Save to composer")).toBeVisible();
 });
 
-it("unmounts shared tooltips synchronously on scroll inside a persistent portal host and restores hover after idle", async () => {
+it("unmounts shared tooltips synchronously on scroll and restores deferred hover after idle", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
       <TooltipScrollDismissArea data-testid="scroller" className="h-32 overflow-y-auto">
@@ -275,17 +275,11 @@ it("unmounts shared tooltips synchronously on scroll inside a persistent portal 
   await userEvent.hover(row1);
   await expect.element(page.getByText("First row details")).toBeVisible();
 
-  const portalHost = document.body.querySelector(":scope > [data-tooltip-portal-root]");
-  expect(portalHost).not.toBeNull();
-  expect(portalHost?.contains(document.querySelector('[data-slot="tooltip-popup"]'))).toBe(true);
-
-  const bodyChildCountBefore = document.body.children.length;
   const scroller = screen.getByTestId("scroller").element();
   scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true }));
 
-  // Synchronous unmount keeps Floating UI from measuring mid-scroll and preserves document.body child count.
+  // Synchronous unmount keeps Floating UI from measuring mid-scroll.
   expect(document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
-  expect(document.body.children.length).toBe(bodyChildCountBefore);
 
   // Hovering another row during the scroll window defers mounting until scroll settles.
   await userEvent.hover(row2);
@@ -293,5 +287,4 @@ it("unmounts shared tooltips synchronously on scroll inside a persistent portal 
 
   // Once scroll goes idle and the hover delay elapses, the resting trigger opens cleanly.
   await expect.element(page.getByText("Second row details")).toBeVisible();
-  expect(document.body.children.length).toBe(bodyChildCountBefore);
 });

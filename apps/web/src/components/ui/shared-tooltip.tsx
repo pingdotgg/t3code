@@ -16,7 +16,6 @@ import {
 import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
-import { PortalContainerContext, usePortalContainer } from "./portal-container";
 import {
   trackSafePolygon,
   type SafePolygonLeaveEvent,
@@ -135,23 +134,8 @@ const SharedTooltipContext = createContext<SharedTooltipApi | null>(null);
  * link and file chip, and almost none of them are ever hovered.
  */
 export function SharedTooltipProvider({ children }: { children: ReactNode }) {
-  const inheritedPortalContainer = usePortalContainer();
-  const [ownPortalHost] = useState<HTMLDivElement | undefined>(() => {
-    if (typeof document === "undefined") return undefined;
-    const host = document.createElement("div");
-    host.setAttribute("data-tooltip-portal-root", "");
-    return host;
-  });
   const popupId = useId();
   const [state, setState] = useState<SharedTooltipState | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts a persistent sibling portal host so opening/closing shared tooltips never toggles :last-child / :only-child on #root
-  useEffect(() => {
-    if (inheritedPortalContainer || !ownPortalHost || !document.body) return;
-    document.body.appendChild(ownPortalHost);
-    return () => {
-      ownPortalHost.remove();
-    };
-  }, [inheritedPortalContainer, ownPortalHost]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<SharedTooltipState | null>(null);
   const lastClosedAt = useRef(0);
@@ -417,40 +401,37 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     };
   }, [activeAnchor, api, popupId]);
 
-  const resolvedPortalContainer = inheritedPortalContainer ?? ownPortalHost;
   return (
     <SharedTooltipContext value={api}>
       {children}
       {state ? (
-        <PortalContainerContext value={resolvedPortalContainer}>
-          <Tooltip
-            open={state.open}
-            onOpenChange={(open) => {
-              if (!open) api.hide(state.anchor);
+        <Tooltip
+          open={state.open}
+          onOpenChange={(open) => {
+            if (!open) api.hide(state.anchor);
+          }}
+        >
+          <TooltipPopup
+            ref={popupRef}
+            id={popupId}
+            anchor={state.positionAnchor ?? state.anchor}
+            side={state.side ?? "top"}
+            align={state.align ?? "center"}
+            sideOffset={state.sideOffset ?? 4}
+            collisionAvoidance={state.collisionAvoidance}
+            variant={state.variant ?? "default"}
+            instantPosition={state.instant}
+            className={cn("pointer-events-auto", state.className)}
+            onMouseEnter={() => api.holdOpen()}
+            onMouseLeave={(event) => {
+              const next = event.relatedTarget;
+              if (next instanceof Node && state.anchor.contains(next)) return;
+              api.hide(state.anchor);
             }}
           >
-            <TooltipPopup
-              ref={popupRef}
-              id={popupId}
-              anchor={state.positionAnchor ?? state.anchor}
-              side={state.side ?? "top"}
-              align={state.align ?? "center"}
-              sideOffset={state.sideOffset ?? 4}
-              collisionAvoidance={state.collisionAvoidance}
-              variant={state.variant ?? "default"}
-              instantPosition={state.instant}
-              className={cn("pointer-events-auto", state.className)}
-              onMouseEnter={() => api.holdOpen()}
-              onMouseLeave={(event) => {
-                const next = event.relatedTarget;
-                if (next instanceof Node && state.anchor.contains(next)) return;
-                api.hide(state.anchor);
-              }}
-            >
-              {state.render()}
-            </TooltipPopup>
-          </Tooltip>
-        </PortalContainerContext>
+            {state.render()}
+          </TooltipPopup>
+        </Tooltip>
       ) : null}
     </SharedTooltipContext>
   );
@@ -481,6 +462,7 @@ export function useSharedTooltip(
       ? { ...ownContent, holdPositionOnExit: true }
       : ownContent;
   const anchorRef = useRef<HTMLElement | null>(null);
+  const latestContentRef = useRef(content);
   // A trigger enabled by the layout its own hover causes (a truncation check) gets no new pointerenter.
   const hoveredWhileDisabled = useRef(false);
   // A trigger that appears under a resting pointer (Save in a popover that opens beneath it) gets
@@ -488,10 +470,12 @@ export function useSharedTooltip(
   const awaitingPointerMove = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, closes it when the trigger is disabled, and opens it when a hovered trigger is enabled
   useEffect(() => {
+    latestContentRef.current = content;
     const anchor = anchorRef.current;
     if (!api || !anchor) return;
     if (!enabled) {
       // Only this trigger's own pending open or popup; another trigger's must survive.
+      scrollTracker?.clearDeferred(anchor);
       api.release(anchor);
       return;
     }
@@ -499,7 +483,7 @@ export function useSharedTooltip(
       hoveredWhileDisabled.current = false;
       if (scrollTracker?.isScrolling()) {
         scrollTracker.deferHover(anchor, () => {
-          api.hover(anchor, content, () =>
+          api.hover(anchor, latestContentRef.current, () =>
             scrollTracker.hover(anchor, api, () => api.dismiss(anchor, true)),
           );
         });
@@ -537,11 +521,12 @@ export function useSharedTooltip(
       awaitingPointerMove.current = false;
       const trigger = event.currentTarget;
       anchorRef.current = trigger;
+      latestContentRef.current = content;
       hoveredWhileDisabled.current = !enabled;
       if (!enabled) return;
       if (scrollTracker?.isScrolling()) {
         scrollTracker.deferHover(trigger, () => {
-          api.hover(trigger, content, () =>
+          api.hover(trigger, latestContentRef.current, () =>
             scrollTracker.hover(trigger, api, () => api.dismiss(trigger, true)),
           );
         });
@@ -575,7 +560,10 @@ export function useSharedTooltip(
       }
     },
     onBlur: (event) => api.blur(event.currentTarget, event.relatedTarget),
-    onPointerDown: (event) => api.dismiss(event.currentTarget),
+    onPointerDown: (event) => {
+      scrollTracker?.clearDeferred(event.currentTarget);
+      api.dismiss(event.currentTarget);
+    },
   };
 }
 

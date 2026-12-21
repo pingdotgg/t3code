@@ -27,7 +27,7 @@ const TOOLTIP_SCROLL_IDLE_MS = 140;
 // The compiler freezes context values; update hovered tooltips through calls instead of shared ref writes.
 function createTooltipHoverTracker() {
   let hovered: { trigger: HTMLElement; owner: object; close: () => void } | null = null;
-  let deferred: { trigger: HTMLElement; resume: () => void } | null = null;
+  const deferred = new Map<HTMLElement, () => void>();
   let scrolling = false;
   let lastScrollAt = 0;
   let scrollIdleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -40,22 +40,27 @@ function createTooltipHoverTracker() {
       return;
     }
     scrolling = false;
-    const pending = deferred;
-    deferred = null;
-    if (pending && pending.trigger.isConnected && pending.trigger.matches(":hover")) {
-      pending.resume();
+    const entries = Array.from(deferred.entries());
+    deferred.clear();
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const [trigger, resume] = entries[i]!;
+      if (trigger.isConnected && trigger.matches(":hover")) {
+        resume();
+        break;
+      }
     }
   };
   return {
     hover(trigger: HTMLElement, owner: object, close: () => void) {
-      deferred = null;
+      deferred.clear();
       hovered = { trigger, owner, close };
     },
     deferHover(trigger: HTMLElement, resume: () => void) {
-      deferred = { trigger, resume };
+      deferred.delete(trigger);
+      deferred.set(trigger, resume);
     },
     clearDeferred(trigger: HTMLElement) {
-      if (deferred?.trigger === trigger) deferred = null;
+      deferred.delete(trigger);
     },
     release(owner: object) {
       if (hovered?.owner === owner) hovered = null;
@@ -83,7 +88,7 @@ function createTooltipHoverTracker() {
       scrolling = false;
       lastScrollAt = 0;
       hovered = null;
-      deferred = null;
+      deferred.clear();
     },
     dismissUnfocused() {
       const tooltip = hovered;
@@ -113,35 +118,41 @@ function TooltipScrollDismissArea({
   ...props
 }: ComponentProps<"div"> & { holdPositionOnExit?: boolean }) {
   const [tracker] = useState(createTooltipHoverTracker);
-  const areaRef = useRef<HTMLDivElement | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- wires passive native scroll/wheel dismissal and clears the scroll-suppression timer on unmount
-  useEffect(() => {
-    const node = areaRef.current;
-    if (!node) return () => tracker.dispose();
-    const onScroll = () => {
-      tracker.markScrolling();
-    };
-    const onWheel = (event: WheelEvent) => {
-      if (event.deltaY !== 0 || event.deltaX !== 0) {
-        tracker.markScrolling();
-      }
-    };
-    node.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    node.addEventListener("wheel", onWheel, { capture: true, passive: true });
-    return () => {
-      node.removeEventListener("scroll", onScroll, { capture: true });
-      node.removeEventListener("wheel", onWheel, { capture: true });
-      tracker.dispose();
-    };
-  }, [tracker]);
   return (
     <TooltipScrollContext value={{ tracker, holdPositionOnExit }}>
       <div
         {...props}
         ref={(node) => {
-          areaRef.current = node;
-          if (typeof ref === "function") ref(node);
-          else if (ref) ref.current = node;
+          const forwardedCleanup =
+            typeof ref === "function"
+              ? ref(node)
+              : ref
+                ? ((ref.current = node), undefined)
+                : undefined;
+          if (!node) {
+            tracker.dispose();
+            return;
+          }
+          const onScroll = () => {
+            tracker.markScrolling();
+          };
+          const onWheel = (event: WheelEvent) => {
+            if (event.deltaY !== 0 || event.deltaX !== 0) {
+              tracker.markScrolling();
+            }
+          };
+          node.addEventListener("scroll", onScroll, { capture: true, passive: true });
+          node.addEventListener("wheel", onWheel, { capture: true, passive: true });
+          return () => {
+            node.removeEventListener("scroll", onScroll, { capture: true });
+            node.removeEventListener("wheel", onWheel, { capture: true });
+            tracker.dispose();
+            if (typeof forwardedCleanup === "function") {
+              forwardedCleanup();
+            } else if (ref && typeof ref !== "function") {
+              ref.current = null;
+            }
+          };
         }}
         onScrollCapture={onScrollCapture}
         onWheelCapture={onWheelCapture}
