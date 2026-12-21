@@ -2236,6 +2236,12 @@ describe("extractTerminalLinks", () => {
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
   });
+  it("links spaced Terraform error file paths under a folder at their line", () => {
+    const line = '  on my dir/main.tf line 3, in resource "foo" "bar":';
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "my dir/main.tf:3", start: 5, end: 19 },
+    ]);
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
