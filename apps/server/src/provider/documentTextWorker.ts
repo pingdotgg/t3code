@@ -1160,7 +1160,9 @@ interface OdfStyleFamily {
   automatic: Map<string, OdfTextStyle>;
 }
 // fonts maps a style:font-face name such as "Symbol1" to its svg:font-family.
-type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> & { fonts: Map<string, string> };
+// taskBullets maps a list style and level, such as "WWNum1\n1", to its ☐, ☑ or ☒ bullet.
+type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> &
+  Record<"fonts" | "taskBullets", Map<string, string>>;
 
 function odfTextProperty<K extends "hidden" | "script" | "symbol">(
   styles: OdfStyleFamily,
@@ -1509,6 +1511,20 @@ function xml(
         if (font) parent.odfSymbol = /^(['"]?)symbol\1$/i.test(font);
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
+      }
+      // Writer keeps a Word task list's ☐ or ☒ in the list style's bullet, outside the item text.
+      const bullet = node.attrs["bullet-char"];
+      if (extension === ".odt" && bullet && /^[☐☑☒]$/u.test(bullet))
+        odfTextStyles.taskBullets.set(`${parent.attrs.name}\n${node.attrs.level}`, bullet);
+      if (
+        node.name === "p" &&
+        parent.name === "list-item" &&
+        parent.children.find((child) => typeof child !== "string" && child.name === "p") === node
+      ) {
+        const lists = stack.filter((ancestor) => ancestor.name === "list");
+        const style = lists.findLast((list) => list.attrs["style-name"])?.attrs["style-name"];
+        const task = odfTextStyles.taskBullets.get(`${style}\n${lists.length}`);
+        if (task) node.children.push(`${task} `);
       }
     }
     if (
@@ -3877,6 +3893,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         text: odfFamily(),
         paragraph: odfFamily(),
         fonts: new Map(),
+        taskBullets: new Map(),
       };
       // Layers are declared in styles.xml and referenced by draw:layer on each object.
       const odfHiddenLayers = extension === ".odp" ? new Set<string>() : undefined;
@@ -3889,6 +3906,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           odfTextStyles.text = odfFamily();
           odfTextStyles.paragraph = odfFamily();
           odfTextStyles.fonts.clear();
+          odfTextStyles.taskBullets.clear();
           odfHiddenLayers?.clear();
         }
       }
