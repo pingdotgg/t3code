@@ -842,6 +842,87 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
   );
 
   it.effect(
+    "sends a streaming part's running node once per change, keeping every text update",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread, push, promptIds } = yield* openHarness({ suffix: "delta-nodes" });
+        const turn = yield* thread.startTurn("hello");
+        const prompt = promptIds[0]!;
+        const part = (id: string, text: string, start: number) => ({
+          type: "message.part.updated",
+          properties: {
+            sessionID: "root",
+            part: {
+              id,
+              sessionID: "root",
+              messageID: "msg_a",
+              type: id === "r" ? "reasoning" : "text",
+              text,
+              time: { start },
+            },
+          },
+        });
+        const delta = (partID: string, text: string) => ({
+          type: "message.part.delta",
+          properties: { sessionID: "root", messageID: "msg_a", partID, field: "text", delta: text },
+        });
+        yield* push(ev.user(prompt), ev.status("busy"), ev.asst("msg_a", "root", prompt));
+        yield* push(part("r", "a", 2), delta("r", "b"), part("r", "ab", 5), part("t", "x", 3));
+        yield* push(delta("r", "c"), delta("t", "y"), delta("t", "z"));
+        yield* push(ev.asst("msg_a", "root", prompt, 9), delta("t", "!"), delta("t", "?"));
+        yield* push(ev.status("idle"));
+        yield* turn.awaitTerminal();
+
+        assert.deepEqual(
+          harness
+            .eventsOf("node.updated")
+            .map((e) => e.node)
+            .filter((n) => n.kind === "reasoning" || n.kind === "assistant_message")
+            .map(
+              (n) =>
+                `${n.nativeItemRef?.nativeId} ${n.status} ${DateTime.toEpochMillis(n.startedAt!)}`,
+            ),
+          [
+            "r running 2",
+            "r running 5",
+            "t running 3",
+            "r running 5",
+            "t running 3",
+            "r completed 5",
+            "t completed 3",
+            "t running 3",
+            "r completed 5",
+            "t completed 3",
+          ],
+        );
+        assert.deepEqual(
+          harness
+            .eventsOf("turn_item.updated")
+            .flatMap(({ turnItem: i }) =>
+              i.type === "reasoning" || i.type === "assistant_message"
+                ? [`${i.type} ${i.text} ${i.status}`]
+                : [],
+            ),
+          [
+            "reasoning a running",
+            "reasoning ab running",
+            "reasoning ab running",
+            "assistant_message x running",
+            "reasoning abc running",
+            "assistant_message xy running",
+            "assistant_message xyz running",
+            "reasoning abc completed",
+            "assistant_message xyz completed",
+            "assistant_message xyz! running",
+            "assistant_message xyz!? running",
+            "reasoning abc completed",
+            "assistant_message xyz!? completed",
+          ],
+        );
+      }),
+  );
+
+  it.effect(
     "keeps first-line indentation, applies policy changes, and moves session on worktree handoff",
     () =>
       Effect.gen(function* () {
