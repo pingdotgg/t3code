@@ -28,7 +28,7 @@ import {
 } from "./ChatView.logic";
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
 import { usePullRequestLinking } from "../hooks/usePullRequestLinking";
-import { environmentFileAttachmentBytes } from "./chat/composerAttachmentFiles";
+import { environmentFileUploadLimit } from "./chat/composerAttachmentFiles";
 import { useComposerSelection } from "./chat/useComposerSelection";
 import { useComposerFocus } from "./chat/useComposerFocus";
 import { useProjectCloneBanner } from "./chat/useProjectCloneBanner";
@@ -270,6 +270,10 @@ import {
   type SideChatParentPanel,
 } from "~/lib/sideChatPane";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import {
+  lockSelectionDuringTimelineDrag,
+  TIMELINE_SELECTION_DRAG_LOCK_CLASS,
+} from "~/lib/timelineSelectionDragLock";
 import { useThreadPopoutStore } from "~/threadPopoutStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
@@ -1641,7 +1645,7 @@ export default function ChatView(props: ChatViewProps) {
   const attachmentUploadsCapabilityKnown = attachmentEnvironmentConfig !== null;
   const supportsQuestionAttachments = attachmentEnvironmentConfig !== null;
   const supportsAttachmentUploads = attachmentEnvironmentConfig !== null;
-  const maxFileAttachmentBytes = environmentFileAttachmentBytes(
+  const { maxFileAttachmentBytes, indirectRoute } = environmentFileUploadLimit(
     attachmentEnvironmentConfig,
     Option.getOrNull(usePreparedConnection(environmentId)),
   );
@@ -4274,6 +4278,10 @@ export default function ChatView(props: ChatViewProps) {
             />
             <div
               {...conversationArea}
+              onPointerDownCapture={(event) => {
+                if (!event.isPrimary || event.button !== 0) return;
+                lockSelectionDuringTimelineDrag(composerOverlayElement, view);
+              }}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
@@ -4417,11 +4425,12 @@ export default function ChatView(props: ChatViewProps) {
               }}
               inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
-              className={
+              className={cn(
+                TIMELINE_SELECTION_DRAG_LOCK_CLASS,
                 isDraftHeroState
                   ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
-              }
+                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
+              )}
             >
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
                 <div
@@ -4505,6 +4514,7 @@ export default function ChatView(props: ChatViewProps) {
                                 supportsAttachmentUploads={supportsAttachmentUploads}
                                 supportsQuestionAttachments={supportsQuestionAttachments}
                                 maxFileAttachmentBytes={maxFileAttachmentBytes}
+                                indirectUploadRoute={indirectRoute}
                                 routeKind={routeKind}
                                 routeThreadRef={routeThreadRef}
                                 draftId={draftId}

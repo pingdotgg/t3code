@@ -142,7 +142,7 @@ export function PullRequestChecksPopover({
   reference?: PullRequestRef;
   threadRef?: ScopedThreadRef | null;
   align?: "start" | "end";
-  variant?: "icon" | "count" | "summary";
+  variant?: "icon" | "count";
   /** Words beside the icon, for a list row that states its status instead of only showing it. */
   label?: React.ReactNode;
   className?: string;
@@ -185,12 +185,12 @@ export function PullRequestChecksPopover({
       : stateOnly
         ? presentation.label
         : summarizePullRequestChecks(checks, resolve);
-  const variantLabel =
-    variant === "count" && checks !== undefined
-      ? pullRequestChecksCountLabel(checks, resolve)
-      : variant === "summary"
-        ? summary
-        : null;
+  const countLabel =
+    variant !== "count" || checks === undefined || stale
+      ? null
+      : stateOnly
+        ? presentation.label
+        : pullRequestChecksCountLabel(checks, resolve);
   return (
     <Popover
       onOpenChange={(open, details) => {
@@ -231,7 +231,7 @@ export function PullRequestChecksPopover({
         }
         onClick={(event) => event.stopPropagation()}
       >
-        {variant === "summary" &&
+        {variant === "count" &&
         displayState === "pending" &&
         !stale &&
         checks !== undefined &&
@@ -258,8 +258,8 @@ export function PullRequestChecksPopover({
             )}
           </>
         ) : null}
-        {variantLabel !== null ? (
-          <span className="min-w-0 truncate tabular-nums">{variantLabel}</span>
+        {countLabel !== null ? (
+          <span className="min-w-0 truncate tabular-nums">{countLabel}</span>
         ) : null}
       </PopoverTrigger>
       <PopoverPopup

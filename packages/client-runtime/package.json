@@ -28,6 +28,10 @@
       "types": "./src/highlightingExtensions.ts",
       "default": "./src/highlightingExtensions.ts"
     },
+    "./xml-document": {
+      "types": "./src/xmlDocument.ts",
+      "default": "./src/xmlDocument.ts"
+    },
     "./zip/bounded-zip": {
       "types": "./src/zip/boundedZip.ts",
       "default": "./src/zip/boundedZip.ts"
@@ -44,9 +48,17 @@
       "types": "./src/zip/zipErrorMessages.ts",
       "default": "./src/zip/zipErrorMessages.ts"
     },
+    "./project-entry-path": {
+      "types": "./src/projectEntryPath.ts",
+      "default": "./src/projectEntryPath.ts"
+    },
     "./workspace-basename-lookup": {
       "types": "./src/workspaceBasenameLookup.ts",
       "default": "./src/workspaceBasenameLookup.ts"
+    },
+    "./relative-time": {
+      "types": "./src/relativeTime.ts",
+      "default": "./src/relativeTime.ts"
     },
     "./weekday-label": {
       "types": "./src/weekdayLabel.ts",
@@ -79,6 +91,10 @@
     "./contract-labels": {
       "types": "./src/contractLabels.ts",
       "default": "./src/contractLabels.ts"
+    },
+    "./tools-settings": {
+      "types": "./src/toolsSettings.ts",
+      "default": "./src/toolsSettings.ts"
     },
     "./workflows": {
       "types": "./src/workflows.ts",
@@ -196,6 +212,10 @@
       "types": "./src/scheduledTaskSendMode.ts",
       "default": "./src/scheduledTaskSendMode.ts"
     },
+    "./scheduled-task-templates": {
+      "types": "./src/scheduledTaskTemplates.ts",
+      "default": "./src/scheduledTaskTemplates.ts"
+    },
     "./scheduled-task-time-zone": {
       "types": "./src/scheduledTaskTimeZone.ts",
       "default": "./src/scheduledTaskTimeZone.ts"
@@ -223,6 +243,10 @@
     "./host-pressure-dismissals": {
       "types": "./src/hostPressureDismissals.ts",
       "default": "./src/hostPressureDismissals.ts"
+    },
+    "./host-storage": {
+      "types": "./src/hostStorage.ts",
+      "default": "./src/hostStorage.ts"
     },
     "./github-star-prompt": {
       "types": "./src/githubStarPrompt.ts",
@@ -303,6 +327,10 @@
     "./state/auth": {
       "types": "./src/state/auth.ts",
       "default": "./src/state/auth.ts"
+    },
+    "./state/asset-image-cache-key": {
+      "types": "./src/state/assetImageCacheKey.ts",
+      "default": "./src/state/assetImageCacheKey.ts"
     },
     "./state/assets": {
       "types": "./src/state/assets.ts",
@@ -644,6 +672,10 @@
       "types": "./src/state/threadSearch.ts",
       "default": "./src/state/threadSearch.ts"
     },
+    "./state/thread-alert-kinds": {
+      "types": "./src/state/threadAlertKinds.ts",
+      "default": "./src/state/threadAlertKinds.ts"
+    },
     "./state/thread-visits": {
       "types": "./src/state/threadVisits.ts",
       "default": "./src/state/threadVisits.ts"
@@ -763,6 +795,10 @@
     "./diff-count": {
       "types": "./src/diffCount.ts",
       "default": "./src/diffCount.ts"
+    },
+    "./word-diff-coverage": {
+      "types": "./src/wordDiffCoverage.ts",
+      "default": "./src/wordDiffCoverage.ts"
     },
     "./mcp-apps": {
       "types": "./src/mcpApps/host.ts",
@@ -973,6 +1009,7 @@
     "effect": "catalog:",
     "emoji-regex": "10.6.0",
     "emojibase-data": "18.0.0",
+    "entities": "8.1.0",
     "gt-i18n": "12.0.0-samsara.21",
     "jszip": "3.10.1",
     "lucide": "0.564.0",
