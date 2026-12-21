@@ -11,7 +11,10 @@ import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { ChatMarkdown, renderWordsHtml, shiftSpeechOffsets } from "../wordsMarkdown.ts";
-import { splitMarkdownBlocks, splitMarkdownStreamBlocks } from "./streamBlocks.ts";
+import {
+  splitMarkdownBlocks,
+  splitMarkdownStreamBlocks,
+} from "@t3tools/shared/markdownStreamBlocks";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const html = (source: string, offset = 0) => {

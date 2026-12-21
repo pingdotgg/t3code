@@ -6,7 +6,11 @@ import {
 } from "@t3tools/client-runtime/media-reference";
 import type { OrchestrationV2MessageMediaSizes } from "@t3tools/contracts";
 import { DRIVE_COLON } from "@t3tools/shared/markdownClipboard";
-import { classifyMarkdownImageSource, markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
+import {
+  classifyMarkdownImageSource,
+  markdownImageSizeKey,
+  safeDecodeURIComponent,
+} from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
@@ -371,7 +375,9 @@ function audioElement(
   canOpenFiles: boolean,
 ): HTMLElement {
   const audio = document.createElement(MARKDOWN_AUDIO_TAG);
-  const name = (filePath ?? raw.split(/[?#]/, 1)[0] ?? "").split(/[\\/]/).at(-1) || alt || "Audio";
+  const segment = (filePath ?? raw.split(/[?#]/, 1)[0] ?? "").split(/[\\/]/).at(-1);
+  const name =
+    (segment && filePath === null ? safeDecodeURIComponent(segment) : segment) || alt || "Audio";
   audio.setAttribute("name", name);
   audio.setAttribute("locale", locale);
   audio.setAttribute("data-markdown-copy", copyOf(img, alt));

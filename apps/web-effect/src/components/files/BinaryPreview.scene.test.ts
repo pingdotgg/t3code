@@ -157,7 +157,7 @@ it.effect(
           entries: [{ path: "ملاحظات.txt", size: 4, modified: null, directory: false }],
         }),
       )
-        .expectMount(RestoreArchiveScroll({ top: 0 }))
+        .expectMount(RestoreArchiveScroll({ top: 0, folder: "" }))
         .expect(Locator.text("ملاحظات.txt"))
         .toHaveAttribute("dir", "rtl");
     }),
@@ -178,13 +178,42 @@ it.effect("an archive list returns to where a file was opened from, as apps/web 
       }),
     )
       .mounted(RestoreArchiveScroll, 240)
-      .expectMount(RestoreArchiveScroll({ top: 240 }));
+      .expectMount(RestoreArchiveScroll({ top: 240, folder: "" }));
     s.click(HtmlLocator.role("button", { name: "a.txt" }))
       .keepPending(AskBinary)
       .resolve(HtmlCommand.Focus, { found: true })
       .click(HtmlLocator.role("button", { name: "Back to archive" }))
       .resolve(CloseBinaryEntry, Component.noop)
       .resolve(HtmlCommand.Focus, { found: true })
-      .expectMount(RestoreArchiveScroll({ top: 240 }));
+      .expectMount(RestoreArchiveScroll({ top: 240, folder: "" }));
+  }),
+);
+
+it.effect("archive folders open at the top of their list, as apps/web (#60815)", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(BinaryPreviewNoDeps, {
+      url: "/files/deep.zip?token=t",
+      name: "deep.zip",
+      kind: "archive",
+      theme: "dark",
+    });
+    s.resolve(
+      OpenBinary,
+      BinaryPreviewMessage.ReceivedArchive({
+        entries: [
+          { path: "root.txt", size: 4, modified: null, directory: false },
+          { path: "z/inner.txt", size: 5, modified: null, directory: false },
+        ],
+      }),
+    )
+      .mounted(RestoreArchiveScroll, 240)
+      .expectMount(RestoreArchiveScroll({ top: 240, folder: "" }));
+    s.click(HtmlLocator.role("button", { name: "z" }))
+      .resolve(HtmlCommand.Focus, { found: true })
+      .expectMount(RestoreArchiveScroll({ top: 0, folder: "z/" }))
+      .mounted(RestoreArchiveScroll, 180);
+    s.click(HtmlLocator.role("button", { name: "Parent folder" }))
+      .resolve(HtmlCommand.Focus, { found: true })
+      .expectMount(RestoreArchiveScroll({ top: 0, folder: "" }));
   }),
 );

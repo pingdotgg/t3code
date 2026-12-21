@@ -1,3 +1,4 @@
+import { githubHeadingSlug, splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
@@ -97,10 +98,8 @@ import { collectFindRuns } from "./findRuns.ts";
 import { drawAlerts } from "./markdown/alerts.ts";
 import { preserveBareAnchorPlaceholders } from "./markdown/bareAnchors.ts";
 import { drawMath } from "./markdown/math.ts";
-import { splitMarkdownBlocks } from "./markdown/streamBlocks.ts";
 import {
   assignHeadingIds,
-  githubHeadingSlug,
   headingSlugText,
   listenForFragmentLinks,
   renderedMarkdownFragmentId,
@@ -885,7 +884,10 @@ interface CodeFrameInput {
 
 const FENCE_TITLE_ATTR_REGEX =
   /(?:^|\s)(?:title|file(?:name)?)=(?:"(?!\s*")([^"]+)"|'(?!\s*')([^']+)'|([^\s"']\S*))/i;
-const FENCE_FILENAME_TOKEN_REGEX = /^(?:\/|(?:\.{1,2}\/)*)[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
+const FENCE_FILENAME_TOKEN_REGEX =
+  /^(?:\/|(?:\.{1,2}\/)*)[\p{L}\p{N}_@][\p{L}\p{M}\p{N}_@./-]*\.[A-Za-z0-9]+$/u;
+// Only when no ordinary file name is present, so a word like `.NET` cannot hide `app.cs`.
+const FENCE_DOTFILE_TOKEN_REGEX = /^(?:\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\p{N}_.-]*$/u;
 
 /** apps/web extractFenceTitle: a fence's `title=` (or `file=`), else a file name in its info. */
 export function extractFenceTitle(meta: string | null | undefined): string | null {
@@ -894,8 +896,11 @@ export function extractFenceTitle(meta: string | null | undefined): string | nul
   const attrMatch = FENCE_TITLE_ATTR_REGEX.exec(trimmed);
   const attrTitle = attrMatch?.[1] ?? attrMatch?.[2] ?? attrMatch?.[3];
   if (attrTitle) return attrTitle;
+  const tokens = trimmed.split(/\s+/);
   return (
-    trimmed.split(/\s+/).find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(candidate)) ?? null
+    tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(candidate)) ??
+    tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(candidate)) ??
+    null
   );
 }
 

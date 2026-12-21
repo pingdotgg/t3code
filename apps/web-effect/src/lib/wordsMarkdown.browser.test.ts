@@ -465,6 +465,25 @@ it.live("keeps prose direction separate from inline math, as apps/web", () =>
   }),
 );
 
+it.live(
+  "isolates display math left to right inside a right-to-left block, as apps/web (#60799)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* mount("> مرحبا بالعالم\n>\n> $$\\sqrt{x+1} + \\frac{a}{b}$$");
+      yield* Effect.promise(() =>
+        expectElement
+          .poll(() => container.querySelector('[data-markdown-math="display"]') !== null)
+          .toBe(true),
+      );
+      expect(container.querySelector("blockquote")?.getAttribute("dir")).toBe("rtl");
+      expect(
+        Array.from(container.querySelectorAll('[data-markdown-math="display"]'), (math) =>
+          math.getAttribute("dir"),
+        ),
+      ).toEqual(["ltr"]);
+    }),
+);
+
 it.live("keeps a Mermaid diagram's source visible until it draws, as apps/web (#56497)", () =>
   Effect.gen(function* () {
     const container = yield* mount("```mermaid\ngraph TD\n  A-->B\n```");
