@@ -2293,6 +2293,8 @@ effectIt.effect(
           base: "",
         },
         detached: { tip: baseTip, file: null, upstream: null, base: "main" },
+        // An orphan branch has no commit to start from, so the remote default wins.
+        unborn: { tip: baseTip, file: null, upstream: null, base: "main" },
         "detached-no-remote": { tip: projectTip, file: "project.txt", upstream: null, base: "" },
       } as const;
       // Reuse the workflow across turns so recovery cannot select a cached project branch.
@@ -2332,7 +2334,11 @@ effectIt.effect(
           yield* git(workspaceRoot, ["remote", "rename", "upstream", "origin"]);
           yield* git(workspaceRoot, ["push", "origin", "--delete", "feature/restore"]);
         }
+        if (scenario === "unborn") {
+          yield* git(workspaceRoot, ["switch", "--orphan", "gh-pages"]);
+        }
         if (scenario === "detached-no-remote") {
+          yield* git(workspaceRoot, ["switch", "--detach", "project-current"]);
           yield* git(workspaceRoot, ["remote", "remove", "origin"]);
         }
         yield* fileSystem.remove(worktreePath, { recursive: true });
