@@ -714,6 +714,8 @@ it.each([
   ["egrep x src/file", 1, {}, "completed"],
   ["fgrep x src/file", 1, {}, "completed"],
   ["git grep x", 1, {}, "completed"],
+  ["rg x src;", 1, {}, "completed"],
+  ["rg x src\n", 1, {}, "completed"],
   ["rg x missing", 2, {}, "failed"],
   ["cat a; rg x", 1, {}, "failed"],
   ["false && grep x;", 1, {}, "failed"],
