@@ -6021,8 +6021,8 @@ interface ClaudeLiveQueryContext {
   permissionMode: PermissionMode;
   /** Whether the last turn that could restart this process may suggest. */
   suggestsPrompts: boolean;
-  /** The value T3 last gave Claude's suggestion variable, undefined until the first switch. */
-  suggestionSwitch: string | undefined;
+  /** What T3 last switched suggestions to: undefined before that, null after a failed switch. */
+  suggestionSwitch: string | null | undefined;
   stopping: boolean;
   // A turn that had not attached when the CLI exited fails its start with this cause.
   exitCause: Cause.Cause<ClaudeAgentSdkQueryRunnerError> | undefined;
@@ -15401,7 +15401,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           suggests: boolean,
           launchArgSettings: ClaudeSdkSettings | undefined,
         ) {
-          const { env, promptSuggestions, settings } = live.options;
+          const { promptSuggestions, settings } = live.options;
           // Never switched off, or off already.
           if (!promptSuggestions || live.suggestionSwitch === (suggests ? undefined : "false"))
             return;
@@ -15410,7 +15410,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (suggests) {
             // The switch outranks Claude's settings files, so an opt-out there has to come along.
             const { readEnv } = yield* readSettingsSnapshot(live.settingsCwd, launchArgSettings);
-            value = readEnv(name) ?? env?.[name] ?? "";
+            value = readEnv(name) ?? "";
           }
           if (value === live.suggestionSwitch) return;
           yield* live.query
@@ -15419,12 +15419,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               env: { ...(typeof settings === "object" ? settings.env : {}), [name]: value },
             })
             .pipe(
+              Effect.timeout("10 seconds"),
               Effect.andThen(Effect.sync(() => (live.suggestionSwitch = value))),
-              Effect.catch((cause) =>
-                Effect.logWarning("orchestration-v2.claude-prompt-suggestions-switch-failed", {
-                  cause,
-                }),
-              ),
+              Effect.catch((cause) => {
+                // Claude can still apply it late, so the next turn has to switch again.
+                live.suggestionSwitch = null;
+                return Effect.logWarning(
+                  "orchestration-v2.claude-prompt-suggestions-switch-failed",
+                  { cause },
+                );
+              }),
             );
         });
         const applySelectionLive = (

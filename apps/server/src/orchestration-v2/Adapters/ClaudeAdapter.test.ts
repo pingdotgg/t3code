@@ -6509,9 +6509,15 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const homePath = yield* fileSystem.makeTempDirectoryScoped();
+      const asked = yield* Deferred.make<void>();
+      let answer: Effect.Effect<void> = Effect.andThen(
+        Deferred.succeed(asked, undefined),
+        Effect.never,
+      );
       const h = yield* makeClaudeHarness({
         promptSuggestions: true,
         settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath, autoCompactWindow: "200000" },
+        query: { onApplyFlagSettings: () => answer },
       });
       const agent = { createdBy: "agent", creationSource: "mcp" } as const;
       const assertSwitchedTo = (value: string) =>
@@ -6521,9 +6527,14 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
             CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: value,
           },
         });
-      yield* h.startTurn("Review this change.", agent);
+      // Without an answer the message goes out anyway, and the next turn switches again.
+      const unanswered = yield* h.startTurn("Review this change.", agent).pipe(Effect.forkScoped);
+      yield* Deferred.await(asked);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(unanswered);
       assertSwitchedTo("false");
       yield* h.finishTurn();
+      answer = Effect.void;
       yield* h.startTurn("Run the tests.");
       assertSwitchedTo("");
       yield* h.finishTurn();
