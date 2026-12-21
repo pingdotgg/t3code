@@ -5,6 +5,7 @@ import type {
   PullRequestDetail,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+import { parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import * as DateTime from "effect/DateTime";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
@@ -352,6 +353,29 @@ function withoutTags(prose: string): string {
   return text + prose.slice(from);
 }
 
+// Only Markdown HTML nodes can contain hidden comments. A literal opener inside code must
+// not consume the reviewer's text up to an unrelated closing marker later in the remark.
+function withoutComments(body: string): string {
+  if (!body.includes("<!--") || !body.includes("-->")) return body;
+  const tree = parseMarkdownWithMath(body);
+  const bom = body.startsWith("\uFEFF") ? 1 : 0;
+  let text = "";
+  let from = 0;
+  const visit = (node: typeof tree | (typeof tree.children)[number]) => {
+    if ("children" in node) node.children.forEach(visit);
+    if (node.type !== "html" || !node.value.includes("<!--")) return;
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) return;
+    // An HTML block can include other markup or prose on the closing line.
+    text += body.slice(from, start + bom);
+    text += body.slice(start + bom, end + bom).replaceAll(/<!--[\s\S]*?-->/g, " ");
+    from = end + bom;
+  };
+  visit(tree);
+  return text + body.slice(from);
+}
+
 // Drops HTML tags from Markdown prose. Fenced and indented code blocks pass through untouched.
 function withoutMarkup(body: string): string {
   const parts: Array<string> = [];
@@ -394,9 +418,7 @@ function withoutMarkup(body: string): string {
 }
 
 function snippet(body: string): string {
-  const text = withoutMarkup(body.replaceAll(/<!--[\s\S]*?-->/g, " "))
-    .replaceAll(/\s+/g, " ")
-    .trim();
+  const text = withoutMarkup(withoutComments(body)).replaceAll(/\s+/g, " ").trim();
   if (text.length <= SNIPPET_LENGTH) return text;
   // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
   const last = text.charCodeAt(SNIPPET_LENGTH - 4);

@@ -752,6 +752,41 @@ describe("evaluatePullRequestWatch", () => {
       '<a href="https://app.coderabbit.ai/change-stack/o/r/pull/1?cs_source=review_comment"><picture><source media="(prefers-color-scheme: dark)" srcset="https://coderabbit.ai/badge-dark.svg"><img alt="Severity > `Minor`" src="https://coderabbit.ai/badge.svg"></picture></a>\r\n\r\n_⚠️ Potential issue_ | _🟠 Major_\r\n\r\n**Guard the empty list.**',
       "_⚠️ Potential issue_ | _🟠 Major_ **Guard the empty list.**",
     ],
+    [
+      "literal HTML comments in inline, fenced, and indented code",
+      "Replace `<!-- old -->` with `<!-- new -->`.\n~~~html\n<!-- example -->\n~~~\n\n    <!-- indented -->",
+      "Replace `<!-- old -->` with `<!-- new -->`. ~~~html <!-- example --> ~~~ <!-- indented -->",
+    ],
+    [
+      "a literal opener before a hidden comment containing a fence",
+      "Keep `<!--` here.\n<!-- hidden\n```\nmetadata\n```\n-->\n<strong>Done</strong>",
+      "Keep `<!--` here. Done",
+    ],
+    [
+      "escaped comment opener and escaped backtick",
+      "Show \\<!-- visible --> but hide \\`<!-- hidden -->` metadata.",
+      "Show \\<!-- visible --> but hide \\` ` metadata.",
+    ],
+    [
+      "literal comments in fenced code inside a blockquote",
+      "> ```html\n> <!-- example -->\n> ```\n<!-- hidden -->",
+      "> ```html > <!-- example --> > ```",
+    ],
+    [
+      "multiple-backtick code spans keep comments and hide comments beside them",
+      "Use ``a `<!-- x -->` b`` here and <!-- gone --> there.",
+      "Use ``a `<!-- x -->` b`` here and there.",
+    ],
+    [
+      "CRLF and a leading byte order mark keep parser offsets aligned",
+      "\uFEFFIntro\r\n<!-- hidden -->\r\nUse `<!-- keep -->`.\r\n",
+      "Intro Use `<!-- keep -->`.",
+    ],
+    [
+      "hidden comments in prose and link labels",
+      "> before <!-- hidden --> after, [see <!-- hidden --> docs](https://example.com).",
+      "> before after, [see docs](https://example.com).",
+    ],
   ])("quotes a remark's text without its HTML tags: %s", (_name, body, quoted) => {
     const report = evaluatePullRequestWatch(watch(), detail(), [
       remark("reviewer", "2026-10-02T12:06:00Z", body),
