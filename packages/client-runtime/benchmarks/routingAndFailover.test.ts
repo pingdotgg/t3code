@@ -16,17 +16,15 @@ interface RoutingBenchmarkMetric {
 }
 
 const ROUTING_CEILINGS = {
-  // If the old route also blackholes HTTP, the probe must time out. The
-  // replacement dials in parallel and should be ready by that deadline.
-  "failover-lan-to-tailnet-ms": 3_200,
-  "failover-tailnet-to-relay-ms": 15_200,
+  "failover-lan-to-tailnet-ms": 1_000,
+  "failover-tailnet-to-relay-ms": 1_100,
   "failover-open-sockets": 1,
   "flapping-lan-drops-in-10m": 2,
   "refused-lan-http-requests-in-30m": 15,
   "silent-lan-tailnet-http-probes-in-30m": 10,
   "relay-refused-dead-direct-attempt-ms": 6_000,
   "relay-refused-dead-direct-http-probes": 4,
-  "mobile-long-resume-dead-socket-ms": 450,
+  "mobile-long-resume-dead-socket-ms": 350,
   "mobile-long-resume-open-sockets": 1,
   "cold-start-remembered-route-ms": 150,
   "cold-start-dual-lan-same-tier-ms": 150,
@@ -133,7 +131,9 @@ const measureThreeTierFailover = Effect.fn("routingBenchmark.threeTierFailover")
           expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(
             tailnetOrigin,
           );
-          yield* TestClock.adjust("500 millis");
+          // The new socket is usable before the old probe finishes. Check
+          // disposal one clock step after the deadline measured from wakeup.
+          yield* TestClock.adjust(Math.max(0, 2_600 - lanToTailnetMs));
           maxOpenSockets = Math.max(maxOpenSockets, countOpenSockets(host.sockets));
 
           // 2. Blackhole Tailnet + network-changed -> failover to Relay.
@@ -150,7 +150,7 @@ const measureThreeTierFailover = Effect.fn("routingBenchmark.threeTierFailover")
           expect((yield* state.currentPrepared(box.environmentId))?.target._tag).toBe(
             "RelayConnectionTarget",
           );
-          yield* TestClock.adjust("500 millis");
+          yield* TestClock.adjust(Math.max(0, 2_600 - tailnetToRelayMs));
           maxOpenSockets = Math.max(maxOpenSockets, countOpenSockets(host.sockets));
         }),
     ),
@@ -446,7 +446,7 @@ const measureMobileLongResumeDeadSocket = Effect.fn("routingBenchmark.mobileLong
               50,
               100,
             );
-            yield* TestClock.adjust("500 millis");
+            yield* TestClock.adjust(Math.max(0, 1_550 - resumeMs));
             openSocketsAfter = countOpenSockets(host.sockets);
           }),
       ),
