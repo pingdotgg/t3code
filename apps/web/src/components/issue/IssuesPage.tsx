@@ -530,11 +530,19 @@ export function IssuesPage() {
     search.selectedEnvironmentId,
   ]);
 
+  const isPanelSurfaceEligible = (surface: RightPanelSurface) =>
+    (surface.kind === "issue" || surface.kind === "pull-request") &&
+    (surface.environmentId === undefined ||
+      capableEnvironments.some(
+        (environment) => environment.environmentId === surface.environmentId,
+      ));
+
   const closeSurfaces = (surfaces: readonly RightPanelSurface[]) => {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().closeSurfaces(
       rightPanelRef,
       surfaces.map((surface) => surface.id),
+      isPanelSurfaceEligible,
     );
     selectSurfaceInUrl(
       selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, rightPanelRef),
@@ -896,12 +904,7 @@ export function IssuesPage() {
             defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
             surfaces={
               presence.value?.surfaces.filter(
-                (surface) =>
-                  surface.kind !== "issue" ||
-                  surface.environmentId === undefined ||
-                  capableEnvironments.some(
-                    (environment) => environment.environmentId === surface.environmentId,
-                  ),
+                (surface) => surface.kind !== "issue" || isPanelSurfaceEligible(surface),
               ) ?? []
             }
             environmentId={panelEnvironmentId}

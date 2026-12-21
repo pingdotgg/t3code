@@ -125,6 +125,7 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
 
 import {
   ISSUES_PANEL_REF,
+  selectActiveRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
@@ -222,6 +223,46 @@ describe("IssuesPage targets", () => {
     state.remoteEnabled = true;
     await screen.rerender(ui());
     expect(state.detailReads.some((target) => target.includes('"env-2"'))).toBe(true);
+  });
+
+  it("keeps the panel on an enabled issue after closing the active tab", async () => {
+    using setupState = setup();
+    const store = useRightPanelStore.getState();
+    const issue = {
+      environmentId: "env-1",
+      projectId: "project-1",
+      tracker: "github",
+      scope: "owner/repo",
+    };
+    store.openIssue(ISSUES_PANEL_REF, { ...issue, key: "7" });
+    store.openIssue(ISSUES_PANEL_REF, { ...issue, environmentId: "env-2", key: "8" });
+    store.openIssue(ISSUES_PANEL_REF, { ...issue, key: "9" });
+    state.search = selectedIssue;
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    const close = screen.getByRole("button", { name: "Close #7" });
+    await act(() => (close.element() as HTMLButtonElement).click());
+
+    const active = selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      ISSUES_PANEL_REF,
+    );
+    expect(active).toMatchObject({ kind: "issue", environmentId: "env-1", key: "9" });
+    expect(state.navigate).toHaveBeenLastCalledWith({
+      search: expect.objectContaining({ selectedEnvironmentId: "env-1", key: "9" }),
+    });
+    expect(panelSurfaces()).toContainEqual(
+      expect.objectContaining({ kind: "issue", environmentId: "env-2", key: "8" }),
+    );
+    const fallbackClose = screen.getByRole("button", { name: "Close #9" });
+    await act(() => (fallbackClose.element() as HTMLButtonElement).click());
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ISSUES_PANEL_REF),
+    ).toBeNull();
+    expect(panelSurfaces()).toHaveLength(1);
   });
 });
 
