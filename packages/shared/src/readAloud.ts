@@ -30,8 +30,22 @@ const parser = unified()
   .freeze();
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
 
-// Already ends a sentence, allowing closing quotes or brackets after the punctuation.
-const SENTENCE_END = /[.!?؟۔।॥…:;。！？：；]["'”’)\]）」』]*$/u;
+const CLOSING_GUILLEMET = /(?:[ \u00a0\u202f]*»["'”’)\]]*)?/u.source;
+const CLOSING_MARKS = /["'”’“)\]）」』]*/u.source + CLOSING_GUILLEMET;
+const SENTENCE_END = new RegExp(`[.!?؟۔।॥…:;。！？：；]${CLOSING_MARKS}$`, "u");
+const SPACED_END = `[.!?۔।॥]${CLOSING_MARKS}`;
+const CJK_END = /[。！？]["'”’）」』]?[”’）」』]*/u.source;
+const ARABIC_QUESTION = /؟["'”’)\]]?[”’)\]]*/u.source + CLOSING_GUILLEMET;
+// Playback can restart after an Arabic question mark without a space. Audio chunks
+// need a word boundary there so alignment can still find the whole word.
+const CHUNK_END = new RegExp(
+  String.raw`(?:${SPACED_END}|${ARABIC_QUESTION})(?=\s)|${CJK_END}`,
+  "gu",
+);
+const RESTART_END = new RegExp(
+  String.raw`${SPACED_END}\s+|(?:${ARABIC_QUESTION}|${CJK_END})\s*|\n`,
+  "gu",
+);
 const SPACE = /\s/;
 // Words split at spaces and after a Chinese, Japanese or Arabic sentence end, which no space may follow.
 // One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.
@@ -623,14 +637,12 @@ export function splitReadAloudSpans(text: string, limit = 3500) {
   let offset = text.length - text.trimStart().length;
   while (rest.length > limit) {
     const part = rest.slice(0, limit);
-    const sentence = [
-      ...rest
-        .slice(0, limit + 1)
-        .matchAll(/[.!?]["'”’)\]]*(?=\s)|[؟۔।॥](?=\s)|[。！？]["'”’）」』]?[”’）」』]*/gu),
-    ]
-      .filter((match) => match.index + match[0].length <= limit)
-      .at(-1);
-    let at = sentence ? sentence.index + sentence[0].length : part.lastIndexOf(" ");
+    let at = 0;
+    for (const match of rest.slice(0, limit + 1).matchAll(CHUNK_END)) {
+      const end = match.index + match[0].length;
+      if (end <= limit) at = end;
+    }
+    if (!at) at = part.lastIndexOf(" ");
     if (at <= 0) at = limit;
     if (/[\uD800-\uDBFF]/.test(rest[at - 1] ?? "")) at--;
     spans.push({ start: offset, text: rest.slice(0, at).trim() });
@@ -652,9 +664,7 @@ const MAX_LEAD_IN = 400;
 export function readAloudSentenceStart(text: string, at: number) {
   const prefix = text.slice(0, at);
   let start = 0;
-  const ends =
-    /[.!?]["'”’“)\]]*(?:[ \u00a0\u202f]*»["'”’)\]]*)?\s+|[۔।॥]\s+|؟["'”’)\]]?[”’)\]]*\s*|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu;
-  while (ends.test(prefix)) start = ends.lastIndex;
+  while (RESTART_END.test(prefix)) start = RESTART_END.lastIndex;
   return at - start > MAX_LEAD_IN ? at : start;
 }
 
