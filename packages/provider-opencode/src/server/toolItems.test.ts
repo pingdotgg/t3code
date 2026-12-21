@@ -251,4 +251,59 @@ describe("openCodeToolTurnItem", () => {
       ],
     });
   });
+
+  it.each([
+    {
+      name: "empty file with newline",
+      output: "<path>/repo/empty.txt</path>\n<type>file</type>\n<content>\n</content>",
+      expected: "",
+    },
+    {
+      name: "empty file without newline",
+      output: "<path>/repo/empty.txt</path>\n<type>file</type>\n<content></content>",
+      expected: "",
+    },
+    {
+      name: "empty file with trailing instructions",
+      output:
+        "<path>/repo/empty.txt</path>\n<type>file</type>\n<content>\n</content>\n\n(End of file - 0 bytes)",
+      expected: "\n\n(End of file - 0 bytes)",
+    },
+    {
+      name: "empty directory",
+      output: "<path>/repo/empty</path>\n<type>directory</type>\n<entries>\n</entries>",
+      expected: "",
+    },
+    {
+      name: "inline closing tag without leading newline stays intact",
+      output: "<path>/repo/a.txt</path>\n<type>file</type>\n<content>\n1: text</content>",
+      expected: "<path>/repo/a.txt</path>\n<type>file</type>\n<content>\n1: text</content>",
+    },
+  ])("unwraps OpenCode read envelope: $name", ({ output, expected }) => {
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("read-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: "read",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-12-21T00:00:00Z"),
+      },
+      {
+        name: "read",
+        input: { filePath: "/repo/empty.txt" },
+        output,
+        completedMetadata: undefined,
+      },
+    );
+    expect(item).toMatchObject({ type: "dynamic_tool", toolName: "read", output: expected });
+  });
 });

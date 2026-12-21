@@ -178,10 +178,10 @@ function nativeReadOutput(output: string): string {
   // File lines are numbered; only a closing tag on its own line ends the envelope.
   const envelope =
     header[1] === "directory"
-      ? /^<entries>\r?\n([\s\S]*?)\r?\n<\/entries>(?=\r?\n|$)/.exec(body)
-      : /^<content>(?:\r?\n)?([\s\S]*?)\r?\n<\/content>(?=\r?\n|$)/.exec(body);
+      ? /^<entries>\r?\n(?:([\s\S]*?)\r?\n)?<\/entries>(?=\r?\n|$)/.exec(body)
+      : /^<content>(?:\r?\n)?(?:([\s\S]*?)\r?\n)?<\/content>(?=\r?\n|$)/.exec(body);
   // OpenCode can append instructions after the envelope; keep that suffix verbatim.
-  return envelope === null ? output : envelope[1] + body.slice(envelope[0].length);
+  return envelope === null ? output : (envelope[1] ?? "") + body.slice(envelope[0].length);
 }
 
 /** OpenCode's shell tool succeeds when the command exits non-zero. */
