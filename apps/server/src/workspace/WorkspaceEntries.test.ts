@@ -565,6 +565,70 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("asks Git for nested worktrees again only after one is added, moved or deleted", () =>
+      Effect.gen(function* () {
+        const vcsProcess = yield* VcsProcess.VcsProcess;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        let listings = 0;
+        const wrappedVcsProcess = Layer.succeed(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) => {
+              if (
+                input.operation === "WorkspaceEntries.listWorktrees" &&
+                input.args.includes("-z")
+              ) {
+                listings++;
+              }
+              return vcsProcess.run(input);
+            },
+          }),
+        );
+        const workspaceEntriesLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(wrappedVcsProcess),
+        );
+        // One service for the whole test: the listing is remembered per service.
+        yield* Effect.gen(function* () {
+          const cwd = yield* makeTempDir({ git: true });
+          const search = searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 10 }).pipe(
+            Effect.map((result) => result.entries.map((entry) => entry.path)),
+          );
+          yield* writeTextFile(cwd, ".gitignore", ".worktrees/\n");
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
+          yield* git(cwd, ["worktree", "add", ".worktrees/x"]);
+          yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
+
+          expect(yield* search).toEqual([".worktrees/x/src/only.ts"]);
+          expect(yield* search).toEqual([".worktrees/x/src/only.ts"]);
+          expect(listings).toBe(1);
+
+          yield* git(cwd, ["worktree", "add", ".worktrees/y"]);
+          yield* writeTextFile(cwd, ".worktrees/y/src/only.ts");
+          expect(yield* search).toEqual([".worktrees/x/src/only.ts", ".worktrees/y/src/only.ts"]);
+          expect(yield* search).toEqual([".worktrees/x/src/only.ts", ".worktrees/y/src/only.ts"]);
+          expect(listings).toBe(2);
+
+          yield* git(cwd, ["worktree", "move", ".worktrees/y", ".worktrees/z"]);
+          expect(yield* search).toEqual([".worktrees/x/src/only.ts", ".worktrees/z/src/only.ts"]);
+          expect(listings).toBe(3);
+
+          // Deleted by hand, Git reports `x` as prunable: a plain folder in its place is no
+          // worktree, so its files are not offered.
+          yield* fileSystem.remove(path.join(cwd, ".worktrees/x"), { recursive: true });
+          yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
+          expect(yield* search).toEqual([".worktrees/z/src/only.ts"]);
+          expect(yield* search).toEqual([".worktrees/z/src/only.ts"]);
+          expect(listings).toBe(4);
+        }).pipe(Effect.provide(workspaceEntriesLayer));
+      }),
+    );
+
     it.effect("indexes symlinked files and directories inside the workspace", () =>
       Effect.gen(function* () {
         if ((yield* HostProcess.Platform) === "win32") return;
