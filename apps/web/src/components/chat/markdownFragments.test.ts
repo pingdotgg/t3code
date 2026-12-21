@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { githubHeadingSlug } from "./markdownFragments";
+import { githubHeadingSlug } from "@t3tools/shared/markdownStreamBlocks";
 
 describe("githubHeadingSlug", () => {
   it.each([

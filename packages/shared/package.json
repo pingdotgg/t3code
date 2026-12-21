@@ -578,6 +578,10 @@
       "types": "./src/scriptNumber.ts",
       "import": "./src/scriptNumber.ts"
     },
+    "./markdownStreamBlocks": {
+      "types": "./src/markdownStreamBlocks.ts",
+      "import": "./src/markdownStreamBlocks.ts"
+    },
     "./markdownHast": {
       "types": "./src/markdownHast.ts",
       "import": "./src/markdownHast.ts"
