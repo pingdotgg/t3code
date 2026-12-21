@@ -46,7 +46,7 @@ import {
   type VcsCreateWorktreeInput,
   type VcsRef,
 } from "@t3tools/contracts";
-import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
+import { cloneUrlForProtocol, withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t3tools/shared/git";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -68,7 +68,7 @@ import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
   gitConfigEnv,
-  pinnedRemoteEnv,
+  pinnedRemoteConfig,
   serverGitConfigEnv,
   unsetInheritedRepositoryEnv,
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
@@ -123,6 +123,24 @@ export const isAliasOfUpstreamHead = (
 ) =>
   branch === upstreamBranch ||
   (branch.endsWith(`/${upstreamBranch}`) && upstreamRef.endsWith(`/${branch}`));
+
+export function matchesSelectedRemote(url: string, selected: string): boolean {
+  if (url !== url.trimStart()) return false;
+  const effective = withoutRemoteUrlCredentials(url);
+  if (effective === selected) return true;
+  // Repository keys alone lose ports. Only allow a transport change that the clone
+  // URL converter can map back to the same HTTPS endpoint.
+  const [https, ssh] = selected.startsWith("https://")
+    ? [selected, effective]
+    : [effective, selected];
+  return (
+    https.startsWith("https://") &&
+    (ssh.startsWith("git@") || ssh.startsWith("ssh://git@")) &&
+    ssh === ssh.trim() &&
+    cloneUrlForProtocol(ssh, "https") === https
+  );
+}
+
 const gitProcesses = Semaphore.makeUnsafe(8);
 const reviewDiffGitProcesses = Semaphore.makeUnsafe(4);
 const ReviewDiffGitWork = Context.Reference<boolean>("t3/vcs/ReviewDiffGitWork", {
@@ -6482,7 +6500,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         destination.branchName !== details.branch ||
         !configuredUrl ||
         configuredUrl.includes("\n") ||
-        withoutRemoteUrlCredentials(configuredUrl) !== expected.remoteUrl ||
+        !matchesSelectedRemote(configuredUrl, expected.remoteUrl) ||
         !(yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)))
     ) {
       return yield* new GitCommandError({
@@ -6574,7 +6592,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
 
-    let pushEnv: NodeJS.ProcessEnv | undefined;
+    let pin;
     if (configuredUrl && expected) {
       if (!(yield* gitAtLeast(cwd, 46))) {
         return yield* new GitCommandError({
@@ -6587,7 +6605,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "Pinning the selected push destination requires Git 2.46 or newer. Push the branch first, then retry.",
         });
       }
-      pushEnv = yield* pinnedRemoteEnv(configuredUrl, `t3-push-${yield* random.uuidV4()}`, {
+      pin = yield* pinnedRemoteConfig(configuredUrl, `t3-push-${yield* random.uuidV4()}`, {
         name: expected.remoteName,
         key: "pushurl",
       });
@@ -6617,8 +6635,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? "GitVcsDriver.pushCurrentBranch.pushOwnBranch"
           : "GitVcsDriver.pushCurrentBranch.pushWithUpstream",
         cwd,
-        ["push", "--", remoteName, `${source}:refs/heads/${publishBranch}`],
-        { timeoutMs: null, pushes: true, env: pushEnv },
+        [...(pin?.args ?? []), "push", "--", remoteName, `${source}:refs/heads/${publishBranch}`],
+        { timeoutMs: null, pushes: true, env: pin?.env },
       );
       return {
         status: "pushed" as const,
@@ -6632,8 +6650,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.pushCurrentBranch.pushUpstream",
         cwd,
-        ["push", "--", destination.remoteName, `${source}:refs/heads/${destination.branchName}`],
-        { timeoutMs: null, pushes: true, env: pushEnv },
+        [
+          ...(pin?.args ?? []),
+          "push",
+          "--",
+          destination.remoteName,
+          `${source}:refs/heads/${destination.branchName}`,
+        ],
+        { timeoutMs: null, pushes: true, env: pin?.env },
       );
       return {
         status: "pushed" as const,

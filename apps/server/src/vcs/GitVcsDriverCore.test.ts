@@ -48,8 +48,8 @@ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ServerConfig from "../config.ts";
 import {
   defaultCheckoutWorkers,
-  gitVersionAtLeast,
   isNonRepositoryGitStderr,
+  matchesSelectedRemote,
   makeGitVcsDriverCore,
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
@@ -150,6 +150,14 @@ const makeDriverReleasingLock = (
     );
     return { driver, failures };
   });
+
+it("allows transport rewrites only to the same PR repository", () => {
+  const selected = "https://github.com/acme/repo.git";
+  assert.isTrue(matchesSelectedRemote("git@github.com:acme/repo.git", selected));
+  assert.isFalse(matchesSelectedRemote("git@github.com:other/repo.git", selected));
+  assert.isFalse(matchesSelectedRemote("git@github.com:acme/repo.git ", selected));
+  assert.isFalse(matchesSelectedRemote("ssh://git@github.com:2222/acme/repo.git", selected));
+});
 
 describe("isNonRepositoryGitStderr", () => {
   it.each([
@@ -10615,11 +10623,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "file://example@localhost",
         );
         yield* git(cwd, ["remote", "set-url", "origin", configured]);
-        yield* git(cwd, ["config", "remote.origin.pushurl", configured]);
+        const inherited = Effect.provideService(HostProcess.Environment, {
+          ...(yield* HostProcess.Environment),
+          GIT_CONFIG_PARAMETERS: `'remote.origin.pushurl=${configured}'`,
+        });
         yield* git(cwd, ["config", `url.${remote}-other.pushInsteadOf`, configured]);
         NodeFS.writeFileSync(
           NodePath.join(cwd, ".git", "hooks", "pre-push"),
-          '#!/bin/sh\n[ "$1" = origin ]\n',
+          '#!/bin/sh\necho "$1" >> .git/pushes\n',
           { mode: 0o755 },
         );
         let push = driver.pushCurrentBranch(cwd, null, {
@@ -10629,12 +10640,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             remoteUrl: configured.replace("example@", ""),
           },
         });
-        if (!gitVersionAtLeast(yield* git(cwd, ["version"]), 46)) {
-          assert.include((yield* Effect.flip(push)).detail, "Git 2.46");
+        if (!gitAtLeast(46)) {
+          assert.include((yield* Effect.flip(inherited(push))).detail, "Git 2.46");
           assert.equal(yield* git(cwd, ["ls-remote", "origin", "refs/heads/feature/push"]), "");
           push = driver.pushCurrentBranch(cwd, null, { expectedBranch: "feature/push" });
         }
-        const pushed = yield* push;
+        const pushed = yield* inherited(push);
+        assert.equal(
+          NodeFS.readFileSync(NodePath.join(cwd, ".git", "pushes"), "utf8").trim(),
+          "origin",
+        );
         assert.equal(yield* git(cwd, ["remote"]), "origin");
 
         assert.equal(yield* git(cwd, ["rev-parse", "@{upstream}"]), commitSha);

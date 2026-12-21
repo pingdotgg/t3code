@@ -182,19 +182,31 @@ export const gitConfigEnv = (
   platform: NodeJS.Platform,
 ): NodeJS.ProcessEnv => gitConfigEntriesEnv(env, [[key, value]], platform);
 
-// Git expands insteadOf once. A fresh alias fixes the endpoint without putting credentials
-// in argv. Git 2.46+ can clear all inherited URLs and keep the named remote's other settings.
-export const pinnedRemoteEnv = Effect.fnUntraced(function* (
+// Git expands insteadOf once, so a fresh alias pins the URL without putting it in argv.
+// On Git 2.46+ clear the named remote's URLs on the command line: inherited
+// GIT_CONFIG_PARAMETERS would append destinations after a GIT_CONFIG_COUNT reset.
+export const pinnedRemoteConfig = Effect.fnUntraced(function* (
   url: string,
   alias: string,
-  remote?: { readonly name: string; readonly key: "url" | "pushurl" },
+  remote:
+    | { readonly name: string; readonly key: "url" | "pushurl" }
+    | { readonly uploadPack: string | null },
 ) {
   const entries: Array<readonly [string, string]> = [[`url.${url}.insteadOf`, alias]];
-  if (remote) {
-    const key = `remote.${remote.name}.${remote.key}`;
-    entries.push([key, ""], [key, alias]);
+  if ("uploadPack" in remote && remote.uploadPack !== null) {
+    entries.push([`remote.${alias}.uploadpack`, remote.uploadPack]);
   }
-  return gitConfigEntriesEnv(yield* HostProcess.Environment, entries, yield* HostProcess.Platform);
+  const env = gitConfigEntriesEnv(
+    yield* HostProcess.Environment,
+    entries,
+    yield* HostProcess.Platform,
+  );
+  if ("uploadPack" in remote) return { env, args: [] };
+  const key = `remote.${remote.name}.${remote.key}`;
+  return {
+    env: { ...env, T3_REMOTE_RESET: "", T3_REMOTE_ALIAS: alias },
+    args: [`--config-env=${key}=T3_REMOTE_RESET`, `--config-env=${key}=T3_REMOTE_ALIAS`],
+  };
 });
 
 /**

@@ -61,7 +61,6 @@ import {
   sanitizeBranchFragment,
   sanitizeFeatureBranchName,
 } from "@t3tools/shared/git";
-import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import {
   type ChangeRequestTerminology,
@@ -103,8 +102,12 @@ import * as ServerSettings from "../serverSettings.ts";
 import { type GitManagerFailureReason, GitManagerServiceError } from "@t3tools/contracts";
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { isAliasOfUpstreamHead, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
-import { pinnedRemoteEnv } from "../vcs/VcsProcess.ts";
+import {
+  isAliasOfUpstreamHead,
+  isNonRepositoryGitStderr,
+  matchesSelectedRemote,
+} from "../vcs/GitVcsDriverCore.ts";
+import { pinnedRemoteConfig } from "../vcs/VcsProcess.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -3145,7 +3148,7 @@ export const make = Effect.gen(function* () {
       expanded.stdoutTruncated ||
       !url ||
       url.includes("\n") ||
-      withoutRemoteUrlCredentials(url) !== target.remoteUrl
+      !matchesSelectedRemote(url, target.remoteUrl)
     ) {
       return yield* new GitManagerError({
         operation: "createPullRequest",
@@ -3155,6 +3158,27 @@ export const make = Effect.gen(function* () {
       });
     }
     return url;
+  });
+
+  const readRemoteUploadPack = Effect.fn("GitManager.readRemoteUploadPack")(function* (
+    cwd: string,
+    remote: string,
+  ) {
+    const result = yield* gitCore.execute({
+      operation: "GitManager.readRemoteUploadPack",
+      cwd,
+      args: ["config", "-z", "--get", `remote.${remote}.uploadpack`],
+      allowNonZeroExit: true,
+    });
+    if (result.exitCode === 1) return null;
+    if (result.exitCode !== 0 || result.stdoutTruncated || !result.stdout.endsWith("\0")) {
+      return yield* new GitManagerError({
+        operation: "createPullRequest",
+        cwd,
+        detail: "Could not read the selected remote's upload-pack command.",
+      });
+    }
+    return result.stdout.slice(0, -1);
   });
 
   const verifyPublishedPrHead = Effect.fn("GitManager.verifyPublishedPrHead")(function* (
@@ -3170,19 +3194,25 @@ export const make = Effect.gen(function* () {
           ? null
           : (yield* gitCore.resolveCommit({ cwd, revision: `refs/heads/${branch}` })).commitSha;
       let remote = target.remoteName;
-      let env: NodeJS.ProcessEnv | undefined;
+      let pin;
       if (selected) {
         const url = yield* requireSelectedRemote(cwd, selected);
         const alias = `t3-verify-${yield* random.uuidV4()}`;
         const named = yield* supportsRemoteUrlReset(cwd);
-        env = yield* pinnedRemoteEnv(url, alias, named ? { name: remote, key: "url" } : undefined);
+        pin = yield* pinnedRemoteConfig(
+          url,
+          alias,
+          named
+            ? { name: remote, key: "url" }
+            : { uploadPack: yield* readRemoteUploadPack(cwd, remote) },
+        );
         if (!named) remote = alias;
       }
       const result = yield* gitCore.execute({
         operation: "GitManager.verifyPublishedPrHead",
         cwd,
-        ...(env ? { env } : {}),
-        args: ["ls-remote", "--refs", "--exit-code", "--", remote, remoteRef],
+        ...(pin ? { env: pin.env } : {}),
+        args: [...(pin?.args ?? []), "ls-remote", "--refs", "--exit-code", "--", remote, remoteRef],
         allowNonZeroExit: true,
         timeoutMs: 20_000,
       });
