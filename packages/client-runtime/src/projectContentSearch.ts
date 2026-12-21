@@ -79,3 +79,107 @@ export function splitMatchedLine<T extends { readonly content: string; readonly 
   }
   return runs;
 }
+
+/** Fixed heights of the grouped result list, in any one unit. */
+export interface ContentSearchListSizes {
+  readonly row: number;
+  readonly header: number;
+  /** Space below each file's rows. */
+  readonly gap: number;
+  /** Space above the first and below the last file. */
+  readonly padding: number;
+}
+
+/** A half-open range of display positions: rows in file order, then line order. */
+export interface ContentSearchRowRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * Where each grouped row sits in a list of fixed-height file headers and rows, so a window of
+ * it can be rendered with spacers standing in for the rest.
+ */
+export function contentSearchListLayout(
+  groups: ReadonlyArray<{ readonly matches: ReadonlyArray<{ readonly resultIndex: number }> }>,
+  sizes: ContentSearchListSizes,
+) {
+  const groupStarts: Array<number> = [];
+  const groupOfPosition: Array<number> = [];
+  const positionOfResult: Array<number> = [];
+  groups.forEach((group, groupIndex) => {
+    groupStarts.push(groupOfPosition.length);
+    for (const { resultIndex } of group.matches) {
+      positionOfResult[resultIndex] = groupOfPosition.length;
+      groupOfPosition.push(groupIndex);
+    }
+  });
+  const count = groupOfPosition.length;
+  groupStarts.push(count);
+  /** Top of a file's section; `groups.length` gives the bottom of the last one. */
+  const sectionTop = (groupIndex: number) =>
+    sizes.padding +
+    groupIndex * (sizes.header + sizes.gap) +
+    (groupStarts[groupIndex] ?? count) * sizes.row;
+  const rowTop = (position: number) =>
+    sectionTop(groupOfPosition[position] ?? groups.length) +
+    sizes.header +
+    (position - (groupStarts[groupOfPosition[position] ?? groups.length] ?? count)) * sizes.row;
+  const firstPosition = (predicate: (position: number) => boolean) => {
+    let low = 0;
+    let high = count;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (predicate(middle)) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  };
+  /** Rows that overlap the span from `top` to `bottom`. */
+  const rangeBetween = (top: number, bottom: number): ContentSearchRowRange => {
+    const start = firstPosition((position) => rowTop(position) + sizes.row > top);
+    return {
+      start,
+      end: Math.max(
+        start,
+        firstPosition((position) => rowTop(position) >= bottom),
+      ),
+    };
+  };
+  return {
+    count,
+    groupStarts,
+    groupOfPosition,
+    positionOfResult,
+    sectionTop,
+    rowTop,
+    height: sectionTop(groups.length) + sizes.padding,
+    rangeBetween,
+    /**
+     * Where a viewport lands after scrolling a row to its nearest edge, as `scrollIntoView` does,
+     * keeping `insetTop` and `insetBottom` clear of it.
+     */
+    scrollTopFor: (
+      position: number,
+      viewport: {
+        readonly scrollTop: number;
+        readonly height: number;
+        readonly insetTop: number;
+        readonly insetBottom: number;
+      },
+    ) => {
+      const top = rowTop(position) - viewport.insetTop;
+      const bottom = rowTop(position) + sizes.row + viewport.insetBottom;
+      const scrollTop =
+        top < viewport.scrollTop
+          ? top
+          : bottom > viewport.scrollTop + viewport.height
+            ? bottom - viewport.height
+            : viewport.scrollTop;
+      return Math.max(
+        0,
+        Math.min(scrollTop, sectionTop(groups.length) + sizes.padding - viewport.height),
+      );
+    },
+  };
+}
