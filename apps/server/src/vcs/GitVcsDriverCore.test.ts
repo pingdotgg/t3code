@@ -2343,6 +2343,149 @@ it.effect("retries a worktree base fetch once after a transient network stall", 
   ),
 );
 
+it.effect("starts a worktree from the last fetched base only when its remote does not answer", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const cwd = yield* makeTmpDir();
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      const trackingRef = `refs/remotes/origin/${initialBranch}`;
+      yield* git(cwd, ["update-ref", trackingRef, "HEAD"]);
+      const commitSha = yield* git(cwd, ["rev-parse", "HEAD"]);
+      const base = { commitSha, remoteRefName: `origin/${initialBranch}` };
+
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      // A fetch prints `prints`, joins the queue, prints `more`, and ends with `error`.
+      const fetches = yield* Queue.unbounded<{
+        readonly more: Deferred.Deferred<string>;
+        readonly moreRead: Deferred.Deferred<void>;
+        readonly error: Deferred.Deferred<string>;
+      }>();
+      let prints = "";
+      let lookUp: Effect.Effect<void> = Effect.void;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const args = ChildProcess.isStandardCommand(command) ? command.args : [];
+          if (args.includes("log")) yield* lookUp;
+          if (!args.includes("fetch")) return yield* delegate.spawn(command);
+          const fetch = {
+            more: yield* Deferred.make<string>(),
+            moreRead: yield* Deferred.make<void>(),
+            error: yield* Deferred.make<string>(),
+          };
+          return ChildProcessSpawner.makeHandle({
+            ...makeSuccessfulHandle(""),
+            // Each part is only asked for once the driver has read the one before.
+            stderr: Stream.make(
+              Effect.succeed(prints),
+              Queue.offer(fetches, fetch).pipe(Effect.andThen(Deferred.await(fetch.more))),
+              Deferred.succeed(fetch.moreRead, undefined).pipe(
+                Effect.andThen(Deferred.await(fetch.error)),
+              ),
+            ).pipe(
+              Stream.mapEffect((part) => part),
+              Stream.encodeText,
+            ),
+            exitCode: Effect.map(Deferred.await(fetch.error), (text) =>
+              ChildProcessSpawner.ExitCode(text === "" ? 0 : 128),
+            ),
+          });
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const start = Effect.fnUntraced(function* (orLastFetched: boolean) {
+        const fiber = yield* driver
+          .fetchWorktreeBaseCommit({
+            cwd,
+            refName: initialBranch,
+            remote: { remoteName: "origin", branchName: initialBranch },
+            orLastFetched,
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const fetch = yield* Queue.take(fetches);
+        const print = (text: string) =>
+          Deferred.succeed(fetch.more, text).pipe(Effect.andThen(Deferred.await(fetch.moreRead)));
+        const end = (text: string) =>
+          print("").pipe(
+            Effect.andThen(Deferred.succeed(fetch.error, text)),
+            Effect.andThen(Fiber.join(fiber)),
+          );
+        return { fiber, print, end };
+      });
+
+      // Only a caller that can tell the user stops waiting, and only when Git has printed nothing.
+      const patient = yield* start(false);
+      prints = "remote: Enumerating objects: 5, done.\r";
+      const sending = yield* start(true);
+      prints = "";
+      const silent = yield* start(true);
+      yield* TestClock.adjust("25 seconds");
+      assert.containsSubset(yield* Fiber.join(silent.fiber), { ...base, lastFetched: {} });
+      assert.isUndefined(patient.fiber.pollUnsafe());
+      assert.isUndefined(sending.fiber.pollUnsafe());
+      assert.deepEqual(yield* patient.end(""), base);
+      assert.deepEqual(yield* sending.end(""), base);
+
+      // An answer still counts while the last fetched commit is looked up.
+      const lookingUp = yield* Queue.unbounded<void>();
+      const lookedUp = yield* Deferred.make<void>();
+      lookUp = Queue.offer(lookingUp, undefined).pipe(Effect.andThen(Deferred.await(lookedUp)));
+      const refused = yield* start(true);
+      const waking = yield* start(true);
+      const asleep = yield* start(true);
+      yield* TestClock.adjust("25 seconds");
+      yield* Effect.replicateEffect(Queue.take(lookingUp), 3);
+      assert.isNull(
+        yield* refused.end(`fatal: couldn't find remote ref refs/heads/${initialBranch}`),
+      );
+      yield* waking.print("remote: Enumerating objects: 5, done.\r");
+      yield* Deferred.succeed(lookedUp, undefined);
+      assert.containsSubset(yield* Fiber.join(asleep.fiber), { ...base, lastFetched: {} });
+      assert.isUndefined(waking.fiber.pollUnsafe());
+      assert.deepEqual(yield* waking.end(""), base);
+
+      prints = "remote: Enumerating objects: 5, done.\r";
+      const unreachable =
+        "fatal: unable to access 'https://example.test/r.git/': Could not resolve host: example.test";
+      const failure = (orLastFetched: boolean, text: string) =>
+        start(orLastFetched).pipe(
+          Effect.flatMap(({ end }) => Effect.flip(end(text))),
+          Effect.map((error) => error.detail),
+        );
+      assert.containsSubset(yield* (yield* start(true)).end(unreachable), {
+        ...base,
+        lastFetched: {},
+      });
+      assert.include(yield* failure(false, unreachable), "could not reach the remote");
+      assert.include(
+        yield* failure(true, "fatal: Authentication failed for 'https://example.test/r.git/'"),
+        "could not authenticate",
+      );
+      // The checkout would ask the remote again: for the files of a partial clone, for LFS files or
+      // for submodules.
+      yield* git(cwd, ["config", "remote.origin.promisor", "true"]);
+      assert.include(yield* failure(true, unreachable), "could not reach the remote");
+      yield* git(cwd, ["config", "--unset", "remote.origin.promisor"]);
+      for (const [file, text] of [
+        ["assets/.gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n"],
+        [".gitmodules", ""],
+      ] as const) {
+        yield* writeTextFile(cwd, file, text);
+        yield* git(cwd, ["add", file]);
+        yield* git(cwd, ["commit", "-m", file]);
+        // Another fetch can still bring this commit when the lookup has begun.
+        lookUp = driver
+          .execute({ operation: "test", cwd, args: ["update-ref", trackingRef, "HEAD"] })
+          .pipe(Effect.asVoid, Effect.orDie);
+        assert.include(yield* failure(true, unreachable), "could not reach the remote");
+        yield* git(cwd, ["update-ref", trackingRef, commitSha]);
+        yield* git(cwd, ["reset", "--hard", commitSha]);
+      }
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each([
   {
     name: "machine Git configuration",

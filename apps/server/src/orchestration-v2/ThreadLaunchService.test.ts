@@ -802,6 +802,49 @@ it.live("a custom generated branch name that is taken gets a free suffix", () =>
   ),
 );
 
+it.live("a launch without a network starts from the last fetched base and says so", () =>
+  withGitRepo("launch-offline-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const command = (cwd: string, args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-test", cwd, args })
+          .pipe(Effect.map(({ stdout }) => stdout.trim()));
+      // Nothing listens on port 1.
+      yield* command(repo, ["remote", "add", "origin", "http://127.0.0.1:1/repo.git"]);
+      yield* command(repo, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+      const lastFetched = yield* command(repo, ["rev-parse", "HEAD"]);
+      yield* command(repo, ["commit", "--allow-empty", "-m", "not on the remote"]);
+
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launch = (name: string) =>
+          launches
+            .launch(
+              launchInput({
+                command: `command:launch:${name}`,
+                thread: `thread:${name}`,
+                message: "Start",
+                workspace: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
+              }),
+            )
+            .pipe(Effect.flatMap(({ threadId }) => preparationSettled(threadId)));
+        const settled = yield* launch("offline");
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.equal(
+          yield* command(settled.thread.worktreePath!, ["rev-parse", "HEAD"]),
+          lastFetched,
+        );
+        const notice = settled.turnItems.find((item) => item.type === "system_notice");
+        assert.match(notice?.message ?? "", /the last fetched commit, .+ old\.$/);
+
+        // A second repository would have to be fetched next.
+        yield* command(repo, ["clone", repo, "api"]);
+        assert.equal((yield* launch("offline-with-api")).runs[0]?.status, "failed");
+      }).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: repo }).layer));
+    }),
+  ),
+);
+
 it.live("refuses a new worktree whose explicit branch already exists", () =>
   withGitRepo("launch-branch-exists-", ({ tmp, repo, git }) =>
     Effect.gen(function* () {

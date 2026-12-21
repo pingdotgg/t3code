@@ -133,6 +133,10 @@ const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 // Without these, curl waits on a dead HTTP(S) socket until the fetch timeout.
 const FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND = "1000";
 const FETCH_REMOTE_LOW_SPEED_SECONDS = "30";
+// By then a healthy fetch has ended or printed something. One that waits for the user, such as for a
+// touch that an SSH agent asks for, prints nothing and counts as silent. Must stay below
+// FETCH_REMOTE_LOW_SPEED_SECONDS: when curl gives up, Git prints that, and it would count as an answer.
+const REMOTE_SILENCE_LIMIT = Duration.seconds(25);
 const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 // On macOS, APFS serializes metadata writes in the kernel; checkout.workers=0 spawns one worker
 // per logical core and saturates the host on high-core Macs or concurrent worktree checkouts.
@@ -936,6 +940,17 @@ function checkoutFailureDetail(stderr: string): string {
     : "git checkout failed";
 }
 
+// Only for a network or a host that is down, not for a refused login or a missing repository.
+function isRemoteUnreachable(stderr: string): boolean {
+  return stderr
+    .split(/\r?\n/)
+    .some((line) =>
+      /^(?:(?:fatal: |ssh: )?Could not resolve host(?:name)?\b|fatal: unable to access .+: (?:Could not resolve (?:host|proxy)|Failed to connect|(?:Connection|Operation|SSL connection) time(?:d )?out)\b|ssh: connect to host \S+ port \d+: (?:(?:Connection|Operation) timed out|Connection refused|No route to host|Network is (?:unreachable|down))\b)/i.test(
+        line.trim(),
+      ),
+    );
+}
+
 // Fetch stderr can carry credentials; persist only fixed diagnoses or generic failures.
 function fetchFailureDetail(stderr: string): string | undefined {
   const lines = stderr.split(/\r?\n/).map((line) => line.trim());
@@ -948,13 +963,7 @@ function fetchFailureDetail(stderr: string): string | undefined {
   ) {
     return "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.";
   }
-  if (
-    lines.some((line) =>
-      /^(?:(?:fatal: |ssh: )?Could not resolve host(?:name)?\b|fatal: unable to access .+: (?:Could not resolve host|Failed to connect)\b|ssh: connect to host \S+ port \d+: (?:Connection timed out|Connection refused|Network is unreachable)\b)/i.test(
-        line,
-      ),
-    )
-  ) {
+  if (isRemoteUnreachable(stderr)) {
     return "Git could not reach the remote. Check the server's network connection and remote host, then retry.";
   }
   if (
@@ -10133,11 +10142,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   // Ask HEAD, because sparse patterns can leave .gitmodules out of the working tree.
-  const hasGitmodules = (repositoryPath: string) =>
+  const hasGitmodules = (repositoryPath: string, revision = "HEAD") =>
     runGitStdout("GitVcsDriver.findSubmodules", repositoryPath, [
       "ls-tree",
       "-z",
-      "HEAD",
+      revision,
       "--",
       ":/.gitmodules",
     ]).pipe(Effect.map((entry) => entry.length > 0));
@@ -10943,7 +10952,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     });
 
-  const fetchRemote = Effect.fn("fetchRemote")(function* (input: GitVcsDriver.GitFetchRemoteInput) {
+  const fetchRemote = Effect.fn("fetchRemote")(function* (
+    input: GitVcsDriver.GitFetchRemoteInput,
+    /** Runs for each line that Git prints while it fetches `refName`. */
+    onOutput?: Effect.Effect<void>,
+  ) {
     const args = ["fetch", "--quiet", "--", input.remoteName];
     const options = {
       env: yield* upstreamRefreshEnvironment,
@@ -10973,7 +10986,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...options,
           env,
           allowNonZeroExit: true,
-        });
+          ...(onOutput === undefined ? {} : { progress: { onStderrLine: () => onOutput } }),
+        }).pipe(
+          // Progress ends its lines with a bare CR, so an error after it would not start a line.
+          Effect.map((result) => ({ ...result, stderr: result.stderr.replaceAll("\r", "\n") })),
+        );
       return run(stallBoundedEnv).pipe(
         Effect.flatMap((result) => {
           if (result.exitCode === 0) return Effect.succeed(result);
@@ -11019,6 +11036,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const scopedArgs = [
       "fetch",
       "--quiet",
+      ...(onOutput === undefined ? [] : ["--progress"]),
       "--no-tags",
       "--",
       input.remoteName,
@@ -11037,6 +11055,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         cwd: input.cwd,
         args: scopedArgs,
       }),
+      ...(isRemoteUnreachable(result.stderr) ? { reason: "remote_unreachable" as const } : {}),
       detail: fetchFailureDetail(result.stderr) ?? options.fallbackErrorDetail,
       ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
       stdoutLength: result.stdout.length,
@@ -11106,16 +11125,90 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         : null;
     });
 
+  /** Gives the last fetched commit when the remote does not answer, if there is one to start from. */
+  const fetchRemoteOrLastFetched = Effect.fn("fetchRemoteOrLastFetched")(function* (input: {
+    readonly cwd: string;
+    readonly remoteName: string;
+    readonly refName: string;
+  }) {
+    const lastFetched = Effect.gen(function* () {
+      // The commit first: another fetch can move the ref between the checks.
+      const { stdout } = yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.fetchRemoteOrLastFetched",
+        input.cwd,
+        [
+          "log",
+          "-1",
+          "--no-show-signature",
+          "--format=%H%n%cr",
+          `refs/remotes/${input.refName}`,
+          "--",
+        ],
+      );
+      const [commitSha = "", committedAgo = ""] = stdout.trim().split("\n");
+      // The checkout would ask a remote that may be just as silent: for the files that a partial
+      // clone left out, for LFS files or for submodules. Exit code 1 means that nothing was found.
+      const finds = (args: readonly string[]) =>
+        executeGit("GitVcsDriver.fetchRemoteOrLastFetched.find", input.cwd, args, {
+          allowNonZeroExit: true,
+        }).pipe(Effect.map(({ exitCode }) => exitCode !== 1));
+      if (
+        (yield* finds([
+          "config",
+          "--get-regexp",
+          "^(extensions\\.partialclone|remote\\..+\\.(promisor|partialclonefilter))$",
+        ])) ||
+        (yield* finds([
+          "grep",
+          "-qF",
+          "filter=lfs",
+          commitSha,
+          "--",
+          ":(top,glob)**/.gitattributes",
+        ])) ||
+        (yield* hasGitmodules(input.cwd, commitSha))
+      ) {
+        return null;
+      }
+      return { commitSha, remoteRefName: input.refName, lastFetched: { committedAgo } };
+    }).pipe(Effect.orElseSucceed(() => null));
+    let answered = false;
+    // The fetch goes on during this lookup. An answer that comes in the meantime counts.
+    const lastFetchedWhenSilent = Effect.gen(function* () {
+      yield* Effect.sleep(REMOTE_SILENCE_LIMIT);
+      const commit = yield* lastFetched;
+      return commit === null || answered ? yield* Effect.never : commit;
+    });
+    return yield* fetchRemote(
+      input,
+      Effect.sync(() => {
+        answered = true;
+      }),
+    ).pipe(
+      Effect.raceFirst(lastFetchedWhenSilent),
+      Effect.catchIf(
+        (error) => error.reason === "remote_unreachable",
+        (error) =>
+          Effect.filterOrFail(
+            lastFetched,
+            (commit) => commit !== null,
+            () => error,
+          ),
+      ),
+    );
+  });
+
   const fetchWorktreeBaseCommit: GitVcsDriver.GitVcsDriver["Service"]["fetchWorktreeBaseCommit"] =
     Effect.fn("fetchWorktreeBaseCommit")(function* (input) {
       const target = input.remote ?? (yield* resolveWorktreeBaseRemote(input));
       if (target === null) return null;
       const { remoteName, branchName } = target;
       const remoteRefName = `${remoteName}/${branchName}`;
+      const fetch = input.orLastFetched === true ? fetchRemoteOrLastFetched : fetchRemote;
+      const fetched = yield* fetch({ cwd: input.cwd, remoteName, refName: remoteRefName });
+      if (typeof fetched !== "boolean") return fetched;
       // A missing remote branch can leave a stale tracking ref; never resolve it.
-      if (!(yield* fetchRemote({ cwd: input.cwd, remoteName, refName: remoteRefName }))) {
-        return null;
-      }
+      if (!fetched) return null;
       const resolved = yield* executeGit(
         "GitVcsDriver.fetchWorktreeBaseCommit",
         input.cwd,

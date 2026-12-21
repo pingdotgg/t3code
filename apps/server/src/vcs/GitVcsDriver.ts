@@ -344,6 +344,11 @@ export interface GitFetchWorktreeBaseCommitInput {
   refName: string;
 }
 
+export interface GitWorktreeBaseCommit extends GitResolveRemoteTrackingCommitResult {
+  /** Set when the remote did not answer, so this commit is what an earlier fetch left. */
+  readonly lastFetched?: { readonly committedAgo: string };
+}
+
 export interface GitCreateBranchInput {
   readonly cwd: string;
   readonly branch: string;
@@ -584,11 +589,16 @@ export class GitVcsDriver extends Context.Service<
     ) => Effect.Effect<GitWorktreeBaseRemote | null, GitCommandError>;
     /**
      * Fetches the configured upstream, explicit remote ref, or origin; null uses the local base.
-     * A caller that already ran `resolveWorktreeBaseRemote` passes its result as `remote`.
+     * A caller that already ran `resolveWorktreeBaseRemote` passes its result as `remote`. With
+     * `orLastFetched`, a remote that does not answer gives the last fetched commit instead of an
+     * error, except in a partial clone, with LFS or with submodules. The caller must tell the user.
      */
     readonly fetchWorktreeBaseCommit: (
-      input: GitFetchWorktreeBaseCommitInput & { readonly remote?: GitWorktreeBaseRemote },
-    ) => Effect.Effect<GitResolveRemoteTrackingCommitResult | null, GitCommandError>;
+      input: GitFetchWorktreeBaseCommitInput & {
+        readonly remote?: GitWorktreeBaseRemote;
+        readonly orLastFetched?: boolean;
+      },
+    ) => Effect.Effect<GitWorktreeBaseCommit | null, GitCommandError>;
     readonly fetchRemoteBranch: (
       input: GitFetchRemoteBranchInput,
     ) => Effect.Effect<void, GitCommandError>;

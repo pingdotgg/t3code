@@ -337,13 +337,13 @@ export class ThreadLaunchService extends Context.Service<
 
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
 
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 function failureDetail(error: unknown): string {
   if (isThreadLaunchError(error)) {
-    const cause = error.cause;
-    const detail = cause instanceof Error ? cause.message : String(cause);
-    return `Workspace preparation failed during ${error.operation.replaceAll("-", " ")}: ${detail}`;
+    return `Workspace preparation failed during ${error.operation.replaceAll("-", " ")}: ${errorMessage(error.cause)}`;
   }
-  return `Workspace preparation failed: ${error instanceof Error ? error.message : String(error)}`;
+  return `Workspace preparation failed: ${errorMessage(error)}`;
 }
 
 const make = Effect.gen(function* () {
@@ -423,9 +423,12 @@ const make = Effect.gen(function* () {
       ? { askedByAgent: { threadId: message?.senderThreadId } }
       : {};
 
-  const recordBranchRenameFailure = Effect.fn("ThreadLaunchService.recordBranchRenameFailure")(
-    function* (threadId: ThreadId, runId: RunId, branch: string, cause: Cause.Cause<unknown>) {
-      const error = Cause.squash(cause);
+  const recordNotice = Effect.fn("ThreadLaunchService.recordNotice")(
+    function* (
+      threadId: ThreadId,
+      runId: RunId,
+      notice: { readonly signal: string; readonly title: string; readonly message: string },
+    ) {
       const now = yield* DateTime.now;
       yield* eventSink.write({
         events: [
@@ -436,7 +439,7 @@ const make = Effect.gen(function* () {
             runId,
             occurredAt: now,
             payload: {
-              id: ids.derive.runSignalTurnItem({ runId, signal: "branch-rename" }),
+              id: ids.derive.runSignalTurnItem({ runId, signal: notice.signal }),
               threadId,
               runId,
               nodeId: null,
@@ -447,20 +450,18 @@ const make = Effect.gen(function* () {
               // EventSink allocates the real position, after the run's existing items.
               ordinal: 0,
               status: "completed",
-              title: "Branch not renamed",
+              title: notice.title,
               startedAt: now,
               completedAt: now,
               updatedAt: now,
               type: "system_notice",
-              message: `Could not rename the worktree branch, so it stays ${branch}. ${error instanceof Error ? error.message : String(error)}`,
+              message: notice.message,
             },
           },
         ],
       });
     },
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Could not record the branch rename failure", { cause }),
-    ),
+    Effect.catchCause((cause) => Effect.logWarning("Could not record a launch notice", { cause })),
   );
 
   const readReceipt = (input: ThreadLaunchInput, commandId: CommandId) =>
@@ -712,6 +713,7 @@ const make = Effect.gen(function* () {
     let setupTerminalId: string | null = null;
     let workspaceRecorded = false;
     let workspaceReleased = false;
+    let staleBase: string | null = null;
     // Stop background renames before forgetting worktrees; completed renames record them again.
     let branchRename: Fiber.Fiber<unknown> | null = null;
     let stopBranchName: Effect.Effect<void> = Effect.void;
@@ -849,15 +851,29 @@ const make = Effect.gen(function* () {
               cwd: project.workspaceRoot,
               refName: input.workspaceStrategy.baseRef,
               remote,
+              // Not without a run, which has no timeline to say so in, and not with further
+              // repositories, whose fetches would follow.
+              orLastFetched: runId !== null && taskPlan === null,
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
           if (remoteBase !== null) {
             startRef = remoteBase.commitSha;
             baseRefName = `refs/remotes/${remoteBase.remoteRefName}`;
             fetchedBase = true;
+            if (remoteBase.lastFetched !== undefined) {
+              const age = remoteBase.lastFetched.committedAgo.replace(/ago$/, "old");
+              staleBase = `The remote did not answer in time. Started from the last fetched commit, ${age}.`;
+            }
           }
         }
-        if (shouldFetch) yield* setupTracker.stageStatus(threadId, "fetch", "done");
+        if (staleBase !== null) {
+          yield* setupTracker.stageStatus(
+            threadId,
+            "fetch",
+            "warning",
+            "the remote did not answer in time, starting from the last fetched commit",
+          );
+        } else if (shouldFetch) yield* setupTracker.stageStatus(threadId, "fetch", "done");
         // `:/text` bases are commit searches, not refs; `hasCommit` treats the appended
         // `^{commit}` as part of the pattern (same guard as checkWorktreeBase).
         const recordedBaseResolves =
@@ -1068,6 +1084,14 @@ const make = Effect.gen(function* () {
             ),
             Effect.uninterruptible,
           );
+        // A retry keeps this worktree and does not fetch again, so say it now.
+        if (staleBase !== null && runId !== null) {
+          yield* recordNotice(threadId, runId, {
+            signal: "stale-base",
+            title: "Started from an older base",
+            message: staleBase,
+          });
+        }
       } else {
         workspaceRecorded = true;
       }
@@ -1180,7 +1204,11 @@ const make = Effect.gen(function* () {
               Effect.andThen(
                 runId === null || Cause.hasInterruptsOnly(cause)
                   ? Effect.void
-                  : recordBranchRenameFailure(threadId, runId, oldBranch, cause),
+                  : recordNotice(threadId, runId, {
+                      signal: "branch-rename",
+                      title: "Branch not renamed",
+                      message: `Could not rename the worktree branch, so it stays ${oldBranch}. ${errorMessage(Cause.squash(cause))}`,
+                    }),
               ),
             ),
           ),
