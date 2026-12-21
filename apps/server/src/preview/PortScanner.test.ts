@@ -118,7 +118,6 @@ const layerLsofScanner = (input: {
   readonly pid: () => number;
   readonly fetch: typeof globalThis.fetch;
   readonly stdout?: () => string;
-  readonly fails?: () => boolean;
   readonly backgroundPolicy?: Layer.Layer<BackgroundPolicy.BackgroundPolicy>;
 }) =>
   PortScanner.layer.pipe(
@@ -127,25 +126,17 @@ const layerLsofScanner = (input: {
         input.backgroundPolicy ?? layerForeground,
         layerNoProc,
         Layer.succeed(ProcessRunner.ProcessRunner, {
-          run: (run) =>
-            input.fails?.()
-              ? Effect.fail(
-                  new ProcessRunner.ProcessTimeoutError({
-                    command: run.command,
-                    argumentCount: run.args.length,
-                    timeoutMs: 5_000,
-                  }),
-                )
-              : Effect.succeed({
-                  stdout: input.stdout?.() ?? `p${input.pid()}\ncnode\nn*:${LSOF_TEST_PORT}\n`,
-                  stderr: "",
-                  code: null,
-                  timedOut: false,
-                  stdoutTruncated: false,
-                  stderrTruncated: false,
-                  stdoutInvalidUtf8: false,
-                  stderrInvalidUtf8: false,
-                }),
+          run: () =>
+            Effect.succeed({
+              stdout: input.stdout?.() ?? `p${input.pid()}\ncnode\nn*:${LSOF_TEST_PORT}\n`,
+              stderr: "",
+              code: null,
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            }),
         }),
         Layer.succeed(HostProcess.Platform, "linux"),
         FetchHttpClient.layer.pipe(
@@ -293,12 +284,17 @@ effectIt.effect("lists a new owned listener once it outlives a poll", () => {
   const testRunner = listener(1235, LSOF_TEST_PORT + 1);
   let stdout = devServer;
   let lsofFails = false;
-  const layer = layerLsofScanner({
-    pid: () => 1234,
-    fetch: globalThis.fetch,
-    stdout: () => stdout,
-    fails: () => lsofFails,
-  });
+  const layer = layerProbeFailure((input) =>
+    lsofFails
+      ? Effect.fail(
+          new ProcessRunner.ProcessTimeoutError({
+            command: input.command,
+            argumentCount: input.args.length,
+            timeoutMs: 5_000,
+          }),
+        )
+      : Effect.succeed(processOutput(stdout)),
+  );
   const ports = (servers: ReadonlyArray<DiscoveredLocalServer>) =>
     servers.map((server) => server.port);
 
@@ -801,7 +797,6 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
       .pipe(Effect.match({ onFailure: (error) => error.reason, onSuccess: () => null }));
     expect(signal).not.toHaveBeenCalled();
     expect(result).toBe("not-found");
-    yield* TestClock.adjust(Duration.seconds(3));
     expect(yield* scanner.scan()).toMatchObject([{ pid: 5000, port: 8765 }]);
     yield* scanner.stopServer({ pid: 5000, port: 8765 });
     expect(signal).toHaveBeenCalledExactlyOnceWith(5300, "SIGTERM");
@@ -946,10 +941,13 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       exitDuringLsof = undefined;
       lsofStdout = agentListener;
       expect(yield* scanner.scan()).toEqual([]);
-      yield* TestClock.adjust(Duration.seconds(3));
-      expect(yield* scanner.scan()).toMatchObject([
-        { port: agentPort, agent: { threadId: "thread-agent" } },
+      // A configured server can be stopped before automatic discovery lists it.
+      const url = `http://localhost:${agentPort}/`;
+      expect(yield* scanner.scan([url])).toMatchObject([
+        { port: agentPort, agent: { threadId: "thread-agent" }, url },
       ]);
+      yield* scanner.stopServer({ pid: 4242, port: agentPort });
+      expect(signal).toHaveBeenCalledTimes(2);
     }).pipe(Effect.provide(layer), Effect.provideService(PortScanner.ProcessGroupSignaler, signal));
   },
 );

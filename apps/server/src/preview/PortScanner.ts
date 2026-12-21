@@ -1186,25 +1186,19 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       if (probe.isWeb) configured.set(group.configuredKey, { ...group.server, url: group.url });
     }
     yield* Ref.set(webProbeCacheRef, nextCache);
-    let discovered = servers?.filter(isOwned) ?? [];
     // A failed listener read cannot establish when listeners first appeared.
+    const discovered: DiscoveredLocalServer[] = [];
     if (servers !== null) {
       const known = yield* Ref.get(listenerFirstSeenRef);
-      const firstSeen = new Map(
-        discovered.map((server) => {
-          const key = settleKey(server);
-          return [
-            key,
-            known === null ? Number.NEGATIVE_INFINITY : (known.get(key) ?? completedAtMillis),
-          ] as const;
-        }),
-      );
+      const firstSeen = new Map<string, number>();
+      for (const server of servers) {
+        if (!isOwned(server)) continue;
+        const key = settleKey(server);
+        const since = known === null ? Number.NEGATIVE_INFINITY : (known.get(key) ?? nowMillis);
+        firstSeen.set(key, since);
+        if (nowMillis - since >= LISTENER_MIN_AGE_MS) discovered.push(server);
+      }
       yield* Ref.set(listenerFirstSeenRef, firstSeen);
-      discovered = discovered.filter(
-        (server) =>
-          completedAtMillis - (firstSeen.get(settleKey(server)) ?? completedAtMillis) >=
-          LISTENER_MIN_AGE_MS,
-      );
     }
     return { discovered, configured } satisfies WebProbeSnapshot;
   });
@@ -1343,6 +1337,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         requestedAgentScan !== completedAgentScan ||
         [...(yield* Ref.get(agentThreadsRef)).values()].some((threadId) => threadId !== null));
     if (terminalOwners.size === 0 && configuredUrls.length === 0 && !agentsPossible) {
+      yield* Ref.set(listenerFirstSeenRef, new Map());
       return { discovered: [], configured: new Map() } satisfies WebProbeSnapshot;
     }
     const request = requestedAgentScan;
@@ -1480,30 +1475,31 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   yield* Effect.forkScoped(scheduledPoll.pipe(Effect.forever, withoutParentSpan));
 
   const acquireRetention = Effect.fn("PortDiscovery.retain")(function* () {
-    const wasIdle = yield* Ref.modify(stateRef, (state) => {
-      if (state.retainCount === 0) retained.openUnsafe();
-      return [state.retainCount === 0, { ...state, retainCount: state.retainCount + 1 }];
-    });
-    if (wasIdle) {
-      yield* scanSemaphore.withPermits(1)(Ref.set(listenerFirstSeenRef, null));
-      yield* pollTick();
-    }
-  });
-
-  const releaseRetention = Effect.gen(function* () {
-    const idle = yield* Ref.modify(stateRef, (state) => {
-      const retainCount = Math.max(0, state.retainCount - 1);
-      if (retainCount === 0) retained.closeUnsafe();
-      return [retainCount === 0, { ...state, retainCount }];
-    });
-    if (!idle) return;
-    yield* scanSemaphore.withPermits(1)(
+    const wasIdle = yield* scanSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        yield* Ref.set(listenerFirstSeenRef, null);
-        yield* clearOwnerCaches;
+        const idle = yield* Ref.modify(stateRef, (state) => {
+          if (state.retainCount === 0) retained.openUnsafe();
+          return [state.retainCount === 0, { ...state, retainCount: state.retainCount + 1 }];
+        });
+        if (idle) yield* Ref.set(listenerFirstSeenRef, null);
+        return idle;
       }),
     );
+    if (wasIdle) yield* pollTick();
   });
+
+  const releaseRetention = scanSemaphore.withPermits(1)(
+    Effect.gen(function* () {
+      const idle = yield* Ref.modify(stateRef, (state) => {
+        const retainCount = Math.max(0, state.retainCount - 1);
+        if (retainCount === 0) retained.closeUnsafe();
+        return [retainCount === 0, { ...state, retainCount }];
+      });
+      if (!idle) return;
+      yield* Ref.set(listenerFirstSeenRef, null);
+      yield* clearOwnerCaches;
+    }),
+  );
 
   const retain: PortDiscovery["Service"]["retain"] = Effect.acquireRelease(
     acquireRetention(),
@@ -1668,24 +1664,30 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     if (hostPlatform === "win32") {
       return yield* new PreviewStopLocalServerError({ reason: "unsupported" });
     }
-    // A socket can outlive its cached owner. Wait for any in-flight scan before invalidating
-    // that owner, so the /proc fallback confirms who holds it before a signal is sent.
-    yield* scanSemaphore.withPermits(1)(
-      Ref.update(
-        socketOwnersRef,
-        (owners) => new Map([...owners].filter(([, owner]) => owner.pid !== input.pid)),
-      ),
-    );
-    // The pid comes from a client, so only a server this scan attributes to a thread is signaled,
-    // from its environment as read now.
-    yield* Ref.update(agentThreadsRef, (threads) => {
-      const next = new Map(threads);
-      next.delete(input.pid);
-      return next;
-    });
-    requestedAgentScan += 1;
-    const listed = (yield* scanOnce()).some(
-      (server) => server.pid === input.pid && server.port === input.port && isOwned(server),
+    // Configured URLs can show immediately. Validate ownership against fresh listeners, not
+    // the list filtered for display. A socket can also outlive its cached owner.
+    const listed = yield* scanSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        if (!listenerDiscovery) return false;
+        yield* Ref.update(
+          socketOwnersRef,
+          (owners) => new Map([...owners].filter(([, owner]) => owner.pid !== input.pid)),
+        );
+        yield* Ref.update(agentThreadsRef, (threads) => {
+          const next = new Map(threads);
+          next.delete(input.pid);
+          return next;
+        });
+        const terminalOwners = terminalOwnersOf(yield* Ref.get(stateRef));
+        requestedAgentScan += 1;
+        const request = requestedAgentScan;
+        const { listeners } = yield* scanUnixListeners((pids) =>
+          withAgentOwners(terminalOwners, pids, request),
+        );
+        return listeners?.some(
+          (server) => server.pid === input.pid && server.port === input.port && isOwned(server),
+        );
+      }),
     );
     if (!listed) return yield* new PreviewStopLocalServerError({ reason: "not-found" });
     const table = yield* readProcessTable;
