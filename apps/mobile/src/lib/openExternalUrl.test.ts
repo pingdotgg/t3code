@@ -1,6 +1,7 @@
 import { Linking } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { normalizeNativeMarkdownUrl } from "./markdownLinks";
 import { tryOpenExternalUrl, tryOpenWebLink } from "./openExternalUrl";
 
 vi.mock("react-native", () => ({
@@ -45,5 +46,17 @@ describe("tryOpenWebLink", () => {
       await expect(tryOpenWebLink(url, "pull-request")).resolves.toBe(false);
     }
     expect(openURL).toHaveBeenCalledTimes(3);
+  });
+
+  it("opens a protocol-relative markdown link over HTTPS once normalized", async () => {
+    openURL.mockResolvedValue(undefined);
+    const href = "//cdn.example.com/shot.png";
+
+    await expect(tryOpenWebLink(href, "markdown-link")).resolves.toBe(false);
+    await expect(tryOpenWebLink(normalizeNativeMarkdownUrl(href), "markdown-link")).resolves.toBe(
+      true,
+    );
+
+    expect(openURL).toHaveBeenCalledWith("https://cdn.example.com/shot.png");
   });
 });
