@@ -71,7 +71,7 @@ export function useCompactBeforeSend(
     /** Whether sending `text` now compacts first; checked at the exact send time. */
     compactsOnSend: (text: string): boolean =>
       tokens !== null &&
-      !keepFullHistory &&
+      !appAtomRegistry.get(keepFullHistoryAtom(composerKey)) &&
       tokensFor(
         appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef)),
         inputs,
