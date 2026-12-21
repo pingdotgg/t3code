@@ -2736,7 +2736,18 @@ describe("orphan worktree reports", () => {
     (location) =>
       runCleanupTest(
         Effect.gen(function* () {
-          const fixture = yield* cleanupFixture();
+          const fs = yield* FileSystem.FileSystem;
+          const statFibers = new Map<string, number>();
+          const fixture = yield* cleanupFixture().pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              lstat: (target) =>
+                Effect.flatMap(Effect.fiberId, (fiber) => {
+                  statFibers.set(target, fiber);
+                  return fs.lstat(target);
+                }),
+            }),
+          );
           fixture.setThreads([]);
           const orphan = `${fixture.config.worktreesDir}/${location === "nested" ? "repository/" : ""}orphan`;
           yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "orphan", orphan]);
@@ -2748,6 +2759,22 @@ describe("orphan worktree reports", () => {
             ),
             (name) => allocatedBytes(fixture.fs, `${orphan}/${name}`),
           );
+          const built: Array<string> = [];
+          if (location === "direct") {
+            // Wider than one walk window, with a hardlink pair that frees nothing.
+            for (let index = 0; index < 30; index++) {
+              const directory = `${orphan}/build/chunk-${index}`;
+              yield* fixture.fs.makeDirectory(directory, { recursive: true });
+              for (let file = 0; file < 8; file++) {
+                const target = `${directory}/${file}.js`;
+                yield* fixture.fs.writeFileString(target, "x".repeat(file * 900));
+                sizes.push(yield* allocatedBytes(fixture.fs, target));
+                built.push(target);
+              }
+            }
+            yield* fixture.fs.writeFileString(`${orphan}/build/shared`, "shared");
+            yield* fixture.fs.link(`${orphan}/build/shared`, `${orphan}/build/shared-link`);
+          }
           const outside = yield* fixture.fs.makeTempDirectoryScoped();
           yield* fixture.fs.writeFileString(`${outside}/external`, "outside data");
           yield* fixture.fs.symlink(outside, `${orphan}/linked-directory`);
@@ -2768,11 +2795,54 @@ describe("orphan worktree reports", () => {
             },
           ]);
           expect(report.bytesFreed).toBe(0);
+          if (location === "direct") {
+            const root = yield* fs.realPath(orphan);
+            const fibers = built.map((target) => statFibers.get(target.replace(orphan, root)));
+            expect(fibers.every((fiber) => fiber !== undefined)).toBe(true);
+            // A few shared workers per window stat these, rather than a fiber per file.
+            expect(new Set(fibers).size, "distinct fibers statting the built files").toBeLessThan(
+              built.length / 4,
+            );
+          }
           expect(yield* fixture.fs.readFileString(`${orphan}/tracked.txt`)).toBe("original\n");
           expect(yield* fixture.fs.readFileString(`${outside}/external`)).toBe("outside data");
           expect(
             (yield* fixture.command(orphan, ["rev-parse", "--is-inside-work-tree"])).stdout.trim(),
           ).toBe("true");
+        }),
+      ),
+  );
+
+  // Node's callback realpath lstats every ancestor, once per directory of a large node_modules.
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "checks walked directories with one native realpath each",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const resolved: Array<string> = [];
+          const fixture = yield* cleanupFixture().pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              realPath: (target) => {
+                resolved.push(target);
+                return fs.realPath(target);
+              },
+            }),
+          );
+          fixture.setThreads([]);
+          const orphan = `${fixture.config.worktreesDir}/orphan`;
+          yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "orphan", orphan]);
+          for (let index = 0; index < 20; index++)
+            yield* fs.makeDirectory(`${orphan}/node_modules/pkg-${index}/lib`, { recursive: true });
+          yield* fs.utimes(orphan, 1, 1);
+          const root = yield* fs.realPath(orphan);
+          const { entries } = yield* fixture.service.runNow;
+          expect(entries).toMatchObject([{ path: orphan, bytes: expect.any(Number) }]);
+          expect(
+            resolved.filter((target) => target.startsWith(`${root}/`)),
+            "walked directories resolved through the realPath adapter",
+          ).toEqual([]);
         }),
       ),
   );
