@@ -122,6 +122,24 @@ describe("splitPullRequestBody", () => {
     const cellOnly = [...table, ...video, "[^a]: First"].join("\n");
     expect(renderFootnotes(splitPullRequestBody(cellOnly).at(-1)!).text).toContain("First");
 
+    // A body made solely of one HTML media table still stubs and numbers footnotes in its cells.
+    const tableOnly = [
+      ...table,
+      "https://example.com/after.mp4\n\nAfter[^b]\n\n[^a]: First\n\n[^b]: Second",
+      "",
+      "</td></tr>",
+      "</table>",
+    ].join("\n");
+    const tableOnlySegments = splitPullRequestBody(tableOnly);
+    const tableOnlyRow = tableOnlySegments[0]?.kind === "table" ? tableOnlySegments[0].rows[0] : [];
+    expect(renderFootnotes(tableOnlyRow![0]!.segments[0]!).anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+    ]);
+    expect(renderFootnotes(tableOnlyRow![1]!.segments[1]!).anchors).toEqual([
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
+    ]);
+    expect(renderFootnotes(tableOnlySegments.at(-1)!).text).toMatch(/First.*Second/su);
+
     // GitHub reads a cell with no blank lines as raw HTML, so it cites nothing.
     const raw = ["<table>", "<tr><td>Before[^a]</td><td>", "", ...video, "Then[^a] and[^b]."];
     const rawCell = splitPullRequestBody(
