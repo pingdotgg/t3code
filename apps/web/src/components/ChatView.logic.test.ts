@@ -1251,6 +1251,19 @@ describe("resolveWorktreeSetupProgress", () => {
     ).toBe(false);
   });
 
+  it("does not report worktree setup while a No project thread's Scratch folder is prepared", () => {
+    expect(
+      resolveWorktreeSetupProgress({
+        threadId,
+        localPreparing: false,
+        runStatus: "preparing",
+        runWorkspacePreparation: { type: "existing_worktree", worktreePath: "/scratch/thread" },
+        latest: null,
+        held: null,
+      }).isPreparingWorktree,
+    ).toBe(false);
+  });
+
   it("reports worktree setup while a worktree launch prepares its run", () => {
     expect(
       resolveWorktreeSetupProgress({

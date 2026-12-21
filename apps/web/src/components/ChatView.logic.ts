@@ -376,10 +376,8 @@ export function resolveWorktreeSetupProgress(input: {
     snapshot,
     isPreparingWorktree:
       input.localPreparing ||
-      // Every first send defers its start; a root launch has no folder to prepare.
-      (input.runStatus === "preparing" &&
-        input.runWorkspacePreparation !== undefined &&
-        input.runWorkspacePreparation.type !== "root") ||
+      // Every first send defers its start; only a launch that creates a worktree has one to set up.
+      (input.runStatus === "preparing" && input.runWorkspacePreparation?.type === "worktree") ||
       (snapshot?.phase === "running" && !worktreeSetupAgentStarted(snapshot)),
   };
 }

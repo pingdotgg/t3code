@@ -100,21 +100,28 @@ describe("mobile worktree setup handoff", () => {
 });
 
 describe("runPreparesWorkspace", () => {
-  it("counts only a preparing run with a workspace to prepare", () => {
+  it("counts only a preparing run that creates a worktree", () => {
     expect(
       runPreparesWorkspace({ status: "preparing", workspacePreparation: { type: "root" } }),
     ).toBe(false);
     expect(runPreparesWorkspace({ status: "preparing" })).toBe(false);
+    // A No project thread's own Scratch folder is not a worktree to set up.
     expect(
       runPreparesWorkspace({
         status: "preparing",
         workspacePreparation: { type: "existing_worktree", worktreePath: "/managed/thread" },
       }),
+    ).toBe(false);
+    expect(
+      runPreparesWorkspace({
+        status: "preparing",
+        workspacePreparation: { type: "worktree", baseRef: "main" },
+      }),
     ).toBe(true);
     expect(
       runPreparesWorkspace({
         status: "starting",
-        workspacePreparation: { type: "existing_worktree", worktreePath: "/managed/thread" },
+        workspacePreparation: { type: "worktree", baseRef: "main" },
       }),
     ).toBe(false);
   });

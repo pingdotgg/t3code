@@ -52,15 +52,15 @@ function worktreeSetupSettledAfter(
   return snapshot.endedAt !== null && Date.parse(snapshot.endedAt) > sent;
 }
 
-/** Every first send defers its start; only a run with a non-root workspace has one to prepare. */
+/**
+ * Every first send defers its start; only a run that creates a worktree has one to set up.
+ * A root launch and an existing folder (a No project thread's own Scratch folder) have none, and a
+ * reused worktree reports its setup through its snapshot instead.
+ */
 export function runPreparesWorkspace(
   run: Pick<OrchestrationV2Run, "status" | "workspacePreparation">,
 ): boolean {
-  return (
-    run.status === "preparing" &&
-    run.workspacePreparation !== undefined &&
-    run.workspacePreparation.type !== "root"
-  );
+  return run.status === "preparing" && run.workspacePreparation?.type === "worktree";
 }
 
 export function worktreeSetupAgentStarted(snapshot: WorktreeSetupSnapshot): boolean {
