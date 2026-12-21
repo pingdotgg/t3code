@@ -74,14 +74,21 @@ const layerNoProc = FileSystem.layerNoop({});
 
 const layerForeground = makeBackgroundPolicy(Effect.succeed(true));
 
-const layerScanner = PortScanner.layer.pipe(Layer.provide(layerForeground));
+// The /proc/net/tcp fixtures list their own sockets under uid 1000.
+const layerScannerAs = (userId: number | undefined) =>
+  PortScanner.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerForeground, Layer.succeed(HostProcess.UserId, userId))),
+  );
+
+const layerScanner = layerScannerAs(1000);
 
 const layerProbeFailure = (
   run: ProcessRunner.ProcessRunner["Service"]["run"],
   fetch: typeof globalThis.fetch = globalThis.fetch,
   fileSystem: Layer.Layer<FileSystem.FileSystem> = layerNoProc,
+  userId: number | undefined = 1000,
 ) =>
-  layerScanner.pipe(
+  layerScannerAs(userId).pipe(
     Layer.provide(
       Layer.mergeAll(
         fileSystem,
@@ -404,10 +411,15 @@ effectIt.effect(
       ]);
       yield* scanner.scan();
       expect(lsofSpawns).toBe(0);
-      expect(fdWalks).toEqual(["77", "4242", "77", "4242"]);
+      expect(fdWalks, "foreign-uid listeners walk /proc fds").toEqual(["77", "4242"]);
+      procFiles["/proc/net/tcp"] += `\n${PROC_NET_TCP.split("\n")[1]!}`
+        .replace("223D", "1389")
+        .replace("5001", "5008");
       yield* scanner.scan();
       yield* scanner.scan();
-      expect(fdWalks).toEqual(["77", "4242", "77", "4242", "77", "4242"]);
+      yield* scanner.scan();
+      yield* scanner.scan();
+      expect(fdWalks).toEqual(["77", "4242", "77", "4242", "77", "4242", "77", "4242"]);
       procFds["77"]!["6"] = "socket:[5006]";
       procFiles["/proc/net/tcp6"] =
         PROC_NET_TCP6 + PROC_NET_TCP.split("\n")[1]!.replace("5001", "5006");
@@ -443,31 +455,48 @@ effectIt.effect(
 effectIt.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   "walks a large real Linux process table for socket owners off the event loop",
   () => {
-    let fdReadLinks = 0;
-    const fileSystem = Layer.effect(
-      FileSystem.FileSystem,
-      Effect.map(Effect.service(FileSystem.FileSystem), (real) =>
-        FileSystem.FileSystem.of({
-          ...real,
-          // Small hosts are padded with absent pids so the large-table path always runs.
-          readDirectory: (path, options) =>
-            real
-              .readDirectory(path, options)
-              .pipe(
-                Effect.map((entries) =>
-                  path === "/proc"
-                    ? [...entries, ...Array.from({ length: 200 }, (_, i) => String(99_999_000 + i))]
-                    : entries,
-                ),
-              ),
-          readLink: (path) => {
-            if (/^\/proc\/\d+\/fd\//.test(path)) fdReadLinks += 1;
-            return real.readLink(path);
-          },
-        }),
-      ),
-    ).pipe(Layer.provide(NodeServices.layer));
-    const layer = layerProbeFailure(() => lsofNotInstalled, globalThis.fetch, fileSystem);
+    // Only this process is real; absent pids size the table around the worker threshold.
+    const scanWithProcessTable = (absentPids: number, port: number) => {
+      let fdReadLinks = 0;
+      const fileSystem = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(Effect.service(FileSystem.FileSystem), (real) =>
+          FileSystem.FileSystem.of({
+            ...real,
+            readDirectory: (path, options) =>
+              path === "/proc"
+                ? Effect.succeed([
+                    String(process.pid),
+                    ...Array.from({ length: absentPids }, (_, i) => String(99_999_000 + i)),
+                  ])
+                : real.readDirectory(path, options),
+            readLink: (path) => {
+              if (/^\/proc\/\d+\/fd\//.test(path)) fdReadLinks += 1;
+              return real.readLink(path);
+            },
+          }),
+        ),
+      ).pipe(Layer.provide(NodeServices.layer));
+      return Effect.gen(function* () {
+        const scanner = yield* ownedScanner([process.pid]);
+        const servers = yield* scanner.scan();
+        return {
+          owner: servers
+            .filter((server) => server.port === port)
+            .map(({ pid, processName }) => ({ pid, processName })),
+          fdReadLinks,
+        };
+      }).pipe(
+        Effect.provide(
+          layerProbeFailure(
+            () => lsofNotInstalled,
+            globalThis.fetch,
+            fileSystem,
+            process.getuid?.(),
+          ),
+        ),
+      );
+    };
     return Effect.gen(function* () {
       const port = yield* Effect.acquireRelease(
         Effect.promise(
@@ -483,11 +512,13 @@ effectIt.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         ({ server }) =>
           Effect.promise(() => new Promise<void>((done) => server.close(() => done()))),
       ).pipe(Effect.map(({ port }) => port));
-      const scanner = yield* ownedScanner([process.pid]);
-      const servers = yield* scanner.scan();
-      expect(servers.find((server) => server.port === port)?.pid).toBe(process.pid);
-      expect(fdReadLinks, "per-descriptor readLink jobs on the event loop").toBe(0);
-    }).pipe(Effect.scoped, Effect.provide(layer));
+      const inWorker = yield* scanWithProcessTable(127, port);
+      const onEventLoop = yield* scanWithProcessTable(126, port);
+      expect(inWorker.owner).toEqual([{ pid: process.pid, processName: expect.any(String) }]);
+      expect(inWorker.owner).toEqual(onEventLoop.owner);
+      expect(onEventLoop.fdReadLinks).toBeGreaterThan(0);
+      expect(inWorker.fdReadLinks, "per-descriptor readLink jobs on the event loop").toBe(0);
+    }).pipe(Effect.scoped);
   },
 );
 
@@ -506,7 +537,8 @@ effectIt.effect.each([
   let lsofSpawns = 0;
   let procWalks = 0;
   const missing = FileSystem.makeNoop({});
-  const layer = layerScanner.pipe(
+  // As root, the other user's sshd socket (uid 0) is walked too, so the budget runs out.
+  const layer = layerScannerAs(mode === "fd-budget-no-lsof" ? 0 : 1000).pipe(
     Layer.provide(
       Layer.mergeAll(
         FileSystem.layerNoop({
