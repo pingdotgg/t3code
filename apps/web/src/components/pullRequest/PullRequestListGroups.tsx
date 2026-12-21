@@ -2,7 +2,7 @@ import type { EnvironmentId, PullRequestAction } from "@t3tools/contracts";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { EyeIcon, LayersIcon, PenLineIcon, UsersIcon, type LucideIcon } from "lucide-react";
 import { useMessages } from "gt-react";
-import { Fragment, useRef, useState, type RefCallback } from "react";
+import { Fragment, useDeferredValue, useRef, useState, type RefCallback } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
@@ -31,6 +31,17 @@ const RICH_ROW_MARGIN = "480px";
 // A row the user is using keeps its full content even when scrolled away.
 const ENGAGED_ROW_SELECTOR =
   '[data-pull-request-action-pending="true"], [data-popup-open], [aria-expanded="true"]';
+
+function firstPaintGroups<Group extends { entries: ReadonlyArray<unknown> }>(
+  groups: ReadonlyArray<Group>,
+): ReadonlyArray<Group> {
+  let left = RICH_LEADING_ROWS;
+  return groups.flatMap((group) => {
+    const entries = group.entries.slice(0, left);
+    left -= entries.length;
+    return entries.length === 0 ? [] : [{ ...group, entries }];
+  });
+}
 
 function rowEngaged(row: Element) {
   return row.contains(document.activeElement) || row.querySelector(ENGAGED_ROW_SELECTOR) !== null;
@@ -165,6 +176,10 @@ export function PullRequestListGroups({
   sweepingKeys: ReadonlySet<string>;
   onCloseSweepStart: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
 }) {
+  // Painting the always-full leading rows before the dormant rest keeps a cached open from
+  // blocking its first paint on the whole list.
+  const shownGroups = useDeferredValue(groups, firstPaintGroups(groups));
+  const counts = new Map(groups.map((group) => [group.key, group.entries.length]));
   const { windowed, near, listRef, observeRow } = useNearRows();
   // Every row takes this as its ref, so a new identity would detach and reattach them all.
   const rowRef = useStableCallback((row: HTMLDivElement) => {
@@ -177,7 +192,7 @@ export function PullRequestListGroups({
   });
   const groupOffsets: number[] = [];
   let rowCount = 0;
-  for (const group of groups) {
+  for (const group of shownGroups) {
     groupOffsets.push(rowCount);
     rowCount += group.entries.length;
   }
@@ -187,10 +202,13 @@ export function PullRequestListGroups({
         ref={listRef}
         className={cn("space-y-3", sweepingKeys.size > 0 && "**:pointer-events-none")}
       >
-        {groups.map((group, groupIndex) => (
+        {shownGroups.map((group, groupIndex) => (
           <div key={group.key}>
             {group.label ? (
-              <PullRequestGroupHeader group={group} count={group.entries.length} />
+              <PullRequestGroupHeader
+                group={group}
+                count={counts.get(group.key) ?? group.entries.length}
+              />
             ) : null}
             {group.entries.map((entry, index) => {
               const entryKey = pullRequestEntryKey(entry);
