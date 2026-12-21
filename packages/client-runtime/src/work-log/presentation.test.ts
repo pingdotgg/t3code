@@ -78,6 +78,15 @@ describe("liveThoughtLine", () => {
   ])("keeps only the label of a markdown link in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
+
+  it.each([
+    ["هل الخطأ في المحلل؟ سأتحقق من الملف.", "هل الخطأ في المحلل؟"],
+    ["میں فائل دیکھ رہا ہوں۔ پھر ٹیسٹ چلاؤں گا۔", "میں فائل دیکھ رہا ہوں۔"],
+    ["मैं फ़ाइल देख रहा हूँ। फिर टेस्ट चलाऊँगा।", "मैं फ़ाइल देख रहा हूँ।"],
+    [`मैं फ़ाइल देख रहा हूँ॥ फिर टेस्ट।\n\n${"आगे। ".repeat(20)}`, "मैं फ़ाइल देख रहा हूँ॥"],
+  ])("stops at a non-Latin sentence end in %j", (thought, expected) => {
+    expect(liveThoughtLine(thought)).toBe(expected);
+  });
 });
 
 function commandItem(
