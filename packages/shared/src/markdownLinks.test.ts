@@ -109,6 +109,8 @@ describe("inlineCodeFilePathCandidate", () => {
     ["$HOME/.zshrc", null],
     ["$XDG_CONFIG_HOME/app/config.toml", null],
     ["routes/$threadId.tsx", "routes/$threadId.tsx"],
+    ["config/.caf\u00e9", "config/.caf\u00e9"],
+    ["config/.cafe\u0301", "config/.cafe\u0301"],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
@@ -617,9 +619,15 @@ describe("resolveMarkdownFileLinkTarget", () => {
 
   it("matches nested dotfiles and positioned dotfiles or build files in inline code", () => {
     expect(
-      ["apps/web/.env", "config/.gitignore", ".gitignore:3", "Makefile:3", "Pipfile:3"].filter(
-        (span) => !INLINE_CODE_FILE_LINK_REGEX.test(span),
-      ),
+      [
+        "apps/web/.env",
+        "config/.gitignore",
+        "config/.cafe\u0301",
+        ".gitignore:3",
+        ".cafe\u0301:3",
+        "Makefile:3",
+        "Pipfile:3",
+      ].filter((span) => !INLINE_CODE_FILE_LINK_REGEX.test(span)),
     ).toEqual([]);
   });
 });
