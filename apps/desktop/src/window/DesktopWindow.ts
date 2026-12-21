@@ -274,6 +274,11 @@ function windowBoundsEqual(
   );
 }
 
+type MainWindowState = {
+  readonly bounds: DesktopAppSettings.DesktopWindowBounds;
+  readonly isMaximized: boolean;
+};
+
 export function resolveInitialMainWindowBounds(
   persistedBounds: DesktopAppSettings.DesktopWindowBounds | null,
   displays: readonly DisplayBounds[],
@@ -285,6 +290,25 @@ export function resolveInitialMainWindowBounds(
     return persistedBounds;
   }
   return DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE;
+}
+
+export function resolveRestoredMainWindowState(
+  preMinimizeState: MainWindowState,
+  currentBounds: DisplayBounds,
+  displays: readonly DisplayBounds[],
+): MainWindowState | null {
+  const previousDisplay = displayMatching(preMinimizeState.bounds, displays);
+  if (
+    previousDisplay === undefined ||
+    !windowFitsWithinDisplay(preMinimizeState.bounds, previousDisplay)
+  ) {
+    return null;
+  }
+  const currentDisplay = displayMatching(currentBounds, displays);
+  if (currentDisplay !== undefined && windowBoundsEqual(currentDisplay, previousDisplay)) {
+    return null;
+  }
+  return preMinimizeState;
 }
 
 function buildConnectingSplashDataUrl(
@@ -558,10 +582,10 @@ export const make = Effect.gen(function* () {
     let boundsPersistFiber: Fiber.Fiber<void, never> | undefined;
     let pendingBoundsPersistFiber: Fiber.Fiber<void, never> | undefined;
     let boundsPersistenceEnabled = persistedBounds === null || restoredPersistedBounds;
-    let lastPersistableState: {
-      readonly bounds: DesktopAppSettings.DesktopWindowBounds;
-      readonly isMaximized: boolean;
-    } | null = null;
+    let lastPersistableState: MainWindowState | null = restoredPersistedBounds
+      ? { bounds: persistedBounds, isMaximized: persistedSettings.mainWindowMaximized }
+      : null;
+    let minimizedWindowState: MainWindowState | null = null;
     const readPersistableState = () => {
       if (window.isDestroyed()) {
         return null;
@@ -1051,8 +1075,49 @@ export const make = Effect.gen(function* () {
         window.isMinimized() || !window.isVisible(),
       );
     };
-    window.on("minimize", sendHiddenState);
-    window.on("restore", sendHiddenState);
+    // On Windows, restoring a hidden-titlebar window from minimized can drop it onto the primary
+    // display; move it back to its pre-minimize display when that display is still connected.
+    const restorePreMinimizeDisplay = () => {
+      const preMinimizeState = minimizedWindowState;
+      minimizedWindowState = null;
+      if (
+        preMinimizeState === null ||
+        window.isDestroyed() ||
+        window.isMinimized() ||
+        window.isFullScreen()
+      ) {
+        return;
+      }
+      const targetState = resolveRestoredMainWindowState(
+        preMinimizeState,
+        window.getBounds(),
+        readDisplayBoundsOrEmpty(),
+      );
+      if (targetState === null) {
+        return;
+      }
+      if (targetState.isMaximized) {
+        if (window.isMaximized()) {
+          window.unmaximize();
+        }
+        window.setBounds(targetState.bounds);
+        window.maximize();
+        return;
+      }
+      window.setBounds(targetState.bounds);
+    };
+    window.on("minimize", () => {
+      if (environment.platform === "win32") {
+        minimizedWindowState = readPersistableState();
+      }
+      sendHiddenState();
+    });
+    window.on("restore", () => {
+      if (environment.platform === "win32") {
+        restorePreMinimizeDisplay();
+      }
+      sendHiddenState();
+    });
     window.on("hide", sendHiddenState);
     window.on("show", sendHiddenState);
 
