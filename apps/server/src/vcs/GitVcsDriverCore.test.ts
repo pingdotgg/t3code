@@ -876,6 +876,8 @@ it.effect("reads ordinary current branches for ref lists and reviews without sta
 it.effect("asks Git for the current branch when HEAD is not an ordinary loose branch", () =>
   Effect.scoped(
     Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
       const { driver, headReads } = yield* countHeadReads;
       const cwd = yield* makeTmpDir();
       const { initialBranch } = yield* initRepoWithCommit(cwd);
@@ -910,6 +912,23 @@ it.effect("asks Git for the current branch when HEAD is not an ordinary loose br
         );
         assert.strictEqual(headReads.count, 2, state.name);
       }
+
+      // A repository created later between the cached root and a subdirectory owns the subdirectory.
+      const outer = yield* makeTmpDir();
+      yield* commitInitialRepo(outer, ["-b", "outer"]);
+      const nested = path.join(outer, "nested");
+      yield* fs.makeDirectory(nested);
+      const currentAt = Effect.gen(function* () {
+        const listed = yield* driver.listRefs({ cwd: nested });
+        const preview = yield* driver.getReviewDiffPreview({ cwd: nested });
+        return [
+          listed.refs.find((ref) => ref.current)?.name,
+          preview.sources.find((source) => source.kind === "branch-range")?.headRef,
+        ];
+      });
+      assert.deepStrictEqual(yield* currentAt, ["outer", "outer"]);
+      yield* commitInitialRepo(nested, ["-b", "inner"]);
+      assert.deepStrictEqual(yield* currentAt, ["inner", "inner"]);
     }),
   ).pipe(Effect.provide(layerTest)),
 );

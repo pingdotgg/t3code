@@ -3163,6 +3163,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (gitDir === null || physicalCwd === null || worktreeRoot === null) return undefined;
       // The cached layout belongs to the directory the cwd resolved to when it was read.
       if ((yield* fileSystem.realPath(cwd)) !== physicalCwd) return undefined;
+      // Below the root, a repository created later in between owns the cwd; only Git sees it.
+      if (path.relative(worktreeRoot, physicalCwd) !== "") return undefined;
       if ((yield* fileSystem.stat(physicalCwd)).type !== "Directory") return undefined;
       const dotGit = path.join(worktreeRoot, ".git");
       const dotGitType = (yield* fileSystem.lstat(dotGit)).type;
