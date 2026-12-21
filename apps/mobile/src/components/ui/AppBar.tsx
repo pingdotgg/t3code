@@ -133,17 +133,20 @@ export function AppBar(props: AppBarProps) {
     (search.compactToolbar ?? !layout.usesSplitView) &&
     usesNativeMailSearchToolbar;
   const trailingMenus = compactSearch ? (menus?.slice(1) ?? []) : (menus ?? []);
+  const titleItems = props.titleMenu?.items ?? [];
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
-  // and a Live Activity pushes them down further. More than one tool shares one menu there.
+  // and a Live Activity pushes them down further. A title menu makes UIKit overflow the tools
+  // before it truncates the title, so a phone bar with one folds too, title actions included.
   const groupTrailing =
-    usesNativeWorkspaceColumns &&
-    isDuoDevice(deviceType) &&
     props.onClose === undefined &&
-    (props.actions?.length ?? 0) + trailingMenus.length > 1;
+    (props.actions?.length ?? 0) + trailingMenus.length > 1 &&
+    ((usesNativeWorkspaceColumns && isDuoDevice(deviceType)) ||
+      (!layout.usesSplitView && titleItems.length > 0));
   const actions = groupTrailing ? [] : (props.actions ?? []);
   const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
-    ? [appBarMoreMenu(gt`More actions`, props.actions ?? [], trailingMenus)]
+    ? [appBarMoreMenu(gt`More actions`, props.actions ?? [], trailingMenus, titleItems)]
     : trailingMenus;
+  const visibleTitleItems = groupTrailing ? [] : titleItems;
   // Where the mail toolbar isn't used, the Duo keeps search at the bottom of the pane like its
   // workspace lists; elsewhere inline search is a button in the bar.
   const duoBottomSearch =
@@ -153,7 +156,7 @@ export function AppBar(props: AppBarProps) {
     isDuoDevice(deviceType);
   if (props.embedded || props.sheet) return null;
   const { title, subtitle } =
-    props.titleMenu?.items.length && !groupTrailing
+    props.titleMenu && visibleTitleItems.length
       ? iosThreadMenuTitle(
           props.title,
           props.subtitle ?? "",
@@ -178,8 +181,8 @@ export function AppBar(props: AppBarProps) {
           ...(props.guardBack !== undefined ? { gestureEnabled: !props.guardBack } : undefined),
           title,
           ...(props.titleMenu ? { headerTitleStyle: THREAD_TITLE_STYLE } : undefined),
-          headerTitleMenu: props.titleMenu?.items.length
-            ? titleMenu(props.titleMenu.items, headerId)
+          headerTitleMenu: visibleTitleItems.length
+            ? titleMenu(visibleTitleItems, headerId)
             : undefined,
           unstable_headerSubtitle: subtitle || undefined,
           // Always set, so a header that drops the accent goes back to the system style.

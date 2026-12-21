@@ -18,6 +18,7 @@ import { ScreenHeaderButton } from "./ScreenHeaderButton.android";
 import { Button } from "./Button";
 import { SearchField } from "./SearchField";
 import { findAppBarMenuItem, menuActionsFromAppBarItems } from "./menuActionItems";
+import { appBarMoreMenu } from "./appBarMoreMenu";
 import type { AppBarMenuItem, AppBarProps, AppBarSearch } from "./AppBar.types";
 import { useHasWorkspaceAppBar, WorkspaceAppBar } from "./WorkspaceAppBar.android";
 
@@ -90,6 +91,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const inWorkspace = useHasWorkspaceAppBar();
   const sidebarToggle = useSidebarToggle();
   const closeInspector = use(InspectorCloseContext);
+  const { layout } = useAdaptiveWorkspaceLayout();
   // A bottom sheet owns the pull at its top, so refresh needs a button there.
   const inBottomSheet = use(BottomSheetContext);
   const inline = search?.mode === "inline";
@@ -155,7 +157,18 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     );
   }
 
-  const titleMenu = props.titleMenu?.items;
+  const titleItems = props.titleMenu?.items ?? [];
+  // As on iOS, a phone bar with a title menu folds its tools and title actions into one menu.
+  const groupTrailing =
+    props.onClose === undefined &&
+    !layout.usesSplitView &&
+    titleItems.length > 0 &&
+    (actions?.length ?? 0) + (props.menus?.length ?? 0) > 1;
+  const titleMenu = groupTrailing ? undefined : titleItems;
+  const toolActions = groupTrailing ? [] : actions;
+  const menus = groupTrailing
+    ? [appBarMoreMenu(gt`More actions`, actions ?? [], props.menus ?? [], titleItems)]
+    : props.menus;
   const titleContent = titleMenu?.length ? (
     <AndroidAnchoredMenu
       // The popup retains its submenu until the available actions or their date change.
@@ -187,7 +200,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   ) : (
     props.titleContent
   );
-  const menuView = props.menus?.map((menu) => (
+  const menuView = menus?.map((menu) => (
     <AndroidAnchoredMenu
       key={menu.title}
       actions={menuActionsFromAppBarItems(menu.items)}
@@ -258,9 +271,9 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
                 icon: "magnifyingglass",
                 onPress: openSearch,
               },
-              ...(actions ?? []),
+              ...(toolActions ?? []),
             ]
-          : actions
+          : toolActions
       }
       trailing={
         menuView?.length || props.trailing || props.confirm || closeInspector ? (
