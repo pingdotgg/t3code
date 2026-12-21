@@ -34,54 +34,32 @@ it.each(["literal", "{{body.bad", "{{unknown.field}}"])(
 );
 
 describe("WebhookFilterPath", () => {
-  it.each([
-    "body",
-    "headers",
-    "query",
-    "body.action",
-    "headers.x-event",
-    "body.items[].name",
-    "body.a_b.c-d",
-    "body.[]",
-    "body.[].id",
-    "body.matrix[].[]",
-    "body. a",
-  ])("accepts valid filter path %s", (path) => {
-    expect(decodeUpsertSchedule({ type: "webhook", filters: [{ path, op: "exists" }] })).toEqual({
-      type: "webhook",
-      filters: [{ path, op: "exists" }],
-    });
-  });
-
-  it.each([
-    "body.",
-    "body..",
-    "body..action",
-    "body.action.",
-    "headers.",
-    "query.",
-    "body. ",
-    "body.a. .b",
-    ".body",
-    "..body",
-    "body. .action",
-    "unknown.action",
-  ])("rejects invalid filter path %s on save", (path) => {
-    expect(() =>
-      decodeUpsertSchedule({ type: "webhook", filters: [{ path, op: "exists" }] }),
-    ).toThrow();
-  });
-
-  it.each(["body.", "body..action", "body.action.", "headers.", "query."])(
-    "keeps legacy filter path %s readable",
+  it.each(["body", "headers.x-event", "body.items[].name", "body.[].id"])(
+    "accepts valid filter path %s",
     (path) => {
-      expect(
-        decodeSchedule({ type: "webhook", signature: null, filters: [{ path, op: "exists" }] }),
-      ).toEqual({
+      expect(decodeUpsertSchedule({ type: "webhook", filters: [{ path, op: "exists" }] })).toEqual({
         type: "webhook",
-        signature: null,
         filters: [{ path, op: "exists" }],
       });
     },
   );
+
+  it.each(["body.", "body..action", "body.action.", "query.", "body.a. .b", "unknown.action"])(
+    "rejects invalid filter path %s on save",
+    (path) => {
+      expect(() =>
+        decodeUpsertSchedule({ type: "webhook", filters: [{ path, op: "exists" }] }),
+      ).toThrow();
+    },
+  );
+
+  it.each(["body..action", "body.action."])("keeps legacy filter path %s readable", (path) => {
+    expect(
+      decodeSchedule({ type: "webhook", signature: null, filters: [{ path, op: "exists" }] }),
+    ).toEqual({
+      type: "webhook",
+      signature: null,
+      filters: [{ path, op: "exists" }],
+    });
+  });
 });

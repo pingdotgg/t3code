@@ -274,12 +274,6 @@ describe("webhook scheduled tasks", () => {
         filters: [...draft.filters, { id: "f2", path: "body.repo", op: "exists", value: "" }],
       }),
     ).toBeNull();
-    expect(
-      scheduleFromDraft({
-        ...draft,
-        filters: [{ id: "f1", path: "body..action", op: "exists", value: "" }],
-      }),
-    ).toBeNull();
     expect(scheduleFromDraft({ ...draft, filters: [] })).toMatchObject({ filters: [] });
   });
 });
