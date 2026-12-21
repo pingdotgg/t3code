@@ -1,4 +1,6 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -19,6 +21,32 @@ const LOCKED_RENAME_RETRY_DELAY = "100 millis";
 const CHUNK_WRITE_LENGTH = 1 << 20;
 
 export const ATOMIC_WRITE_TEMP_PREFIX = "t3-write-";
+const STALE_ATOMIC_WRITE_DIRECTORY_MS = 60 * 60 * 1000;
+
+// Removes abandoned atomic-write temp folders idle past the threshold so active writes survive.
+export const sweepStaleAtomicWriteDirectories = Effect.fn(
+  "atomicWrite.sweepStaleAtomicWriteDirectories",
+)(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const staleBeforeMs = (yield* Clock.currentTimeMillis) - STALE_ATOMIC_WRITE_DIRECTORY_MS;
+  let deleted = 0;
+  for (const name of yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []))) {
+    if (!name.startsWith(ATOMIC_WRITE_TEMP_PREFIX)) continue;
+    const tempPath = path.join(directory, name);
+    const removed = yield* fs.lstat(tempPath).pipe(
+      Effect.flatMap((info) => {
+        const mtimeMs = Option.getOrUndefined(info.mtime)?.getTime();
+        return info.type === "Directory" && mtimeMs !== undefined && mtimeMs <= staleBeforeMs
+          ? fs.remove(tempPath, { recursive: true }).pipe(Effect.as(true))
+          : Effect.succeed(false);
+      }),
+      Effect.orElseSucceed(() => false),
+    );
+    if (removed) deleted += 1;
+  }
+  return { deleted };
+});
 
 // Saves keep the replaced file's mode and create new files owner-only; chmod, since the umask narrows an open mode.
 const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
@@ -44,6 +72,12 @@ export const writeFileStringAtomically = (input: {
       const targetDirectory = path.dirname(targetPath);
 
       yield* fs.makeDirectory(targetDirectory, { recursive: true });
+      // Registered before acquireRelease so LIFO runs this sweep after our temp folder is gone.
+      yield* Effect.addFinalizer((exit) =>
+        Exit.isSuccess(exit)
+          ? sweepStaleAtomicWriteDirectories(targetDirectory).pipe(Effect.asVoid)
+          : Effect.void,
+      );
       // Cleanup failure must not fail a write that already landed.
       const tempDirectory = yield* Effect.acquireRelease(
         fs.makeTempDirectory({
