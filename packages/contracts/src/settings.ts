@@ -1,4 +1,5 @@
 import { ReadAloudPreference } from "./readAloud.ts";
+import { TANDEM_MEMORY_DEFAULT } from "./desktopControl.ts";
 import { WorkspaceProfile } from "./workspaceProfile.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -1627,6 +1628,12 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("")),
     secretSetting,
   ),
+  /** Shares what Tandem threads learn about this Mac with later ones. Off until the owner turns it on. */
+  tandemMemoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Markdown that agents read at their first look each turn; see TANDEM_MEMORY_DEFAULT. */
+  tandemMemory: Schema.String.pipe(
+    Schema.withDecodingDefault(Effect.succeed(TANDEM_MEMORY_DEFAULT)),
+  ),
   /**
    * The vision model that looks and clicks for `desktop_step`; null leaves the tool off. A model
    * API from Settings > Providers. See docs/internals/20_tandem-planner-actor.md.
@@ -2490,6 +2497,8 @@ export const ServerSettingsPatch = Schema.Struct({
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
+  tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
+  tandemMemory: Schema.optionalKey(Schema.String),
   desktopControlActorModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   desktopControlPlannerModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),

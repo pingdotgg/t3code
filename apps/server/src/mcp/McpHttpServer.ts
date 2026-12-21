@@ -104,6 +104,7 @@ import {
 } from "./toolkits/desktop/tools.ts";
 import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
 import * as DesktopControl from "../desktopControl/DesktopControl.ts";
+import * as TandemMemory from "../desktopControl/TandemMemory.ts";
 import * as DesktopActor from "../desktopControl/Actor.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -380,6 +381,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows: settings.workflowsEnabled,
       threadGroups: settings.threadGroupsEnabled,
       bots: settings.botsEnabled,
+      tandemMemory: settings.tandemMemoryEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
     })),
     Effect.orElseSucceed(() => ({
@@ -387,6 +389,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows: false,
       threadGroups: false,
       bots: false,
+      tandemMemory: false,
       tandemActor: false,
     })),
   );
@@ -512,7 +515,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { agentFeedback, workflows, threadGroups, bots, tandemActor } = yield* settingsFlags;
+    const { agentFeedback, workflows, threadGroups, bots, tandemMemory, tandemActor } =
+      yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
     }
@@ -531,6 +535,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows,
       threadGroups,
       bots,
+      tandemMemory,
       tandemActor,
       origin,
       ...(forge === undefined ? {} : { forge }),
@@ -1146,6 +1151,7 @@ const isDesktopControlError = Schema.is(DesktopControlError);
 
 const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")(function* () {
   const desktop = yield* DesktopControl.DesktopControl;
+  const memory = yield* TandemMemory.TandemMemory;
   const bots = yield* BotThreads.BotThreads;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const built = yield* decodeAsAdvertised(DesktopObserveToolkit);
@@ -1158,6 +1164,7 @@ const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")
     (effect) =>
       effect.pipe(
         Effect.provideService(DesktopControl.DesktopControl, desktop),
+        Effect.provideService(TandemMemory.TandemMemory, memory),
         Effect.provideService(BotThreads.BotThreads, bots),
         Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
       ),
@@ -1817,7 +1824,11 @@ const layerDesktopToolkit = Layer.unwrap(
           toolkitRegistration(DesktopActToolkit, DesktopHandlers.layerAct),
           toolkitRegistration(DesktopStepToolkit, DesktopHandlers.layerStep),
           imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
-        ).pipe(Layer.provide(Layer.merge(DesktopControl.layer, DesktopActor.layer)))
+        ).pipe(
+          Layer.provide(
+            Layer.mergeAll(DesktopControl.layer, TandemMemory.layer, DesktopActor.layer),
+          ),
+        )
       : Layer.empty,
   ),
 );

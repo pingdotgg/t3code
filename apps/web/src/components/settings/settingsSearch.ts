@@ -737,6 +737,14 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "tandem-memory",
+    title: msg("Tandem memory"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem memory remember learn notes mac apps shortcuts agents")],
+  },
+  {
     id: "tandem-actor-model",
     title: msg("Actor model"),
     to: "/settings/labs",
