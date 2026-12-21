@@ -1,7 +1,7 @@
 import { getMessages, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
 
@@ -14,6 +14,7 @@ import { npmReleaseAtom } from "~/state/npmRelease";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { isOfficialDesktopReleaseRepository } from "../desktopUpdate.logic";
 import {
   getProviderUpdateRunOutcome,
   type ProviderUpdateRunOutcome,
@@ -32,6 +33,7 @@ import {
   machineProviderFailure,
   resolveFleetTargetVersion,
   runUpdateEverything,
+  shouldLookUpFleetRegistryRelease,
   type UpdateRunMachine,
 } from "./updateEverything.logic";
 import {
@@ -87,14 +89,16 @@ export function useUpdateEverything(
     canMaintain: canUpdateServer(sessionStates[index]!),
     updateState: updateStates[index]!,
   }));
-  // Servers follow the registry only when this app updates in the same run, so they never move
-  // ahead of it. Preview builds have no registry track. A managed fleet can install from an update
-  // mirror that trails the registry, so it keeps the version this app found.
   const registry = useAtomValue(
-    lookUpNewest &&
-      localUpdateVersion !== null &&
-      cliReleaseChannelOf(APP_VERSION) !== "preview" &&
-      machines.every((machine) => machine.serverConfig?.managedPolicy === undefined)
+    shouldLookUpFleetRegistryRelease({
+      lookUpNewest,
+      localUpdateVersion,
+      appVersion: APP_VERSION,
+      hasManagedPolicy: machines.some(
+        (machine) => machine.serverConfig?.managedPolicy !== undefined,
+      ),
+      officialReleaseRepository: isOfficialDesktopReleaseRepository(),
+    })
       ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))
       : noRegistryLookupAtom,
   );

@@ -21,14 +21,24 @@ function isValidRepositorySegment(value: string | undefined): value is string {
   );
 }
 
-function desktopReleaseRepositoryUrl(repository: string | undefined): string {
+function resolveDesktopReleaseRepository(repository: string | undefined): string {
   const configuredRepository = repository?.trim() ?? "";
   const [owner, name, ...extra] = configuredRepository.split("/");
-  const releaseRepository =
-    isValidRepositorySegment(owner) && isValidRepositorySegment(name) && extra.length === 0
-      ? configuredRepository
-      : DEFAULT_DESKTOP_RELEASE_REPOSITORY;
-  return `https://github.com/${releaseRepository}/releases`;
+  return isValidRepositorySegment(owner) && isValidRepositorySegment(name) && extra.length === 0
+    ? configuredRepository
+    : DEFAULT_DESKTOP_RELEASE_REPOSITORY;
+}
+
+function desktopReleaseRepositoryUrl(repository: string | undefined): string {
+  return `https://github.com/${resolveDesktopReleaseRepository(repository)}/releases`;
+}
+
+export function isOfficialDesktopReleaseRepository(
+  repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
+): boolean {
+  return (
+    resolveDesktopReleaseRepository(repository).toLowerCase() === DEFAULT_DESKTOP_RELEASE_REPOSITORY
+  );
 }
 
 /** The download RPC can beat the updater's downloadedVersion event; fall back to the requested version. */

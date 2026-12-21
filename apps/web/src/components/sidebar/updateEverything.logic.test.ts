@@ -16,6 +16,7 @@ import {
   resolveFleetTargetVersion,
   resolveRestoredRetry,
   runUpdateEverything,
+  shouldLookUpFleetRegistryRelease,
   type UpdateEverythingMachine,
   type UpdateRunMachine,
 } from "./updateEverything.logic";
@@ -66,6 +67,28 @@ function withoutDesktopControl(base: UpdateEverythingMachine): UpdateEverythingM
     },
   };
 }
+
+describe("shouldLookUpFleetRegistryRelease", () => {
+  const base = {
+    lookUpNewest: true,
+    localUpdateVersion: "0.1.18-nightly.20261221.9007",
+    appVersion: "0.1.17-nightly.20261221.9006",
+    hasManagedPolicy: false,
+    officialReleaseRepository: true,
+  };
+
+  it("skips npm registry lookups for custom desktop release repositories", () => {
+    expect(shouldLookUpFleetRegistryRelease(base)).toBe(true);
+    expect(shouldLookUpFleetRegistryRelease({ ...base, officialReleaseRepository: false })).toBe(
+      false,
+    );
+    expect(shouldLookUpFleetRegistryRelease({ ...base, hasManagedPolicy: true })).toBe(false);
+    expect(shouldLookUpFleetRegistryRelease({ ...base, localUpdateVersion: null })).toBe(false);
+    expect(
+      shouldLookUpFleetRegistryRelease({ ...base, appVersion: "0.1.18-preview.20261221.1" }),
+    ).toBe(false);
+  });
+});
 
 describe("resolveFleetTargetVersion", () => {
   it("moves servers to a newer release on this app's track only", () => {
