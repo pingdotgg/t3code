@@ -536,6 +536,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("keeps the rest of settings.json when one provider instance id is too long", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const tooLongId = "claude_exadev_previous_45791_9344bace_e469_46fe_83aa_c88ed88d4a8d";
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          addProjectBaseDirectory: "~/Development",
+          providerInstances: {
+            claude_work: { driver: "claudeAgent", displayName: "Claude Work", config: {} },
+            [tooLongId]: { driver: "claudeAgent", displayName: "Old", config: {} },
+          },
+        }),
+      );
+
+      const settings = yield* serverSettings.getSettings;
+
+      assert.equal(settings.addProjectBaseDirectory, "~/Development");
+      assert.equal(
+        settings.providerInstances[ProviderInstanceId.make("claude_work")]?.displayName,
+        "Claude Work",
+      );
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("reads settings secrets once per settings change", () => {
     let reads = 0;
     const layerSecret = Layer.effect(
