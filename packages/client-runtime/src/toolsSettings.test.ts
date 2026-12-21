@@ -8,9 +8,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { isAgentMcpServerInT3 } from "./toolsSettings.ts";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
-const agentServer = (name: string): AgentMcpServer => ({
+const agentServer = (
+  name: string,
+  serverTransport: AgentMcpServer["transport"] = transport,
+): AgentMcpServer => ({
   name,
-  transport,
+  transport: serverTransport,
   valuesToEnter: [],
   dropped: [],
   sources: [],
@@ -32,5 +35,138 @@ describe("isAgentMcpServerInT3", () => {
         }),
       ).toBe(false);
     }
+  });
+
+  it("matches HTTP header names case-insensitively while checking values and count", () => {
+    const http = (headers: Extract<McpServerConfig["transport"], { type: "http" }>["headers"]) => ({
+      type: "http" as const,
+      url: transport.url,
+      headers,
+    });
+    const server = agentServer(
+      "tracker",
+      http([
+        { name: "Authorization", value: "", sensitive: true },
+        { name: "X-API-Key", value: "${API_KEY}", sensitive: false },
+      ]),
+    );
+    expect(
+      isAgentMcpServerInT3(server, {
+        tracker: {
+          enabled: true,
+          transport: http([
+            { name: "authorization", value: "", sensitive: true, valueRedacted: true },
+            { name: "x-api-key", value: "${API_KEY}", sensitive: false },
+          ]),
+        },
+      }),
+    ).toBe(true);
+    expect(
+      isAgentMcpServerInT3(server, {
+        tracker: {
+          enabled: true,
+          transport: http([
+            { name: "authorization", value: "", sensitive: true, valueRedacted: true },
+            { name: "x-api-key", value: "${OTHER_KEY}", sensitive: false },
+          ]),
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isAgentMcpServerInT3(server, {
+        tracker: {
+          enabled: true,
+          transport: http([
+            { name: "authorization", value: "", sensitive: true, valueRedacted: true },
+            { name: "Authorization", value: "", sensitive: true, valueRedacted: true },
+            { name: "x-api-key", value: "${API_KEY}", sensitive: false },
+          ]),
+        },
+      }),
+    ).toBe(false);
+    const dupOneTwo = http([
+      { name: "X", value: "one", sensitive: false },
+      { name: "x", value: "two", sensitive: false },
+    ]);
+    const dupOneOne = http([
+      { name: "x", value: "one", sensitive: false },
+      { name: "X", value: "one", sensitive: false },
+    ]);
+    expect(
+      isAgentMcpServerInT3(agentServer("dup", dupOneOne), {
+        dup: { enabled: true, transport: dupOneTwo },
+      }),
+    ).toBe(false);
+    expect(
+      isAgentMcpServerInT3(agentServer("dup", dupOneTwo), {
+        dup: { enabled: true, transport: dupOneOne },
+      }),
+    ).toBe(false);
+    const sensitiveOrder = agentServer(
+      "mix",
+      http([
+        { name: "X", value: "", sensitive: true },
+        { name: "x", value: "two", sensitive: false },
+      ]),
+    );
+    expect(
+      isAgentMcpServerInT3(sensitiveOrder, {
+        mix: { enabled: true, transport: dupOneTwo },
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps stdio env variable names case-sensitive", () => {
+    const server = agentServer("local", {
+      type: "stdio",
+      command: "node",
+      args: ["server.js"],
+      env: [{ name: "API_KEY", value: "${API_KEY}", sensitive: false }],
+    });
+    const secretServer = agentServer("local", {
+      type: "stdio",
+      command: "node",
+      args: ["server.js"],
+      env: [{ name: "API_KEY", value: "", sensitive: true }],
+    });
+    expect(
+      isAgentMcpServerInT3(server, {
+        local: {
+          enabled: true,
+          transport: {
+            type: "stdio",
+            command: "node",
+            args: ["server.js"],
+            env: [{ name: "api_key", value: "${API_KEY}", sensitive: false }],
+          },
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isAgentMcpServerInT3(secretServer, {
+        local: {
+          enabled: true,
+          transport: {
+            type: "stdio",
+            command: "node",
+            args: ["server.js"],
+            env: [{ name: "api_key", value: "", sensitive: true, valueRedacted: true }],
+          },
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isAgentMcpServerInT3(server, {
+        local: {
+          enabled: true,
+          transport: {
+            type: "stdio",
+            command: "node",
+            args: ["server.js"],
+            env: [{ name: "API_KEY", value: "${API_KEY}", sensitive: false }],
+          },
+        },
+      }),
+    ).toBe(true);
   });
 });
