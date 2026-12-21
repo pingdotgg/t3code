@@ -44,6 +44,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeMuseAdapterV2, type MuseAdapterV2Options } from "./adapter.ts";
+import { MUSE_TEST_LAYER } from "./fakeMuseHost.ts";
+import { makeMuse, openMuse, startTurn } from "./adapter.testkit.ts";
 
 const testLayer = Layer.mergeAll(
   NodeServices.layer,
@@ -2161,5 +2163,57 @@ describe("MuseAdapterV2", () => {
       assert.strictEqual(child.subagent.status, "failed");
       assert.strictEqual(child.subagent.result, "budget_exhausted");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "settles an unlaunched subagent without childSessionId as failed when its turn completes",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { nativeId, turn } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/started", {
+          turnId: nativeId,
+          item: {
+            itemId: "failed-spawn-subagent",
+            kind: "subagent",
+            revision: 1,
+            status: "inProgress",
+            turnId: nativeId,
+            subagentId: "subagent-57",
+            objective: "Failed spawn task",
+          },
+        });
+        yield* harness.awaitEventOf(
+          "subagent.updated",
+          (event) =>
+            event.subagent.nativeTaskRef?.nativeId === "subagent-57" &&
+            event.subagent.status === "running",
+        );
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+
+        const settledSubagent = harness
+          .subagents()
+          .findLast((sub) => sub.nativeTaskRef?.nativeId === "subagent-57");
+        assert.strictEqual(settledSubagent?.status, "failed");
+        assert.isNotNull(settledSubagent?.completedAt);
+        assert.strictEqual(settledSubagent?.childThreadId, null);
+
+        const settledItem = harness
+          .eventsOf("turn_item.updated")
+          .findLast(
+            (event) =>
+              event.turnItem.type === "subagent" &&
+              event.turnItem.nativeItemRef?.nativeId === "subagent-57",
+          );
+        assert.strictEqual(settledItem?.turnItem.status, "failed");
+
+        const latestThread = harness.eventsOf("provider_thread.updated").at(-1)?.providerThread;
+        assert.deepStrictEqual(latestThread?.pendingBackgroundTasks ?? [], []);
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 });
