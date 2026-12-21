@@ -1913,6 +1913,9 @@ importers:
       emojibase-data:
         specifier: 18.0.0
         version: 18.0.0(emojibase@18.0.0)
+      entities:
+        specifier: 8.1.0
+        version: 8.1.0
       gt-i18n:
         specifier: 12.0.0-samsara.21
         version: 12.0.0-samsara.21(typescript@6.0.3)
