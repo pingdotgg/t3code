@@ -1411,7 +1411,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           >
             <ThreadHandoffCard thread={shell} />
             <ChildThreadApprovals threadRef={threadRef} />
-            <ThreadInlineWorkflowCards threadRef={threadRef} />
             <ThreadStatusPills
               threadRef={threadRef}
               queuedCount={0}
@@ -1461,7 +1460,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               gap: 6,
             }}
           >
-            <ThreadInlineWorkflowCards threadRef={threadRef} />
             <ThreadStatusPills
               threadRef={threadRef}
               queuedCount={0}
