@@ -36,12 +36,12 @@ import {
   selectHandoffImageResources,
   selectMessageImageResources,
   createMessageAttachmentPreviewProjector,
-  providerErrorPresentation,
   type TimelineEntry,
   workEntryIndicatesToolFailure,
   workEntryDisplayIndicatesToolFailure,
   workEntryIndicatesToolSuccess,
 } from "./session-logic";
+import { providerErrorPresentation } from "@t3tools/client-runtime/work-log/presentation";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import {
   makeStreamingTimelineFixture,

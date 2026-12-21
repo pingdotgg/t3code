@@ -31,6 +31,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -584,6 +585,146 @@ describe("OpenCodeAdapterV2", () => {
             "assistant_message xyz!? completed",
           ],
         );
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
+  it.effect(
+    "surfaces usage-limit retries with their reset time and keeps them on terminal failure",
+    () =>
+      Effect.gen(function* () {
+        const nativeEvents = asyncEventStream();
+        const promptIds: string[] = [];
+        const harness = yield* makeOpenCodeRuntimeHarness("usage-limit-retry", "root", {
+          event: {
+            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+              options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+              return { stream: nativeEvents.stream };
+            },
+          },
+          session: {
+            create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+            promptAsync: async (input: { messageID: string }) => {
+              promptIds.push(input.messageID);
+              return { data: undefined };
+            },
+          },
+        });
+        const push = (...events: ReadonlyArray<object>) =>
+          Effect.promise(async () => {
+            for (const event of events) await nativeEvents.push(event);
+          });
+        const root = (type: string, properties: object) => ({
+          type,
+          properties: { sessionID: "root", ...properties },
+        });
+        const user = (id: string) =>
+          root("message.updated", {
+            info: { id, sessionID: "root", role: "user", time: { created: 1 } },
+          });
+        const status = (type: "busy" | "idle") => root("session.status", { status: { type } });
+        const text = (id: string, messageID: string, value: string) =>
+          root("message.part.updated", {
+            part: { id, sessionID: "root", messageID, type: "text", text: value },
+          });
+        const error = (name: string, message: string) =>
+          root("session.error", { error: { name, data: { message } } });
+        const awaitRetryItem = (itemStatus: "running" | "completed" | "failed") =>
+          harness.events.pipe(
+            Stream.filterMap((event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "error" &&
+              event.turnItem.status === itemStatus
+                ? Result.succeed(event.turnItem)
+                : Result.failVoid,
+            ),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+        const awaitTerminal = harness.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+        const freeTierMessage =
+          "You've used today's free messages. They reset at Dec 19, 2026, 10:21 PM.";
+        const retryEvent = (
+          message: string,
+          next: number,
+          attempt: number,
+          action?: Record<string, string>,
+        ) => ({
+          type: "session.status",
+          properties: {
+            sessionID: "root",
+            status: { type: "retry", attempt, message, next, action },
+          },
+        });
+        yield* harness.startTurn("hello");
+        const next = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
+        yield* push(user(promptIds[0]!), status("busy"), retryEvent(freeTierMessage, next, 2));
+        const running = yield* awaitRetryItem("running");
+        assert.equal(running.status, "running");
+        assert.equal(running.failure.class, "usage_limit");
+        assert.equal(running.failure.message, freeTierMessage);
+        assert.isUndefined(running.failure.resetAt);
+        assert.equal(running.retry?.attempt, 2);
+        assert.isAbove(running.retry?.retryDelayMs ?? 0, 3_500_000);
+
+        yield* push(text("part-recovered", "msg-assistant", "Recovered"));
+        const recovered = yield* awaitRetryItem("completed");
+        assert.equal(recovered.id, running.id);
+        yield* push(status("idle"));
+        assert.equal((yield* awaitTerminal).status, "completed");
+
+        yield* harness.startTurn("second");
+        const expectedRetryResetAt = "2026-12-19T22:21:00.000Z";
+        yield* push(
+          user(promptIds[1]!),
+          status("busy"),
+          text("part-before-retry", "msg-before", "Starting"),
+          retryEvent("You've hit your session limit · Resets at 2026-12-19T21:00:00Z", next, 1),
+          retryEvent(
+            "You've hit your session limit · Resets at 2026-12-19T16:21:00-06:00",
+            next,
+            2,
+          ),
+          retryEvent("Rate limit exceeded", next, 3),
+          text("part-empty", "msg-retry", ""),
+          error("APIError", "Rate limit exceeded"),
+        );
+        const failed = yield* awaitRetryItem("failed");
+        const terminal = yield* awaitTerminal;
+        assert.equal(terminal.status, "failed");
+        if (terminal.status === "failed") {
+          assert.equal(terminal.failure.class, "usage_limit");
+          assert.equal(terminal.failure.resetAt, expectedRetryResetAt);
+          assert.equal(terminal.retry?.attempt, 3);
+          assert.isDefined(terminal.retryStartedAt);
+        }
+        assert.equal(failed.retry?.attempt, 3);
+        assert.equal(failed.failure.resetAt, expectedRetryResetAt);
+
+        yield* harness.startTurn("third");
+        const goMessage = "Usage limit reached. It will reset in 1 hour.";
+        yield* push(
+          user(promptIds[2]!),
+          status("busy"),
+          retryEvent(goMessage, DateTime.toEpochMillis(yield* DateTime.now) + 60_000, 1, {
+            reason: "account_rate_limit",
+            provider: "opencode-go",
+            title: "Go limit reached",
+            message: goMessage,
+            label: "open settings",
+          }),
+          error("UnknownError", "too_many_requests"),
+        );
+        const goTerminal = yield* awaitTerminal;
+        assert.equal(goTerminal.status, "failed");
+        if (goTerminal.status === "failed") {
+          assert.equal(goTerminal.failure.class, "usage_limit");
+          assert.isUndefined(goTerminal.failure.resetAt);
+          assert.equal(goTerminal.retry?.retryDelayMs, 60_000);
+        }
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 

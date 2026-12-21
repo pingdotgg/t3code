@@ -97,6 +97,69 @@ export function contextCompactionLabel(
     : resolve(msg("Context compacted"));
 }
 
+export function providerErrorPresentation(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
+  resolve: MFunctionType = mFallback,
+  locale?: string,
+): { readonly label: string; readonly detail: string } {
+  if (item.retry === undefined) {
+    return {
+      label:
+        item.failure.class === "usage_limit"
+          ? resolve(msg("Usage limit reached"))
+          : item.title?.trim() || resolve(msg("Provider error")),
+      detail: item.failure.message,
+    };
+  }
+  const progress =
+    item.retry.maxAttempts === null
+      ? `${item.retry.attempt}`
+      : `${item.retry.attempt}/${item.retry.maxAttempts}`;
+  const counts = { progress, attempt: item.retry.attempt };
+  const label =
+    item.status === "running"
+      ? resolve(msg("Retrying provider ({progress})", { progress }))
+      : item.status === "completed"
+        ? resolve(
+            msg(
+              "{attempt, plural, one {Provider recovered ({progress} retry)} other {Provider recovered ({progress} retries)}}",
+              { attempt: counts.attempt, progress: counts.progress },
+            ),
+          )
+        : item.status === "failed"
+          ? item.failure.class === "usage_limit"
+            ? resolve(
+                msg(
+                  "{attempt, plural, one {Usage limit reached after {progress} retry} other {Usage limit reached after {progress} retries}}",
+                  { attempt: counts.attempt, progress: counts.progress },
+                ),
+              )
+            : resolve(
+                msg(
+                  "{attempt, plural, one {Provider error after {progress} retry} other {Provider error after {progress} retries}}",
+                  { attempt: counts.attempt, progress: counts.progress },
+                ),
+              )
+          : resolve(msg("Provider retry stopped ({progress})", { progress }));
+  const retryDelay =
+    item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
+      ? item.retry.retryDelayMs < 1_000
+        ? ` ${resolve(msg("Retrying in {delay}ms.", { delay: item.retry.retryDelayMs }))}`
+        : ` ${resolve(
+            msg("Retrying in {delay}s.", {
+              delay: new Intl.NumberFormat(locale ?? "en-US", {
+                maximumFractionDigits: 1,
+                useGrouping: false,
+              }).format(item.retry.retryDelayMs / 1_000),
+            }),
+          )}`
+      : "";
+  return {
+    label,
+    detail: `${item.failure.message}${retryDelay}`,
+  };
+}
+
 export interface WorkLogPresentationEntry {
   readonly questionAnswer?: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
   readonly id: string;
