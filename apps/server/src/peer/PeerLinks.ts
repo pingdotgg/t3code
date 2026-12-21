@@ -62,22 +62,26 @@ const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
 
 /** The redirect registered for a link. Nothing ever listens there: the code comes back in the response. */
 const LINK_REDIRECT_URI = "http://127.0.0.1/t3code-peer-link";
+const isBridgedUrl = (url: string): boolean =>
+  parseSshBridgeBaseUrl(url) !== null || parseInternalSshBridgeUrl(url) !== null;
+
 /**
  * How long a peer's descriptor or MCP handshake may take before a route counts
  * as unreachable. A tailnet, relayed, or SSH-bridged route to a machine that is waking up takes longer.
  */
 export const probeTimeout = (origin: string, bridged = false) => {
-  if (
-    bridged ||
-    parseSshBridgeBaseUrl(origin) !== null ||
-    parseInternalSshBridgeUrl(origin) !== null
-  ) {
+  if (bridged || isBridgedUrl(origin)) {
     return Duration.seconds(45);
   }
   return isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
 };
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(5);
+/** Bridged SSH links may cold-wake an SSH tunnel on the relay host before answering. */
+const LIST_BRIDGED_PROBE_TIMEOUT = Duration.seconds(20);
+
+const listProbeTimeout = (link: PeerLink): Duration.Duration =>
+  link.bridged === true ? LIST_BRIDGED_PROBE_TIMEOUT : LIST_PROBE_TIMEOUT;
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
 const certificateErrorCode = (error: unknown) => {
@@ -245,9 +249,6 @@ const normalizePeerBaseUrl = Effect.fn("PeerLinks.normalizePeerBaseUrl")(functio
   }
   return parsed.origin;
 });
-
-const isBridgedUrl = (url: string): boolean =>
-  parseSshBridgeBaseUrl(url) !== null || parseInternalSshBridgeUrl(url) !== null;
 
 /** The system error under a failed connection, such as ECONNREFUSED or ENOTFOUND. */
 const connectionCode = (cause: unknown) =>
@@ -984,7 +985,7 @@ const make = Effect.gen(function* () {
       link.urls.map((url) =>
         answersAs(url, link.environmentId, bridgeToken).pipe(Effect.flatMap(Effect.fromOption)),
       ),
-    ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
+    ).pipe(Effect.timeoutOption(listProbeTimeout(link)), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
     return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
   });
