@@ -94,8 +94,9 @@ const GDB_FRAME_LOCATION_PATTERN = new RegExp(
   "u",
 );
 // valgrind names a frame's source file after its function, e.g. `==12==    by 0x4018FA: main (m.c:3)`.
+// The path runs to the line, spaces included.
 const VALGRIND_FRAME_LOCATION_PATTERN = new RegExp(
-  String.raw`^==\d+== +(?:at|by) 0x[\dA-F]+: .+ \((${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+)\)$`,
+  String.raw`^==\d+== +(?:at|by) 0x[\dA-F]+: .+ \((?! )((?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+)\)$`,
   "du",
 );
 // psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
@@ -226,10 +227,12 @@ const RAKU_SPACED_FRAME_PATTERN = new RegExp(
   String.raw`^\s*in \S+ \S* at (?!\s)((?:${BARE_CHAR}|[ /])+\.raku) line \d+$`,
   "du",
 );
-// `php -l` names the file as given, e.g. `Parse error: syntax error, ... in bad.php on line 3`.
-// Anchored with the name in a group: a lookbehind over `.* in ` would rescan the row at every ` in `.
+// `php -l` names the file as given, e.g. `Parse error: syntax error, ... in bad.php on line 3`, and
+// PHP at runtime as an absolute path, which runs to ` on line`, spaces included.
+// Anchored with the name in a group: a lookbehind over `.* in ` would rescan the row at every ` in `,
+// and a spaced path stops before the next ` in /` or ` in X:\` so long non-matching lines stay linear.
 const PHP_ERROR_PATTERN = new RegExp(
-  String.raw`^(?:PHP )?(?:Parse error|Fatal error|Warning|Notice|Deprecated): .* in (${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*) on line \d+$`,
+  String.raw`^(?:PHP )?(?:Parse error|Fatal error|Warning|Notice|Deprecated): .* in ((?:${BARE_CHAR}+|(?:\/|[A-Za-z]:[\\/])(?:${BARE_CHAR}|[\\/]| (?!in (?:\/|[A-Za-z]:[\\/])))+)\.\p{L}[\p{L}\p{M}\p{N}_-]*) on line \d+$`,
   "du",
 );
 // The D compiler's `(12,5): Error:`, Free Pascal's `(12,5) Error:` and Nim's `(12, 5) Error:` after a path.
@@ -974,6 +977,17 @@ function extractUnframedLinks(
   const phpFile = phpError?.indices?.[1]
     ? { 0: phpError[1] ?? "", index: phpError.indices[1][0] }
     : null;
+  const folderPaths =
+    folder !== undefined && /\s/u.test(folder)
+      ? [...spacedFolderCandidates(line, separatedLine, folder)]
+      : [];
+  // A folder named like `Work in ` ends a PHP path early, so a folder path covering it wins.
+  const phpInFolder = folderPaths.some(
+    (path) =>
+      phpFile !== null &&
+      path.index <= phpFile.index &&
+      path.index + path[0].length >= phpFile.index + phpFile[0].length,
+  );
   const includeFile =
     continues ||
     !(
@@ -1031,7 +1045,7 @@ function extractUnframedLinks(
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
       ...(rakuFile ? [rakuFile] : []),
-      ...(phpFile ? [phpFile] : []),
+      ...(phpFile && !phpInFolder ? [phpFile] : []),
       ...(includeFile ? [includeFile] : []),
       ...(gdbFrameFile ? [gdbFrameFile] : []),
       ...(valgrindFrameFile ? [valgrindFrameFile] : []),
@@ -1054,9 +1068,7 @@ function extractUnframedLinks(
       ...(bibtexFile ? [bibtexFile] : []),
       ...(groovyFile && groovyFile !== spaced ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
-      ...(folder !== undefined && /\s/u.test(folder)
-        ? spacedFolderCandidates(line, separatedLine, folder)
-        : []),
+      ...folderPaths,
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches],

@@ -341,12 +341,30 @@ describe("extractTerminalLinks", () => {
       "index.php",
       "index.php:12",
     ],
+    [
+      "PHP Warning:  Undefined variable $x in /Users/dev/My Sites/shop/index.php on line 12",
+      "/Users/dev/My Sites/shop/index.php",
+      "/Users/dev/My Sites/shop/index.php:12",
+    ],
+    [
+      "PHP Warning:  Undefined variable $x in C:\\xampp\\htdocs\\my site\\index.php on line 4",
+      "C:\\xampp\\htdocs\\my site\\index.php",
+      "C:\\xampp\\htdocs\\my site\\index.php:4",
+    ],
     ["Errors parsing bad.php", "bad.php", null],
-  ])("opens the file of the php -l error %j at its line", (line, path, text) => {
+  ])("opens the file of the PHP error %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual(
       text ? [{ kind: "path", text, start, end: start + path.length }] : [],
     );
+  });
+
+  it("keeps the terminal's spaced folder in a PHP error path that contains ` in /`", () => {
+    const line = "PHP Warning:  Undefined variable $x in /srv/log in /app/index.php on line 3";
+    const start = line.indexOf("/srv/");
+    expect(extractTerminalLinks(line, "/srv/log in /app")).toEqual([
+      { kind: "path", text: "/srv/log in /app/index.php:3", start, end: line.indexOf(" on line") },
+    ]);
   });
 
   it("leaves a php -l error cut off by the viewport unlinked", () => {
@@ -404,6 +422,7 @@ describe("extractTerminalLinks", () => {
     ["==12==    at 0x4018D5: g (w.c:2)", "w.c:2", 26],
     ["==12==    by 0x4018FA: main (w.c:3)", "w.c:3", 29],
     ["==12==    at 0x401136: Shape::area() const (shape.cpp:14)", "shape.cpp:14", 44],
+    ["==12==    at 0x4018FA: main (/Users/dev/My App/main.c:7)", "/Users/dev/My App/main.c:7", 29],
   ])("opens the source of a valgrind frame in %j at its line", (line, text, start) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },
