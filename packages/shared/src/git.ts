@@ -62,6 +62,30 @@ export function sanitizeFeatureBranchName(raw: string): string {
 
 const AUTO_FEATURE_BRANCH_FALLBACK = "feature/update";
 
+// `base-N` is taken by any ref nested under it, so index those parents once instead of rescanning per suffix.
+function nestedRefParentsUnder(refNames: ReadonlySet<string>, base: string): Set<string> {
+  const parents = new Set<string>();
+  for (const refName of refNames) {
+    if (!refName.startsWith(base)) continue;
+    const slash = refName.indexOf("/", base.length);
+    if (slash !== -1) parents.add(refName.slice(0, slash));
+  }
+  return parents;
+}
+
+export function resolveBranchNameSuffix(
+  existingRefs: ReadonlySet<string>,
+  base: string,
+  isLeaf = true,
+): string {
+  const nestedParents = isLeaf ? nestedRefParentsUnder(existingRefs, base) : undefined;
+  let candidate = base;
+  for (let suffix = 2; existingRefs.has(candidate) || nestedParents?.has(candidate); suffix++) {
+    candidate = `${base}-${suffix}`;
+  }
+  return candidate;
+}
+
 export function resolveAutoFeatureBranchName(
   existingBranchNames: readonly string[],
   preferredBranch?: string,
@@ -70,24 +94,13 @@ export function resolveAutoFeatureBranchName(
   const resolvedBase = sanitizeFeatureBranchName(
     preferred && preferred.length > 0 ? preferred : AUTO_FEATURE_BRANCH_FALLBACK,
   );
-  const existingNames = existingBranchNames.map((refName) => refName.toLowerCase());
-  const existingRefs = new Set(existingNames);
+  const existingRefs = new Set(existingBranchNames.map((refName) => refName.toLowerCase()));
   const parts = resolvedBase.split("/");
   let resolved = "";
 
   for (const [index, part] of parts.entries()) {
     const base = resolved ? `${resolved}/${part}` : part;
-    let candidate = base;
-    let suffix = 2;
-    while (
-      existingRefs.has(candidate) ||
-      (index === parts.length - 1 &&
-        existingNames.some((refName) => refName.startsWith(`${candidate}/`)))
-    ) {
-      candidate = `${base}-${suffix}`;
-      suffix += 1;
-    }
-    resolved = candidate;
+    resolved = resolveBranchNameSuffix(existingRefs, base, index === parts.length - 1);
   }
 
   return resolved;
@@ -368,13 +381,30 @@ function foldRefSearchText(value: string): string {
   return value.toLowerCase().replace(/ς/g, "σ");
 }
 
+export function refSearchMatches(name: string, query: string): boolean {
+  return refSearchMatcher(query)(name);
+}
+
+const ASCII_TEXT = /^[\x00-\x7f]*$/;
+
 // NFD makes composed and decomposed accents equal, but its mark reordering can split a
 // literal match (`café` in `café` + U+0327), so both comparisons count.
-export function refSearchMatches(name: string, query: string): boolean {
-  return (
-    foldRefSearchText(name).includes(foldRefSearchText(query)) ||
-    foldRefSearchText(name.normalize("NFD")).includes(foldRefSearchText(query.normalize("NFD")))
-  );
+export function refSearchMatcher(query: string): (name: string) => boolean {
+  const literal = foldRefSearchText(query);
+  const decomposed = foldRefSearchText(query.normalize("NFD"));
+  // An ASCII name is its own NFD form and has no final sigma, so only an ASCII fold can match it.
+  const asciiFolds = [...new Set([literal, decomposed])].filter((fold) => ASCII_TEXT.test(fold));
+  return (name) => {
+    if (ASCII_TEXT.test(name)) {
+      if (asciiFolds.length === 0) return false;
+      const lower = name.toLowerCase();
+      return asciiFolds.some((fold) => lower.includes(fold));
+    }
+    return (
+      foldRefSearchText(name).includes(literal) ||
+      foldRefSearchText(name.normalize("NFD")).includes(decomposed)
+    );
+  };
 }
 
 // Replace only Git-rejected whitespace; nonbreaking spaces are valid ref characters.
@@ -391,14 +421,17 @@ export function dedupeRemoteBranchesWithLocalMatches(
     ),
   );
 
-  return refs.filter((refName) => {
-    if (!refName.isRemote || refName.remoteName !== "origin") {
-      return true;
-    }
+  return refs.filter((refName) => !isOriginRefShadowedByLocal(refName, localBranchNames));
+}
 
-    const localBranchName = deriveLocalBranchNameFromRemoteRef(refName.name);
-    return localBranchName.length === 0 || !localBranchNames.has(localBranchName);
-  });
+// A checkout of origin's short name resolves to the local branch, so the remote ref is hidden.
+export function isOriginRefShadowedByLocal(
+  refName: VcsRef,
+  localBranchNames: ReadonlySet<string>,
+): boolean {
+  if (!refName.isRemote || refName.remoteName !== "origin") return false;
+  const localBranchName = deriveLocalBranchNameFromRemoteRef(refName.name);
+  return localBranchName.length > 0 && localBranchNames.has(localBranchName);
 }
 
 const EMPTY_GIT_STATUS_REMOTE: VcsStatusRemoteResult = {

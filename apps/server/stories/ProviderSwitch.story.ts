@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import {
+  ChatAttachmentId,
+  ChatFileAttachment,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ScheduledTaskId,
+} from "@t3tools/contracts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
 
@@ -94,6 +100,114 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       }),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "completed", "completed"]),
+    );
+  });
+
+  const recording = ChatFileAttachment.make({
+    type: "file",
+    id: ChatAttachmentId.make("voice-note-12345678-1234-1234-1234-123456789abc"),
+    name: "recording.wav",
+    mimeType: "audio/wav",
+    sizeBytes: 1,
+  });
+
+  it.effect("carries an unanswered voice note to the new provider after a usage limit", () => {
+    const t1 = Thread.ref("limited-voice-note");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "", { attachments: [recording] })),
+      Story.turnStarts(t1, "", { provider: codex }),
+      Story.emit(
+        Provider.turnFailed(t1, { message: "429 Too Many Requests", class: "usage_limit" }),
+      ),
+      Story.runs(t1, ["failed"]),
+
+      Story.when(Thread.switchProvider(t1, claudeModel)),
+      Story.when(Thread.send(t1, "continue")),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.call(claude.startTurn, {
+        threadId: t1,
+        text: /continue$/,
+        attachments: ["recording.wav"],
+      }),
+      Story.succeed(claude.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      // The provider drops the switched prompt, so the retry still owes the recording.
+      Story.emit(Provider.turnInterrupted(t1, { promptDropped: true })),
+
+      Story.when(Thread.send(t1, "retry")),
+      Story.call(claude.startTurn, {
+        threadId: t1,
+        text: /retry$/,
+        attachments: ["recording.wav"],
+      }),
+      Story.succeed(claude.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      // Once accepted, an unrelated question no longer carries it.
+      Story.when(Thread.send(t1, "unrelated question")),
+      Story.call(claude.startTurn, { threadId: t1, text: /unrelated question$/, attachments: [] }),
+      Story.succeed(claude.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "interrupted", "completed", "completed"]),
+    );
+  });
+
+  it.effect("a merge-back with a switch does not resend a voice note a provider answered", () => {
+    const parent = Thread.ref("merge-voice-parent");
+    const child = Thread.ref("merge-voice-child");
+    return story(
+      Story.when(Thread.create(parent)),
+      Story.when(Thread.send(parent, "", { attachments: [recording] })),
+      Story.turnStarts(parent, "", { provider: codex }),
+      Story.emit(
+        Provider.turnFailed(parent, { message: "429 Too Many Requests", class: "usage_limit" }),
+      ),
+
+      Story.when(Thread.switchProvider(parent, claudeModel)),
+      Story.when(Thread.send(parent, "continue")),
+      Story.call(codex.unloadThread, { threadId: parent }),
+      Story.succeed(codex.unloadThread),
+      Story.call(claude.startTurn, { threadId: parent, attachments: ["recording.wav"] }),
+      Story.succeed(claude.startTurn),
+      Story.emit(Provider.turnRunning(parent)),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when(Thread.fork(parent, child, { title: "Spike" })),
+      Story.when(Thread.send(child, "explore")),
+      Story.call(claude.forkThread, { threadId: child }),
+      Story.succeed(claude.forkThread),
+      Story.turnStarts(child, "explore", { provider: claude }),
+      Story.emit(Provider.assistantMessage(child, "FORK_FINDINGS")),
+      Story.emit(Provider.turnCompleted(child)),
+
+      Story.when(Thread.switchProvider(parent, codexModel)),
+      Story.when(Thread.send(parent, "text only")),
+      Story.call(claude.unloadThread, { threadId: parent }),
+      Story.succeed(claude.unloadThread),
+      Story.call(codex.startTurn, { threadId: parent, attachments: [] }),
+      Story.succeed(codex.startTurn),
+      Story.emit(Provider.turnRunning(parent)),
+      Story.emit(
+        Provider.turnFailed(parent, { message: "429 Too Many Requests", class: "usage_limit" }),
+      ),
+
+      Story.when(Thread.mergeBack(child, parent)),
+      Story.when(Thread.switchProvider(parent, claudeModel)),
+      Story.when(Thread.send(parent, "apply the fork findings")),
+      Story.call(codex.unloadThread, { threadId: parent }),
+      Story.succeed(codex.unloadThread),
+      Story.call(claude.startTurn, {
+        threadId: parent,
+        text: /FORK_FINDINGS[\s\S]*apply the fork findings$/,
+        attachments: [],
+      }),
+      Story.succeed(claude.startTurn),
+      Story.emit(Provider.turnRunning(parent)),
+      Story.emit(Provider.turnCompleted(parent)),
     );
   });
 

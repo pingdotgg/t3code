@@ -879,4 +879,195 @@ describe("buildResourceTelemetryHistory", () => {
       fullExplicit.legacyBackendBuckets[fullExplicit.legacyBackendBuckets.length - 1],
     ]);
   });
+
+  it("summarizes per-process deltas from the preceding baseline and splits a reused PID", () => {
+    const windowMs = 20_000;
+    const bucketMs = 10_000;
+    const readAtMs = STARTED_AT_MS + 30_000;
+    const precedingAtMs = STARTED_AT_MS + 5_000;
+    const firstInWindowAtMs = STARTED_AT_MS + 15_000;
+    const secondInWindowAtMs = STARTED_AT_MS + 25_000;
+
+    const makeSnap = (
+      sequence: number,
+      sampledAtUnixMs: number,
+      processes: ReadonlyArray<ResourceMonitorProcessSample>,
+    ): ResourceMonitorSnapshotEvent => ({
+      version: 3,
+      type: "snapshot",
+      sequence,
+      sampledAtUnixMs,
+      collectionDurationMicros: 100,
+      scannedProcessCount: processes.length,
+      retainedProcessCount: processes.length,
+      inaccessibleProcessCount: 0,
+      externalProcesses: [],
+      processes: [...processes],
+    });
+
+    const preceding = makeSnap(1, precedingAtMs, [
+      processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 10 }),
+      processSample({
+        pid: CHILD_PID,
+        ppid: SERVER_PID,
+        startTimeMs: 30,
+        cpuTimeMs: 100,
+        cpuPercent: 90,
+        residentBytes: 99_999,
+        ioWriteBytes: 1_000,
+      }),
+    ]);
+    const inWindow1 = makeSnap(2, firstInWindowAtMs, [
+      processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 10 }),
+      processSample({
+        pid: CHILD_PID,
+        ppid: SERVER_PID,
+        startTimeMs: 30,
+        cpuTimeMs: 300,
+        cpuPercent: 2,
+        residentBytes: 2_048,
+        ioWriteBytes: 3_000,
+      }),
+    ]);
+    const inWindow2 = makeSnap(3, secondInWindowAtMs, [
+      processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 10 }),
+      processSample({
+        pid: CHILD_PID,
+        ppid: SERVER_PID,
+        startTimeMs: 99,
+        cpuTimeMs: 50,
+        cpuPercent: 5,
+        residentBytes: 4_096,
+        ioWriteBytes: 500,
+      }),
+    ]);
+
+    const history = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(readAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: [preceding, inWindow1, inWindow2],
+      health,
+    });
+
+    const originalChild = history.topProcesses.find(
+      (process) => process.identity.pid === CHILD_PID && process.identity.startTimeMs === 30,
+    );
+    const reusedChild = history.topProcesses.find(
+      (process) => process.identity.pid === CHILD_PID && process.identity.startTimeMs === 99,
+    );
+
+    expect(originalChild).toMatchObject({
+      sampleCount: 1,
+      firstSeenAt: DateTime.makeUnsafe(precedingAtMs),
+      lastSeenAt: DateTime.makeUnsafe(firstInWindowAtMs),
+      cpuTimeMs: 100,
+      ioWriteBytes: 1_000,
+      peakRssBytes: 2_048,
+      maxCpuPercent: 2,
+    });
+    expect(reusedChild).toMatchObject({
+      sampleCount: 1,
+      firstSeenAt: DateTime.makeUnsafe(secondInWindowAtMs),
+      lastSeenAt: DateTime.makeUnsafe(secondInWindowAtMs),
+      cpuTimeMs: 0,
+      ioWriteBytes: 0,
+      peakRssBytes: 4_096,
+    });
+  });
+
+  it("recomputes an incremental bucket past the 30s horizon when a startless Electron root appears", () => {
+    const bucketMs = 10_000;
+    const windowMs = 60_000;
+    const secondReadAtMs = STARTED_AT_MS + 68_000;
+    const makeElectronSnap = (
+      sequence: number,
+      sampledAtUnixMs: number,
+      includeElectron: boolean,
+      electronWriteBytes: number,
+    ): ResourceMonitorSnapshotEvent => {
+      const processes = [
+        processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 10 }),
+        ...(includeElectron
+          ? [
+              processSample({
+                pid: ELECTRON_PID,
+                ppid: 1,
+                startTimeMs: 20,
+                name: "electron",
+                command: "electron",
+                ioWriteBytes: electronWriteBytes,
+              }),
+            ]
+          : []),
+      ];
+      return {
+        version: 3,
+        type: "snapshot",
+        sequence,
+        sampledAtUnixMs,
+        collectionDurationMicros: 100,
+        scannedProcessCount: processes.length,
+        retainedProcessCount: processes.length,
+        inaccessibleProcessCount: 0,
+        externalProcesses: includeElectron ? [{ pid: ELECTRON_PID }] : [],
+        processes,
+      };
+    };
+
+    const snapshots = [
+      makeElectronSnap(1, STARTED_AT_MS + 4_000, false, 0),
+      makeElectronSnap(2, STARTED_AT_MS + 9_000, false, 0),
+      makeElectronSnap(3, STARTED_AT_MS + 45_000, true, 1_000),
+      makeElectronSnap(4, STARTED_AT_MS + 61_000, true, 3_000),
+      makeElectronSnap(5, STARTED_AT_MS + 66_000, true, 5_000),
+    ];
+
+    const delta = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: STARTED_AT_MS + 60_000,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots,
+      health,
+    });
+    const full = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots,
+      health,
+    });
+
+    expect(delta.incremental).toBe(true);
+    const fortySecondDelta = delta.buckets.find(
+      (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 40_000,
+    );
+    const fortySecondFull = full.buckets.find(
+      (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 40_000,
+    );
+    expect(fortySecondDelta).toBeDefined();
+    expect(fortySecondDelta).toEqual(fortySecondFull);
+    expect(
+      delta.legacyBackendBuckets.find(
+        (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 40_000,
+      ),
+    ).toEqual(
+      full.legacyBackendBuckets.find(
+        (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 40_000,
+      ),
+    );
+  });
 });
