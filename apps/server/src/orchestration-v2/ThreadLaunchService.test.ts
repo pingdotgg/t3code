@@ -509,35 +509,46 @@ it.live("a deleted project base cannot start a worktree from a stale remote ref 
   ),
 );
 
-it.live(
-  "a saved schedule keeps its missing-base fallback when the project chooses the same branch",
-  () =>
-    withGitRepo("launch-saved-base-", ({ repo }) => {
-      const fixture = makeLaunchFixture({
-        workspaceRoot: repo,
-        serverSettings: {
-          projectSettingsOverrides: { [projectId]: { defaultWorktreeBaseBranch: "release" } },
+it.live("a missing local default fails preflight but a saved schedule keeps its fallback", () =>
+  withGitRepo("launch-saved-base-", ({ repo, git }) => {
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      serverSettings: {
+        projectSettingsOverrides: { [projectId]: { defaultWorktreeBaseBranch: "release" } },
+      },
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      yield* git.execute({
+        operation: "launch-test",
+        cwd: repo,
+        args: ["update-ref", "refs/remotes/origin/release", "HEAD"],
+      });
+      const check = (baseRef: string) =>
+        launches.checkWorktreeBase({
+          projectId,
+          workspaceStrategy: { type: "worktree", baseRef, startFromOrigin: false },
+        });
+      assert.equal((yield* Effect.flip(check("release")))._tag, "ThreadLaunchBaseRefError");
+      yield* check("origin/release");
+      yield* check("refs/remotes/origin/release");
+      const launched = yield* launches.launch({
+        ...launchInput({
+          command: "command:scheduled-deleted-base",
+          workspace: { type: "worktree", baseRef: "release" },
+        }),
+        initialMessage: {
+          messageId: MessageId.make("message:scheduled-deleted-base"),
+          scheduledTaskId: ScheduledTaskId.make("task:saved-base"),
+          text: "Start",
+          attachments: [],
         },
       });
-      return Effect.gen(function* () {
-        const launches = yield* ThreadLaunch.ThreadLaunchService;
-        const launched = yield* launches.launch({
-          ...launchInput({
-            command: "command:scheduled-deleted-base",
-            workspace: { type: "worktree", baseRef: "release" },
-          }),
-          initialMessage: {
-            messageId: MessageId.make("message:scheduled-deleted-base"),
-            scheduledTaskId: ScheduledTaskId.make("task:saved-base"),
-            text: "Start",
-            attachments: [],
-          },
-        });
-        const settled = yield* preparationSettled(launched.threadId);
-        assert.equal(settled.runs[0]?.status, "starting");
-        assert.isNotNull(settled.thread.worktreePath);
-      }).pipe(Effect.provide(fixture.layer));
-    }),
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.runs[0]?.status, "starting");
+      assert.isNotNull(settled.thread.worktreePath);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
 );
 
 it.live("an agent's launch never starts work above the modes it asks for", () =>

@@ -543,12 +543,10 @@ const make = Effect.gen(function* () {
     });
     const { baseRef, branch } = strategy;
     const plainFolder = taskPlan?.projectIsRepository === false;
-    const configuredBase =
-      (plainFolder || strategy.startFromOrigin === true) &&
-      (yield* projectSettings(project.id).pipe(
-        Effect.map((settings) => settings.defaultWorktreeBaseBranch === baseRef),
-        Effect.orElseSucceed(() => false),
-      ));
+    const configuredBase = yield* projectSettings(project.id).pipe(
+      Effect.map((settings) => settings.defaultWorktreeBaseBranch === baseRef),
+      Effect.orElseSucceed(() => false),
+    );
     const checkSelectedBase = Effect.fnUntraced(function* () {
       const available = yield* taskFolders
         .hasBaseBranch(taskPlan, baseRef, strategy.startFromOrigin === true)
@@ -598,8 +596,9 @@ const make = Effect.gen(function* () {
           (yield* git.fetchWorktreeBaseCommit({ cwd, refName: baseRef, remote })) !== null
         )
           return true;
-        if (needsFreshBase) return false;
       }
+      // A suffix match like origin/release cannot satisfy the configured local base release.
+      if (configuredBase) return false;
       // git worktree add accepts remote-tracking branches; let Git decide when any matching ref exists.
       if (yield* git.hasRefNamed({ cwd, refName: baseRef })) return true;
       return !(yield* git.hasCommit({ cwd, refName: "HEAD" }));
