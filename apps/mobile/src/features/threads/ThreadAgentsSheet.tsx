@@ -3,7 +3,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
-  deriveThreadSubagentsOverview,
+  makeThreadAgentListSelector,
   hasAnyThreadSubagents,
   subagentThreadTarget,
   type SubagentThreadTarget,
@@ -116,39 +116,11 @@ function nestAgentRows(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentNod
  */
 function flattenOverviewToListItems(
   rows: ReadonlyArray<ThreadSubagentOverviewRow>,
-  startWithGap: boolean,
 ): AgentsListItem[] {
   const items: AgentsListItem[] = [];
-  let pendingCardRows: Array<{
-    readonly row: ThreadSubagentOverviewRow;
-    readonly level: number;
-    readonly branch: TreeRowProps["branch"];
-    readonly stem: TreeRowProps["stem"];
-    readonly trunkLines: ReadonlyArray<TrunkLine>;
-    readonly topDivider: boolean;
-  }> = [];
-
-  const flushCard = () => {
-    if (pendingCardRows.length === 0) return;
-    const gapBefore = items.length > 0 || startWithGap;
-    const lastIndex = pendingCardRows.length - 1;
-    for (let i = 0; i < pendingCardRows.length; i += 1) {
-      const entry = pendingCardRows[i]!;
-      items.push({
-        kind: "agent",
-        key: entry.row.key,
-        row: entry.row,
-        level: entry.level,
-        branch: entry.branch,
-        stem: entry.stem,
-        trunkLines: entry.trunkLines,
-        firstInCard: i === 0,
-        lastInCard: i === lastIndex,
-        topDivider: entry.topDivider,
-        gapBefore: i === 0 && gapBefore,
-      });
-    }
-    pendingCardRows = [];
+  const finishCard = () => {
+    const last = items.at(-1);
+    if (last?.kind === "agent") items[items.length - 1] = { ...last, lastInCard: true };
   };
 
   const pushSubtree = (
@@ -156,19 +128,24 @@ function flattenOverviewToListItems(
     level: number,
     branch: TreeRowProps["branch"],
     trunkLines: ReadonlyArray<TrunkLine>,
-    isRootSiblingAfterFirst: boolean,
   ) => {
     const stem =
       node.children.length === 0
         ? null
         : { active: node.children.some((child) => child.row.subtreeActive) };
-    pendingCardRows.push({
+    const firstInCard = items.at(-1)?.kind !== "agent";
+    items.push({
+      kind: "agent",
+      key: node.row.key,
       row: node.row,
       level,
       branch,
       stem,
       trunkLines,
-      topDivider: isRootSiblingAfterFirst,
+      firstInCard,
+      lastInCard: false,
+      topDivider: level === 0 && !firstInCard,
+      gapBefore: firstInCard && items.length > 0,
     });
     for (let i = 0; i < node.children.length; i += 1) {
       const child = node.children[i]!;
@@ -183,7 +160,6 @@ function flattenOverviewToListItems(
         childLevel,
         { last: next === undefined, active: child.row.subtreeActive },
         childTrunks,
-        false,
       );
     }
   };
@@ -192,25 +168,27 @@ function flattenOverviewToListItems(
   for (const node of roots) {
     const { workflowGroup, subagent, rawSubagent } = node.row;
     if (workflowGroup === null || subagent === null) {
-      pushSubtree(node, 0, null, [], pendingCardRows.length > 0);
+      pushSubtree(node, 0, null, []);
       continue;
     }
-    flushCard();
+    finishCard();
     items.push({
       kind: "workflow",
       key: node.row.key,
       row: node.row,
       group: workflowGroup,
       subagent: rawSubagent ?? subagent,
-      gapBefore: items.length > 0 || startWithGap,
+      gapBefore: items.length > 0,
     });
     for (const child of node.children) {
-      pushSubtree(child, 0, null, [], pendingCardRows.length > 0);
+      pushSubtree(child, 0, null, []);
     }
   }
-  flushCard();
+  finishCard();
   return items;
 }
+
+const selectAgentList = makeThreadAgentListSelector(flattenOverviewToListItems);
 
 type AgentsTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -315,26 +293,14 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       projectsById.set(project.id, project);
     }
   }
-  const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
-  if (parentShell !== null) shellsById.set(parentShell.id, parentShell);
-  for (const shell of descendantShells) {
-    shellsById.set(shell.id, shell);
-  }
-
-  const overview = deriveThreadSubagentsOverview({
+  const overview = selectAgentList({
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
     childShellsComplete: familyReadState === "settled",
     resolve: messages,
   });
-  const reachSubagents = [
-    ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
-    ...[...overview.workflowMemberDescendants.values()].flatMap((descendants) =>
-      descendants.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
-    ),
-  ];
-  const reach = useLinkedThreadReach(target.environmentId, reachSubagents);
+  const reach = useLinkedThreadReach(target.environmentId, overview.remoteAgents);
   const hasLiveAgent = overview.liveCount > 0;
 
   const openChildThread = (child: SubagentThreadTarget, title: string | null = null) => {
@@ -398,12 +364,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     tickSeconds: hasLiveAgent,
     providerLookup,
     parentShell,
-    shellsById,
+    shellsById: overview.shellsById,
     projectsById,
     onOpen: openChildThread,
   };
 
-  const listItems: AgentsListItem[] = flattenOverviewToListItems(overview.rows, false);
+  const listItems = overview.items;
 
   const content = (
     <LegendList

@@ -442,6 +442,8 @@ export interface ThreadSubagentOverviewRow {
 const DEFAULT_FOCUSED_SETTLED_SUBAGENT_LIMIT = 8;
 
 export interface ThreadSubagentsOverview {
+  readonly remoteAgents: ReadonlyArray<Subagent>;
+  readonly shellsById: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly rows: ReadonlyArray<ThreadSubagentOverviewRow>;
   /** Active subtrees plus recent settled subtrees from the latest subagent turn. */
   readonly primaryRows: ReadonlyArray<ThreadSubagentOverviewRow>;
@@ -507,6 +509,9 @@ export function partitionProjectionSubagents(
   const rolledBackRunIds = new Set(
     projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
   );
+  if (rolledBackRunIds.size === 0) {
+    return { eligible: projection.subagents, rolledBackOnlyChildThreadIds: new Set<ThreadId>() };
+  }
   const eligible: Subagent[] = [];
   const kept = new Set<ThreadId>();
   const rolledBackOnly = new Set<ThreadId>();
@@ -667,30 +672,13 @@ export function deriveThreadSubagentsOverview(input: {
   const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
   const focusRunId = resolveFocusSubagentRunId(input.projection, eligible);
   const latestByChildThread = selectLatestSubagentsByChildThread(eligible);
-  // Archived and deleted children leave the active shells, but the parent keeps its record. Only a
-  // settled family read proves absence; a live child stays, since its record can precede its shell.
-  const goneChildThreadIds = new Set<ThreadId>();
-  if (input.childShellsComplete === true) {
-    const shellIds = new Set(input.shells.map((shell) => shell.id));
-    for (const [childThreadId, subagent] of latestByChildThread) {
-      if (
-        !shellIds.has(childThreadId) &&
-        !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
-      ) {
-        goneChildThreadIds.add(childThreadId);
-      }
-    }
-  }
-  const isHidden = (threadId: ThreadId) =>
-    goneChildThreadIds.has(threadId) || input.isThreadHidden?.(threadId) === true;
-
   const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
   const childSubagentsByParentId = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
   for (const shell of input.shells) {
     if (shellsById.has(shell.id)) continue;
     shellsById.set(shell.id, shell);
     if (
-      isHidden(shell.id) ||
+      input.isThreadHidden?.(shell.id) === true ||
       shell.lineage.relationshipToParent !== "subagent" ||
       shell.lineage.sideChat === true
     ) {
@@ -702,6 +690,16 @@ export function deriveThreadSubagentsOverview(input: {
     if (list) list.push(shell);
     else childSubagentsByParentId.set(parentId, [shell]);
   }
+
+  // Only a settled family read proves absence. A live child can arrive before its shell.
+  const isHidden = (threadId: ThreadId) => {
+    if (input.isThreadHidden?.(threadId) === true) return true;
+    if (!input.childShellsComplete || shellsById.has(threadId)) return false;
+    const agent = latestByChildThread.get(threadId);
+    return (
+      agent !== undefined && !isOrchestrationV2WorkActive(normalizeSubagentStatus(agent.status))
+    );
+  };
 
   // Mark every active shell and its ancestors so settled ancestors of live sub-subagents stay in primaryRows.
   const activeSubtreeThreadIds = new Set<ThreadId>();
@@ -824,15 +822,16 @@ export function deriveThreadSubagentsOverview(input: {
       launcherId: projected.id,
     });
   }
-  const launcherIds = new Set<NodeId | null>(localEntries.map((entry) => entry.launcherId));
-  const nativeParentIdOf = (entry: LocalEntry) =>
-    entry.projected?.origin === "provider_native" && launcherIds.has(entry.projected.parentNodeId)
-      ? entry.projected.parentNodeId
-      : null;
+  let launcherIds: Set<NodeId | null> | undefined;
   const nestedByLauncherId = new Map<NodeId, LocalEntry[]>();
+  const nestedEntries = new Set<LocalEntry>();
   for (const entry of localEntries) {
-    const parentId = nativeParentIdOf(entry);
+    if (entry.projected?.origin !== "provider_native") continue;
+    const parentId = entry.projected.parentNodeId;
     if (parentId === null) continue;
+    launcherIds ??= new Set(localEntries.map((local) => local.launcherId));
+    if (!launcherIds.has(parentId)) continue;
+    nestedEntries.add(entry);
     const list = nestedByLauncherId.get(parentId);
     if (list) list.push(entry);
     else nestedByLauncherId.set(parentId, [entry]);
@@ -886,9 +885,9 @@ export function deriveThreadSubagentsOverview(input: {
       null;
 
     const childNodes: OverviewTreeNode[] = [];
-    const nestedEntries =
+    const childrenByLauncher =
       params.launcherId == null ? undefined : nestedByLauncherId.get(params.launcherId);
-    for (const nested of nestedEntries ?? []) {
+    for (const nested of childrenByLauncher ?? []) {
       const node = buildLocalNode(nested, params.depth + 1);
       if (node !== null) childNodes.push(node);
     }
@@ -949,7 +948,14 @@ export function deriveThreadSubagentsOverview(input: {
     if (placedEntries.has(entry)) return null;
     if (entry.childThreadId !== null && visited.has(entry.childThreadId)) return null;
     placedEntries.add(entry);
-    return buildNode({ ...entry, depth, parentThreadId: input.currentThreadId });
+    return buildNode({
+      key: entry.key,
+      childThreadId: entry.childThreadId,
+      projected: entry.projected,
+      launcherId: entry.launcherId,
+      depth,
+      parentThreadId: input.currentThreadId,
+    });
   };
 
   const activeWorkflowMemberStatus = (
@@ -1014,7 +1020,7 @@ export function deriveThreadSubagentsOverview(input: {
     if (entry.childThreadId !== null && activeSubtreeThreadIds.has(entry.childThreadId)) {
       return true;
     }
-    return hasActiveNativeDescendant(entry.launcherId);
+    return nestedByLauncherId.size > 0 && hasActiveNativeDescendant(entry.launcherId);
   };
 
   const quickSortTimeMs = (
@@ -1048,27 +1054,21 @@ export function deriveThreadSubagentsOverview(input: {
       };
 
   const rootCandidates: RootCandidate[] = [];
-  const rootEntries = localEntries.filter((entry) => nativeParentIdOf(entry) === null);
-  const rootEntrySet = new Set(rootEntries);
-  const candidateLocalEntries =
-    rootEntries.length === localEntries.length
-      ? rootEntries
-      : [...rootEntries, ...localEntries.filter((entry) => !rootEntrySet.has(entry))];
-
-  // Skip entries already nested beneath a local root so only actual roots enter rootCandidates.
-  const nestedEntrySet = new Set<LocalEntry>();
-  const markNested = (launcherId: NodeId | null, seen = new Set<NodeId>()) => {
-    if (launcherId === null || seen.has(launcherId)) return;
-    seen.add(launcherId);
-    for (const child of nestedByLauncherId.get(launcherId) ?? []) {
-      nestedEntrySet.add(child);
-      markNested(child.launcherId, seen);
-    }
-  };
-  for (const entry of rootEntries) markNested(entry.launcherId);
+  // A native cycle with no root still needs a candidate. Omit only entries reachable from roots.
+  let candidateLocalEntries = localEntries;
+  if (nestedEntries.size > 0) {
+    const markNested = (launcherId: NodeId | null) => {
+      if (launcherId === null) return;
+      for (const child of nestedByLauncherId.get(launcherId) ?? []) {
+        if (nestedEntries.delete(child)) markNested(child.launcherId);
+      }
+    };
+    candidateLocalEntries = localEntries.filter((entry) => !nestedEntries.has(entry));
+    for (const entry of candidateLocalEntries) markNested(entry.launcherId);
+    for (const orphan of nestedEntries) candidateLocalEntries.push(orphan);
+  }
 
   for (const entry of candidateLocalEntries) {
-    if (nestedEntrySet.has(entry)) continue;
     const childShell =
       entry.childThreadId === null ? null : (shellsById.get(entry.childThreadId) ?? null);
     const active = isLocalEntryActive(entry);
@@ -1163,8 +1163,10 @@ export function deriveThreadSubagentsOverview(input: {
       if (node.children.length > 0) collectMaterializedWorkflowMembers(node.children);
     }
   };
-  collectMaterializedWorkflowMembers(primaryRootNodes);
-  collectMaterializedWorkflowMembers(earlierRootNodes);
+  if (workflowGroupsById.size > 0) {
+    collectMaterializedWorkflowMembers(primaryRootNodes);
+    collectMaterializedWorkflowMembers(earlierRootNodes);
+  }
 
   const workflowMemberDescendants = new Map<ThreadId, ReadonlyArray<ThreadSubagentOverviewRow>>();
   for (const memberThreadId of materializedWorkflowMemberIds) {
@@ -1202,9 +1204,11 @@ export function deriveThreadSubagentsOverview(input: {
     return memberActive ? { ...node, row: { ...node.row, subtreeActive: true } } : node;
   };
 
-  primaryRootNodes = primaryRootNodes.map(markWorkflowSubtreeActive);
+  if (workflowGroupsById.size > 0) {
+    primaryRootNodes = primaryRootNodes.map(markWorkflowSubtreeActive);
+    earlierRootNodes = earlierRootNodes.map(markWorkflowSubtreeActive);
+  }
   primaryRootNodes.sort(compareOverviewNodes);
-  earlierRootNodes = earlierRootNodes.map(markWorkflowSubtreeActive);
   earlierRootNodes.sort(compareOverviewNodes);
 
   const primaryRows = flattenOverviewNodes(primaryRootNodes);
@@ -1228,7 +1232,11 @@ export function deriveThreadSubagentsOverview(input: {
     if (isActiveSubagentStatus(effectiveStatus)) liveCount += 1;
     else if (isTerminalSubagentStatus(effectiveStatus)) settledCount += 1;
   };
+  const remoteAgents: Subagent[] = [];
   const countRow = (row: ThreadSubagentOverviewRow) => {
+    if (row.subagent?.remoteChild !== undefined && row.subagent.childThreadId === null) {
+      remoteAgents.push(row.subagent);
+    }
     const effectiveStatus =
       row.workflowGroup !== null && !row.active
         ? (activeWorkflowMemberStatus(row.workflowGroup) ?? row.status)
@@ -1315,6 +1323,8 @@ export function deriveThreadSubagentsOverview(input: {
   }
 
   return {
+    remoteAgents,
+    shellsById,
     rows,
     primaryRows,
     earlierRows,
@@ -1325,5 +1335,66 @@ export function deriveThreadSubagentsOverview(input: {
     totalCount,
     liveCount,
     settledCount,
+  };
+}
+
+type AgentListInput = {
+  readonly currentThreadId: ThreadId;
+  readonly projection: Pick<Projection, "runs" | "subagents"> | null;
+  readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly childShellsComplete: boolean;
+  readonly resolve: M;
+};
+
+export function makeThreadAgentListSelector<Items>(
+  prepare: (rows: ThreadSubagentsOverview["rows"]) => Items,
+) {
+  const build = (input: AgentListInput) => {
+    const { rows, liveCount, shellsById, workflowMemberDescendants, remoteAgents } =
+      deriveThreadSubagentsOverview(input);
+    return { items: prepare(rows), liveCount, shellsById, workflowMemberDescendants, remoteAgents };
+  };
+
+  // The badge keeps the immutable source alive between sheet mounts. Only workflow labels use
+  // the resolver, which React Native recreates on each mount even when the locale is unchanged.
+  const cache = new WeakMap<
+    NonNullable<AgentListInput["projection"]>,
+    {
+      threadId: ThreadId;
+      shells: AgentListInput["shells"];
+      complete: boolean;
+      resolve: M | undefined;
+      list: ReturnType<typeof build>;
+    }
+  >();
+  return ({
+    projection,
+    currentThreadId,
+    shells,
+    childShellsComplete,
+    resolve,
+  }: AgentListInput) => {
+    const previous = projection === null ? undefined : cache.get(projection);
+    if (
+      previous !== undefined &&
+      previous.threadId === currentThreadId &&
+      previous.shells === shells &&
+      previous.complete === childShellsComplete &&
+      (previous.resolve === undefined || previous.resolve === resolve)
+    ) {
+      return previous.list;
+    }
+    const list = build({ projection, currentThreadId, shells, childShellsComplete, resolve });
+    if (projection === null) return list;
+    cache.set(projection, {
+      threadId: currentThreadId,
+      shells,
+      complete: childShellsComplete,
+      resolve: projection.subagents.some((agent) => agent.workflow !== undefined)
+        ? resolve
+        : undefined,
+      list,
+    });
+    return list;
   };
 }

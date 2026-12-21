@@ -9,9 +9,11 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { m, mSource } from "gt-i18n";
 
 import {
   deriveThreadSubagentsOverview,
+  makeThreadAgentListSelector,
   deriveThreadTurnSubagents,
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
@@ -505,6 +507,18 @@ describe("deriveThreadSubagentsOverview", () => {
       liveGrandchildId,
     ]);
     expect(overview.earlierCount).toBe(0);
+
+    const select = makeThreadAgentListSelector((rows) => rows.map((row) => row.childThreadId));
+    const input = {
+      currentThreadId: parentId,
+      projection: { runs, subagents },
+      childShellsComplete: true,
+      resolve: mSource,
+    };
+    expect(select({ ...input, shells: shells.slice(0, 1) }).liveCount).toBe(1);
+    const updated = select({ ...input, shells });
+    expect(updated.liveCount).toBe(2);
+    expect(updated.items).toEqual(["child-current", oldChildId, liveGrandchildId]);
   });
 
   it("matches statuses, counts, and workflow member descendants whether earlier history is collapsed or expanded", () => {
@@ -632,4 +646,25 @@ describe("deriveThreadSubagentsOverview", () => {
     expect(overview.primaryRows.map((row) => row.childThreadId)).toEqual(["child-turn-2"]);
     expect(overview.earlierCount).toBe(1);
   });
+});
+
+it("reuses unchanged history and replaces rows after family or projection changes", () => {
+  const select = makeThreadAgentListSelector((rows) => rows.map((row) => row.key));
+  const currentThreadId = ThreadId.make("thread-1");
+  const child = subagent({ id: "one", status: "completed" });
+  const input = {
+    currentThreadId,
+    projection: { runs: [], subagents: [child] },
+    shells: [],
+    childShellsComplete: false,
+    resolve: mSource,
+  };
+  const pending = select(input);
+  expect(pending.items).toEqual(["thread:thread-child-one"]);
+  expect(select({ ...input, resolve: m }).items).toBe(pending.items);
+  expect(select({ ...input, childShellsComplete: true }).items).toEqual([]);
+  const active = subagent({ id: "two" });
+  const changed = select({ ...input, projection: { runs: [], subagents: [child, active] } });
+  expect(changed.items).toEqual(["thread:thread-child-two", "thread:thread-child-one"]);
+  expect(changed.liveCount).toBe(1);
 });

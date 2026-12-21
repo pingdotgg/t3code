@@ -7,7 +7,7 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
-  deriveThreadSubagentsOverview,
+  makeThreadAgentListSelector,
   hasAnyThreadSubagents,
   resolveSubagentPillSegment,
   type SubagentThreadTarget,
@@ -416,6 +416,8 @@ export interface ThreadAgentsInspectorProps {
   readonly threadId: ThreadId;
 }
 
+const selectAgentList = makeThreadAgentListSelector(agentSections);
+
 export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsInspectorProps }) {
   const theme = useTheme();
   const m = useMessages();
@@ -453,18 +455,10 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     }
     return map;
   }, [allProjects, threadRef.environmentId]);
-  const shellsById = useMemo(() => {
-    const map = new Map<ThreadId, OrchestrationV2ThreadShell>();
-    if (parentShell !== null) map.set(parentShell.id, parentShell);
-    for (const shell of descendantShells) {
-      map.set(shell.id, shell);
-    }
-    return map;
-  }, [descendantShells, parentShell]);
 
   const overview = useMemo(
     () =>
-      deriveThreadSubagentsOverview({
+      selectAgentList({
         currentThreadId: threadRef.threadId,
         projection: subagentsSource,
         shells: descendantShells,
@@ -473,17 +467,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
       }),
     [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
   );
-  const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
-  const reachSubagents = useMemo(
-    () => [
-      ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
-      ...[...overview.workflowMemberDescendants.values()].flatMap((descendants) =>
-        descendants.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
-      ),
-    ],
-    [overview.rows, overview.workflowMemberDescendants],
-  );
-  const reach = useLinkedThreadReach(threadRef.environmentId, reachSubagents);
+  const reach = useLinkedThreadReach(threadRef.environmentId, overview.remoteAgents);
   const [selectedPhaseByWorkflow, setSelectedPhaseByWorkflow] = useState<
     Readonly<Record<string, string | null>>
   >({});
@@ -549,10 +533,11 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     reach,
     providerLookup,
     parentShell,
-    shellsById,
+    shellsById: overview.shellsById,
     projectsById,
     onOpen: open,
   };
+  const sections = overview.items;
   const running = overview.liveCount;
 
   return (
