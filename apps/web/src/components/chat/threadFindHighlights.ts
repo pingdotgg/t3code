@@ -9,6 +9,7 @@ const THREAD_FIND_ACTIVE_HIGHLIGHT_NAME = "t3-thread-find-active";
 
 const THREAD_FIND_TEXT_SELECTOR = "[data-thread-find-text]";
 const THREAD_FIND_IGNORE_SELECTOR = "[data-thread-find-ignore]";
+const MATH_SELECTOR = "[data-markdown-math]";
 
 interface ThreadFindRange {
   readonly rowId: string;
@@ -22,6 +23,8 @@ interface FindRunNode {
   readonly end: number;
   /** The DOM offset of each character of the node's shown text, when the two differ in length. */
   readonly domOffsets: readonly number[] | null;
+  /** A rendered formula read as its TeX; a match in it covers the whole element. */
+  readonly whole?: true;
 }
 
 /** A stretch of shown text that a phrase can match inside, with the text nodes that hold it. */
@@ -69,8 +72,13 @@ function shownText(value: string, collapse: boolean, afterSpace: boolean) {
 /**
  * One element's shown text as runs. A phrase can cross inline elements but not blocks.
  * `collapseSpaces` reads whitespace runs as the one space the browser shows.
+ * `formulas` reads a rendered formula as its TeX, which thread find counts in the message text.
  */
-export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun[] {
+export function collectFindRuns(
+  scope: Element,
+  collapseSpaces = false,
+  formulas = false,
+): FindRun[] {
   const runs: FindRun[] = [];
   let text = "";
   let afterSpace = false;
@@ -101,6 +109,15 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun
       return;
     }
     const element = node.nodeType === 1 ? (node as Element) : null;
+    if (formulas && element?.matches(MATH_SELECTOR)) {
+      const tex = (element.querySelector("svg")?.getAttribute("aria-label") ?? "").trim();
+      if (tex.length === 0) return;
+      const start = text.length;
+      text += tex.replace(/\n/g, " ");
+      afterSpace = false;
+      nodes.push({ node: element, start, end: text.length, domOffsets: null, whole: true });
+      return;
+    }
     if (element?.matches("svg")) return;
     if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"], .sr-only`)) {
       flush();
@@ -143,8 +160,10 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
   const domOffset = (entry: FindRunNode, position: number) =>
     entry.domOffsets?.[position - entry.start] ?? position - entry.start;
   const range = new Range();
-  range.setStart(start.node, domOffset(start, offset));
-  range.setEnd(end.node, domOffset(end, offset + length));
+  if (start.whole) range.setStartBefore(start.node);
+  else range.setStart(start.node, domOffset(start, offset));
+  if (end.whole) range.setEndAfter(end.node);
+  else range.setEnd(end.node, domOffset(end, offset + length));
   return range;
 }
 
@@ -158,7 +177,7 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
     if (scope.parentElement?.closest(THREAD_FIND_TEXT_SELECTOR)) continue;
     const rowId = scope.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id");
     if (!rowId) continue;
-    for (const run of collectFindRuns(scope)) {
+    for (const run of collectFindRuns(scope, false, true)) {
       const lengths: number[] = [];
       const offsets = findThreadSearchOccurrences(run.text, query, lengths);
       for (const [index, offset] of offsets.entries()) {
