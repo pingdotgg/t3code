@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { observeResize } from "~/lib/observeResize";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
-import { useEffectEvent, useEffect, useRef, useState, type RefObject } from "react";
+import { useContext, useEffectEvent, useEffect, useRef, useState, type RefObject } from "react";
 
 import { textDirection } from "~/textDirection";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
@@ -18,6 +18,7 @@ import {
 } from "@betteroffice/xlsx/headless";
 import { FileSurfaceLoading, FileSurfaceNotice } from "../fileSurfaceChrome";
 import type { WorkbookView } from "../officePreviewProtocol";
+import { createPositionMemory, PreviewPositionKey } from "../previewPosition";
 import { createWorkerClient, SupersededError } from "./worker-rpc";
 import type { SheetLayout, SheetMethods, SheetFrameRequest, SheetTab } from "./sheet-protocol";
 import {
@@ -42,6 +43,13 @@ import { externalUrl } from "./links";
 import { bufferedViewport, cachedViewport, retainCachedViewport } from "./sheet-viewport";
 import { isPressMove } from "~/lib/pressPointer";
 
+const savedPositions = createPositionMemory<{
+  readonly sheet: string;
+  readonly x: number;
+  readonly y: number;
+  readonly selection: Selection;
+}>();
+
 const isSupersededError = Schema.is(SupersededError);
 
 type Client = ReturnType<typeof createWorkerClient<SheetMethods>>;
@@ -64,6 +72,8 @@ export default function Spreadsheet(props: {
   const { onError, bytes: source, onDetails, view } = props;
   const gt = useGT();
   const [preview, setPreview] = useState<{ opened: Opened; error?: string | undefined }>();
+  const positionKey = useContext(PreviewPositionKey);
+  const [saved] = useState(() => savedPositions.get(positionKey));
   const picking = useRef<AbortController | null>(null);
   const sheetView = useRef<HTMLDivElement>(null);
   const selectedRef = useRef<{ sheet: number; selection: Selection }>(undefined);
@@ -94,6 +104,29 @@ export default function Spreadsheet(props: {
         if (!value) throw new Error(readMessages()(msg("This workbook has no visible sheets.")));
         let opened: Opened = { ...value, engine };
         let error = resume?.error;
+        const savedTab = resume ? undefined : value.tabs.find((tab) => tab.name === saved?.sheet);
+        if (saved && savedTab) {
+          const layout =
+            savedTab.index === value.layout.info.activeSheet
+              ? value.layout
+              : await engine
+                  .call("show", { sheet: savedTab.index }, { signal: controller.signal })
+                  .catch(() => undefined);
+          if (controller.signal.aborted) return;
+          if (layout)
+            opened = {
+              ...opened,
+              selection: saved.selection,
+              layout: {
+                ...layout,
+                info: { ...layout.info, initialScrollX: saved.x, initialScrollY: saved.y },
+              },
+            };
+          else if (engine.failed()) {
+            setRestart({ source, sheet: value.layout.info.activeSheet });
+            return;
+          }
+        }
         if (resume?.sheet === value.layout.info.activeSheet)
           opened = { ...opened, target: resume.target };
         else if (resume) {
@@ -149,7 +182,7 @@ export default function Spreadsheet(props: {
       picking.current?.abort();
       engine.close();
     };
-  }, [source, view, onDetails, onError, resume]);
+  }, [source, view, onDetails, onError, resume, saved]);
   const show = (sheet: number, target?: CellAddr) => {
     if (!preview) return;
     const { opened } = preview;
@@ -281,6 +314,7 @@ function SpreadsheetGrid(props: {
   const [notice, setNotice] = useState("");
   const [reader, setReader] = useState<{ row: number; col: number; text: string }[]>([]);
   const [active, setActive] = useState({ row: 0, col: 0 });
+  const positionKey = useContext(PreviewPositionKey);
   const navigate = useRef(onNavigate);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the installed native pointer listener calling the latest navigation handler without restarting the canvas engine.
   useEffect(() => {
@@ -366,6 +400,12 @@ function SpreadsheetGrid(props: {
       rows.style.height = `${size.height}px`;
       left = root.scrollLeft;
       top = root.scrollTop;
+      savedPositions.set(positionKey, {
+        sheet: info.sheetNames[sheet] ?? "",
+        x: left,
+        y: top,
+        selection,
+      });
       resizeArea();
       const viewport = { x: left, y: top, ...size };
       drawn = painted ? cachedViewport(painted.frame.viewport, viewport) : viewport;
@@ -855,7 +895,16 @@ function SpreadsheetGrid(props: {
       root.removeEventListener("lostpointercapture", cancel);
       root.removeEventListener("pointerleave", leave);
     };
-  }, [engine, layout, initialCell, initialSelection, initialFocus, selectedRef, scroller]);
+  }, [
+    engine,
+    layout,
+    initialCell,
+    initialSelection,
+    initialFocus,
+    selectedRef,
+    scroller,
+    positionKey,
+  ]);
   return (
     <div className="relative flex min-h-0 flex-1">
       <div
