@@ -100,8 +100,8 @@ function textSidecars(path: string): [string, ...string[]] {
     const v13: [string, ...string[]] = [`${base}-v13.txt`, ...v12];
     const v14: [string, ...string[]] = [`${base}-v14.txt`, ...v13];
     const v15: [string, ...string[]] = [`${base}-v15.txt`, ...v14];
-    if (extension === ".rtf") return v15;
     const v16: [string, ...string[]] = [`${base}-v16.txt`, ...v15];
+    if (extension === ".rtf") return v16;
     const v17: [string, ...string[]] = [`${base}-v17.txt`, ...v16];
     const v18: [string, ...string[]] = [`${base}-v18.txt`, ...v17];
     const v19: [string, ...string[]] = [`${base}-v19.txt`, ...v18];
