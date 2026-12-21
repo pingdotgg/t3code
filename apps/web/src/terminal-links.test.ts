@@ -2486,6 +2486,16 @@ describe("extractTerminalLinks", () => {
       )[0]?.inner,
     ).toEqual([{ kind: "path", text: "src/bad.js", start: 26, end: 36 }]);
   });
+  it("links spaced legacy Rust panic source locations", () => {
+    expect(
+      extractTerminalLinks("thread 'main' panicked at 'boom', my dir/src/main.rs:12:5")[0],
+    ).toMatchObject({
+      kind: "path",
+      text: "my dir/src/main.rs:12:5",
+      start: 34,
+      end: 57,
+    });
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
