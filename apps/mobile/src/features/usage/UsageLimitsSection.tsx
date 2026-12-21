@@ -327,7 +327,7 @@ export function ResetCredits(props: {
                 dense
                   ? "rounded-full bg-subtle-strong px-2.5 py-1 disabled:opacity-[0.45]"
                   : "min-h-[44px] justify-center rounded-full bg-subtle-strong px-3 py-1.5 disabled:opacity-[0.45]",
-                singleLine && "shrink-0",
+                singleLine && "min-h-[48px] min-w-[48px] shrink-0 items-center justify-center",
               )}
             >
               <Text
