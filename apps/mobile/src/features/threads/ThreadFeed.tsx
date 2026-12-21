@@ -213,7 +213,11 @@ import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./mar
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
-import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
+import {
+  flattenThemeColor,
+  themeColorWithAlpha,
+  themeColorWithContrast,
+} from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
@@ -1313,11 +1317,18 @@ function MessageAttachmentUnknown(props: { readonly name: string }) {
 // LegendList only computes hook visibility when the list has a viewability config.
 const THREAD_MEDIA_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 0 };
 
+// On iOS 27.3, UIKit's ScrollEdgeEffectView can abort during chat layout.
+// Keep the scroll view registered for bar minimization and draw the fade outside it.
+const THREAD_SCROLL_EDGES =
+  Platform.OS === "ios" && !Platform.isPad && /^27\.3(?:\.|$)/.test(Platform.Version)
+    ? ({ top: "hidden", left: "hidden", right: "hidden", bottom: "hidden" } as const)
+    : undefined;
+
 // The composer and overlays beside the feed keep UIKit from finding it on its own, so
 // register it with the screen controller. Header minimization observes this scroll view.
 function ThreadFeedScrollView(props: ComponentPropsWithRef<typeof Animated.ScrollView>) {
   return (
-    <NativeScrollViewMarker style={{ flex: 1 }}>
+    <NativeScrollViewMarker style={{ flex: 1 }} scrollEdgeEffects={THREAD_SCROLL_EDGES}>
       <Animated.ScrollView {...props} className={cn(props.className, "bg-screen")} />
     </NativeScrollViewMarker>
   );
@@ -5619,6 +5630,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               paddingRight: contentHorizontalPadding + contentRightInset,
             }}
           />
+          {THREAD_SCROLL_EDGES && barInset > 0 ? (
+            <View
+              pointerEvents="none"
+              className="absolute inset-x-0 top-0"
+              style={{
+                height: barInset + FEED_PADDING_TOP,
+                experimental_backgroundImage: `linear-gradient(to bottom, ${screenColor} 0%, ${themeColorWithAlpha(screenColor, 0.94)} 65%, ${themeColorWithAlpha(screenColor, 0)} 100%)`,
+              }}
+            />
+          ) : null}
         </View>
         {presentedFeed.length === 0 &&
         !props.worktreeSetup &&

@@ -37,6 +37,7 @@ final class KeyboardInsetHostView: UIView {
   private var scrollToEndShown = false
   /// The list painted with an ancestor's color so a theme change can repaint it.
   private weak var edgeFilledScrollView: UIScrollView?
+  private var headerFade: CAGradientLayer?
 
   override var backgroundColor: UIColor? {
     didSet {
@@ -92,6 +93,7 @@ final class KeyboardInsetHostView: UIView {
 
   override func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
+    positionHeaderFade()
     // On iOS 27 (Duo), navigation bar minimization animates top safe area every scroll frame;
     // react only to bottom/left/right changes (composer, sidebar, and Duo rail).
     guard
@@ -158,6 +160,7 @@ final class KeyboardInsetHostView: UIView {
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.
     applyInset(totalInset, indicator: overlap, searching: children.dropLast())
+    positionHeaderFade()
   }
 
   /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where
@@ -201,7 +204,12 @@ final class KeyboardInsetHostView: UIView {
   private func applyAnchoring() {
     guard let scrollView = insetScrollView else { return }
     (scrollView as? EndAnchoredList)?.anchorsToEnd = anchorsToEnd
-    if anchorsToEnd { updateListBackground(scrollView) }
+    if anchorsToEnd {
+      installHeaderFade(on: scrollView)
+      updateListBackground(scrollView)
+    } else {
+      removeHeaderFade()
+    }
     if anchorsToEnd, offsetObservation == nil {
       offsetObservation = scrollView.observe(\.contentOffset) { [weak self] _, _ in
         self?.updateScrollToEnd()
@@ -209,6 +217,38 @@ final class KeyboardInsetHostView: UIView {
     } else if !anchorsToEnd {
       offsetObservation = nil
     }
+  }
+
+  // Match the chat fallback in apps/mobile. On iOS 27.3 ScrollEdgeEffectView can abort
+  // while laying out the top edge. Other lists keep their native material.
+  private func installHeaderFade(on scrollView: UIScrollView) {
+    if #available(iOS 27.4, *) { return }
+    guard #available(iOS 27.3, *), UIDevice.current.userInterfaceIdiom == .phone,
+      headerFade == nil, !scrollView.topEdgeEffect.isHidden
+    else { return }
+    scrollView.topEdgeEffect.isHidden = true
+    let fade = CAGradientLayer()
+    fade.locations = [0, 0.65, 1]
+    fade.zPosition = 1
+    layer.addSublayer(fade)
+    headerFade = fade
+    positionHeaderFade()
+  }
+
+  private func removeHeaderFade() {
+    guard let headerFade else { return }
+    headerFade.removeFromSuperlayer()
+    self.headerFade = nil
+    if #available(iOS 26, *) { insetScrollView?.topEdgeEffect.isHidden = false }
+  }
+
+  private func positionHeaderFade() {
+    guard let headerFade else { return }
+    let top = safeAreaInsets.top
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    headerFade.frame = CGRect(x: 0, y: 0, width: bounds.width, height: top > 0 ? top + 8 : 0)
+    CATransaction.commit()
   }
 
   /// UIKit's scroll-edge material samples the scroll view's own surface; over a clear list it falls
@@ -224,6 +264,10 @@ final class KeyboardInsetHostView: UIView {
       scrollView.backgroundColor = ancestor?.backgroundColor ?? .systemBackground
       edgeFilledScrollView = scrollView
     }
+    if let headerFade {
+      let color = scrollView.backgroundColor ?? .systemBackground
+      headerFade.colors = [1, 0.94, 0].map { color.withAlphaComponent($0).cgColor }
+    }
   }
 
   private func applyInset(
@@ -231,6 +275,7 @@ final class KeyboardInsetHostView: UIView {
   ) {
     if insetScrollView == nil || insetScrollView?.isDescendant(of: self) != true {
       insetScrollView?.panGestureRecognizer.removeTarget(self, action: #selector(listPanned(_:)))
+      removeHeaderFade()
       insetScrollView = nil
       offsetObservation = nil
       if let scrollView = children.lazy.compactMap({ self.firstScrollView(in: $0) }).first {
