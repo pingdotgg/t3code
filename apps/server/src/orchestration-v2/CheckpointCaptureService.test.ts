@@ -673,6 +673,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       /** The git commands run since the last call, each as its subcommand and arguments. */
       readonly takeGitCommands: Effect.Effect<ReadonlyArray<ReadonlyArray<string>>>;
     }) => Effect.Effect<A, E, R>,
+    linked = false,
   ) =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -760,7 +761,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         const vcsProcess = yield* VcsProcess.VcsProcess;
         const checkpoints = yield* CheckpointService.CheckpointServiceV2;
         const capture = yield* CheckpointCaptureService.CheckpointCaptureServiceV2;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: `${name}-` });
+        const project = yield* fileSystem.makeTempDirectoryScoped({ prefix: `${name}-` });
         const git = (cwd: string, ...args: ReadonlyArray<string>) =>
           vcsProcess.run({ operation: "test.git", command: "git", cwd, args }).pipe(
             Effect.map((result) => result.stdout.trim()),
@@ -779,6 +780,12 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             yield* git(cwd, "add", ".");
             yield* git(cwd, "commit", "-m", "initial commit");
           });
+        const root = linked ? path.join(project, "checkout") : project;
+        if (linked) {
+          yield* initRepository(project);
+          yield* git(project, "worktree", "add", "-b", "feature", root);
+        }
+        const worktreePath = linked ? root : null;
         const rootScope = makeCheckpointScope(repositoryThreadId, repositoryRootScopeId, now, {
           runId: RunId.make(`run:${name}:1`),
           nodeId: NodeId.make(`node:${name}:1`),
@@ -789,7 +796,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           [
             threadCreatedEvent(
               `event:${name}:thread`,
-              makeThread(repositoryThreadId, now, { projectId, title: name }),
+              makeThread(repositoryThreadId, now, { projectId, title: name, worktreePath }),
             ),
             providerThreadUpdatedEvent(
               `event:${name}:provider-thread`,
@@ -850,7 +857,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             .captureBaseline({
               scope: rootScope,
               ordinalWithinScope: ordinal - 1,
-              thread: { projectId, worktreePath: null },
+              thread: { projectId, worktreePath },
             })
             .pipe(Effect.orDie);
         const turn = (ordinal: number, edits: Effect.Effect<void>) =>
@@ -898,6 +905,29 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         });
       }).pipe(Effect.provide(layer), Effect.scoped);
     });
+
+  it.effect("keeps another thread's edits out of a linked worktree's next turn", () =>
+    withTrackedRepositories(
+      "linked-worktree",
+      (thread) =>
+        Effect.gen(function* () {
+          const { root, threadId } = thread;
+          yield* thread.turn(1, Effect.void);
+          yield* thread.write(`${root}/README.md`, "another thread\n");
+          const reply = yield* thread.turn(2, Effect.void);
+          const patch = yield* thread.diffs.getTurnDiff({
+            threadId,
+            fromTurnCount: 1,
+            toTurnCount: 2,
+          });
+          assert.deepEqual(
+            { files: reply.flatMap((entry) => entry.files ?? []), diff: patch.diff },
+            { files: [], diff: "" },
+          );
+        }),
+      true,
+    ),
+  );
 
   it.effect("keeps edits made between turns out of the next turn's summary and patch", () =>
     withTrackedRepositories("shared-checkout", (thread) =>
