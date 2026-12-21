@@ -112,7 +112,9 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         Effect.orElseSucceed(() => false),
       );
       // Without a catalog Codex fetches its own, which brings audio back; reuse the last one.
-      return refreshed || writtenAt !== undefined ? catalogPath : undefined;
+      const usable =
+        refreshed || (yield* fs.exists(catalogPath).pipe(Effect.orElseSucceed(() => false)));
+      return usable ? catalogPath : undefined;
     },
     (effect) =>
       effect.pipe(
