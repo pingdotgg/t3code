@@ -199,7 +199,7 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it.each(["$", ":2fa", ":123", ":re", ":p:new-name", ":किताब", ":e\u0301clair"])(
+  it.each(["$", ":2fa", ":123", ":re", ":p:new-name", ":-review", ":किताब", ":e\u0301clair"])(
     "still detects the skill prefix %j",
     (text) => {
       expect(detectComposerTrigger(text, text.length)).toMatchObject({
