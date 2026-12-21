@@ -64,6 +64,8 @@ export class WorkspaceFolders extends Context.Service<
       readonly projectId: ProjectId;
       readonly worktreePath: string | null;
     }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
+    /** `forThread` for a thread working in `cwd`: a task folder's worktree or a project's root. */
+    readonly forCwd: (cwd: string) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
     /**
      * Submodules checked out inside the thread's cwd or its folders. Their repository owns how
      * they get there, so they are reviewed like the folders but never granted or announced.
@@ -659,22 +661,7 @@ const make = Effect.gen(function* () {
     return { folders, extraRoots: [...new Set(outside.flat())] };
   });
 
-  const forThread: WorkspaceFolders["Service"]["forThread"] = Effect.fn(
-    "WorkspaceFolders.forThread",
-  )(function* (input) {
-    if (input.worktreePath !== null) {
-      const taskFolder = yield* taskFolders
-        .findContaining(input.worktreePath)
-        .pipe(
-          Effect.mapError(
-            (cause) => new WorkspaceFoldersError({ operation: "list", detail: cause.detail }),
-          ),
-        );
-      return taskFolder === null
-        ? EMPTY_WORKSPACE
-        : yield* forTaskFolder(input.worktreePath, taskFolder);
-    }
-    const project = yield* readProject(input.projectId);
+  const forProject = Effect.fnUntraced(function* (project: ProjectStore.ProjectRow) {
     const tracked = yield* foldersOf(project);
     if (tracked.length === 0) return EMPTY_WORKSPACE;
     const folders = (yield* classifyAll(tracked)).flatMap((folder) =>
@@ -694,6 +681,41 @@ const make = Effect.gen(function* () {
     );
     return { folders, extraRoots: [...new Set(outside.flat())] };
   });
+
+  const findTaskFolder = (worktreePath: string) =>
+    taskFolders
+      .findContaining(worktreePath)
+      .pipe(
+        Effect.mapError(
+          (cause) => new WorkspaceFoldersError({ operation: "list", detail: cause.detail }),
+        ),
+      );
+
+  const forThread: WorkspaceFolders["Service"]["forThread"] = Effect.fn(
+    "WorkspaceFolders.forThread",
+  )(function* (input) {
+    if (input.worktreePath !== null) {
+      const taskFolder = yield* findTaskFolder(input.worktreePath);
+      return taskFolder === null
+        ? EMPTY_WORKSPACE
+        : yield* forTaskFolder(input.worktreePath, taskFolder);
+    }
+    return yield* forProject(yield* readProject(input.projectId));
+  });
+
+  const forCwd: WorkspaceFolders["Service"]["forCwd"] = Effect.fn("WorkspaceFolders.forCwd")(
+    function* (cwd) {
+      const taskFolder = yield* findTaskFolder(cwd);
+      if (taskFolder !== null) return yield* forTaskFolder(cwd, taskFolder);
+      const project = yield* projects.findActiveByWorkspaceRoot(cwd).pipe(
+        Effect.mapError(
+          // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
+          () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
+        ),
+      );
+      return Option.isNone(project) ? EMPTY_WORKSPACE : yield* forProject(project.value);
+    },
+  );
 
   const submodules: WorkspaceFolders["Service"]["submodules"] = Effect.fn(
     "WorkspaceFolders.submodules",
@@ -754,7 +776,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
-  return WorkspaceFolders.of({ forThread, submodules, list, scan });
+  return WorkspaceFolders.of({ forThread, forCwd, submodules, list, scan });
 });
 
 export const layer = Layer.effect(WorkspaceFolders, make);

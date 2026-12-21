@@ -9,9 +9,9 @@ import { discoverClaudeSkills as discoverSkills } from "./ClaudeSkills.ts";
 
 // Windows makes the managed directory fixture-controlled without reading host policy or skills.
 const discoverClaudeSkills = (
-  ...[config, cwd, environment = {}]: Parameters<typeof discoverSkills>
+  ...[config, cwd, environment = {}, extraRoots]: Parameters<typeof discoverSkills>
 ) =>
-  discoverSkills(config, cwd, environment).pipe(
+  discoverSkills(config, cwd, environment, extraRoots).pipe(
     Effect.provideService(HostProcess.Platform, "win32"),
   );
 
@@ -519,6 +519,34 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           description: "Deploy the app.",
         },
       ]);
+    }),
+  );
+
+  it.effect("discovers project skills in the thread's tracked folders", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const workspace = path.join(tempDir, "workspace");
+      const tracked = path.join(tempDir, "tracked");
+      yield* writeSkill(path.join(workspace, ".claude", "skills"), "deploy", "# Deploy");
+      yield* writeSkill(path.join(tracked, ".claude", "skills"), "deploy", "# Shadowed");
+      yield* writeSkill(path.join(tracked, ".claude", "skills"), "release", "# Release");
+
+      const skills = yield* discoverClaudeSkills(
+        { homePath: path.join(tempDir, "claude-home") },
+        workspace,
+        {},
+        [tracked],
+      );
+
+      assert.deepEqual(
+        skills.map((skill) => [skill.name, skill.path, skill.scope]),
+        [
+          ["deploy", path.join(workspace, ".claude", "skills", "deploy", "SKILL.md"), "project"],
+          ["release", path.join(tracked, ".claude", "skills", "release", "SKILL.md"), "project"],
+        ],
+      );
     }),
   );
 

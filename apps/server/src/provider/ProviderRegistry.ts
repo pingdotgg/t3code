@@ -42,6 +42,7 @@ import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import {
   hydrateCachedProvider,
   isCachedProviderCorrelated,
@@ -548,6 +549,15 @@ export const layer = Layer.effect(
     const installationGate = yield* Effect.serviceOption(
       ProviderInstallationGate.ProviderInstallationGate,
     );
+    const workspaceFolders = yield* Effect.serviceOption(WorkspaceFolders.WorkspaceFolders);
+    // A thread there is granted its tracked folders, so the scan reads them too (their skills).
+    const extraRootsOf = (cwd: string) =>
+      Option.isNone(workspaceFolders)
+        ? Effect.succeed<ReadonlyArray<string>>([])
+        : workspaceFolders.value.forCwd(cwd).pipe(
+            Effect.map((workspace) => workspace.extraRoots),
+            Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          );
     if (Option.isSome(installationGate)) {
       yield* installationGate.value.setInstallationResolver((instanceId) =>
         instanceRegistry
@@ -1453,10 +1463,15 @@ export const layer = Layer.effect(
           )
         : Effect.succeed(scannedFrom);
       const runScan = refreshMachineSnapshot.pipe(
-        Effect.zipWith(snapshotForCwd(scanCwd), (scanBase, scopedSnapshot) => ({
-          scanBase,
-          scopedSnapshot,
-        })),
+        Effect.zipWith(
+          extraRootsOf(scanCwd).pipe(
+            Effect.flatMap((extraRoots) => snapshotForCwd(scanCwd, extraRoots)),
+          ),
+          (scanBase, scopedSnapshot) => ({
+            scanBase,
+            scopedSnapshot,
+          }),
+        ),
         // Scans fail on error; returned inventory remains valid even when provider health reports an error.
         Effect.flatMap(({ scanBase, scopedSnapshot }) =>
           instanceRegistry.getInstance(input.instanceId).pipe(

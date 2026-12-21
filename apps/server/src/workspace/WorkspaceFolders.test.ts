@@ -591,6 +591,12 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           folders: [],
           extraRoots: [],
         });
+        // A scan of a folder sees what a thread working there is granted.
+        assert.deepEqual(
+          yield* workspaceFolders.forCwd(workspaceRoot),
+          yield* workspaceFolders.forThread({ projectId, worktreePath: null }),
+        );
+        assert.deepEqual(yield* workspaceFolders.forCwd(worktree), { folders: [], extraRoots: [] });
         const { folders } = yield* workspaceFolders.forThread({ projectId, worktreePath: null });
         assert.deepEqual(
           yield* workspaceFolders.submodules({ projectId, worktreePath: null, folders }),
@@ -708,6 +714,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             yield* workspaceFolders.forThread({ projectId, worktreePath }),
             expected,
           );
+          assert.deepEqual(yield* workspaceFolders.forCwd(worktreePath), expected);
         }
         assert.deepEqual(
           yield* taskFolders.findContaining(

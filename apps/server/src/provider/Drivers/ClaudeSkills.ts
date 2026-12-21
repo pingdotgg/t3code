@@ -921,6 +921,8 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd?: string,
   environment?: NodeJS.ProcessEnv,
+  /** Folders the session is given besides `cwd`; Claude reads their skills as it does --add-dir's. */
+  extraRoots: ReadonlyArray<string> = [],
 ): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -967,6 +969,10 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
         directory: path.join(path.resolve(cwd ?? ".", directory), ".claude", "skills"),
         scope: "project" as const,
       })),
+    ...extraRoots.map((directory) => ({
+      directory: path.join(directory, ".claude", "skills"),
+      scope: "project" as const,
+    })),
     // Ahead of plugins: Claude Code reserves `anthropic-skills:` names for synced skills.
     ...(syncedSkillsHidden ? [] : yield* discoverSyncedSkillRoot(config, configDirPath, env)),
     ...inlinePlugins.roots,

@@ -49,8 +49,10 @@ export interface ProviderInstance {
   readonly accentColor?: string | undefined;
   readonly enabled: boolean;
   readonly snapshot: ManagedServerProvider;
+  /** `extraRoots` are the folders outside `cwd` a thread there is granted, as turns receive them. */
   readonly snapshotForCwd?: (
     cwd: string,
+    extraRoots?: ReadonlyArray<string>,
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
   /** `snapshotForCwd` can return `workspaceModels`. Without it, model lookups skip the scan. */
   readonly listsWorkspaceModels?: boolean;
