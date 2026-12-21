@@ -44,6 +44,7 @@ import type * as RpcSession from "../rpc/session.ts";
 import {
   createReviewCheckoutAtom,
   createReviewEnvironmentAtoms,
+  retryReviewCheckout,
   reviewGitRepository,
 } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
@@ -213,19 +214,27 @@ it("retries the selected checkout and keeps it through later failures and an off
     () => Atom.make(null),
   );
   const registry = AtomRegistry.make();
-  const selected = (enabled: boolean, threadId = scope.threadId) =>
+  const selected = (
+    enabled: boolean,
+    threadId = scope.threadId,
+    savedPath: string | null = "/api",
+  ) =>
     reviewGitRepository({
       checkout: registry.get(checkout({ ...scope, threadId }, enabled)),
       threadCwd: scope.cwd,
       threadName: "Main",
-      savedPath: "/api",
+      savedPath,
     });
   const unmount = registry.mount(checkout(scope, true));
+  const root = selected(true, scope.threadId, null);
+  expect(root.cwd).toBe("/main");
+  expect(root.failure).toBeNull();
+  expect(root.listingFailure?.query).toBe(folders);
   const initial = selected(true);
   expect(initial.cwd).toBeNull();
   expect.assert(initial.failure);
   answer = AsyncResult.waiting(failed);
-  registry.refresh(initial.failure.query);
+  retryReviewCheckout(registry, initial);
   expect(selected(true)).toMatchObject({ cwd: null, resolving: true, failure: null });
   answer = AsyncResult.success<WorkspaceListFoldersResult>({
     folders: [{ name: "API", path: "/api", state: "git" }],

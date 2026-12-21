@@ -158,7 +158,14 @@ export function reviewGitRepository(input: {
 }) {
   const { checkout, savedPath } = input;
   if (!checkout) {
-    return { options: [], selected: null, resolving: false, failure: null, cwd: null };
+    return {
+      options: [],
+      selected: null,
+      resolving: false,
+      failure: null,
+      listingFailure: null,
+      cwd: null,
+    };
   }
   const { listing, listingPending } = checkout;
   const threadIsRepo = checkout.isRepo ?? true;
@@ -171,11 +178,14 @@ export function reviewGitRepository(input: {
     folders: listing && "folders" in listing ? listing.folders : null,
     listingPending,
   });
-  const failure =
-    (savedPath !== null || !threadIsRepo ? checkout.listingFailure : checkout.statusFailure) ??
-    null;
+  const listingFailure = checkout.listingFailure ?? null;
+  const statusFailure = repository === null ? checkout.statusFailure : null;
+  // The root diff is usable without the picker, but falling back to it requires a working status.
+  const failure = statusFailure ?? (savedPath !== null || !threadIsRepo ? listingFailure : null);
   const root =
-    threadIsRepo && input.threadCwd && (repositories.length > 0 || resolving || failure)
+    threadIsRepo &&
+    input.threadCwd &&
+    (repositories.length > 0 || resolving || failure || listingFailure)
       ? { repositoryPath: null, name: input.threadName, cwd: input.threadCwd }
       : null;
   return {
@@ -183,8 +193,17 @@ export function reviewGitRepository(input: {
     selected: resolving || failure ? null : (repository ?? root),
     resolving: resolving || failure?.waiting === true,
     failure: failure?.waiting ? null : failure,
+    listingFailure: listingFailure?.waiting ? null : listingFailure,
     cwd: failure ? null : cwd,
   };
+}
+
+export function retryReviewCheckout(
+  registry: AtomRegistry.AtomRegistry,
+  { failure, listingFailure }: ReturnType<typeof reviewGitRepository>,
+) {
+  if (listingFailure) registry.refresh(listingFailure.query);
+  if (failure && failure !== listingFailure) registry.refresh(failure.query);
 }
 
 export type ReviewGitSectionState = "loading" | "failed" | "unavailable" | null;
@@ -205,13 +224,13 @@ export function reviewGitSectionState(
 /** Menu ids stay stable across repositories, but comments and file state belong to one checkout. */
 export function reviewSectionForRepository<
   T extends { readonly id: string; readonly kind: string; readonly title: string },
->(section: T, repository: ReturnType<typeof reviewGitRepository>["selected"]) {
-  return section.kind === "turn" || !repository?.repositoryPath
+>(section: T, { cwd, selected }: ReturnType<typeof reviewGitRepository>) {
+  return section.kind === "turn" || cwd === null
     ? section
     : {
         ...section,
-        id: `${section.id}:${Hash.string(repository.cwd)}`,
-        title: `${section.title} · ${repository.name}`,
+        id: `${section.id}:${Hash.string(cwd)}`,
+        title: selected?.repositoryPath ? `${section.title} · ${selected.name}` : section.title,
       };
 }
 

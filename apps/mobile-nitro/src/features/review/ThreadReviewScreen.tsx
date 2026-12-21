@@ -1,6 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
 import {
+  retryReviewCheckout,
   reviewGitRepository,
   reviewGitSectionState,
   reviewRepositoryPathAtom,
@@ -229,7 +230,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const section =
     baseSection?.kind === "turn" && turnText !== null
       ? { ...baseSection, diff: turnText }
-      : baseSection && reviewSectionForRepository(baseSection, gitRepository.selected);
+      : baseSection && reviewSectionForRepository(baseSection, gitRepository);
   const sectionKey = `${cwd ?? ""}:${section?.id ?? "none"}`;
   const diffText = section?.diff;
   const files = section?.files;
@@ -455,10 +456,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       if (turnAtom !== null) appAtomRegistry.refresh(turnAtom);
       return;
     }
-    if (gitRepository.failure) {
-      appAtomRegistry.refresh(gitRepository.failure.query);
-      return;
-    }
+    retryReviewCheckout(appAtomRegistry, gitRepository);
+    if (gitRepository.failure) return;
     const { atom } = section === null ? branch : previewFor(section.kind);
     if (atom !== null) appAtomRegistry.refresh(atom);
   };
@@ -524,6 +523,18 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
                   on: option.repositoryPath === gitRepository.selected?.repositoryPath,
                 }))
               : []),
+            ...(showRepositories && gitRepository.listingFailure && !gitRepository.failure
+              ? [
+                  {
+                    id: "retry-repositories",
+                    title: m(msg("Retry")),
+                    subtitle: formatQueryError(gitRepository.listingFailure.cause),
+                    group: m(msg("Repository")),
+                    on: false,
+                    systemImage: "arrow.clockwise",
+                  },
+                ]
+              : []),
             {
               id: "word-wrap",
               title: m(msg("Word wrap")),
@@ -532,6 +543,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             },
           ],
           onSelect: (id) => {
+            if (id === "retry-repositories")
+              return retryReviewCheckout(appAtomRegistry, gitRepository);
             if (id === "word-wrap") return setWordWrap((wrap) => !wrap);
             const repository = gitRepository.options.find(
               (option) => `repository:${option.repositoryPath ?? "."}` === id,

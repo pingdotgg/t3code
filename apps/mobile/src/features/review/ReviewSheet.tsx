@@ -141,6 +141,15 @@ function ReviewHeader(
         selected: option.repositoryPath === repository?.repositoryPath,
         onPress: () => props.onSelectRepository(option.repositoryPath),
       }));
+  if (!isTurn && props.gitRepository.listingRetry) {
+    repositoryItems.push({
+      id: "retry-repositories",
+      title: gt`Retry`,
+      subtitle: props.gitRepository.listingRetry.message,
+      icon: "arrow.clockwise",
+      onPress: props.gitRepository.listingRetry.onPress,
+    });
+  }
   if (isTurn && repositoryItems.length > 0) {
     repositoryItems.unshift({
       id: "repository:all",
@@ -546,14 +555,11 @@ export function ReviewSheet(props: ReviewSheetProps) {
     threadId,
     reviewCache,
   });
-  const selectedSection =
-    menuSection && reviewSectionForRepository(menuSection, gitRepository.selected);
+  const selectedSection = menuSection && reviewSectionForRepository(menuSection, gitRepository);
   const activeGitRepository = menuSection?.kind === "turn" ? null : gitRepository.selected;
   useReviewDiffPrewarming({
     threadKey: reviewCache.threadKey,
-    sections: reviewSections.map((section) =>
-      reviewSectionForRepository(section, gitRepository.selected),
-    ),
+    sections: reviewSections.map((section) => reviewSectionForRepository(section, gitRepository)),
     selectedSectionId: selectedSection?.id ?? null,
   });
   const [repositorySelection, setRepositorySelection] = useState<{

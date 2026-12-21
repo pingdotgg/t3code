@@ -18,6 +18,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentConnection } from "../../state/presentation";
 import {
+  retryReviewCheckout,
   reviewGitRepository,
   reviewGitSectionState,
   reviewRepositoryPathAtom,
@@ -227,10 +228,8 @@ export function useReviewSections(input: {
       activeTurnDiff.refresh();
       return;
     }
-    if (gitRepository.failure) {
-      atomRegistry.refresh(gitRepository.failure.query);
-      return;
-    }
+    retryReviewCheckout(atomRegistry, gitRepository);
+    if (gitRepository.failure) return;
     if (gitCwd !== null) {
       const refreshedKinds =
         selectedSection?.kind === "working-tree" || selectedSection?.kind === "branch-range"
@@ -275,7 +274,16 @@ export function useReviewSections(input: {
       selectedSection?.kind === "turn"
         ? activeTurnDiff.isPending
         : (selectedGitPreview?.isPending ?? false),
-    gitRepository,
+    gitRepository: {
+      ...gitRepository,
+      listingRetry:
+        gitRepository.listingFailure && !gitRepository.failure
+          ? {
+              message: formatEnvironmentQueryError(gitRepository.listingFailure.cause, messages),
+              onPress: () => retryReviewCheckout(atomRegistry, gitRepository),
+            }
+          : null,
+    },
     selectGitRepository,
     reviewSections,
     selectedSection,
