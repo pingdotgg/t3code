@@ -123,6 +123,13 @@ describe("pull request review drafts", () => {
     state: { drafts: null, summaries: { "review-a": "Summary A" }, commentBodies: {} },
     version: 0,
   });
+  const unreadableSummary = JSON.stringify({
+    state: { drafts: {}, summaries: { "review-a": { text: "unsent" } }, commentBodies: {} },
+    version: 0,
+  });
+  const versionless = JSON.stringify({
+    state: { drafts: {}, summaries: { "review-a": "Summary A" }, commentBodies: {} },
+  });
   const otherVersion = JSON.stringify({ state: { reviews: [] }, version: 2 });
 
   it.each([
@@ -133,7 +140,38 @@ describe("pull request review drafts", () => {
       restored: { "review-a": "Summary A" },
       saved: {
         state: {
-          drafts: { "review-a": [comment("kept"), unknownComment] },
+          drafts: { "review-a": [comment("kept")] },
+          summaries: { "review-a": "Summary A", "review-b": "Summary B" },
+          commentBodies: {},
+          unrestored: [{ drafts: { "review-a": [unknownComment] } }],
+        },
+        version: 0,
+      },
+    },
+    {
+      name: "keeps a summary it could not restore when that pull request is edited",
+      stored: unreadableSummary,
+      edit: "review-a",
+      room: 1000,
+      restored: {},
+      saved: {
+        state: {
+          drafts: {},
+          summaries: { "review-a": "Summary B" },
+          commentBodies: {},
+          unrestored: [{ summaries: { "review-a": { text: "unsent" } } }],
+        },
+        version: 0,
+      },
+    },
+    {
+      name: "restores a value stored without a version",
+      stored: versionless,
+      room: 1000,
+      restored: { "review-a": "Summary A" },
+      saved: {
+        state: {
+          drafts: {},
           summaries: { "review-a": "Summary A", "review-b": "Summary B" },
           commentBodies: {},
         },
@@ -150,7 +188,7 @@ describe("pull request review drafts", () => {
           drafts: {},
           summaries: { "review-a": "Summary A", "review-b": "Summary B" },
           commentBodies: {},
-          unrestored: { drafts: null },
+          unrestored: [{ drafts: null }],
         },
         version: 0,
       },
@@ -161,8 +199,12 @@ describe("pull request review drafts", () => {
       room: 1000,
       restored: {},
       saved: {
-        unrestored: otherVersion,
-        state: { drafts: {}, summaries: { "review-b": "Summary B" }, commentBodies: {} },
+        state: {
+          drafts: {},
+          summaries: { "review-b": "Summary B" },
+          commentBodies: {},
+          unrestored: [otherVersion],
+        },
         version: 0,
       },
     },
@@ -173,7 +215,7 @@ describe("pull request review drafts", () => {
       restored: { "review-a": "Summary A" },
       saved: JSON.parse(partlyRestorable) as unknown,
     },
-  ])("saving a draft $name", async ({ stored, room, restored, saved }) => {
+  ])("saving a draft $name", async ({ stored, edit = "review-b", room, restored, saved }) => {
     const values = new Map([[storageKey, stored]]);
     const quota = stored.length + room;
     vi.stubGlobal("localStorage", {
@@ -188,16 +230,18 @@ describe("pull request review drafts", () => {
     try {
       const { usePullRequestReviewStore: store } = await import("./pullRequestReviewStore");
       expect(store.getState().summaries).toEqual(restored);
-      store.getState().setSummary("review-b", "Summary B");
+      store.getState().setSummary(edit, "Summary B");
 
-      expect(store.getState().summaries["review-b"]).toBe("Summary B");
+      expect(store.getState().summaries[edit]).toBe("Summary B");
       expect([...values.keys()]).toEqual([storageKey]);
       expect(JSON.parse(String(values.get(storageKey)))).toEqual(saved);
 
       vi.resetModules();
-      const reloaded = await import("./pullRequestReviewStore");
-      const kept = room > 100 ? { ...restored, "review-b": "Summary B" } : restored;
-      expect(reloaded.usePullRequestReviewStore.getState().summaries).toEqual(kept);
+      const { usePullRequestReviewStore: reloaded } = await import("./pullRequestReviewStore");
+      const kept = room > 100 ? { ...restored, [edit]: "Summary B" } : restored;
+      expect(reloaded.getState().summaries).toEqual(kept);
+      reloaded.getState().setSummary(edit, "Summary B");
+      expect(JSON.parse(String(values.get(storageKey)))).toEqual(saved);
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();

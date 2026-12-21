@@ -51,32 +51,41 @@ type PersistedReviewDrafts = Pick<
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-type Unrestored = Record<keyof PersistedReviewDrafts, Record<string, unknown>>;
+const FIELDS = ["drafts", "summaries", "commentBodies"] as const;
 
 function restoreReviewDrafts(persisted: unknown) {
   const candidate = isRecord(persisted) ? persisted : {};
-  const collection = (field: keyof PersistedReviewDrafts) => {
+  const unrestored: Record<string, unknown> = {};
+  const entries = (field: (typeof FIELDS)[number]) => {
     const value = candidate[field];
-    return isRecord(value) ? value : {};
+    if (isRecord(value)) return Object.entries(value);
+    if (value !== undefined) unrestored[field] = value;
+    return [];
   };
-  const unrestored: Unrestored = { drafts: {}, summaries: {}, commentBodies: {} };
+  const setAside = (field: string, key: string, value: unknown) => {
+    unrestored[field] = { ...(unrestored[field] as object | undefined), [key]: value };
+  };
   const drafts: Record<string, ReadonlyArray<PendingReviewComment>> = {};
-  for (const [key, comments] of Object.entries(collection("drafts"))) {
+  for (const [key, comments] of entries("drafts")) {
     if (!Array.isArray(comments)) {
-      unrestored.drafts[key] = comments;
+      setAside("drafts", key, comments);
       continue;
     }
     const valid = comments.filter(isPendingComment);
     if (valid.length > 0) drafts[key] = valid;
     if (valid.length < comments.length) {
-      unrestored.drafts[key] = comments.filter((entry) => !isPendingComment(entry));
+      setAside(
+        "drafts",
+        key,
+        comments.filter((entry) => !isPendingComment(entry)),
+      );
     }
   }
   const strings = (field: "summaries" | "commentBodies") => {
     const bodies: Record<string, string> = {};
-    for (const [key, body] of Object.entries(collection(field))) {
+    for (const [key, body] of entries(field)) {
       if (typeof body === "string") bodies[key] = body;
-      else unrestored[field][key] = body;
+      else setAside(field, key, body);
     }
     return bodies;
   };
@@ -98,12 +107,10 @@ function browserStorage() {
 
 const storage = resolveStorage(browserStorage());
 
-// Drafts for every PR share one stored value, so whatever this build cannot restore from it is
-// written back by each save in the same setItem: a save never erases it and needs no second key.
-const NOTHING_CARRIED: {
-  readonly envelope: Record<string, unknown>;
-  readonly state: Partial<Unrestored>;
-} = { envelope: {}, state: {} };
+// Drafts for every PR share one stored value. What this build cannot restore from it is appended
+// to `state.unrestored` and written back by each save in the same setItem, so a save never erases
+// it, an edit at the same key cannot replace it, and no second storage key is needed.
+const NOTHING_CARRIED: Record<string, unknown> = { version: 0 };
 let carried = NOTHING_CARRIED;
 
 function readReviewDrafts(raw: string | null) {
@@ -113,41 +120,33 @@ function readReviewDrafts(raw: string | null) {
   try {
     value = JSON.parse(raw);
   } catch {}
-  const state = isRecord(value) && value.version === 0 ? value.state : undefined;
+  // Like zustand's own reader, only a numeric version other than ours marks another format.
+  const ours = isRecord(value) && (typeof value.version !== "number" || value.version === 0);
+  const state = ours && isRecord(value) ? value.state : undefined;
   if (!isRecord(value) || !isRecord(state)) {
-    carried = { envelope: { unrestored: raw }, state: {} };
+    carried = { version: 0, state: { unrestored: [raw] } };
     return null;
   }
   const { restored, unrestored } = restoreReviewDrafts(state);
-  // A collection of the wrong shape is set aside by itself; its siblings restore as usual.
-  const malformed = Object.fromEntries(
-    Object.keys(unrestored)
-      .filter((field) => state[field] !== undefined && !isRecord(state[field]))
-      .map((field) => [field, state[field]]),
-  );
-  const setAside =
-    Object.keys(malformed).length > 0
-      ? { unrestored: { ...(isRecord(state.unrestored) ? state.unrestored : {}), ...malformed } }
-      : {};
-  carried = { envelope: value, state: { ...state, ...unrestored, ...setAside } };
+  const earlier =
+    state.unrestored === undefined
+      ? []
+      : Array.isArray(state.unrestored)
+        ? state.unrestored
+        : [state.unrestored];
+  const list = Object.keys(unrestored).length > 0 ? [...earlier, unrestored] : earlier;
+  carried = {
+    version: 0,
+    ...value,
+    state: { ...state, ...(list.length > 0 ? { unrestored: list } : {}) },
+  };
   return { state: restored, version: 0 };
 }
 
 function writeReviewDrafts(state: PersistedReviewDrafts) {
-  const kept = carried.state;
-  const drafts: Record<string, unknown> = { ...kept.drafts, ...state.drafts };
-  for (const [key, comments] of Object.entries(kept.drafts ?? {})) {
-    if (Array.isArray(comments)) drafts[key] = [...(state.drafts[key] ?? EMPTY), ...comments];
-  }
   return JSON.stringify({
-    ...carried.envelope,
-    state: {
-      ...kept,
-      drafts,
-      summaries: { ...kept.summaries, ...state.summaries },
-      commentBodies: { ...kept.commentBodies, ...state.commentBodies },
-    },
-    version: 0,
+    ...carried,
+    state: { ...(carried.state as object | undefined), ...state },
   });
 }
 
