@@ -5,7 +5,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type { ProjectId } from "@t3tools/contracts";
 import { foldSearchText } from "@t3tools/shared/path";
 import { T, useGT, useMessages } from "gt-react";
-import { SearchIcon } from "lucide-react";
+import { SearchIcon, MessageSquareDashedIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { textDirection } from "~/textDirection";
 
@@ -17,6 +17,7 @@ import {
   type ThreadWorkspaceDialogRequest,
 } from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -180,11 +181,9 @@ export function ThreadWorkspaceDialogBody({
                   >
                     <Radio value={project.id} />
                     <span className="min-w-0">
-                      <span
-                        className="block text-sm font-medium"
-                        dir={textDirection(project.title)}
-                      >
-                        {project.title}
+                      <span className="flex items-center gap-1.5 text-sm font-medium">
+                        <ProjectFavicon project={project} className="size-4" defer />
+                        <span dir={textDirection(project.title)}>{project.title}</span>
                       </span>
                       <span className="block break-all font-mono text-xs text-muted-foreground">
                         {project.workspaceRoot}
@@ -195,7 +194,11 @@ export function ThreadWorkspaceDialogBody({
                 {showScratch ? (
                   <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3">
                     <Radio value="scratch" />
-                    <span className="text-sm font-medium">
+                    <span className="flex items-center gap-1.5 text-sm font-medium">
+                      <MessageSquareDashedIcon
+                        aria-hidden="true"
+                        className="size-4 shrink-0 text-icon-muted"
+                      />
                       <T>No project</T>
                     </span>
                   </label>

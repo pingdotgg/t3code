@@ -3,7 +3,9 @@ import {
   DEFAULT_AGENT_RULES_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ModelSelection,
   type ProviderSetupError,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -29,6 +31,7 @@ import {
   antigravitySteersWithPrompt,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
+  legacyAntigravityFamily,
   type AntigravityAcpRuntimeInput,
   waitForAntigravityProfileMcpServers,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
@@ -100,6 +103,29 @@ export type AntigravityAdapterRuntimeInput = Omit<
   readonly profileMcpLogFile?: string;
 };
 
+// A child transcript can still encode the thinking level in the model ID.
+function subagentModelSelection(
+  instanceId: ProviderInstanceId,
+  models: ReadonlyArray<ServerProviderModel>,
+  model: string,
+): ModelSelection | undefined {
+  const listed = models.map(({ slug }) => slug);
+  if (listed.includes(model)) return;
+  const family = legacyAntigravityFamily(listed, model);
+  if (!family) return;
+  const level = model.slice(family.length + 1);
+  const thinking = models
+    .find(({ slug }) => slug === family)
+    ?.capabilities?.optionDescriptors?.find(
+      (option) =>
+        option.type === "select" &&
+        option.role === "reasoning" &&
+        option.options.some(({ id }) => id === level),
+    );
+  if (!thinking) return;
+  return { instanceId, model: family, options: [{ id: thinking.id, value: level }] };
+}
+
 export interface AntigravityAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly selfInvocation: SelfInvocation;
@@ -112,6 +138,7 @@ export interface AntigravityAdapterOptions {
   >;
   readonly withProcess: AntigravityAuth["withProcess"];
   readonly defaultModel: Effect.Effect<string | undefined>;
+  readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
   readonly onSessionStarted?: (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -476,7 +503,6 @@ export function makeAntigravityAcpAdapterFlavor(
     checksVersionAtHandshake: true,
     // Antigravity can leave a prompt open without updates; long tools and approvals pause this.
     promptInactivityTimeout: "15 minutes",
-    reportsPerTurnPromptUsage: true,
     geminiPromptUsage: true,
     ...(profileDirectory === undefined
       ? {}
@@ -503,23 +529,24 @@ export function makeAntigravityAcpAdapterFlavor(
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>
             readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
-          readSubagentTranscript: ({
-            sessionId,
-            nativeTaskId,
-            childSessionId,
-            launch,
-            siblings,
-            finalize,
-          }) =>
-            readAntigravitySubagentTranscript({
-              profileDirectory,
-              rootSessionId: sessionId,
-              nativeTaskId,
-              childSessionId,
-              launch,
-              siblings,
-              finalize,
-            }),
+          readSubagentTranscript: Effect.fn("AntigravityAdapter.readSubagentTranscript")(
+            function* ({ sessionId, ...input }) {
+              const transcript = yield* readAntigravitySubagentTranscript({
+                ...input,
+                profileDirectory,
+                rootSessionId: sessionId,
+              });
+              if (!transcript.model || !options.models) return transcript;
+              return {
+                ...transcript,
+                modelSelection: subagentModelSelection(
+                  options.instanceId,
+                  yield* options.models,
+                  transcript.model,
+                ),
+              };
+            },
+          ),
           hasPendingReply: (sessionId: string) =>
             readAntigravityPendingReply({
               profileDirectory,

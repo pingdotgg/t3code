@@ -385,6 +385,14 @@ describe("absoluteFilePathMatches", () => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
   });
 
+  it.each([
+    ["see /repo/src/http.ts#L42 now", ["/repo/src/http.ts#L42"]],
+    ["see /repo/src/http.ts#L42C7-L64 now", ["/repo/src/http.ts#L42C7-L64"]],
+    ["see /repo/src/http.ts now", []],
+  ])("takes a line anchor as a file position outside known roots in %s", (text, paths) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
+  });
+
   it("skips drive paths on a host that cannot open them", () => {
     expect(
       absoluteFilePathMatches("see C:\\a\\b.md and /tmp/c.md", false).map((match) => match.path),

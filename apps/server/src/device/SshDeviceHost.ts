@@ -291,6 +291,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       })
     | null = null;
   let connectionScope: Scope.Closeable | null = null;
+  let reconnectScope: Scope.Closeable | null = null;
   let summary: DeviceHostSummary = {
     id: config.id,
     label: config.label,
@@ -534,6 +535,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       ? { ...next, releaseAgentSession: releaseAgentDeviceSession(http, next.agentDevice) }
       : next;
     yield* onStatus("ready");
+    reconnectScope = scope;
     // Reconnect also repairs helpers that died while SSH itself stayed connected.
     // A loaded host can miss a probe or two while still working, and reconnecting
     // then drops the forward in use, so only consecutive misses count.
@@ -565,18 +567,19 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       yield* Scope.close(scope, Exit.void);
       let delay = 1000;
       while (true) {
-        if (stopped || connectionScope !== scope) return;
+        if (stopped || reconnectScope !== scope) return;
         yield* Effect.sleep(delay);
-        const result = yield* lock
-          .withPermit(
-            Effect.suspend(() => (stopped || ready ? Effect.void : connect().pipe(Effect.asVoid))),
-          )
-          .pipe(Effect.result);
-        if (result._tag === "Success") return;
-        yield* onStatus("failed", result.failure.message);
-        if (connectionScope && connectionScope !== scope)
-          yield* Scope.close(connectionScope, Exit.void);
-        connectionScope = scope;
+        const failed = yield* lock.withPermit(
+          Effect.gen(function* () {
+            if (stopped || ready !== null || reconnectScope !== scope) return false;
+            const result = yield* connect().pipe(Effect.asVoid, Effect.result);
+            if (result._tag === "Success") return false;
+            if (stopped || ready !== null || reconnectScope !== scope) return false;
+            yield* onStatus("failed", result.failure.message);
+            return true;
+          }),
+        );
+        if (!failed) return;
         delay = Math.min(delay * 2, 30000);
       }
     }).pipe(Effect.forkIn(parentScope));
@@ -630,6 +633,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     Effect.gen(function* () {
       stopped = true;
       ready = null;
+      reconnectScope = null;
       if (connectionScope) yield* Scope.close(connectionScope, Exit.void);
       connectionScope = null;
       if (activated) yield* provide(bootstrap(config, owner, "stop")).pipe(Effect.ignore);
@@ -644,6 +648,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         if (enabled && ready?.agentDevice) return { ...ready, agentDevice: ready.agentDevice };
         if (!enabled && !ready?.agentDevice) return null;
         ready = null;
+        reconnectScope = null;
         const previousScope = connectionScope;
         connectionScope = null;
         if (previousScope) yield* Scope.close(previousScope, Exit.void);

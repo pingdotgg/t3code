@@ -2491,6 +2491,9 @@
   "b069ded57ef01684": "온보딩 문구 검토하기",
   "01f591cca48d38b4": "편집기를 새 API로 업그레이드하기",
   "10205cfa484b5416": "분할 보기에서 창 크기를 바꿀 때 사이드바가 튀는 이유 찾기",
+  "d6064ab3de2ceb9b": "이번 전송 시도를 잊을까요?",
+  "95f6e6eb39eb739a": "전송 여부를 확인할 수 없습니다. 원래 메시지가 나중에 도착할 수도 있습니다.",
+  "5862b59a59f2ffb3": "초안은 여기에 남습니다. 이번 시도를 잊으면 다시 보낼 때 별도의 사이드 채팅이 시작됩니다.",
   "df4fdf30955a7955": "캐시가 만료되기 전에 압축하는 중…",
   "01072a167f10eb08": "압축하는 중…",
   "cd7b04b6cf312a8e": "캐시 만료 전에 자동 압축됨",
@@ -3448,16 +3451,6 @@
   "39891c18520e4314": "Contract paused",
   "0308bab3285da649": "Snoozed",
   "4399fe8874c01256": "Archived or settled",
-  "914c456caa0095e0": [["provider"], " 플러그인 불러오는 중"],
-  "51922e4821d3a5fd": [["provider"], " MCP 서버 시작 중"],
-  "c357fbf49a743a2a": [["provider"], " 훅 불러오는 중"],
-  "9fe662d0d3580421": [["provider"], " 규칙 및 스킬 불러오는 중"],
-  "40672ba298cf084b": [["provider"], " 세션 재개 중"],
-  "8d197b81c6f5e184": [["provider"], "에 연결 중"],
-  "050c92d7ab3abe95": [["provider"], " 시작 중"],
-  "f000b56920d8deae": "시작 중",
-  "552052a11ae4c14c": "유휴",
-  "522d9cf03359e241": "대기 중",
   "a9085ba0260e7e7b": "완료됨",
   "d5e1f1f4867ff04b": "Approval pending",
   "b6d4bd8e9541eaa7": "Question pending",
@@ -3550,6 +3543,16 @@
   "11a0783d87f2c099": "Critical",
   "7b2845727b8a729c": "Warning",
   "efbc744f44e658fb": "Info",
+  "914c456caa0095e0": [["provider"], " 플러그인 불러오는 중"],
+  "51922e4821d3a5fd": [["provider"], " MCP 서버 시작 중"],
+  "c357fbf49a743a2a": [["provider"], " 훅 불러오는 중"],
+  "9fe662d0d3580421": [["provider"], " 규칙 및 스킬 불러오는 중"],
+  "40672ba298cf084b": [["provider"], " 세션 재개 중"],
+  "8d197b81c6f5e184": [["provider"], "에 연결 중"],
+  "050c92d7ab3abe95": [["provider"], " 시작 중"],
+  "f000b56920d8deae": "시작 중",
+  "552052a11ae4c14c": "유휴",
+  "522d9cf03359e241": "대기 중",
   "8faa4d870b9d92cd": "중단됨",
   "50961c67ff831d25": "취소됨",
   "ca61934875e62c42": "시작 중",
@@ -5966,6 +5969,8 @@
   "68a6002c522ab033": ["파일 읽음 외 ", ["count"], "개"],
   "27b24e3e8eaada60": [["path"], " 읽음 외 ", ["count"], "개"],
   "1eda8f0046341481": [["path"], " 읽음"],
+  "15166c1be00d83be": "사용할 수 없음",
+  "9934be8a15d616f3": [["amount"], " (일부)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -6634,6 +6639,8 @@
   "94dd8557c6472b2a": "앱의 메시지를 보낼 수 없습니다.",
   "25a950d77f966619": "이 스레드는 보관되었습니다",
   "fb4844fc3855e8b4": "대화를 계속하려면 복원하세요.",
+  "ac6cda4a07280973": "스레드 보관을 해제하지 못했습니다",
+  "23b9335e655cc1be": "보관 해제",
   "a3bf0c85c10be78d": "사이드 채팅에서는 사이드 채팅을 시작할 수 없습니다.",
   "809d0e3585ae77f9": "서브에이전트 스레드에서는 사이드 채팅을 시작할 수 없습니다.",
   "2bf8fbd744403f7e": "사이드 채팅이 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.",
@@ -6682,6 +6689,15 @@
   "775104da56d9c000": "경로 입력(예: ~/projects/my-app)",
   "68c3690b2351b448": "Git 복제 URL 입력",
   "5b6e3b63f0dad1df": [["source"], " 저장소 입력(", ["hint"], ")"],
+  "4ed38c1a6fa4aa3a": "새 저장소의 호스트",
+  "feb51d2aa0bc4416": "새 프로젝트",
+  "7c3adb711cde1998": [["path"], " 생성"],
+  "14bbcad4e392e8f7": [["environment"], "에 ", ["path"], " 생성"],
+  "6eec45bef8f0e62d": [["root"], "에 배치"],
+  "9866fe39429ead09": [["environment"], "의 ", ["root"], "에 배치"],
+  "640914bc91985c4c": "저장소",
+  "50582c6b45965a9f": "이동",
+  "480646ceb98c7163": "닫기",
   "f24a9891c7178b0b": "테마 변경",
   "aecd9dc9516169d2": "파일 선택기",
   "864582083b8105a8": "프로젝트 내용 검색",
@@ -6689,7 +6705,6 @@
   "302a342c960809a4": "이 연결로는 호스트 폴더를 탐색할 수 없습니다.",
   "49d1fea9aeb4b81f": "로컬 폴더",
   "ea32f6cc2405afb2": "디스크의 폴더 탐색",
-  "feb51d2aa0bc4416": "새 프로젝트",
   "cf93d7faa23297bd": "이름으로 새 Git 저장소 시작",
   "51ad61d5f3c5a30e": [["source"], " 저장소"],
   "50202720d8a9c7b6": "원격 URL에서 복제",
@@ -6816,14 +6831,6 @@
   ],
   "dbc0288da29ce1d4": "메시지를 검색하는 중…",
   "360702bf29668cf7": "폴더를 불러오는 중...",
-  "4ed38c1a6fa4aa3a": "새 저장소의 호스트",
-  "7c3adb711cde1998": [["path"], " 생성"],
-  "14bbcad4e392e8f7": [["environment"], "에 ", ["path"], " 생성"],
-  "6eec45bef8f0e62d": [["root"], "에 배치"],
-  "9866fe39429ead09": [["environment"], "의 ", ["root"], "에 배치"],
-  "640914bc91985c4c": "저장소",
-  "50582c6b45965a9f": "이동",
-  "480646ceb98c7163": "닫기",
   "28084be4401eb99b": "로컬",
   "d5fd2016193915a0": [["label"], "(로컬)"],
   "d475af445162f952": ["포트 ", ["port"], "을(를) 포워딩했습니다"],
@@ -7966,6 +7973,7 @@
   "58be89b53188dea6": "이 스레드의 대화 기록이 영구적으로 삭제됩니다.",
   "2713f967f437f01d": "스레드를 삭제하지 못했습니다",
   "7b0aa21dde485b57": "열기",
+  "d63271c7d563fbea": "삭제",
   "ec7b0cdfbad3781b": "최근 검색",
   "864ca44018ff0359": "검색 기록 지우기",
   "67869bdb794465ef": "Thread search results",
@@ -7992,6 +8000,7 @@
   "663f4b255cfd45d7": "정리됨",
   "3fa8f2db539948b2": "불러오는 중",
   "b655b62eded46c1a": "Could not load older threads. Retry",
+  "9e0e71048f2e77ca": "보관됨",
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "모든 프로젝트 표시",
   "84fa7d3765db7e84": "아직 스레드가 없습니다",
@@ -9206,6 +9215,7 @@
   ],
   "5ac1024352ce36a5": "설정 내용",
   "dc06ede61ff5d1cc": "기기 기본값 복원",
+  "5a0125dd9241cdec": "불러오는 중…",
   "dc82afec0b71a847": [
     "설정을 변경하려면 ",
     {
@@ -9806,7 +9816,6 @@
   "0c383155910c7e2c": "Loading bot...",
   "f4bf89ed2fa788be": "Bot not found",
   "80142438cbc27501": "All Bots",
-  "9e0e71048f2e77ca": "보관됨",
   "ded43a280aed9f20": "스레드 열기",
   "f5b66c481aa3e4df": "편집",
   "41ba908228a2785a": "Start chatting with this bot",
@@ -9846,6 +9855,12 @@
   "5498ac801c1d2d35": "Could not create Hatch.",
   "02a8c118fc55d3b9": "Failed to start Hatch thread",
   "0b3d219c87a237ac": "Could not ensure main thread.",
+  "8d152cc8a5489b5d": "값",
+  "34aabf4a37fed1e5": "시크릿 추가",
+  "cabc718fa1a5c436": "값",
+  "706af922fb7e59d9": "이 메시지에 같은 이름의 키가 이미 있습니다.",
+  "27418c5d14b935cf": "영문자, 숫자, 밑줄을 사용하고 영문자나 밑줄로 시작하세요.",
+  "b2df1f5aabfaddb7": "메시지에 추가",
   "4ece402ab42212cd": [["seconds"], "초"],
   "8e4c1631604e90ae": [["minutes"], "분 ", ["seconds"], "초"],
   "bd43ef78050fc7b2": [["hours"], "시간 ", ["minutes"], "분"],
@@ -10068,11 +10083,13 @@
   ],
   "a13e3bbafd7c8946": "파일 첨부",
   "0ebf9046d78c81e0": "파일 또는 폴더 첨부",
+  "e5c66582b2bd9e12": "파일 또는 시크릿 첨부",
+  "6b9a9acebe42c1e4": "첨부",
   "3e04fb123bbf31b4": "초안 첨부 파일을 로컬에 저장할 수 없어 이동하면 사라질 수 있습니다.",
   "81709882b9996586": "파일 첨부",
-  "4b560e8031503fc3": "파일 또는 폴더 첨부",
   "5f1018e6ac1d0b37": "파일…",
   "5170ee5a3814cc69": "폴더…",
+  "faa1b39d65f7cb62": "시크릿…",
   "7f8baa751c911108": "알림 세부 정보",
   "40a8b4e2270637a2": ["전체 제목 표시: ", ["title"]],
   "2deeb2e7526036bb": "제목 세부 정보 표시",
@@ -10287,6 +10304,7 @@
   "9957144726c82027": "Open continuity",
   "6933db3a4cc94450": "Define completion",
   "b2c8031172c7f3ea": "Edit contract",
+  "224e9839195b63b2": "취소",
   "348af08b0abfeedd": "프로젝트 추가",
   "4c363d865e9f082e": "프로젝트 선택",
   "3054a3b9fe618eeb": ["그룹 ", ["name"]],
@@ -10613,27 +10631,9 @@
   "af6bc7ae73374c91": "작업 기록 불러오는 중",
   "015a485547489ae6": "아직 메시지 없음",
   "70267e0b78c1df51": "대화를 시작하려면 메시지를 보내세요.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 토큰 ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    }
-  ],
-  "1ef62b9636671aea": [
-    "컨텍스트 압축됨: 토큰 ",
+  "34cd7ecdba15034c": "컨텍스트 압축됨",
+  "6e66ea25a61c51a4": [
+    "(토큰 ",
     {
       "i": 1,
       "v": "v"
@@ -10645,7 +10645,8 @@
     {
       "i": 3,
       "v": "v"
-    }
+    },
+    ")"
   ],
   "5e304d3afa0b58f1": "방향 조정으로 중단됨",
   "a060187e70ab99ff": "새 모델",
@@ -10703,7 +10704,6 @@
   "1a0c999db1e9896a": "제공자 추가",
   "d567966a45ff32be": "서브에이전트 작업",
   "4740c38b2edd194d": "읽기 전용입니다. 이 서브에이전트는 메시지를 받을 수 없습니다.",
-  "5a0125dd9241cdec": "불러오는 중…",
   "292cccd1075abd6e": "제공자에 이 호출이 시작한 서브에이전트 기록이 없습니다.",
   "9c1ae7fa9c9b2d0d": "이전 단계는 표시되지 않습니다.",
   "19074843c7d134dc": "아직 기록이 없습니다.",
@@ -11055,7 +11055,6 @@
   "8c4d63afc3ec27fc": "디스크 공간 부족",
   "6db1a671fe0d556c": "머신 부하",
   "a249c54a2e2de3b4": "CPU",
-  "15166c1be00d83be": "사용할 수 없음",
   "9086c514bf648d6b": ["CPU ", ["count"], "개"],
   "74e11fa4858279e7": "메모리",
   "1c528b5b00db717f": [["available"], " 사용 가능"],
@@ -11222,6 +11221,33 @@
   "552e139c0166cffe": "예상대로",
   "e9a32d3bc6c4b17d": "예상보다 느림",
   "0424f7ef1bbd30f8": "한도",
+  "1d28859f957f9a4b": "사용",
+  "b542cf2e60ab1a0a": "남음",
+  "4dd4656ecbf1e048": "설정",
+  "f70dcd91536eb023": "컨텍스트 창",
+  "000eb0d8ff801e9b": "컨텍스트",
+  "0f31682a17c49180": [["used"], "% 사용됨"],
+  "dd447f5d45485234": ["토큰 ", ["usedTokens"], "개 사용됨"],
+  "a082cfba804653ff": ["컨텍스트: ", ["used"], "% 사용됨"],
+  "c881c77ced4aa81e": ["컨텍스트: 토큰 ", ["usedTokens"], "개 사용됨"],
+  "e284d76bb8a2f715": ["토큰 ", ["max"], "개 중 ", ["used"], "개"],
+  "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
+  "4dfea773d58f15a8": ["입력: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
+  "19b58960375d4ed7": "마지막 요청",
+  "7b5c12641a061a84": "게이트웨이에서 측정",
+  "41f3328940bf1211": ["계정 ", ["initials"]],
+  "8e3bdf76bd97ef90": "로그인된 계정",
+  "95937b8d260b6a03": ["기간 ", ["timeLeft"], "% 남음"],
+  "f6729ad1815600e9": [["duration"], " 후 +", ["percent"], "% · ", ["time"]],
+  "faee49a94a7f52f7": [["duration"], " 후 초기화 · ", ["time"]],
+  "cc79e9adf707d227": ["출처: ", ["sources"]],
+  "ca834f7ebabb9f37": [["label"], ": 계정 ", ["accounts"], "개에서 ", ["used"], "% 사용"],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% 사용"],
+  "bdcef6cf8a531442": [["label"], ": 계정 ", ["accounts"], "개에서 ", ["left"], "% 남음"],
+  "b2623d5adf5b4887": [["label"], ": ", ["left"], "% 남음"],
+  "97e259062514b692": [["left"], "% 남음"],
+  "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "관리자 요청을 복사하는 중 클립보드 API를 사용할 수 없습니다.",
   "2009fe299751c846": "관리자 요청을 클립보드에 복사하지 못했습니다.",
   "3dcd23340601462b": "요청 복사됨",
@@ -11387,11 +11413,11 @@
   "56a3cb02e961194c": "아직 서브에이전트가 없습니다",
   "98221e86b713e652": "확인 중…",
   "82bae19370780d87": "다시 확인",
-  "16a8dea865f34121": "대상 프로젝트",
   "0ee67c40e79362f8": "작업 폴더를 찾을 수 없음",
   "32cfc1bf9dd250a7": "프로젝트 폴더 변경",
   "23e7449cfd05fb45": "폴더 선택",
   "9f7c800f44d9f94c": "프로젝트 없이 계속",
+  "16a8dea865f34121": "대상 프로젝트",
   "8c9cb890056dbc1b": "대화를 프로젝트로 이동",
   "2df76011417604dd": "이 대화는 빈 폴더에서 계속됩니다. 대화 기록은 여기에 남습니다.",
   "9ed416604a3e6a5f": "대화 기록은 유지됩니다. 파일은 현재 폴더에 남습니다.",
@@ -11617,6 +11643,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "다시 시도할 때까지 기다리는 중입니다",
   "46119b67f9a0235a": [["time"], "에 재개"],
   "d476966d0432c477": [["time"], "에 초기화됨"],
   "48ccf4190b671dc7": [["time"], "에 초기화"],
@@ -11834,8 +11861,6 @@
   "89b47ad6c14843e3": "서버",
   "bc3eb65b3b8e1dd9": "계보",
   "ae019410a77801db": "에이전트 작업",
-  "f70dcd91536eb023": "컨텍스트 창",
-  "000eb0d8ff801e9b": "컨텍스트",
   "8adb8d5bf0dd8021": "머신 부하",
   "65ffeb57c792abf4": "계보 및 사이드 채팅",
   "42f51f3ddf0d05fa": ["웹에서 ", ["label"], " 검색 중"],
@@ -11939,6 +11964,7 @@
   "61f63d3502263578": [["name"], "을(를) 이 메시지로 가져올 수 없습니다"],
   "57a1ed5a183f619f": [["reason"], " 칩을 제거하거나 파일을 다시 첨부하세요."],
   "9b9e4718603d7ee4": "이 스레드의 응답 모델 전환",
+  "d081e3732b61a373": "키 또는 비밀번호 추가(채팅에 표시되지 않음)",
   "7622fc5f36567f48": "새 사이드 채팅에서 곁가지 질문하기",
   "fc03ea4f0b8998b7": "/side와 같음",
   "18617c48ad63b6fb": "마지막 응답에서 포크",
@@ -12367,6 +12393,176 @@
   "b170f983679d06e9": "Edit and verify in isolated worktree",
   "872ad983382b5dbe": "Verify only (no file edits)",
   "156cf5d0c06f79dc": "src/search.ts",
+  "e2308f51e089a1a7": "선택 사항",
+  "0e2884927473f5a6": "Edit completion contract",
+  "ccff0a8c1992cf44": "Specify the exact objective, next authorized step, and boundaries. Conversation text never grants authority on its own.",
+  "f3444105eac0a60d": "Objective",
+  "5daff8e36aa7b649": "Next authorized step",
+  "28a13b635866219f": "Exit criteria",
+  "e88aa2b0963af1a9": "Allowed action",
+  "f3f6b1794622a773": "Verify only (no file edits)",
+  "a7ad7e6bd2ad967f": "Edit and verify in isolated worktree",
+  "1363566e84e56574": "Allowed paths (optional, one per line)",
+  "abf974bf56f9cefa": "Isolated Git worktree required",
+  "685a6ef9596466c8": "Edit-and-verify contracts always require a dedicated linked Git worktree and cannot run in shared primary checkouts.",
+  "4096085c9b1ef534": "Max attempts",
+  "f05867a223159d1d": "Max extra minutes",
+  "b4811635ff0ae282": "Cost cap (USD)",
+  "a99a11c3b5cb4845": "What can happen while this window is closed",
+  "114dfb54ff843386": "In shadow mode, continuity only logs predictions and never dispatches turns. In pilot mode, it never runs git push, PR merges, production deploys, spending, or external messages, and manual Stop always preserves existing edits.",
+  "0aebe045fb5a7900": "Save contract",
+  "7a83aa34f6329749": "Continuation admitted",
+  "f30a3cb85e3f6a41": "Shadow check recorded",
+  "25592bccb3e19f79": "Continuation not admitted",
+  "1874f41162e28c1c": "Could not evaluate continuation",
+  "c2a9316b82caa421": "Contract resumed",
+  "d8b7d66d8145b2cf": "Could not update contract",
+  "67db8f3d9f4d8cf7": "Run Evaluate now first to record a decision before leaving feedback.",
+  "243cefd37ffb1812": "Feedback recorded",
+  "81974c0524c1023d": "Permissions and limits were not changed.",
+  "9e5f3d3698e3268a": "Could not save feedback",
+  "442e6a388258fdb2": "Not defined",
+  "f205310b1cee3435": "Checking Git status…",
+  "1116d66879a1dff0": "Could not read Git status for this checkout.",
+  "1ef09485ddb5e879": "This directory is not a Git repository.",
+  "c0cf2ba16e77736f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " changed"
+  ],
+  "3b6f8876036b2add": "Clean tree",
+  "48b52b569d4c3826": "Back to list",
+  "8f1665f42d269717": "Local fallback",
+  "d74324cfc1422bd3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " child threads"
+  ],
+  "65517ea5488f16fb": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " PRs"
+  ],
+  "a748992e8b2e16fb": "Primary signal",
+  "5e0c0354a6c8b204": "Owner",
+  "39bbd757e4977de7": "Next step",
+  "490b9843d6378dc7": "Auto-resumes",
+  "76de64bf58716e39": "Why this destination?",
+  "2c0055d99103d70f": [
+    "Held back from auto-dispatch:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d070c4a37aeb8edd": "Checkout collision detected",
+  "c945b9d9a92dcabd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " other active thread(s) point to the same canonical Git directory. Move work into isolated worktrees before resuming."
+  ],
+  "2a68d9403967400a": "Test in shadow",
+  "132693497918b0e7": "Resume once",
+  "23b1134e02e87bc2": "Resume contract",
+  "0759ff7fbf84d68b": "Pause contract",
+  "87850b841161bed7": [
+    "Completion contract · rev ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "85950d50208cfb8b": "Action scope",
+  "7ddf178f770e6958": "Edit and verify (isolated worktree)",
+  "675255d0b4ad769e": "Verify only",
+  "f279e0b1797768b2": "Extra time cap",
+  "df2cf0c1982fd040": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " min"
+  ],
+  "7df11aca9aed75bc": "Allowed paths: ",
+  "fecf15df6d924e94": "Git status (on demand)",
+  "45bfef91b9c24483": "No checkout directory recorded for this thread.",
+  "b4f2ac1cfa94107b": "Audit feedback never changes permissions or limits.",
+  "51323b41733292c1": "Should have continued",
+  "1c73def746a70136": "Should have stopped",
+  "286b2fb3692cef3f": "Set a cost cap before enabling pilot mode.",
+  "df761044643a7a41": "Continuity policy updated",
+  "abf4e178037ddf5e": "Could not update continuity policy",
+  "4d700b82d203eb28": "Execution mode",
+  "8edecf2ddbbc92a3": "Pilot mode (guarded single-slot resume)",
+  "a20b84f538fc9b80": "Shadow mode (predictions only)",
+  "b611cb54b18dbe12": "Pause automatic continuity",
+  "59153fea1f1e563a": "Allow edits in isolated worktrees",
+  "9002661b27568953": "Required for pilot",
+  "95b1bd06855f9e59": "Mode and limits",
+  "d2ad43f00081f49f": "Configure continuity limits for this environment. Shadow mode is the default and dispatches zero automatic turns.",
+  "6d88e8065d5e5519": "Execution mode",
+  "e973a59286fc1288": "Shadow mode (predictions only)",
+  "ec85532614676b7d": "Pilot mode (guarded single-slot resume)",
+  "715da20770eaf4dc": "Pause automatic continuity",
+  "f4e2bfad1f620e91": "Immediately halts new admissions while preserving history and worktrees.",
+  "b252594d05d34a90": "Allow edits in isolated worktrees",
+  "51123be6b7983e8b": "Off by default. When enabled, pilot contracts with edit permission may run only in a dedicated linked Git worktree.",
+  "e5b4808040e39182": "Auto-resumes per objective",
+  "5aff135c09d0cac0": "Extra minutes per attempt",
+  "571adec684f768c9": "Cost cap required",
+  "c29a1ec28546a3d0": "Pilot mode stays blocked in shadow until an explicit USD cap per objective is configured.",
+  "46d7c2c71242b4d0": "Changing continuity mode or limits requires access:write permission.",
+  "0846be9859422699": "Save policy",
+  "f024d8d1da49340a": "Continuity breadcrumb",
+  "43d8df33b37aa023": "Evaluated and admitted",
+  "f400ced574f765a7": "Shadow evaluation complete",
+  "9535ad33848c07c5": [
+    ["evaluated"],
+    " threads · ",
+    ["eligible"],
+    " eligible · ",
+    ["admitted"],
+    " admitted"
+  ],
+  "6dfdff9a299a9363": "Could not evaluate continuity",
+  "8b479a8cc85ec5d8": "스레드 검색",
+  "b80b9f86f2172c46": "모든 프로젝트",
+  "424a4ed5e119ac9f": "Continuity",
+  "a9a2220a7676e90e": "No environment connected",
+  "cd63cdced16c2261": "Connect an environment to inspect thread continuity and contracts.",
+  "f1f55521bea76543": "Board",
+  "2c6723fb228f007b": "Audit",
+  "d9240d0c02810bc2": "Mode & limits",
+  "492c241676ae08b0": "Evaluate now",
+  "f1caa34b2daae7c8": "Pilot paused",
+  "a2160f8e627093bc": "Pilot active",
+  "9ec374b3931835b6": "Shadow mode",
+  "73b9a78bec299491": "Partial coverage",
+  "3575a8c9a628476a": "Showing local fallback status while server continuity data is unavailable. No automatic resumes are permitted under partial coverage.",
+  "a65ad03dda72be9a": "전체",
+  "9eda62107551fc6d": "모든 프로젝트",
+  "b39fc10108f8cf83": "No threads match",
+  "b2d71729441c99bc": "Clear the filters or select another destination.",
+  "b4e987d1a7a606a8": "Select a thread",
+  "294e113746c71def": "Inspect stop reason, contract, workspace isolation, and audit history.",
+  "5bff89e01aaf4ba2": [
+    "Unbound alerts (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "06fe6be5974a3b37": "Tracked separately so each root thread counts exactly once above.",
   "98d972592024c01a": "링크를 열 수 없습니다",
   "66c2203e8ec53f5e": "백엔드를 추가할 수 없습니다",
   "54012076139dd46f": "백엔드를 추가하지 못했습니다.",
@@ -12646,7 +12842,6 @@
   "b25636e34aa41729": "설정",
   "f21eb735087bb231": "지우기",
   "d1d5cdab2a13c3de": "허용",
-  "224e9839195b63b2": "취소",
   "8bea51fa3b1f895e": "재설정",
   "9ee41ab9bd4f0d86": "이벤트 로그",
   "ea2c2eef08b6ce84": "아직 이벤트가 없습니다.",
@@ -13109,6 +13304,7 @@
   "6040bfe66c32b5d2": "작업 영역 쿼리에 실패했습니다.",
   "ba30c99f384b47e2": ["'", ["path"], "'이(가) 없습니다."],
   "889dc706634b035f": "폴더를 불러올 수 없습니다.",
+  "fd0322cdd77dacec": "파일 다운로드 준비 중…",
   "5b1c5de444b1e917": "파일을 다운로드할 수 없습니다",
   "d498e8e9a32fe62b": "서버에 연결할 수 없습니다.",
   "0f6d03b1323bca27": "문제가 발생했습니다. 다시 시도하세요.",
@@ -13205,7 +13401,6 @@
   "9d82ebf35bfb4043": "아직 활동이 없습니다.",
   "72676bb6ee0259c2": "상태",
   "b41dac24853bef0c": "참여",
-  "b80b9f86f2172c46": "모든 프로젝트",
   "5bcb1854d06fdb27": [["hidden"], "개 숨김"],
   "e339f34bb2e4ad66": "전체",
   "2b234896c0ffea22": [
@@ -13255,6 +13450,8 @@
   "29d8b88c443dab1f": "최근 업데이트순",
   "b09ad1ea73a1d76c": "최신순",
   "ee07a37a7d4fa36f": "다음 페이지를 불러오지 못했습니다.",
+  "8077d6efcae6cf94": "이슈 목록 불러오는 중",
+  "cd87cdd348f8dc82": "이슈 목록을 불러올 수 없습니다",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -14197,6 +14394,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": ["파일 ", ["count"], "+개"],
   "f192df1431dc553d": [["app"], "에서 확인함"],
   "b220feac2662ad6e": "확인함",
   "5ed25b84783d8069": "이 체크 표시는 호스트가 아닌 여기에 보관됩니다",
@@ -14312,7 +14510,6 @@
   "6d4506b6f3c8fade": "댓글과 함께 다시 열기",
   "aaa212f81aa6483f": "게시하는 중...",
   "c79b18d50cc65904": "댓글과 함께 닫기",
-  "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "446f0c6ecafe2aef": [
     [
       "count",
@@ -15847,14 +16044,14 @@
   "e747678bca485d48": ["버전 ", ["version"], " 복사"],
   "18040c4f55f3b533": "버전",
   "fd1d2853467e6195": "버전 복사",
+  "e42fd25c651cf773": "사용 안 함",
+  "c4ca5ba3bd6676de": "Exhausted",
+  "dc2dba10a4ff852d": [["percent"], "% left"],
   "7ffd6018aaeee806": "Account rotation",
   "40f9b34ca4d6de68": "Rotate accounts & auto-switch on usage limits",
   "7ec48c7ce10fde5d": "Start new threads on the marked account with the most usage left, and automatically switch active or delegated threads when a provider reaches its limit.",
   "f8b2f896208bed71": "Auto-switch active & delegated threads on usage limit",
   "cb3ee7e7dee99960": "When a running turn hits a quota limit, continue it on the next healthy account via context handoff.",
-  "e42fd25c651cf773": "사용 안 함",
-  "c4ca5ba3bd6676de": "Exhausted",
-  "dc2dba10a4ff852d": [["percent"], "% left"],
   "74007b86720693cb": ["Include ", ["name"], " in account rotation"],
   "6e2b96a944c247d0": "Cross-provider fallback chain",
   "aa257073451f4bca": "Used in order after all marked accounts in the current group run out of quota.",
@@ -16140,7 +16337,6 @@
     " ",
     "rules"
   ],
-  "a65ad03dda72be9a": "전체",
   "a64cd4ce499fb678": "사용",
   "1c1ddbbd4567f2ab": "사용 안 함",
   "8e3e36dfc9deac20": [
@@ -16225,10 +16421,7 @@
   "505798f02721ab9f": "스레드가 시작된 후에도 브랜치 및 워크트리 컨트롤을 입력창 아래에 유지합니다.",
   "ce581268956c79c1": "입력창 컨텍스트 기본값으로 재설정",
   "b5b841f1f227da08": "활성 스레드에서 입력창 컨텍스트 계속 표시",
-  "23b9335e655cc1be": "보관 해제",
   "da15b6249d6f5e8c": [["title"], " 보관 해제"],
-  "ac6cda4a07280973": "스레드 보관을 해제하지 못했습니다",
-  "d63271c7d563fbea": "삭제",
   "a71dbfe78544267d": [["title"], " 삭제"],
   "e2bc2d1444889418": "보관된 스레드 작업 실패",
   "e15dec65e9af7991": "보관된 스레드 없음",
@@ -16998,9 +17191,6 @@
   "b3de789ffd3aa47a": "Agent Control Plane",
   "2e6c8bbf82c2f407": "No environment connected.",
   "fec442abf12bb993": "Connect an environment to inspect agent attention, MCP approvals, profiles, usage observatory, and provenance memory.",
-  "48d5785b03c617fe": "Automatic continuity paused",
-  "54cbeff4e6255218": "Automatic continuity resumed",
-  "c8488994dac1fb05": "Could not update continuity settings",
   "9d468da2100dd80c": "Stretch continued",
   "40d6186a0020ebf0": "Stretch already continued",
   "f5a7d0bf7f408f01": "Could not continue stretch",
@@ -17018,8 +17208,6 @@
   "f3a86dd019c7f796": "Could not retract memory",
   "61adcc55a3fece0c": "Memory restored",
   "791f871339baef06": "Could not restore memory",
-  "07dc86e4e3ce8130": "Thread continuity",
-  "fadf13deddf78b48": "Halts new pilot admissions immediately without changing existing worktrees or history.",
   "37a1609bb4b7ed69": "Pending MCP Approvals",
   "1c1d4ef38935f760": "Optional review note",
   "df9786e099289143": "MCP Audit Trail",
@@ -17039,6 +17227,11 @@
   "25d3ed7318620411": "Memory project scope",
   "0aceaec518f56b60": "Provenance Memory Store",
   "3c9debac2f565ea0": "Search memory notes",
+  "48d5785b03c617fe": "Automatic continuity paused",
+  "54cbeff4e6255218": "Automatic continuity resumed",
+  "c8488994dac1fb05": "Could not update continuity settings",
+  "07dc86e4e3ce8130": "Thread continuity",
+  "fadf13deddf78b48": "Halts new pilot admissions immediately without changing existing worktrees or history.",
   "590e17e8f63fd8d6": [
     {
       "i": 1,
@@ -17107,35 +17300,6 @@
       "v": "v"
     },
     ")"
-  ],
-  "78d83393d689e746": "Open board",
-  "0d887f8d1ea399b8": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " can resume"
-  ],
-  "93e2b58cdbe4cc7b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " need you"
-  ],
-  "60d0b30642b6a0bc": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " waiting"
-  ],
-  "75f16d657263dc00": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " running"
   ],
   "1b6aa78f72b9dab7": "Attention inbox is clear",
   "895353dad79b082b": "Paused stretches, pending MCP approvals, and auto-disabled routines surface here.",
@@ -17215,6 +17379,35 @@
   "581bb45e9459f3db": "Add an owner note above or toggle retracted entries to inspect history.",
   "f42b4be78f7bc99c": "Retracted",
   "bf64be111f929813": "Retract",
+  "78d83393d689e746": "Open board",
+  "0d887f8d1ea399b8": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " can resume"
+  ],
+  "93e2b58cdbe4cc7b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " need you"
+  ],
+  "60d0b30642b6a0bc": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " waiting"
+  ],
+  "75f16d657263dc00": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " running"
+  ],
   "7925ae502ce5cf55": "값",
   "ed9c8f4da4edf8e3": "선택지 값",
   "05464c1206795a4e": "선택지 레이블",
@@ -17351,6 +17544,7 @@
   "3b20ef0670ae4b0b": "SSH로 연결된 머신",
   "121ccffacb6b8c6d": "Expo Simulators",
   "130b55a1410a8030": "Simlock 풀(알파)",
+  "613ad09677b05c45": "환경 전체 설정입니다. 변경하려면 모든 프로젝트를 선택하세요.",
   "1936a63ac805b25d": "추적 ID를 복사하는 중 클립보드 API를 사용할 수 없습니다.",
   "03820481d442c134": "추적 ID를 클립보드에 복사하지 못했습니다.",
   "72a07b3f7c9cb16d": "하위 프로세스",
@@ -17474,9 +17668,6 @@
   "8b85290a208e569e": "Expo 호스트 추가",
   "0af5347acc9ee0af": "Expo 호스트 편집",
   "35a8914ed3a5e295": "Expo 액세스 토큰",
-  "e2308f51e089a1a7": "선택 사항",
-  "0e2884927473f5a6": "Edit completion contract",
-  "ccff0a8c1992cf44": "Specify the exact objective, next authorized step, and boundaries. Conversation text never grants authority on its own.",
   "10836f7feddfb797": "액세스 토큰 지우기",
   "5b82a3d7ae2b8358": "Expo 계정 확인 중…",
   "fdebafe2d78433fd": "프로젝트를 선택하기 전에 Expo 계정을 확인하세요.",
@@ -18104,6 +18295,8 @@
   "f5293dc1049d47c1": "입력창",
   "356ea4cc1804d63c": "미리 보기 및 변경 사항",
   "4b286598d9c558e5": "기타",
+  "5cc061b32f25fe0a": "할당되지 않음",
+  "f6000f71c73b475d": "항상",
   "4a8e8711b4bc9801": "입력창: 대기열/방향 조정 반대 동작",
   "e576e5296c0e150a": "입력창: 백그라운드에서 시작",
   "306462f7543ee037": "입력창: 보내고 새 스레드 시작",
@@ -18202,10 +18395,8 @@
   "fdcca0534c6be5cc": "조건",
   "4ca899fc9f087a9e": "그룹",
   "a8719ef28bc70f35": "조건",
-  "f6000f71c73b475d": "항상",
   "43f352fb68f0096a": "When 식",
   "9ccdc3db777ed5db": [["command"], " 단축키 편집: ", ["shortcut"]],
-  "5cc061b32f25fe0a": "할당되지 않음",
   "8ef4d5c2e49aae58": [["command"], " 단축키"],
   "a7fa3bb3284419c4": "할당되지 않음",
   "4f66e4567e415898": [["command"], " 작업"],
@@ -18236,12 +18427,6 @@
   "d3866ead082d14e5": "단축키 추가",
   "d4345c90894a3220": "keybindings.json 열기",
   "e56a8d51219efaa0": "검색과 일치하는 단축키가 없습니다.",
-  "30744965b7824336": "끔",
-  "67b629d0f2dcabdb": "내가 요청할 때",
-  "7649181bd2173f19": "자동",
-  "632c010a508f3ff9": "에이전트가 mncode 팀에 피드백을 보내지 않습니다.",
-  "7c98241737e80b2d": "요청하면 에이전트가 mncode에 관한 짧은 보고서를 보여주고, 승인하면 mncode 팀에 보냅니다.",
-  "7cf61c9d75689657": "에이전트가 직접 겪은 mncode 문제도 보고합니다. 예를 들어 mncode 도구가 실패한 경우입니다.",
   "7fb7ec3e37bcad13": "저장하지 못했습니다. 다시 시도하세요.",
   "9d32746c0e493ffb": "베타",
   "305873990baf4738": "사이드바 스레드를 프로젝트 폴더로 묶습니다. 고정된 스레드는 맨 위에, 다시 알림과 정리됨은 폴더 아래에 유지됩니다.",
@@ -18268,8 +18453,6 @@
   "a9a30551ce8c448f": "Simlock 기기 호스트",
   "e672f20c70d426c6": "Mac에서 모든 파일을 쓰는 대신 mncode 홈 폴더에 캐시된 체크아웃에서 새 워크트리를 복제합니다. 불가능하면 Git의 일반 체크아웃을 사용합니다. 끄면 캐시가 삭제됩니다.",
   "eaa192350a5a77de": "빠른 워크트리 체크아웃",
-  "c883c4e2a030429c": "선택한 컴퓨터의 에이전트 피드백 모드가 서로 다릅니다.",
-  "81db114dcfa23e26": "에이전트 피드백",
   "6a1d62b29c4562f0": "Labs 기능은 안정적이지 않습니다",
   "d35a2f7b216acf35": "Labs의 모든 기능은 아직 개발 중입니다. 업데이트마다 바뀌거나, 작동하지 않거나, 사라질 수 있으며, 일부는 스레드와 머신에 영향을 줍니다.",
   "66825eec862c9c1c": "사용해 보고 싶은 기능만 켜세요. 나중에 여기서 언제든 끌 수 있습니다.",
@@ -18722,6 +18905,7 @@
   "1381f649a54865d2": "이름",
   "82b10d50406f35b8": "사이드바와 스레드 목록에 표시되는 이 프로젝트 그룹의 공유 이름입니다.",
   "5c0bce378e4ca231": "프로젝트 이름 기본값으로 재설정",
+  "7649181bd2173f19": "자동",
   "6776ca527dd2a19f": "프로젝트 아이콘 기본값으로 재설정",
   "5529e66f8d55eb10": "프로젝트 아이콘 선택",
   "93e0eb836924340b": "프로젝트 아이콘 파일 선택",
@@ -19629,19 +19813,6 @@
   "a75a0689bcb3fae9": "실행할 때마다 이 스레드에서 이전 실행의 컨텍스트 없이 새 세션을 시작합니다.",
   "1a1bbef01a4c2aaf": "대상",
   "5c4e7c23312b0d86": "대상 스레드",
-  "8b479a8cc85ec5d8": "스레드 검색",
-  "424a4ed5e119ac9f": "Continuity",
-  "a9a2220a7676e90e": "No environment connected",
-  "cd63cdced16c2261": "Connect an environment to inspect thread continuity and contracts.",
-  "f1caa34b2daae7c8": "Pilot paused",
-  "a2160f8e627093bc": "Pilot active",
-  "9ec374b3931835b6": "Shadow mode",
-  "f1f55521bea76543": "Board",
-  "2c6723fb228f007b": "Audit",
-  "d9240d0c02810bc2": "Mode & limits",
-  "492c241676ae08b0": "Evaluate now",
-  "73b9a78bec299491": "Partial coverage",
-  "3575a8c9a628476a": "Showing local fallback status while server continuity data is unavailable. No automatic resumes are permitted under partial coverage.",
   "93b04434101c9bf1": "모든 스레드 검색...",
   "541e21fa1e96b792": "예약된 작업이 완전하지 않습니다",
   "e27927a14d0cbb8a": "제목, 프롬프트, 프로젝트, 모델을 추가하세요.",
@@ -19804,7 +19975,6 @@
     "의 mncode를 업데이트하세요."
   ],
   "13d4f258e93f1dc1": "제공자 변수가 읽는 시크릿 제공자를 관리하려면 환경을 연결하세요.",
-  "613ad09677b05c45": "환경 전체 설정입니다. 변경하려면 모든 프로젝트를 선택하세요.",
   "0d5b3b39f92c04e4": "제공자 제거",
   "7702fc857b2ebb7c": [
     {
@@ -19827,6 +19997,8 @@
   "26fa470bd81ee396": "이 권한은 이 클라이언트의 현재 연결에 적용됩니다.",
   "1782dacf498be3dc": "저장소 규칙",
   "06365705636b0fb8": "Conventional Commits",
+  "30744965b7824336": "끔",
+  "67b629d0f2dcabdb": "내가 요청할 때",
   "f9f3f5a213e56730": "사용 안 함",
   "747a2a601e144c99": "텍스트 생성 모델",
   "a0eb7688cfcce321": "소스 제어 작성 모델",
@@ -19933,6 +20105,9 @@
   "511d3d1a89a5f7de": "Local models only",
   "79e14db96e46526d": "Any provider",
   "e28b8a977fb2f9ab": "Don't fall back",
+  "632c010a508f3ff9": "에이전트가 mncode 팀에 피드백을 보내지 않습니다.",
+  "7c98241737e80b2d": "요청하면 에이전트가 mncode에 관한 짧은 보고서를 보여주고, 승인하면 mncode 팀에 보냅니다.",
+  "7cf61c9d75689657": "에이전트가 직접 겪은 mncode 문제도 보고합니다. 예를 들어 mncode 도구가 실패한 경우입니다.",
   "3bd99f4244a51051": "업데이트 확인에 실패했습니다.",
   "a2574f8f3909bcee": "다운로드",
   "4785cb44c3a35f8c": "최신 상태",
@@ -20160,6 +20335,8 @@
   "10a04d1f73f27ae7": "Fallback",
   "cd3bbca43f9ed096": "선택한 대상의 스트리밍 모드가 서로 다릅니다.",
   "8875da1dd20012e8": "응답 스트리밍 기본값으로 재설정",
+  "c883c4e2a030429c": "선택한 컴퓨터의 에이전트 피드백 모드가 서로 다릅니다.",
+  "81db114dcfa23e26": "에이전트 피드백",
   "474db3fce8eb73f9": "업데이트",
   "c509b1f3f867965e": "설치된 제공자 CLI의 새 버전을 확인하고 모델 카탈로그 업데이트를 가져옵니다. 끄면 새 모델이 표시되지 않을 수 있습니다.",
   "0f07e21a024523ec": "제공자 업데이트 확인 기본값으로 재설정",
@@ -21801,144 +21978,6 @@
   "e7bbcda641a21b93": "Step 1 of 2: choose threads, extraction rules, and secret redaction before auditing samples.",
   "e26f7f157ea5ed2c": "Step 2 of 2: verify redacted snippets and sample records before writing JSONL to disk.",
   "ce996c56a949fa25": "Dataset name",
-  "f3444105eac0a60d": "Objective",
-  "5daff8e36aa7b649": "Next authorized step",
-  "28a13b635866219f": "Exit criteria",
-  "e88aa2b0963af1a9": "Allowed action",
-  "f3f6b1794622a773": "Verify only (no file edits)",
-  "a7ad7e6bd2ad967f": "Edit and verify in isolated worktree",
-  "1363566e84e56574": "Allowed paths (optional, one per line)",
-  "abf974bf56f9cefa": "Isolated Git worktree required",
-  "685a6ef9596466c8": "Edit-and-verify contracts always require a dedicated linked Git worktree and cannot run in shared primary checkouts.",
-  "4096085c9b1ef534": "Max attempts",
-  "f05867a223159d1d": "Max extra minutes",
-  "b4811635ff0ae282": "Cost cap (USD)",
-  "a99a11c3b5cb4845": "What can happen while this window is closed",
-  "114dfb54ff843386": "In shadow mode, continuity only logs predictions and never dispatches turns. In pilot mode, it never runs git push, PR merges, production deploys, spending, or external messages, and manual Stop always preserves existing edits.",
-  "0aebe045fb5a7900": "Save contract",
-  "7a83aa34f6329749": "Continuation admitted",
-  "f30a3cb85e3f6a41": "Shadow check recorded",
-  "25592bccb3e19f79": "Continuation not admitted",
-  "1874f41162e28c1c": "Could not evaluate continuation",
-  "c2a9316b82caa421": "Contract resumed",
-  "d8b7d66d8145b2cf": "Could not update contract",
-  "67db8f3d9f4d8cf7": "Run Evaluate now first to record a decision before leaving feedback.",
-  "243cefd37ffb1812": "Feedback recorded",
-  "81974c0524c1023d": "Permissions and limits were not changed.",
-  "9e5f3d3698e3268a": "Could not save feedback",
-  "442e6a388258fdb2": "Not defined",
-  "f205310b1cee3435": "Checking Git status…",
-  "1116d66879a1dff0": "Could not read Git status for this checkout.",
-  "1ef09485ddb5e879": "This directory is not a Git repository.",
-  "c0cf2ba16e77736f": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " changed"
-  ],
-  "3b6f8876036b2add": "Clean tree",
-  "48b52b569d4c3826": "Back to list",
-  "8f1665f42d269717": "Local fallback",
-  "d74324cfc1422bd3": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " child threads"
-  ],
-  "65517ea5488f16fb": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " PRs"
-  ],
-  "a748992e8b2e16fb": "Primary signal",
-  "5e0c0354a6c8b204": "Owner",
-  "39bbd757e4977de7": "Next step",
-  "490b9843d6378dc7": "Auto-resumes",
-  "76de64bf58716e39": "Why this destination?",
-  "2c0055d99103d70f": [
-    "Held back from auto-dispatch:",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d070c4a37aeb8edd": "Checkout collision detected",
-  "c945b9d9a92dcabd": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " other active thread(s) point to the same canonical Git directory. Move work into isolated worktrees before resuming."
-  ],
-  "2a68d9403967400a": "Test in shadow",
-  "132693497918b0e7": "Resume once",
-  "23b1134e02e87bc2": "Resume contract",
-  "0759ff7fbf84d68b": "Pause contract",
-  "87850b841161bed7": [
-    "Completion contract · rev ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "85950d50208cfb8b": "Action scope",
-  "7ddf178f770e6958": "Edit and verify (isolated worktree)",
-  "675255d0b4ad769e": "Verify only",
-  "f279e0b1797768b2": "Extra time cap",
-  "df2cf0c1982fd040": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " min"
-  ],
-  "7df11aca9aed75bc": "Allowed paths: ",
-  "fecf15df6d924e94": "Git status (on demand)",
-  "45bfef91b9c24483": "No checkout directory recorded for this thread.",
-  "b4f2ac1cfa94107b": "Audit feedback never changes permissions or limits.",
-  "51323b41733292c1": "Should have continued",
-  "1c73def746a70136": "Should have stopped",
-  "286b2fb3692cef3f": "Set a cost cap before enabling pilot mode.",
-  "df761044643a7a41": "Continuity policy updated",
-  "abf4e178037ddf5e": "Could not update continuity policy",
-  "4d700b82d203eb28": "Execution mode",
-  "8edecf2ddbbc92a3": "Pilot mode (guarded single-slot resume)",
-  "a20b84f538fc9b80": "Shadow mode (predictions only)",
-  "b611cb54b18dbe12": "Pause automatic continuity",
-  "59153fea1f1e563a": "Allow edits in isolated worktrees",
-  "9002661b27568953": "Required for pilot",
-  "95b1bd06855f9e59": "Mode and limits",
-  "d2ad43f00081f49f": "Configure continuity limits for this environment. Shadow mode is the default and dispatches zero automatic turns.",
-  "6d88e8065d5e5519": "Execution mode",
-  "e973a59286fc1288": "Shadow mode (predictions only)",
-  "ec85532614676b7d": "Pilot mode (guarded single-slot resume)",
-  "715da20770eaf4dc": "Pause automatic continuity",
-  "f4e2bfad1f620e91": "Immediately halts new admissions while preserving history and worktrees.",
-  "b252594d05d34a90": "Allow edits in isolated worktrees",
-  "51123be6b7983e8b": "Off by default. When enabled, pilot contracts with edit permission may run only in a dedicated linked Git worktree.",
-  "e5b4808040e39182": "Auto-resumes per objective",
-  "5aff135c09d0cac0": "Extra minutes per attempt",
-  "571adec684f768c9": "Cost cap required",
-  "c29a1ec28546a3d0": "Pilot mode stays blocked in shadow until an explicit USD cap per objective is configured.",
-  "46d7c2c71242b4d0": "Changing continuity mode or limits requires access:write permission.",
-  "0846be9859422699": "Save policy",
-  "f024d8d1da49340a": "Continuity breadcrumb",
-  "43d8df33b37aa023": "Evaluated and admitted",
-  "f400ced574f765a7": "Shadow evaluation complete",
-  "9535ad33848c07c5": [
-    ["evaluated"],
-    " threads · ",
-    ["eligible"],
-    " eligible · ",
-    ["admitted"],
-    " admitted"
-  ],
-  "6dfdff9a299a9363": "Could not evaluate continuity",
   "4cab16a713c3c9ad": "Use curated threads only",
   "ead715fe9f802177": [
     {
@@ -21947,20 +21986,6 @@
     },
     " curated threads in your training bucket."
   ],
-  "9eda62107551fc6d": "모든 프로젝트",
-  "b39fc10108f8cf83": "No threads match",
-  "b2d71729441c99bc": "Clear the filters or select another destination.",
-  "b4e987d1a7a606a8": "Select a thread",
-  "294e113746c71def": "Inspect stop reason, contract, workspace isolation, and audit history.",
-  "5bff89e01aaf4ba2": [
-    "Unbound alerts (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "06fe6be5974a3b37": "Tracked separately so each root thread counts exactly once above.",
   "cf5409d12fc3f53b": "모든 제공자",
   "6597f0222241ca49": "Model filter",
   "fc05d4fb26dd6f1a": "Tags",
@@ -23754,8 +23779,6 @@
   "4e3651869ea68676": "설정 진행률",
   "e7bc1ae8c3cc7ad1": [["step"], ", ", ["number"], "단계, ", ["summary"]],
   "714f828e9d55616b": [["step"], ", ", ["number"], "단계"],
-  "41f3328940bf1211": ["계정 ", ["initials"]],
-  "8e3bdf76bd97ef90": "로그인된 계정",
   "8d802467f2a7f93b": "에이전트 사용량을 표시할까요?",
   "b5715c6e26416fe8": "mncode는 시스템 전체에서 각 에이전트의 이 정보를 읽습니다. 허용할 에이전트를 선택하세요.",
   "d0eb90f0a42166b7": "허용 안 함",
@@ -23773,10 +23796,6 @@
   "31f9b9adac633168": "남은 초기화 크레딧이 없습니다.",
   "24b652dda26e8062": "이미 사용한 크레딧입니다.",
   "e0baa87d79ec7ed5": [["label"], ": ", ["used"], "% 사용, ", ["resetsIn"]],
-  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% 사용"],
-  "bdcef6cf8a531442": [["label"], ": 계정 ", ["accounts"], "개에서 ", ["left"], "% 남음"],
-  "b2623d5adf5b4887": [["label"], ": ", ["left"], "% 남음"],
-  "97e259062514b692": [["left"], "% 남음"],
   "cdf3d054142d3cdc": [
     ["label"],
     ": ",
@@ -23800,16 +23819,6 @@
   ],
   "d5f8adfb2413e4cc": [["label"], ": ", ["remaining"], "% 남음, 기간 ", ["timeLeft"], "% 남음"],
   "1ce8ed8a85af072d": [["used"], "% 사용 · 기간 ", ["timeLeft"], "% 남음"],
-  "0f31682a17c49180": [["used"], "% 사용됨"],
-  "dd447f5d45485234": ["토큰 ", ["usedTokens"], "개 사용됨"],
-  "a082cfba804653ff": ["컨텍스트: ", ["used"], "% 사용됨"],
-  "c881c77ced4aa81e": ["컨텍스트: 토큰 ", ["usedTokens"], "개 사용됨"],
-  "e284d76bb8a2f715": ["토큰 ", ["max"], "개 중 ", ["used"], "개"],
-  "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
-  "4dfea773d58f15a8": ["입력: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
-  "19b58960375d4ed7": "마지막 요청",
-  "7b5c12641a061a84": "게이트웨이에서 측정",
   "6977df3fb154ad9c": [["remaining"], "% 남음 · 기간 ", ["timeLeft"], "% 남음"],
   "b7d2b3e87fd73e81": [["remaining"], "% 남음"],
   "8916271b7399914a": [["resetsAt"], " 초기화 · ", ["resetsIn"]],
@@ -23820,9 +23829,6 @@
   "2ddc8e12899a5f25": "크레딧 사용",
   "21fbd82ecb2862c7": "요금제",
   "542b6cc324265cb6": "경유",
-  "1d28859f957f9a4b": "사용",
-  "b542cf2e60ab1a0a": "남음",
-  "4dd4656ecbf1e048": "설정",
   "d842db45f35ec58e": "초기화",
   "e686e0ac1986b577": "균등 속도",
   "4817dcff4ca87b3a": ["지금까지 ", ["elapsed"], "% 사용"],
@@ -23832,11 +23838,6 @@
   "1d276746d73a51bd": "초기화 크레딧 사용 중…",
   "aaece382549a115a": [["name"], ": ", ["used"], "% 사용"],
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], "% 남음"],
-  "95937b8d260b6a03": ["기간 ", ["timeLeft"], "% 남음"],
-  "f6729ad1815600e9": [["duration"], " 후 +", ["percent"], "% · ", ["time"]],
-  "faee49a94a7f52f7": [["duration"], " 후 초기화 · ", ["time"]],
-  "cc79e9adf707d227": ["출처: ", ["sources"]],
-  "ca834f7ebabb9f37": [["label"], ": 계정 ", ["accounts"], "개에서 ", ["used"], "% 사용"],
   "a8a79aa2f38c0d46": "구간",
   "6bbf019322d4310a": "$0 한도",
   "809a44f7d19a7a67": "사용량 관리",

@@ -3534,6 +3534,9 @@
   "b069ded57ef01684": "Przejrzyj teksty wprowadzenia",
   "01f591cca48d38b4": "Przenieś edytor na nowe API",
   "10205cfa484b5416": "Sprawdź, dlaczego pasek boczny skacze przy zmianie rozmiaru okna w widoku podzielonym",
+  "d6064ab3de2ceb9b": "Zapomnieć tę próbę wysłania?",
+  "95f6e6eb39eb739a": "Nie potwierdzono dostarczenia wiadomości. Pierwotna wiadomość może jeszcze dotrzeć.",
+  "5862b59a59f2ffb3": "Wersja robocza zostanie tutaj. Jeśli zapomnisz tę próbę, ponowne wysłanie rozpocznie osobny czat boczny.",
   "df4fdf30955a7955": "Kompaktowanie przed wygaśnięciem cache…",
   "01072a167f10eb08": "Kompaktowanie…",
   "cd7b04b6cf312a8e": "Automatycznie skompaktowano przed wygaśnięciem cache",
@@ -4567,16 +4570,6 @@
   "39891c18520e4314": "Contract paused",
   "0308bab3285da649": "Snoozed",
   "4399fe8874c01256": "Archived or settled",
-  "914c456caa0095e0": ["Ładowanie wtyczek ", ["provider"]],
-  "51922e4821d3a5fd": ["Uruchamianie serwerów MCP ", ["provider"]],
-  "c357fbf49a743a2a": ["Ładowanie hooków ", ["provider"]],
-  "9fe662d0d3580421": ["Ładowanie reguł i umiejętności ", ["provider"]],
-  "40672ba298cf084b": ["Wznawianie sesji ", ["provider"]],
-  "8d197b81c6f5e184": ["Łączenie z ", ["provider"]],
-  "050c92d7ab3abe95": ["Uruchamianie ", ["provider"]],
-  "f000b56920d8deae": "Uruchamianie",
-  "552052a11ae4c14c": "Bezczynne",
-  "522d9cf03359e241": "Oczekiwanie",
   "a9085ba0260e7e7b": "Ukończone",
   "d5e1f1f4867ff04b": "Approval pending",
   "b6d4bd8e9541eaa7": "Question pending",
@@ -4669,6 +4662,16 @@
   "11a0783d87f2c099": "Critical",
   "7b2845727b8a729c": "Warning",
   "efbc744f44e658fb": "Info",
+  "914c456caa0095e0": ["Ładowanie wtyczek ", ["provider"]],
+  "51922e4821d3a5fd": ["Uruchamianie serwerów MCP ", ["provider"]],
+  "c357fbf49a743a2a": ["Ładowanie hooków ", ["provider"]],
+  "9fe662d0d3580421": ["Ładowanie reguł i umiejętności ", ["provider"]],
+  "40672ba298cf084b": ["Wznawianie sesji ", ["provider"]],
+  "8d197b81c6f5e184": ["Łączenie z ", ["provider"]],
+  "050c92d7ab3abe95": ["Uruchamianie ", ["provider"]],
+  "f000b56920d8deae": "Uruchamianie",
+  "552052a11ae4c14c": "Bezczynne",
+  "522d9cf03359e241": "Oczekiwanie",
   "8faa4d870b9d92cd": "Przerwano",
   "50961c67ff831d25": "Anulowano",
   "ca61934875e62c42": "Uruchamianie",
@@ -7171,6 +7174,8 @@
   "68a6002c522ab033": ["Odczytano plik +", ["count"], " więcej"],
   "27b24e3e8eaada60": ["Odczytano ", ["path"], " +", ["count"], " więcej"],
   "1eda8f0046341481": ["Odczytano ", ["path"]],
+  "15166c1be00d83be": "Niedostępne",
+  "9934be8a15d616f3": [["amount"], " (częściowo)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -7901,6 +7906,8 @@
   "94dd8557c6472b2a": "Nie udało się wysłać wiadomości aplikacji.",
   "25a950d77f966619": "Ten wątek jest zarchiwizowany",
   "fb4844fc3855e8b4": "Przywróć go, aby kontynuować rozmowę.",
+  "ac6cda4a07280973": "Nie udało się przywrócić wątku z archiwum",
+  "23b9335e655cc1be": "Przywróć z archiwum",
   "a3bf0c85c10be78d": "Czaty boczne nie mogą uruchamiać czatów bocznych.",
   "809d0e3585ae77f9": "Wątki subagentów nie mogą uruchamiać czatów bocznych.",
   "2bf8fbd744403f7e": "Czaty boczne nie są jeszcze gotowe. Spróbuj ponownie za chwilę.",
@@ -7952,6 +7959,15 @@
   "775104da56d9c000": "Podaj ścieżkę (np. ~/projects/my-app)",
   "68c3690b2351b448": "Podaj adres URL klonowania Gita",
   "5b6e3b63f0dad1df": ["Podaj repozytorium ", ["source"], " (", ["hint"], ")"],
+  "4ed38c1a6fa4aa3a": "Host nowego repozytorium",
+  "feb51d2aa0bc4416": "Nowy projekt",
+  "7c3adb711cde1998": ["Tworzy ", ["path"]],
+  "14bbcad4e392e8f7": ["Tworzy ", ["path"], " na ", ["environment"]],
+  "6eec45bef8f0e62d": ["Trafia do ", ["root"]],
+  "9866fe39429ead09": ["Trafia do ", ["root"], " na ", ["environment"]],
+  "640914bc91985c4c": "Repozytorium",
+  "50582c6b45965a9f": "Nawiguj",
+  "480646ceb98c7163": "Zamknij",
   "f24a9891c7178b0b": "Zmień motyw",
   "aecd9dc9516169d2": "Wybór pliku",
   "864582083b8105a8": "Przeszukuj zawartość projektu",
@@ -7959,7 +7975,6 @@
   "302a342c960809a4": "To połączenie nie może przeglądać folderów hosta.",
   "49d1fea9aeb4b81f": "Folder lokalny",
   "ea32f6cc2405afb2": "Przeglądaj folder na dysku",
-  "feb51d2aa0bc4416": "Nowy projekt",
   "cf93d7faa23297bd": "Utwórz nowe repozytorium Git na podstawie nazwy",
   "51ad61d5f3c5a30e": ["Repozytorium ", ["source"]],
   "50202720d8a9c7b6": "Klonuj z adresu URL remote",
@@ -8085,14 +8100,6 @@
   ],
   "dbc0288da29ce1d4": "Przeszukiwanie wiadomości…",
   "360702bf29668cf7": "Wczytywanie folderów...",
-  "4ed38c1a6fa4aa3a": "Host nowego repozytorium",
-  "7c3adb711cde1998": ["Tworzy ", ["path"]],
-  "14bbcad4e392e8f7": ["Tworzy ", ["path"], " na ", ["environment"]],
-  "6eec45bef8f0e62d": ["Trafia do ", ["root"]],
-  "9866fe39429ead09": ["Trafia do ", ["root"], " na ", ["environment"]],
-  "640914bc91985c4c": "Repozytorium",
-  "50582c6b45965a9f": "Nawiguj",
-  "480646ceb98c7163": "Zamknij",
   "28084be4401eb99b": "Lokalne",
   "d5fd2016193915a0": [["label"], " (lokalne)"],
   "d475af445162f952": ["Przekierowany port ", ["port"]],
@@ -9301,6 +9308,7 @@
   "58be89b53188dea6": "To trwale czyści historię konwersacji tego wątku.",
   "2713f967f437f01d": "Nie udało się usunąć wątku",
   "7b0aa21dde485b57": "Otwórz",
+  "d63271c7d563fbea": "Usuń",
   "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
   "864ca44018ff0359": "Wyczyść historię wyszukiwania",
   "67869bdb794465ef": "Thread search results",
@@ -9330,6 +9338,7 @@
   "663f4b255cfd45d7": "Dokończone",
   "3fa8f2db539948b2": "Wczytywanie",
   "b655b62eded46c1a": "Could not load older threads. Retry",
+  "9e0e71048f2e77ca": "Zarchiwizowane",
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Pokaż wszystkie projekty",
   "84fa7d3765db7e84": "Nie ma jeszcze wątków",
@@ -10864,6 +10873,7 @@
   ],
   "5ac1024352ce36a5": "Treść ustawień",
   "dc06ede61ff5d1cc": "Przywróć ustawienia domyślne urządzenia",
+  "5a0125dd9241cdec": "Wczytywanie…",
   "dc82afec0b71a847": [
     "Połącz ponownie ",
     {
@@ -11472,7 +11482,6 @@
   "0c383155910c7e2c": "Loading bot...",
   "f4bf89ed2fa788be": "Bot not found",
   "80142438cbc27501": "All Bots",
-  "9e0e71048f2e77ca": "Zarchiwizowane",
   "ded43a280aed9f20": "Otwórz wątek",
   "f5b66c481aa3e4df": "Edytuj",
   "41ba908228a2785a": "Start chatting with this bot",
@@ -11512,6 +11521,12 @@
   "5498ac801c1d2d35": "Could not create Hatch.",
   "02a8c118fc55d3b9": "Failed to start Hatch thread",
   "0b3d219c87a237ac": "Could not ensure main thread.",
+  "8d152cc8a5489b5d": "Wartość",
+  "34aabf4a37fed1e5": "Dodaj sekret",
+  "cabc718fa1a5c436": "Wartość",
+  "706af922fb7e59d9": "Ta wiadomość ma już klucz o tej nazwie.",
+  "27418c5d14b935cf": "Użyj liter, cyfr i podkreśleń, zaczynając od litery lub podkreślenia.",
+  "b2df1f5aabfaddb7": "Dodaj do wiadomości",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
@@ -11746,11 +11761,13 @@
   ],
   "a13e3bbafd7c8946": "Załącz pliki",
   "0ebf9046d78c81e0": "Załącz pliki lub folder",
+  "e5c66582b2bd9e12": "Załącz pliki lub sekret",
+  "6b9a9acebe42c1e4": "Załącz",
   "3e04fb123bbf31b4": "Nie udało się zapisać załącznika szkicu lokalnie; może zostać utracony przy nawigacji.",
   "81709882b9996586": "Załącz pliki",
-  "4b560e8031503fc3": "Załącz pliki lub folder",
   "5f1018e6ac1d0b37": "Pliki…",
   "5170ee5a3814cc69": "Folder…",
+  "faa1b39d65f7cb62": "Sekret…",
   "7f8baa751c911108": "Szczegóły informacji",
   "40a8b4e2270637a2": ["Pokaż pełny tytuł: ", ["title"]],
   "2deeb2e7526036bb": "Pokaż szczegóły tytułu",
@@ -11985,6 +12002,7 @@
   "9957144726c82027": "Open continuity",
   "6933db3a4cc94450": "Define completion",
   "b2c8031172c7f3ea": "Edit contract",
+  "224e9839195b63b2": "Cofnij",
   "348af08b0abfeedd": "Dodaj projekt",
   "4c363d865e9f082e": "Wybierz projekt",
   "3054a3b9fe618eeb": ["W grupie ", ["name"]],
@@ -12326,28 +12344,9 @@
   "af6bc7ae73374c91": "Wczytywanie historii pracy",
   "015a485547489ae6": "Nie ma jeszcze wiadomości",
   "70267e0b78c1df51": "Wyślij wiadomość, aby rozpocząć rozmowę.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokenów"
-  ],
-  "1ef62b9636671aea": [
-    "Skompaktowano kontekst ",
+  "34cd7ecdba15034c": "Kontekst skompaktowany",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -12360,7 +12359,7 @@
       "i": 3,
       "v": "v"
     },
-    " tokenów"
+    " tokenów)"
   ],
   "5e304d3afa0b58f1": "Ucięte przez sterowanie",
   "a060187e70ab99ff": "Nowy model",
@@ -12420,7 +12419,6 @@
   "1a0c999db1e9896a": "Dodaj dostawcę",
   "d567966a45ff32be": "Praca subagenta",
   "4740c38b2edd194d": "Tylko do odczytu. Te subagenty nie mogą przyjmować wiadomości.",
-  "5a0125dd9241cdec": "Wczytywanie…",
   "292cccd1075abd6e": "Dostawca nie ma zapisu, które subagenty uruchomiło to wywołanie.",
   "9c1ae7fa9c9b2d0d": "Wcześniejsze kroki nie są widoczne.",
   "19074843c7d134dc": "Brak transkrypcji.",
@@ -12805,7 +12803,6 @@
   "8c4d63afc3ec27fc": "Mało miejsca na dysku",
   "6db1a671fe0d556c": "Obciążenie maszyny",
   "a249c54a2e2de3b4": "CPU",
-  "15166c1be00d83be": "Niedostępne",
   "9086c514bf648d6b": [
     [
       "count",
@@ -12987,6 +12984,33 @@
   "552e139c0166cffe": "W tempie",
   "e9a32d3bc6c4b17d": "Poniżej tempa",
   "0424f7ef1bbd30f8": "Limity",
+  "1d28859f957f9a4b": "Wykorzystano",
+  "b542cf2e60ab1a0a": "Zostało",
+  "4dd4656ecbf1e048": "Skonfiguruj",
+  "f70dcd91536eb023": "Okno kontekstu",
+  "000eb0d8ff801e9b": "Kontekst",
+  "0f31682a17c49180": [["used"], "% w użyciu"],
+  "dd447f5d45485234": [["usedTokens"], " tokenów w użyciu"],
+  "a082cfba804653ff": ["Kontekst: ", ["used"], "% w użyciu"],
+  "c881c77ced4aa81e": ["Kontekst: ", ["usedTokens"], " tokenów w użyciu"],
+  "e284d76bb8a2f715": [["used"], " z ", ["max"], " tokenów"],
+  "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
+  "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
+  "19b58960375d4ed7": "Ostatnie żądanie",
+  "7b5c12641a061a84": "Pomiar przez bramę",
+  "41f3328940bf1211": ["Konto ", ["initials"]],
+  "8e3bdf76bd97ef90": "Zalogowane konta",
+  "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
+  "f6729ad1815600e9": ["+", ["percent"], "% w ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Reset za ", ["duration"], " · ", ["time"]],
+  "cc79e9adf707d227": ["Źródła: ", ["sources"]],
+  "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
+  "ce5c14971ba74aae": [["label"], ": wykorzystano ", ["used"], "%"],
+  "bdcef6cf8a531442": [["label"], ": pozostało ", ["left"], "% na ", ["accounts"], " kontach"],
+  "b2623d5adf5b4887": [["label"], ": pozostało ", ["left"], "%"],
+  "97e259062514b692": ["pozostało ", ["left"], "%"],
+  "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "Clipboard API jest niedostępne podczas kopiowania żądania do administratora.",
   "2009fe299751c846": "Nie udało się skopiować żądania dla administratora do schowka.",
   "3dcd23340601462b": "Skopiowano żądanie",
@@ -13159,11 +13183,11 @@
   "56a3cb02e961194c": "Brak subagentów",
   "98221e86b713e652": "Sprawdzanie…",
   "82bae19370780d87": "Sprawdź ponownie",
-  "16a8dea865f34121": "Projekt docelowy",
   "0ee67c40e79362f8": "Brak folderu roboczego",
   "32cfc1bf9dd250a7": "Zmień folder projektu",
   "23e7449cfd05fb45": "Wybierz folder",
   "9f7c800f44d9f94c": "Kontynuuj bez projektu",
+  "16a8dea865f34121": "Projekt docelowy",
   "8c9cb890056dbc1b": "Przenieś wątek do projektu",
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
@@ -13392,6 +13416,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "Oczekiwanie na ponowną próbę",
   "46119b67f9a0235a": ["Wznawia się ", ["time"]],
   "d476966d0432c477": ["Reset ", ["time"]],
   "48ccf4190b671dc7": ["Reset o ", ["time"]],
@@ -13643,8 +13668,6 @@
   "89b47ad6c14843e3": "Serwery",
   "bc3eb65b3b8e1dd9": "Pochodzenie",
   "ae019410a77801db": "Zadania agenta",
-  "f70dcd91536eb023": "Okno kontekstu",
-  "000eb0d8ff801e9b": "Kontekst",
   "8adb8d5bf0dd8021": "Obciążenie maszyny",
   "65ffeb57c792abf4": "Pochodzenie i czaty poboczne",
   "42f51f3ddf0d05fa": ["Wyszukiwanie ", ["label"], " w internecie"],
@@ -13764,6 +13787,7 @@
   "61f63d3502263578": ["Nie udało się dodać ", ["name"], " do tej wiadomości"],
   "57a1ed5a183f619f": [["reason"], " Usuń kafelek albo załącz plik ponownie."],
   "9b9e4718603d7ee4": "Zmień model odpowiedzi dla tego wątku",
+  "d081e3732b61a373": "Dodaj klucz lub hasło, trzymane poza czatem",
   "7622fc5f36567f48": "Zadaj pytanie poboczne w nowym czacie bocznym",
   "fc03ea4f0b8998b7": "To samo co /side",
   "18617c48ad63b6fb": "Forkuj z ostatniej odpowiedzi",
@@ -14228,6 +14252,176 @@
   "b170f983679d06e9": "Edit and verify in isolated worktree",
   "872ad983382b5dbe": "Verify only (no file edits)",
   "156cf5d0c06f79dc": "src/search.ts",
+  "e2308f51e089a1a7": "Opcjonalne",
+  "0e2884927473f5a6": "Edit completion contract",
+  "ccff0a8c1992cf44": "Specify the exact objective, next authorized step, and boundaries. Conversation text never grants authority on its own.",
+  "f3444105eac0a60d": "Objective",
+  "5daff8e36aa7b649": "Next authorized step",
+  "28a13b635866219f": "Exit criteria",
+  "e88aa2b0963af1a9": "Allowed action",
+  "f3f6b1794622a773": "Verify only (no file edits)",
+  "a7ad7e6bd2ad967f": "Edit and verify in isolated worktree",
+  "1363566e84e56574": "Allowed paths (optional, one per line)",
+  "abf974bf56f9cefa": "Isolated Git worktree required",
+  "685a6ef9596466c8": "Edit-and-verify contracts always require a dedicated linked Git worktree and cannot run in shared primary checkouts.",
+  "4096085c9b1ef534": "Max attempts",
+  "f05867a223159d1d": "Max extra minutes",
+  "b4811635ff0ae282": "Cost cap (USD)",
+  "a99a11c3b5cb4845": "What can happen while this window is closed",
+  "114dfb54ff843386": "In shadow mode, continuity only logs predictions and never dispatches turns. In pilot mode, it never runs git push, PR merges, production deploys, spending, or external messages, and manual Stop always preserves existing edits.",
+  "0aebe045fb5a7900": "Save contract",
+  "7a83aa34f6329749": "Continuation admitted",
+  "f30a3cb85e3f6a41": "Shadow check recorded",
+  "25592bccb3e19f79": "Continuation not admitted",
+  "1874f41162e28c1c": "Could not evaluate continuation",
+  "c2a9316b82caa421": "Contract resumed",
+  "d8b7d66d8145b2cf": "Could not update contract",
+  "67db8f3d9f4d8cf7": "Run Evaluate now first to record a decision before leaving feedback.",
+  "243cefd37ffb1812": "Feedback recorded",
+  "81974c0524c1023d": "Permissions and limits were not changed.",
+  "9e5f3d3698e3268a": "Could not save feedback",
+  "442e6a388258fdb2": "Not defined",
+  "f205310b1cee3435": "Checking Git status…",
+  "1116d66879a1dff0": "Could not read Git status for this checkout.",
+  "1ef09485ddb5e879": "This directory is not a Git repository.",
+  "c0cf2ba16e77736f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " changed"
+  ],
+  "3b6f8876036b2add": "Clean tree",
+  "48b52b569d4c3826": "Back to list",
+  "8f1665f42d269717": "Local fallback",
+  "d74324cfc1422bd3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " child threads"
+  ],
+  "65517ea5488f16fb": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " PRs"
+  ],
+  "a748992e8b2e16fb": "Primary signal",
+  "5e0c0354a6c8b204": "Owner",
+  "39bbd757e4977de7": "Next step",
+  "490b9843d6378dc7": "Auto-resumes",
+  "76de64bf58716e39": "Why this destination?",
+  "2c0055d99103d70f": [
+    "Held back from auto-dispatch:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d070c4a37aeb8edd": "Checkout collision detected",
+  "c945b9d9a92dcabd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " other active thread(s) point to the same canonical Git directory. Move work into isolated worktrees before resuming."
+  ],
+  "2a68d9403967400a": "Test in shadow",
+  "132693497918b0e7": "Resume once",
+  "23b1134e02e87bc2": "Resume contract",
+  "0759ff7fbf84d68b": "Pause contract",
+  "87850b841161bed7": [
+    "Completion contract · rev ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "85950d50208cfb8b": "Action scope",
+  "7ddf178f770e6958": "Edit and verify (isolated worktree)",
+  "675255d0b4ad769e": "Verify only",
+  "f279e0b1797768b2": "Extra time cap",
+  "df2cf0c1982fd040": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " min"
+  ],
+  "7df11aca9aed75bc": "Allowed paths: ",
+  "fecf15df6d924e94": "Git status (on demand)",
+  "45bfef91b9c24483": "No checkout directory recorded for this thread.",
+  "b4f2ac1cfa94107b": "Audit feedback never changes permissions or limits.",
+  "51323b41733292c1": "Should have continued",
+  "1c73def746a70136": "Should have stopped",
+  "286b2fb3692cef3f": "Set a cost cap before enabling pilot mode.",
+  "df761044643a7a41": "Continuity policy updated",
+  "abf4e178037ddf5e": "Could not update continuity policy",
+  "4d700b82d203eb28": "Execution mode",
+  "8edecf2ddbbc92a3": "Pilot mode (guarded single-slot resume)",
+  "a20b84f538fc9b80": "Shadow mode (predictions only)",
+  "b611cb54b18dbe12": "Pause automatic continuity",
+  "59153fea1f1e563a": "Allow edits in isolated worktrees",
+  "9002661b27568953": "Required for pilot",
+  "95b1bd06855f9e59": "Mode and limits",
+  "d2ad43f00081f49f": "Configure continuity limits for this environment. Shadow mode is the default and dispatches zero automatic turns.",
+  "6d88e8065d5e5519": "Execution mode",
+  "e973a59286fc1288": "Shadow mode (predictions only)",
+  "ec85532614676b7d": "Pilot mode (guarded single-slot resume)",
+  "715da20770eaf4dc": "Pause automatic continuity",
+  "f4e2bfad1f620e91": "Immediately halts new admissions while preserving history and worktrees.",
+  "b252594d05d34a90": "Allow edits in isolated worktrees",
+  "51123be6b7983e8b": "Off by default. When enabled, pilot contracts with edit permission may run only in a dedicated linked Git worktree.",
+  "e5b4808040e39182": "Auto-resumes per objective",
+  "5aff135c09d0cac0": "Extra minutes per attempt",
+  "571adec684f768c9": "Cost cap required",
+  "c29a1ec28546a3d0": "Pilot mode stays blocked in shadow until an explicit USD cap per objective is configured.",
+  "46d7c2c71242b4d0": "Changing continuity mode or limits requires access:write permission.",
+  "0846be9859422699": "Save policy",
+  "f024d8d1da49340a": "Continuity breadcrumb",
+  "43d8df33b37aa023": "Evaluated and admitted",
+  "f400ced574f765a7": "Shadow evaluation complete",
+  "9535ad33848c07c5": [
+    ["evaluated"],
+    " threads · ",
+    ["eligible"],
+    " eligible · ",
+    ["admitted"],
+    " admitted"
+  ],
+  "6dfdff9a299a9363": "Could not evaluate continuity",
+  "8b479a8cc85ec5d8": "Szukaj w wątkach",
+  "b80b9f86f2172c46": "Wszystkie projekty",
+  "424a4ed5e119ac9f": "Continuity",
+  "a9a2220a7676e90e": "No environment connected",
+  "cd63cdced16c2261": "Connect an environment to inspect thread continuity and contracts.",
+  "f1f55521bea76543": "Board",
+  "2c6723fb228f007b": "Audit",
+  "d9240d0c02810bc2": "Mode & limits",
+  "492c241676ae08b0": "Evaluate now",
+  "f1caa34b2daae7c8": "Pilot paused",
+  "a2160f8e627093bc": "Pilot active",
+  "9ec374b3931835b6": "Shadow mode",
+  "73b9a78bec299491": "Partial coverage",
+  "3575a8c9a628476a": "Showing local fallback status while server continuity data is unavailable. No automatic resumes are permitted under partial coverage.",
+  "a65ad03dda72be9a": "Wszystkie",
+  "9eda62107551fc6d": "Wszystkie projekty",
+  "b39fc10108f8cf83": "No threads match",
+  "b2d71729441c99bc": "Clear the filters or select another destination.",
+  "b4e987d1a7a606a8": "Select a thread",
+  "294e113746c71def": "Inspect stop reason, contract, workspace isolation, and audit history.",
+  "5bff89e01aaf4ba2": [
+    "Unbound alerts (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "06fe6be5974a3b37": "Tracked separately so each root thread counts exactly once above.",
   "98d972592024c01a": "Nie udało się otworzyć linku",
   "66c2203e8ec53f5e": "Nie udało się dodać backendu",
   "54012076139dd46f": "Nie udało się dodać backendu.",
@@ -14508,7 +14702,6 @@
   "b25636e34aa41729": "Ustaw",
   "f21eb735087bb231": "Wyczyść",
   "d1d5cdab2a13c3de": "Przyznaj",
-  "224e9839195b63b2": "Cofnij",
   "8bea51fa3b1f895e": "Resetuj",
   "9ee41ab9bd4f0d86": "Dziennik zdarzeń",
   "ea2c2eef08b6ce84": "Brak zdarzeń.",
@@ -15018,6 +15211,7 @@
   "6040bfe66c32b5d2": "Zapytanie do obszaru roboczego nie powiodło się.",
   "ba30c99f384b47e2": ["'", ["path"], "' nie istnieje."],
   "889dc706634b035f": "Nie udało się wczytać folderu.",
+  "fd0322cdd77dacec": "Przygotowywanie pobierania pliku…",
   "5b1c5de444b1e917": "Nie udało się pobrać pliku",
   "d498e8e9a32fe62b": "Nie udało się połączyć z serwerem.",
   "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",
@@ -15114,7 +15308,6 @@
   "9d82ebf35bfb4043": "Nic się tutaj jeszcze nie stało.",
   "72676bb6ee0259c2": "Stan",
   "b41dac24853bef0c": "Udział",
-  "b80b9f86f2172c46": "Wszystkie projekty",
   "5bcb1854d06fdb27": [["hidden"], " ukrytych"],
   "e339f34bb2e4ad66": "Dowolny",
   "2b234896c0ffea22": [
@@ -15170,6 +15363,8 @@
   "29d8b88c443dab1f": "Ostatnio zaktualizowane",
   "b09ad1ea73a1d76c": "Najnowsze",
   "ee07a37a7d4fa36f": "Nie udało się wczytać następnej strony.",
+  "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
+  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -16210,6 +16405,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ plików"],
   "f192df1431dc553d": ["przeglągnięto w ", ["app"]],
   "b220feac2662ad6e": "przeglągnięto",
   "5ed25b84783d8069": "Te znaczniki są przechowywane tutaj, a nie na hoście",
@@ -16328,7 +16524,6 @@
   "6d4506b6f3c8fade": "Otwórz ponownie z komentarzem",
   "aaa212f81aa6483f": "Publikowanie...",
   "c79b18d50cc65904": "Zamknij z komentarzem",
-  "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "446f0c6ecafe2aef": [
     [
       "count",
@@ -18208,14 +18403,14 @@
   "e747678bca485d48": ["Kopiuj wersję ", ["version"]],
   "18040c4f55f3b533": "Wersja",
   "fd1d2853467e6195": "Kopiuj wersję",
+  "e42fd25c651cf773": "Wyłączone",
+  "c4ca5ba3bd6676de": "Exhausted",
+  "dc2dba10a4ff852d": [["percent"], "% left"],
   "7ffd6018aaeee806": "Account rotation",
   "40f9b34ca4d6de68": "Rotate accounts & auto-switch on usage limits",
   "7ec48c7ce10fde5d": "Start new threads on the marked account with the most usage left, and automatically switch active or delegated threads when a provider reaches its limit.",
   "f8b2f896208bed71": "Auto-switch active & delegated threads on usage limit",
   "cb3ee7e7dee99960": "When a running turn hits a quota limit, continue it on the next healthy account via context handoff.",
-  "e42fd25c651cf773": "Wyłączone",
-  "c4ca5ba3bd6676de": "Exhausted",
-  "dc2dba10a4ff852d": [["percent"], "% left"],
   "74007b86720693cb": ["Include ", ["name"], " in account rotation"],
   "6e2b96a944c247d0": "Cross-provider fallback chain",
   "aa257073451f4bca": "Used in order after all marked accounts in the current group run out of quota.",
@@ -18507,7 +18702,6 @@
     " ",
     "rules"
   ],
-  "a65ad03dda72be9a": "Wszystkie",
   "a64cd4ce499fb678": "Włączone",
   "1c1ddbbd4567f2ab": "Wyłączone",
   "8e3e36dfc9deac20": [
@@ -18592,10 +18786,7 @@
   "505798f02721ab9f": "Utrzymuj kontrolki gałęzi i worktreea pod edytorem po rozpoczęciu wątku.",
   "ce581268956c79c1": "Przywróć domyślny kontekst edytora",
   "b5b841f1f227da08": "Utrzymuj widoczny kontekst edytora w aktywnych wątkach",
-  "23b9335e655cc1be": "Przywróć z archiwum",
   "da15b6249d6f5e8c": ["Przywróć ", ["title"], " z archiwum"],
-  "ac6cda4a07280973": "Nie udało się przywrócić wątku z archiwum",
-  "d63271c7d563fbea": "Usuń",
   "a71dbfe78544267d": ["Usuń ", ["title"]],
   "e2bc2d1444889418": "Akcja na zarchiwizowanym wątku nie powiodła się",
   "e15dec65e9af7991": "Brak zarchiwizowanych wątków",
@@ -19435,9 +19626,6 @@
   "b3de789ffd3aa47a": "Agent Control Plane",
   "2e6c8bbf82c2f407": "No environment connected.",
   "fec442abf12bb993": "Connect an environment to inspect agent attention, MCP approvals, profiles, usage observatory, and provenance memory.",
-  "48d5785b03c617fe": "Automatic continuity paused",
-  "54cbeff4e6255218": "Automatic continuity resumed",
-  "c8488994dac1fb05": "Could not update continuity settings",
   "9d468da2100dd80c": "Stretch continued",
   "40d6186a0020ebf0": "Stretch already continued",
   "f5a7d0bf7f408f01": "Could not continue stretch",
@@ -19455,8 +19643,6 @@
   "f3a86dd019c7f796": "Could not retract memory",
   "61adcc55a3fece0c": "Memory restored",
   "791f871339baef06": "Could not restore memory",
-  "07dc86e4e3ce8130": "Thread continuity",
-  "fadf13deddf78b48": "Halts new pilot admissions immediately without changing existing worktrees or history.",
   "37a1609bb4b7ed69": "Pending MCP Approvals",
   "1c1d4ef38935f760": "Optional review note",
   "df9786e099289143": "MCP Audit Trail",
@@ -19476,6 +19662,11 @@
   "25d3ed7318620411": "Memory project scope",
   "0aceaec518f56b60": "Provenance Memory Store",
   "3c9debac2f565ea0": "Search memory notes",
+  "48d5785b03c617fe": "Automatic continuity paused",
+  "54cbeff4e6255218": "Automatic continuity resumed",
+  "c8488994dac1fb05": "Could not update continuity settings",
+  "07dc86e4e3ce8130": "Thread continuity",
+  "fadf13deddf78b48": "Halts new pilot admissions immediately without changing existing worktrees or history.",
   "590e17e8f63fd8d6": [
     {
       "i": 1,
@@ -19544,35 +19735,6 @@
       "v": "v"
     },
     ")"
-  ],
-  "78d83393d689e746": "Open board",
-  "0d887f8d1ea399b8": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " can resume"
-  ],
-  "93e2b58cdbe4cc7b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " need you"
-  ],
-  "60d0b30642b6a0bc": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " waiting"
-  ],
-  "75f16d657263dc00": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " running"
   ],
   "1b6aa78f72b9dab7": "Attention inbox is clear",
   "895353dad79b082b": "Paused stretches, pending MCP approvals, and auto-disabled routines surface here.",
@@ -19652,6 +19814,35 @@
   "581bb45e9459f3db": "Add an owner note above or toggle retracted entries to inspect history.",
   "f42b4be78f7bc99c": "Retracted",
   "bf64be111f929813": "Retract",
+  "78d83393d689e746": "Open board",
+  "0d887f8d1ea399b8": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " can resume"
+  ],
+  "93e2b58cdbe4cc7b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " need you"
+  ],
+  "60d0b30642b6a0bc": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " waiting"
+  ],
+  "75f16d657263dc00": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " running"
+  ],
   "7925ae502ce5cf55": "wartość",
   "ed9c8f4da4edf8e3": "Wartość wyboru",
   "05464c1206795a4e": "Etykieta wyboru",
@@ -19793,6 +19984,7 @@
   "3b20ef0670ae4b0b": "Komputer przez SSH",
   "121ccffacb6b8c6d": "Symulatory Expo",
   "130b55a1410a8030": "Pula Simlock (alfa)",
+  "613ad09677b05c45": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "1936a63ac805b25d": "API schowka jest niedostępne podczas kopiowania Trace ID.",
   "03820481d442c134": "Nie udało się skopiować Trace ID do schowka.",
   "72a07b3f7c9cb16d": "Proces potomny",
@@ -19921,9 +20113,6 @@
   "8b85290a208e569e": "Dodaj host Expo",
   "0af5347acc9ee0af": "Edytuj host Expo",
   "35a8914ed3a5e295": "Token dostępu Expo",
-  "e2308f51e089a1a7": "Opcjonalne",
-  "0e2884927473f5a6": "Edit completion contract",
-  "ccff0a8c1992cf44": "Specify the exact objective, next authorized step, and boundaries. Conversation text never grants authority on its own.",
   "10836f7feddfb797": "Wyczyść token dostępu",
   "5b82a3d7ae2b8358": "Sprawdzanie konta Expo…",
   "fdebafe2d78433fd": "Sprawdź konto Expo przed wyborem projektu.",
@@ -20602,6 +20791,8 @@
   "f5293dc1049d47c1": "Composer",
   "356ea4cc1804d63c": "Podgląd i diff",
   "4b286598d9c558e5": "Inny",
+  "5cc061b32f25fe0a": "Nieprzypisany",
+  "f6000f71c73b475d": "Zawsze",
   "4a8e8711b4bc9801": "Composer: Przeciwna kolejka lub akcja sterowania",
   "e576e5296c0e150a": "Composer: Uruchom w tle",
   "306462f7543ee037": "Composer: Wyślij i rozpocznij nowy wątek",
@@ -20700,10 +20891,8 @@
   "fdcca0534c6be5cc": "Warunek",
   "4ca899fc9f087a9e": "Grupa",
   "a8719ef28bc70f35": "Kiedy",
-  "f6000f71c73b475d": "Zawsze",
   "43f352fb68f0096a": "Wyrażenie warunkowe",
   "9ccdc3db777ed5db": ["Edytuj skrót dla ", ["command"], ": ", ["shortcut"]],
-  "5cc061b32f25fe0a": "Nieprzypisany",
   "8ef4d5c2e49aae58": ["Skrót klawiszowy dla ", ["command"]],
   "a7fa3bb3284419c4": "Nieprzypisany",
   "4f66e4567e415898": ["Akcje dla ", ["command"]],
@@ -20734,12 +20923,6 @@
   "d3866ead082d14e5": "Dodaj skrót klawiszowy",
   "d4345c90894a3220": "Otwórz keybindings.json",
   "e56a8d51219efaa0": "Żaden skrót nie pasuje do Twojego wyszukiwania.",
-  "30744965b7824336": "Wyłączone",
-  "67b629d0f2dcabdb": "Kiedy o to poproszę",
-  "7649181bd2173f19": "Automatyczne",
-  "632c010a508f3ff9": "Agenci nie wysyłają zespołowi mncode żadnych informacji zwrotnych.",
-  "7c98241737e80b2d": "Gdy o to poprosisz, agenci pokazują Ci krótki raport o mncode i wysyłają go zespołowi T3, jeśli wyrazisz zgodę.",
-  "7cf61c9d75689657": "Agenci zgłaszają też samodzielnie napotkane problemy z mncode, na przykład narzędzie T3, które zawiodło.",
   "7fb7ec3e37bcad13": "Nie udało się zapisać. Spróbuj ponownie.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
@@ -20766,8 +20949,6 @@
   "a9a30551ce8c448f": "Hosty urządzeń Simlock",
   "e672f20c70d426c6": "Na Macu nowe worktree są klonowane z checkoutu przechowywanego w folderze katalogu domowego T3, zamiast zapisywać każdy plik po kolei. Gdy nie jest to możliwe, używany jest zwykły checkout gita. Wyłączenie usuwa ten cache.",
   "eaa192350a5a77de": "Szybki checkout worktree",
-  "c883c4e2a030429c": "Wybrane komputery używają różnych trybów informacji zwrotnej agentów.",
-  "81db114dcfa23e26": "Informacje zwrotne agentów",
   "6a1d62b29c4562f0": "Funkcje Labs nie są stabilne",
   "d35a2f7b216acf35": "Wszystko w Labs jest wciąż w budowie. Te funkcje mogą się zmienić, przestać działać lub zniknąć w dowolnej aktualizacji, a niektóre działają na Twoich wątkach i maszynach.",
   "66825eec862c9c1c": "Włącz tylko to, co chcesz wypróbować. Każdą z nich możesz później wyłączyć tutaj.",
@@ -21241,6 +21422,7 @@
   "1381f649a54865d2": "Nazwa",
   "82b10d50406f35b8": "Współdzielona nazwa tej grupy projektów w panelu bocznym i listach wątków.",
   "5c0bce378e4ca231": "Resetuj nazwę projektu do wartości domyślnej",
+  "7649181bd2173f19": "Automatyczne",
   "6776ca527dd2a19f": "Resetuj ikonę projektu do wartości domyślnej",
   "5529e66f8d55eb10": "Wybierz ikonę projektu",
   "93e0eb836924340b": "Wybierz plik ikony projektu",
@@ -22200,19 +22382,6 @@
   "a75a0689bcb3fae9": "Każde uruchomienie rozpoczyna nową sesję w tym wątku, bez kontekstu wcześniejszych uruchomień.",
   "1a1bbef01a4c2aaf": "Miejsce docelowe",
   "5c4e7c23312b0d86": "Wątek docelowy",
-  "8b479a8cc85ec5d8": "Szukaj w wątkach",
-  "424a4ed5e119ac9f": "Continuity",
-  "a9a2220a7676e90e": "No environment connected",
-  "cd63cdced16c2261": "Connect an environment to inspect thread continuity and contracts.",
-  "f1caa34b2daae7c8": "Pilot paused",
-  "a2160f8e627093bc": "Pilot active",
-  "9ec374b3931835b6": "Shadow mode",
-  "f1f55521bea76543": "Board",
-  "2c6723fb228f007b": "Audit",
-  "d9240d0c02810bc2": "Mode & limits",
-  "492c241676ae08b0": "Evaluate now",
-  "73b9a78bec299491": "Partial coverage",
-  "3575a8c9a628476a": "Showing local fallback status while server continuity data is unavailable. No automatic resumes are permitted under partial coverage.",
   "93b04434101c9bf1": "Szukaj we wszystkich wątkach...",
   "541e21fa1e96b792": "Zaplanowane zadanie jest niekompletne",
   "e27927a14d0cbb8a": "Dodaj tytuł, prompt, projekt i model.",
@@ -22379,7 +22548,6 @@
     " i zarządzaj jego dostawcami sekretów."
   ],
   "13d4f258e93f1dc1": "Połącz środowisko, aby zarządzać dostawcami sekretów, które odczytują jego zmienne dostawcy.",
-  "613ad09677b05c45": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "0d5b3b39f92c04e4": "Usuń dostawcę",
   "7702fc857b2ebb7c": [
     "Nic nie odczytuje z ",
@@ -22403,6 +22571,8 @@
   "26fa470bd81ee396": "Te uprawnienia dotyczą bieżącego połączenia tego klienta.",
   "1782dacf498be3dc": "Konwencje repozytorium",
   "06365705636b0fb8": "Conventional Commits",
+  "30744965b7824336": "Wyłączone",
+  "67b629d0f2dcabdb": "Kiedy o to poproszę",
   "f9f3f5a213e56730": "Nigdy",
   "747a2a601e144c99": "Model generowania tekstu",
   "a0eb7688cfcce321": "Model agenta zapisu kontroli wersji",
@@ -22518,6 +22688,9 @@
   "511d3d1a89a5f7de": "Local models only",
   "79e14db96e46526d": "Any provider",
   "e28b8a977fb2f9ab": "Don't fall back",
+  "632c010a508f3ff9": "Agenci nie wysyłają zespołowi mncode żadnych informacji zwrotnych.",
+  "7c98241737e80b2d": "Gdy o to poprosisz, agenci pokazują Ci krótki raport o mncode i wysyłają go zespołowi T3, jeśli wyrazisz zgodę.",
+  "7cf61c9d75689657": "Agenci zgłaszają też samodzielnie napotkane problemy z mncode, na przykład narzędzie T3, które zawiodło.",
   "3bd99f4244a51051": "Sprawdzenie aktualizacji nie powiodło się.",
   "a2574f8f3909bcee": "Pobierz",
   "4785cb44c3a35f8c": "Aktualne",
@@ -22748,6 +22921,8 @@
   "10a04d1f73f27ae7": "Fallback",
   "cd3bbca43f9ed096": "Wybrane cele używają różnych trybów streamowania.",
   "8875da1dd20012e8": "Zresetuj streamowanie odpowiedzi do domyślnego",
+  "c883c4e2a030429c": "Wybrane komputery używają różnych trybów informacji zwrotnej agentów.",
+  "81db114dcfa23e26": "Informacje zwrotne agentów",
   "474db3fce8eb73f9": "Aktualizacje",
   "c509b1f3f867965e": "Sprawdzaj, czy dla zainstalowanych CLI dostawców są nowsze wersje, i pobieraj aktualizacje katalogu modeli. Gdy wyłączone, nowe modele mogą się nie pojawiać.",
   "0f07e21a024523ec": "Zresetuj sprawdzanie aktualizacji dostawców do domyślnego",
@@ -24480,144 +24655,6 @@
   "e7bbcda641a21b93": "Step 1 of 2: choose threads, extraction rules, and secret redaction before auditing samples.",
   "e26f7f157ea5ed2c": "Step 2 of 2: verify redacted snippets and sample records before writing JSONL to disk.",
   "ce996c56a949fa25": "Dataset name",
-  "f3444105eac0a60d": "Objective",
-  "5daff8e36aa7b649": "Next authorized step",
-  "28a13b635866219f": "Exit criteria",
-  "e88aa2b0963af1a9": "Allowed action",
-  "f3f6b1794622a773": "Verify only (no file edits)",
-  "a7ad7e6bd2ad967f": "Edit and verify in isolated worktree",
-  "1363566e84e56574": "Allowed paths (optional, one per line)",
-  "abf974bf56f9cefa": "Isolated Git worktree required",
-  "685a6ef9596466c8": "Edit-and-verify contracts always require a dedicated linked Git worktree and cannot run in shared primary checkouts.",
-  "4096085c9b1ef534": "Max attempts",
-  "f05867a223159d1d": "Max extra minutes",
-  "b4811635ff0ae282": "Cost cap (USD)",
-  "a99a11c3b5cb4845": "What can happen while this window is closed",
-  "114dfb54ff843386": "In shadow mode, continuity only logs predictions and never dispatches turns. In pilot mode, it never runs git push, PR merges, production deploys, spending, or external messages, and manual Stop always preserves existing edits.",
-  "0aebe045fb5a7900": "Save contract",
-  "7a83aa34f6329749": "Continuation admitted",
-  "f30a3cb85e3f6a41": "Shadow check recorded",
-  "25592bccb3e19f79": "Continuation not admitted",
-  "1874f41162e28c1c": "Could not evaluate continuation",
-  "c2a9316b82caa421": "Contract resumed",
-  "d8b7d66d8145b2cf": "Could not update contract",
-  "67db8f3d9f4d8cf7": "Run Evaluate now first to record a decision before leaving feedback.",
-  "243cefd37ffb1812": "Feedback recorded",
-  "81974c0524c1023d": "Permissions and limits were not changed.",
-  "9e5f3d3698e3268a": "Could not save feedback",
-  "442e6a388258fdb2": "Not defined",
-  "f205310b1cee3435": "Checking Git status…",
-  "1116d66879a1dff0": "Could not read Git status for this checkout.",
-  "1ef09485ddb5e879": "This directory is not a Git repository.",
-  "c0cf2ba16e77736f": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " changed"
-  ],
-  "3b6f8876036b2add": "Clean tree",
-  "48b52b569d4c3826": "Back to list",
-  "8f1665f42d269717": "Local fallback",
-  "d74324cfc1422bd3": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " child threads"
-  ],
-  "65517ea5488f16fb": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " PRs"
-  ],
-  "a748992e8b2e16fb": "Primary signal",
-  "5e0c0354a6c8b204": "Owner",
-  "39bbd757e4977de7": "Next step",
-  "490b9843d6378dc7": "Auto-resumes",
-  "76de64bf58716e39": "Why this destination?",
-  "2c0055d99103d70f": [
-    "Held back from auto-dispatch:",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d070c4a37aeb8edd": "Checkout collision detected",
-  "c945b9d9a92dcabd": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " other active thread(s) point to the same canonical Git directory. Move work into isolated worktrees before resuming."
-  ],
-  "2a68d9403967400a": "Test in shadow",
-  "132693497918b0e7": "Resume once",
-  "23b1134e02e87bc2": "Resume contract",
-  "0759ff7fbf84d68b": "Pause contract",
-  "87850b841161bed7": [
-    "Completion contract · rev ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "85950d50208cfb8b": "Action scope",
-  "7ddf178f770e6958": "Edit and verify (isolated worktree)",
-  "675255d0b4ad769e": "Verify only",
-  "f279e0b1797768b2": "Extra time cap",
-  "df2cf0c1982fd040": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " min"
-  ],
-  "7df11aca9aed75bc": "Allowed paths: ",
-  "fecf15df6d924e94": "Git status (on demand)",
-  "45bfef91b9c24483": "No checkout directory recorded for this thread.",
-  "b4f2ac1cfa94107b": "Audit feedback never changes permissions or limits.",
-  "51323b41733292c1": "Should have continued",
-  "1c73def746a70136": "Should have stopped",
-  "286b2fb3692cef3f": "Set a cost cap before enabling pilot mode.",
-  "df761044643a7a41": "Continuity policy updated",
-  "abf4e178037ddf5e": "Could not update continuity policy",
-  "4d700b82d203eb28": "Execution mode",
-  "8edecf2ddbbc92a3": "Pilot mode (guarded single-slot resume)",
-  "a20b84f538fc9b80": "Shadow mode (predictions only)",
-  "b611cb54b18dbe12": "Pause automatic continuity",
-  "59153fea1f1e563a": "Allow edits in isolated worktrees",
-  "9002661b27568953": "Required for pilot",
-  "95b1bd06855f9e59": "Mode and limits",
-  "d2ad43f00081f49f": "Configure continuity limits for this environment. Shadow mode is the default and dispatches zero automatic turns.",
-  "6d88e8065d5e5519": "Execution mode",
-  "e973a59286fc1288": "Shadow mode (predictions only)",
-  "ec85532614676b7d": "Pilot mode (guarded single-slot resume)",
-  "715da20770eaf4dc": "Pause automatic continuity",
-  "f4e2bfad1f620e91": "Immediately halts new admissions while preserving history and worktrees.",
-  "b252594d05d34a90": "Allow edits in isolated worktrees",
-  "51123be6b7983e8b": "Off by default. When enabled, pilot contracts with edit permission may run only in a dedicated linked Git worktree.",
-  "e5b4808040e39182": "Auto-resumes per objective",
-  "5aff135c09d0cac0": "Extra minutes per attempt",
-  "571adec684f768c9": "Cost cap required",
-  "c29a1ec28546a3d0": "Pilot mode stays blocked in shadow until an explicit USD cap per objective is configured.",
-  "46d7c2c71242b4d0": "Changing continuity mode or limits requires access:write permission.",
-  "0846be9859422699": "Save policy",
-  "f024d8d1da49340a": "Continuity breadcrumb",
-  "43d8df33b37aa023": "Evaluated and admitted",
-  "f400ced574f765a7": "Shadow evaluation complete",
-  "9535ad33848c07c5": [
-    ["evaluated"],
-    " threads · ",
-    ["eligible"],
-    " eligible · ",
-    ["admitted"],
-    " admitted"
-  ],
-  "6dfdff9a299a9363": "Could not evaluate continuity",
   "4cab16a713c3c9ad": "Use curated threads only",
   "ead715fe9f802177": [
     {
@@ -24626,20 +24663,6 @@
     },
     " curated threads in your training bucket."
   ],
-  "9eda62107551fc6d": "Wszystkie projekty",
-  "b39fc10108f8cf83": "No threads match",
-  "b2d71729441c99bc": "Clear the filters or select another destination.",
-  "b4e987d1a7a606a8": "Select a thread",
-  "294e113746c71def": "Inspect stop reason, contract, workspace isolation, and audit history.",
-  "5bff89e01aaf4ba2": [
-    "Unbound alerts (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "06fe6be5974a3b37": "Tracked separately so each root thread counts exactly once above.",
   "cf5409d12fc3f53b": "Wszyscy dostawcy",
   "6597f0222241ca49": "Model filter",
   "fc05d4fb26dd6f1a": "Tags",
@@ -26589,8 +26612,6 @@
   "4e3651869ea68676": "Postęp konfiguracji",
   "e7bc1ae8c3cc7ad1": [["step"], ", krok ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", krok ", ["number"]],
-  "41f3328940bf1211": ["Konto ", ["initials"]],
-  "8e3bdf76bd97ef90": "Zalogowane konta",
   "8d802467f2a7f93b": "Pokazać użycie agentów?",
   "b5715c6e26416fe8": "mncode odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
   "d0eb90f0a42166b7": "Nie zezwalaj",
@@ -26608,10 +26629,6 @@
   "31f9b9adac633168": "Brak pozostałego kredytu resetu.",
   "24b652dda26e8062": "Ten kredyt został już wykorzystany.",
   "e0baa87d79ec7ed5": [["label"], ": wykorzystano ", ["used"], "%, ", ["resetsIn"]],
-  "ce5c14971ba74aae": [["label"], ": wykorzystano ", ["used"], "%"],
-  "bdcef6cf8a531442": [["label"], ": pozostało ", ["left"], "% na ", ["accounts"], " kontach"],
-  "b2623d5adf5b4887": [["label"], ": pozostało ", ["left"], "%"],
-  "97e259062514b692": ["pozostało ", ["left"], "%"],
   "cdf3d054142d3cdc": [
     ["label"],
     ": wykorzystano ",
@@ -26649,16 +26666,6 @@
     "%"
   ],
   "1ce8ed8a85af072d": ["Wykorzystano ", ["used"], "% · okna zostało ", ["timeLeft"], "%"],
-  "0f31682a17c49180": [["used"], "% w użyciu"],
-  "dd447f5d45485234": [["usedTokens"], " tokenów w użyciu"],
-  "a082cfba804653ff": ["Kontekst: ", ["used"], "% w użyciu"],
-  "c881c77ced4aa81e": ["Kontekst: ", ["usedTokens"], " tokenów w użyciu"],
-  "e284d76bb8a2f715": [["used"], " z ", ["max"], " tokenów"],
-  "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
-  "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "19b58960375d4ed7": "Ostatnie żądanie",
-  "7b5c12641a061a84": "Pomiar przez bramę",
   "6977df3fb154ad9c": ["Zostało ", ["remaining"], "% · okna zostało ", ["timeLeft"], "%"],
   "b7d2b3e87fd73e81": ["Zostało ", ["remaining"], "%"],
   "8916271b7399914a": ["Resetuje się ", ["resetsAt"], " · ", ["resetsIn"]],
@@ -26669,9 +26676,6 @@
   "2ddc8e12899a5f25": "Wykorzystaj kredyt",
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Przez",
-  "1d28859f957f9a4b": "Wykorzystano",
-  "b542cf2e60ab1a0a": "Zostało",
-  "4dd4656ecbf1e048": "Skonfiguruj",
   "d842db45f35ec58e": "Resetuje się",
   "e686e0ac1986b577": "Równe tempo",
   "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
@@ -26681,11 +26685,6 @@
   "1d276746d73a51bd": "Wykorzystywanie kredytu resetu…",
   "aaece382549a115a": [["name"], ": wykorzystano ", ["used"], "%"],
   "06ec0d8964fa64d8": [["name"], ": zostało ", ["remaining"], "%"],
-  "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
-  "f6729ad1815600e9": ["+", ["percent"], "% w ", ["duration"], " · ", ["time"]],
-  "faee49a94a7f52f7": ["Reset za ", ["duration"], " · ", ["time"]],
-  "cc79e9adf707d227": ["Źródła: ", ["sources"]],
-  "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "a8a79aa2f38c0d46": "Segment",
   "6bbf019322d4310a": "Limit $0",
   "809a44f7d19a7a67": "Zarządzaj użyciem",

@@ -3785,25 +3785,23 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           return {
             ...(agent === undefined ? {} : { agent }),
             ...(variant === undefined ? {} : { variant }),
-            system: [
-              t3OrchestrationSystemPrompt(
-                hasT3Mcp,
-                hasDeviceTools,
-                hasBrowserTools,
-                turn.agentRules,
-              ),
-              buildRuntimeInstructions({
-                harness: "OpenCode",
-                model: turn.modelSelection.model,
-                agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
-                ...(turn.agentRules === undefined ? {} : { agentRules: turn.agentRules }),
-                runtimePolicy: turn.runtimePolicy,
-              }),
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
           };
         };
+        // Built from the variant actually sent, which drops one the catalog does not list.
+        const turnSystemPrompt = (turn: ActiveOpenCodeTurn, variant: string | undefined) =>
+          [
+            t3OrchestrationSystemPrompt(hasT3Mcp, hasDeviceTools, hasBrowserTools, turn.agentRules),
+            buildRuntimeInstructions({
+              harness: "OpenCode",
+              model: turn.modelSelection.model,
+              reasoningEffort: variant,
+              agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
+              ...(turn.agentRules === undefined ? {} : { agentRules: turn.agentRules }),
+              runtimePolicy: turn.runtimePolicy,
+            }),
+          ]
+            .filter(Boolean)
+            .join("\n\n");
 
         // Native commands await generation; user-message receipts admit their background requests.
         const submitPrompt = Effect.fn("OpenCode.submitPrompt")(function* (
@@ -3836,6 +3834,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           );
           const payload = {
             ...payloadWithoutVariant,
+            system: turnSystemPrompt(turn, selectedVariant),
             ...(selectedVariant === undefined ? {} : { variant: selectedVariant }),
           };
           const match = messageText.trim().match(/^\/(\S+)(?:\s+([\s\S]*))?$/);

@@ -1247,7 +1247,7 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
-  it.effect("keeps the older connector when the updated relay client fails to start", () =>
+  it.effect.each(["spawn failure", "early exit"])("keeps the tunnel on relay %s", (failure) =>
     Effect.gen(function* () {
       const olderClient = {
         status: "available",
@@ -1263,6 +1263,8 @@ describe("CloudManagedEndpointRuntime", () => {
       } as const;
       let installed = false;
       let olderKilled = false;
+      let nextPid = 7;
+      const failed = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
       const releaseInstall = yield* Deferred.make<void>();
       const pinnedAttempted = yield* Deferred.make<void>();
       const spawner = ChildProcessSpawner.make((command) =>
@@ -1270,6 +1272,13 @@ describe("CloudManagedEndpointRuntime", () => {
           const executable = ChildProcess.isStandardCommand(command) ? command.command : "";
           if (executable === pinnedClient.executablePath) {
             yield* Deferred.succeed(pinnedAttempted, undefined);
+            if (failure === "early exit") {
+              return makeHandle({
+                pid: nextPid++,
+                onKill: () => {},
+                exitCode: Deferred.await(failed),
+              });
+            }
             return yield* PlatformError.systemError({
               _tag: "PermissionDenied",
               module: "ChildProcess",
@@ -1278,6 +1287,9 @@ describe("CloudManagedEndpointRuntime", () => {
           }
           const handle = makeHandle({
             pid: 6,
+            output: Stream.make(
+              new TextEncoder().encode("INF Registered tunnel connection connIndex=0\n"),
+            ),
             onKill: () => {
               olderKilled = true;
             },
@@ -1309,10 +1321,14 @@ describe("CloudManagedEndpointRuntime", () => {
       const config = { providerKind: "cloudflare_tunnel", connectorToken: "token" } as const;
       expect(yield* runtime.applyConfig(config)).toMatchObject({ status: "running", pid: 6 });
 
+      yield* Stream.runHead(runtime.tunnelConnected);
       yield* Deferred.succeed(releaseInstall, undefined);
       yield* Deferred.await(pinnedAttempted);
-      expect(yield* runtime.applyConfig(config)).toMatchObject({ status: "running", pid: 6 });
+      yield* TestClock.adjust(Duration.zero);
+      yield* Deferred.succeed(failed, ChildProcessSpawner.ExitCode(1));
+      yield* TestClock.adjust(Duration.zero);
       expect(olderKilled).toBe(false);
+      expect(yield* runtime.applyConfig(config)).toMatchObject({ status: "running", pid: 6 });
     }),
   );
   it.effect("delegates t3_relay configs to EdgeTunnelUplink without spawning cloudflared", () =>

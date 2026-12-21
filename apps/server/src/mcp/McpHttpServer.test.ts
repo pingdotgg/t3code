@@ -1450,10 +1450,11 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
           arguments: { kind: "bug", subject: "", expected: "a", actual: "b", workaround: "" },
         });
 
+      expect((yield* settings.getSettings).agentFeedback.mode).toBe("off");
       expect(yield* found).toEqual([]);
       for (const token of [agentToken, "cliToken"]) {
         expect(yield* listed(token)).toEqual([]);
-        // `t3 feedback` turns exactly this answer into the Labs message.
+        // `t3 feedback` turns exactly this answer into the Maintenance message.
         expect(yield* report(token)).toMatchObject({
           error: { code: -32602, message: "Tool 'mn_feedback' not found" },
         });
@@ -1463,6 +1464,16 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
       expect(yield* found).toEqual(expect.arrayContaining(["mn_feedback"]));
       for (const token of [agentToken, "cliToken"]) {
         expect(yield* listed(token)).toEqual(["mn_feedback"]);
+      }
+
+      yield* settings.updateSettings({ agentFeedback: { mode: "off" } });
+      expect(yield* found).toEqual([]);
+      for (const token of [agentToken, "cliToken"]) {
+        expect(yield* listed(token)).toEqual([]);
+        // `t3 feedback` turns exactly this answer into the feedback-off message.
+        expect(yield* report(token)).toMatchObject({
+          error: { code: -32602, message: "Tool 'mn_feedback' not found" },
+        });
       }
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

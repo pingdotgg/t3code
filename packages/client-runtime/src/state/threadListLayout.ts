@@ -89,36 +89,39 @@ export type ThreadListMenuGroup<A> =
       subactions: ThreadListMenuGroup<A>[];
     };
 
+type ElapsedTime = { readonly unit: "now" | "minutes" | "hours" | "days"; readonly count: number };
+
+function elapsedTime(timestamp: number, nowMs: number): ElapsedTime {
+  if (Number.isNaN(timestamp)) return { unit: "now", count: 0 };
+  const deltaSeconds = Math.max(0, Math.floor((nowMs - timestamp) / 1000));
+  if (deltaSeconds < 60) return { unit: "now", count: 0 };
+  const deltaMinutes = Math.floor(deltaSeconds / 60);
+  if (deltaMinutes < 60) return { unit: "minutes", count: deltaMinutes };
+  const deltaHours = Math.floor(deltaMinutes / 60);
+  if (deltaHours < 24) return { unit: "hours", count: deltaHours };
+  return { unit: "days", count: Math.floor(deltaHours / 24) };
+}
+
+function formatElapsedTime({ unit, count }: ElapsedTime, resolve: M): string {
+  switch (unit) {
+    case "now":
+      return resolve(msg({ context: "compact elapsed time, under one minute" })`<1m`);
+    case "minutes":
+      return resolve(msg({ context: "compact elapsed minutes" })`${{ count: String(count) }}m`);
+    case "hours":
+      return resolve(msg({ context: "compact elapsed hours" })`${{ count: String(count) }}h`);
+    case "days":
+      return resolve(msg({ context: "compact elapsed days" })`${{ count: String(count) }}d`);
+  }
+}
+
 /** Compact elapsed time for list rows: "<1m", "5m", "3h", "2d". */
 export function relativeTime(
   input: string,
   nowMs: number = Date.now(),
   resolve: M = mSource,
 ): string {
-  const underAMinute = () =>
-    resolve(msg({ context: "compact elapsed time, under one minute" })`<1m`);
-  const timestamp = Date.parse(input);
-  if (Number.isNaN(timestamp)) {
-    return underAMinute();
-  }
-
-  const deltaSeconds = Math.max(0, Math.floor((nowMs - timestamp) / 1000));
-  if (deltaSeconds < 60) return underAMinute();
-
-  const deltaMinutes = Math.floor(deltaSeconds / 60);
-  if (deltaMinutes < 60) {
-    return resolve(
-      msg({ context: "compact elapsed minutes" })`${{ count: String(deltaMinutes) }}m`,
-    );
-  }
-
-  const deltaHours = Math.floor(deltaMinutes / 60);
-  if (deltaHours < 24) {
-    return resolve(msg({ context: "compact elapsed hours" })`${{ count: String(deltaHours) }}h`);
-  }
-
-  const deltaDays = Math.floor(deltaHours / 24);
-  return resolve(msg({ context: "compact elapsed days" })`${{ count: String(deltaDays) }}d`);
+  return formatElapsedTime(elapsedTime(Date.parse(input), nowMs), resolve);
 }
 
 export const threadListInboxReturns = createInboxReturnTracker();
@@ -164,7 +167,7 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
     return null;
 
   const snoozed = effectiveSnoozed(thread, { now });
-  if (snoozed && threadLimitRecoveryOwnsSnooze(thread)) return null;
+  if (snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now))) return null;
   return {
     pin: thread.pinnedAt == null ? "pinThread" : "unpinThread",
     primary: snoozed
@@ -968,27 +971,35 @@ export function threadListRowsAreEqual<P extends ThreadListPendingTask>(
   }
 }
 
-function resolveThreadListItemTimeLabel(
-  item: ThreadListItem,
-  showSnoozeWakeLabel: boolean,
-  resolve: M,
-): string {
-  const { thread, variant, snoozed } = item;
-  if (showSnoozeWakeLabel) return "";
-  if (
+// Shells are replaced on change, so a shell's status checks and parsed label time stay valid.
+const threadTimeLabelSources = new WeakMap<
+  EnvironmentThreadShell,
+  {
+    readonly variant: ThreadListVariant;
+    readonly snoozed: boolean;
+    readonly timestamp: number | null;
+  }
+>();
+
+/** The epoch ms a row's time label counts from, or null when its status replaces the label. */
+function threadTimeLabelTimestamp(
+  thread: EnvironmentThreadShell,
+  variant: ThreadListVariant,
+  snoozed: boolean,
+): number | null {
+  const cached = threadTimeLabelSources.get(thread);
+  if (cached?.variant === variant && cached.snoozed === snoozed) return cached.timestamp;
+  const timestamp =
     variant !== "slim" &&
-    (resolveThreadListRowStatus(thread) !== "ready" ||
-      item.wokeAt !== null ||
-      hasUnseenCompletion(thread))
-  )
-    return "";
-  const settledTimestamp =
-    variant === "slim" && !snoozed ? resolveSettledThreadTimestamp(thread) : null;
-  return relativeTime(
-    settledTimestamp ?? resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
-    undefined,
-    resolve,
-  );
+    (resolveThreadListRowStatus(thread) !== "ready" || hasUnseenCompletion(thread))
+      ? null
+      : Date.parse(
+          (variant === "slim" && !snoozed ? resolveSettledThreadTimestamp(thread) : null) ??
+            resolveThreadActivityTimestamp(thread) ??
+            thread.createdAt,
+        );
+  threadTimeLabelSources.set(thread, { variant, snoozed, timestamp });
+  return timestamp;
 }
 
 export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: {
@@ -1019,6 +1030,21 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   const sharedWakeGroups = new Set(
     headings.flatMap(({ heading }) => (heading.sharedWakeAt !== null ? [heading.group.id] : [])),
   );
+  // Rows share few distinct elapsed times; translate each once per build, never across builds.
+  const elapsedLabels = new Map<string, string>();
+  const timeLabel = (item: ThreadListItem, showSnoozeWakeLabel: boolean) => {
+    if (showSnoozeWakeLabel || (item.variant !== "slim" && item.wokeAt !== null)) return "";
+    const timestamp = threadTimeLabelTimestamp(item.thread, item.variant, item.snoozed);
+    if (timestamp === null) return "";
+    const elapsed = elapsedTime(timestamp, Date.now());
+    const key = `${elapsed.unit}:${elapsed.count}`;
+    let label = elapsedLabels.get(key);
+    if (label === undefined) {
+      label = formatElapsedTime(elapsed, resolve);
+      elapsedLabels.set(key, label);
+    }
+    return label;
+  };
   const threadItems = input.items.map((item): ThreadListRowItem<P> => {
     const snoozeWakeLabelText =
       item.snoozed &&
@@ -1044,7 +1070,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
       key: `list-thread:${item.thread.environmentId}:${item.thread.id}`,
       item,
       snoozeWakeLabelText,
-      timeLabel: resolveThreadListItemTimeLabel(item, snoozeWakeLabelText !== undefined, resolve),
+      timeLabel: timeLabel(item, snoozeWakeLabelText !== undefined),
       snoozePresetMinute,
       showTrailingDivider: false,
       hasQueuedMessages:

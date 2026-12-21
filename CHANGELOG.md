@@ -2,6 +2,13 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.76] - 2026-12-20
+
+- Synced `upstream/main` (`986a2d46db`, 685 commits since `29c2c3181f`), including upstream SQLite migrations `165`–`172` with zero collisions against `mncode_migrations` IDs `1`–`12`.
+- Preserved fork systems across the merge: `MncodeMigrations`, OpenConnect (`EnvironmentAuth` `connectTrustLock` + `revokeConnectAuthorization`, `managedRelay` `allowDirectDpop` + `startGeneration`, removed deleted `infra/relay/`), server-scoped `accountRotation` and usage-limit failover, Thread Continuity (`Retomadas`), archived thread search (`Mncode012`), `mn`/`mncode` CLI and MCP tool naming, and `privacy-policy.astro` branding without T3 Chat linking.
+- Ported upstream improvements into fork modules: `CommandPaletteDialog.tsx` hover-highlight fix, `ThreadWorkspaceDialogBody.tsx` project favicons and No project icon (preserving lazy splits), `ScheduledTaskService` lifecycle/capacity locking paired with transaction safety and webhook persistence recovery (removing non-reentrant semaphore nesting in `saveTask`), `ManagedEndpointRuntime` connector handoff/restoration alongside `t3_relay`, `Orchestrator` `settleThreadIfUnchanged` and `onPendingContinuation` alongside `settleUsageLimitFailover` and `awaitsUsageLimitFailover`, `ProjectionStore` `laterReset`/`refusedContinuation` alongside `failoverFailedSince`, `checkpointCaptureIndex` wrapped in `withExecute`, `TaskFolders` `baseBranch`/`deleteBranchIn` alongside `projectCommands`, `orchestrationInstructions`/`runtimeInstructions` supporting both `mncode` and `T3 Code` prefixes, `packages/ssh/src/tunnel.ts` `REMOTE_LOCK_SCRIPT` alongside `t3_installed_runtime`, and Agent feedback moved to **Settings → Maintenance**.
+- Synchronized mncode branding and i18n catalogs across web, mobile, and desktop (`brand:sync`: 6 source files updated, 0 fallbacks) and bumped release manifests to `0.1.17-pr.16076.76`.
+
 ## [0.1.17-pr.16076.75] - 2026-12-19
 
 - Moved `accountRotation` from client settings to server-scoped `ServerSettings.accountRotation` (with managed-policy baseline in `apps/server/src/policy/fixtures/current.json`, per-environment auto-seeding when enabled with empty selections, and custom-instance deletion pruning across both `applyProviderInstanceMutation` and wholesale `providerInstances` replacement).

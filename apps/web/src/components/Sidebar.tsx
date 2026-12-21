@@ -3,7 +3,6 @@ import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   dropThreadContext,
   endThreadContextDrag,
@@ -167,6 +166,7 @@ import {
   useHiddenThreadKeys,
   useProjects,
   useServerConfigs,
+  useServerConfigEnvironmentIds,
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
@@ -446,7 +446,7 @@ interface SidebarThreadPartitionInput {
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
-  readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
+  readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly workingShelfEnabled: boolean;
@@ -537,7 +537,7 @@ function routeThreadOnly(
 function useSidebarThreads(input: {
   readonly projectScopeKey: string | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
-  readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
+  readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly threads: readonly EnvironmentThreadShell[];
@@ -933,11 +933,16 @@ function isOptimisticDropReleased(input: {
 function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
   const projects = useProjects();
   const environments = useEnvironmentIdentities();
-  const allServerConfigs = useServerConfigs();
+  const allServerConfigs = useServerConfigEnvironmentIds();
+  const rawServerConfigMap = useServerConfigs();
+  const selectionBarServerConfigs =
+    excludedEnvironmentIds.size === 0
+      ? rawServerConfigMap
+      : new Map([...rawServerConfigMap].filter(([id]) => !excludedEnvironmentIds.has(id)));
   const serverConfigs =
     excludedEnvironmentIds.size === 0
       ? allServerConfigs
-      : new Map([...allServerConfigs].filter(([id]) => !excludedEnvironmentIds.has(id)));
+      : new Set([...allServerConfigs].filter((id) => !excludedEnvironmentIds.has(id)));
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const projectGroups = useSidebarProjectGroups(excludedEnvironmentIds);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -977,6 +982,7 @@ function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
     environments,
     projects,
     serverConfigs,
+    selectionBarServerConfigs,
     projectGroups,
     environmentLabelById,
     providerEntriesByEnvironment,
@@ -1045,6 +1051,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     environments,
     projects,
     serverConfigs,
+    selectionBarServerConfigs,
     projectGroups,
     environmentLabelById,
     providerEntriesByEnvironment,
@@ -1076,7 +1083,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     unpinThread,
     confirmAndUnpinThread,
     requestThreadGroupUnpinConfirmation,
-    requestBulkUnpinConfirmation,
+    requestThreadsUnpinConfirmation,
     turnThreadIntoProject,
     reorderPinnedThread,
     reorderActiveThread,
@@ -2668,6 +2675,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       !Object.entries(store.draftThreadsByThreadKey).some(
         ([draftKey, session]) =>
           session.promotedTo == null &&
+          !excludedEnvironmentIds.has(session.environmentId) &&
           (scopedProjectKeys === null ||
             scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)) &&
           (draftTerminalLabel(session, draftTerminalLabels) !== null ||
@@ -3266,7 +3274,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const unpinSelectedThreads = async (targets: readonly EnvironmentThreadShell[]) => {
     if (targets.length === 0 || !checkThreadOperations(targets, false, messages)) return;
-    const confirmation = await requestBulkUnpinConfirmation(targets.length);
+    const confirmation = await requestThreadsUnpinConfirmation(targets.length);
     if (confirmation._tag === "Failure" || !confirmation.value) return;
     if (!checkThreadOperations(targets, false, messages)) return;
     clearSelection();
@@ -5088,7 +5096,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         <SidebarThreadSelectionBar
           orderedThreadKeys={orderedThreadKeys}
           threadByKey={threadByKey}
-          serverConfigs={serverConfigs}
+          serverConfigs={selectionBarServerConfigs}
           timestampFormat={timestampFormat}
           snoozeNow={snoozeNow}
           busy={bulkActionBusy}

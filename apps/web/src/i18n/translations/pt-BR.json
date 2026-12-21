@@ -2818,6 +2818,9 @@
   "b069ded57ef01684": "Revisar os textos de boas-vindas",
   "01f591cca48d38b4": "Atualizar o editor para a nova API",
   "10205cfa484b5416": "Descobrir por que a barra lateral pula ao redimensionar a janela na tela dividida",
+  "d6064ab3de2ceb9b": "Esquecer esta tentativa de envio?",
+  "95f6e6eb39eb739a": "A entrega não foi confirmada. A mensagem original ainda pode chegar.",
+  "5862b59a59f2ffb3": "Seu rascunho ficará aqui. Se você esquecer esta tentativa, o próximo envio iniciará outro chat lateral.",
   "df4fdf30955a7955": "Compactando antes de o cache expirar…",
   "01072a167f10eb08": "Compactando…",
   "cd7b04b6cf312a8e": "Compactado automaticamente antes de o cache expirar",
@@ -3839,16 +3842,6 @@
   "39891c18520e4314": "Contrato pausado",
   "0308bab3285da649": "Em soneca",
   "4399fe8874c01256": "Arquivada ou concluída",
-  "914c456caa0095e0": ["Carregando plugins do ", ["provider"]],
-  "51922e4821d3a5fd": ["Iniciando servidores MCP do ", ["provider"]],
-  "c357fbf49a743a2a": ["Carregando hooks do ", ["provider"]],
-  "9fe662d0d3580421": ["Carregando regras e skills do ", ["provider"]],
-  "40672ba298cf084b": ["Retomando a sessão do ", ["provider"]],
-  "8d197b81c6f5e184": ["Conectando ao ", ["provider"]],
-  "050c92d7ab3abe95": ["Iniciando ", ["provider"]],
-  "f000b56920d8deae": "Iniciando",
-  "552052a11ae4c14c": "Ocioso",
-  "522d9cf03359e241": "Aguardando",
   "a9085ba0260e7e7b": "Concluído",
   "d5e1f1f4867ff04b": "Aprovação pendente",
   "b6d4bd8e9541eaa7": "Pergunta pendente",
@@ -3941,6 +3934,16 @@
   "11a0783d87f2c099": "Crítico",
   "7b2845727b8a729c": "Aviso",
   "efbc744f44e658fb": "Info",
+  "914c456caa0095e0": ["Carregando plugins do ", ["provider"]],
+  "51922e4821d3a5fd": ["Iniciando servidores MCP do ", ["provider"]],
+  "c357fbf49a743a2a": ["Carregando hooks do ", ["provider"]],
+  "9fe662d0d3580421": ["Carregando regras e skills do ", ["provider"]],
+  "40672ba298cf084b": ["Retomando a sessão do ", ["provider"]],
+  "8d197b81c6f5e184": ["Conectando ao ", ["provider"]],
+  "050c92d7ab3abe95": ["Iniciando ", ["provider"]],
+  "f000b56920d8deae": "Iniciando",
+  "552052a11ae4c14c": "Ocioso",
+  "522d9cf03359e241": "Aguardando",
   "8faa4d870b9d92cd": "Interrompido",
   "50961c67ff831d25": "Cancelado",
   "ca61934875e62c42": "Iniciando",
@@ -6405,6 +6408,8 @@
   "68a6002c522ab033": ["Leu um arquivo e mais ", ["count"]],
   "27b24e3e8eaada60": ["Leu ", ["path"], " e mais ", ["count"]],
   "1eda8f0046341481": ["Leu ", ["path"]],
+  "15166c1be00d83be": "Indisponível",
+  "9934be8a15d616f3": [["amount"], " (parcial)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -7111,6 +7116,8 @@
   "94dd8557c6472b2a": "Não foi possível enviar a mensagem do app.",
   "25a950d77f966619": "Esta thread está arquivada",
   "fb4844fc3855e8b4": "Restaure-a para continuar a conversa.",
+  "ac6cda4a07280973": "Falha ao desarquivar a thread",
+  "23b9335e655cc1be": "Desarquivar",
   "a3bf0c85c10be78d": "Chats paralelos não podem iniciar chats paralelos.",
   "809d0e3585ae77f9": "Threads de subagentes não podem iniciar chats paralelos.",
   "2bf8fbd744403f7e": "Os chats paralelos ainda não estão prontos. Tente novamente em instantes.",
@@ -7160,6 +7167,15 @@
   "775104da56d9c000": "Informe o caminho (ex.: ~/projects/my-app)",
   "68c3690b2351b448": "Informe a URL de clone do Git",
   "5b6e3b63f0dad1df": ["Informe o repositório do ", ["source"], " (", ["hint"], ")"],
+  "4ed38c1a6fa4aa3a": "Host do novo repositório",
+  "feb51d2aa0bc4416": "Novo projeto",
+  "7c3adb711cde1998": ["Cria ", ["path"]],
+  "14bbcad4e392e8f7": ["Cria ", ["path"], " em ", ["environment"]],
+  "6eec45bef8f0e62d": ["Fica em ", ["root"]],
+  "9866fe39429ead09": ["Fica em ", ["root"], " em ", ["environment"]],
+  "640914bc91985c4c": "Repositório",
+  "50582c6b45965a9f": "Navegar",
+  "480646ceb98c7163": "Fechar",
   "f24a9891c7178b0b": "Mudar tema",
   "aecd9dc9516169d2": "Seletor de arquivos",
   "864582083b8105a8": "Pesquisar no conteúdo do projeto",
@@ -7167,7 +7183,6 @@
   "302a342c960809a4": "Esta conexão não pode navegar pelas pastas do host.",
   "49d1fea9aeb4b81f": "Pasta local",
   "ea32f6cc2405afb2": "Procurar uma pasta no disco",
-  "feb51d2aa0bc4416": "Novo projeto",
   "cf93d7faa23297bd": "Criar um novo repositório Git a partir de um nome",
   "51ad61d5f3c5a30e": ["Repositório do ", ["source"]],
   "50202720d8a9c7b6": "Clonar a partir de uma URL remota",
@@ -7293,14 +7308,6 @@
   ],
   "dbc0288da29ce1d4": "Pesquisando mensagens…",
   "360702bf29668cf7": "Carregando pastas...",
-  "4ed38c1a6fa4aa3a": "Host do novo repositório",
-  "7c3adb711cde1998": ["Cria ", ["path"]],
-  "14bbcad4e392e8f7": ["Cria ", ["path"], " em ", ["environment"]],
-  "6eec45bef8f0e62d": ["Fica em ", ["root"]],
-  "9866fe39429ead09": ["Fica em ", ["root"], " em ", ["environment"]],
-  "640914bc91985c4c": "Repositório",
-  "50582c6b45965a9f": "Navegar",
-  "480646ceb98c7163": "Fechar",
   "28084be4401eb99b": "Local",
   "d5fd2016193915a0": [["label"], " (local)"],
   "d475af445162f952": ["Porta ", ["port"], " encaminhada"],
@@ -8465,6 +8472,7 @@
   "58be89b53188dea6": "Isso apaga permanentemente o histórico de conversa desta thread.",
   "2713f967f437f01d": "Falha ao excluir a thread",
   "7b0aa21dde485b57": "Abrir",
+  "d63271c7d563fbea": "Excluir",
   "ec7b0cdfbad3781b": "Pesquisas recentes",
   "864ca44018ff0359": "Limpar histórico de pesquisa",
   "67869bdb794465ef": "Thread search results",
@@ -8492,6 +8500,7 @@
   "663f4b255cfd45d7": "Concluída",
   "3fa8f2db539948b2": "Carregando",
   "b655b62eded46c1a": "Could not load older threads. Retry",
+  "9e0e71048f2e77ca": "Arquivado",
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Mostrar todos os projetos",
   "84fa7d3765db7e84": "Nenhuma thread ainda",
@@ -9858,6 +9867,7 @@
   ],
   "5ac1024352ce36a5": "Conteúdo das configurações",
   "dc06ede61ff5d1cc": "Restaurar padrões do dispositivo",
+  "5a0125dd9241cdec": "Carregando…",
   "dc82afec0b71a847": [
     "Reconecte ",
     {
@@ -10462,7 +10472,6 @@
   "0c383155910c7e2c": "Loading bot...",
   "f4bf89ed2fa788be": "Bot not found",
   "80142438cbc27501": "All Bots",
-  "9e0e71048f2e77ca": "Arquivado",
   "ded43a280aed9f20": "Abrir thread",
   "f5b66c481aa3e4df": "Editar",
   "41ba908228a2785a": "Start chatting with this bot",
@@ -10502,6 +10511,12 @@
   "5498ac801c1d2d35": "Could not create Hatch.",
   "02a8c118fc55d3b9": "Failed to start Hatch thread",
   "0b3d219c87a237ac": "Could not ensure main thread.",
+  "8d152cc8a5489b5d": "Valor",
+  "34aabf4a37fed1e5": "Adicionar um segredo",
+  "cabc718fa1a5c436": "Valor",
+  "706af922fb7e59d9": "Esta mensagem já tem uma chave com esse nome.",
+  "27418c5d14b935cf": "Use letras, dígitos e sublinhados, começando com uma letra ou sublinhado.",
+  "b2df1f5aabfaddb7": "Adicionar à mensagem",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "min ", ["seconds"], "s"],
   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "min"],
@@ -10730,11 +10745,13 @@
   ],
   "a13e3bbafd7c8946": "Anexar arquivos",
   "0ebf9046d78c81e0": "Anexar arquivos ou uma pasta",
+  "e5c66582b2bd9e12": "Anexar arquivos ou um segredo",
+  "6b9a9acebe42c1e4": "Anexar",
   "3e04fb123bbf31b4": "Não foi possível salvar o anexo do rascunho localmente, e ele pode se perder ao navegar.",
   "81709882b9996586": "Anexar arquivos",
-  "4b560e8031503fc3": "Anexar arquivos ou uma pasta",
   "5f1018e6ac1d0b37": "Arquivos…",
   "5170ee5a3814cc69": "Pasta…",
+  "faa1b39d65f7cb62": "Segredo…",
   "7f8baa751c911108": "Detalhes do aviso",
   "40a8b4e2270637a2": ["Mostrar título completo: ", ["title"]],
   "2deeb2e7526036bb": "Mostrar detalhes do título",
@@ -10955,6 +10972,7 @@
   "9957144726c82027": "Abrir retomadas",
   "6933db3a4cc94450": "Definir término",
   "b2c8031172c7f3ea": "Editar contrato",
+  "224e9839195b63b2": "Revogar",
   "348af08b0abfeedd": "Adicione um projeto",
   "4c363d865e9f082e": "Escolha um projeto",
   "3054a3b9fe618eeb": ["No grupo ", ["name"]],
@@ -11289,28 +11307,9 @@
   "af6bc7ae73374c91": "Carregando o histórico de trabalho",
   "015a485547489ae6": "Nenhuma mensagem ainda",
   "70267e0b78c1df51": "Envie uma mensagem para iniciar a conversa.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Contexto compactado de ",
+  "34cd7ecdba15034c": "Contexto compactado",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -11323,7 +11322,7 @@
       "i": 3,
       "v": "v"
     },
-    " tokens"
+    " tokens)"
   ],
   "5e304d3afa0b58f1": "Interrompido por um redirecionamento",
   "a060187e70ab99ff": "Novo modelo",
@@ -11381,7 +11380,6 @@
   "1a0c999db1e9896a": "Adicionar provedor",
   "d567966a45ff32be": "Trabalho de subagentes",
   "4740c38b2edd194d": "Somente leitura. Estes subagentes não aceitam mensagens.",
-  "5a0125dd9241cdec": "Carregando…",
   "292cccd1075abd6e": "O provedor não tem registro de quais subagentes esta chamada iniciou.",
   "9c1ae7fa9c9b2d0d": "As etapas anteriores não são mostradas.",
   "19074843c7d134dc": "Nenhuma transcrição ainda.",
@@ -11755,7 +11753,6 @@
   "8c4d63afc3ec27fc": "Pouco espaço em disco",
   "6db1a671fe0d556c": "Carga da máquina",
   "a249c54a2e2de3b4": "CPU",
-  "15166c1be00d83be": "Indisponível",
   "9086c514bf648d6b": [
     [
       "count",
@@ -11933,6 +11930,33 @@
   "552e139c0166cffe": "No ritmo",
   "e9a32d3bc6c4b17d": "Abaixo do ritmo",
   "0424f7ef1bbd30f8": "Limites",
+  "1d28859f957f9a4b": "Usado",
+  "b542cf2e60ab1a0a": "Restante",
+  "4dd4656ecbf1e048": "Configurar",
+  "f70dcd91536eb023": "Janela de contexto",
+  "000eb0d8ff801e9b": "Contexto",
+  "0f31682a17c49180": [["used"], "% usado"],
+  "dd447f5d45485234": [["usedTokens"], " tokens usados"],
+  "a082cfba804653ff": ["Contexto: ", ["used"], "% usado"],
+  "c881c77ced4aa81e": ["Contexto: ", ["usedTokens"], " tokens usados"],
+  "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
+  "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
+  "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
+  "19b58960375d4ed7": "Última solicitação",
+  "7b5c12641a061a84": "Medido pelo gateway",
+  "41f3328940bf1211": ["Conta ", ["initials"]],
+  "8e3bdf76bd97ef90": "Contas conectadas",
+  "95937b8d260b6a03": [["timeLeft"], "% da janela restante"],
+  "f6729ad1815600e9": ["+", ["percent"], "% em ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Renova em ", ["duration"], " · ", ["time"]],
+  "cc79e9adf707d227": ["De ", ["sources"]],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% usado"],
+  "bdcef6cf8a531442": [["label"], ": ", ["left"], "% restante em ", ["accounts"], " contas"],
+  "b2623d5adf5b4887": [["label"], ": ", ["left"], "% restante"],
+  "97e259062514b692": [["left"], "% restante"],
+  "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "A API da área de transferência não está disponível ao copiar o pedido para o administrador.",
   "2009fe299751c846": "Falha ao copiar o pedido para o administrador para a área de transferência.",
   "3dcd23340601462b": "Pedido copiado",
@@ -12103,11 +12127,11 @@
   "56a3cb02e961194c": "Nenhum subagente ainda",
   "98221e86b713e652": "Verificando…",
   "82bae19370780d87": "Verificar novamente",
-  "16a8dea865f34121": "Projeto de destino",
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "32cfc1bf9dd250a7": "Alterar pasta do projeto",
   "23e7449cfd05fb45": "Escolher pasta",
   "9f7c800f44d9f94c": "Continuar sem projeto",
+  "16a8dea865f34121": "Projeto de destino",
   "8c9cb890056dbc1b": "Mover conversa para projeto",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
@@ -12334,6 +12358,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "Aguardando nova tentativa",
   "46119b67f9a0235a": ["Retoma ", ["time"]],
   "d476966d0432c477": ["Renovado ", ["time"]],
   "48ccf4190b671dc7": ["Renova ", ["time"]],
@@ -12563,8 +12588,6 @@
   "89b47ad6c14843e3": "Servidores",
   "bc3eb65b3b8e1dd9": "Linhagem",
   "ae019410a77801db": "Tarefas do agente",
-  "f70dcd91536eb023": "Janela de contexto",
-  "000eb0d8ff801e9b": "Contexto",
   "8adb8d5bf0dd8021": "Carga da máquina",
   "65ffeb57c792abf4": "Linhagem e conversas paralelas",
   "42f51f3ddf0d05fa": ["Pesquisando ", ["label"], " na web"],
@@ -12674,6 +12697,7 @@
   "61f63d3502263578": ["Não foi possível trazer ", ["name"], " para esta mensagem"],
   "57a1ed5a183f619f": [["reason"], " Remova o chip ou anexe o arquivo novamente."],
   "9b9e4718603d7ee4": "Trocar o modelo de resposta desta thread",
+  "d081e3732b61a373": "Adicionar uma chave ou senha, mantida fora do chat",
   "7622fc5f36567f48": "Fazer uma pergunta paralela em um novo chat paralelo",
   "fc03ea4f0b8998b7": "Igual a /side",
   "18617c48ad63b6fb": "Criar fork a partir da última resposta",
@@ -13116,6 +13140,176 @@
   "b170f983679d06e9": "Editar e verificar em worktree isolada",
   "872ad983382b5dbe": "Apenas verificar (sem editar arquivos)",
   "156cf5d0c06f79dc": "src/search.ts",
+  "e2308f51e089a1a7": "Opcional",
+  "0e2884927473f5a6": "Editar contrato de término",
+  "ccff0a8c1992cf44": "Defina o objetivo exato, a próxima etapa autorizada e os limites. O texto da conversa nunca concede autoridade sozinho.",
+  "f3444105eac0a60d": "Objective",
+  "5daff8e36aa7b649": "Próxima etapa autorizada",
+  "28a13b635866219f": "Critério de saída",
+  "e88aa2b0963af1a9": "Ação permitida",
+  "f3f6b1794622a773": "Somente verificação (sem editar arquivos)",
+  "a7ad7e6bd2ad967f": "Editar e verificar em worktree isolada",
+  "1363566e84e56574": "Caminhos permitidos (opcional, um por linha)",
+  "abf974bf56f9cefa": "Worktree Git isolada obrigatória",
+  "685a6ef9596466c8": "Contratos de edição e verificação sempre exigem uma worktree Git vinculada dedicada e não podem rodar em checkouts principais compartilhados.",
+  "4096085c9b1ef534": "Máximo de tentativas",
+  "f05867a223159d1d": "Minutos extras máximos",
+  "b4811635ff0ae282": "Teto de custo (USD)",
+  "a99a11c3b5cb4845": "O que pode acontecer com esta janela fechada",
+  "114dfb54ff843386": "No modo sombra, o sistema só registra previsões e nunca cria turnos. No piloto, nunca executa git push, merge de PR, deploy em produção, gastos ou mensagens externas, e Parar sempre preserva as alterações.",
+  "0aebe045fb5a7900": "Salvar contrato",
+  "7a83aa34f6329749": "Continuação admitida",
+  "f30a3cb85e3f6a41": "Verificação em sombra registrada",
+  "25592bccb3e19f79": "Continuação não admitida",
+  "1874f41162e28c1c": "Não foi possível avaliar a continuação",
+  "c2a9316b82caa421": "Contrato retomado",
+  "d8b7d66d8145b2cf": "Não foi possível atualizar o contrato",
+  "67db8f3d9f4d8cf7": "Execute Avaliar agora primeiro para registrar uma decisão antes de enviar feedback.",
+  "243cefd37ffb1812": "Feedback registrado",
+  "81974c0524c1023d": "Permissões e limites não foram alterados.",
+  "9e5f3d3698e3268a": "Não foi possível salvar o feedback",
+  "442e6a388258fdb2": "Não definida",
+  "f205310b1cee3435": "Verificando status do Git…",
+  "1116d66879a1dff0": "Não foi possível ler o status do Git deste checkout.",
+  "1ef09485ddb5e879": "Este diretório não é um repositório Git.",
+  "c0cf2ba16e77736f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " alterados"
+  ],
+  "3b6f8876036b2add": "Árvore limpa",
+  "48b52b569d4c3826": "Voltar à lista",
+  "8f1665f42d269717": "Contingência local",
+  "d74324cfc1422bd3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " threads filhas"
+  ],
+  "65517ea5488f16fb": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " PRs"
+  ],
+  "a748992e8b2e16fb": "Sinal principal",
+  "5e0c0354a6c8b204": "Responsável",
+  "39bbd757e4977de7": "Próxima etapa",
+  "490b9843d6378dc7": "Retomadas",
+  "76de64bf58716e39": "Por que este destino?",
+  "2c0055d99103d70f": [
+    "Impedida de disparo automático:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d070c4a37aeb8edd": "Colisão de checkout detectada",
+  "c945b9d9a92dcabd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " outra(s) thread(s) ativa(s) apontam para o mesmo diretório Git canônico. Separe em worktrees isoladas antes de retomar."
+  ],
+  "2a68d9403967400a": "Testar em sombra",
+  "132693497918b0e7": "Retomar uma vez",
+  "23b1134e02e87bc2": "Retomar contrato",
+  "0759ff7fbf84d68b": "Pausar contrato",
+  "87850b841161bed7": [
+    "Contrato de término · rev ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "85950d50208cfb8b": "Escopo de ação",
+  "7ddf178f770e6958": "Editar e verificar (worktree isolada)",
+  "675255d0b4ad769e": "Somente verificação",
+  "f279e0b1797768b2": "Limite de tempo extra",
+  "df2cf0c1982fd040": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " min"
+  ],
+  "7df11aca9aed75bc": "Caminhos permitidos: ",
+  "fecf15df6d924e94": "Status do Git (sob demanda)",
+  "45bfef91b9c24483": "Nenhum diretório de checkout registrado para esta thread.",
+  "b4f2ac1cfa94107b": "O feedback de auditoria nunca altera permissões ou limites.",
+  "51323b41733292c1": "Deveria ter continuado",
+  "1c73def746a70136": "Deveria ter parado",
+  "286b2fb3692cef3f": "Defina um teto de custo antes de ativar o modo piloto.",
+  "df761044643a7a41": "Política de retomadas atualizada",
+  "abf4e178037ddf5e": "Não foi possível atualizar a política de retomadas",
+  "4d700b82d203eb28": "Modo de execução",
+  "8edecf2ddbbc92a3": "Modo piloto (retomada única protegida)",
+  "a20b84f538fc9b80": "Modo sombra (somente previsões)",
+  "b611cb54b18dbe12": "Pausar retomadas automáticas",
+  "59153fea1f1e563a": "Permitir edições em worktrees isoladas",
+  "9002661b27568953": "Obrigatório no piloto",
+  "95b1bd06855f9e59": "Modo e limites",
+  "d2ad43f00081f49f": "Configure os limites de retomadas deste ambiente. O modo sombra é o padrão e não dispara turnos automáticos.",
+  "6d88e8065d5e5519": "Modo de execução",
+  "e973a59286fc1288": "Modo sombra (apenas previsões)",
+  "ec85532614676b7d": "Modo piloto (retomada única protegida)",
+  "715da20770eaf4dc": "Pausar retomadas automáticas",
+  "f4e2bfad1f620e91": "Interrompe novas admissões imediatamente preservando histórico e worktrees.",
+  "b252594d05d34a90": "Permitir edições em worktrees isoladas",
+  "51123be6b7983e8b": "Desativado por padrão. Quando ativo, contratos com edição só executam em worktree Git dedicada.",
+  "e5b4808040e39182": "Retomadas por objetivo",
+  "5aff135c09d0cac0": "Minutos extras por tentativa",
+  "571adec684f768c9": "Teto de custo obrigatório",
+  "c29a1ec28546a3d0": "O piloto permanece bloqueado em sombra até que um teto em USD por objetivo seja definido.",
+  "46d7c2c71242b4d0": "Alterar modo ou limites exige permissão access:write.",
+  "0846be9859422699": "Salvar política",
+  "f024d8d1da49340a": "Navegação de retomadas",
+  "43d8df33b37aa023": "Avaliação e admissão concluídas",
+  "f400ced574f765a7": "Avaliação em sombra concluída",
+  "9535ad33848c07c5": [
+    ["evaluated"],
+    " threads · ",
+    ["eligible"],
+    " elegíveis · ",
+    ["admitted"],
+    " admitidas"
+  ],
+  "6dfdff9a299a9363": "Não foi possível avaliar retomadas",
+  "8b479a8cc85ec5d8": "Pesquisar threads",
+  "b80b9f86f2172c46": "Todos os projetos",
+  "424a4ed5e119ac9f": "Retomadas",
+  "a9a2220a7676e90e": "Nenhum ambiente conectado",
+  "cd63cdced16c2261": "Conecte um ambiente para inspecionar retomadas e contratos de threads.",
+  "f1f55521bea76543": "Painel",
+  "2c6723fb228f007b": "Auditoria",
+  "d9240d0c02810bc2": "Modo e limites",
+  "492c241676ae08b0": "Avaliar agora",
+  "f1caa34b2daae7c8": "Piloto pausado",
+  "a2160f8e627093bc": "Piloto ativo",
+  "9ec374b3931835b6": "Modo sombra",
+  "73b9a78bec299491": "Cobertura parcial",
+  "3575a8c9a628476a": "Exibindo classificação local de contingência enquanto os dados do servidor estão indisponíveis. Nenhuma retomada automática é permitida.",
+  "a65ad03dda72be9a": "Todos",
+  "9eda62107551fc6d": "Todos os projetos",
+  "b39fc10108f8cf83": "Nenhuma thread encontrada",
+  "b2d71729441c99bc": "Limpe os filtros ou escolha outro destino.",
+  "b4e987d1a7a606a8": "Selecione uma thread",
+  "294e113746c71def": "Inspecione motivo da parada, contrato, isolamento da worktree e histórico de auditoria.",
+  "5bff89e01aaf4ba2": [
+    "Alertas sem thread (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "06fe6be5974a3b37": "Exibidos separadamente para que cada thread raiz conte exatamente uma vez acima.",
   "98d972592024c01a": "Não foi possível abrir o link",
   "66c2203e8ec53f5e": "Não foi possível adicionar o backend",
   "54012076139dd46f": "Falha ao adicionar o backend.",
@@ -13393,7 +13587,6 @@
   "b25636e34aa41729": "Definir",
   "f21eb735087bb231": "Limpar",
   "d1d5cdab2a13c3de": "Conceder",
-  "224e9839195b63b2": "Revogar",
   "8bea51fa3b1f895e": "Redefinir",
   "9ee41ab9bd4f0d86": "Log de eventos",
   "ea2c2eef08b6ce84": "Nenhum evento ainda.",
@@ -13875,6 +14068,7 @@
   "6040bfe66c32b5d2": "Falha na consulta ao workspace.",
   "ba30c99f384b47e2": ["'", ["path"], "' não existe."],
   "889dc706634b035f": "Não foi possível carregar a pasta.",
+  "fd0322cdd77dacec": "Preparando o download do arquivo…",
   "5b1c5de444b1e917": "Não foi possível baixar o arquivo",
   "d498e8e9a32fe62b": "Não foi possível acessar o servidor.",
   "0f6d03b1323bca27": "Algo deu errado. Tente novamente.",
@@ -13971,7 +14165,6 @@
   "9d82ebf35bfb4043": "Nada aconteceu aqui ainda.",
   "72676bb6ee0259c2": "Estado",
   "b41dac24853bef0c": "Envolvimento",
-  "b80b9f86f2172c46": "Todos os projetos",
   "5bcb1854d06fdb27": [["hidden"], " ocultos"],
   "e339f34bb2e4ad66": "Qualquer",
   "2b234896c0ffea22": [
@@ -14023,6 +14216,8 @@
   "29d8b88c443dab1f": "Atualizados recentemente",
   "b09ad1ea73a1d76c": "Mais recentes",
   "ee07a37a7d4fa36f": "Falha ao carregar a próxima página.",
+  "8077d6efcae6cf94": "Carregando issues",
+  "cd87cdd348f8dc82": "Não foi possível carregar as issues",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -14994,6 +15189,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ arquivos"],
   "f192df1431dc553d": ["vistos no ", ["app"]],
   "b220feac2662ad6e": "vistos",
   "5ed25b84783d8069": "Estas marcações ficam aqui, não no host",
@@ -15109,7 +15305,6 @@
   "6d4506b6f3c8fade": "Reabrir com comentário",
   "aaa212f81aa6483f": "Publicando...",
   "c79b18d50cc65904": "Fechar com comentário",
-  "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "446f0c6ecafe2aef": [
     [
       "count",
@@ -16806,14 +17001,14 @@
   "e747678bca485d48": ["Copiar versão ", ["version"]],
   "18040c4f55f3b533": "Versão",
   "fd1d2853467e6195": "Copiar versão",
+  "e42fd25c651cf773": "Desativado",
+  "c4ca5ba3bd6676de": "Esgotada",
+  "dc2dba10a4ff852d": [["percent"], "% disponível"],
   "7ffd6018aaeee806": "Account rotation",
   "40f9b34ca4d6de68": "Rotacionar contas e trocar automaticamente ao atingir limite",
   "7ec48c7ce10fde5d": "Inicia novas threads na conta marcada com mais cota disponível e troca automaticamente threads ativas ou delegadas quando um provedor atinge o limite.",
   "f8b2f896208bed71": "Trocar automaticamente threads ativas e delegadas ao atingir limite",
   "cb3ee7e7dee99960": "Quando um turno em execução atinge o limite de cota, continua na próxima conta saudável via transferência de contexto.",
-  "e42fd25c651cf773": "Desativado",
-  "c4ca5ba3bd6676de": "Esgotada",
-  "dc2dba10a4ff852d": [["percent"], "% disponível"],
   "74007b86720693cb": ["Include ", ["name"], " in account rotation"],
   "6e2b96a944c247d0": "Cadeia de fallback entre provedores",
   "aa257073451f4bca": "Usada em ordem depois que todas as contas marcadas do grupo atual esgotarem a cota.",
@@ -17098,7 +17293,6 @@
     " ",
     "rules"
   ],
-  "a65ad03dda72be9a": "Todos",
   "a64cd4ce499fb678": "Ativado",
   "1c1ddbbd4567f2ab": "Desativado",
   "8e3e36dfc9deac20": [
@@ -17183,10 +17377,7 @@
   "505798f02721ab9f": "Mantém os controles de branch e worktree abaixo do editor de mensagens depois que a thread começa.",
   "ce581268956c79c1": "Redefinir o contexto do editor de mensagens para o padrão",
   "b5b841f1f227da08": "Manter o contexto do editor de mensagens visível nas threads ativas",
-  "23b9335e655cc1be": "Desarquivar",
   "da15b6249d6f5e8c": ["Desarquivar ", ["title"]],
-  "ac6cda4a07280973": "Falha ao desarquivar a thread",
-  "d63271c7d563fbea": "Excluir",
   "a71dbfe78544267d": ["Excluir ", ["title"]],
   "e2bc2d1444889418": "Falha na ação da thread arquivada",
   "e15dec65e9af7991": "Nenhuma thread arquivada",
@@ -17982,9 +18173,6 @@
   "b3de789ffd3aa47a": "Agent Control Plane",
   "2e6c8bbf82c2f407": "No environment connected.",
   "fec442abf12bb993": "Connect an environment to inspect agent attention, MCP approvals, profiles, usage observatory, and provenance memory.",
-  "48d5785b03c617fe": "Retomadas automáticas pausadas",
-  "54cbeff4e6255218": "Retomadas automáticas reativadas",
-  "c8488994dac1fb05": "Não foi possível atualizar as configurações de retomadas",
   "9d468da2100dd80c": "Stretch continued",
   "40d6186a0020ebf0": "Stretch already continued",
   "f5a7d0bf7f408f01": "Could not continue stretch",
@@ -18002,8 +18190,6 @@
   "f3a86dd019c7f796": "Could not retract memory",
   "61adcc55a3fece0c": "Memory restored",
   "791f871339baef06": "Could not restore memory",
-  "07dc86e4e3ce8130": "Retomadas de threads",
-  "fadf13deddf78b48": "Interrompe novas admissões no piloto imediatamente sem alterar worktrees ou histórico.",
   "37a1609bb4b7ed69": "Pending MCP Approvals",
   "1c1d4ef38935f760": "Optional review note",
   "df9786e099289143": "MCP Audit Trail",
@@ -18023,6 +18209,11 @@
   "25d3ed7318620411": "Memory project scope",
   "0aceaec518f56b60": "Provenance Memory Store",
   "3c9debac2f565ea0": "Search memory notes",
+  "48d5785b03c617fe": "Retomadas automáticas pausadas",
+  "54cbeff4e6255218": "Retomadas automáticas reativadas",
+  "c8488994dac1fb05": "Não foi possível atualizar as configurações de retomadas",
+  "07dc86e4e3ce8130": "Retomadas de threads",
+  "fadf13deddf78b48": "Interrompe novas admissões no piloto imediatamente sem alterar worktrees ou histórico.",
   "590e17e8f63fd8d6": [
     {
       "i": 1,
@@ -18091,35 +18282,6 @@
       "v": "v"
     },
     ")"
-  ],
-  "78d83393d689e746": "Abrir painel",
-  "0d887f8d1ea399b8": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " podem retomar"
-  ],
-  "93e2b58cdbe4cc7b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " precisam de você"
-  ],
-  "60d0b30642b6a0bc": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " em espera"
-  ],
-  "75f16d657263dc00": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " em curso"
   ],
   "1b6aa78f72b9dab7": "Attention inbox is clear",
   "895353dad79b082b": "Paused stretches, pending MCP approvals, and auto-disabled routines surface here.",
@@ -18199,6 +18361,35 @@
   "581bb45e9459f3db": "Add an owner note above or toggle retracted entries to inspect history.",
   "f42b4be78f7bc99c": "Retracted",
   "bf64be111f929813": "Retract",
+  "78d83393d689e746": "Abrir painel",
+  "0d887f8d1ea399b8": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " podem retomar"
+  ],
+  "93e2b58cdbe4cc7b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " precisam de você"
+  ],
+  "60d0b30642b6a0bc": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " em espera"
+  ],
+  "75f16d657263dc00": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " em curso"
+  ],
   "7925ae502ce5cf55": "valor",
   "ed9c8f4da4edf8e3": "Valor da opção",
   "05464c1206795a4e": "Rótulo da opção",
@@ -18343,6 +18534,7 @@
   "3b20ef0670ae4b0b": "Máquina via SSH",
   "121ccffacb6b8c6d": "Expo Simulators",
   "130b55a1410a8030": "Pool do Simlock (alfa)",
+  "613ad09677b05c45": "Configuração do ambiente inteiro. Selecione Todos os projetos para alterá-la.",
   "1936a63ac805b25d": "A API da área de transferência não está disponível ao copiar o ID de rastreamento.",
   "03820481d442c134": "Falha ao copiar o ID de rastreamento para a área de transferência.",
   "72a07b3f7c9cb16d": "Subprocesso",
@@ -18469,9 +18661,6 @@
   "8b85290a208e569e": "Adicionar host Expo",
   "0af5347acc9ee0af": "Editar host Expo",
   "35a8914ed3a5e295": "Token de acesso do Expo",
-  "e2308f51e089a1a7": "Opcional",
-  "0e2884927473f5a6": "Editar contrato de término",
-  "ccff0a8c1992cf44": "Defina o objetivo exato, a próxima etapa autorizada e os limites. O texto da conversa nunca concede autoridade sozinho.",
   "10836f7feddfb797": "Limpar token de acesso",
   "5b82a3d7ae2b8358": "Verificando a conta Expo…",
   "fdebafe2d78433fd": "Verifique a conta Expo antes de escolher um projeto.",
@@ -19115,6 +19304,8 @@
   "f5293dc1049d47c1": "Editor de mensagens",
   "356ea4cc1804d63c": "Pré-visualização e diff",
   "4b286598d9c558e5": "Outros",
+  "5cc061b32f25fe0a": "Não atribuído",
+  "f6000f71c73b475d": "Sempre",
   "4a8e8711b4bc9801": "Editor: ação oposta de enfileirar ou direcionar",
   "e576e5296c0e150a": "Editor: iniciar em segundo plano",
   "306462f7543ee037": "Editor: enviar e iniciar nova thread",
@@ -19213,10 +19404,8 @@
   "fdcca0534c6be5cc": "Condição",
   "4ca899fc9f087a9e": "Grupo",
   "a8719ef28bc70f35": "Quando",
-  "f6000f71c73b475d": "Sempre",
   "43f352fb68f0096a": "Expressão when",
   "9ccdc3db777ed5db": ["Editar atalho de ", ["command"], ": ", ["shortcut"]],
-  "5cc061b32f25fe0a": "Não atribuído",
   "8ef4d5c2e49aae58": ["Atalho de teclado de ", ["command"]],
   "a7fa3bb3284419c4": "Não atribuído",
   "4f66e4567e415898": ["Ações de ", ["command"]],
@@ -19247,12 +19436,6 @@
   "d3866ead082d14e5": "Adicionar atalho de teclado",
   "d4345c90894a3220": "Abrir keybindings.json",
   "e56a8d51219efaa0": "Nenhum atalho de teclado corresponde à sua pesquisa.",
-  "30744965b7824336": "Desativado",
-  "67b629d0f2dcabdb": "Quando eu pedir",
-  "7649181bd2173f19": "Automático",
-  "632c010a508f3ff9": "Os agentes não enviam feedback para a equipe do T3.",
-  "7c98241737e80b2d": "Quando você pede, os agentes mostram um breve relatório sobre o mncode e o enviam para a equipe do mncode se você aprovar.",
-  "7cf61c9d75689657": "Os agentes também relatam por conta própria os problemas que encontram no mncode, como uma ferramenta do mncode que falhou.",
   "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Agrupa as threads da barra lateral em pastas de projeto. As threads fixadas ficam no topo, e Adiadas e Concluídas ficam abaixo das pastas.",
@@ -19279,8 +19462,6 @@
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
   "e672f20c70d426c6": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta mncode home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "eaa192350a5a77de": "Checkout rápido de worktree",
-  "c883c4e2a030429c": "As máquinas selecionadas usam modos diferentes de feedback dos agentes.",
-  "81db114dcfa23e26": "Feedback dos agentes",
   "6a1d62b29c4562f0": "Os recursos do Labs não são estáveis",
   "d35a2f7b216acf35": "Tudo no Labs ainda está em desenvolvimento. Estes recursos podem mudar, quebrar ou sumir em qualquer atualização, e alguns agem sobre suas threads e máquinas.",
   "66825eec862c9c1c": "Ative apenas o que você quiser testar. Você pode desativar qualquer um deles aqui depois.",
@@ -19747,6 +19928,7 @@
   "1381f649a54865d2": "Nome",
   "82b10d50406f35b8": "O nome compartilhado deste grupo de projetos na barra lateral e nas listas de threads.",
   "5c0bce378e4ca231": "Redefinir o nome do projeto para o padrão",
+  "7649181bd2173f19": "Automático",
   "6776ca527dd2a19f": "Redefinir o ícone do projeto para o padrão",
   "5529e66f8d55eb10": "Escolha um ícone para o projeto",
   "93e0eb836924340b": "Escolha um arquivo de ícone para o projeto",
@@ -20688,19 +20870,6 @@
   "a75a0689bcb3fae9": "Cada execução inicia uma sessão nova nesta thread, sem o contexto das execuções anteriores.",
   "1a1bbef01a4c2aaf": "Destino",
   "5c4e7c23312b0d86": "Thread de destino",
-  "8b479a8cc85ec5d8": "Pesquisar threads",
-  "424a4ed5e119ac9f": "Retomadas",
-  "a9a2220a7676e90e": "Nenhum ambiente conectado",
-  "cd63cdced16c2261": "Conecte um ambiente para inspecionar retomadas e contratos de threads.",
-  "f1caa34b2daae7c8": "Piloto pausado",
-  "a2160f8e627093bc": "Piloto ativo",
-  "9ec374b3931835b6": "Modo sombra",
-  "f1f55521bea76543": "Painel",
-  "2c6723fb228f007b": "Auditoria",
-  "d9240d0c02810bc2": "Modo e limites",
-  "492c241676ae08b0": "Avaliar agora",
-  "73b9a78bec299491": "Cobertura parcial",
-  "3575a8c9a628476a": "Exibindo classificação local de contingência enquanto os dados do servidor estão indisponíveis. Nenhuma retomada automática é permitida.",
   "93b04434101c9bf1": "Pesquisar em todas as threads...",
   "541e21fa1e96b792": "A tarefa agendada está incompleta",
   "e27927a14d0cbb8a": "Adicione um título, um prompt, um projeto e um modelo.",
@@ -20865,7 +21034,6 @@
     " para gerenciar os provedores de segredos dele."
   ],
   "13d4f258e93f1dc1": "Conecte um ambiente para gerenciar os provedores de segredos de onde as variáveis de provedor dele leem.",
-  "613ad09677b05c45": "Configuração do ambiente inteiro. Selecione Todos os projetos para alterá-la.",
   "0d5b3b39f92c04e4": "Remover provedor",
   "7702fc857b2ebb7c": [
     "Nada lê de ",
@@ -20889,6 +21057,8 @@
   "26fa470bd81ee396": "Estas permissões valem para a conexão atual deste cliente.",
   "1782dacf498be3dc": "Convenções do repositório",
   "06365705636b0fb8": "Conventional Commits",
+  "30744965b7824336": "Desativado",
+  "67b629d0f2dcabdb": "Quando eu pedir",
   "f9f3f5a213e56730": "Nunca",
   "747a2a601e144c99": "Modelo de geração de texto",
   "a0eb7688cfcce321": "Modelo de escrita para controle de versão",
@@ -20998,6 +21168,9 @@
   "511d3d1a89a5f7de": "Local models only",
   "79e14db96e46526d": "Any provider",
   "e28b8a977fb2f9ab": "Don't fall back",
+  "632c010a508f3ff9": "Os agentes não enviam feedback para a equipe do T3.",
+  "7c98241737e80b2d": "Quando você pede, os agentes mostram um breve relatório sobre o mncode e o enviam para a equipe do mncode se você aprovar.",
+  "7cf61c9d75689657": "Os agentes também relatam por conta própria os problemas que encontram no mncode, como uma ferramenta do mncode que falhou.",
   "3bd99f4244a51051": "A verificação de atualizações falhou.",
   "a2574f8f3909bcee": "Baixar",
   "4785cb44c3a35f8c": "Atualizado",
@@ -21226,6 +21399,8 @@
   "10a04d1f73f27ae7": "Fallback",
   "cd3bbca43f9ed096": "Os destinos selecionados usam modos de streaming diferentes.",
   "8875da1dd20012e8": "Redefinir o streaming de respostas para o padrão",
+  "c883c4e2a030429c": "As máquinas selecionadas usam modos diferentes de feedback dos agentes.",
+  "81db114dcfa23e26": "Feedback dos agentes",
   "474db3fce8eb73f9": "Atualizações",
   "c509b1f3f867965e": "Verifica se há versões mais novas dos CLIs de provedores instalados e busca atualizações do catálogo de modelos. Quando desativado, novos modelos podem não aparecer.",
   "0f07e21a024523ec": "Redefinir a verificação de atualizações dos provedores para o padrão",
@@ -22899,144 +23074,6 @@
   "e7bbcda641a21b93": "Step 1 of 2: choose threads, extraction rules, and secret redaction before auditing samples.",
   "e26f7f157ea5ed2c": "Step 2 of 2: verify redacted snippets and sample records before writing JSONL to disk.",
   "ce996c56a949fa25": "Dataset name",
-  "f3444105eac0a60d": "Objective",
-  "5daff8e36aa7b649": "Próxima etapa autorizada",
-  "28a13b635866219f": "Critério de saída",
-  "e88aa2b0963af1a9": "Ação permitida",
-  "f3f6b1794622a773": "Somente verificação (sem editar arquivos)",
-  "a7ad7e6bd2ad967f": "Editar e verificar em worktree isolada",
-  "1363566e84e56574": "Caminhos permitidos (opcional, um por linha)",
-  "abf974bf56f9cefa": "Worktree Git isolada obrigatória",
-  "685a6ef9596466c8": "Contratos de edição e verificação sempre exigem uma worktree Git vinculada dedicada e não podem rodar em checkouts principais compartilhados.",
-  "4096085c9b1ef534": "Máximo de tentativas",
-  "f05867a223159d1d": "Minutos extras máximos",
-  "b4811635ff0ae282": "Teto de custo (USD)",
-  "a99a11c3b5cb4845": "O que pode acontecer com esta janela fechada",
-  "114dfb54ff843386": "No modo sombra, o sistema só registra previsões e nunca cria turnos. No piloto, nunca executa git push, merge de PR, deploy em produção, gastos ou mensagens externas, e Parar sempre preserva as alterações.",
-  "0aebe045fb5a7900": "Salvar contrato",
-  "7a83aa34f6329749": "Continuação admitida",
-  "f30a3cb85e3f6a41": "Verificação em sombra registrada",
-  "25592bccb3e19f79": "Continuação não admitida",
-  "1874f41162e28c1c": "Não foi possível avaliar a continuação",
-  "c2a9316b82caa421": "Contrato retomado",
-  "d8b7d66d8145b2cf": "Não foi possível atualizar o contrato",
-  "67db8f3d9f4d8cf7": "Execute Avaliar agora primeiro para registrar uma decisão antes de enviar feedback.",
-  "243cefd37ffb1812": "Feedback registrado",
-  "81974c0524c1023d": "Permissões e limites não foram alterados.",
-  "9e5f3d3698e3268a": "Não foi possível salvar o feedback",
-  "442e6a388258fdb2": "Não definida",
-  "f205310b1cee3435": "Verificando status do Git…",
-  "1116d66879a1dff0": "Não foi possível ler o status do Git deste checkout.",
-  "1ef09485ddb5e879": "Este diretório não é um repositório Git.",
-  "c0cf2ba16e77736f": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " alterados"
-  ],
-  "3b6f8876036b2add": "Árvore limpa",
-  "48b52b569d4c3826": "Voltar à lista",
-  "8f1665f42d269717": "Contingência local",
-  "d74324cfc1422bd3": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " threads filhas"
-  ],
-  "65517ea5488f16fb": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " PRs"
-  ],
-  "a748992e8b2e16fb": "Sinal principal",
-  "5e0c0354a6c8b204": "Responsável",
-  "39bbd757e4977de7": "Próxima etapa",
-  "490b9843d6378dc7": "Retomadas",
-  "76de64bf58716e39": "Por que este destino?",
-  "2c0055d99103d70f": [
-    "Impedida de disparo automático:",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d070c4a37aeb8edd": "Colisão de checkout detectada",
-  "c945b9d9a92dcabd": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " outra(s) thread(s) ativa(s) apontam para o mesmo diretório Git canônico. Separe em worktrees isoladas antes de retomar."
-  ],
-  "2a68d9403967400a": "Testar em sombra",
-  "132693497918b0e7": "Retomar uma vez",
-  "23b1134e02e87bc2": "Retomar contrato",
-  "0759ff7fbf84d68b": "Pausar contrato",
-  "87850b841161bed7": [
-    "Contrato de término · rev ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "85950d50208cfb8b": "Escopo de ação",
-  "7ddf178f770e6958": "Editar e verificar (worktree isolada)",
-  "675255d0b4ad769e": "Somente verificação",
-  "f279e0b1797768b2": "Limite de tempo extra",
-  "df2cf0c1982fd040": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " min"
-  ],
-  "7df11aca9aed75bc": "Caminhos permitidos: ",
-  "fecf15df6d924e94": "Status do Git (sob demanda)",
-  "45bfef91b9c24483": "Nenhum diretório de checkout registrado para esta thread.",
-  "b4f2ac1cfa94107b": "O feedback de auditoria nunca altera permissões ou limites.",
-  "51323b41733292c1": "Deveria ter continuado",
-  "1c73def746a70136": "Deveria ter parado",
-  "286b2fb3692cef3f": "Defina um teto de custo antes de ativar o modo piloto.",
-  "df761044643a7a41": "Política de retomadas atualizada",
-  "abf4e178037ddf5e": "Não foi possível atualizar a política de retomadas",
-  "4d700b82d203eb28": "Modo de execução",
-  "8edecf2ddbbc92a3": "Modo piloto (retomada única protegida)",
-  "a20b84f538fc9b80": "Modo sombra (somente previsões)",
-  "b611cb54b18dbe12": "Pausar retomadas automáticas",
-  "59153fea1f1e563a": "Permitir edições em worktrees isoladas",
-  "9002661b27568953": "Obrigatório no piloto",
-  "95b1bd06855f9e59": "Modo e limites",
-  "d2ad43f00081f49f": "Configure os limites de retomadas deste ambiente. O modo sombra é o padrão e não dispara turnos automáticos.",
-  "6d88e8065d5e5519": "Modo de execução",
-  "e973a59286fc1288": "Modo sombra (apenas previsões)",
-  "ec85532614676b7d": "Modo piloto (retomada única protegida)",
-  "715da20770eaf4dc": "Pausar retomadas automáticas",
-  "f4e2bfad1f620e91": "Interrompe novas admissões imediatamente preservando histórico e worktrees.",
-  "b252594d05d34a90": "Permitir edições em worktrees isoladas",
-  "51123be6b7983e8b": "Desativado por padrão. Quando ativo, contratos com edição só executam em worktree Git dedicada.",
-  "e5b4808040e39182": "Retomadas por objetivo",
-  "5aff135c09d0cac0": "Minutos extras por tentativa",
-  "571adec684f768c9": "Teto de custo obrigatório",
-  "c29a1ec28546a3d0": "O piloto permanece bloqueado em sombra até que um teto em USD por objetivo seja definido.",
-  "46d7c2c71242b4d0": "Alterar modo ou limites exige permissão access:write.",
-  "0846be9859422699": "Salvar política",
-  "f024d8d1da49340a": "Navegação de retomadas",
-  "43d8df33b37aa023": "Avaliação e admissão concluídas",
-  "f400ced574f765a7": "Avaliação em sombra concluída",
-  "9535ad33848c07c5": [
-    ["evaluated"],
-    " threads · ",
-    ["eligible"],
-    " elegíveis · ",
-    ["admitted"],
-    " admitidas"
-  ],
-  "6dfdff9a299a9363": "Não foi possível avaliar retomadas",
   "4cab16a713c3c9ad": "Use curated threads only",
   "ead715fe9f802177": [
     {
@@ -23045,20 +23082,6 @@
     },
     " curated threads in your training bucket."
   ],
-  "9eda62107551fc6d": "Todos os projetos",
-  "b39fc10108f8cf83": "Nenhuma thread encontrada",
-  "b2d71729441c99bc": "Limpe os filtros ou escolha outro destino.",
-  "b4e987d1a7a606a8": "Selecione uma thread",
-  "294e113746c71def": "Inspecione motivo da parada, contrato, isolamento da worktree e histórico de auditoria.",
-  "5bff89e01aaf4ba2": [
-    "Alertas sem thread (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "06fe6be5974a3b37": "Exibidos separadamente para que cada thread raiz conte exatamente uma vez acima.",
   "cf5409d12fc3f53b": "Todos os provedores",
   "6597f0222241ca49": "Model filter",
   "fc05d4fb26dd6f1a": "Tags",
@@ -24911,8 +24934,6 @@
   "4e3651869ea68676": "Progresso da configuração",
   "e7bc1ae8c3cc7ad1": [["step"], ", etapa ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", etapa ", ["number"]],
-  "41f3328940bf1211": ["Conta ", ["initials"]],
-  "8e3bdf76bd97ef90": "Contas conectadas",
   "8d802467f2a7f93b": "Mostrar o uso dos agentes?",
   "b5715c6e26416fe8": "O mncode lê isso de cada agente em todo o sistema. Escolha quais agentes permitir.",
   "d0eb90f0a42166b7": "Não permitir",
@@ -24930,10 +24951,6 @@
   "31f9b9adac633168": "Nenhum crédito de redefinição restante.",
   "24b652dda26e8062": "Esse crédito já foi resgatado.",
   "e0baa87d79ec7ed5": [["label"], ": ", ["used"], "% usado, ", ["resetsIn"]],
-  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% usado"],
-  "bdcef6cf8a531442": [["label"], ": ", ["left"], "% restante em ", ["accounts"], " contas"],
-  "b2623d5adf5b4887": [["label"], ": ", ["left"], "% restante"],
-  "97e259062514b692": [["left"], "% restante"],
   "cdf3d054142d3cdc": [
     ["label"],
     ": ",
@@ -24971,16 +24988,6 @@
     "% da janela restante"
   ],
   "1ce8ed8a85af072d": [["used"], "% usado · ", ["timeLeft"], "% da janela restante"],
-  "0f31682a17c49180": [["used"], "% usado"],
-  "dd447f5d45485234": [["usedTokens"], " tokens usados"],
-  "a082cfba804653ff": ["Contexto: ", ["used"], "% usado"],
-  "c881c77ced4aa81e": ["Contexto: ", ["usedTokens"], " tokens usados"],
-  "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
-  "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
-  "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
-  "19b58960375d4ed7": "Última solicitação",
-  "7b5c12641a061a84": "Medido pelo gateway",
   "6977df3fb154ad9c": [["remaining"], "% restante · ", ["timeLeft"], "% da janela restante"],
   "b7d2b3e87fd73e81": [["remaining"], "% restante"],
   "8916271b7399914a": ["Redefine ", ["resetsAt"], " · ", ["resetsIn"]],
@@ -24991,9 +24998,6 @@
   "2ddc8e12899a5f25": "Usar crédito",
   "21fbd82ecb2862c7": "Plano",
   "542b6cc324265cb6": "Via",
-  "1d28859f957f9a4b": "Usado",
-  "b542cf2e60ab1a0a": "Restante",
-  "4dd4656ecbf1e048": "Configurar",
   "d842db45f35ec58e": "Redefine",
   "e686e0ac1986b577": "Ritmo uniforme",
   "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
@@ -25003,11 +25007,6 @@
   "1d276746d73a51bd": "Usando crédito de redefinição…",
   "aaece382549a115a": [["name"], ": ", ["used"], "% usado"],
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], "% restante"],
-  "95937b8d260b6a03": [["timeLeft"], "% da janela restante"],
-  "f6729ad1815600e9": ["+", ["percent"], "% em ", ["duration"], " · ", ["time"]],
-  "faee49a94a7f52f7": ["Renova em ", ["duration"], " · ", ["time"]],
-  "cc79e9adf707d227": ["De ", ["sources"]],
-  "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "a8a79aa2f38c0d46": "Segmento",
   "6bbf019322d4310a": "Limite de $0",
   "809a44f7d19a7a67": "Gerenciar uso",
