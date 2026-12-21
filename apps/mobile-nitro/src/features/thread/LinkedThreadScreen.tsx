@@ -28,6 +28,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
@@ -120,7 +121,8 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
   const locale = useLocale();
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom", "left", "right");
+  const insets = useSafeArea("left", "right");
+  const footerBottom = useFloatingBottom(6, 10);
   const routeParams = useRoute().params as DetailRoutes["LinkedThread"];
   const inspector = props?.inspector;
   const params = inspector ?? routeParams;
@@ -249,7 +251,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
         layout={{
           marginLeft: insets.left + 12,
           marginRight: insets.right + 12,
-          marginBottom: Math.max(insets.bottom, 10) + 6,
+          marginBottom: footerBottom,
           paddingLeft: 16,
           paddingRight: 16,
           paddingTop: 12,
