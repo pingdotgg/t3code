@@ -1,10 +1,10 @@
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { msg, type M, mSource } from "gt-react-native";
 
 import type {
   ModelCapabilities,
@@ -16,7 +16,7 @@ import type {
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
-  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
 } from "@t3tools/contracts";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
@@ -24,7 +24,7 @@ import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
-function disallowedProviderText(organization: string | undefined, label: string): string {
+function disallowedProviderText(m: M, organization: string | undefined, label: string): string {
   return organization === undefined
     ? m(msg`Your organization policy does not allow the ${{ label }} provider.`)
     : m(msg`${{ organization }}'s policy does not allow the ${{ label }} provider.`);
@@ -39,12 +39,14 @@ export type ModelOption = {
   readonly providerKey: string;
   readonly providerLabel: string;
   readonly providerDriver: string;
+  readonly supportsAudioInput?: boolean;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly providerIconUrl?: string | undefined;
   readonly providerBadge?: {
     readonly displayName: string;
     readonly accentColor?: string;
     readonly showBadge: boolean;
+    readonly initials: string;
   };
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
@@ -84,16 +86,14 @@ function providerDisplayLabel(provider: {
 
 function isProviderEnabledForProject(
   config: T3ServerConfig | null | undefined,
-  provider:
-    | { readonly instanceId: ModelSelection["instanceId"]; readonly enabled: boolean }
-    | undefined,
+  provider: T3ServerConfig["providers"][number] | undefined,
   projectId: ProjectId | null,
 ): boolean {
   if (!provider) {
     return false;
   }
   return config?.settings
-    ? resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId)
+    ? resolveReportedProviderEnabled(config.settings, projectId, provider)
     : provider.enabled;
 }
 
@@ -113,9 +113,7 @@ function isProjectDisabledOverride(
 
 function isDisabledForProject(
   config: T3ServerConfig | null | undefined,
-  provider:
-    | { readonly instanceId: ModelSelection["instanceId"]; readonly enabled: boolean }
-    | undefined,
+  provider: T3ServerConfig["providers"][number] | undefined,
   instanceId: ModelSelection["instanceId"],
   projectId: ProjectId | null,
 ): boolean {
@@ -217,6 +215,7 @@ export function describeUnavailableModelSelection(
   config: T3ServerConfig | null | undefined,
   selection: ModelSelection,
   projectId: ProjectId | null,
+  m: M = mSource,
 ): { readonly title: string; readonly detail: string } {
   const provider = config?.providers.find(
     (candidate) => candidate.instanceId === selection.instanceId,
@@ -233,7 +232,7 @@ export function describeUnavailableModelSelection(
     return {
       title: m(msg("Provider not allowed")),
       detail: m(
-        msg`${{ message: disallowedProviderText(config?.managedPolicy?.organization, label) }} Choose another model.`,
+        msg`${{ message: disallowedProviderText(m, config?.managedPolicy?.organization, label) }} Choose another model.`,
       ),
     };
   }
@@ -263,6 +262,17 @@ export function resolveSelectableModelSelection(
   );
   const driver =
     provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
+  // The new-thread picker never lists a hidden model, so a remembered one is stale.
+  const model = findSelectedModel(provider, selection.model);
+  if (
+    model &&
+    !model.isCustom &&
+    config.settings?.providerModelPreferences?.[selection.instanceId]?.hiddenModels?.includes(
+      model.slug,
+    )
+  ) {
+    return null;
+  }
   if (driver === "antigravity") {
     return isProjectDisabledOverride(config, selection.instanceId, projectId) ? null : selection;
   }
@@ -270,11 +280,7 @@ export function resolveSelectableModelSelection(
     isProviderEnabledForProject(config, provider, projectId) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated"
-    ? normalizeSelectionOptions(
-        selection,
-        driver,
-        findSelectedModel(provider, selection.model)?.capabilities,
-      )
+    ? normalizeSelectionOptions(selection, driver, model?.capabilities)
     : null;
 }
 
@@ -414,6 +420,8 @@ function computeModelOptions(
         : undefined;
   };
   const badgeEntries = (config?.providers ?? []).map((provider) => ({
+    instanceId: provider.instanceId,
+    displayName: resolveProviderInstanceDisplayName(provider),
     driverKind: provider.driver,
     enabled: provider.enabled,
     acpRegistryAgentId: registryAgentId(provider.instanceId),
@@ -426,22 +434,22 @@ function computeModelOptions(
     const accentColor = normalizeProviderAccentColor(
       snapshot?.accentColor ?? instance?.accentColor,
     );
-    return {
+    const entry = {
+      instanceId,
       displayName: resolveProviderInstanceDisplayName({
         instanceId,
         driver,
         displayName: snapshot?.displayName ?? instance?.displayName,
       }),
+      driverKind: driver,
+      acpRegistryAgentId: registryAgentId(instanceId),
+      enabled: snapshot?.enabled ?? instance?.enabled ?? false,
+    };
+    return {
+      displayName: entry.displayName,
       ...(accentColor ? { accentColor } : {}),
-      showBadge: shouldShowInstanceBadge(
-        {
-          driverKind: driver,
-          accentColor,
-          acpRegistryAgentId: registryAgentId(instanceId),
-          enabled: snapshot?.enabled ?? instance?.enabled ?? false,
-        },
-        badgeEntries,
-      ),
+      showBadge: shouldShowInstanceBadge({ ...entry, accentColor }, badgeEntries),
+      initials: resolveProviderInstanceInitials(entry, badgeEntries),
     };
   };
 
@@ -457,7 +465,7 @@ function computeModelOptions(
       continue;
     }
 
-    const providerLabel = providerDisplayLabel(provider);
+    const providerLabel = resolveProviderInstanceDisplayName(provider);
     const providerBadge = providerBadgeFor(provider.instanceId);
     const updateRequired = provider.updateRequiredModels?.length
       ? {
@@ -486,6 +494,7 @@ function computeModelOptions(
         providerKey: provider.instanceId,
         providerLabel,
         providerDriver: provider.driver,
+        ...(model.supportsAudioInput ? { supportsAudioInput: true } : {}),
         providerBadge,
         ...(provider.supportedRuntimeModes === undefined
           ? {}
@@ -532,11 +541,14 @@ function computeModelOptions(
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
       const providerDriver =
         provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
-      const providerLabel = providerDisplayLabel({
-        driver: providerDriver,
-        displayName: provider?.displayName ?? instanceConfig?.displayName,
-        instanceId: fallbackModelSelection.instanceId,
-      });
+      const providerBadge = providerBadgeFor(fallbackModelSelection.instanceId);
+      const providerLabel =
+        providerBadge?.displayName ??
+        providerDisplayLabel({
+          driver: providerDriver,
+          displayName: provider?.displayName ?? instanceConfig?.displayName,
+          instanceId: fallbackModelSelection.instanceId,
+        });
       const shortName = model
         ? resolveModelShortName(model, isProviderDriverKind(providerDriver) ? providerDriver : null)
         : undefined;
@@ -549,7 +561,7 @@ function computeModelOptions(
         providerKey: fallbackModelSelection.instanceId,
         providerLabel,
         providerDriver,
-        providerBadge: providerBadgeFor(fallbackModelSelection.instanceId),
+        providerBadge,
         isDefault: false,
         isLegacy: model?.isLegacy === true,
         isRetired: !model && provider?.installed === true && provider.models.length > 0,

@@ -18,8 +18,10 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
-  allowedMergeMethods,
+  allowedPullRequestMergeMethods,
   canPerformPullRequestAction,
+} from "@t3tools/client-runtime/pull-request-actions";
+import {
   mergeUnavailableReason,
   MERGE_METHODS,
   mergeMethodKind,
@@ -38,7 +40,6 @@ import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import type { PullRequestStackState } from "./usePullRequestStack";
-import { m as resolveMessage } from "../../i18n/messages";
 
 export function PullRequestMergeControls(props: {
   readonly pr: PullRequestDetail;
@@ -61,7 +62,7 @@ export function PullRequestMergeControls(props: {
   const [selectedMethod, setSelectedMethod] = useState<PullRequestMergeMethod | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const methods = allowedMergeMethods(pr);
+  const methods = allowedPullRequestMergeMethods(pr);
   const method = resolveMergeMethod(
     pr,
     selectedMethod,
@@ -226,7 +227,7 @@ export function PullRequestMergeControls(props: {
                   resolveMergeMethod: (fresh) => {
                     if (
                       !canPerformPullRequestAction(fresh, "merge") ||
-                      !allowedMergeMethods(fresh).includes(method)
+                      !allowedPullRequestMergeMethods(fresh).includes(method)
                     )
                       throw new Error(
                         gt`The ${select(
@@ -256,9 +257,7 @@ export function PullRequestMergeControls(props: {
       const cause = squashAtomCommandFailure(response);
       Dialog.alert(
         gt`Couldn't complete the merge action`,
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
-          : gt`Try again.`,
+        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
       );
     }
   };

@@ -16,7 +16,7 @@ import * as ServerConfig from "../config.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { make, ownedAgentSlice, TotalMemoryBytes } from "./agentScope.ts";
+import { make, ownedAgentSlice } from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
 
@@ -97,7 +97,7 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(TotalMemoryBytes, () => memory.total),
+      Effect.provideService(HostProcess.TotalMemoryBytes, () => memory.total),
       Effect.provideService(HostProcess.Environment, {
         PATH: bin,
         XDG_RUNTIME_DIR: "/run/user/1",

@@ -122,6 +122,24 @@ describe("splitPullRequestBody", () => {
     const cellOnly = [...table, ...video, "[^a]: First"].join("\n");
     expect(renderFootnotes(splitPullRequestBody(cellOnly).at(-1)!).text).toContain("First");
 
+    // A body made solely of one HTML media table still stubs and numbers footnotes in its cells.
+    const tableOnly = [
+      ...table,
+      "https://example.com/after.mp4\n\nAfter[^b]\n\n[^a]: First\n\n[^b]: Second",
+      "",
+      "</td></tr>",
+      "</table>",
+    ].join("\n");
+    const tableOnlySegments = splitPullRequestBody(tableOnly);
+    const tableOnlyRow = tableOnlySegments[0]?.kind === "table" ? tableOnlySegments[0].rows[0] : [];
+    expect(renderFootnotes(tableOnlyRow![0]!.segments[0]!).anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+    ]);
+    expect(renderFootnotes(tableOnlyRow![1]!.segments[1]!).anchors).toEqual([
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
+    ]);
+    expect(renderFootnotes(tableOnlySegments.at(-1)!).text).toMatch(/First.*Second/su);
+
     // GitHub reads a cell with no blank lines as raw HTML, so it cites nothing.
     const raw = ["<table>", "<tr><td>Before[^a]</td><td>", "", ...video, "Then[^a] and[^b]."];
     const rawCell = splitPullRequestBody(
@@ -175,6 +193,7 @@ describe("pullRequestMarkdownExtensions", () => {
 describe("pullRequestCommentPreview", () => {
   it.each([
     ["<!-- hidden -->\n> [!WARNING]\n**Guard** [this](https://example.com).", "Guard this."],
+    ["> [!WARNING]\\\n> **Guard** [this](https://example.com).", "Guard this."],
     [
       '<a href="https://example.com"><img src="badge.svg" /></a>\n<strong>Tasks keep the wrong computer</strong>',
       "Tasks keep the wrong computer",
@@ -182,6 +201,10 @@ describe("pullRequestCommentPreview", () => {
     ["Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."],
     ['Linux<img src="linux.svg">Windows', "Linux Windows"],
     ['Fixed.<img alt="Screenshot" src="a.png">Done', "Fixed. Screenshot Done"],
+    ["Cache holds 10<sup>6</sup> entries, not 106.", "Cache holds 10⁶ entries, not 106."],
+    ["Timeout is 10<sup>-3</sup> s; store H<sub>2</sub>O.", "Timeout is 10⁻³ s; store H₂O."],
+    ["See note<sup>[2](#n2)</sup> and Q<sup>th</sup>.", "See note2 and Qth."],
+    ["- [x] Ran the tests\n- [ ] Update the docs", "[x] Ran the tests [ ] Update the docs"],
   ])("extracts readable text from %s", (body, expected, provider = "github") => {
     expect(pullRequestCommentPreview(body, provider)).toBe(expected);
   });
