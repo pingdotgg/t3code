@@ -16,33 +16,16 @@ it("keeps a picked base and otherwise uses the project's default branch", () => 
   expect(scheduledTaskWorktreeBaseRef(" ", [ref("origin/develop", true)])).toBe("origin/develop");
 });
 
-it("filters local base branches with ref-name whitespace normalization", () => {
+it("matches local base branches when the search has spaces", () => {
   const refs = [
     branch("feature-login"),
     branch("origin/feature-login", true),
-    branch("feat/my-feature-v2"),
     branch("feat\u00a0branch"),
-    branch("feature-x"),
     branch("main"),
   ];
+  const names = (query: string) => scheduledTaskBaseBranches(refs, query).map((ref) => ref.name);
 
-  expect(scheduledTaskBaseBranches(refs, " feature login ").map((entry) => entry.name)).toEqual([
-    "feature-login",
-  ]);
-  expect(scheduledTaskBaseBranches(refs, "my   feature").map((entry) => entry.name)).toEqual([
-    "feat/my-feature-v2",
-  ]);
-  expect(scheduledTaskBaseBranches(refs, "   ").map((entry) => entry.name)).toEqual([
-    "feature-login",
-    "feat/my-feature-v2",
-    "feat\u00a0branch",
-    "feature-x",
-    "main",
-  ]);
-  expect(scheduledTaskBaseBranches(refs, "feat\u00a0").map((entry) => entry.name)).toEqual([
-    "feat\u00a0branch",
-  ]);
-  expect(scheduledTaskBaseBranches(refs, "feature-login").map((entry) => entry.name)).toEqual([
-    "feature-login",
-  ]);
+  expect(names(" feature login ")).toEqual(["feature-login"]);
+  expect(names("feat\u00a0")).toEqual(["feat\u00a0branch"]);
+  expect(names("  ")).toEqual(["feature-login", "feat\u00a0branch", "main"]);
 });

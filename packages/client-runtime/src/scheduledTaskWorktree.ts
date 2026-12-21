@@ -17,22 +17,11 @@ export function scheduledTaskWorktreeBaseRef(
   return "main";
 }
 
+// Git refs cannot hold ASCII whitespace, so `feature login` searches as `feature-login`.
 export function scheduledTaskBaseBranches<T extends Pick<VcsRef, "name" | "isRemote">>(
   refs: ReadonlyArray<T>,
   query: string,
 ): T[] {
-  const normalizedQuery = trimAsciiWhitespace(query).toLowerCase();
-  if (normalizedQuery.length === 0) {
-    return refs.filter((ref) => !ref.isRemote);
-  }
-  const sanitizedQuery = sanitizeNewRefName(normalizedQuery);
-  const matchesNormalized = refSearchMatcher(normalizedQuery);
-  const matchesSanitized =
-    sanitizedQuery.length > 0 && sanitizedQuery !== normalizedQuery
-      ? refSearchMatcher(sanitizedQuery)
-      : null;
-  return refs.filter(
-    (ref) =>
-      !ref.isRemote && (matchesNormalized(ref.name) || (matchesSanitized?.(ref.name) ?? false)),
-  );
+  const matches = refSearchMatcher(sanitizeNewRefName(query));
+  return refs.filter((ref) => !ref.isRemote && matches(ref.name));
 }
