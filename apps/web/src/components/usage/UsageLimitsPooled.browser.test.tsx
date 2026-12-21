@@ -81,9 +81,10 @@ it.each([
 
   const popoverBadge = async (segment: RegExp, left: string) => {
     await screen.getByRole("button", { name: segment }).first().click();
-    const popup = page.getByRole("dialog");
-    await expect.poll(() => popup.query()?.textContent).toContain(left);
-    return popup.element().querySelector("[aria-hidden]:not(svg)")?.textContent;
+    // The outgoing segment's panel stays mounted while the shared popover moves.
+    const panel = () => page.getByRole("dialog").query()?.querySelector("[data-current]");
+    await expect.poll(() => panel()?.textContent).toContain(left);
+    return panel()?.querySelector("[aria-hidden]:not(svg)")?.textContent;
   };
   expect({
     default: await popoverBadge(/12% left/, "12%"),
