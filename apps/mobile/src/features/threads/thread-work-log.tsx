@@ -1478,6 +1478,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             ) : (
               <WorkLogLabel
                 tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
+                wrap={
+                  expanded &&
+                  row.projectedItem.item.type === "error" &&
+                  row.projectedItem.item.retry !== undefined
+                }
               >
                 {displayText}
               </WorkLogLabel>
