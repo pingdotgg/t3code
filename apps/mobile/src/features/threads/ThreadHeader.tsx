@@ -1,6 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { Keyboard, Platform, View } from "react-native";
-import { StackActions, useNavigation } from "@react-navigation/native";
+import { useState } from "react";
+import { Platform, View } from "react-native";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
@@ -22,9 +21,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  effectiveBotName,
   EnvironmentId,
-  type BotIconId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -32,7 +29,6 @@ import * as Haptics from "expo-haptics";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useNowAfter } from "../../lib/clock";
-import { setPreferredBotEnvironmentId } from "../../state/bot";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import { threadEnvironment } from "../../state/threads";
@@ -49,13 +45,7 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
-import { BotPetIcon } from "../bot/BotPetIcon";
-import {
-  botNativeIosSfSymbol,
-  botSymbolName,
-  isMobileBotSupervisionEligible,
-  isMobileThreadSupervisedByBot,
-} from "../bot/bot.logic";
+import { resolveThreadHeaderBotMenuAction } from "./ThreadHeader.logic";
 import { updateMobileBotSupervision } from "../bot/botSupervisionUpdates";
 import {
   useAdaptiveWorkspaceLayout,
@@ -68,20 +58,6 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
-
-const BOT_MENU_ICON_RENDERERS: Readonly<
-  Record<BotIconId, (props: { readonly size: number; readonly color: string }) => ReactNode>
-> = {
-  cat: ({ size, color }) => <BotPetIcon icon="cat" size={size} color={color} />,
-  paw: ({ size, color }) => <BotPetIcon icon="paw" size={size} color={color} />,
-  dog: ({ size, color }) => <BotPetIcon icon="dog" size={size} color={color} />,
-  rabbit: ({ size, color }) => <BotPetIcon icon="rabbit" size={size} color={color} />,
-  bird: ({ size, color }) => <BotPetIcon icon="bird" size={size} color={color} />,
-  squirrel: ({ size, color }) => <BotPetIcon icon="squirrel" size={size} color={color} />,
-  turtle: ({ size, color }) => <BotPetIcon icon="turtle" size={size} color={color} />,
-  fish: ({ size, color }) => <BotPetIcon icon="fish" size={size} color={color} />,
-  bot: ({ size, color }) => <BotPetIcon icon="bot" size={size} color={color} />,
-};
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -104,7 +80,6 @@ export function ThreadHeader(props: {
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
-  const navigation = useNavigation();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = useThreadTerminalMenu(props.gitControls);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
@@ -274,28 +249,17 @@ export function ThreadHeader(props: {
     });
   }
   const botThread = !props.draft ? (props.thread ?? null) : null;
-  const serverSettings = serverConfig?.settings ?? null;
-  const openBotChat = () => {
-    Keyboard.dismiss();
-    // Land the Bot page on the environment this thread belongs to, not the first one.
-    setPreferredBotEnvironmentId(environmentId);
-    // Push Bot over the current thread so Back returns to this thread instead of the list.
-    // The route parameter, unlike the tab entry, may open a temporarily offline host.
-    navigation.dispatch(StackActions.push("Bot", { environmentId }));
-  };
-  const botSupervisionEligible =
-    botThread !== null &&
-    serverSettings !== null &&
-    isMobileBotSupervisionEligible(botThread, serverSettings);
-  let botMenu: AppBarMenu | null = null;
-  if (botSupervisionEligible && botThread !== null && serverSettings !== null) {
-    const isSupervised = isMobileThreadSupervisedByBot(botThread.id, serverSettings);
-    const botName = effectiveBotName(serverSettings.botName);
-    const botIcon = serverSettings.botIcon;
-    // Android's native menu wants Tabler names; iOS wants an SF Symbol (`cpu` for the robot).
-    const botMenuItemIcon =
-      Platform.OS === "ios" ? botNativeIosSfSymbol(botIcon) : botSymbolName(botIcon);
-    const toggleBotSupervision = async (action: "pause" | "resume") => {
+  const botMenuAction = resolveThreadHeaderBotMenuAction({
+    draft: props.draft === true,
+    thread: botThread,
+    settings: serverConfig?.settings ?? null,
+    platformOs: Platform.OS,
+    canUpdateBotSettings,
+    isUpdatingBotSupervision,
+  });
+  if (botMenuAction !== null && botThread !== null) {
+    const { action, botName, disabled, icon, id } = botMenuAction;
+    const toggleBotSupervision = async () => {
       if (isUpdatingBotSupervision) return;
       setIsUpdatingBotSupervision(true);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -310,48 +274,18 @@ export function ThreadHeader(props: {
         );
       }
     };
-    botMenu = {
-      title: botName,
-      icon: botSymbolName(botIcon),
-      customIcon: BOT_MENU_ICON_RENDERERS[botIcon],
-      statusDot: isSupervised ? "active" : "inactive",
-      status: isSupervised
-        ? gt`${{ name: botName }} is supervising`
-        : gt`${{ name: botName }} supervision paused`,
-      onLongPress: () => {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        openBotChat();
+    titleMenu.push({
+      id,
+      title:
+        action === "pause"
+          ? gt`Pause ${{ name: botName }} supervision`
+          : gt`Resume ${{ name: botName }} supervision`,
+      icon,
+      disabled,
+      onPress: () => {
+        void toggleBotSupervision();
       },
-      primaryInCompactAndroid: isSupervised,
-      separateBackground: false,
-      items: [
-        isSupervised
-          ? {
-              id: "bot:pause",
-              title: gt`Pause ${{ name: botName }} supervision`,
-              icon: "eye.slash",
-              disabled: !canUpdateBotSettings || isUpdatingBotSupervision,
-              onPress: () => {
-                void toggleBotSupervision("pause");
-              },
-            }
-          : {
-              id: "bot:resume",
-              title: gt`Resume ${{ name: botName }} supervision`,
-              icon: botMenuItemIcon,
-              disabled: !canUpdateBotSettings || isUpdatingBotSupervision,
-              onPress: () => {
-                void toggleBotSupervision("resume");
-              },
-            },
-        {
-          id: "bot:open",
-          title: gt`Open ${{ name: botName }}`,
-          icon: botMenuItemIcon,
-          onPress: openBotChat,
-        },
-      ],
-    };
+    });
   }
   const primaryGitMenu =
     gitMenu && !props.draft ? { ...gitMenu, primaryInCompactAndroid: true } : gitMenu;
@@ -359,9 +293,7 @@ export function ThreadHeader(props: {
     primaryGitMenu && props.activityMenu
       ? { ...primaryGitMenu, items: [...props.activityMenu.items, ...primaryGitMenu.items] }
       : (primaryGitMenu ?? props.activityMenu ?? null);
-  const menus = [botMenu, threadMenu, terminalMenu].filter(
-    (menu): menu is AppBarMenu => menu !== null,
-  );
+  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 
   const bar = (
     <AppBar

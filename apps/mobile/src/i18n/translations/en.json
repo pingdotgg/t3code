@@ -10675,8 +10675,6 @@
   "5f0a36b3db7db055": "Open files",
   "e24e37b097fc521a": ["Open in ", ["editor"]],
   "c20515b04d978265": ["Failed to update ", ["name"], " supervision"],
-  "5ad15ffd0c7f0367": [["name"], " is supervising"],
-  "26f07f81c0cd8d86": [["name"], " supervision paused"],
   "47e1eb6a256b000a": ["Pause ", ["name"], " supervision"],
   "70249ee06d111daf": ["Resume ", ["name"], " supervision"],
   "0470729a34dd357e": [
