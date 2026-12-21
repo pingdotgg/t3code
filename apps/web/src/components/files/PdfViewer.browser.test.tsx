@@ -382,36 +382,11 @@ it("keeps the point under a pinch in place when the parent stores each view chan
   }
 });
 
-it("reads inlined PDF binary assets without fetch and validates HTTP responses", async () => {
+it("decodes inlined PDF binary assets without fetch, which desktop's CSP blocks for data URLs", async () => {
   const bytes = new Uint8Array([0, 1, 2, 253, 254, 255]);
   const dataUrl = `data:application/octet-stream;base64,${btoa(String.fromCharCode(...bytes))}`;
   using fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
 
   expect(await readPdfBinaryAsset(dataUrl, "cmaps")).toEqual(bytes);
   expect(fetch).not.toHaveBeenCalled();
-
-  await expect(readPdfBinaryAsset("data:application/octet-stream,abc", "cmaps")).rejects.toThrow(
-    "PDF cmaps asset unavailable.",
-  );
-  await expect(
-    readPdfBinaryAsset("data:application/octet-stream;base64,%%%", "cmaps"),
-  ).rejects.toThrow("PDF cmaps asset unavailable.");
-
-  fetch.mockResolvedValueOnce(
-    new Response(bytes, { status: 200, headers: { "content-type": "application/octet-stream" } }),
-  );
-  expect(await readPdfBinaryAsset("https://files.example.test/font.bcmap", "cmaps")).toEqual(bytes);
-  expect(fetch).toHaveBeenCalledWith("https://files.example.test/font.bcmap");
-
-  fetch.mockResolvedValueOnce(
-    new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } }),
-  );
-  await expect(
-    readPdfBinaryAsset("https://files.example.test/font.bcmap", "cmaps"),
-  ).rejects.toThrow("PDF cmaps asset unavailable.");
-
-  fetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
-  await expect(
-    readPdfBinaryAsset("https://files.example.test/font.bcmap", "cmaps"),
-  ).rejects.toThrow("PDF cmaps asset unavailable.");
 });

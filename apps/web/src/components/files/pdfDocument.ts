@@ -19,6 +19,7 @@ const wasm = import.meta.glob<string>("../../../node_modules/pdfjs-dist/wasm/*.{
   import: "default",
   eager: true,
 });
+
 export async function readPdfBinaryAsset(
   url: string,
   directory: string,
