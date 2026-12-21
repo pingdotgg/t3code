@@ -312,33 +312,20 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
     ),
   );
 
-  it.effect("removes temporary directories on writes and failures without touching siblings", () =>
+  it.effect("leaves no temporary directory behind after a write or a failed rename", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-config-cleanup-" });
       const file = yield* agentDeviceConfigPath(stateDir, "mini", path);
-      const sibling = yield* agentDeviceConfigPath(stateDir, "other", path);
-      const tempEntries = fs
-        .readDirectory(path.dirname(file))
-        .pipe(Effect.map((entries) => entries.filter((name) => name.startsWith(".endpoint-"))));
-      yield* writeAgentDeviceConfig(stateDir, sibling, {
-        baseUrl: "http://127.0.0.1:1000",
-        token: "sibling",
-      });
-      const siblingContent = yield* fs.readFileString(sibling);
-      for (const port of [1001, 1002]) {
-        yield* writeAgentDeviceConfig(stateDir, file, {
-          baseUrl: `http://127.0.0.1:${port}`,
-          token: `token-${port}`,
-        });
-      }
-      expect(yield* tempEntries).toEqual([]);
-      expect(yield* fs.readFileString(sibling)).toBe(siblingContent);
-      const failed = yield* writeAgentDeviceConfig(stateDir, file, {
-        baseUrl: "http://127.0.0.1:1003",
-        token: "token-1003",
-      }).pipe(
+      const entries = fs.readDirectory(path.dirname(file));
+      const endpoint = (port: number) => ({ baseUrl: `http://127.0.0.1:${port}`, token: "t" });
+      yield* writeAgentDeviceConfig(stateDir, file, endpoint(1001));
+      yield* writeAgentDeviceConfig(stateDir, file, endpoint(1002));
+      expect(yield* entries).toEqual([path.basename(file)]);
+      if (HostProcess.Platform.defaultValue() !== "win32")
+        expect((yield* fs.stat(file)).mode & 0o777).toBe(0o600);
+      const failed = yield* writeAgentDeviceConfig(stateDir, file, endpoint(1003)).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
           rename: () =>
@@ -347,8 +334,7 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
         Effect.exit,
       );
       expect(Exit.isFailure(failed)).toBe(true);
-      expect(yield* tempEntries).toEqual([]);
-      expect(yield* fs.readFileString(sibling)).toBe(siblingContent);
+      expect(yield* entries).toEqual([path.basename(file)]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

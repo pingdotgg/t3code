@@ -66,7 +66,6 @@ export const writeAgentDeviceConfig = Effect.fn("AgentDeviceTarget.writeConfig")
       Effect.gen(function* () {
         const temporary = path.join(tempDir, "config.tmp");
         yield* fs.writeFileString(temporary, content, { mode: 0o600 });
-        yield* fs.chmod(temporary, 0o600);
         yield* fs.rename(temporary, file);
       }),
     (tempDir) => fs.remove(tempDir, { recursive: true, force: true }).pipe(Effect.ignore),
