@@ -69,6 +69,25 @@ describe("GitHub change request URLs", () => {
   });
 });
 
+describe("GitHub commit URLs", () => {
+  const parseCommit = (url: string) => definition.parseCommitUrl(new URL(url), false);
+
+  it("reads pull request changes commit URLs and rejects ranges or files paths", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    expect(parseCommit(`https://github.com/t3tools/t3code/pull/42/changes/${sha}`)).toEqual({
+      host: "github.com",
+      repository: "t3tools/t3code",
+      sha,
+    });
+    for (const url of [
+      `https://github.com/t3tools/t3code/pull/42/changes/${sha}..${sha}`,
+      `https://github.com/t3tools/t3code/pull/42/files/${sha}`,
+    ]) {
+      expect(parseCommit(url), url).toBeNull();
+    }
+  });
+});
+
 describe("GitHub CLI commands", () => {
   it("recognizes shell pull request creates, including gh's `new` alias", () => {
     for (const command of ["gh pr create --fill", "gh pr new --fill"]) {
