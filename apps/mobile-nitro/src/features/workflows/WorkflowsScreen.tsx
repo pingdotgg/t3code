@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import {
   defaultWorkflowListTab,
   groupWorkflowRuns,
@@ -34,12 +35,7 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import {
-  timeAgo,
-  WorkflowChip,
-  workflowQueryError,
-  workflowToneColor,
-} from "./WorkflowStepCard.tsx";
+import { WorkflowChip, workflowQueryError, workflowToneColor } from "./WorkflowStepCard.tsx";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject.tsx";
 
 const TABS = [
@@ -174,7 +170,7 @@ function RunRow(props: {
             {workflowRunNow(props.node, m)}
           </Text>
           <Text fontSize={12} color={theme.muted}>
-            {timeAgo(run.updatedAt, m)}
+            {formatCompactRelativeTime(run.updatedAt, m)}
           </Text>
         </View>
       </Pressable>
