@@ -1,6 +1,7 @@
-// oxlint-disable effecttsgo/node-builtin-import -- This macOS platform boundary spawns the native modifier-key poller with Node.
+// oxlint-disable effecttsgo/node-builtin-import -- This macOS platform boundary spawns the native modifier-key helper with Node.
 
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 
 import type { SnapShotModifier } from "@t3tools/contracts";
 
@@ -14,7 +15,7 @@ const MAC_MODIFIER_PAIR_DEVICE_MASKS: Record<SnapShotModifier, readonly [number,
 // CoreGraphics registers osascript as a foreground app; go background-only first to avoid a Dock tile.
 // A key typed since the pair was last fully up means the overlap came from typing (rolled Shifts
 // for consecutive capitals, or a lost key-up), not a deliberate press, so it does not trigger.
-const POLLER_SCRIPT = `
+const FALLBACK_POLLER_SCRIPT = `
 ObjC.import("AppKit");
 $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyProhibited);
 ObjC.import("CoreGraphics");
@@ -38,17 +39,33 @@ function run(argv) {
   return "orphaned";
 }`;
 
+function hasExecutable(filePath: string): boolean {
+  try {
+    NodeFS.accessSync(filePath, NodeFS.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function startMacModifierPairShortcutProcess(
   modifier: SnapShotModifier,
   onTrigger: () => void,
   onFailure: (error: Error) => void,
+  helperPath: string,
 ): Promise<() => void> {
   const [left, right] = MAC_MODIFIER_PAIR_DEVICE_MASKS[modifier];
-  const poller = NodeChildProcess.spawn(
-    "/usr/bin/osascript",
-    ["-l", "JavaScript", "-e", POLLER_SCRIPT, String(left), String(right)],
-    { stdio: ["ignore", "ignore", "pipe"] },
-  );
+  const useNative = hasExecutable(helperPath);
+  const child = useNative
+    ? NodeChildProcess.spawn(helperPath, [String(left), String(right)], {
+        stdio: ["ignore", "pipe", "ignore"],
+      })
+    : NodeChildProcess.spawn(
+        "/usr/bin/osascript",
+        ["-l", "JavaScript", "-e", FALLBACK_POLLER_SCRIPT, String(left), String(right)],
+        { stdio: ["ignore", "ignore", "pipe"] },
+      );
+  const output = useNative ? child.stdout : child.stderr;
 
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -57,7 +74,7 @@ export function startMacModifierPairShortcutProcess(
     const stop = () => {
       if (stopped) return;
       stopped = true;
-      poller.kill();
+      child.kill();
     };
     const fail = (error: Error) => {
       if (stopped) return;
@@ -71,7 +88,12 @@ export function startMacModifierPairShortcutProcess(
       reject(error);
     };
 
-    poller.stderr.on("data", (chunk: Buffer) => {
+    if (!output) {
+      fail(new Error("Snapshot shortcut helper output stream was unavailable"));
+      return;
+    }
+
+    output.on("data", (chunk: Buffer) => {
       buffered += chunk.toString();
       const lines = buffered.split("\n");
       buffered = lines.pop() ?? "";
@@ -88,10 +110,10 @@ export function startMacModifierPairShortcutProcess(
         } catch {}
       }
     });
-    poller.once("error", (error) => {
+    child.once("error", (error) => {
       fail(error);
     });
-    poller.once("exit", (code) => {
+    child.once("exit", (code) => {
       fail(new Error(`Snapshot shortcut helper exited with code ${code}`));
     });
   });
