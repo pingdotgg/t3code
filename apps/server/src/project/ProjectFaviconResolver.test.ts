@@ -322,7 +322,7 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
         yield* writeTextFile(
           jsxCwd,
           "app/root.tsx",
-          '<link rel="shortcut&Tab;icon" href="/brand/other.svg" /><link rel="icon" href="/brand/a&amp-b.svg" />',
+          '<head><link rel="shortcut&Tab;icon" href="/brand/other.svg" /><link rel="icon" href="/brand/a&amp-b.svg" /></head>',
         );
         yield* writeTextFile(jsxCwd, "public/brand/other.svg", "<svg>other</svg>");
         yield* writeTextFile(jsxCwd, "public/brand/a&amp-b.svg", "<svg>brand</svg>");
@@ -360,7 +360,7 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
       }),
     );
 
-    it.effect("treats HTML comment markers as text in TSX routes but ignores them in HTML", () =>
+    it.effect("reads only JSX link tags in TSX routes and skips HTML comments in HTML", () =>
       Effect.gen(function* () {
         const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
         const path = yield* Path.Path;
@@ -370,9 +370,11 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
           tsxCwd,
           "src/routes/__root.tsx",
           `const open = "<!--";
+const snippet = '<link rel="icon" href="/old.svg" />';
 export const Head = () => <head><link rel="icon" href="/brand/logo.svg" /></head>;
 const close = "-->";`,
         );
+        yield* writeTextFile(tsxCwd, "public/old.svg", "<svg>old</svg>");
         yield* writeTextFile(tsxCwd, "public/brand/logo.svg", "<svg>brand</svg>");
         expect(yield* resolver.resolvePath(tsxCwd)).toBe(
           path.join(tsxCwd, "public", "brand", "logo.svg"),

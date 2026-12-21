@@ -99,7 +99,7 @@ const HTML_LINK_RE = new RegExp(
   String.raw`<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)|${LINK_TAG_SOURCE}`,
   "gi",
 );
-const JSX_LINK_RE = new RegExp(LINK_TAG_SOURCE, "gi");
+const JSX_LINK_RE = new RegExp(LINK_TAG_SOURCE, "iy");
 // `rel` is an unordered, whitespace-separated token list; any `icon` token marks an icon link.
 const ICON_REL_VALUE = String.raw`(?:"(?:[^"]*[\t\n\f\r ])?icon(?=[\t\n\f\r "])|'(?:[^']*[\t\n\f\r ])?icon(?=[\t\n\f\r ']))`;
 // HTML attribute syntax: a name, then an optional double-quoted, single-quoted, or unquoted value.
@@ -253,12 +253,15 @@ function regexLiteralEnd(source: string, start: number): number {
   return -1;
 }
 
-// Replaces JS and JSX comments with a space, so a commented-out icon is not read as declared.
+// Replaces JS and JSX comments with a space, so a commented-out icon is not read as declared, and
+// records where each JSX opening tag starts in that text, so a `<link>` inside a string is not.
 // `//` and `/*` are ordinary text inside strings, templates, regex literals and JSX text, so the
 // scan tracks those; a `/` or `<` is a regex or JSX opener only where an expression can start.
-function maskJsComments(source: string): string {
+function maskJsComments(source: string): { text: string; jsxTagStarts: Array<number> } {
   const kept: Array<string> = [];
+  const jsxTagStarts: Array<number> = [];
   let keptUntil = 0;
+  let removed = 0;
   let index = 0;
   let expressionNext = true;
   let lastWord: string | undefined;
@@ -277,7 +280,9 @@ function maskJsComments(source: string): string {
     if (source[index] !== "/" || (next !== "/" && next !== "*")) return false;
     const close = next === "/" ? source.indexOf("\n", index) : source.indexOf("*/", index + 2);
     kept.push(source.slice(keptUntil, index), " ");
-    index = keptUntil = close === -1 ? source.length : next === "/" ? close : close + 2;
+    const end = close === -1 ? source.length : next === "/" ? close : close + 2;
+    removed += end - index - 1;
+    index = keptUntil = end;
     return true;
   };
 
@@ -300,6 +305,7 @@ function maskJsComments(source: string): string {
         openExpression();
       } else if (char === "<") {
         const closing = source[index + 1] === "/";
+        if (!closing) jsxTagStarts.push(index - removed);
         stack.push({ kind: "tag", closing });
         if (closing) index++;
       }
@@ -351,6 +357,7 @@ function maskJsComments(source: string): string {
       if (char === "`") {
         stack.push({ kind: "template" });
       } else if (char === "<" && expressionNext && JSX_OPEN_RE.test(source)) {
+        jsxTagStarts.push(index - removed);
         stack.push({ kind: "tag", closing: false });
       } else if (char === "}" && frame.closesOnBrace && frame.depth === 0) {
         stack.pop();
@@ -368,13 +375,25 @@ function maskJsComments(source: string): string {
     }
   }
   kept.push(source.slice(keptUntil));
-  return kept.join("");
+  return { text: kept.join(""), jsxTagStarts };
+}
+
+function* jsxLinkTags(text: string, tagStarts: ReadonlyArray<number>): Generator<string> {
+  for (const start of tagStarts) {
+    JSX_LINK_RE.lastIndex = start;
+    const tag = JSX_LINK_RE.exec(text)?.[0];
+    if (tag !== undefined) yield tag;
+  }
 }
 
 function* extractIconHrefs(text: string, html: boolean): Generator<string> {
-  const source = html ? text : maskJsComments(text);
-  for (const [tag] of source.matchAll(html ? HTML_LINK_RE : JSX_LINK_RE)) {
-    if (html && tag.startsWith("<!--")) continue;
+  const scanned = html ? undefined : maskJsComments(text);
+  const source = scanned?.text ?? text;
+  const tags = scanned
+    ? jsxLinkTags(scanned.text, scanned.jsxTagStarts)
+    : Array.from(text.matchAll(HTML_LINK_RE), ([tag]) => tag);
+  for (const tag of tags) {
+    if (tag.startsWith("<!--")) continue;
     const attributes = new Map<string, { value: string; quoted: boolean }>();
     for (const [, name, doubleQuoted, singleQuoted, unquoted] of tag
       .slice("<link".length)
