@@ -225,11 +225,14 @@ function prettyJsonText(text: string): string {
   if (whole !== undefined) {
     return hasLossyJson(trimmed) ? text : JSON.stringify(whole, null, 2);
   }
-  const lines = trimmed.split("\n").filter((line) => line.trim());
-  const documents = lines.map((line) => parseJson(line.trim()));
-  if (documents.some((document) => document === undefined) || hasLossyJson(trimmed)) {
-    return text;
+  const documents: unknown[] = [];
+  for (const line of trimmed.split("\n")) {
+    if (!line.trim()) continue;
+    const document = parseJson(line.trim());
+    if (document === undefined) return text;
+    documents.push(document);
   }
+  if (hasLossyJson(trimmed)) return text;
   return documents.map((document) => JSON.stringify(document, null, 2)).join("\n\n");
 }
 
@@ -288,7 +291,13 @@ export function toolCallLines(input: {
             typeof value === "string" && value !== ""
               ? value
               : (JSON.stringify(value) ?? String(value)),
-          inlineJson: value === null || typeof value === "boolean" || typeof value === "number",
+          inlineJson:
+            value === null ||
+            typeof value === "boolean" ||
+            typeof value === "number" ||
+            (key === "include" &&
+              Array.isArray(value) &&
+              value.every((item) => typeof item === "string")),
         },
       ];
     });

@@ -286,6 +286,31 @@ describe("AttachmentUpload", () => {
         ok: false,
         status: 400,
       });
+
+      // An upload finishing while free disk space is sampled still counts against the sample.
+      const sampling = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const paused = yield* storeAttachmentUpload(
+        yield* largeClaims("paused.mp4"),
+        Stream.die("A refused upload must not be read."),
+      ).pipe(
+        Effect.provideService(FreeDiskBytes, () =>
+          Deferred.succeed(sampling, undefined).pipe(
+            Effect.andThen(Deferred.await(resume)),
+            Effect.as(freeDiskBytes),
+          ),
+        ),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(sampling);
+      expect(
+        yield* storeAttachmentUpload(
+          yield* largeClaims("racing.mp4"),
+          Stream.make(new Uint8Array(1)),
+        ),
+      ).toMatchObject({ ok: false, status: 400 });
+      yield* Deferred.succeed(resume, undefined);
+      expect(yield* Fiber.join(paused)).toMatchObject({ ok: false, status: 507 });
       expect(yield* fileSystem.readDirectory(config.attachmentsDir)).toEqual([]);
     }).pipe(
       Effect.provideService(FreeDiskBytes, () => Effect.succeed(freeDiskBytes)),
