@@ -1,6 +1,6 @@
 import type { ExpoConfig } from "expo/config";
 
-import { brandText, INSTALL_IDENTITY, MOBILE_IDENTITY } from "@t3tools/shared/installIdentity";
+import { brandText, MOBILE_IDENTITY } from "@t3tools/shared/installIdentity";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
@@ -113,12 +113,12 @@ function resolveAppVariant(value: string | undefined): AppVariant {
   }
 }
 
-// ── TruHub identity (fork): overlays upstream's VARIANT_CONFIG and `config` so merges stay easy.
+// ── The Hub identity (fork): overlays upstream's VARIANT_CONFIG and `config` so merges stay easy.
 // Extension and App Group IDs derive from the bundle ID. Builds run in TruSphere, not EAS: no
 // Expo owner or project, no OTA updates. Push config (APNs, google-services.json) is injected
 // at build time; nothing secret lives here.
 const TRUCODE_APPLE_TEAM_ID = "KB5THR54XV";
-// TruHub icons: the Truly Free mark on a hub tile. Rendered by scripts/export-truhub-icons.mjs.
+// The Hub icons: the Truly Free mark on a hub tile. Rendered by scripts/export-truhub-icons.mjs.
 const truHubAssets = (
   upstream: (typeof VARIANT_CONFIG)[AppVariant]["assets"],
   tile: "production" | "preview",
@@ -174,12 +174,7 @@ function withTruCodeVariant(upstream: (typeof VARIANT_CONFIG)[AppVariant]) {
 
 /** Copy the OS shows from the config (permission prompts, widget descriptions). */
 function brandNativeCopy<T>(value: T): T {
-  // The phone app keeps its store name, so its prompts name it rather than the desktop app.
-  if (typeof value === "string")
-    return brandText(value).replaceAll(
-      INSTALL_IDENTITY.productName,
-      MOBILE_IDENTITY.productName,
-    ) as T;
+  if (typeof value === "string") return brandText(value) as T;
   if (Array.isArray(value)) return value.map(brandNativeCopy) as T;
   if (
     value !== null &&
@@ -212,10 +207,10 @@ function withTruCodeIdentity(upstream: ExpoConfig): ExpoConfig {
     extra: { ...upstream.extra, eas },
   });
 }
-// ── end TruHub identity ────────────────────────────────────────────────────────────────────
+// ── end The Hub identity ────────────────────────────────────────────────────────────────────
 
 const variant = withTruCodeVariant(VARIANT_CONFIG[APP_VARIANT]);
-// TruHub's own scheme per variant, for TruSphere's code-only sign-in return
+// The Hub's own scheme per variant, for TruSphere's code-only sign-in return
 // (`<scheme>://auth/trusphere-return?code=&state=`). Upstream's stays first: native code reads it.
 const TRUCODE_SCHEME = {
   development: MOBILE_IDENTITY.devUrlScheme,

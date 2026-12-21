@@ -46,9 +46,9 @@ export const LEGACY_INSTALL_IDENTITY = {
 /** Schemes whose links the desktop app opens: The Hub's and the legacy one. */
 export const APP_LINK_SCHEMES = [INSTALL_IDENTITY.urlScheme, LEGACY_INSTALL_IDENTITY.urlScheme];
 
-/** The phone app shipped to the stores as TruHub first; its store ids and scheme are permanent. */
+/** The phone app is The Hub too; it shipped to the stores as TruHub first, so its store ids and scheme are permanent. */
 export const MOBILE_IDENTITY = {
-  productName: "TruHub",
+  productName: "The Hub",
   appId: "com.trulyfree.truhub",
   urlScheme: LEGACY_INSTALL_IDENTITY.urlScheme,
   devUrlScheme: LEGACY_INSTALL_IDENTITY.devUrlScheme,

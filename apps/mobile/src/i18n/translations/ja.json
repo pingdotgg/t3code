@@ -1239,6 +1239,7 @@
   "90e97e0989724756": "Confidential",
   "9bbe808997205857": "Messaging",
   "c1313596bf193018": "Messaging isn't set up here",
+  "d4ede03ac2e46b2a": "Connect to a computer running The Hub that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
   "4cc2660f46ce0482": "Messaging is unavailable",
   "d9fb135d348fb75b": "Couldn't start the conversation.",
   "00b9eb5bde360a7a": "New message",
@@ -14115,7 +14116,6 @@
     ["title"],
     "」を選びます。"
   ],
-  "3048db76201decac": "Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
   "1d39176684bf17b3": "スキルの指示を挿入できませんでした。読み取り可能な完全なローカルスキルファイルを選択してください。",
   "184a922d82984a2b": "このスキルの指示を挿入すると、メッセージが長すぎて送信できなくなります。下書きを短くするか、短いスキルを選んでください。",
   "0a0aefcbfebac904": [["hop"], " · 失敗"],

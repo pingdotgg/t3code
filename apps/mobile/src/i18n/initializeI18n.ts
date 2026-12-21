@@ -1,3 +1,4 @@
+import { brandText } from "@t3tools/shared/installIdentity";
 import { initializeGT } from "gt-react-native";
 
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
@@ -18,8 +19,20 @@ const CATALOGS: Readonly<Record<string, () => unknown>> = {
   sv: () => require("./translations/sv.json"),
 };
 
+// Translations name upstream's product like their English source, which the build renames.
+function brandCatalog(catalog: unknown): unknown {
+  if (typeof catalog === "string") return brandText(catalog);
+  if (Array.isArray(catalog)) return catalog.map(brandCatalog);
+  if (catalog !== null && typeof catalog === "object") {
+    return Object.fromEntries(
+      Object.entries(catalog).map(([key, entry]) => [key, brandCatalog(entry)]),
+    );
+  }
+  return catalog;
+}
+
 initializeGT({
   defaultLocale: DEFAULT_LOCALE,
   locales: [...SUPPORTED_LOCALES],
-  loadTranslations: async (locale: string) => CATALOGS[locale]?.() ?? {},
+  loadTranslations: async (locale: string) => brandCatalog(CATALOGS[locale]?.() ?? {}) as object,
 });

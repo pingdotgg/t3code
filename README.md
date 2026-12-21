@@ -48,7 +48,7 @@ The Hub merges [pingdotgg/t3code](https://github.com/pingdotgg/t3code) every day
 
 ## Trademarks
 
-The MIT license covers the source code only. It grants no rights to T3 Tools, Inc.'s trademarks, including the T3 Code and T3 Connect names, the T3 wordmark, logos and app icons. This fork replaces them with its own: the product is The Hub, the phone app is TruHub, and the icon is the Truly Free mark. References to T3 Code in this repository are factual attribution. Upstream's policy is in [TRADEMARK.md](./TRADEMARK.md).
+The MIT license covers the source code only. It grants no rights to T3 Tools, Inc.'s trademarks, including the T3 Code and T3 Connect names, the T3 wordmark, logos and app icons. This fork replaces them with its own: the product is The Hub, the phone app is The Hub too, and the icon is the Truly Free mark. References to T3 Code in this repository are factual attribution. Upstream's policy is in [TRADEMARK.md](./TRADEMARK.md).
 
 ## License
 
