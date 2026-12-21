@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfigFixtures from "../ServerConfig.test-fixtures.ts";
-import { projection } from "../ThreadProjection.test-fixtures.ts";
+import { projection } from "../../../testkit/fixtures/Timeline.ts";
 import { make, makeQueryStore } from "./cacheStore.ts";
 
 const OWN_DATABASE = "t3code:web-effect:connection-cache";

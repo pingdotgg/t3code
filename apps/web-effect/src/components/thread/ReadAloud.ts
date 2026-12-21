@@ -13,6 +13,7 @@ import { AsyncResult } from "effect/reactivity";
 import type { ThreadRow } from "../../domain/thread/timeline.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { MarkdownHostPaths } from "../../lib/markdown/serverOrigin.ts";
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { LiveReadAloudAway, LiveReadAloudState } from "../../queries/LiveReadAloud.ts";
 import { ReadAloud, type ReadAloudController } from "../../services/ReadAloud.ts";
@@ -63,14 +64,20 @@ const ReadAloudButtonMessage = UiSchema.TaggedEnum({
 });
 
 class ToggleReadAloud extends Command.Service<ToggleReadAloud>()("t3/readAloud/ToggleReadAloud", {
-  args: { id: Schema.String, text: Schema.String, settings: ReadAloudSettings },
+  args: {
+    id: Schema.String,
+    text: Schema.String,
+    settings: ReadAloudSettings,
+    /** The reply's host's `windowsDrivePaths` capability, which decides what reads as a file. */
+    windowsDrivePaths: Schema.optional(Schema.Boolean),
+  },
   success: ReadAloudButtonMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const { controller } = yield* ReadAloud;
-      return ({ id, text, settings }) =>
-        Effect.promise(() => controller.toggle(id, text, settings)).pipe(
+      return ({ id, text, settings, windowsDrivePaths }) =>
+        Effect.promise(() => controller.toggle(id, text, settings, { windowsDrivePaths })).pipe(
           Effect.map(() =>
             ReadAloudButtonMessage.FinishedReadAloud({ error: readingError(controller, id) }),
           ),
@@ -88,7 +95,8 @@ export const ReadAloudButton = Html.component({
   props: Schema.Struct({ id: Schema.String, text: Schema.String }),
   model: Schema.Null,
   message: ReadAloudButtonMessage,
-  reads: { i18n: I18n },
+  // The thread's host, whose `windowsDrivePaths` decides which prose paths read as file chips.
+  reads: { i18n: I18n, hostPaths: { owner: MarkdownHostPaths, optional: true } },
   queries: {
     settings: { query: LiveClientSettings, args: () => ({}) },
     state: { query: LiveReadAloudState, args: () => ({}) },
@@ -102,7 +110,14 @@ export const ReadAloudButton = Html.component({
         const settings = settingsOf($.queries.settings);
         return settings === null
           ? $
-          : $.run(ToggleReadAloud.make({ id: $.props.id, text: $.props.text, settings }));
+          : $.run(
+              ToggleReadAloud.make({
+                id: $.props.id,
+                text: $.props.text,
+                settings,
+                windowsDrivePaths: $.reads.hostPaths?.windowsDrivePaths ?? undefined,
+              }),
+            );
       },
       FinishedReadAloud: ($, { error }) =>
         error === null

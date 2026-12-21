@@ -24,7 +24,7 @@ import { FitDetailsDensity } from "./details/detailsDensity.ts";
 import { resolveThreadDetailsVisibility, setThreadDetailsItem } from "./details/items.ts";
 import { deriveThreadRelations } from "../../domain/thread/detailsData.ts";
 import { hiddenThreadIds } from "../../domain/thread/subagentsOverview.ts";
-import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
+import * as Projection from "../../../testkit/fixtures/Timeline.ts";
 import {
   ThreadDetailsCard,
   ThreadDetailsCardEvents,

@@ -153,7 +153,7 @@ export const BinaryPreviewMessage = UiSchema.TaggedEnum({
   PressedBack: {},
   OpenedFolder: { path: Schema.String },
   OpenedEntry: { path: Schema.String, entryPath: Schema.String },
-  ScrolledArchiveList: { top: Schema.Number },
+  ScrolledArchiveList: { top: Schema.Number, folder: Schema.String },
   PickedTable: { name: Schema.String },
   PressedPreviousRows: {},
   PressedNextRows: {},
@@ -163,10 +163,11 @@ export const BinaryPreviewMessage = UiSchema.TaggedEnum({
 type BinaryPreviewMessage = typeof BinaryPreviewMessage.Type;
 
 // Puts a remounted archive list back where a file was opened from, reporting the position on
-// each row press since the list is gone by the time the file shows.
+// each row press since the list is gone by the time the file shows. Each folder mounts its own
+// list, which starts at `top`; a report from a folder already left is dropped.
 export const RestoreArchiveScroll = Mount.makeStream(
   "RestoreArchiveScroll",
-  { args: { top: Schema.Number } },
+  { args: { top: Schema.Number, folder: Schema.String } },
   (node: HTMLDivElement, initial) =>
     Stream.callback<number>((queue) =>
       Effect.acquireRelease(
@@ -515,17 +516,41 @@ interface FolderRow {
   link?: string | undefined;
 }
 
-/** The current folder's rows, with directories summing their contents' sizes, as apps/web. */
+const folderRowCaches = new WeakMap<
+  ReadonlyArray<ArchiveEntry>,
+  {
+    readonly names: ReadonlyArray<string>;
+    readonly byFolder: Map<string, ReadonlyArray<FolderRow>>;
+  }
+>();
+
+/**
+ * The current folder's rows, with directories summing their contents' sizes, as apps/web. The
+ * view asks on every render, so each archive keeps its normalized names and each folder's rows.
+ */
 function folderRows(entries: ReadonlyArray<ArchiveEntry>, folder: string) {
+  let cache = folderRowCaches.get(entries);
+  if (cache === undefined) {
+    cache = {
+      names: entries.map((item) =>
+        (item.directory ? `${item.path}/` : item.path)
+          .split("/")
+          .filter(
+            (segment, index, segments) =>
+              segment && (segment !== "." || index === segments.length - 1),
+          )
+          .join("/"),
+      ),
+      byFolder: new Map(),
+    };
+    folderRowCaches.set(entries, cache);
+  }
+  const cached = cache.byFolder.get(folder);
+  if (cached !== undefined) return cached;
   const children = new Map<string, FolderRow>();
-  for (const item of entries) {
-    const memberPath = item.directory ? `${item.path}/` : item.path;
-    const name = memberPath
-      .split("/")
-      .filter(
-        (segment, index, segments) => segment && (segment !== "." || index === segments.length - 1),
-      )
-      .join("/");
+  for (let index = 0; index < entries.length; index++) {
+    const item = entries[index]!;
+    const name = cache.names[index]!;
     if (!name.startsWith(folder)) continue;
     const rest = name.slice(folder.length);
     if (!rest) continue;
@@ -549,7 +574,9 @@ function folderRows(entries: ReadonlyArray<ArchiveEntry>, folder: string) {
       });
     }
   }
-  return [...children.values()].sort(compareRows);
+  const rows = [...children.values()].sort(compareRows);
+  cache.byFolder.set(folder, rows);
+  return rows;
 }
 
 export const BinaryPreviewNoDeps = Html.component({
@@ -593,11 +620,12 @@ export const BinaryPreviewNoDeps = Html.component({
             CloseBinaryEntry.make(),
             ...reachesRoot,
           )
-        : $.evolve({ error: null, entry: null, folder }).run(...reachesRoot);
+        : $.evolve({ error: null, entry: null, folder, archiveScrollTop: 0 }).run(...reachesRoot);
     },
-    ScrolledArchiveList: ($, { top }) => $.evolve({ archiveScrollTop: top }),
+    ScrolledArchiveList: ($, { top, folder }) =>
+      folder === $.model.folder ? $.evolve({ archiveScrollTop: top }) : $,
     OpenedFolder: ($, { path }) =>
-      $.evolve({ folder: `${path}/` }).run(focusArchive(ArchiveBackRef)),
+      $.evolve({ folder: `${path}/`, archiveScrollTop: 0 }).run(focusArchive(ArchiveBackRef)),
     OpenedEntry: ($, { path, entryPath }) => {
       const entry = send({ type: "entry", path: entryPath });
       return $.evolve({ selectedPath: path, entry: null, ...entry.model }).run(
@@ -811,10 +839,13 @@ export const BinaryPreviewNoDeps = Html.component({
 
     const archiveTable = (entries: ReadonlyArray<FolderRow>) =>
       h.div
+        .key(`list:${model.folder}`)
         .ref(ArchiveListRef)
         .onMount(
-          RestoreArchiveScroll({ top: model.archiveScrollTop }).pipe(
-            Mount.map((top: number) => BinaryPreviewMessage.ScrolledArchiveList({ top })),
+          RestoreArchiveScroll({ top: model.archiveScrollTop, folder: model.folder }).pipe(
+            Mount.map((top: number) =>
+              BinaryPreviewMessage.ScrolledArchiveList({ top, folder: model.folder }),
+            ),
           ),
         )
         .attr("tabindex", "-1")

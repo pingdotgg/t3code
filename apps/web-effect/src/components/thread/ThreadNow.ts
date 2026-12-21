@@ -370,6 +370,8 @@ const BackgroundWorkLineProps = Schema.Struct({
   forUser: Schema.optional(Schema.Boolean),
   /** Subagents waiting on the user, whose Details rows offer their question instead. */
   childInputs: Schema.optional(Schema.Array(ChildThreadInput)),
+  /** Drawn in a thread pop-out, which has no side panel to open a linked thread in. */
+  inPopout: Schema.optional(Schema.Boolean),
 });
 
 /** apps/web's Stop on the work line: interrupts the thread, which ends its background work. */
@@ -1015,7 +1017,10 @@ export const BackgroundWorkLine = Html.component({
         );
         return $.run(
           ...nativeMenu(
-            sideThreadMenuItems(messagesFor($.reads.i18n.locale), open.mode === "linked"),
+            sideThreadMenuItems(
+              messagesFor($.reads.i18n.locale),
+              open.mode === "linked" && $.props.inPopout !== true,
+            ),
             { x, y },
             (picked) => {
               const intent = pickedSideThreadPlace(picked);
@@ -1313,6 +1318,8 @@ const ThreadNowProps = Schema.Struct({
   childInputs: Schema.Array(ChildThreadInput),
   /** The thread itself waits on the user, which its children's questions then wait behind. */
   awaitingUser: Schema.Boolean,
+  /** Drawn in a thread pop-out, which has no side panel to open a linked thread in. */
+  inPopout: Schema.optional(Schema.Boolean),
 });
 
 type NowH = Html.H<ThreadNowMessage>;
@@ -1496,7 +1503,12 @@ export const ThreadNow = Html.component({
         goal === null
           ? null
           : (() => {
-              const presentation = presentProviderGoal(goal, h.props.working, m);
+              const presentation = presentProviderGoal(
+                goal,
+                h.props.working,
+                m,
+                h.reads.i18n.locale,
+              );
               const controls = providerGoalControls({
                 goal,
                 driver: h.props.driver,
@@ -1569,6 +1581,7 @@ export const ThreadNow = Html.component({
             hidden: stop?.state === "stopping",
             forUser,
             childInputs: h.props.childInputs,
+            ...(h.props.inPopout === true ? { inPopout: true } : {}),
           },
           onEmit: (event) => {
             switch (event._tag) {

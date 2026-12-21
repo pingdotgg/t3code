@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { View } from "effect/ui";
 import { textDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
@@ -15,7 +16,6 @@ import {
   Users,
 } from "lucide";
 
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import {
   Button,
   LucideIcon,
@@ -148,7 +148,7 @@ export function PullRequestDetailGhost<M>(
                         m(
                           msg({
                             context: "followed by a relative time such as 5m ago or just now",
-                          })`updated ${{ time: formatRelativeTimeLabel(seed.updatedAt, nowMs, m) }}`,
+                          })`updated ${{ time: formatRelativeTimeLabel(seed.updatedAt, m, nowMs) }}`,
                         ),
                       ),
                 ),

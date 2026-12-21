@@ -16,7 +16,7 @@ import { Locator } from "effect/ui/testing";
 
 import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
 import { item, projection } from "../../domain/thread/timeline.test-fixtures.ts";
-import type { TurnItemFields } from "../../services/ThreadProjection.test-fixtures.ts";
+import type { TurnItemFields } from "../../../testkit/fixtures/Timeline.ts";
 import { MountFileReadHighlight } from "../../lib/fileReadHighlight.ts";
 import { MountThoughtPreview } from "../../lib/markdown/thoughtPreview.ts";
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";

@@ -1,7 +1,6 @@
 import {
   EnvironmentId,
   ProjectId,
-  OrchestrationV2DispatchCommandError,
   ProviderUploadFeedbackError,
   WS_METHODS,
   ProviderInstanceId,
@@ -52,6 +51,7 @@ import {
   provider,
   replay,
   thread,
+  refusal,
 } from "../testkit/FakeServer.ts";
 
 import {
@@ -1174,13 +1174,7 @@ it.effect("a side chat its message never reached is dropped, as apps/web", () =>
       playComposer({
         dispatch: (command) =>
           command.type === "message.dispatch"
-            ? Effect.fail(
-                new OrchestrationV2DispatchCommandError({
-                  commandId: command.commandId,
-                  commandType: command.type,
-                  message: "offline",
-                }),
-              )
+            ? Effect.fail(refusal(command, "offline"))
             : Effect.void,
       }),
     ),
@@ -1236,17 +1230,7 @@ it.effect(
       Effect.provide(
         playComposer({
           dispatch: (command) =>
-            Deferred.await(refused).pipe(
-              Effect.andThen(
-                Effect.fail(
-                  new OrchestrationV2DispatchCommandError({
-                    commandId: command.commandId,
-                    commandType: command.type,
-                    message: "offline",
-                  }),
-                ),
-              ),
-            ),
+            Deferred.await(refused).pipe(Effect.andThen(Effect.fail(refusal(command, "offline")))),
         }),
       ),
     );
@@ -1276,30 +1260,104 @@ it.effect("a side chat fork whose reply a reconnect lost is resent once with the
   }).pipe(
     Effect.provide(
       playComposer({
-        losesReply: (command, attempt) => command.type === "thread.fork" && attempt === 1,
+        drops: (command, attempt) =>
+          command.type === "thread.fork" && attempt === 1 ? "reply" : undefined,
       }),
     ),
   ),
 );
 
-it.effect("a side chat question whose reply was lost is resent until the server answers", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-    yield* play.mounted(MountPromptEditor, edited("/side Why did the build fail?"));
-    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    for (let round = 0; round < 4; round++) yield* reconnect;
-    yield* play.expect(HtmlLocator.label("Message")).toExist();
-    const sends = yield* sendsOf;
-    assert.lengthOf(sends, 4);
-    assert.strictEqual(new Set(sends.map((send) => send.commandId)).size, 1);
-    assert.isTrue(play.root.emitted.some((event) => event._tag === "StartedSideChat"));
-  }).pipe(
-    Effect.provide(
-      playComposer({
-        losesReply: (command, attempt) => command.type === "message.dispatch" && attempt <= 3,
-      }),
+const sideQuestion = "/side Why did the build fail?";
+const sideChatSends = Effect.map(PlayServers, (servers) =>
+  servers.primary
+    .messages()
+    .filter((message) => message.text === "Why did the build fail?")
+    .map((message) => message.threadId),
+);
+
+it.effect(
+  "a side chat question whose reply was lost is not resent; sending it again opens the side chat it reached [#59558]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited(sideQuestion));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      yield* reconnect;
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.strictEqual(yield* editorValue, sideQuestion);
+      assert.lengthOf(yield* sideChatSends, 1);
+
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      const [fork] = yield* forksOf;
+      assert.lengthOf(yield* forksOf, 1);
+      assert.deepStrictEqual(yield* sideChatSends, [fork!.targetThreadId]);
+      assert.deepStrictEqual(
+        play.root.emitted.filter((event) => event._tag === "StartedSideChat"),
+        [ComposerEvents.StartedSideChat({ threadId: fork!.targetThreadId })],
+      );
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          drops: (command, attempt) =>
+            command.type === "message.dispatch" && attempt === 1 ? "reply" : undefined,
+        }),
+      ),
     ),
-  ),
+);
+
+it.effect(
+  "a side chat question that may not have landed keeps its draft and asks before starting another [#59558]",
+  () => {
+    let sentOnce = false;
+    return Effect.gen(function* () {
+      const forget = HtmlLocator.role("button", { name: "Confirm" });
+      const keep = HtmlLocator.role("button", { name: "Cancel" });
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited(sideQuestion));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      yield* reconnect;
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+
+      // The server never got it, but nothing here can tell: sending again only asks.
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      yield* play.expect(Locator.text("Forget this send attempt?")).toExist();
+      yield* play
+        .expect(
+          Locator.text(
+            "Delivery is unconfirmed. The original message may still arrive.\n\nYour draft will stay here. If you forget this attempt, sending again starts a separate side chat.",
+          ),
+        )
+        .toExist();
+      assert.strictEqual(yield* editorValue, sideQuestion);
+      yield* play.click(keep);
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      yield* play.expect(Locator.text("Forget this send attempt?")).toExist();
+      assert.lengthOf(yield* forksOf, 1);
+      assert.lengthOf(yield* sideChatSends, 0);
+
+      // Forgotten, the same question starts a side chat of its own.
+      yield* play.click(forget);
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      const forks = yield* forksOf;
+      assert.lengthOf(forks, 2);
+      assert.notStrictEqual(forks[1]!.targetThreadId, forks[0]!.targetThreadId);
+      assert.deepStrictEqual(yield* sideChatSends, [forks[1]!.targetThreadId]);
+      assert.deepStrictEqual(
+        play.root.emitted.filter((event) => event._tag === "StartedSideChat"),
+        [ComposerEvents.StartedSideChat({ threadId: forks[1]!.targetThreadId })],
+      );
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          drops: (command) => {
+            if (command.type !== "message.dispatch" || sentOnce) return undefined;
+            sentOnce = true;
+            return "request";
+          },
+        }),
+      ),
+    );
+  },
 );
 
 it.effect.each([
@@ -1327,7 +1385,8 @@ it.effect.each([
     }).pipe(
       Effect.provide(
         playComposer({
-          losesReply: (command, attempt) => command.type === "message.dispatch" && attempt <= lost,
+          drops: (command, attempt) =>
+            command.type === "message.dispatch" && attempt <= lost ? "reply" : undefined,
         }),
       ),
     ),
@@ -1353,7 +1412,9 @@ it.effect("starting a side chat again after its fork was lost reuses that fork's
     assert.isTrue(play.root.emitted.some((event) => event._tag === "StartedSideChat"));
   }).pipe(
     Effect.provide(
-      playComposer({ losesReply: (command) => losing && command.type === "thread.fork" }),
+      playComposer({
+        drops: (command) => (losing && command.type === "thread.fork" ? "reply" : undefined),
+      }),
     ),
   );
 });
@@ -1369,7 +1430,11 @@ it.effect("a side chat started again after a reload reuses the fork it lost [#47
       return { forks: yield* forksOf, tab: yield* storedInTab };
     }).pipe(
       Effect.scoped,
-      Effect.provide(playComposer({ losesReply: (command) => command.type === "thread.fork" })),
+      Effect.provide(
+        playComposer({
+          drops: (command) => (command.type === "thread.fork" ? "reply" : undefined),
+        }),
+      ),
     );
     // Only the tab's session storage remembers the fork the reload lost track of.
     yield* Effect.gen(function* () {

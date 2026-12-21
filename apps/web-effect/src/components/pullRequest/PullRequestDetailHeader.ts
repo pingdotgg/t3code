@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import {
   type PullRequestAction,
   type PullRequestDetail,
@@ -8,6 +9,10 @@ import {
 import { localeOf } from "../../i18n/messages.ts";
 import { Html } from "effect/ui/html";
 import { textDirection } from "@t3tools/shared/textDirection";
+import {
+  allowedPullRequestUpdateMethods,
+  canPerformPullRequestAction,
+} from "@t3tools/client-runtime/pull-request-actions";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg, select, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -85,7 +90,6 @@ import {
   type DetailH,
   type DetailState,
 } from "./pullRequestDetailSchema.ts";
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
 
 /** The header Approve's inline confirm, armed apart from the other actions. */
 export const APPROVE_ARM_KEY = "approve-review";
@@ -980,9 +984,9 @@ function BaseBranch(h: DetailH, model: DetailState, detail: PullRequestDetail, m
           .children(label),
     });
   }
-  const offered = detail.capabilities.updateMethods ?? [];
-  const allowed = detail.viewerPermissions.updateMethods ?? [];
-  const methods = offered.filter((method) => allowed.includes(method));
+  const methods = canPerformPullRequestAction(detail, "update-branch")
+    ? allowedPullRequestUpdateMethods(detail)
+    : [];
   const baseBranch = detail.baseBranch;
   const summary =
     detail.behindBy === undefined
@@ -1526,7 +1530,7 @@ export function PullRequestDetailHeader(
                 m(
                   msg({
                     context: "followed by a relative time such as 5m ago or just now",
-                  })`updated ${{ time: formatRelativeTimeLabel(detail.updatedAt, nowMs, m) }}`,
+                  })`updated ${{ time: formatRelativeTimeLabel(detail.updatedAt, m, nowMs) }}`,
                 ),
               ),
             ),

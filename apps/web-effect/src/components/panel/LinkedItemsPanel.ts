@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Command, Component, UiAtom, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { planThreadPullRequestMutation } from "@t3tools/client-runtime/thread-pull-request-compatibility";
@@ -40,7 +41,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as T3Rpc from "../../services/T3Rpc.ts";
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
+
 import { Button, ContextMenu, LucideIcon, Menu } from "../../ui/index.ts";
 import { ChoiceMenu, OpenExternal } from "../pullRequest/listShared.ts";
 import { SORT_OPTIONS } from "../pullRequest/listSort.ts";
@@ -408,7 +409,7 @@ export const LinkedItemsPanelNoDeps = Html.component({
                         m(
                           msg({
                             context: "followed by a relative time such as 5m ago or just now",
-                          })`linked ${{ time: formatRelativeTimeLabel(link.linkedAt, undefined, m) }}`,
+                          })`linked ${{ time: formatRelativeTimeLabel(link.linkedAt, m) }}`,
                         ),
                       ].join("\n"),
                     )
@@ -619,9 +620,7 @@ export const LinkedItemsPanelNoDeps = Html.component({
                   ),
                 ),
               synced !== undefined &&
-                h.span.children(
-                  m(msg`synced ${{ time: formatRelativeTimeLabel(synced, undefined, m) }}`),
-                ),
+                h.span.children(m(msg`synced ${{ time: formatRelativeTimeLabel(synced, m) }}`)),
             ),
           linkButton("ghost"),
         ),

@@ -139,6 +139,8 @@ describe("pdfFindMatchRuns", () => {
       false,
       false,
     ]);
+    expect(pdfFindIncludes("foo-\n-\nbar", "foo--bar")).toBe(true);
+    expect(pdfFindIncludes("foo-\n-\nbar", "- bar")).toBe(false);
   });
 
   it("joins Chinese and Japanese words wrapped across lines without a space, as apps/web (#56475, #56566)", () => {

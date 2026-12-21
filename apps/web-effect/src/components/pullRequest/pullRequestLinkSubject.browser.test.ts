@@ -28,6 +28,7 @@ it.each([
   ['Linux<img src="https://example.com/linux.svg">Windows', "Linux Windows"],
   ["<details><summary>Logs</summary>Build failed</details>", "Logs Build failed"],
   [`${"<div>".repeat(10_000)}deep`, "deep"],
+  ["- [x] Ran the tests\n- [ ] Update the docs", "[x] Ran the tests [ ] Update the docs"],
   [
     "Scale 10<sup>6</sup> rows of H<sub>2</sub>O, decay 10<sup>-3</sup>",
     "Scale 10⁶ rows of H₂O, decay 10⁻³",
@@ -71,3 +72,10 @@ it.each(["🇺🇸", "👩‍💻", "e\u0301"])(
     }
   },
 );
+
+it("does not let a task list tick decide a linked comment's direction, as apps/web (#61313)", () => {
+  expect(markdownExcerpt("- [x] مراجعة", false)).toEqual({
+    excerpt: "[x] مراجعة",
+    direction: "rtl",
+  });
+});

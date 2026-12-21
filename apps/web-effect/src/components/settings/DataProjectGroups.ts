@@ -2,10 +2,10 @@ import {
   derivePhysicalProjectKey,
   deriveLogicalProjectKeyFromSettings,
   deriveProjectGroupLabel,
-  SCRATCH_PROJECT_TITLE,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { SCRATCH_PROJECT_TITLE } from "@t3tools/client-runtime/state/scratch-project-title";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { msg } from "gt-i18n";

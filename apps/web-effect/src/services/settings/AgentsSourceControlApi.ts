@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import {
   isManagedSettingPath,
+  ProjectId,
   ProviderInstanceId,
   SourceControlProviderKind,
   WS_METHODS,
@@ -26,7 +27,9 @@ import {
   makeAgentsServerConfig,
   type AgentsSettingsUnavailableError,
 } from "../../domain/settings/AgentsServerConfig.ts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
+  PROJECT_MODEL_OVERRIDE_KEYS,
   SOURCE_CONTROL_INHERITANCE_KEYS,
   type AgentsHostCredentials,
   type AgentsModelChoice,
@@ -164,6 +167,15 @@ export function projectSourceControlSettings(
     textGeneratorIds: Object.entries(settings.textGenerators)
       .filter(([, generator]) => generator.enabled)
       .map(([id]) => ProviderInstanceId.make(id)),
+    unusableProjectModels: Object.fromEntries(
+      Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, overrides]) => {
+        const { sources } = resolveProjectSettings(settings, ProjectId.make(projectId));
+        const unusable = PROJECT_MODEL_OVERRIDE_KEYS.filter(
+          (key) => overrides?.[key] != null && sources[key] !== "project",
+        );
+        return unusable.length === 0 ? [] : [[projectId, unusable]];
+      }),
+    ),
     defaultAutoPull: settings.defaultAutoPull,
     removeAgentCreditsOnMerge: settings.removeAgentCreditsOnMerge,
     pullRequestMergeMethod: settings.pullRequestMergeMethod,

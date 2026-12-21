@@ -69,11 +69,13 @@ it.effect.each([
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(component, {});
     const from = play.root.log().length;
-    yield* play.fire(HtmlLocator.role("button", { name: "t3" }), "pointerenter", {
-      pointerType: "mouse",
-      x: 1,
-      y: 1,
-    });
+    for (const type of ["pointerenter", "pointermove"]) {
+      yield* play.fire(HtmlLocator.role("button", { name: "t3" }), type, {
+        pointerType: "mouse",
+        x: 1,
+        y: 1,
+      });
+    }
     yield* TestClock.adjust("600 millis");
     yield* play.expect(Locator.text("t3 tip")).toExist();
     const redrawn = [...redrawnAfter(play.root.log(), from)];

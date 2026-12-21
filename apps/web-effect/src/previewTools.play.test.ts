@@ -241,7 +241,7 @@ const HostedComposer = Html.component({
           }),
       }),
   })
-  .pipe(Component.provide(ImageLightbox.layer));
+  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
 
 it.effect("annotating and capturing a desktop preview hand both to that thread's composer", () => {
   const pickVoices: Array<DesktopPreviewHost.AnnotationVoice | undefined> = [];

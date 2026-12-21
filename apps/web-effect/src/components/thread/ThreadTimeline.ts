@@ -82,6 +82,8 @@ export const ThreadTimelineProps = Schema.Struct({
   environmentId: Schema.optional(EnvironmentId),
   /** The owner can show HTML and PDF files in the thread's integrated browser. */
   canOpenInBrowser: Schema.optional(Schema.Boolean),
+  /** Drawn in a thread pop-out, which has no side panel to open a linked thread in. */
+  inPopout: Schema.optional(Schema.Boolean),
   /** The owner shows this thread's Diff beside it, which a file link's menu can open. */
   opensDiff: Schema.optional(Schema.Boolean),
   /** The thread's host runs Windows: command labels read its shells' paths. */
@@ -436,6 +438,7 @@ function row(
       cwd: props.cwd ?? "",
       ...(props.environmentId === undefined ? {} : { environmentId: props.environmentId }),
       ...(props.canOpenInBrowser === true ? { canOpenInBrowser: true } : {}),
+      ...(props.inPopout === true ? { inPopout: true } : {}),
       ...(props.opensDiff === true ? { opensDiff: true } : {}),
       // Only a work group's live label reads it, so it reaches no other row.
       ...(value._tag === "WorkGroup" && props.windowsHost === true ? { windowsHost: true } : {}),

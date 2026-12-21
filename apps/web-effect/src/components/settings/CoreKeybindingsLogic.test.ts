@@ -49,6 +49,41 @@ describe("keybinding rows match apps/web", () => {
     );
   });
 
+  it("finds disabled and never-bound shortcuts by their Unassigned label, as apps/web (#60924)", () => {
+    const custom = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "commandPalette.toggle", key: "mod+k", when: "false" },
+        { command: "chat.new", key: "mod+shift+o" },
+      ]),
+      "Linux x86_64",
+    );
+    const unassigned = filterKeybindingRows(custom, "unassigned", undefined, "Linux x86_64");
+    const commands = unassigned.map((row) => row.command);
+    assert.include(commands, "commandPalette.toggle");
+    assert.isTrue(unassigned.some((row) => row.binding === null));
+    assert.notInclude(commands, "chat.new");
+  });
+
+  it("finds shortcuts with no condition by their Always label, as apps/web (#61134)", () => {
+    const custom = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "commandPalette.toggle", key: "mod+k" },
+        { command: "chat.new", key: "mod+shift+o", when: "terminalFocus" },
+      ]),
+      "Linux x86_64",
+    );
+    const always = filterKeybindingRows(custom, "always", undefined, "Linux x86_64");
+    assert.include(
+      always.map((row) => row.command),
+      "commandPalette.toggle",
+    );
+    assert.notInclude(
+      always.map((row) => row.command),
+      "chat.new",
+    );
+    assert.isFalse(always.some((row) => row.isUnassigned));
+  });
+
   it("finds a row by the shortcut it shows, not only the stored key", () => {
     const found = filterKeybindingRows(rows, "⌘K", undefined, MAC).map((row) => row.command);
     assert.include(found, "commandPalette.toggle");

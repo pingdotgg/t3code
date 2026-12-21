@@ -22,7 +22,7 @@ import * as SidebarApi from "./services/SidebarApi.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
 import * as SidebarApiFixtures from "./services/SidebarApi.test-fixtures.ts";
-import * as Projection from "./services/ThreadProjection.test-fixtures.ts";
+import * as Projection from "../testkit/fixtures/Timeline.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const threadId = ThreadId.make("thread-1");

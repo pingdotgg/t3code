@@ -1051,13 +1051,14 @@ export const AccountRow = (
   const description = active
     ? state.phase === "starting"
       ? (state.message ?? m(msg("Starting sign-in…")))
-      : state.phase === "verifying"
-        ? m(msg("Checking your account…"))
-        : state.interactionType === "terminal"
-          ? m(msg("Complete sign-in in the terminal below."))
-          : state.interactionType === "credentials"
-            ? m(msg("Enter your credentials below."))
-            : m(msg("Finish signing in in your browser."))
+      : ((state.interactionType ? null : state.message) ??
+        (state.phase === "verifying"
+          ? m(msg("Checking your account…"))
+          : state.interactionType === "terminal"
+            ? m(msg("Complete sign-in in the terminal below."))
+            : state.interactionType === "credentials"
+              ? m(msg("Enter your credentials below."))
+              : m(msg("Finish signing in in your browser."))))
     : signedIn
       ? live.authEmail
         ? m(msg`Signed in as ${{ email: live.authEmail }}`)

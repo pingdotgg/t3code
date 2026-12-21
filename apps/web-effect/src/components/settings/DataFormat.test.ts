@@ -12,6 +12,7 @@ import {
   formatDurationMicros,
   formatDurationSeconds,
   formatGiB,
+  formatSamplingStatus,
 } from "./DataFormat.ts";
 
 it.effect("byte sizes use the app language's decimal separator", () =>
@@ -50,4 +51,12 @@ it.effect(
       assert.strictEqual(formatGiB(1.5 * 1024 ** 3), "1,5 GiB");
       assert.isTrue(yield* loadLocale("en"));
     }),
+);
+
+it.effect("the diagnostics sampling interval uses the app language, as apps/web (#60925)", () =>
+  Effect.gen(function* () {
+    assert.isTrue(yield* loadLocale("de"));
+    assert.strictEqual(formatSamplingStatus(1_500, mSource), "Sampling every 1,5 seconds");
+    assert.isTrue(yield* loadLocale("en"));
+  }),
 );

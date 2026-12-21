@@ -502,7 +502,6 @@ const remoteBranchName = (ref: VcsRefRow) =>
     ? ref.name.slice(ref.remoteName.length + 1)
     : ref.name;
 
-/** apps/web lib/baseRefChoices `buildBaseRefChoices`: origin's copy pairs first. */
 /** apps/web's filterBaseRefChoices: the choices whose label or either ref holds `query`. */
 export function filterBaseRefChoices(
   choices: ReadonlyArray<BaseRefChoice>,
@@ -517,17 +516,25 @@ export function filterBaseRefChoices(
   );
 }
 
+/** apps/web lib/baseRefChoices `buildBaseRefChoices`: origin's copy pairs first. */
 export function buildBaseRefChoices(
   locals: ReadonlyArray<VcsRefRow>,
   remotes: ReadonlyArray<VcsRefRow>,
 ): ReadonlyArray<BaseRefChoice> {
-  const unused = new Set(remotes);
+  const remotesByBranchName = new Map<string, Array<VcsRefRow>>();
+  for (const remote of remotes) {
+    const branchName = remoteBranchName(remote);
+    const named = remotesByBranchName.get(branchName);
+    if (named) named.push(remote);
+    else remotesByBranchName.set(branchName, [remote]);
+  }
+  const pairedRemotes = new Set<VcsRefRow>();
   const paired = locals.map((local) => {
-    const matches = remotes.filter(
-      (remote) => unused.has(remote) && remoteBranchName(remote) === local.name,
+    const matches = (remotesByBranchName.get(local.name) ?? []).filter(
+      (remote) => !pairedRemotes.has(remote),
     );
     const remote = matches.find((candidate) => candidate.remoteName === "origin") ?? matches[0];
-    if (remote !== undefined) unused.delete(remote);
+    if (remote !== undefined) pairedRemotes.add(remote);
     return {
       id: `local:${local.name}`,
       label: local.name,
@@ -536,7 +543,7 @@ export function buildBaseRefChoices(
     };
   });
   const remoteOnly = remotes
-    .filter((remote) => unused.has(remote))
+    .filter((remote) => !pairedRemotes.has(remote))
     .map((remote) => ({
       id: `remote:${remote.name}`,
       label: remote.name,

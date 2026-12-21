@@ -16,6 +16,7 @@ import {
   WaitPathCopied,
 } from "./PreviewSurface.ts";
 import { ServerBrowserEvent } from "./serverBrowser.ts";
+import { ViewportDragEvent } from "./ViewportResizeHandles.ts";
 
 const threadId = ThreadId.make("thread-preview-story");
 const props = {
@@ -190,6 +191,34 @@ it("a quick second arrow-key resize is not lost when the first one lands, as app
   s.send(PreviewSurfaceMessage.ElapsedResizeKeys());
   assert.deepStrictEqual(commitKeys(s), [
     { threadId, tabId: "tab-1", width: 820, height: 600, key: "freeform:820:600:", version: 4 },
+  ]);
+});
+
+it("a pointer drag survives an earlier resize's commit landing, as apps/web (#61507)", () => {
+  const drag = (event: ViewportDragEvent) =>
+    PreviewSurfaceMessage.DraggedViewport({ direction: "east", event });
+  const s = openToolbar(800, 600)
+    .send(drag(ViewportDragEvent.Moved({ width: 900, height: 600 })))
+    .send(drag(ViewportDragEvent.Finished()));
+  assert.deepStrictEqual(commitKeys(s), [
+    { threadId, tabId: "tab-1", width: 900, height: 600, key: "freeform:900:600:", version: 2 },
+  ]);
+  // A second drag starts while the first is in flight; the server takes the first, then it ends.
+  s.send(drag(ViewportDragEvent.Moved({ width: 950, height: 600 }))).props(() =>
+    sizedProps(900, 600),
+  );
+  s.resolve(
+    CommitViewport,
+    PreviewSurfaceMessage.SettledViewportCommit({
+      key: "freeform:900:600:",
+      version: 2,
+      failure: null,
+    }),
+  );
+  assert.strictEqual(s.current.model.viewportEdit?.width, 950);
+  s.send(drag(ViewportDragEvent.Finished()));
+  assert.deepStrictEqual(commitKeys(s), [
+    { threadId, tabId: "tab-1", width: 950, height: 600, key: "freeform:950:600:", version: 4 },
   ]);
 });
 

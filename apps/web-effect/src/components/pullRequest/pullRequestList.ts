@@ -4,6 +4,7 @@ import {
   parsePullRequestQuery,
   pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
+import { sortPullRequestsByRecency } from "@t3tools/client-runtime/pull-request-list-merge";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import {
   PullRequestInvolvement as Involvement,
@@ -352,13 +353,9 @@ function partitionEntries(
     else if (reviewByUrl.has(entry.url)) reviewByUrl.set(entry.url, entry);
     else others.push(entry);
   }
-  const byRecency = (
-    a: SourceControlApi.ListedPullRequest,
-    b: SourceControlApi.ListedPullRequest,
-  ) => b.updatedAt.localeCompare(a.updatedAt);
   const buckets = {
-    authored: [...authoredByUrl.values()].toSorted(byRecency),
-    reviewRequested: [...reviewByUrl.values()].toSorted(byRecency),
+    authored: sortPullRequestsByRecency([...authoredByUrl.values()]),
+    reviewRequested: sortPullRequestsByRecency([...reviewByUrl.values()]),
     others,
   };
   return (["authored", "reviewRequested", "others"] as const)

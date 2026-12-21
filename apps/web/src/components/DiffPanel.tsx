@@ -92,7 +92,8 @@ import {
   useQuietThreadProjection,
 } from "../state/entities";
 import { useClientSettings, updateClientSettings } from "../hooks/useSettings";
-import { formatRelativeTimeLabel, formatShortTimestamp } from "../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { formatShortTimestamp } from "../timestampFormat";
 import { DiffFilePathCopyButton } from "./DiffFilePathCopyButton";
 import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./DiffPanelShell";
 import { useDiffWorkerPool, useDiffWorkerPoolReady } from "./DiffWorkerPoolProvider";
@@ -1090,6 +1091,15 @@ export default function DiffPanel({
     if (!file) return false;
     codeViewScroll.discard();
     updateCollapsedDiffFiles((current) => {
+      // An expanded file in folds that already record every file leaves the session unchanged.
+      if (
+        !current.has(file.fileKey) &&
+        current === storedCollapsedDiffFileKeys &&
+        knownDiffFileKeys !== undefined &&
+        diffFileKeys.every((fileKey) => knownDiffFileKeys.has(fileKey))
+      ) {
+        return current;
+      }
       const next = new Set(current);
       next.delete(file.fileKey);
       return next;
@@ -1474,7 +1484,7 @@ export default function DiffPanel({
                                 {commit.subject}
                               </span>
                               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                                {formatRelativeTimeLabel(commit.committedAt, undefined, messages)}
+                                {formatRelativeTimeLabel(commit.committedAt, messages)}
                               </span>
                             </span>
                           </SharedTooltipTrigger>

@@ -3,7 +3,6 @@ import {
   ChatAttachmentId,
   EnvironmentId,
   MessageId,
-  OrchestrationV2DispatchCommandError,
   WS_METHODS,
   ProviderInstanceId,
   ThreadId,
@@ -37,7 +36,7 @@ import { terminalContextRecord } from "../src/components/terminal/terminalContex
 import * as ComposerApi from "../src/services/ComposerApi.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { answer } from "../testkit/FakeWire.ts";
-import { thread } from "../testkit/FakeServer.ts";
+import { thread, refusal } from "../testkit/FakeServer.ts";
 
 import {
   BUILD_FAILURE,
@@ -119,14 +118,7 @@ it.effect("a send the server refuses puts its text back into the empty draft", (
   }).pipe(
     Effect.provide(
       playComposer({
-        dispatch: (command) =>
-          Effect.fail(
-            new OrchestrationV2DispatchCommandError({
-              commandId: command.commandId,
-              commandType: command.type,
-              message: "offline",
-            }),
-          ),
+        dispatch: (command) => Effect.fail(refusal(command, "offline")),
       }),
     ),
   ),
@@ -532,6 +524,45 @@ it.effect(
 );
 
 it.effect(
+  "/secret adds a key from a dialog where it was typed, saved out of chat, as apps/web [#60929]",
+  () => {
+    const key = `sk-or-v1-${"0123456789abcdef".repeat(4)}`;
+    return Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        previewFiles: {
+          threadId: ThreadId.make("thread-1"),
+          offered: false,
+          operate: true,
+          ready: true,
+        },
+        storesPastedSecrets: true,
+      });
+      // Not only at the start: the key goes where `/secret` was typed.
+      yield* play.mounted(MountPromptEditor, edited("Use /sec"));
+      yield* play.click(HtmlLocator.role("option", { name: /\/secret/ }));
+      yield* play.expect(HtmlLocator.role("dialog", { name: "Add a secret" })).toExist();
+      yield* expectDraft(play, "Use ");
+      const add = HtmlLocator.role("button", { name: "Add to message" });
+      yield* play.expect(add).toBeDisabled();
+      // A pasted `NAME=value` line names the key, and saves only the value.
+      yield* play.type(HtmlLocator.label("Value"), `OPENROUTER_API_KEY=${key}`);
+      yield* play.expect(HtmlLocator.label("Name")).toHaveValue("OPENROUTER_API_KEY");
+      yield* play.click(add);
+      yield* play.expect(HtmlLocator.role("dialog", { name: "Add a secret" })).toBeAbsent();
+      yield* expectDraft(
+        play,
+        `Use OPENROUTER_API_KEY (saved in \`/state/secrets/files/${"1".padStart(32, "0")}\`; read it inside commands and never print it) `,
+      );
+      assert.deepStrictEqual(server.storedSecrets, [
+        { threadId: ThreadId.make("thread-1"), value: key },
+      ]);
+    }).pipe(Effect.provide(playComposer()));
+  },
+);
+
+it.effect(
   "Secure key stores a pasted key and puts only its file reference in the draft, as apps/web",
   () => {
     const key = `sk-or-v1-${"0123456789abcdef".repeat(4)}`;
@@ -794,14 +825,7 @@ it.effect("a standalone command that fails says so and leaves the draft", () =>
   }).pipe(
     Effect.provide(
       playComposer({
-        dispatch: (command) =>
-          Effect.fail(
-            new OrchestrationV2DispatchCommandError({
-              commandId: command.commandId,
-              commandType: command.type,
-              message: "offline",
-            }),
-          ),
+        dispatch: (command) => Effect.fail(refusal(command, "offline")),
       }),
     ),
   ),
@@ -911,17 +935,7 @@ it.effect(
       Effect.provide(
         playComposer({
           dispatch: (command) =>
-            Deferred.await(refused).pipe(
-              Effect.andThen(
-                Effect.fail(
-                  new OrchestrationV2DispatchCommandError({
-                    commandId: command.commandId,
-                    commandType: command.type,
-                    message: "offline",
-                  }),
-                ),
-              ),
-            ),
+            Deferred.await(refused).pipe(Effect.andThen(Effect.fail(refusal(command, "offline")))),
         }),
       ),
     );

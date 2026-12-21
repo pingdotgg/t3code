@@ -190,28 +190,37 @@ async function decode(bytes: ArrayBuffer, heif: boolean) {
     throw new PreviewError({ code: "tiff-color-format" });
   await validateTiffStrips(bytes, metadata);
   const image = decodeTiff(bytes, { pages: [0] })[0]!;
-  const rgba = new Uint8ClampedArray(image.width * image.height * 4);
+  const { data, components } = image;
+  const pixels = image.width * image.height;
+  const rgba = new Uint8ClampedArray(pixels * 4);
   const scale = image.bitsPerSample === 16 ? 257 : 1;
   const palette = image.palette;
+  // Match libtiff: keep 0-255 color maps unscaled and shift 16-bit maps right by 8.
+  const paletteShift = palette?.every((color) => color.every((value) => value < 256)) ? 0 : 8;
   const alpha = image.alpha;
+  const rgb = image.type === 2;
   // The tiff decoder inverts every WhiteIsZero sample, alpha included.
   const invertAlpha = alpha && image.type === 0;
-  for (let pixel = 0; pixel < image.width * image.height; pixel++) {
-    const index = pixel * image.components;
-    if (palette) {
-      const color = palette[image.data[index]!] ?? [0, 0, 0];
-      for (let channel = 0; channel < 3; channel++)
-        rgba[pixel * 4 + channel] = color[channel]! / 257;
-    } else if (image.type === 2) {
-      for (let channel = 0; channel < 3; channel++)
-        rgba[pixel * 4 + channel] = image.data[index + channel]! / scale;
-    } else {
-      const gray = image.data[index]! / scale;
-      rgba.fill(gray, pixel * 4, pixel * 4 + 3);
+  // 8-bit RGBA is already in canvas order.
+  if (!palette && rgb && alpha && scale === 1 && components === 4 && data.length === rgba.length)
+    rgba.set(data);
+  else
+    for (let pixel = 0; pixel < pixels; pixel++) {
+      const index = pixel * components;
+      if (palette) {
+        const color = palette[data[index]!] ?? [0, 0, 0];
+        for (let channel = 0; channel < 3; channel++)
+          rgba[pixel * 4 + channel] = color[channel]! >> paletteShift;
+      } else if (rgb) {
+        for (let channel = 0; channel < 3; channel++)
+          rgba[pixel * 4 + channel] = data[index + channel]! / scale;
+      } else {
+        const gray = data[index]! / scale;
+        for (let channel = 0; channel < 3; channel++) rgba[pixel * 4 + channel] = gray;
+      }
+      const value = alpha ? data[index + components - 1]! / scale : 255;
+      rgba[pixel * 4 + 3] = invertAlpha ? 255 - value : value;
     }
-    const value = alpha ? image.data[index + image.components - 1]! / scale : 255;
-    rgba[pixel * 4 + 3] = invertAlpha ? 255 - value : value;
-  }
   const canvas = new OffscreenCanvas(image.width, image.height);
   const context = canvas.getContext("2d");
   if (!context) throw new PreviewError({ code: "image-decoding-unavailable" });

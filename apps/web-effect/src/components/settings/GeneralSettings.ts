@@ -233,6 +233,17 @@ function GeneralSettingsView(h: CoreFormH, { m, client, device, model }: CoreFor
           }),
         }),
         Settings.Row(h, {
+          id: "notifications-only-when-needed",
+          title: settingTitle("notifications-only-when-needed", m),
+          description: m(msg("Approvals, questions and failures. Finished turns stay quiet.")),
+          control: Switch(h, {
+            checked: client.notificationsOnlyWhenNeeded,
+            disabled: client.notificationMode === "off",
+            label: m(msg("Only when a thread needs you")),
+            onToggle: CoreFormMessage.PressedNotificationsOnlyWhenNeeded(),
+          }),
+        }),
+        Settings.Row(h, {
           id: "in-app-notifications",
           title: settingTitle("in-app-notifications", m),
           description: m(

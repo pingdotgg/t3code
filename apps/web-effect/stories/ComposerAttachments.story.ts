@@ -5,7 +5,6 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProjectId,
   AssetAttachmentNotFoundError,
-  OrchestrationV2DispatchCommandError,
   WS_METHODS,
   ProviderInstanceId,
   ThreadId,
@@ -46,7 +45,7 @@ import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { reject } from "../testkit/FakeWire.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
-import { thread } from "../testkit/FakeServer.ts";
+import { thread, refusal } from "../testkit/FakeServer.ts";
 
 import {
   BUILD_FAILURE,
@@ -481,17 +480,7 @@ it.effect("a failed send comes back after what was typed since, its files too, a
     Effect.provide(
       playComposer({
         dispatch: (command) =>
-          Deferred.await(refused).pipe(
-            Effect.andThen(
-              Effect.fail(
-                new OrchestrationV2DispatchCommandError({
-                  commandId: command.commandId,
-                  commandType: command.type,
-                  message: "offline",
-                }),
-              ),
-            ),
-          ),
+          Deferred.await(refused).pipe(Effect.andThen(Effect.fail(refusal(command, "offline")))),
       }),
     ),
   );
@@ -717,7 +706,7 @@ it.effect("a file added after another landed goes after its chip, not inside it"
 );
 
 it.effect(
-  "a file with a held file's name, type and size is taken once, but a pasted chip keeps its own copy, as apps/web [#52922]",
+  "a file matching a held file restored without its bytes uploads, as a pasted chip's copy does, as apps/web [#61041]",
   () => {
     const imported = Deferred.makeUnsafe<void>();
     return Effect.gen(function* () {
@@ -753,16 +742,17 @@ it.effect(
         new File(["other file"], "other.txt", { type: "text/plain" }),
       ]);
       yield* play.expect(HtmlLocator.label("Message")).toExist();
+      // The held file's bytes are unknown, so nothing can show the picks repeat it.
       assert.deepStrictEqual(
-        servers.primary.uploads.map((upload) => upload.size),
-        [10],
+        servers.primary.uploads.map((upload) => upload.size).toSorted(),
+        [10, 5, 5],
       );
       yield* Deferred.succeed(imported, undefined);
       yield* play.expect(HtmlLocator.label("Message")).toExist();
       // The pasted chip's notes.txt, read from the laptop, uploads as its own copy.
       assert.deepStrictEqual(
-        servers.primary.uploads.map((upload) => upload.size),
-        [10, 5],
+        servers.primary.uploads.map((upload) => upload.size).toSorted(),
+        [10, 5, 5, 5],
       );
     }).pipe(
       Effect.provide(

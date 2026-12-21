@@ -56,6 +56,7 @@ import { Button, ConfirmDialog, LucideIcon, Toast } from "../../ui/index.ts";
 import { Composer } from "../Composer.ts";
 import { ComposerAsk, ComposerRequest } from "../composer/composerState.ts";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
+import { noneSelectedLabel } from "@t3tools/client-runtime/work-log/user-input";
 import { FileDropOverlay } from "../composer/FileDropOverlay.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { OpenExternal } from "../pullRequest/listShared.ts";
@@ -1694,6 +1695,7 @@ const findContext = ($: {
     theme: $.props.theme,
     provider: snapshotOf($.queries.thread)?.detail.provider,
     cwd: snapshotOf($.queries.thread)?.meta.worktreePath ?? $.props.cwd,
+    noneSelectedLabel: noneSelectedLabel(messagesFor($.reads.i18n.locale)),
   }),
   scope: findScopeOf(
     Option.getOrNull(AsyncResult.value($.queries.config)),

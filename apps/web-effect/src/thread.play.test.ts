@@ -41,7 +41,7 @@ import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
 import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
-import * as Projection from "./services/ThreadProjection.test-fixtures.ts";
+import * as Projection from "../testkit/fixtures/Timeline.ts";
 import * as Timeline from "./domain/thread/timeline.test-fixtures.ts";
 import { TrackChatCanvas } from "./components/thread/mounts.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";

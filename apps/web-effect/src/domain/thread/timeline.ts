@@ -2100,10 +2100,20 @@ function withoutSupersededBlankReplies(entries: ReadonlyArray<Entry>): ReadonlyA
  * apps/web deriveFoldRetainedAssistantEntryIds: the replies a settled turn's fold keeps in view
  * besides its last one, by the shared rules. `body` is the turn after its prompt.
  */
-function foldRetainedReplies(body: ReadonlyArray<Entry>): ReadonlySet<Entry> {
+function foldRetainedReplies(
+  body: ReadonlyArray<Entry>,
+  wakeRuns: ReadonlySet<RunId> = new Set(),
+): ReadonlySet<Entry> {
   const replies: Array<TurnFoldReplyEntry> = [];
   const byId = new Map<string, Entry>();
+  let wakeRun: RunId | null = null;
   for (const entry of body) {
+    // A subagent wake joined to this turn starts its own part, as apps/web's wake segments do.
+    if (entry.runId !== null && entry.runId !== wakeRun && wakeRuns.has(entry.runId)) {
+      wakeRun = entry.runId;
+      replies.push({ kind: "wake" });
+      if (entry.kind === "notification") continue;
+    }
     // As the fold's own parts: a message after output starts a new one.
     if (entry.kind === "user" || entry.kind === "notification") {
       const last = replies.at(-1);
@@ -3617,6 +3627,7 @@ export function projectThreadSnapshot(
   );
   const runOf = (entry: Entry) =>
     entry.runId === null ? null : (wakeTargets.get(entry.runId) ?? entry.runId);
+  const wakeRuns: ReadonlySet<RunId> = new Set(wakeTargets.keys());
   // apps/web: the launching turn already shows the result of every task a finished wake reports.
   for (const wake of wakes) {
     const item = wake.item;
@@ -3723,7 +3734,7 @@ export function projectThreadSnapshot(
     // apps/web: a failed turn folds too, its failure kept in view.
     const kept = new Set([
       ...retained,
-      ...foldRetainedReplies(body),
+      ...foldRetainedReplies(body, wakeRuns),
       ...body.filter((entry) => isRunFailure(entry.item)),
       ...body.filter(showsLiveAgents),
       ...foreignNotices,

@@ -14,7 +14,13 @@ import {
   type SendPromptInput,
 } from "../domain/composer/composerSchemas.ts";
 import * as T3Server from "./T3Server.ts";
-import { ComposerRequestError, IDLE_ACTIVITY, ComposerApi, makeStashEntry } from "./ComposerApi.ts";
+import {
+  ComposerRequestError,
+  type SideChatStart,
+  IDLE_ACTIVITY,
+  ComposerApi,
+  makeStashEntry,
+} from "./ComposerApi.ts";
 
 const NO_NOTICES: ComposerEnvironmentNotices = { connection: null, serverUpdate: null };
 
@@ -206,6 +212,12 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
             return ThreadId.make("thread-side-1");
           }),
         discardSideChat: () => Effect.void,
+        sendSideChat: () =>
+          Effect.succeed<SideChatStart>({
+            _tag: "Started",
+            threadId: ThreadId.make("thread-side-1"),
+          }),
+        forgetSideChatAttempt: () => Effect.void,
         restartAgentSession: () => Effect.void,
         notices: () => options?.notices ?? Stream.succeed(NO_NOTICES),
         retryConnection: () => Effect.void,

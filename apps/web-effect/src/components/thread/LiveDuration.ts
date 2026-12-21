@@ -46,6 +46,10 @@ export const LiveDuration = Html.component({
       .children(
         model.now === null
           ? ""
-          : formatLiveDuration(model.now - h.props.sinceMs, messagesFor(h.reads.i18n.locale)),
+          : formatLiveDuration(
+              model.now - h.props.sinceMs,
+              messagesFor(h.reads.i18n.locale),
+              h.reads.i18n.locale,
+            ),
       ),
 });

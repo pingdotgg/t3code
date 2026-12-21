@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import {
   resolveSubagentMetadata,
   summarizeSubagentStatuses,
@@ -26,7 +27,7 @@ import {
 import type { AgentTiming } from "../../domain/thread/detailsData.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
+
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, LucideIcon, Spinner, Toast, Tooltip } from "../../ui/index.ts";
@@ -472,7 +473,7 @@ export const SubagentsPanelNoDeps = Html.component({
                         "ml-auto shrink-0 whitespace-nowrap tabular-nums transition-opacity",
                         hasActions ? HOVER_HIDE : "",
                       )
-                      .children(formatRelativeTimeLabel(options.updatedAt, model.now, m)),
+                      .children(formatRelativeTimeLabel(options.updatedAt, m, model.now)),
                 ),
           ),
       ];

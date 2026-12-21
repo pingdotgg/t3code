@@ -1,10 +1,9 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { desktopTrackMismatchText } from "@t3tools/client-runtime/state/server";
 import type { DesktopUpdateChannel, DesktopUpdateState } from "@t3tools/contracts";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
 
 // Port of apps/web/src/components/desktopUpdate.logic.ts, without the hosted-app and
 // update-everything (servers and providers) parts.
@@ -179,7 +178,7 @@ export function updateDisabledReason(state: DesktopUpdateState | null, m: M): st
 /** Feed times read "3h ago"; build days from a prerelease version read "today" or "2d ago". */
 export function releaseAgeText(releasedAt: string, nowMs: number, m: M): string {
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(releasedAt);
-  if (!day) return formatRelativeTimeLabel(releasedAt, nowMs, m);
+  if (!day) return formatRelativeTimeLabel(releasedAt, m, nowMs);
   const now = new Date(nowMs);
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const days = Math.round(

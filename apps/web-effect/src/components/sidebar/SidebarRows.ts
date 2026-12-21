@@ -1587,12 +1587,14 @@ export function SlimRow(
                     .children(ProjectBadge(h, state.avatar))
                 : ctx.props.projectFolders === true && section === "active"
                   ? h.span.class("size-4 shrink-0")
-                  : h.span
-                      .class(
-                        "flex shrink-0 items-center transition-opacity",
-                        view.isActive && !receded ? "" : DIMMED_PROJECT_ICON,
-                      )
-                      .children(ProjectBadge(h, state.avatar)),
+                  : !shows(view.layout, "projectIcon")
+                    ? null
+                    : h.span
+                        .class(
+                          "flex shrink-0 items-center transition-opacity",
+                          view.isActive && !receded ? "" : DIMMED_PROJECT_ICON,
+                        )
+                        .children(ProjectBadge(h, state.avatar)),
               view.hasDraft && DraftIndicator(h, m),
               view.renameTitle !== null
                 ? RenameField(h, m, view.renameTitle, "slim")

@@ -1,3 +1,8 @@
+import {
+  formatRelativeElapsed,
+  relativeTimeElapsedMs,
+  type RelativeTimeParts,
+} from "@t3tools/client-runtime/relative-time";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -290,40 +295,17 @@ export function formatUpcomingTimestamp(
   return `${formatNumericDate(date, targetDay.year === today.year, timeZone)} ${time}`;
 }
 
-/** `label` is the whole phrase ("5m ago"); `value` and `suffix` split it for styled layouts. */
-export interface RelativeTimeParts {
-  readonly value: string;
-  readonly suffix: string | null;
-  readonly label: string;
-}
-
-const MINUTE_MS = 60_000;
-const HOUR_MS = 3_600_000;
-const DAY_MS = 86_400_000;
-
-const relativeTimeUnitMs = (elapsedMs: number): number =>
-  elapsedMs < HOUR_MS ? MINUTE_MS : elapsedMs < DAY_MS ? HOUR_MS : DAY_MS;
-
-/** Elapsed time floored to `formatRelativeTime` precision; equal labels yield equal values. */
-export function relativeTimeElapsedMs(isoDate: string, nowMs: number = Date.now()): number | null {
-  const date = parseTimestampDate(isoDate);
-  if (!date) return null;
-  const elapsedMs = Math.max(0, nowMs - date.getTime());
-  const unitMs = relativeTimeUnitMs(elapsedMs);
-  return Math.floor(elapsedMs / unitMs) * unitMs;
-}
-
-/** Milliseconds until the relative label changes, capped at a day; schedule the next tick with it. */
-export function msUntilRelativeTimeChange(
+/**
+ * apps/web's useRelativeTimeState: the shared relative label split for styled layouts, or null for
+ * an unparseable date.
+ */
+export function formatRelativeTime(
   isoDate: string,
-  nowMs: number = Date.now(),
-): number | null {
-  const date = parseTimestampDate(isoDate);
-  if (!date) return null;
-  const elapsedMs = Math.max(0, nowMs - date.getTime());
-  const unitMs = relativeTimeUnitMs(elapsedMs);
-  const nextChangeMs = date.getTime() + (Math.floor(elapsedMs / unitMs) + 1) * unitMs;
-  return Math.min(nextChangeMs - nowMs, DAY_MS);
+  nowMs: number,
+  resolve: M,
+): RelativeTimeParts | null {
+  const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
+  return elapsedMs === null ? null : formatRelativeElapsed(elapsedMs, resolve);
 }
 
 const secondsLabel = (count: number, resolve: M) =>
@@ -334,47 +316,6 @@ const hoursLabel = (count: number, resolve: M) =>
   resolve(msg({ context: "hours, abbreviated" })`${{ count }}h`);
 const daysLabel = (count: number, resolve: M) =>
   resolve(msg({ context: "days, abbreviated" })`${{ count }}d`);
-
-function relativeElapsedLabel(elapsedMs: number, resolve: M): string {
-  const seconds = Math.floor(elapsedMs / 1000);
-  if (seconds < 60) return resolve(msg("just now"));
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return resolve(msg`${{ count: minutes }}m ago`);
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return resolve(msg`${{ count: hours }}h ago`);
-  return resolve(msg`${{ count: Math.floor(hours / 24) }}d ago`);
-}
-
-export function formatRelativeElapsed(elapsedMs: number, resolve: M = mSource): RelativeTimeParts {
-  const label = relativeElapsedLabel(elapsedMs, resolve);
-  const seconds = Math.floor(elapsedMs / 1000);
-  if (seconds < 60) return { value: label, suffix: null, label };
-  const ago = resolve(msg({ context: "follows an elapsed time such as 5m" })`ago`);
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return { value: minutesLabel(minutes, resolve), suffix: ago, label };
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return { value: hoursLabel(hours, resolve), suffix: ago, label };
-  return { value: daysLabel(Math.floor(hours / 24), resolve), suffix: ago, label };
-}
-
-export function formatRelativeTime(
-  isoDate: string,
-  nowMs: number = Date.now(),
-  resolve: M = mSource,
-): RelativeTimeParts | null {
-  const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
-  return elapsedMs === null ? null : formatRelativeElapsed(elapsedMs, resolve);
-}
-
-/** "just now", "5m ago", "3h ago", "2d ago"; "" for an unparseable date. */
-export function formatRelativeTimeLabel(
-  isoDate: string,
-  nowMs: number = Date.now(),
-  resolve: M = mSource,
-): string {
-  const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
-  return elapsedMs === null ? "" : relativeElapsedLabel(elapsedMs, resolve);
-}
 
 /** "just now" under 5s, then "12s", "5m", "3h", "2d". */
 export function formatElapsedDurationLabel(

@@ -94,6 +94,38 @@ it("leaves an unused Escape in the prompt to app commands such as stopping a tur
   }
 });
 
+it("leaves an Escape to the input method while the editor is composing, as apps/web (#61046)", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const reached: Array<boolean> = [];
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") reached.push(event.defaultPrevented);
+  };
+  window.addEventListener("keydown", onKeyDown);
+  const controller = createPromptEditor(host, stateFor(""), () => undefined);
+  try {
+    controller.focusAt(0);
+    const editable = host.querySelector("[contenteditable]");
+    editable?.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    // Some browsers report isComposing false on an Escape the input method still owns.
+    editable?.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        keyCode: 27,
+        isComposing: false,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    assert.isTrue(reached.every((claimed) => claimed));
+  } finally {
+    window.removeEventListener("keydown", onKeyDown);
+    controller.destroy();
+    host.remove();
+  }
+});
+
 const OPENROUTER_KEY = `sk-or-v1-${"0123456789abcdef".repeat(4)}`;
 
 const pasteKeys = (pasted: string, secretPaste: PromptEditorState["secretPaste"]) => {

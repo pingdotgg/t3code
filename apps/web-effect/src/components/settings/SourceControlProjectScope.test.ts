@@ -4,8 +4,11 @@ import { DEFAULT_SERVER_SETTINGS, ProjectId } from "@t3tools/contracts";
 import {
   clearProjectOverridesPatch,
   hasProjectOverride,
+  scopedSourceControl,
   UNREACHABLE_SOURCE_CONTROL_SETTINGS,
 } from "./SourceControlProjectScope.ts";
+import { serverConfig } from "../../services/ServerConfig.test-fixtures.ts";
+import { projectSourceControlSettings } from "../../services/settings/AgentsSourceControlApi.ts";
 
 const projectId = ProjectId.make("project-fake");
 const settings = {
@@ -69,4 +72,27 @@ it("drops the override once the reset leaves nothing different", () => {
   expect(
     clearProjectOverridesPatch(onlyTemplates, [projectId], "followChangeRequestTemplates"),
   ).toEqual({ projectSettingsOverrides: { [projectId]: {} } });
+});
+
+it("shows the environment's writer and review guide models over a project's disabled one, as apps/web", () => {
+  const codex = { instanceId: "codex", model: "gpt-5.6-mini" };
+  const claude = { instanceId: "claudeAgent", model: "opus" };
+  const loaded = projectSourceControlSettings(
+    serverConfig({
+      settings: {
+        sourceControlWriterModelSelection: codex,
+        reviewGuideModelSelection: codex,
+        providerInstances: { claudeAgent: { driver: "claudeAgent", enabled: false } },
+        projectSettingsOverrides: {
+          [projectId]: {
+            sourceControlWriterModelSelection: claude,
+            reviewGuideModelSelection: claude,
+          },
+        },
+      },
+    }),
+  );
+  const scoped = scopedSourceControl(loaded, [projectId]);
+  expect(scoped.writerModel).toEqual(codex);
+  expect(scoped.reviewGuideModel).toEqual(codex);
 });

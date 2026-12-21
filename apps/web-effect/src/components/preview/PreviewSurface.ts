@@ -30,6 +30,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
+import { textDirection } from "@t3tools/shared/textDirection";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -813,7 +814,8 @@ export const PreviewSurfaceNoDeps = Html.component({
               width,
               height,
               sourceKey: viewportSettingKey($.props.snapshot.viewport ?? { _tag: "fill" }),
-              ackKeys: [],
+              // A commit still in flight from an earlier resize may land mid-drag.
+              ackKeys: [...$.model.inFlightViewports],
               direction,
             },
             editVersion: (version) => version + 1,
@@ -1341,7 +1343,12 @@ export const PreviewSurfaceNoDeps = Html.component({
                           "max-w-28 shrink-0 cursor-default",
                         ),
                     )
-                    .children(h.span.class("truncate").children(activeProfileName)),
+                    .children(
+                      h.span
+                        .class("truncate")
+                        .attr("dir", textDirection(activeProfileName))
+                        .children(activeProfileName),
+                    ),
               })
             : null,
           h.div

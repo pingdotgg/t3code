@@ -2,6 +2,7 @@ import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -498,14 +499,20 @@ const ReadButton = Html.ref("ReadFromHereButton", "button");
 class ReadFromSelection extends Command.Service<ReadFromSelection>()(
   "t3/thread/ReadFromSelection",
   {
-    args: { id: Schema.String, markdown: Schema.String, settings: ReadAloudSettings },
+    args: {
+      id: Schema.String,
+      markdown: Schema.String,
+      settings: ReadAloudSettings,
+      /** The reply's host's `windowsDrivePaths` capability, which decides what reads as a file. */
+      windowsDrivePaths: Schema.optional(Schema.Boolean),
+    },
     success: CiteSelectionMessage,
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const { controller, highlight } = yield* ReadAloud;
-      return ({ id, markdown, settings }) =>
+      return ({ id, markdown, settings, windowsDrivePaths }) =>
         Effect.gen(function* () {
           const selection = typeof document === "undefined" ? null : focusedSelection();
           const range =
@@ -516,9 +523,9 @@ class ReadFromSelection extends Command.Service<ReadFromSelection>()(
               : highlight.sourceAt(id, markdown, range.startContainer, range.startOffset);
           selection?.removeAllRanges();
           yield* Effect.promise(() =>
-            from === null
-              ? controller.start(id, markdown, settings)
-              : controller.start(id, markdown, settings, from, true),
+            controller.start(id, markdown, settings, from ?? undefined, from !== null, undefined, {
+              windowsDrivePaths,
+            }),
           );
           const state = controller.getSnapshot();
           return CiteSelectionMessage.FinishedReadFromHere({
@@ -640,6 +647,8 @@ export const CiteSelectionToolbar = Html.component({
             ),
             markdown,
             settings,
+            windowsDrivePaths: Option.getOrUndefined(AsyncResult.value($.queries.config))
+              ?.environment.capabilities.windowsDrivePaths,
           }),
         );
       },

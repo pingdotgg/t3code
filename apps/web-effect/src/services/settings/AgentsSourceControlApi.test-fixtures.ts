@@ -36,6 +36,7 @@ const MEMORY_SOURCE_CONTROL_SETTINGS: AgentsSourceControlSettings = {
     },
   ],
   textGeneratorIds: [],
+  unusableProjectModels: {},
   defaultAutoPull: false,
   removeAgentCreditsOnMerge: false,
   pullRequestMergeMethod: null,

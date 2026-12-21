@@ -38,10 +38,10 @@ export class EnvironmentRpcUnavailableError extends Schema.TaggedError<Environme
     message: Schema.String,
     i18nMessage: Schema.optionalKey(MarkedText),
     /**
-     * The answer was lost with its session after every resend: the request may have been applied,
-     * so its outcome is unknown.
+     * The request may have been applied though no answer came (a timeout, or a reply lost with
+     * its session after every resend), so its outcome is unknown.
      */
-    replyLost: Schema.optionalKey(Schema.Literal(true)),
+    outcomeUnknown: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {}
 
@@ -127,18 +127,11 @@ export class EnvironmentRpcSubscriptionObserver extends Context.Reference<{
 
 export const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
 
-const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
-
 /** The socket dropped before the reply arrived, so the server may or may not have applied it. */
 export const isLostTransportCause = (cause: Cause.Cause<unknown>) =>
   // Closing the session interrupts the request, which can beat the protocol error.
   Cause.hasInterruptsOnly(cause) ||
-  cause.reasons.some(
-    (reason) =>
-      reason._tag === "Fail" &&
-      (isRpcClientError(reason.error) ||
-        (isEnvironmentRpcUnavailable(reason.error) && reason.error.replyLost === true)),
-  );
+  cause.reasons.some((reason) => reason._tag === "Fail" && isRpcClientError(reason.error));
 
 const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 

@@ -1,14 +1,44 @@
 import {
+  beforeCanceledEscapes,
   stripSavedOsc,
   terminalOutputCollapseRedraws,
   terminalOutputPlainText,
   terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
-export const notebookPlainText = (text: string) => terminalOutputPlainText(stripSavedOsc(text));
+// Rewrites each DCS, SOS, PM or APC string that ESC opens, across lines. One that nothing
+// ends, as in output cut off inside an image, runs to the end of the text.
+// 8-bit openers are letters in latin-1 text ("ž" is 0x9E), so they never reach past their line.
+function replaceEscStrings(
+  text: string,
+  replace: (before: string, controlString: string) => string,
+): string {
+  const start = /\u001b\0*[PX^_]/gu;
+  const end = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
+  let result = "";
+  let cursor = 0;
+  for (let match = start.exec(text); match; match = start.exec(text)) {
+    end.lastIndex = start.lastIndex;
+    const terminator = end.exec(text);
+    // A bare ESC ends the string and begins the next command.
+    const stop = !terminator
+      ? text.length
+      : terminator.index + (terminator[0] === "\u001b" ? 0 : terminator[0].length);
+    result += replace(text.slice(cursor, match.index), text.slice(match.index, stop));
+    cursor = start.lastIndex = stop;
+  }
+  return result + text.slice(cursor);
+}
+
+// Drops the string together with an unfinished escape before it, which the string canceled.
+export const notebookStripEscStrings = (text: string) =>
+  replaceEscStrings(text, (before) => beforeCanceledEscapes(before, true));
+
+export const notebookPlainText = (text: string) =>
+  terminalOutputPlainText(notebookStripEscStrings(stripSavedOsc(text)));
 
 const LINE_EDIT =
-  /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGIKPXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78]|\u0008/u;
+  /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGIKPXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78c]|\u0008/u;
 
 const CONTROL_STRING = /\u001b\0*[PX^_]|[\u0090\u0098\u009e\u009f]/u;
 // NEL and ESC E start a new line, as in live command output. A NEL inside a DCS, SOS, PM
@@ -22,8 +52,13 @@ export function notebookStreamText(
   text: string,
   stripControls: (text: string) => string = terminalOutputPlainText,
 ): string {
-  text = stripSavedOsc(text).replace(NEXT_LINE, (_match, payload?: string) => payload ?? "\n");
-  if (!LINE_EDIT.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
+  // A payload that spans lines joins its first row, where replay hides it like any other.
+  text = replaceEscStrings(
+    stripSavedOsc(text),
+    (before, controlString) => before + controlString.replace(/\r?\n/gu, ""),
+  ).replace(NEXT_LINE, (_match, payload?: string) => payload ?? "\n");
+  if (!LINE_EDIT.test(text) && !CONTROL_STRING.test(text))
+    return terminalOutputCollapseRedraws(stripControls(text));
 
   // Replay horizontal edits, including cursor restores within a line. Keep each line
   // independent so a saved stream cannot overwrite previous rows.

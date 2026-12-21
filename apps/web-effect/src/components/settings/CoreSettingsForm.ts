@@ -277,6 +277,7 @@ export const CoreFormMessage = UiSchema.TaggedEnum({
   SucceededSpeechAction: {},
   FailedSpeechAction: { message: Schema.String },
   PressedInAppNotifications: {},
+  PressedNotificationsOnlyWhenNeeded: {},
   PressedOpenSection: { section: Schema.String },
   PressedRefreshMicrophones: {},
   CompletedListMicrophones: { devices: Schema.Array(CoreMicrophone) },
@@ -1348,6 +1349,16 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         SucceededSpeechAction: ($) => $.evolve({ speechBusy: false }),
         FailedSpeechAction: ($, { message }) =>
           $.evolve({ speechBusy: false, speechError: message }),
+        PressedNotificationsOnlyWhenNeeded: ($) => {
+          const client = loaded($.queries.client);
+          return client === null
+            ? $
+            : $.run(
+                UpdateClientSettings.make({
+                  patch: { notificationsOnlyWhenNeeded: !client.notificationsOnlyWhenNeeded },
+                }),
+              );
+        },
         PressedInAppNotifications: ($) => {
           const client = loaded($.queries.client);
           if (client === null) return $;

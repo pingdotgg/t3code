@@ -163,3 +163,16 @@ it.effect(
       assert.strictEqual(s.model.reference, "");
     }),
 );
+
+it.effect(
+  "a secret field holding only whitespace still takes a composer paste, as apps/web (#61064)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(SecretRequestCard, row);
+      s.send(SecretCardMessage.UpdatedValue({ key: "", value: Redacted.make("   ") })).send(
+        SecretCardMessage.PastedValue({ value: Redacted.make("sk-test-dummy-value") }),
+      );
+      assert.strictEqual(Redacted.value(s.current.model.values[""]!), "sk-test-dummy-value");
+      s.expectExact(HtmlCommand.Focus).resolve(HtmlCommand.Focus, { found: true });
+    }),
+);

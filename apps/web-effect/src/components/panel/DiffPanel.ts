@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { bidiTitle } from "../../lib/bidi.ts";
 import { compactCount } from "../../lib/diffStats.ts";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
@@ -141,7 +142,7 @@ import {
 } from "./chrome.ts";
 import { CheckpointTurn, checkpointTurns } from "./checkpointTurns.ts";
 import { toolCallDiff } from "./toolCallDiff.ts";
-import { formatRelativeTimeLabel, formatShortTimestamp } from "../../lib/time.ts";
+import { formatShortTimestamp } from "../../lib/time.ts";
 
 /** A file edit recorded in the thread timeline (a tool call), as ThreadView passes it. */
 export const TimelineDiffFile = Schema.Struct({
@@ -1166,14 +1167,14 @@ const revealRequested = (props: DiffPanelProps, model: DiffPanelModel, diff: Sho
     ? activeFiles(model, diff).find((entry) => entry.patch.path === model.requestedPath)
     : undefined;
   if (file === undefined) return { model, commands: [] };
+  const jump = { key: file.id, id: (model.jump?.id ?? 0) + 1 };
+  // A file the folds already record as expanded leaves them, and the saved view, unchanged.
+  if (model.collapsed[file.id] === false) {
+    return { model: { ...model, revealPending: false, jump }, commands: [] };
+  }
   const collapsed = { ...model.collapsed, [file.id]: false };
   return {
-    model: {
-      ...model,
-      collapsed,
-      revealPending: false,
-      jump: { key: file.id, id: (model.jump?.id ?? 0) + 1 },
-    },
+    model: { ...model, collapsed, revealPending: false, jump },
     commands: [persistView(props, { ...model, collapsed })],
   };
 };
@@ -2238,11 +2239,7 @@ export const DiffPanelNoDeps = Html.component({
                                               "shrink-0 text-xs tabular-nums text-muted-foreground",
                                             )
                                             .children(
-                                              formatRelativeTimeLabel(
-                                                commit.committedAt,
-                                                undefined,
-                                                m,
-                                              ),
+                                              formatRelativeTimeLabel(commit.committedAt, m),
                                             ),
                                         ),
                                     ),

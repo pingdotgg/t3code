@@ -119,6 +119,7 @@ export const ProjectsSettingsMessage = UiSchema.TaggedEnum({
   PressedResetModel: {},
   PressedResetWorkspace: {},
   UpdatedNameDraft: { value: Schema.String },
+  CancelledNameDraft: {},
   CommittedName: { value: Schema.String },
   ToggledPinned: {},
   PressedArchiveProject: {},

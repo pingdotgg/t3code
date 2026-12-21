@@ -90,6 +90,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { M } from "gt-i18n";
 
+import { noneSelectedLabel } from "@t3tools/client-runtime/work-log/user-input";
 import { I18n } from "../i18n/I18n.ts";
 import { asText, localeOf, messagesFor } from "../i18n/messages.ts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -331,6 +332,7 @@ import {
   focusedSelection,
   isElementOfAnyWindow,
 } from "../lib/ownerWindow.ts";
+import { wslPastedImage } from "../lib/wslImagePaste.ts";
 
 export { ThreadViewMessage };
 
@@ -1048,6 +1050,30 @@ class OpenFileInPreview extends Command.Service<OpenFileInPreview>()(
                       : error.message,
                 }),
             }),
+          );
+    }),
+  );
+}
+
+/**
+ * apps/web's paste-to-focus under WSLg: the screenshot an empty paste stood for goes to the
+ * composer as a pasted file would. The desktop app answers null for any other empty paste.
+ */
+class TakeWslImagePaste extends Command.Service<TakeWslImagePaste>()(
+  "t3/thread/TakeWslImagePaste",
+  { args: {}, success: Schema.Union([ThreadViewMessage, Component.Noop]) },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(() => {
+      const read = window.desktopBridge?.takeWslImagePaste;
+      return read === undefined
+        ? Effect.succeed(Component.noop)
+        : Effect.promise(() => read().catch(() => null)).pipe(
+            Effect.map((png) =>
+              png === null
+                ? Component.noop
+                : ThreadViewMessage.DroppedFiles({ files: [wslPastedImage(png)] }),
+            ),
           );
     }),
   );
@@ -3395,6 +3421,7 @@ const ThreadViewBase = Html.component({
         askComposer($.evolve({ fileDragActive: false }), ComposerAsk.Attach({ files })),
       PastedOutsideComposer: ($, { text }) =>
         askComposer($, ComposerAsk.PasteAtEnd({ text, asText: false })),
+      PastedEmptyOutsideComposer: ($) => $.run(TakeWslImagePaste.make({})),
       RequestedComposerThreadMention: ($, { threadId, title }) =>
         askComposer($, ComposerAsk.Insert({ text: "", thread: { threadId, title } })),
       PressedOpenChanges: ($) => askPanel($, PanelAsk.OpenChanges(), $.props.diffPanelOpen),
@@ -4355,6 +4382,7 @@ const ThreadViewBase = Html.component({
             appearance: h.props.theme,
             childInputs: Option.getOrElse(AsyncResult.value(h.queries.childInputs), () => []),
             awaitingUser: threadAwaitsUser(snapshot),
+            ...(h.props.inPopout === true ? { inPopout: true } : {}),
           },
           onEmit: (event) =>
             event._tag === "FailedAction"
@@ -4448,13 +4476,7 @@ const ThreadViewBase = Html.component({
           .children(
             !hidden &&
               renderHeader(h, m, model, {
-                // apps/web ChatHeader: a scratch project reads as "No project".
-                projectTitle: isScratchProject(
-                  { workspaceRoot: h.props.cwd },
-                  model.workspaceAccess?.scratchRoot,
-                )
-                  ? m(msg("No project"))
-                  : h.props.projectTitle,
+                projectTitle: h.props.projectTitle,
                 projectIcon: h.props.projectIcon ?? null,
                 projectFaviconUrl: model.faviconUrl,
                 cwd: h.props.cwd,
@@ -4657,7 +4679,9 @@ const ThreadViewBase = Html.component({
                           : // A pasted screenshot or file has no field to land in either.
                             files.length > 0
                             ? ThreadViewMessage.DroppedFiles({ files: [...files] })
-                            : undefined,
+                            : window.desktopBridge?.takeWslImagePaste !== undefined
+                              ? ThreadViewMessage.PastedEmptyOutsideComposer()
+                              : undefined,
                     { preventDefault: true },
                   )
                   .children(
@@ -4808,6 +4832,9 @@ const ThreadViewBase = Html.component({
                                               theme: h.props.theme,
                                               // The preview panel opens files here, as apps/web's.
                                               canOpenInBrowser: true,
+                                              ...(h.props.inPopout === true
+                                                ? { inPopout: true }
+                                                : {}),
                                               // apps/web: the diff panel shows the route thread.
                                               opensDiff: true,
                                               busy: busy || isWorking,
@@ -5370,6 +5397,7 @@ const ThreadViewBase = Html.component({
       OpenPath.layer,
       StartNativeFileDrag.layer,
       OpenFileInPreview.layer,
+      TakeWslImagePaste.layer,
       ResolveRelatedThread.layer,
       RenameThread.layer,
       SetThreadModel.layer,
@@ -6234,12 +6262,14 @@ function findServer($: {
     readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
     readonly thread: Parameters<typeof snapshotOf>[0];
   };
+  readonly reads: { readonly i18n: { readonly locale: string } };
 }): FindServer {
   const snapshot = snapshotOf($.queries.thread);
   return findServerOf(Option.getOrNull(AsyncResult.value($.queries.config)), {
     theme: $.props.theme,
     provider: snapshot?.detail.provider ?? $.props.fallbackThread?.provider,
     cwd: snapshot?.meta.worktreePath ?? $.props.cwd,
+    noneSelectedLabel: noneSelectedLabel(messagesFor($.reads.i18n.locale)),
   });
 }
 

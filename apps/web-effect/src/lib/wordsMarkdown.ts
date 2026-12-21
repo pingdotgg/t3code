@@ -1,3 +1,4 @@
+import { githubHeadingSlug, splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
@@ -97,10 +98,8 @@ import { collectFindRuns } from "./findRuns.ts";
 import { drawAlerts } from "./markdown/alerts.ts";
 import { preserveBareAnchorPlaceholders } from "./markdown/bareAnchors.ts";
 import { drawMath } from "./markdown/math.ts";
-import { splitMarkdownBlocks } from "./markdown/streamBlocks.ts";
 import {
   assignHeadingIds,
-  githubHeadingSlug,
   headingSlugText,
   listenForFragmentLinks,
   renderedMarkdownFragmentId,
@@ -625,6 +624,36 @@ const parseChatThreadLinkHref = (href: string, serverOrigin?: string | undefined
     ...(serverOrigin === undefined ? [] : [serverOrigin]),
   ]);
 
+function isInlineImage(node: Node): boolean {
+  if (!(node instanceof Element)) return false;
+  if (node.tagName === "IMG") return true;
+  if (node.tagName !== "A") return false;
+  const children = [...node.childNodes].filter(
+    (child) => !(child instanceof Text) || child.data.trim() !== "",
+  );
+  const child = children[0];
+  return children.length === 1 && child instanceof Element && child.tagName === "IMG";
+}
+
+// Labels of neighbouring badge images get a space; an empty image neither adds nor breaks one.
+function inlineChildrenText(children: ReadonlyArray<Node>): string {
+  let text = "";
+  let afterLabeledImage = false;
+  for (const child of children) {
+    const value = renderedText(child);
+    if (child instanceof Element && BLOCK_CHILDREN.has(child.tagName)) {
+      text += ` ${value} `;
+      afterLabeledImage = false;
+      continue;
+    }
+    const image = isInlineImage(child);
+    if (image && value === "") continue;
+    text += image && afterLabeledImage ? ` ${value}` : value;
+    afterLabeledImage = image;
+  }
+  return text;
+}
+
 function renderedText(node: Node): string {
   if (node instanceof Text) return node.data;
   if (!(node instanceof Element)) {
@@ -632,19 +661,17 @@ function renderedText(node: Node): string {
   }
   if (node.tagName === "BR") return " ";
   if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
+  // A task list's checkbox reads as copied text does.
+  if (node instanceof HTMLInputElement && node.type === "checkbox") {
+    return node.hasAttribute("checked") ? "[x]" : "[ ]";
+  }
   // Footnote markers and the footnote list are not part of the message's prose.
   if (node.hasAttribute("data-footnotes") || node.hasAttribute("data-footnote-ref")) return "";
   if (node instanceof HTMLElement && node.hasAttribute("data-codex-artifact-template")) {
     return artifactTemplateBlockText(node, mSource);
   }
   const text = INLINE_PARENTS.has(node.tagName)
-    ? [...node.childNodes]
-        .map((child) =>
-          child instanceof Element && BLOCK_CHILDREN.has(child.tagName)
-            ? ` ${renderedText(child)} `
-            : renderedText(child),
-        )
-        .join("")
+    ? inlineChildrenText([...node.childNodes])
     : [...node.childNodes].map(renderedText).join(" ");
   // Like copied text: 10<sup>6</sup> is not 106.
   if ([...node.childNodes].every((child) => child instanceof Text)) {
@@ -885,7 +912,10 @@ interface CodeFrameInput {
 
 const FENCE_TITLE_ATTR_REGEX =
   /(?:^|\s)(?:title|file(?:name)?)=(?:"(?!\s*")([^"]+)"|'(?!\s*')([^']+)'|([^\s"']\S*))/i;
-const FENCE_FILENAME_TOKEN_REGEX = /^(?:\/|(?:\.{1,2}\/)*)[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
+const FENCE_FILENAME_TOKEN_REGEX =
+  /^(?:\/|(?:\.{1,2}\/)*)[\p{L}\p{N}_@][\p{L}\p{M}\p{N}_@./-]*\.[A-Za-z0-9]+$/u;
+// Only when no ordinary file name is present, so a word like `.NET` cannot hide `app.cs`.
+const FENCE_DOTFILE_TOKEN_REGEX = /^(?:\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\p{N}_.-]*$/u;
 
 /** apps/web extractFenceTitle: a fence's `title=` (or `file=`), else a file name in its info. */
 export function extractFenceTitle(meta: string | null | undefined): string | null {
@@ -894,8 +924,11 @@ export function extractFenceTitle(meta: string | null | undefined): string | nul
   const attrMatch = FENCE_TITLE_ATTR_REGEX.exec(trimmed);
   const attrTitle = attrMatch?.[1] ?? attrMatch?.[2] ?? attrMatch?.[3];
   if (attrTitle) return attrTitle;
+  const tokens = trimmed.split(/\s+/);
   return (
-    trimmed.split(/\s+/).find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(candidate)) ?? null
+    tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(candidate)) ??
+    tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(candidate)) ??
+    null
   );
 }
 

@@ -67,6 +67,7 @@ const props = {
 const olderServerFind: FindServer = {
   progressive: false,
   theme: "dark",
+  noneSelectedLabel: "None selected",
   providerInstanceId: ProviderInstanceId.make("devReplay"),
   skills: [],
 };

@@ -33,7 +33,7 @@ import { type PromptEditorEvent } from "../src/components/composer/promptEditor/
 import { terminalContextRecord } from "../src/components/terminal/terminalContext.ts";
 import * as ComposerApi from "../src/services/ComposerApi.ts";
 import { Toast } from "../src/ui/index.ts";
-import { Confirmations } from "../src/ui/Confirmations.ts";
+import { Confirmations, ConfirmationsRelay } from "../src/ui/Confirmations.ts";
 import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
 import { PendingQueuedSends } from "../src/components/composer/pendingQueuedSends.ts";
 import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
@@ -55,7 +55,8 @@ import {
 
 const HostMessage = UiSchema.TaggedEnum({ Forwarded: { event: ComposerEvents } });
 
-// The composer toasts through the Toast owner App puts above it, open on the composer's thread, and tells its parent what it did:
+// The composer toasts through the Toast owner App puts above it, open on the composer's thread, asks
+// through App's confirmation relay, and tells its parent what it did:
 // the host passes each event on, so a story reads them where a real parent would.
 export const HostedComposer = Html.component({
   name: "HostedComposer",
@@ -89,6 +90,7 @@ export const HostedComposer = Html.component({
                     onEmit: (event) => HostMessage.Forwarded({ event }),
                   }),
               }),
+              ConfirmationsRelay(h, {}),
             ],
           }),
       }),

@@ -1,6 +1,7 @@
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import { pendingRequestOf } from "../sidebar/sidebarLogic.ts";
 import { ProjectId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { sameThreadRef } from "../../model.ts";
@@ -178,7 +179,7 @@ class UnlockAudio extends Command.Service<UnlockAudio>()("t3/UnlockNotificationA
   );
 }
 
-class PlaySound extends Command.Service<PlaySound>()("t3/PlayNotificationSound", {
+export class PlaySound extends Command.Service<PlaySound>()("t3/PlayNotificationSound", {
   args: { kind: Schema.Literals(["completion", "input"]) },
   success: Component.Noop,
 }) {
@@ -229,7 +230,7 @@ export class CheckPageInView extends Command.Service<CheckPageInView>()("t3/Chec
 }
 
 // Settles when the notification is clicked (open its thread) or closed (nothing).
-class ShowSystemNotification extends Command.Service<ShowSystemNotification>()(
+export class ShowSystemNotification extends Command.Service<ShowSystemNotification>()(
   "t3/ShowSystemNotification",
   {
     args: {
@@ -282,6 +283,8 @@ const ThreadNotificationsDef = Html.component({
     scopedProjects: Schema.NullOr(Schema.Array(ScopedProjectRef)),
     inAppNotifications: Schema.Boolean,
     notificationMode: NotificationMode,
+    /** Sounds and system notifications skip finished turns; toasts are their own setting. */
+    notificationsOnlyWhenNeeded: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     audioUnlocked: Schema.Boolean,
@@ -320,6 +323,19 @@ const inScope = (
   scopedProjects.some(
     (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
   );
+
+/** The sound and system notification mode for one alert: off for a finished turn when only needed. */
+const alertModeFor = (
+  props: {
+    readonly notificationMode: NotificationMode;
+    readonly notificationsOnlyWhenNeeded?: boolean | undefined;
+  },
+  kind: string,
+): NotificationMode =>
+  kind === "completion" &&
+  !resolveThreadAlertKinds(props.notificationsOnlyWhenNeeded === true).notifyOnCompletion
+    ? "off"
+    : props.notificationMode;
 
 /** Closes the thread's toasts and system notification. */
 const closeThreadToasts = (thread: ScopedThreadRef) =>
@@ -397,11 +413,10 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
           ? []
           : [{ thread: ref, projectId: thread.projectId, title: thread.title, kind }];
       });
-      const sound = hasNotificationSound($.props.notificationMode);
       return step.run(
         ...notifications.flatMap((notification) => [
           CheckPageInView.make({ notification }),
-          ...(sound
+          ...(hasNotificationSound(alertModeFor($.props, notification.kind))
             ? [
                 PlaySound.make({
                   kind: notification.kind === "completion" ? "completion" : "input",
@@ -435,7 +450,7 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
           }),
         );
       }
-      return hasDesktopNotifications($.props.notificationMode)
+      return hasDesktopNotifications(alertModeFor($.props, notification.kind))
         ? $.run(
             ShowSystemNotification.make({
               thread: notification.thread,

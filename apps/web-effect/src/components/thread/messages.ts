@@ -410,6 +410,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   /** apps/web's paste-to-focus: a paste made with focus in the conversation goes to the composer. */
   PastedOutsideComposer: { text: Schema.String },
+  /** An empty paste in the conversation, which under WSLg may be a Windows screenshot. */
+  PastedEmptyOutsideComposer: {},
   /** The find bar's close button: find closes and focus stays where it is. */
   PressedCloseFind: {},
   /** The find bar's Retry after "Search failed". */

@@ -7,9 +7,11 @@ import {
   ModelSelection,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
-  type OrchestrationV2DispatchCommandError,
+  OrchestrationV2DispatchCommandError,
   OrchestrationV2ShellHttpSnapshot,
+  OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ThreadBoundedSnapshot,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationProjectShell,
   type OrchestrationV2ShellSnapshot,
@@ -29,6 +31,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { answer, route, subscription } from "./FakeWire.ts";
+import * as Timeline from "./fixtures/Timeline.ts";
 import {
   project,
   PULL_REQUESTS,
@@ -89,10 +92,14 @@ export interface FakeServerOptions {
     command: OrchestrationV2Command,
   ) => Effect.Effect<void, OrchestrationV2DispatchCommandError>;
   /**
-   * Whether the reply to a command is lost: the server accepts it, then the socket drops before
-   * the answer goes out, as a reconnect mid-request does. `attempt` counts the command's sends.
+   * Whether the socket drops under a command, as a reconnect mid-request does: before the server
+   * got it (`"request"`, never applied) or after it applied it (`"reply"`, its answer lost).
+   * `attempt` counts the command's sends.
    */
-  readonly losesReply?: (command: OrchestrationV2Command, attempt: number) => boolean;
+  readonly drops?: (
+    command: OrchestrationV2Command,
+    attempt: number,
+  ) => "request" | "reply" | undefined;
   /** The status the upload endpoint answers each upload with; 200 unless set. */
   readonly upload?: (attachmentId: string) => Effect.Effect<number>;
   /** What the checkout's status reports first; open with no status yet unless set. */
@@ -118,6 +125,18 @@ const encodeCleanUp = Schema.encodeSync(Schema.toCodecJson(EnvironmentSpeechPost
 const decodeCleanUp = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.toCodecJson(EnvironmentSpeechPostProcessingRequest)),
 );
+
+/**
+ * The server's refusal of a command it judged, with its domain error as the cause a real server
+ * sends, which tells the client the command was not applied.
+ */
+export const refusal = (command: OrchestrationV2Command, message: string) =>
+  new OrchestrationV2DispatchCommandError({
+    commandId: command.commandId,
+    commandType: command.type,
+    message,
+    cause: Object.assign(new Error(message), { name: "OrchestratorCommandRejectedError" }),
+  });
 
 /** A refused reply as the environment sends one: a 500. */
 const orFailure = <A>(reply: Effect.Effect<A, FakeUnavailable>, respond: (value: A) => Response) =>
@@ -167,11 +186,17 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     },
   };
 
-  // A thread loads its bounded snapshot over HTTP, then resumes its stream from that sequence.
+  // Each thread's projection as the server holds it: its shell's until a command changes it.
+  const projections = new Map<string, OrchestrationV2ThreadProjection>();
+  const threadSequences = new Map<string, number>();
+  const sequenceOf = (threadId: string) => threadSequences.get(threadId) ?? THREAD_SEQUENCE;
   const projectionOf = (threadId: string) => {
+    const held = projections.get(threadId);
+    if (held !== undefined) return held;
     const shellThread = snapshot.threads.find((candidate) => candidate.id === threadId);
     return shellThread === undefined ? undefined : threadProjection(shellThread);
   };
+  // A thread loads its bounded snapshot over HTTP, then resumes its stream from that sequence.
   const threadLoads: Array<string> = [];
   host.setHttpPatternHandler(
     "thread-snapshots",
@@ -185,7 +210,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
           ? new Response("not found", { status: 404 })
           : Response.json(
               encodeBoundedSnapshot({
-                snapshotSequence: THREAD_SEQUENCE,
+                snapshotSequence: sequenceOf(threadId),
                 projection,
                 historyCursor: null,
                 hasMoreHistory: false,
@@ -199,15 +224,37 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     ORCHESTRATION_V2_WS_METHODS.subscribeThread,
     ({ threadId, afterSequence }): ReadonlyArray<OrchestrationV2ThreadStreamItem> => {
       const projection = projectionOf(threadId);
-      if (projection === undefined || afterSequence === THREAD_SEQUENCE) {
+      if (projection === undefined || afterSequence === sequenceOf(threadId)) {
         return [{ kind: "synchronized" }];
       }
       return [
-        { kind: "snapshot", snapshotSequence: THREAD_SEQUENCE, projection },
+        { kind: "snapshot", snapshotSequence: sequenceOf(threadId), projection },
         { kind: "synchronized" },
       ];
     },
   );
+  const projectionReads = answer(
+    host,
+    ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+    ({ threadId }) =>
+      projectionOf(threadId) ??
+      Effect.fail(
+        new OrchestrationV2GetThreadProjectionError({ threadId, message: "Thread not found" }),
+      ),
+  );
+  /** Replaces a thread's projection and streams it to the thread's open subscriptions. */
+  const updateProjection = (
+    threadId: string,
+    update: (projection: OrchestrationV2ThreadProjection) => OrchestrationV2ThreadProjection,
+  ) => {
+    const current = projectionOf(threadId);
+    if (current === undefined) return;
+    const next = update(current);
+    const sequence = sequenceOf(threadId) + 1;
+    projections.set(threadId, next);
+    threadSequences.set(threadId, sequence);
+    threadStreams.push({ kind: "snapshot", snapshotSequence: sequence, projection: next });
+  };
   // The page's other live state, held open with nothing to report.
   subscription(host, WS_METHODS.subscribeServerLifecycle);
   subscription(host, WS_METHODS.subscribeDeviceState);
@@ -387,6 +434,31 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     secretCount += 1;
     return { file: `/state/secrets/files/${secretCount.toString(16).padStart(32, "0")}` };
   });
+  // A message the server takes becomes its thread's next run, started; a story ends it.
+  const applied = (command: OrchestrationV2Command) =>
+    command.type !== "message.dispatch"
+      ? Effect.void
+      : Effect.map(DateTime.now, (now) =>
+          updateProjection(command.threadId, (projection) => {
+            const ordinal = projection.runs.length + 1;
+            const runId = `${command.threadId}-run-${ordinal}`;
+            return {
+              ...projection,
+              runs: [
+                ...projection.runs,
+                Timeline.run(command.threadId, runId, ordinal, "running", command.messageId, {
+                  requestedAt: now,
+                  startedAt: now,
+                  completedAt: null,
+                }),
+              ],
+              messages: [
+                ...projection.messages,
+                Timeline.userMessage(command.threadId, command.messageId, runId, command.text),
+              ],
+            };
+          }),
+        );
   let sequence = 1;
   // The server's receipts: a command sent again is answered as it was, not applied twice.
   const receipts = new Map<string, number>();
@@ -394,11 +466,15 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
   const commands = answer(host, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, (command) => {
     const attempt = (attempts.get(command.commandId) ?? 0) + 1;
     attempts.set(command.commandId, attempt);
-    const lost = options.losesReply?.(command, attempt) === true;
+    const dropped = options.drops?.(command, attempt);
+    const drop = Effect.sync(() => host.dropSockets()).pipe(Effect.andThen(Effect.never));
+    if (dropped === "request") {
+      // The socket died before the server read it, so the server never had it.
+      commands.splice(commands.lastIndexOf(command), 1);
+      return drop;
+    }
     const answered = (sequence: number) =>
-      lost
-        ? Effect.sync(() => host.dropSockets()).pipe(Effect.andThen(Effect.never))
-        : Effect.succeed({ sequence });
+      dropped === "reply" ? drop : Effect.succeed({ sequence });
     const receipt = receipts.get(command.commandId);
     if (receipt !== undefined) return answered(receipt);
     // A fork's side chat joins the shell, as the server's projection adds it.
@@ -413,6 +489,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
       );
     }
     return (options.dispatch?.(command) ?? Effect.void).pipe(
+      Effect.flatMap(() => applied(command)),
       Effect.flatMap(() => {
         sequence += 1;
         receipts.set(command.commandId, sequence);
@@ -493,6 +570,8 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     shell,
     threadLoads,
     threadStreams,
+    projectionReads,
+    updateProjection,
     searches,
     threadSearches,
     reads,

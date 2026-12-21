@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   resolveSubagentMetadata,
-  subagentDetailPreview,
+  subagentCardPreview,
 } from "@t3tools/client-runtime/state/subagent-display";
 import { formatSelectedEffort } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -437,7 +437,7 @@ export const SubagentHoverCard = Html.component({
       const brand = subagentBrand(providers, member);
       const working = ["running", "pending", "waiting"].includes(member.status);
       const failed = member.status === "failed";
-      const preview = subagentDetailPreview(member);
+      const preview = subagentCardPreview(member);
       const icon = (node: LucideIconNode) =>
         LucideIcon(h, node, { size: 12 }).attr("class", "size-3 shrink-0");
       return h.div.class("flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2 text-left").children(

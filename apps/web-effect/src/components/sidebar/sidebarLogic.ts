@@ -50,7 +50,7 @@ import {
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { formatRelativeTime } from "../../lib/time.ts";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { comboboxContains } from "../../lib/comboboxFilter.ts";
 
 import {
@@ -474,8 +474,10 @@ export function isUnreadThread(thread: SidebarThread): boolean {
   return hasUnseenCompletion(thread);
 }
 
+/** client-runtime's isThreadWorking: a request waiting on someone moves the thread out of Working. */
 export function isWorking(thread: SidebarThread): boolean {
-  if (thread.hasPendingApproval) return false;
+  if (thread.hasPendingApproval || thread.pendingSubagentRequest != null) return false;
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   return (
     thread.status === "preparing" || RUN_ACTIVE.has(thread.status) || thread.status === "waiting"
   );
@@ -549,6 +551,25 @@ export const includesProject = (
   project: ScopedProjectRef,
 ): boolean => refs.some((ref) => sameProjectRef(ref, project));
 
+let lastSettled: ReadonlyArray<SidebarThread> = [];
+let lastSortedSettled: ReadonlyArray<SidebarThread> = [];
+
+/** The Settled shelf's order, reused while its rows are unchanged and other threads stream. */
+function sortSettledRows(settled: ReadonlyArray<SidebarThread>): ReadonlyArray<SidebarThread> {
+  if (
+    settled.length === lastSettled.length &&
+    settled.every((thread, index) => thread === lastSettled[index])
+  ) {
+    return lastSortedSettled;
+  }
+  const byRef = new Map(settled.map((thread) => [thread.ref, thread]));
+  lastSettled = settled;
+  lastSortedSettled = sortSettledThreads(settled.map(withSortFields)).map((thread) =>
+    byRef.get(thread.ref)!,
+  );
+  return lastSortedSettled;
+}
+
 export function partitionThreads(input: {
   readonly threads: ReadonlyArray<SidebarThread>;
   readonly projectScope: ReadonlyArray<ScopedProjectRef>;
@@ -601,7 +622,7 @@ export function partitionThreads(input: {
       snoozed.toSorted((a, b) => (a.snoozedUntil ?? "").localeCompare(b.snoozedUntil ?? "")),
       true,
     ),
-    settled: unwrap(sortSettledThreads(settled.map(withSortFields))),
+    settled: sortSettledRows(settled),
   };
 }
 
@@ -794,9 +815,7 @@ export function projectIconText(project: Pick<SidebarProject, "title" | "icon">)
 
 /** apps/web's compactSidebarTimeLabel: "now", then "5m", "3h", "12d". */
 export function shortAge(iso: string | null, nowMs: number, resolve: M = mSource): string {
-  const parts = iso === null ? null : formatRelativeTime(iso, nowMs, resolve);
-  if (parts === null) return "";
-  return parts.suffix === null ? resolve(msg({ context: "relative time" })`now`) : parts.value;
+  return iso === null ? "" : formatCompactRelativeTime(iso, resolve, nowMs);
 }
 
 export interface ProjectFolder {

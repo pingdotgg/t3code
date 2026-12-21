@@ -10,6 +10,7 @@ import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   EnvironmentId,
   CommandId,
+  MessageId,
   ORCHESTRATION_V2_WS_METHODS,
   type ProjectId,
   ProviderInstanceId,
@@ -67,12 +68,13 @@ import {
   speechModelDownloadErrorDetail,
 } from "@t3tools/client-runtime/voice-input";
 import * as SpeechPrewarm from "./SpeechPrewarm.ts";
-import { isLostTransportCause } from "@t3tools/client-runtime/rpc";
+import { isAtomCommandOutcomeUnknown } from "@t3tools/client-runtime/state/runtime";
 import * as Operations from "@t3tools/client-runtime/operations";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   makeUnconfirmedSideChatForks,
   sideChatHasStarted,
+  sideChatTurnKey,
   type UnconfirmedSideChatFork,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import * as Cause from "effect/Cause";
@@ -96,6 +98,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { AsyncResult } from "effect/reactivity";
 
 import {
   type DraftContext,
@@ -115,6 +118,7 @@ import {
   type ProjectMention,
   type RuntimeModeValue,
   type SendPromptInput,
+  type SideChatAttempt,
 } from "../domain/composer/composerSchemas.ts";
 import {
   attachmentContextId,
@@ -299,7 +303,7 @@ export const transcribeWith = Effect.fn("ComposerApi.transcribeWith")(function* 
     );
 });
 
-type ComposerError = ComposerRequestError | Environments.ClientError | AttachmentUploadError;
+export type ComposerError = ComposerRequestError | Environments.ClientError | AttachmentUploadError;
 
 /** A failure's title, resolved now in the language on screen, then the error it wrapped. */
 /** What the composer shows for a failure: the operation, then the error it wrapped. */
@@ -337,6 +341,47 @@ export const composerErrorText = (error: { readonly _tag: string; readonly messa
   }
 };
 
+export type SideChatStart =
+  | { readonly _tag: "Started"; readonly threadId: ThreadId }
+  | {
+      readonly _tag: "Unconfirmed";
+      readonly attempt: SideChatAttempt;
+      /** Why the check failed, when it did rather than finding no message. */
+      readonly detail: string | null;
+    };
+
+/** The send may have landed though its reply was lost, as apps/web's isAtomCommandOutcomeUnknown. */
+const outcomeUnknown = (cause: Cause.Cause<unknown>) =>
+  isAtomCommandOutcomeUnknown(AsyncResult.failure(cause));
+
+const failureDetail = (error: unknown) => {
+  if (Environments.isClientError(error)) return error.message;
+  const marked = errorI18nMessage(error);
+  if (marked !== undefined) return resolveMarkedText(marked, storedMessages);
+  return error instanceof Error ? error.message : String(error);
+};
+
+/**
+ * apps/web's sideChatTurnKey: the message's text, attachments and context. An uploaded
+ * attachment keeps its id across retries of the same draft, so it stands for the draft's.
+ */
+const sideChatTurnKeyOf = (message: SendPromptInput, environmentId: EnvironmentId) => {
+  const context = messageContext(
+    message.text,
+    environmentId,
+    message.threadMentions,
+    message.attachments,
+    message.annotations,
+    message.replyTo,
+  );
+  return sideChatTurnKey({
+    text: message.text,
+    attachments: message.attachments,
+    draftAttachments: message.attachments,
+    context: "context" in context ? context.context : undefined,
+  });
+};
+
 /** apps/web's waitForThreadShell timeout for a forked side chat to reach this client. */
 const SIDE_CHAT_ARRIVAL = "5 seconds";
 
@@ -370,15 +415,8 @@ export class ComposerApi extends Context.Service<
       readonly secretEnvironmentId?: EnvironmentId | undefined;
     }) => Effect.Effect<ReadonlyArray<StashEntry>>;
     readonly removeStash: (id: string) => Effect.Effect<ReadonlyArray<StashEntry>>;
-    /**
-     * `message.dispatch` with options, queue or steer delivery, and fresh sessions.
-     * `resendUntilAnswered` resends a send whose reply was lost on each new socket until the
-     * server answers, for a caller that cannot otherwise learn whether it landed.
-     */
-    readonly sendPrompt: (
-      input: SendPromptInput,
-      options?: { readonly resendUntilAnswered?: boolean },
-    ) => Effect.Effect<void, ComposerError>;
+    /** `message.dispatch` with options, queue or steer delivery, and fresh sessions. */
+    readonly sendPrompt: (input: SendPromptInput) => Effect.Effect<void, ComposerError>;
     /**
      * apps/web's held send: waits for `waitFor` in the page's upload queue, puts each landed
      * attachment in place of its chips, then sends. It runs whether or not the composer that
@@ -449,6 +487,17 @@ export class ComposerApi extends Context.Service<
       sourceThreadId: ThreadId,
       runtimeMode: RuntimeModeValue | null,
     ) => Effect.Effect<ThreadId, ComposerError>;
+    /**
+     * apps/web's useSideChat with a message: forks a side chat off the message's thread and sends
+     * the message there. A message sent before without an answer is not sent again: this checks
+     * whether it landed, and answers `Unconfirmed` while that stays unknown.
+     */
+    readonly sendSideChat: (
+      message: SendPromptInput,
+      runtimeMode: RuntimeModeValue | null,
+    ) => Effect.Effect<SideChatStart, ComposerError>;
+    /** Forgets an unconfirmed side chat message, so sending it again starts a new side chat. */
+    readonly forgetSideChatAttempt: (attempt: SideChatAttempt) => Effect.Effect<void>;
     /** Deletes a side chat that got no message or run, after its start failed past the fork. */
     readonly discardSideChat: (threadId: ThreadId) => Effect.Effect<void>;
     /** Whether the thread has a provider session, which Codex `/feedback` reports on. */
@@ -1426,21 +1475,23 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const sendPrompt = Effect.fn("ComposerApi.sendPrompt")(function* (
+  /**
+   * `turn` gives the message its ids and sends it once: a side chat's message is never resent,
+   * and `failed` hears why its send failed, before the failure is wrapped.
+   */
+  const dispatchPrompt = Effect.fn("ComposerApi.sendPrompt")(function* (
     sent: SendPromptInput,
-    options?: { readonly resendUntilAnswered?: boolean },
+    turn?: {
+      readonly commandId: CommandId;
+      readonly messageId: MessageId;
+      readonly failed: (cause: Cause.Cause<unknown>) => Effect.Effect<void>;
+    },
   ) {
     const input = yield* checkAttachments(sent);
-    // apps/web's sendTurn: a reply lost with the socket is resent twice on the new one, or on each
-    // new one until answered; the server replays an accepted command id from its receipt.
+    // apps/web's sendTurn: a reply lost with the socket is resent twice on the new one; the server
+    // replays an accepted command id from its receipt.
     const send = (command: Parameters<typeof Operations.dispatchMessage>[0]) =>
-      rpc.run(
-        Operations.dispatchMessage(
-          command,
-          true,
-          options?.resendUntilAnswered === true ? Infinity : undefined,
-        ),
-      );
+      rpc.run(Operations.dispatchMessage(command, turn === undefined));
     const modelSelection = toModelSelection(input.provider, input.model, input.modelOptions);
     yield* persistNextTurn(input.threadId, input.nextTurn).pipe(
       Effect.mapError((cause) => new ComposerRequestError({ operation: "sendPrompt", cause })),
@@ -1462,8 +1513,8 @@ const make = Effect.gen(function* () {
         Effect.mapError((cause) => new ComposerRequestError({ operation: "compact", cause })),
       );
     }
-    const commandId = yield* nextCommandId;
-    const messageId = yield* nextMessageId;
+    const commandId = turn?.commandId ?? (yield* nextCommandId);
+    const messageId = turn?.messageId ?? (yield* nextMessageId);
     const environmentId = yield* rpc.environmentId;
     // The host can finish a message's run before its dispatch reply arrives. An ended run proves
     // the host took the message, so the send settles instead of holding the composer and queue.
@@ -1509,12 +1560,14 @@ const make = Effect.gen(function* () {
           ? { type: "queue_after_active" }
           : { type: "start_immediately" },
     }).pipe(
+      Effect.onError((cause) => turn?.failed(cause) ?? Effect.void),
       Effect.mapError((cause) => new ComposerRequestError({ operation: "sendPrompt", cause })),
     );
     yield* Effect.raceFirst(dispatched, runEnded);
     yield* uploads.claim(input.attachments.map((attachment) => attachment.id));
     yield* recordPromptSent(environmentId);
   });
+  const sendPrompt = (input: SendPromptInput) => dispatchPrompt(input);
 
   const sendWhenUploaded = Effect.fn("ComposerApi.sendWhenUploaded")(function* (
     input: SendPromptInput,
@@ -1766,7 +1819,8 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // A fork whose reply was lost may exist; the next attempt, also after a reload, resends it.
+  // A fork or side chat message whose reply was lost may exist; the next attempt, also after a
+  // reload, resends the fork or checks whether the message landed.
   const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorage);
 
   const discardSideChat = (threadId: ThreadId) =>
@@ -1775,90 +1829,167 @@ const make = Effect.gen(function* () {
   const startSideChat: (
     sourceThreadId: ThreadId,
     runtimeMode: RuntimeModeValue | null,
+    message: SendPromptInput | null,
     reuseUnconfirmed: boolean,
-  ) => Effect.Effect<ThreadId, ComposerError> = Effect.fn("ComposerApi.forkSideChat")(function* (
-    sourceThreadId: ThreadId,
-    runtimeMode: RuntimeModeValue | null,
-    reuseUnconfirmed: boolean,
-  ) {
-    const environmentId = yield* rpc.environmentId;
-    const parent = scopeThreadRef(environmentId, sourceThreadId);
-    const shellOf = (snapshot: OrchestrationV2ShellSnapshot, threadId: ThreadId) =>
-      Option.fromUndefinedOr(snapshot.threads.find((thread) => thread.id === threadId)).pipe(
-        Option.map((thread) => ({
-          runtimeMode: thread.runtimeMode,
-          latestRun: thread.latestRunId,
-          latestUserMessageAt: thread.latestUserMessageAt,
-        })),
-      );
-    let reused: UnconfirmedSideChatFork | null = null;
-    if (reuseUnconfirmed) {
-      const snapshot = Option.flatMap(
-        yield* Stream.runHead(shells.changes(environmentId)),
-        (state) => state.snapshot,
-      );
-      reused = unconfirmedForks.readReusable(parent, (targetThreadId) =>
-        Option.getOrNull(Option.flatMap(snapshot, (value) => shellOf(value, targetThreadId))),
-      );
-    }
-    const fork = reused ?? { targetThreadId: yield* nextThreadId, commandId: yield* nextCommandId };
-    // Stored before sending, so a reload while the fork is in flight still resends it.
-    unconfirmedForks.write(parent, fork);
-    yield* rpc
-      .run(
-        Operations.forkSideChat({
-          commandId: fork.commandId,
-          sourceThreadId,
-          targetThreadId: fork.targetThreadId,
-          // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
-          title: "Side chat",
-          creationSource: "web",
-        }),
-      )
-      .pipe(
-        Effect.onExit((exit) =>
-          Effect.sync(() => {
-            const outcomeUnknown =
-              Exit.isFailure(exit) &&
-              (isLostTransportCause(exit.cause) || Cause.hasInterrupts(exit.cause));
-            if (!outcomeUnknown) unconfirmedForks.write(parent, null);
+  ) => Effect.Effect<SideChatStart, ComposerError> = Effect.fn("ComposerApi.startSideChat")(
+    function* (
+      sourceThreadId: ThreadId,
+      runtimeMode: RuntimeModeValue | null,
+      message: SendPromptInput | null,
+      reuseUnconfirmed: boolean,
+    ) {
+      const environmentId = yield* rpc.environmentId;
+      const parent = scopeThreadRef(environmentId, sourceThreadId);
+      const shellOf = (snapshot: OrchestrationV2ShellSnapshot, threadId: ThreadId) =>
+        Option.fromUndefinedOr(snapshot.threads.find((thread) => thread.id === threadId)).pipe(
+          Option.map((thread) => ({
+            runtimeMode: thread.runtimeMode,
+            archivedAt: thread.archivedAt,
+            latestRun: thread.latestRunId,
+            latestUserMessageAt: thread.latestUserMessageAt,
+          })),
+        );
+      const turnKey = message === null ? undefined : sideChatTurnKeyOf(message, environmentId);
+      let reused: UnconfirmedSideChatFork | null = null;
+      if (reuseUnconfirmed) {
+        const snapshot = Option.flatMap(
+          yield* Stream.runHead(shells.changes(environmentId)),
+          (state) => state.snapshot,
+        );
+        reused = unconfirmedForks.readReusable(
+          parent,
+          (targetThreadId) =>
+            Option.getOrNull(Option.flatMap(snapshot, (value) => shellOf(value, targetThreadId))),
+          turnKey,
+        );
+      }
+      // apps/web's useSideChat: a message sent without an answer is never sent again, since its
+      // run may already exist; recovery only reads whether it landed.
+      if (reused?.messageId !== undefined) {
+        const attempt = { sourceThreadId, commandId: reused.commandId, turnKey: turnKey ?? null };
+        const confirmed = yield* Effect.exit(
+          rpc.run(
+            Operations.confirmSideChatTurn({
+              threadId: reused.targetThreadId,
+              messageId: reused.messageId,
+            }),
+          ),
+        );
+        if (Exit.isSuccess(confirmed) && confirmed.value) {
+          unconfirmedForks.clear(parent, reused.commandId, turnKey);
+          return { _tag: "Started" as const, threadId: reused.targetThreadId };
+        }
+        return {
+          _tag: "Unconfirmed" as const,
+          attempt,
+          detail: Exit.isFailure(confirmed) ? failureDetail(Cause.squash(confirmed.cause)) : null,
+        };
+      }
+      const fork = reused ?? {
+        targetThreadId: yield* nextThreadId,
+        commandId: yield* nextCommandId,
+      };
+      // Stored before sending, so a reload while the fork is in flight still resends it.
+      unconfirmedForks.write(parent, fork);
+      yield* rpc
+        .run(
+          Operations.forkSideChat({
+            commandId: fork.commandId,
+            sourceThreadId,
+            targetThreadId: fork.targetThreadId,
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
+            title: "Side chat",
+            creationSource: "web",
           }),
+        )
+        .pipe(
+          Effect.onError((cause) =>
+            Effect.sync(() => {
+              if (!outcomeUnknown(cause)) unconfirmedForks.clear(parent, fork.commandId);
+            }),
+          ),
+          Effect.mapError(
+            (cause) => new ComposerRequestError({ operation: "forkSideChat", cause }),
+          ),
+        );
+      const arrived = yield* shells.changes(environmentId).pipe(
+        Stream.filterMap((state) => Result.fromOption(state.snapshot, () => undefined)),
+        Stream.filterMap((snapshot) =>
+          Result.fromOption(shellOf(snapshot, fork.targetThreadId), () => undefined),
         ),
-        Effect.mapError((cause) => new ComposerRequestError({ operation: "forkSideChat", cause })),
+        Stream.runHead,
+        Effect.timeoutOption(SIDE_CHAT_ARRIVAL),
+        Effect.map(Option.flatten),
       );
-    // apps/web's useSideChat: a start that fails after the fork drops the empty side chat.
-    const discard = discardSideChat(fork.targetThreadId);
-    const arrived = yield* shells.changes(environmentId).pipe(
-      Stream.filterMap((state) => Result.fromOption(state.snapshot, () => undefined)),
-      Stream.filterMap((snapshot) =>
-        Result.fromOption(shellOf(snapshot, fork.targetThreadId), () => undefined),
-      ),
-      Stream.runHead,
-      Effect.timeoutOption(SIDE_CHAT_ARRIVAL),
-      Effect.map(Option.flatten),
-    );
-    if (Option.isNone(arrived)) {
-      yield* discard;
-      // The resent fork's side chat was deleted since; start a new one instead.
-      if (reused !== null) return yield* startSideChat(sourceThreadId, runtimeMode, false);
-      return yield* new ComposerRequestError({
-        operation: "forkSideChat",
-        cause: msg("The side chat was created, but it did not reach this client."),
-      });
-    }
-    // A reused side chat not yet loaded at the retry may turn out to have its own run.
-    if (reused !== null && sideChatHasStarted(arrived.value)) {
-      return yield* startSideChat(sourceThreadId, runtimeMode, false);
-    }
-    if (runtimeMode !== null && runtimeMode !== arrived.value.runtimeMode) {
-      yield* setRuntimeMode({ threadId: fork.targetThreadId, runtimeMode }).pipe(
-        Effect.tapError(() => discard),
-      );
-    }
-    return fork.targetThreadId;
-  });
+      if (Option.isNone(arrived)) {
+        if (reused !== null) unconfirmedForks.clear(parent, fork.commandId);
+        return yield* new ComposerRequestError({
+          operation: "forkSideChat",
+          cause: msg("The side chat was created, but it did not reach this client."),
+        });
+      }
+      unconfirmedForks.clear(parent, fork.commandId);
+      if (arrived.value.archivedAt !== null) {
+        return yield* new ComposerRequestError({
+          operation: "forkSideChat",
+          cause: msg("The side chat is no longer available."),
+        });
+      }
+      // A reused fork-only side chat not yet loaded at the retry may turn out to have its own run.
+      if (reused !== null && sideChatHasStarted(arrived.value)) {
+        return yield* startSideChat(sourceThreadId, runtimeMode, message, false);
+      }
+      // apps/web's useSideChat: a start that fails after the fork drops the empty side chat, but
+      // a recovered fork may belong to another client even if it still has no messages.
+      const discard = reused === null ? discardSideChat(fork.targetThreadId) : Effect.void;
+      if (runtimeMode !== null && runtimeMode !== arrived.value.runtimeMode) {
+        yield* setRuntimeMode({ threadId: fork.targetThreadId, runtimeMode }).pipe(
+          Effect.tapError(() => discard),
+        );
+      }
+      if (message !== null) {
+        const turn = { commandId: yield* nextCommandId, messageId: yield* nextMessageId };
+        unconfirmedForks.write(parent, { targetThreadId: fork.targetThreadId, ...turn }, turnKey);
+        let unanswered = false;
+        yield* dispatchPrompt(
+          { ...message, threadId: fork.targetThreadId },
+          {
+            ...turn,
+            failed: (cause) =>
+              Effect.sync(() => {
+                unanswered = outcomeUnknown(cause);
+              }),
+          },
+        ).pipe(
+          Effect.tapError(() => {
+            if (unanswered) return Effect.void;
+            unconfirmedForks.clear(parent, turn.commandId, turnKey);
+            return discard;
+          }),
+        );
+        unconfirmedForks.clear(parent, turn.commandId, turnKey);
+      }
+      return { _tag: "Started" as const, threadId: fork.targetThreadId };
+    },
+  );
   const forkSideChat = (sourceThreadId: ThreadId, runtimeMode: RuntimeModeValue | null) =>
-    startSideChat(sourceThreadId, runtimeMode, true);
+    startSideChat(sourceThreadId, runtimeMode, null, true).pipe(
+      Effect.flatMap((started) =>
+        started._tag === "Started"
+          ? Effect.succeed(started.threadId)
+          : Effect.die("a side chat without a message has no turn to confirm"),
+      ),
+    );
+  const sendSideChat = (message: SendPromptInput, runtimeMode: RuntimeModeValue | null) =>
+    startSideChat(message.threadId, runtimeMode, message, true);
+  const forgetSideChatAttempt = (attempt: SideChatAttempt) =>
+    Effect.map(rpc.environmentId, (environmentId) =>
+      unconfirmedForks.clear(
+        scopeThreadRef(environmentId, attempt.sourceThreadId),
+        attempt.commandId,
+        attempt.turnKey ?? undefined,
+      ),
+    );
 
   const captureRef = yield* Ref.make<VoiceCapture | null>(null);
   // One failed recording at a time, as apps/web's controller keeps for its Retry.
@@ -2409,6 +2540,8 @@ const make = Effect.gen(function* () {
         ),
       ),
     forkSideChat,
+    sendSideChat,
+    forgetSideChatAttempt,
     discardSideChat,
     restartAgentSession,
     notices,

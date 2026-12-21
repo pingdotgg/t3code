@@ -207,6 +207,22 @@ it("keeps raised and lowered numbers apart from the digits before them, as apps/
   ).toBe("Capacity is 10⁶ rows of H₂O, decay 10⁻³");
 });
 
+it("keeps task list markers, as copied text does, as apps/web's minimap (#61115)", () => {
+  expect(markdownPlainText("- [x] Ship it\n- [ ] Tell people", true)).toBe(
+    "[x] Ship it [ ] Tell people",
+  );
+  expect(markdownPlainText("- [x] Tests\n\n- [ ] Docs", false)).toBe("[x] Tests [ ] Docs");
+});
+
+it("keeps adjacent badge labels apart, linked or not, as apps/web's minimap (#61233)", () => {
+  expect(
+    markdownPlainText(
+      "[![build](https://x/b.svg)](https://x/ci)[![coverage](https://x/c.svg)](https://x/cov)![](https://x/e.svg)![license](https://x/l.svg)",
+      false,
+    ),
+  ).toBe("build coverage license");
+});
+
 it.live(
   "treats a thread link on the app's own origin as a thread, not a web page, as apps/web (#53431)",
   () =>
@@ -463,6 +479,25 @@ it.live("keeps prose direction separate from inline math, as apps/web", () =>
     expect(yield* dirOf("- المتغيرات: $a$، $b$، $c$\n- القيم: $x$، $y$، $z$")).toBe("rtl");
     expect(yield* dirOf("١٠ - $x$ = ٧؟")).toBe("ltr");
   }),
+);
+
+it.live(
+  "isolates display math left to right inside a right-to-left block, as apps/web (#60799)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* mount("> مرحبا بالعالم\n>\n> $$\\sqrt{x+1} + \\frac{a}{b}$$");
+      yield* Effect.promise(() =>
+        expectElement
+          .poll(() => container.querySelector('[data-markdown-math="display"]') !== null)
+          .toBe(true),
+      );
+      expect(container.querySelector("blockquote")?.getAttribute("dir")).toBe("rtl");
+      expect(
+        Array.from(container.querySelectorAll('[data-markdown-math="display"]'), (math) =>
+          math.getAttribute("dir"),
+        ),
+      ).toEqual(["ltr"]);
+    }),
 );
 
 it.live("keeps a Mermaid diagram's source visible until it draws, as apps/web (#56497)", () =>

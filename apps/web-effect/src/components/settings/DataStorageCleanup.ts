@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import {
@@ -13,7 +14,7 @@ import * as Stream from "effect/Stream";
 
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import { storedJson } from "../../lib/storage.ts";
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
+
 import { formatBytes, formatGiB } from "./DataFormat.ts";
 import {
   clampRetentionDays,
@@ -220,7 +221,7 @@ const cleanupResults = <M>(
 };
 
 function reportSummary(report: StorageCleanupReport, resolve: Messages): string {
-  const when = formatRelativeTimeLabel(report.finishedAt, Date.now(), resolve);
+  const when = formatRelativeTimeLabel(report.finishedAt, resolve, Date.now());
   const bytes = formatBytes(report.bytesFreed);
   if (report.counts.failed > 0) {
     return resolve(

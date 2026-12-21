@@ -1,3 +1,4 @@
+import { msUntilRelativeTimeChange } from "@t3tools/client-runtime/relative-time";
 import { Command, Component, Subscription, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
@@ -25,7 +26,7 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { formatRelativeTime, msUntilRelativeTimeChange } from "../../lib/time.ts";
+import { formatRelativeTime } from "../../lib/time.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";

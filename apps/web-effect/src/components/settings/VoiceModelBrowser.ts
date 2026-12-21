@@ -656,6 +656,7 @@ export const VoiceModelBrowser = Html.component({
           sort: model.sort,
           accuracyLanguage,
           benchmarkTier: tier,
+          locale,
         },
         recommendations,
       );

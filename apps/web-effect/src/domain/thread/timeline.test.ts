@@ -16,7 +16,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import { findInRows, findMatchAt } from "../../components/thread/threadFind.ts";
-import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
+import * as Projection from "../../../testkit/fixtures/Timeline.ts";
 import { mSource } from "gt-i18n";
 import { messagesFor } from "../../i18n/messages.ts";
 
@@ -935,6 +935,82 @@ it("counts a folded wake's own time, not the wait before it, as apps/web (#58145
   const fold = rows.find((row) => row._tag === "TurnFold");
   // Six seconds of the launching run and five of the wake run, not the 25 seconds between.
   assert.strictEqual(fold?._tag === "TurnFold" ? fold.durationMs : "missing", 11_000);
+});
+
+it("keeps a long answer visible when a delegated task wakes the thread after it, as apps/web (#59425)", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [
+      run("run-1", 1, "completed", "msg-user", { completedAt: at(6) }),
+      run("wake-a", 2, "completed", "msg-user", { startedAt: at(20), completedAt: at(25) }),
+    ],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, { id: "delegate", type: "command_execution", input: "delegate", exitCode: 0 }),
+      item(2, {
+        id: "child-wake-a",
+        type: "subagent",
+        subagentId: "wake-a",
+        driver: "codex",
+        providerInstanceId: "codex",
+        origin: "provider_native",
+        title: "wake-a",
+        prompt: "wake-a",
+        result: null,
+        childThreadId: null,
+        status: "completed",
+      }),
+      item(5, {
+        id: "summary",
+        type: "assistant_message",
+        messageId: "msg-summary",
+        text: "### What changes for US tenants\n\n- Calling hours now have a default window.\n- Launches refuse to start without a valid timezone.\n- Sports drops the old regional copy.",
+        streaming: false,
+      }),
+      item(20, {
+        id: "wake-a-notice",
+        runId: "wake-a",
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: ["wake-a"] },
+        outcome: "completed",
+        summary: "wake-a-notice",
+      }),
+      item(21, {
+        id: "check-size",
+        runId: "wake-a",
+        type: "command_execution",
+        input: "du",
+        exitCode: 0,
+      }),
+      item(22, {
+        id: "read-logs",
+        runId: "wake-a",
+        type: "command_execution",
+        input: "cat",
+        exitCode: 0,
+      }),
+      item(25, {
+        id: "status",
+        runId: "wake-a",
+        type: "assistant_message",
+        messageId: "msg-status",
+        text: "The review approved the PR. Checking the test logs now.",
+        streaming: false,
+      }),
+    ],
+  }).rows;
+  const shown = rows.flatMap((row) =>
+    row._tag === "AssistantMessage" && row.foldId === null ? [row.id] : [],
+  );
+  assert.deepStrictEqual(shown, ["summary", "status"]);
+  assert.isFalse(
+    rows.some(
+      (row) =>
+        row._tag === "WorkGroup" &&
+        row.foldId === null &&
+        JSON.stringify(row).includes("read-logs"),
+    ),
+  );
 });
 
 it.each([false, true])(

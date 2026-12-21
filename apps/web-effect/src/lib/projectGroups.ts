@@ -9,11 +9,15 @@ import {
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
   type EnvironmentId,
   repositoryGroupingKeyOf,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
+
+import type { M } from "gt-i18n";
 
 import { type ProjectItem, projectRefOf, type ThreadItem } from "../model.ts";
 import { legacyProjectCwdPreferenceKey } from "./appsWebUiState.ts";
@@ -268,6 +272,19 @@ const isRepositorySubfolderOf = (groupKey: string, project: ProjectItem) => {
  * The name a thread header or draft shows for `project`, as client-runtime's
  * `resolveProjectDisplayTitle`: a checkout added after its group was renamed takes the rename.
  */
+/**
+ * client-runtime's scratchProjectDefaultLabel for a project in its environment's scratch folder:
+ * "No project" in the reader's language until the user renames it.
+ */
+export function scratchProjectLabel(
+  project: Pick<ProjectItem, "workspaceRoot" | "title" | "hasCustomTitle">,
+  scratchRoot: string | null | undefined,
+  m: M,
+): string | null {
+  if (!isScratchProject(project, scratchRoot)) return null;
+  return scratchProjectDefaultLabel({ ...project, isScratch: true }, m);
+}
+
 export function projectDisplayTitle(
   project: ProjectItem,
   projects: ReadonlyArray<ProjectItem>,

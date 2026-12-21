@@ -65,7 +65,7 @@ it("offers setup for a signed-out provider that setup can sign in, as apps/web",
   assert.strictEqual(provider.statusMessage, "Open provider setup to sign in.");
 });
 
-it("files up to 2 GiB attach on this machine and over Tailscale, the usual cap elsewhere, as apps/web", () => {
+it("files up to 2 GiB attach on this machine, over a direct LAN and over Tailscale, the usual cap elsewhere, as apps/web", () => {
   const at = (httpBaseUrl: string) => ({
     target: new PrimaryConnectionTarget({
       environmentId: memoryEnvironmentId,
@@ -87,6 +87,10 @@ it("files up to 2 GiB attach on this machine and over Tailscale, the usual cap e
   );
   assert.strictEqual(
     limit(offer, at("http://192.168.1.10:3773/")),
+    PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  );
+  assert.strictEqual(
+    limit(offer, at("https://desk.example.com/")),
     PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
   assert.strictEqual(limit(offer, null), PROVIDER_SEND_TURN_MAX_FILE_BYTES);

@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { textDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
 import type { IssueListEntry } from "@t3tools/contracts";
@@ -5,7 +6,6 @@ import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { ExternalLink } from "lucide";
 
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import { LinkButton, LucideIcon, Skeleton, type SkeletonShape } from "../../ui/index.ts";
 import {
   ActorLabel,
@@ -67,12 +67,12 @@ export function IssueDetailGhost<M>(h: Html.H<M>, seed: IssueListEntry | null, m
                 ActorLabel(h, seed.author, { emphasis: true }),
                 MetaDot(h),
                 h.span.children(
-                  m(msg`opened ${{ time: formatRelativeTimeLabel(seed.createdAt, nowMs, m) }}`),
+                  m(msg`opened ${{ time: formatRelativeTimeLabel(seed.createdAt, m, nowMs) }}`),
                 ),
                 seed.closedAt ? MetaDot(h) : null,
                 seed.closedAt
                   ? h.span.children(
-                      m(msg`closed ${{ time: formatRelativeTimeLabel(seed.closedAt, nowMs, m) }}`),
+                      m(msg`closed ${{ time: formatRelativeTimeLabel(seed.closedAt, m, nowMs) }}`),
                     )
                   : null,
               ),

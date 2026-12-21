@@ -1,3 +1,7 @@
+import {
+  formatRelativeTimeLabel,
+  msUntilRelativeTimeChange,
+} from "@t3tools/client-runtime/relative-time";
 import { Command, Component, Mount, Query, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
@@ -88,7 +92,7 @@ import { IssueRefArgs, issueRefKey, toIssueRef, toIssueScopeRef } from "./issueR
 import { commentDraftKey, commentDrafts } from "./issueCommentDrafts.ts";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.ts";
-import { formatRelativeTimeLabel, msUntilRelativeTimeChange } from "../../lib/time.ts";
+
 import { readableFailure } from "../pullRequest/quickActions.ts";
 import { MarkdownMentionScope } from "../../lib/markdown/mentionScope.ts";
 
@@ -1276,8 +1280,8 @@ export const IssueDetailPanel = Html.component({
                         .attr("target", "_blank")
                         .attr("rel", "noopener noreferrer")
                         .class("hover:text-foreground hover:underline")
-                        .children(formatRelativeTimeLabel(entry.createdAt, nowMs, m))
-                    : h.span.children(formatRelativeTimeLabel(entry.createdAt, nowMs, m)),
+                        .children(formatRelativeTimeLabel(entry.createdAt, m, nowMs))
+                    : h.span.children(formatRelativeTimeLabel(entry.createdAt, m, nowMs)),
                 ),
             ),
             Markdown(h, {
@@ -1314,7 +1318,7 @@ export const IssueDetailPanel = Html.component({
                   .class("hover:text-foreground hover:underline")
                   .children(issueEventSentence(entry, m))
               : h.span.children(issueEventSentence(entry, m)),
-            h.span.children(formatRelativeTimeLabel(entry.createdAt, nowMs, m)),
+            h.span.children(formatRelativeTimeLabel(entry.createdAt, m, nowMs)),
           );
 
       const canSubmit =
@@ -1455,13 +1459,13 @@ export const IssueDetailPanel = Html.component({
                   ActorLabel(h, detail.author, { emphasis: true }),
                   MetaDot(h),
                   h.span.children(
-                    m(msg`opened ${{ time: formatRelativeTimeLabel(detail.createdAt, nowMs, m) }}`),
+                    m(msg`opened ${{ time: formatRelativeTimeLabel(detail.createdAt, m, nowMs) }}`),
                   ),
                   detail.closedAt ? MetaDot(h) : null,
                   detail.closedAt
                     ? h.span.children(
                         m(
-                          msg`closed ${{ time: formatRelativeTimeLabel(detail.closedAt, nowMs, m) }}`,
+                          msg`closed ${{ time: formatRelativeTimeLabel(detail.closedAt, m, nowMs) }}`,
                         ),
                       )
                     : null,

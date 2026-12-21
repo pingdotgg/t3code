@@ -241,6 +241,25 @@ it.effect(
     }).pipe(Effect.provide(playComposer())),
 );
 
+it.effect("dictation over a selected draft adds after it, as apps/web [#60867]", () =>
+  Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Ship"));
+    yield* play.mounted(MountPromptEditor, {
+      _tag: "Edited",
+      value: "Ship",
+      cursor: 0,
+      selectionEnd: 4,
+      textChanged: false,
+    });
+    yield* play.click(startVoice);
+    yield* speak;
+    yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+    yield* expectDraft(play, "Ship hello world");
+  }).pipe(Effect.provide(playComposer())),
+);
+
 it.effect(
   "dictation keeps going in a thread switched away from, other mics wait, and the indicator stops it",
   () =>

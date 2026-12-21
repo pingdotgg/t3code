@@ -372,6 +372,22 @@ it.effect("projects rename, pin and add an action", () =>
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect("Escape cancels a project rename, as apps/web (#61128)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(HostedProjectsSettings), projectProps);
+    const name = HtmlLocator.label("Project name");
+    const snapshot = yield* Effect.flatMap(
+      SettingsDataApi.SettingsDataApi,
+      (api) => api.archiveSnapshot,
+    );
+    const before = snapshot.projects[0]?.title;
+
+    yield* play.type(name, " renamed");
+    yield* play.keydown(name, "Escape");
+    yield* play.expect(name).toHaveValue(before ?? "");
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
 it.effect("removing a project counts its threads and names them to the server, as apps/web", () => {
   const deletes: Array<SettingsDataApi.DataProjectRemoval> = [];
   const recording = Layer.effect(

@@ -1,6 +1,10 @@
 import { assert, it } from "@effect/vitest";
 
-import { classifyComposerAttachmentFile, clipboardImageNotReady } from "./attachmentFiles.ts";
+import {
+  classifyComposerAttachmentFile,
+  clipboardImageNotReady,
+  composerImageFile,
+} from "./attachmentFiles.ts";
 
 it("reports a Universal Clipboard photo that has not arrived yet (#47834)", () => {
   const photo = new File(["png"], "image.png", { type: "image/png" });
@@ -31,4 +35,12 @@ it("attaches a JFIF photo with a generic type as an image, as apps/web (#54293)"
     classifyComposerAttachmentFile({ name: "photo.jfif", type: "application/octet-stream" }),
     "image",
   );
+});
+
+it("attaches images with any generic MIME type as images typed by their extension, as apps/web (#61099)", () => {
+  for (const type of ["binary/octet-stream", "application/unknown"]) {
+    const file = new File(["png"], "screenshot.png", { type });
+    assert.strictEqual(classifyComposerAttachmentFile(file), "image");
+    assert.strictEqual(composerImageFile(file)?.type, "image/png");
+  }
 });

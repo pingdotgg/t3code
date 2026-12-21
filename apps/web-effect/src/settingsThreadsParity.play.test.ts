@@ -2,7 +2,12 @@ import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Router } from "effect/ui";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -90,6 +95,38 @@ it.effect("threads: Add option stays focusable but inert at the snooze option li
   }).pipe(Effect.provide(testLayer())),
 );
 
+it("scheduled tasks: a new task starts on the model every client picks (#61425)", () => {
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const source = {
+    environmentId: memoryEnvironmentId,
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultModelSelection: { instanceId: claude, model: "claude-environment" },
+    },
+    providers: [
+      {
+        instanceId: claude,
+        driver: "claudeAgent",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        models: [{ slug: "claude-environment", name: "Environment", isCustom: false }],
+      },
+    ],
+  } as unknown as SettingsDataApi.DataScheduledTaskModelSource;
+  const pick = (draft: TaskDraft) => [draft.modelInstanceId, draft.model];
+  // The project's default names a provider that cannot run here, so the environment's wins.
+  assert.deepStrictEqual(pick(newTaskDraft(project, source)), [claude, "claude-environment"]);
+  assert.deepStrictEqual(pick(newTaskDraft(undefined, source)), [claude, "claude-environment"]);
+  // Another environment's project keeps its own default until its settings are read.
+  const elsewhere = { ...project, environmentId: EnvironmentId.make("elsewhere") };
+  assert.deepStrictEqual(pick(newTaskDraft(elsewhere, source)), [
+    project.defaultProvider,
+    project.defaultModel,
+  ]);
+});
+
 it("scheduled tasks: a new task runs on weekdays and names what is missing as apps/web does", () => {
   const draft = newTaskDraft(project);
   assert.deepStrictEqual(draft.weekdays, [1, 2, 3, 4, 5]);
@@ -161,6 +198,39 @@ it("scheduled tasks: renaming a webhook task leaves its stored dedupe settings a
   });
   const cleared = schedule({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" });
   assert.deepStrictEqual(cleared?.type === "webhook" ? cleared.dedupe : undefined, {});
+});
+
+it("scheduled tasks: untouched legacy filter paths survive other edits but are rejected when sent, as apps/web (#61565)", () => {
+  const legacy = [{ id: "f1", path: "body.action.", op: "exists" as const, value: "" }];
+  const draft: TaskDraft = {
+    ...newTaskDraft(project),
+    title: "Triage",
+    prompt: "Look at new issues",
+    scheduleMode: "webhook",
+    savedScheduleType: "webhook",
+    filters: legacy,
+    savedFilters: legacy,
+  };
+  const save = (edited: TaskDraft, live?: "webhook" | "interval") =>
+    draftToUpsert(edited, false, undefined, false, false, live);
+  const renamed = save({ ...draft, title: "Renamed" });
+  assert.isTrue("input" in renamed);
+  assert.isFalse("input" in renamed && "filters" in renamed.input.schedule);
+  assert.isTrue("problems" in save({ ...draft, title: "Renamed" }, "interval"));
+  assert.isTrue(
+    "problems" in
+      save({
+        ...draft,
+        filters: [...legacy, { id: "f2", path: "body.repo", op: "exists", value: "" }],
+      }),
+  );
+  const cleared = save({ ...draft, filters: [] });
+  assert.deepStrictEqual(
+    "input" in cleared && cleared.input.schedule.type === "webhook"
+      ? cleared.input.schedule.filters
+      : null,
+    [],
+  );
 });
 
 it("scheduled tasks: after another client changes the schedule type, a webhook save sends its filters and dedupe whole, as apps/web", () => {

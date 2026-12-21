@@ -1,7 +1,7 @@
 import { PlanId, NodeId, RunId, type OrchestrationV2Run } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import { projection, run } from "../../../services/ThreadProjection.test-fixtures.ts";
+import { projection, run } from "../../../../testkit/fixtures/Timeline.ts";
 import { findLatestTaskList } from "./taskList.ts";
 
 const threadId = "thread-tasks";

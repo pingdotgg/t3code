@@ -118,6 +118,7 @@ it.effect(
       const firstTip = (state: "data-open" | "data-closed") =>
         Locator.and(Locator.className("tip-a"), Locator.attr(state));
       yield* play.fire(first, "pointerenter", hover);
+      yield* play.fire(first, "pointermove", hover);
       yield* TestClock.adjust("600 millis");
       yield* play.expect(firstTip("data-open")).toExist();
       yield* play.mounted(TrackHoverIntent, HoverIntent.Departed());

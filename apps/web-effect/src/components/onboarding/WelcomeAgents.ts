@@ -1328,11 +1328,12 @@ const StepBody = (
         failed
           ? StepAlert(h).children(startError ?? step.message ?? m(msg("Could not sign in.")))
           : StepText(h).children(
-              step.status === "verifying"
-                ? m(msg("Checking your sign-in…"))
-                : step.status === "stopped" && !starting
-                  ? m(msg("Sign-in stopped."))
-                  : m(msg("Getting the sign-in page ready…")),
+              step.message ??
+                (step.status === "verifying"
+                  ? m(msg("Checking your sign-in…"))
+                  : step.status === "stopped" && !starting
+                    ? m(msg("Sign-in stopped."))
+                    : m(msg("Getting the sign-in page ready…"))),
             ),
         StepActions(h).children(
           canRestart
