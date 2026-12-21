@@ -1004,7 +1004,10 @@ function extractUnframedLinks(
     : null;
   const m4File = separatedLine.startsWith("m4:") ? M4_LOCATION_PATTERN.exec(separatedLine) : null;
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
-  const minitestFile = continues ? null : MINITEST_LOCATION_PATTERN.exec(separatedLine);
+  const minitestFile =
+    continues || !separatedLine.endsWith("]:")
+      ? null
+      : MINITEST_LOCATION_PATTERN.exec(separatedLine);
   const rakuFrame =
     continues || !separatedLine.includes(".raku line ")
       ? null
