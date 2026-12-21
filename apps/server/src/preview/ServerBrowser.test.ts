@@ -48,6 +48,7 @@ import { SessionControl } from "./SessionControl.ts";
 import { testChromiumLaunchOptions } from "./testChromium.testkit.ts";
 
 vi.mock("./ServerBrowserContexts.ts", () => ({
+  grantPreviewPermissions: async () => {},
   presentAsChrome: async () => {},
   ServerBrowserContexts: class {
     private readonly onClose: ((context: BrowserContext) => void) | undefined;
