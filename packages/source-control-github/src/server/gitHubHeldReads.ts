@@ -92,7 +92,8 @@ export const make = Effect.gen(function* () {
 
   /**
    * Null for a read that has to come from GitHub: any but the poll of a view, and those of a client
-   * of another machine, which name their account and have `revalidateChecks`.
+   * of another machine, which name their account and have `revalidateChecks`. In the span of
+   * `detail`.
    */
   const readsOf = Effect.fnUntraced(function* (input: PullRequestInput) {
     const mayReuse =
@@ -142,6 +143,7 @@ export const make = Effect.gen(function* () {
   let minute = 0;
   let askedInMinute = 0;
 
+  // In the span of `ask`, and the request that it sends has its own.
   const answer = Effect.fnUntraced(function* (reads: PullRequestReads, question: Question) {
     const askedAt = yield* Clock.currentTimeMillis;
     const { budgetEndsAt } = reads;
@@ -247,7 +249,10 @@ export const make = Effect.gen(function* () {
     return held && last ? { ...value, held: last.startedAt } : value;
   });
 
-  /** Something may have been written to this pull request, or without a scope to any. */
+  /**
+   * Something may have been written to this pull request, or without a scope to any. Sends nothing,
+   * so it adds no span of its own.
+   */
   const noteWrite = Effect.fnUntraced(function* (scope?: {
     readonly repository: string;
     readonly number: number;
