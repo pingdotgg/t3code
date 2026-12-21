@@ -173,6 +173,7 @@ export const CommitDialog = CommitDialogDef.make({
                 ? m(msg`Include ${{ path: file.path }}`)
                 : m(msg`Open ${{ path: file.path }} in editor`),
             )
+            .attr("aria-pressed", model.editingFiles ? (isExcluded ? "false" : "true") : undefined)
             .attr(
               "aria-description",
               isExcluded
