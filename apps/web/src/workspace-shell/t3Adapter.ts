@@ -71,6 +71,7 @@ import { StyledDiffCodeView } from "../components/diffs/StyledDiffCodeView";
 import FileBrowserPanel from "../components/files/FileBrowserPanel";
 import FilePreviewPanel from "../components/files/FilePreviewPanel";
 import { PreviewPanel } from "../components/preview/PreviewPanel";
+import { closePreviewSession } from "../components/preview/closePreviewSession";
 import { openPreviewSession } from "../components/preview/openPreviewSession";
 import { PullRequestDetailPanel } from "../components/pullRequest/PullRequestDetailPanel";
 import { ThreadPullRequestsPanel } from "../components/pullRequest/ThreadPullRequestsPanel";
@@ -119,7 +120,7 @@ import { getDiffLineStat, useDiffThemeName } from "../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
 import { readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { newDraftId, newThreadId } from "../lib/utils";
-import { useThreadPreviewState } from "../previewStateStore";
+import { previewStateAtom, useThreadPreviewState } from "../previewStateStore";
 import {
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
@@ -260,6 +261,44 @@ export async function openWorkspacePreviewTab(
     threadRef,
   });
   return result._tag === "Success" ? result.value.tabId : null;
+}
+
+export async function closeWorkspacePreviewTab(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly tabId: string;
+}): Promise<void> {
+  const threadRef = scopeThreadRef(input.environmentId, input.threadId);
+  const state = appAtomRegistry.get(previewStateAtom(scopedThreadKey(threadRef)));
+  const snapshot = state.sessions[input.tabId] ?? null;
+  await closePreviewSession({
+    closePreview: (args) =>
+      runAtomCommand(appAtomRegistry, previewEnvironment.close, args, {
+        reportFailure: false,
+      }),
+    snapshot,
+    tabId: input.tabId,
+    threadRef,
+  });
+}
+
+export async function closeWorkspaceTerminalTab(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly terminalId: string;
+}): Promise<void> {
+  await runAtomCommand(
+    appAtomRegistry,
+    terminalEnvironment.close,
+    {
+      environmentId: input.environmentId,
+      input: {
+        threadId: input.threadId,
+        terminalId: input.terminalId,
+      },
+    },
+    { reportFailure: false },
+  );
 }
 
 export function useProjectIssues(

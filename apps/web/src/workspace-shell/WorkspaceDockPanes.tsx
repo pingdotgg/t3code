@@ -47,6 +47,8 @@ import {
   type PersistedSubWorkspace,
 } from "./workspaceRegistryStore";
 import {
+  closeWorkspacePreviewTab,
+  closeWorkspaceTerminalTab,
   ensureWorkspaceDraftSession,
   getDiffLineStat,
   isElectron,
@@ -853,6 +855,29 @@ function PaneKindIcon({ kind }: { kind: DockPaneKind }) {
 
 const EMPTY_SUB_WORKSPACES: ReadonlyArray<PersistedSubWorkspace> = [];
 
+function closeDockPanelResources(
+  panelId: string,
+  params: Partial<DockPaneParams> | undefined,
+): void {
+  if (!params?.environmentId || !params.threadId) return;
+  if (params.kind === "terminal") {
+    const terminalId = params.terminalId ?? `term-${panelId}`;
+    void closeWorkspaceTerminalTab({
+      environmentId: params.environmentId,
+      threadId: params.threadId,
+      terminalId,
+    });
+    return;
+  }
+  if (params.kind === "preview" && params.previewTabId) {
+    void closeWorkspacePreviewTab({
+      environmentId: params.environmentId,
+      threadId: params.threadId,
+      tabId: params.previewTabId,
+    });
+  }
+}
+
 export function WorkspaceDockTab({
   api,
   params,
@@ -923,11 +948,21 @@ export function WorkspaceDockTab({
     setIsRenaming(false);
   };
 
+  const closeThis = () => {
+    setMenuPos(null);
+    closeDockPanelResources(api.id, params);
+    api.close();
+  };
+
   const closeOthers = () => {
     setMenuPos(null);
     const siblings = [...api.group.panels];
     for (const panel of siblings) {
       if (panel.id !== api.id) {
+        closeDockPanelResources(
+          panel.id,
+          panel.params as Partial<DockPaneParams> | undefined,
+        );
         panel.api.close();
       }
     }
@@ -937,6 +972,10 @@ export function WorkspaceDockTab({
     setMenuPos(null);
     const siblings = [...api.group.panels];
     for (const panel of siblings) {
+      closeDockPanelResources(
+        panel.id,
+        panel.params as Partial<DockPaneParams> | undefined,
+      );
       panel.api.close();
     }
   };
@@ -979,7 +1018,7 @@ export function WorkspaceDockTab({
           if (e.button === 1) {
             e.preventDefault();
             e.stopPropagation();
-            api.close();
+            closeThis();
           }
         }}
         onContextMenu={(e) => {
@@ -999,7 +1038,7 @@ export function WorkspaceDockTab({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              api.close();
+              closeThis();
             }}
             title={`Close ${title}`}
             className="hidden size-3.5 cursor-pointer items-center justify-center rounded text-current opacity-80 transition hover:bg-background/30 hover:opacity-100 group-hover/tab:inline-flex"
@@ -1099,10 +1138,7 @@ export function WorkspaceDockTab({
               <div className="my-1 h-px bg-border/60" />
               <button
                 type="button"
-                onClick={() => {
-                  setMenuPos(null);
-                  api.close();
-                }}
+                onClick={closeThis}
                 className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition hover:bg-accent hover:text-accent-foreground"
               >
                 <XIcon className="size-3.5 text-muted-foreground" />
