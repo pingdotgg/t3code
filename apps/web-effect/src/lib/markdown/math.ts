@@ -70,6 +70,8 @@ export function drawMath(root: ParentNode) {
     const wrapper = document.createElement("span");
     wrapper.dataset.mathStart = start;
     wrapper.dataset.mathEnd = end;
+    // An inherited rtl direction misplaces and clips the SVG's glyphs.
+    wrapper.dir = "ltr";
     if (display) {
       wrapper.className = `chat-markdown-math-display block px-0.5 ${MATH_SCROLL}`;
       wrapper.dataset.markdownMath = "display";
@@ -77,8 +79,6 @@ export function drawMath(root: ParentNode) {
     } else {
       // Fallback math fonts can overhang Words' SVG by ~0.2em, especially in headings.
       wrapper.className = `inline-block align-middle px-[0.25em] ${MATH_SCROLL}`;
-      // An inherited rtl direction misplaces and clips the SVG's glyphs.
-      wrapper.dir = "ltr";
       wrapper.dataset.markdownMath = "inline";
       wrapper.dataset.markdownCopy = `\\(${tex}\\)`;
     }
