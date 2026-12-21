@@ -31,12 +31,12 @@ const PNPM_LAUNCHER_TARGET = /^@"%~dp0\\([^"%\r\n]+)"[ \t]+%\*[ \t]*\r?$/m;
 const CLAUDE_PACKAGE_EXECUTABLE_SUFFIX =
   "\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
 /**
- * pnpm's cmd-shim for a JS bin runs either `"%~dp0\node.exe"` (with a `node` fallback)
- * or a pinned `"...\node.exe"` against `"%~dp0\<target>" %*`.
- * Only `.js`/`.mjs` match the SDK's Node-script extension check (`.cjs` is treated as native).
+ * pnpm's cmd-shim for a JS bin runs `"%~dp0\node.exe"`, bare `node`, or a pinned `"...\node.exe"`
+ * against `"%~dp0\<target>" %*`. Only lowercase `.js`/`.mjs` pass the SDK's Node-script check;
+ * anything else would be spawned as a native binary.
  */
 const PNPM_NODE_LAUNCHER_TARGET =
-  /^[ \t]*@?(?:"(?:(?:(?!%dp0%)[^"\r\n])*[\\/])?[nN][oO][dD][eE](?:\.[eE][xX][eE])?"|[nN][oO][dD][eE](?:\.[eE][xX][eE])?)[ \t]+"%~dp0\\([^"%\r\n]+\.m?js)"[ \t]+%\*[ \t]*\r?$/m;
+  /^[ \t]*@?(?:"(?:[^"\r\n]*[\\/])?[nN][oO][dD][eE](?:\.[eE][xX][eE])?"|[nN][oO][dD][eE](?:\.[eE][xX][eE])?)[ \t]+"%~dp0\\([^"%\r\n]+\.m?js)"[ \t]+%\*[ \t]*\r?$/m;
 /**
  * npm's cmd-shim for a package bin run by node ends `"%_prog%"  "%dp0%\\node_modules\\<pkg>\\<bin>.js" %*`.
  * Third-party wrappers around Claude Code install this way; the SDK runs such script entries through node.

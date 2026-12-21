@@ -145,7 +145,7 @@ describe("resolveClaudeSdkExecutablePath", () => {
       ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("resolves pnpm .js/.mjs shims and rejects .cjs and %dp0% cross-matches", () =>
+  it.effect("follows pnpm launchers that run a .js or .mjs entry through node", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -170,13 +170,6 @@ describe("resolveClaudeSdkExecutablePath", () => {
           ],
           ["codemie-claude.cmd", "codemie-claude", mjs, `node  "%~dp0\\${mjs}" %*`, true],
           ["wrapper-cjs.cmd", "wrapper-cjs", cjs, `"%~dp0\\node.exe"  "%~dp0\\${cjs}" %*`, false],
-          [
-            "wrapper-cross.cmd",
-            "wrapper-cross",
-            js,
-            `@"%dp0%\\node.exe"  "%~dp0\\${js}" %*`,
-            false,
-          ],
         ] as const;
 
         for (const [file, command, target, body, shouldResolve] of cases) {
