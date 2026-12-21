@@ -2298,10 +2298,11 @@ export const layerServerConfigWsRpc = (options: {
   readonly settingsClient: ServerSettings.SettingsClient;
   /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
+  readonly wsAckWindow?: number | undefined;
 }) =>
   ServerConfigWsRpcGroup.toLayer(
     Effect.gen(function* () {
-      const { currentSession, settingsClient, directFileAttachments } = options;
+      const { currentSession, settingsClient, directFileAttachments, wsAckWindow } = options;
       const keybindings = yield* Keybindings.Keybindings;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
@@ -2409,14 +2410,23 @@ export const layerServerConfigWsRpc = (options: {
               : directEndpoints.resolve()),
         });
 
+        const hasDirectFileAttachmentsOverride =
+          directFileAttachments !== undefined &&
+          environment.capabilities.fileAttachments !== undefined;
+        const hasWsAckWindowOverride =
+          wsAckWindow !== undefined && wsAckWindow !== environment.capabilities.wsAckWindow;
+
         return {
           environment:
-            directFileAttachments && environment.capabilities.fileAttachments !== undefined
+            hasDirectFileAttachmentsOverride || hasWsAckWindowOverride
               ? {
                   ...environment,
                   capabilities: {
                     ...environment.capabilities,
-                    fileAttachments: directFileAttachments,
+                    ...(hasDirectFileAttachmentsOverride
+                      ? { fileAttachments: directFileAttachments }
+                      : {}),
+                    ...(hasWsAckWindowOverride ? { wsAckWindow } : {}),
                   },
                 }
               : environment,
@@ -3595,12 +3605,14 @@ const layerWsRpc = (
   router?: HttpRouter.HttpRouter,
   /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
+  wsAckWindow?: number,
 ) =>
   Layer.mergeAll(
     layerServerConfigWsRpc({
       currentSession,
       settingsClient,
       directFileAttachments,
+      wsAckWindow,
     }),
     layerServerLifecycleAndTelemetryWsRpc(currentSession.sessionId),
     layerAuthAccessWsRpc(
@@ -5431,6 +5443,7 @@ export interface WsConnectionContext {
   readonly clientAnalyticsProps?: Readonly<Record<string, unknown>>;
   readonly settingsClient: ServerSettings.SettingsClient;
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
+  readonly wsAckWindow?: number | undefined;
   readonly middleware: Layer.Layer<RpcScopeAuthorization | RpcInstrumentation.RpcInstrumentation>;
 }
 
@@ -5496,6 +5509,7 @@ export const makeWsRoute = <E, R>(
               ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
             }
           : undefined,
+        wsAckWindow: ackWindow,
         middleware,
       };
       const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
@@ -5622,6 +5636,7 @@ export const layer = Layer.unwrap(
                 connectionScope,
                 router,
                 connection.directFileAttachments,
+                connection.wsAckWindow,
               ).pipe(Layer.provide(sharedRpcDependencies)),
             ),
           ),
@@ -5639,6 +5654,7 @@ export const layer = Layer.unwrap(
         session,
         settingsClient: { secretReferences: true },
         directFileAttachments: undefined,
+        wsAckWindow: 1,
         middleware: Layer.merge(
           RpcAuthorization.layer(session.scopes, { noiseSession: true }),
           RpcInstrumentation.makeRpcInstrumentationLayer({

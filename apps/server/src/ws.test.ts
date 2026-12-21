@@ -455,7 +455,11 @@ const provideServiceOverride =
       Effect.provideService(effect, tag, tag.of({ ...base, ...overrides })),
     );
 
-const makeServerConfigRpcLayer = (id: string, scopes: ReadonlyArray<AuthEnvironmentScope> = []) =>
+const makeServerConfigRpcLayer = (
+  id: string,
+  scopes: ReadonlyArray<AuthEnvironmentScope> = [],
+  wsAckWindow?: number,
+) =>
   Ws.layerServerConfigWsRpc({
     currentSession: {
       sessionId: AuthSessionId.make(id),
@@ -464,6 +468,7 @@ const makeServerConfigRpcLayer = (id: string, scopes: ReadonlyArray<AuthEnvironm
       scopes: [...scopes],
     },
     settingsClient: { secretReferences: true },
+    ...(wsAckWindow !== undefined ? { wsAckWindow } : {}),
   });
 
 const makeLayerConfigSources = () => {
@@ -1734,7 +1739,11 @@ it.live.each([
         awaitInvalidation: () => Effect.never,
       }),
     ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
-    const route = Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS));
+    let observedAckWindow: number | undefined;
+    const route = Ws.makeWsRoute((connection) => {
+      observedAckWindow = connection.wsAckWindow;
+      return RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS);
+    });
     const context = yield* Layer.build(
       HttpRouter.serve(route, { disableListenLog: true }).pipe(
         Layer.provideMerge(
@@ -1769,6 +1778,7 @@ it.live.each([
         }),
     );
     assert.equal(socket.extensions, extensions);
+    assert.equal(observedAckWindow, 1);
   }).pipe(Effect.scoped),
 );
 
@@ -1790,6 +1800,7 @@ it.effect.each([
     Effect.gen(function* () {
       const keybindings = yield* Keybindings.Keybindings;
       const settings = yield* ServerSettings.ServerSettingsService;
+      const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       yield* settings.updateSettings({ defaultAutoPull: false });
       const keybindingsSubscribed = yield* Deferred.make<void>();
       const settingsSubscribed = yield* Deferred.make<void>();
@@ -1911,6 +1922,23 @@ it.effect.each([
           streamChanges: Stream.unwrap(settingsChanges),
           subscribeChanges: settingsChanges,
         }),
+      ).pipe(
+        Layer.provideMerge(
+          Layer.succeed(
+            ServerEnvironment.ServerEnvironment,
+            omitKeybindings
+              ? {
+                  ...serverEnvironment,
+                  getDescriptor: serverEnvironment.getDescriptor.pipe(
+                    Effect.map((descriptor) => ({
+                      ...descriptor,
+                      capabilities: { ...descriptor.capabilities, wsAckWindow: 4 },
+                    })),
+                  ),
+                }
+              : serverEnvironment,
+          ),
+        ),
       );
       const server = yield* RpcServer.makeNoSerialization(
         RpcGroup.make(WsSubscribeServerConfigRpc),
@@ -1925,7 +1953,9 @@ it.effect.each([
         },
       ).pipe(
         Effect.provide(
-          makeServerConfigRpcLayer("config-test").pipe(Layer.provide(configRpcServices)),
+          makeServerConfigRpcLayer("config-test", [], omitKeybindings ? 1 : undefined).pipe(
+            Layer.provide(configRpcServices),
+          ),
         ),
       );
       const requestId = RpcMessage.RequestId("config");
@@ -1943,6 +1973,10 @@ it.effect.each([
       const snapshot = yield* Queue.take(responses);
       assert.equal(snapshot.type, "snapshot");
       if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+      assert.equal(
+        snapshot.config.environment.capabilities.wsAckWindow,
+        omitKeybindings ? 1 : undefined,
+      );
       assert.deepEqual(snapshot.config.availableEditors, []);
       assert.deepEqual(
         snapshot.config.remoteOpenTargets,

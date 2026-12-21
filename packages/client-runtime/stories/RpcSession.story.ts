@@ -850,7 +850,9 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
   it.effect(
     "synchronizes an approved Noise session on its supplied socket without opening a WebSocket",
     () => {
-      const noiseHost = Rpc.box("rpc-noise-session-host");
+      const noiseHost = Rpc.box("rpc-noise-session-host", {
+        capabilities: { repositoryIdentity: true, wsAckWindow: 4 },
+      });
       return Story.make({ name: "rpc-noise-supplied-socket", hosts: [noiseHost] })(
         Rpc.verifyDirectNoiseSession(noiseHost),
       );

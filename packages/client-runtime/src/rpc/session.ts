@@ -413,7 +413,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       });
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
       mapSessionRpcError(error, via, socketFailure);
-    let effectiveAckWindow = resolveAckWindow(connection.descriptor?.capabilities.wsAckWindow);
+    // Noise sockets do not negotiate `?ackWindow=<n>`, so their server runs 1-for-1 Acks.
+    const resolveSessionAckWindow = (advertised: number | undefined) =>
+      connection.transport === "noise" ? 1 : resolveAckWindow(advertised);
+    let effectiveAckWindow = resolveSessionAckWindow(
+      connection.descriptor?.capabilities.wsAckWindow,
+    );
     const byteWindowedRequests = new Set<string>();
     const ackedChunksByRequest = new Map<string, number>();
     const hooks = RpcClient.ConnectionHooks.of({
@@ -478,7 +483,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               upgrade: reader.upgrade,
               pull: Effect.tap(reader.pull, (frames) =>
                 Effect.sync(() => {
-                  inboundFrames += frames.length;
+                  if (frames.length > 0) {
+                    inboundFrames += frames.length;
+                    awaitingReply.closeUnsafe();
+                  }
                 }),
               ),
             })),
@@ -727,7 +735,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           const isInitialConfig =
             event.type === "snapshot" && !Deferred.isDoneUnsafe(initialConfigDeferred);
           if (isInitialConfig) {
-            effectiveAckWindow = resolveAckWindow(
+            effectiveAckWindow = resolveSessionAckWindow(
               event.config.environment.capabilities.wsAckWindow,
             );
             options.onInitialConfig?.();
