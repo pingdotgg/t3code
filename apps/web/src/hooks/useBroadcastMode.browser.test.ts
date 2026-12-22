@@ -97,9 +97,24 @@ it("stripes the gray mask only on themes with a surface the gray would vanish in
 
   // The gray stays, so the mask still shows on blends of these surfaces that no role names.
   expect(preview({ surface: "#868686" })).toEqual({ ...unstriped, stripe: "rgb(0, 0, 0)" });
-  expect(preview({ surface: "#6a6a6a" })).toEqual({ ...unstriped, stripe: "rgb(255, 255, 255)" });
+  applyThemeColorPreview(
+    { ...getStandardThemeColors("dark"), surface: "#6a6a6a" },
+    "dark",
+    undefined,
+  );
+  expect(mask()).toEqual({ ...unstriped, stripe: "rgb(255, 255, 255)" });
   // A translucent row paints #797979 on this sidebar, and near white on the canvas.
   expect(preview({ sidebar: "#202020", sidebarRowActive: "#ffffff66" })).toEqual({
+    ...unstriped,
+    stripe: "rgb(0, 0, 0)",
+  });
+  // An annotation's HTML preview paints muted at 60% on the popover: #818181 here.
+  expect(preview({ canvas: "#202020", surfaceOverlay: "#202020", muted: "#c1c1c1" })).toEqual({
+    ...unstriped,
+    stripe: "rgb(0, 0, 0)",
+  });
+  // A proposed plan paints the card at 70% on the canvas: #888888 here.
+  expect(preview({ canvas: "#ffffff", surface: "#555555" })).toEqual({
     ...unstriped,
     stripe: "rgb(0, 0, 0)",
   });

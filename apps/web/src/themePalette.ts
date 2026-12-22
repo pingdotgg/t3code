@@ -572,18 +572,31 @@ const BROADCAST_MASK_SIDEBAR_FILLS = [
   "sidebarRowSelected",
 ] as const satisfies ReadonlyArray<ThemeColorRole>;
 
-/** The theme's surfaces as painted. Fills may be translucent, so each is painted on its panel. */
+// Components also paint the card and the neutral fills at an opacity of their own
+// (`bg-card/70`, `bg-muted/60`), which lets a color far from the gray land on it.
+const BROADCAST_MASK_TINTED_ROLES: ReadonlySet<ThemeColorRole> = new Set([
+  "surface",
+  "muted",
+  "secondary",
+]);
+const BROADCAST_MASK_TINTS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
+
+/** The theme's surfaces as painted: each panel on the canvas and each fill on its panel. */
 function broadcastMaskSurfaces(colors: ThemeColors): ReadonlyArray<ThemeRgbColor> {
   const canvas = themeCanvas(colors);
-  const withFills = (panel: ThemeRgbColor, fills: ReadonlyArray<ThemeColorRole>) => [
-    panel,
-    ...fills.map((role) => paintThemeColor(colors[role], panel)),
-  ];
+  const paint = (role: ThemeColorRole, backdrop: ThemeRgbColor) => {
+    const painted = paintThemeColor(colors[role], backdrop);
+    return BROADCAST_MASK_TINTED_ROLES.has(role)
+      ? [painted, ...BROADCAST_MASK_TINTS.map((tint) => mixThemeRgbColors(backdrop, painted, tint))]
+      : [painted];
+  };
+  const withFills = (role: ThemeColorRole, fills: ReadonlyArray<ThemeColorRole>) => {
+    const [panel = canvas, ...tints] = paint(role, canvas);
+    return [panel, ...tints, ...fills.flatMap((fill) => paint(fill, panel))];
+  };
   return [
-    ...BROADCAST_MASK_PANELS.flatMap((role) =>
-      withFills(paintThemeColor(colors[role], canvas), BROADCAST_MASK_PANEL_FILLS),
-    ),
-    ...withFills(paintThemeColor(colors.sidebar, canvas), BROADCAST_MASK_SIDEBAR_FILLS),
+    ...BROADCAST_MASK_PANELS.flatMap((role) => withFills(role, BROADCAST_MASK_PANEL_FILLS)),
+    ...withFills("sidebar", BROADCAST_MASK_SIDEBAR_FILLS),
   ];
 }
 
