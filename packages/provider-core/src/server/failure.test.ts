@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import {
+  curatedProviderFailureMessage,
   knownProviderFailureMessage,
   makeProviderFailure,
   makeProviderFailureTurnItem,
@@ -152,6 +153,10 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
     "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
   );
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
+  assert.equal(
+    curatedProviderFailureMessage(sessionOpenFailure(-32603)),
+    "The provider session could not be opened. Check that the provider is installed and signed in, then retry the turn.",
+  );
 });
 
 it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {

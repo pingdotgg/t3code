@@ -108,7 +108,7 @@ import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2M
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
-  knownProviderFailureMessage,
+  curatedProviderFailureMessage,
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -303,9 +303,6 @@ function unsettledStoppedProviderTurn(
 export const isProviderTurnStartError = Schema.is(ProviderTurnStartError);
 const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 const isProviderAdapterTurnStartError = Schema.is(ProviderAdapter.ProviderAdapterTurnStartError);
-const isProviderAdapterOpenSessionError = Schema.is(
-  ProviderAdapter.ProviderAdapterOpenSessionError,
-);
 
 /**
  * Claude refuses these before it reads the prompt: replacing a process running background work,
@@ -426,7 +423,7 @@ const START_GAVE_UP_MESSAGE =
 const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
   return (
-    knownProviderFailureMessage(error) ??
+    curatedProviderFailureMessage(error) ??
     (nestedCause instanceof Error
       ? nestedCause.message
       : typeof nestedCause === "string"
@@ -1675,7 +1672,7 @@ export const layer: Layer.Layer<
         const failure = sessionResult.failure;
         const requiresSignIn =
           "cause" in failure &&
-          isProviderAdapterOpenSessionError(failure.cause) &&
+          ProviderAdapter.isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
         if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;

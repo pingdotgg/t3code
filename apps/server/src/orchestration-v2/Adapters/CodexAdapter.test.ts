@@ -2,6 +2,7 @@ import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { recordCodexSteers } from "./CodexSteerReceipts.ts";
 import {
@@ -843,6 +844,31 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       assert.equal(
         failure.cause.message,
         "Codex 0.144.3 does not work with this T3 Code release. Update Codex to >=0.159.0, then retry.",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("reports the initialize deadline when opening a silent app-server", () =>
+    Effect.gen(function* () {
+      const sent = yield* Deferred.make<void>();
+      const opened = yield* openCodexHarness({
+        scenario: "initialize-hung-open",
+        compatibility: () => Effect.undefined,
+        ensureThread: false,
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "initialize"
+              ? Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never))
+              : fallback(),
+        },
+      }).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(sent);
+      yield* TestClock.adjust("30 seconds");
+      const failure = yield* Fiber.join(opened);
+      assert.instanceOf(failure, ProviderAdapter.ProviderAdapterOpenSessionError);
+      assert.equal(
+        knownProviderFailureMessage(failure),
+        "Codex app-server did not answer initialize within 30 seconds.",
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
