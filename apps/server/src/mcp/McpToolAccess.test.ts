@@ -710,7 +710,7 @@ it.effect("waits for the run of a turn that the agent started on its own", () =>
     const acting = yield* call("acts_as_caller", ended).pipe(
       Effect.forkScoped({ startImmediately: true }),
     );
-    const { release, settle } = yield* wakes.takeTracked!;
+    const { release, settle } = yield* wakes.take;
     release();
     const started = wakes.track!(endedThreadId);
     yield* seedRun(projections, endedThreadId, "queued");

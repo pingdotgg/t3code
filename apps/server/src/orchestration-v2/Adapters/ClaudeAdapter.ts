@@ -7683,7 +7683,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           >(),
         );
-        // Completes when a turn opens or a wake is retired; replaced each time.
+        // The last turn whose first event is out. T3 drops a request that comes before that event.
+        let announcedTurn: ActiveClaudeTurnContext | null = null;
+        // Completes when a turn is announced or a wake is retired; replaced each time.
         let turnChange = Deferred.makeUnsafe<void>();
         const announceTurnChange = Effect.suspend(() => {
           const changed = turnChange;
@@ -15247,45 +15249,56 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         // Claude can start a turn on its own and ask before T3 opens the run that shows it. Asking in
         // that run keeps its card, answer, plan and stop where every other turn has them.
-        const askerOf = Effect.fnUntraced(function* (
-          agentId: string | undefined,
-          signal: AbortSignal,
-          holder: "agent" | "turn",
-        ) {
-          // Claude's own request proves a wake, also one T3 has not read yet.
-          let provesWake = agentId === undefined;
-          while (true) {
-            const changed = turnChange;
-            const background =
-              holder === "turn" ? undefined : yield* backgroundAgentAsking(agentId);
-            if (background !== undefined) return background;
-            const turn = yield* Ref.get(activeTurn);
-            if (turn !== null) return { context: turn, subagent: undefined, name: undefined };
-            const live = yield* Ref.get(queryContext);
-            if (live === null || live.stopping) return undefined;
-            for (const [taskId, agent] of yield* Ref.get(sessionSubagentsByTaskId)) {
-              if (
-                live.subagentsFromEarlierProcesses.has(agent) &&
-                (taskId === agentId ||
-                  agent.task.workflow?.agents.some((member) => member.agentId === agentId))
-              ) {
-                return undefined;
+        const askerOf = Effect.fnUntraced(
+          function* (agentId: string | undefined, holder: "agent" | "turn", _signal: AbortSignal) {
+            let unoffered = false;
+            while (true) {
+              const changed = turnChange;
+              const background =
+                holder === "turn" ? undefined : yield* backgroundAgentAsking(agentId);
+              if (background !== undefined) return background;
+              const turn = yield* Ref.get(activeTurn);
+              if (turn !== null && turn === announcedTurn) {
+                return { context: turn, subagent: undefined, name: undefined };
               }
+              if (turn === null) {
+                const live = yield* Ref.get(queryContext);
+                if (live === null || live.stopping) return undefined;
+                if (agentId !== undefined) {
+                  for (const [taskId, agent] of yield* Ref.get(sessionSubagentsByTaskId)) {
+                    if (
+                      live.subagentsFromEarlierProcesses.has(agent) &&
+                      (taskId === agentId ||
+                        agent.task.workflow?.agents.some((member) => member.agentId === agentId))
+                    ) {
+                      return undefined;
+                    }
+                  }
+                }
+                const wake = (yield* Ref.get(requestedContinuations)).get(live.nativeThreadId);
+                // Claude's own request proves a wake, but T3 may not have read that wake's start.
+                // A cancelled wake never gets a run.
+                if (
+                  wake === undefined ? agentId !== undefined || unoffered : wake.retired !== null
+                ) {
+                  return undefined;
+                }
+                unoffered = wake === undefined;
+              }
+              yield* Deferred.await(changed).pipe(
+                Effect.timeoutOption(unoffered ? "5 seconds" : CLAUDE_WAKE_TURN_START_DEADLINE),
+              );
+              // The turn first replays what Claude sent before it, such as the start of this agent.
+              yield* sdkMessageLock.withPermits(1)(Effect.void);
             }
-            const wake = (yield* Ref.get(requestedContinuations)).get(live.nativeThreadId);
-            // A cancelled wake never gets a run.
-            if (wake === undefined ? !provesWake : wake.retired !== null) return undefined;
-            provesWake = false;
-            const woken = yield* Deferred.await(changed).pipe(
-              Effect.raceFirst(awaitAbort(signal)),
+          },
+          (effect, _agentId, _holder, signal) =>
+            effect.pipe(
+              Effect.raceFirst(awaitAbort(signal).pipe(Effect.as(undefined))),
               Effect.timeoutOption(CLAUDE_WAKE_TURN_START_DEADLINE),
-            );
-            if (Option.isNone(woken)) return undefined;
-            // The turn first replays what Claude sent before it, such as the start of this agent.
-            yield* sdkMessageLock.withPermits(1)(Effect.void);
-            if (signal.aborted) return undefined;
-          }
-        });
+              Effect.map(Option.getOrUndefined),
+            ),
+        );
 
         const canUseToolEffect = Effect.fn("ClaudeAdapter.canUseTool")(function* (
           toolName: Parameters<CanUseTool>[0],
@@ -15295,8 +15308,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ) {
           const asker = yield* askerOf(
             callbackOptions.agentID,
-            callbackOptions.signal,
             toolName === "AskUserQuestion" || toolName === "ExitPlanMode" ? "turn" : "agent",
+            callbackOptions.signal,
           );
           if (asker === undefined) {
             return {
@@ -15571,7 +15584,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const asker =
             acceptance === undefined
               ? undefined
-              : yield* askerOf(undefined, callbackOptions.signal, "turn");
+              : yield* askerOf(undefined, "turn", callbackOptions.signal);
           if (acceptance === undefined || asker === undefined) {
             yield* Effect.logWarning(
               "Cancelled an MCP elicitation the approval card cannot answer.",
@@ -17063,7 +17076,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   completedAt: null,
                 }),
               });
-              // Last: a request that waited for this turn is dropped if it comes before the turn.
+              announcedTurn = context;
               yield* announceTurnChange;
             });
             // `offer` may call this twice; a second call must not restore notes compaction cleared.
