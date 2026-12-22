@@ -18,10 +18,11 @@ export function getQuestionAnswerHistory(
   questions: ReturnType<typeof userInputRequestQuestions>,
   resolve: M = mSource,
 ) {
-  const entries = questionAnswerEntries(answer, questions).map(({ noneSelected, ...entry }) => ({
-    ...entry,
-    text: noneSelected ? noneSelectedLabel(resolve) : entry.text,
-  }));
+  const entries = questionAnswerEntries(answer, questions).map(({ noneSelected, ...entry }) => {
+    if (!noneSelected) return entry;
+    const text = noneSelectedLabel(resolve);
+    return { ...entry, text, parts: [text] };
+  });
   const preview =
     entries
       .map((entry) => entry.text)

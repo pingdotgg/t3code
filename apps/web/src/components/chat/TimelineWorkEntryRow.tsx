@@ -48,6 +48,7 @@ import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
+import { SavedSecretChip } from "./SavedSecretChip";
 import * as DateTime from "effect/DateTime";
 import {
   ChevronRightIcon,
@@ -1024,7 +1025,19 @@ function QuestionAnswerHistory({
               </p>
             ) : null}
             {entry.text ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
+              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">
+                {entry.parts.map((part) =>
+                  typeof part === "string" ? (
+                    part
+                  ) : (
+                    <SavedSecretChip
+                      key={part.start}
+                      name={part.name}
+                      copyMarkdown={part.reference}
+                    />
+                  ),
+                )}
+              </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
               {entry.attachments.map((attachment) => {

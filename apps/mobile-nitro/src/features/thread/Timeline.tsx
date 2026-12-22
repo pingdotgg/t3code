@@ -65,6 +65,7 @@ import {
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import { withPastedSecretNames } from "@t3tools/shared/pastedSecretReferences";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
@@ -107,7 +108,6 @@ import {
   inlineReferencedAttachmentIds,
   userMessageMarkdown,
   withoutAssistantCitations,
-  withSecretNames,
 } from "./userMessageText.ts";
 import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
@@ -606,7 +606,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   const presentation = resolveUserMessagePresentation(message);
   const taskTitle = useScheduledTaskTitle(threadRef.environmentId, presentation.scheduledTaskId);
   const body = splitUserMessageFileQuotes(
-    withSecretNames(presentation.text),
+    withPastedSecretNames(presentation.text),
     message.context?.records,
   );
   const citations = collectAssistantCitations(body.text);
@@ -746,7 +746,7 @@ const UserMessage = memo(function UserMessage(props: {
   }
   const presentation = resolveUserMessagePresentation(message);
   const body = splitUserMessageFileQuotes(
-    withSecretNames(
+    withPastedSecretNames(
       withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
     ),
     message.context?.records,

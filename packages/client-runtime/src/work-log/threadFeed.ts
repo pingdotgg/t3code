@@ -965,18 +965,26 @@ function toWorkLogEntry(
   }
 }
 
+function formatQuestionAnswers(
+  entries: ReturnType<typeof getQuestionAnswerHistory>["entries"],
+): string {
+  return entries
+    .map(({ question, text, attachments }) =>
+      [question, text, ...attachments.map((file) => file.name)].filter(Boolean).join("\n"),
+    )
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 export function formatItemFullDetail(
   row: OrchestrationV2ProjectedTurnItem,
   item: OrchestrationV2TurnItem,
   resolve: M = mSource,
 ): string {
   if (item.type === "user_input_request" && item.questionAnswer) {
-    return getQuestionAnswerHistory(item.questionAnswer, item.questions, resolve)
-      .entries.map(({ question, text, attachments }) =>
-        [question, text, ...attachments.map((file) => file.name)].filter(Boolean).join("\n"),
-      )
-      .filter(Boolean)
-      .join("\n\n");
+    return formatQuestionAnswers(
+      getQuestionAnswerHistory(item.questionAnswer, item.questions, resolve).entries,
+    );
   }
   return JSON.stringify(
     {
@@ -1000,7 +1008,17 @@ export function formatItemCopyText(
     return `${item.markdown.trimEnd()}\n`;
   }
   if (item.type === "user_input_request" && item.questionAnswer) {
-    return formatItemFullDetail(row, item, resolve);
+    // A copied key keeps its file reference, as a copied message does, so a paste still works.
+    return formatQuestionAnswers(
+      getQuestionAnswerHistory(item.questionAnswer, item.questions, resolve).entries.map(
+        (entry) => ({
+          ...entry,
+          text: entry.parts
+            .map((part) => (typeof part === "string" ? part : part.reference))
+            .join(""),
+        }),
+      ),
+    );
   }
   const summary = itemSummary(item, itemToolPresentation(item, resolve), resolve);
   const detail = item.type === "notification" ? null : itemPreview(item, resolve);
@@ -1184,7 +1202,7 @@ function toFeedActivity(
   });
   const getCopyText = memoizeValue(() => {
     if (item.type === "proposed_plan") return `${item.markdown.trimEnd()}\n`;
-    if (workEntry.questionAnswer) return getFullDetail() ?? "";
+    if (workEntry.questionAnswer) return formatItemCopyText(row, item, resolve);
     return [summary, detail, getFullDetail()]
       .filter(
         (value, index, values): value is string =>
