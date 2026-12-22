@@ -2004,6 +2004,7 @@ export function skillChipReplacements(
   });
   const map = serializeEditorDoc(doc);
   let end = 0;
+  let runIndex = 0;
   for (const segment of splitPromptIntoComposerSegments(map.value, map.contextReferences)) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
@@ -2011,14 +2012,27 @@ export function skillChipReplacements(
     const atom = atomJsonForSegment(segment, chips);
     const type = atom && schema.nodes[atom.type];
     if (!atom || !type) continue;
+    // Runs are emitted in non-decreasing markdown offset order, so advance a cursor once.
+    while (runIndex < map.runs.length) {
+      const candidate = map.runs[runIndex]!;
+      if (candidate.mdStart + candidate.mdLen > start) break;
+      runIndex += 1;
+    }
     // Only text needs converting; an existing chip is a token run.
-    const run = map.runs.find(
-      (candidate) =>
+    let run: RichRun | undefined;
+    for (let index = runIndex; index < map.runs.length; index += 1) {
+      const candidate = map.runs[index]!;
+      if (candidate.mdStart > start) break;
+      if (
         candidate.kind === "text" &&
         candidate.nodeName !== "codeBlock" &&
         start >= candidate.mdStart + candidate.openLen &&
-        end <= candidate.mdStart + candidate.openLen + candidate.docLen,
-    );
+        end <= candidate.mdStart + candidate.openLen + candidate.docLen
+      ) {
+        run = candidate;
+        break;
+      }
+    }
     if (!run) continue;
     const from = run.pmPos + (start - run.mdStart - run.openLen);
     replacements.push({
