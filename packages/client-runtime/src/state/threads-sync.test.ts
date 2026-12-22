@@ -780,6 +780,44 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("resumes a cached live subagent from its saved cursor (#53547)", () =>
+    Effect.gen(function* () {
+      const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+      const harness = yield* makeHarness({
+        cached: {
+          ...BASE_PROJECTION,
+          subagents: [
+            {
+              id: NodeId.make("subagent"),
+              threadId: THREAD_ID,
+              runId: null,
+              parentNodeId: NodeId.make("parent-node"),
+              origin: "app_owned",
+              createdBy: "agent",
+              driver: ProviderDriverKind.make("claudeAgent"),
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              providerThreadId: null,
+              childThreadId: ThreadId.make("thread:child"),
+              nativeTaskRef: null,
+              prompt: "Keep running",
+              title: "Long worker",
+              model: null,
+              status: "running",
+              result: null,
+              startedAt: at,
+              completedAt: null,
+              updatedAt: at,
+            },
+          ],
+        },
+      });
+
+      yield* awaitSubscriptionCount(harness, 1);
+
+      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+    }),
+  );
+
   it.effect("opens a cached live subagent with a snapshot instead of resuming (#44183)", () =>
     Effect.gen(function* () {
       const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
