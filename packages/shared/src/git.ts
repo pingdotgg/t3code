@@ -46,6 +46,7 @@ export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOpti
       name !== "" &&
       name !== "HEAD" &&
       name !== "@" &&
+      encoder.encode(name).length <= 1024 &&
       !name.startsWith("-") &&
       !name.endsWith(".") &&
       !name.includes("..") &&

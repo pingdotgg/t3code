@@ -313,6 +313,8 @@ describe("formatGeneratedBranchName", () => {
     ["é".repeat(126), "e".repeat(64)],
     [`${"a".repeat(255)}/b`, `${"a".repeat(255)}/b`],
     [`${"a".repeat(256)}/b`, "a".repeat(64)],
+    [`${"a/".repeat(511)}ab`, `${"a/".repeat(511)}ab`],
+    [`${"a/".repeat(512)}a`, "a/".repeat(32).slice(0, -1)],
     ["  Équipe/Fix.Login  ", "Équipe/Fix.Login"],
     ["Fix Login", "fix-login"],
     ["feature/.hidden", "feature/-hidden"],
