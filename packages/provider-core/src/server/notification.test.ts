@@ -15,7 +15,7 @@ import { backgroundWorkNotification, notificationTurnItem } from "./notification
 const childThreadId = ThreadId.make("thread:child");
 
 describe("backgroundWorkNotification", () => {
-  it("names one piece of work and the thread of a subagent", () => {
+  it("names one piece of work, the thread of a subagent and the number of commands", () => {
     assert.deepEqual(
       backgroundWorkNotification([
         {
@@ -36,11 +36,18 @@ describe("backgroundWorkNotification", () => {
         { kind: "command", label: "npm test\nnpm run lint", outcome: "failed", exitCode: 1 },
       ]),
       {
-        source: { kind: "command" },
+        source: { kind: "command", commandCount: 1 },
         outcome: "failed",
         summary: 'Command "npm test" failed (exit 1)',
         detail: "npm test\nnpm run lint",
       },
+    );
+    assert.deepEqual(
+      backgroundWorkNotification([
+        { kind: "command", label: "npm test", outcome: "completed" },
+        { kind: "command", label: "npm run lint", outcome: "completed" },
+      ]).source,
+      { kind: "command", commandCount: 2 },
     );
     assert.equal(
       backgroundWorkNotification([{ kind: "monitor", label: "Three ticks", outcome: "updated" }])
@@ -125,10 +132,15 @@ describe("notificationTurnItem", () => {
       task("b", "Write tests", "completed"),
       task("c", "Update docs", "completed"),
     ];
-    assert.deepInclude(notificationTurnItem(userMessage, delivery(["a", "b", "c"]), mixed), {
+    assert.deepInclude(notificationTurnItem(userMessage, delivery(["b", "a", "c"]), mixed), {
       outcome: "failed",
       summary:
         "1 delegated task failed (Review src/math.ts) and 2 finished (Write tests, Update docs)",
+      threads: [
+        { threadId: ThreadId.make("thread:a"), title: "Review src/math.ts" },
+        { threadId: ThreadId.make("thread:b"), title: "Write tests" },
+        { threadId: ThreadId.make("thread:c"), title: "Update docs" },
+      ],
     });
     assert.deepInclude(
       notificationTurnItem(userMessage, delivery(["a", "b"]), [

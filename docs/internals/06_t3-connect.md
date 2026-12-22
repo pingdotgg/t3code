@@ -24,6 +24,47 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   bound to the request nonce and client proof key so nothing behind the tunnel can impersonate the
   environment ([`CloudLink.ts`](../../apps/server/src/cloud/CloudLink.ts),
   [`EnvironmentConnector.ts`](../../infra/relay/src/environments/EnvironmentConnector.ts)).
+- **Mint key rotation uses signed key manifests.** An environment pins the relay's mint key when it
+  links, and every relay token names its signing key (`kid`). A manifest is the full list of keys to
+  trust, with a generation number, signed by a key the environment already trusts. Environments
+  fetch manifests when a token names an unknown key, and on the first token they verify after
+  starting and then each day, so an idle environment fetches nothing. They follow each generation in
+  order ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)). A key
+  the newest manifest leaves out stops working, the pinned key included. The relay keeps serving
+  every generation so environments that fell behind can catch up.
+- **An environment asks before it drops a key.** One that can verify more than one listed key
+  tells the relay which ones. The relay answers "not yet", or with the manifest that retires the
+  older key for that environment only, which makes the switch gradual. From the moment it sends that
+  manifest the relay must sign for that environment with a key the manifest keeps. That is safe even
+  if the answer is lost, because the environment still trusts both keys and asks again.
+- **Rotating the mint key.** Only server builds with manifest support
+  ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)) follow a rotation on their
+  own, so ship that release first and give users time to update before step 3.
+  1. Publish a manifest with the old and new keys, signed by the old key. Builds that do not
+     support the new key's algorithm keep it and ignore it, so a post-quantum key can be published
+     before every build supports it.
+  2. Wait while environments pick it up. Idle ones catch up from the first token the new key signs.
+  3. Sign with the new key. This is the update deadline: builds that cannot verify it stop working.
+  4. Publish a manifest with only the new key, signed by the new key. Webhooks held in the offline
+     inbox are not stranded: the inbox signs each one again when it sends it
+     ([`deliveryProof.ts`](../../infra/relay/src/hooks/deliveryProof.ts)).
+
+  Older builds never fetch manifests: from step 3 they reject every relay token, so T3 Connect
+  stops working for them. Updating fixes that on its own, because the updated server follows the
+  manifests from the key it pinned. Otherwise the user must relink (`t3 connect link`), which pins
+  the relay's current key. Relinking does not help once the relay signs only with a post-quantum
+  key, since those builds can pin only an Ed25519 one, so they must update.
+
+- **An unknown key means "retry", not "forged".** When a token names a key the environment has not
+  discovered yet, webhooks get 503 so the relay retries with the same delivery id, and health and
+  mint requests get 500 instead of 401.
+- **A stolen mint key works until it is rotated out.** Its holder can sign tokens and manifests.
+  Rotating as above retires it, as long as the relay's origin is not also compromised. Relinking
+  is the fallback that needs no key the environment already trusts.
+- **A link pins the key the relay hands it.** The environment's signed link proof names the
+  algorithms it can pin (`mintKeyAlgorithms`), so the relay can return an ML-DSA key where it is
+  supported. Once an older key is no longer trusted, new links must pin its successor directly:
+  reaching it through a manifest means trusting the old key's signature.
 - **Explicit trust assumption & device approval.** DPoP protects an honest exchange, not a
   compromised relay signing key. Enabling `requireConnectDeviceApproval` shifts trust from the relay
   to approved DPoP key thumbprints: untrusted keys mint credentials that cannot be spent until
@@ -37,9 +78,12 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   ([`ManagedEndpointRuntime.ts`](../../apps/server/src/cloud/ManagedEndpointRuntime.ts)), and
   clients and the server's outbound requests use their platform's TLS. Signatures are classical.
   Clients sign DPoP proofs with ES256, so replacing it needs every client and server version to
-  follow. Relay and environment JWTs are Ed25519 between the relay and the server
-  ([`relayJwt.ts`](../../packages/shared/src/relayJwt.ts)), so replacing it moves those two
-  together.
+  follow. Relay and environment JWTs are Ed25519 between the relay and the server. Servers can also
+  verify relay tokens signed with ML-DSA-65
+  ([`relayJwt.ts`](../../packages/shared/src/relayJwt.ts)), but the relay does not sign with it yet.
+  An environment stays exposed to a broken Ed25519 key until a manifest retires that key, not
+  from when the ML-DSA one is published. Never serve a manifest with only an ML-DSA key to builds
+  that cannot verify it: they follow it and can then verify nothing.
 - **Connect sessions never renew on the host.** They last an hour and every new one is minted
   through the relay, so unlinking or account changes cut a device off without the host learning
   about them. A device that wants a route independent of the relay pairs directly instead: over its
@@ -47,6 +91,13 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
   address. The result is an ordinary renewable pairing the host lists and revokes, and the client
   marks the route `pairedOver: "t3-connect"` so a Connect sign-out or account switch removes it.
+- **Linked hosts also listen on private networks.** The tunnel already publishes the host's whole
+  HTTP surface, so while T3 Connect is on,
+  [`PrivateNetworkListener`](../../apps/server/src/environment/PrivateNetworkListener.ts) serves the
+  same port on this machine's LAN and tailnet addresses and nowhere else. The server's own host
+  stays loopback: session cookies, pairing URLs, and the auth policy follow that value, so widening
+  it instead would sign browsers out. An explicit `T3CODE_HOST` turns this off; `T3CODE_LAN=false`
+  does not, because every new service is installed with it.
 - **Anti-hijack and anti-SSRF rules.** Managed tunnels expose only the server's own loopback HTTP
   origin (ignoring caller-supplied origins). The relay refuses to relink an active environment ID
   under a different key until unlinked, resolves endpoints only from its own managed allocations,
