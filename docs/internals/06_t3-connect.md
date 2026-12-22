@@ -32,6 +32,11 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   order ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)). A key
   the newest manifest leaves out stops working, the pinned key included. The relay keeps serving
   every generation so environments that fell behind can catch up.
+- **An environment asks before it drops a key.** One that can verify more than one listed key
+  tells the relay which ones. The relay answers "not yet", or with the manifest that retires the
+  older key for that environment only, which makes the switch gradual. From the moment it sends that
+  manifest the relay must sign for that environment with a key the manifest keeps. That is safe even
+  if the answer is lost, because the environment still trusts both keys and asks again.
 - **Rotating the mint key.** Only server builds with manifest support
   ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)) follow a rotation on their
   own, so ship that release first and give users time to update before step 3.

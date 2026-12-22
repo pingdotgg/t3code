@@ -1714,6 +1714,20 @@ export const layerServerApi = HttpApiBuilder.group(
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
+        "mintKeyReadiness",
+        Effect.fn("relay.api.server.mintKeyReadiness")(function* ({ params, payload }) {
+          yield* requireOwnEnvironment(params.environmentId);
+          yield* Effect.annotateCurrentSpan({
+            "relay.environment_id": params.environmentId,
+            "relay.mint_key.generation": payload.generation,
+            "relay.mint_key.verifiable": payload.keys.length,
+          });
+          yield* appendRelayCredentialResponseHeaders;
+          // The relay holds one mint key, so there is nothing to retire yet.
+          return { manifests: [] };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
         "wakeHeldHooks",
         Effect.fn("relay.api.server.wakeHeldHooks")(function* ({ params }) {
           yield* requireOwnEnvironment(params.environmentId);

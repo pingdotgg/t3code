@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
+import { EnvironmentId } from "@t3tools/contracts";
 import { RELAY_CLOUD_MINT_KEYS_PATH } from "@t3tools/contracts/relay";
 import {
   RELAY_HEALTH_REQUEST_TYP,
@@ -17,7 +18,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as Jwk from "effect/jose/Jwk";
-import { HttpClient, HttpClientResponse, UrlParams } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse, UrlParams } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -25,7 +26,13 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CloudMintKeys from "./CloudMintKeys.ts";
-import { CLOUD_MINT_KEY_MANIFEST, CLOUD_MINT_PUBLIC_KEY, RELAY_URL_SECRET } from "./config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import {
+  CLOUD_MINT_KEY_MANIFEST,
+  CLOUD_MINT_PUBLIC_KEY,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_URL_SECRET,
+} from "./config.ts";
 
 const ISSUER = "https://relay.example";
 const AUDIENCE = "t3-env:env-1";
@@ -68,6 +75,9 @@ const makeHost = () => {
     // When set, a fetch waits for it, so a test can act while discovery is in flight.
     gate: undefined as Deferred.Deferred<void> | undefined,
     fetchStarted: undefined as Deferred.Deferred<void> | undefined,
+    readiness: { manifests: [] as Array<string>, retryAfterSeconds: 3_600 },
+    readinessReports: [] as Array<unknown>,
+    readinessReported: undefined as Deferred.Deferred<void> | undefined,
   };
   const store = {
     failManifestReads: false,
@@ -100,6 +110,14 @@ const makeHost = () => {
   });
   const http = HttpClient.make((request) =>
     Effect.gen(function* () {
+      if (request.method === "POST") {
+        expect(request.url).toBe(`${ISSUER}/v1/environments/env-1/mint-key-readiness`);
+        expect(request.headers.authorization).toBe("Bearer env-credential");
+        const sent = yield* HttpClientRequest.toWeb(request).pipe(Effect.orDie);
+        relay.readinessReports.push(yield* Effect.promise(() => sent.json()));
+        yield* signal(relay.readinessReported);
+        return HttpClientResponse.fromWeb(request, Response.json(relay.readiness));
+      }
       relay.fetches += 1;
       expect(request.url).toBe(`${ISSUER}${RELAY_CLOUD_MINT_KEYS_PATH}`);
       relay.after = Option.getOrUndefined(UrlParams.getFirst(request.urlParams, "after"));
@@ -115,12 +133,19 @@ const makeHost = () => {
     CloudMintKeys.layer.pipe(
       Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, secrets)),
       Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+      Layer.provide(
+        Layer.succeed(ServerEnvironment.ServerEnvironment, {
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("env-1")),
+          getDescriptor: Effect.die("unused"),
+        }),
+      ),
       Layer.provide(crypto),
     );
   const pin = (publicKey: string) =>
     Effect.all([
       secrets.set(CLOUD_MINT_PUBLIC_KEY, new TextEncoder().encode(publicKey)),
       secrets.set(RELAY_URL_SECRET, new TextEncoder().encode(ISSUER)),
+      secrets.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("env-credential")),
     ]);
   const corruptManifest = () =>
     secrets.set(CLOUD_MINT_KEY_MANIFEST, new TextEncoder().encode("not a manifest"));
@@ -162,11 +187,13 @@ const manifest = (
     keys,
   });
 
+type Signal = "fetchStarted" | "manifestWritten" | "readinessReported";
+
 // Runs `action` and waits for the background work it starts to reach `slot`. Later
 // verifications queue behind the refresh lock, so the fetch starting is enough to order them.
 const awaitSignal = <A, E, R>(
-  target: { [K in "fetchStarted" | "manifestWritten"]?: Deferred.Deferred<void> | undefined },
-  slot: "fetchStarted" | "manifestWritten",
+  target: { [K in Signal]?: Deferred.Deferred<void> | undefined },
+  slot: Signal,
   action: Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
@@ -268,6 +295,46 @@ describe("CloudMintKeys", () => {
       expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
       expect(yield* accepts(a.privateKey, undefined)).toBe(false);
       expect(yield* accepts(next.privateKey, kid)).toBe(true);
+    }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
+  });
+
+  it.effect("tells the relay it can verify a newer key, and retires the old one when told", () => {
+    const host = makeHost();
+    const a = keyPair();
+    return Effect.gen(function* () {
+      const keyA = yield* a.listed;
+      const next = yield* mlDsaKeyPair;
+      const kid = next.listed.kid;
+      yield* host.pin(a.publicKey);
+      // With one key there is nothing to retire, so nothing is reported.
+      yield* awaitSignal(host.relay, "fetchStarted", accepts(a.privateKey, keyA.kid));
+      expect(yield* accepts(a.privateKey, keyA.kid)).toBe(true);
+      expect(host.relay.readinessReports).toEqual([]);
+
+      host.relay.manifests = [yield* manifest(a, keyA.kid, 1, [keyA, next.listed])];
+      yield* TestClock.adjust("2 minutes");
+      yield* awaitSignal(host.relay, "readinessReported", accepts(next.privateKey, kid));
+      expect(host.relay.readinessReports).toEqual([{ generation: 1, keys: [keyA.kid, kid] }]);
+
+      // "Not yet" keeps both keys, and the relay says when to ask again. An unknown key id waits
+      // for the report to finish, since both hold the refresh lock.
+      expect(yield* proof(a.privateKey, "unknown")).toBe("Unavailable");
+      yield* TestClock.adjust("59 minutes");
+      expect(yield* accepts(a.privateKey, keyA.kid)).toBe(true);
+      expect(yield* proof(a.privateKey, "unknown")).toBe("Unavailable");
+      expect(host.relay.readinessReports).toHaveLength(1);
+
+      host.relay.readiness.manifests = [yield* manifest(next, kid, 2, [next.listed])];
+      yield* TestClock.adjust("2 minutes");
+      yield* awaitSignal(host.store, "manifestWritten", accepts(a.privateKey, keyA.kid));
+      expect(host.relay.readinessReports).toHaveLength(2);
+      expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
+      expect(yield* accepts(next.privateKey, kid)).toBe(true);
+
+      yield* TestClock.adjust("2 hours");
+      expect(yield* accepts(next.privateKey, kid)).toBe(true);
+      expect(yield* proof(a.privateKey, "unknown")).toBe("Unavailable");
+      expect(host.relay.readinessReports).toHaveLength(2);
     }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
   });
 
