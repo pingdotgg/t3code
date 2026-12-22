@@ -249,47 +249,72 @@ jobs:
           names=()
           pids=()
 
-          start_check() {
-            local name="$1"
-            shift
-            names+=("$name")
-            "$@" > "$log_dir/$name.log" 2>&1 &
-            pids+=("$!")
-          }
+          names+=("Verify preload bundle output")
+          (
+            node apps/desktop/scripts/verify-preload-bundle.mjs
+          ) > "$log_dir/preload.log" 2>&1 &
+          pids+=("$!")
 
-          start_check "Verify preload bundle output" node apps/desktop/scripts/verify-preload-bundle.mjs
-          start_check "Check the web app's startup chunk budget" node apps/web/scripts/verify-eager-chunks.ts
+          names+=("Check the web app's startup chunk budget")
+          (
+            node apps/web/scripts/verify-eager-chunks.ts
+          ) > "$log_dir/eager-chunks.log" 2>&1 &
+          pids+=("$!")
+
           # Release-only otherwise; build-exe rejects imports a single-executable cannot resolve.
-          start_check "Build CLI single-executable" bash -euo pipefail -c '
+          names+=("Build CLI single-executable")
+          (
+            set -e
             node apps/server/scripts/cli.ts build-exe
             apps/server/dist-exe/t3 --version
-          '
+          ) > "$log_dir/build-exe.log" 2>&1 &
+          pids+=("$!")
 
           # The release launch check, run unpackaged against the same old-state fixture, for
           # startup and sidebar changes. Packaging and signing stay release-only.
           if [ "$RUN_DESKTOP_LAUNCH" != "false" ]; then
-            start_check "Open the seeded thread in the built desktop app" bash -euo pipefail -c '
-              electron=$(node -p "require(\"./apps/desktop/node_modules/electron\")")
+            names+=("Open the seeded thread in the built desktop app")
+            (
+              set -e
+              electron=$(node -p "require('./apps/desktop/node_modules/electron')")
               xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" --app apps/desktop \
                 --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
-            '
+            ) > "$log_dir/desktop-launch.log" 2>&1 &
+            pids+=("$!")
           fi
 
           if [ "$RUN_WEB_BOOT" != "false" ]; then
-            start_check "Boot the built web client" node apps/web/scripts/verify-built-boot.ts
+            names+=("Boot the built web client")
+            (
+              node apps/web/scripts/verify-built-boot.ts
+            ) > "$log_dir/web-boot.log" 2>&1 &
+            pids+=("$!")
+          fi
+
+          logs=(
+            "$log_dir/preload.log"
+            "$log_dir/eager-chunks.log"
+            "$log_dir/build-exe.log"
+          )
+          if [ "$RUN_DESKTOP_LAUNCH" != "false" ]; then
+            logs+=("$log_dir/desktop-launch.log")
+          fi
+          if [ "$RUN_WEB_BOOT" != "false" ]; then
+            logs+=("$log_dir/web-boot.log")
           fi
 
           failed=0
           for i in "${!pids[@]}"; do
             name="${names[$i]}"
             pid="${pids[$i]}"
+            log_file="${logs[$i]}"
             if wait "$pid"; then
               status=0
             else
               status=$?
             fi
             echo "::group::$name (exit $status)"
-            cat "$log_dir/$name.log"
+            cat "$log_file"
             echo "::endgroup::"
             if [ "$status" -ne 0 ]; then
               echo "::error::$name failed with exit code $status"
