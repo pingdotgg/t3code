@@ -2,8 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   deriveProjectGroupLabel,
+  derivePhysicalProjectKey,
+  followRegroupedProject,
   pickableProjectGroups,
   type ProjectGroup,
+  withProjectGroupingOverride,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
@@ -15,18 +18,32 @@ import {
   type EnvironmentProject,
   shellSnapshotSequence,
 } from "@t3tools/client-runtime/state/shell";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { msg, plural, part } from "gt-i18n";
 import { useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
+import { View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
+import {
+  projectGroupingSettingsAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentThreadShells, readUnloadedThreadCount } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  readUnloadedThreadCount,
+} from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import {
   ActionRow,
   ConfirmRow,
@@ -36,6 +53,7 @@ import {
   TextBlock,
   ToggleRow,
 } from "./controls.tsx";
+import { GROUPING_OPTIONS } from "./PreferencePages.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
@@ -111,6 +129,61 @@ export function ProjectScreen() {
     );
   }
   return <ProjectOverview key={group.key} group={group} />;
+}
+
+/** One checkout's grouping rule. It is a preference of this device, so it works offline. */
+function CheckoutGroupingRow(props: {
+  readonly member: EnvironmentProject;
+  readonly environment: string;
+  readonly disabled: boolean;
+  readonly onSelect: (selection: SidebarProjectGroupingMode | "inherit") => void;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const settings = useAtomValue(projectGroupingSettingsAtom);
+  const selection =
+    settings.sidebarProjectGroupingOverrides[derivePhysicalProjectKey(props.member)] ?? "inherit";
+  const labelOf = (mode: SidebarProjectGroupingMode) =>
+    m(GROUPING_OPTIONS.find((option) => option.mode === mode)!.title);
+  return (
+    <View>
+      <GroupedRow
+        title={m(msg("Grouping rule"))}
+        subtitle={
+          selection === "inherit"
+            ? m(msg`Default (${{ mode: labelOf(settings.sidebarProjectGroupingMode) }})`)
+            : labelOf(selection)
+        }
+        disabled={props.disabled}
+        accessory={<Icon name="chevron.up.chevron.down" size={12} color={theme.chevron} />}
+      />
+      {props.disabled ? null : (
+        <MenuOverlay
+          accessibilityTitle={m(
+            msg`Grouping rule for ${{ path: props.member.workspaceRoot }} on ${{ environment: props.environment }}`,
+          )}
+          items={[
+            {
+              id: "inherit",
+              title: m(msg("Use global default")),
+              group: "",
+              on: selection === "inherit",
+            },
+            ...GROUPING_OPTIONS.map((option) => ({
+              id: option.mode,
+              title: m(option.title),
+              group: "",
+              on: selection === option.mode,
+            })),
+          ]}
+          onSelect={(id) => {
+            const mode = GROUPING_OPTIONS.find((option) => option.mode === id)?.mode;
+            if (mode !== undefined || id === "inherit") props.onSelect(mode ?? "inherit");
+          }}
+        />
+      )}
+    </View>
+  );
 }
 
 function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProject> }) {
@@ -204,6 +277,26 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
     };
   };
   const trimmed = name.trim();
+  const setGroupingRule = (
+    member: EnvironmentProject,
+    selection: SidebarProjectGroupingMode | "inherit",
+  ) => {
+    void savePreferences({
+      projectGroupingOverrides: withProjectGroupingOverride(
+        readPreferences().projectGroupingOverrides,
+        derivePhysicalProjectKey(member),
+        selection,
+      ),
+    });
+    const groupKey = followRegroupedProject({
+      groupKey: props.group.key,
+      changed: member,
+      listed: members,
+      projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+      settings: appAtomRegistry.get(projectGroupingSettingsAtom),
+    });
+    if (groupKey !== props.group.key) navigation.setParams({ groupKey });
+  };
 
   return (
     <SettingsPage lazy>
@@ -242,12 +335,26 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           onChange={(archived) => void update({ archived })}
         />
       </GroupedSection>
-      <GroupedSection title={m(msg("Checkouts"))}>
+      <GroupedSection
+        title={m(msg("Checkouts"))}
+        footer={m(
+          msg(
+            "Grouping rule decides how each checkout joins project groups in the sidebar. Changing it can move a checkout to a different project.",
+          ),
+        )}
+      >
         {members.flatMap((member) => [
           <TextBlock
             key={`${member.environmentId}:${member.id}`}
             title={labelOf(member) ?? m(msg("Environment"))}
             lines={[member.workspaceRoot]}
+          />,
+          <CheckoutGroupingRow
+            key={`${member.environmentId}:${member.id}:grouping`}
+            member={member}
+            environment={labelOf(member) ?? member.environmentId}
+            disabled={pending}
+            onSelect={(selection) => setGroupingRule(member, selection)}
           />,
           ...(members.length > 1
             ? [

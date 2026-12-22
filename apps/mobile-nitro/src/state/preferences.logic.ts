@@ -236,6 +236,8 @@ const ThreadProjectRef = Schema.Struct({
 });
 export type ThreadProjectRef = typeof ThreadProjectRef.Type;
 
+const ProjectGroupingOverrides = Schema.Record(Schema.String, SidebarProjectGroupingMode);
+
 const NavigationTabSchema = Schema.Literals(NAVIGATION_TAB_ORDER);
 
 const ThreadRowLayoutSchema = Schema.Record(Schema.String, Schema.Array(Schema.String));
@@ -260,6 +262,8 @@ const Preferences = Schema.Struct({
   reviewDefaultSection: ReviewDefaultSection,
   composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
+  /** Grouping rules of single checkouts, stored like web's `sidebarProjectGroupingOverrides`. */
+  projectGroupingOverrides: ProjectGroupingOverrides,
   threadListFilters: ThreadListFilters,
   /** Recent Chats searches, newest first, as apps/mobile saves them. */
   threadSearchHistory: Schema.Array(Schema.String),
@@ -331,6 +335,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   reviewDefaultSection: "branch-range",
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
+  projectGroupingOverrides: {},
   threadListFilters: { environmentId: null, projectKey: null },
   threadSearchHistory: [],
   pullRequestListFilters: { environmentId: null, controls: {} },
@@ -482,6 +487,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       SidebarProjectGroupingMode,
       record.projectGroupingMode,
       DEFAULT_PREFERENCES.projectGroupingMode,
+    ),
+    projectGroupingOverrides: fieldOr(
+      ProjectGroupingOverrides,
+      record.projectGroupingOverrides,
+      DEFAULT_PREFERENCES.projectGroupingOverrides,
     ),
     threadListFilters: fieldOr(
       ThreadListFilters,

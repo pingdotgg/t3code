@@ -159,11 +159,11 @@ export function HomeRouteScreen() {
         {
           projects,
           environmentId: selectedEnvironmentId,
-          projectGroupingMode: listOptions.projectGroupingMode,
+          groupingSettings: listOptions.groupingSettings,
         },
         m,
       ),
-    [listOptions.projectGroupingMode, projects, selectedEnvironmentId, m],
+    [listOptions.groupingSettings, projects, selectedEnvironmentId, m],
   );
   const projectFilterOptions = useMemo(
     () =>
@@ -276,7 +276,7 @@ export function HomeRouteScreen() {
         onHasSelectableThreadsChange={setHasSelectableThreads}
         onStartNewTask={startNewTask}
         pendingTasks={pendingTasks}
-        projectGroupingMode={listOptions.projectGroupingMode}
+        groupingSettings={listOptions.groupingSettings}
         projects={projects}
         projectSortOrder={listOptions.projectSortOrder}
         searchActive={searchActive}

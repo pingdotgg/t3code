@@ -25,7 +25,7 @@ import {
   ProjectId,
   type ProviderInstanceId,
   PullRequestMergeMethod,
-  type SidebarProjectGroupingMode,
+  SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
@@ -185,6 +185,8 @@ export interface Preferences {
   readonly rawAudioEnabled?: boolean;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
+  /** Grouping rules of single checkouts, stored like web's `sidebarProjectGroupingOverrides`. */
+  readonly projectGroupingOverrides?: Record<string, SidebarProjectGroupingMode>;
   readonly toolCallVisibility?: ToolCallVisibility;
   /** Unset means off; on, a thread opens at its last user message instead of its end. */
   readonly openThreadsAtLastUserMessage?: boolean;
@@ -260,6 +262,9 @@ export class MobilePreferencesStore extends Context.Service<
 >()("@t3tools/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
 
 const isReadAloudSettings = Schema.is(ReadAloudSettings);
+const isProjectGroupingOverrides = Schema.is(
+  Schema.Record(Schema.String, SidebarProjectGroupingMode),
+);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
@@ -307,6 +312,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     rawAudioEnabled?: boolean;
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
+    projectGroupingOverrides?: Record<string, SidebarProjectGroupingMode>;
     toolCallVisibility?: ToolCallVisibility;
     openThreadsAtLastUserMessage?: boolean;
     threadSwipes?: ThreadSwipePreferences;
@@ -499,6 +505,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     parsed.projectGroupingMode === "separate"
   ) {
     preferences.projectGroupingMode = parsed.projectGroupingMode;
+  }
+  if (isProjectGroupingOverrides(parsed.projectGroupingOverrides)) {
+    preferences.projectGroupingOverrides = parsed.projectGroupingOverrides;
   }
   if (isToolCallVisibility(parsed.toolCallVisibility)) {
     preferences.toolCallVisibility = parsed.toolCallVisibility;

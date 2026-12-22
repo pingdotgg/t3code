@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import * as Equal from "effect/Equal";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "./atom-registry";
 import { mobilePreferencesAtom } from "./preferences";
@@ -10,15 +11,18 @@ import {
 
 export * from "./project-grouping.logic";
 
-const settingsOf = (preferences: Atom.Type<typeof mobilePreferencesAtom>) =>
-  AsyncResult.isSuccess(preferences)
+// Equality keeps one object across unrelated preference saves, so lists do not regroup.
+export const mobileProjectGroupingSettingsAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences)
     ? resolveMobileProjectGroupingSettings(preferences.value)
     : DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS;
+}).pipe(Atom.withEquality(Equal.equals), Atom.withLabel("mobile-project-grouping-settings"));
 
 export function useMobileProjectGroupingSettings() {
-  return settingsOf(useAtomValue(mobilePreferencesAtom));
+  return useAtomValue(mobileProjectGroupingSettingsAtom);
 }
 
 export function readMobileProjectGroupingSettings() {
-  return settingsOf(appAtomRegistry.get(mobilePreferencesAtom));
+  return appAtomRegistry.get(mobileProjectGroupingSettingsAtom);
 }

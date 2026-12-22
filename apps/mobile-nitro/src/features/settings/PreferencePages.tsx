@@ -78,7 +78,7 @@ export function KeyboardScreen() {
   );
 }
 
-const GROUPING_OPTIONS: ReadonlyArray<{
+export const GROUPING_OPTIONS: ReadonlyArray<{
   readonly mode: SidebarProjectGroupingMode;
   readonly title: string;
   readonly description: string;

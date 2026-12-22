@@ -1,4 +1,6 @@
+import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { T3Voice } from "app-t3voice";
+import * as Equal from "effect/Equal";
 import { Atom } from "effect/reactivity";
 import { Appearance } from "nitro-ui-renderer";
 
@@ -23,6 +25,15 @@ export const preferencesAtom = Atom.make<Preferences>(DEFAULT_PREFERENCES).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:preferences"),
 );
+
+// Equality keeps one object across unrelated preference saves, so lists do not regroup.
+export const projectGroupingSettingsAtom = Atom.make((get): ProjectGroupingSettings => {
+  const preferences = get(preferencesAtom);
+  return {
+    sidebarProjectGroupingMode: preferences.projectGroupingMode,
+    sidebarProjectGroupingOverrides: preferences.projectGroupingOverrides,
+  };
+}).pipe(Atom.withEquality(Equal.equals), Atom.withLabel("nitro:project-grouping-settings"));
 
 export const preferencesLoadedAtom = Atom.make(false).pipe(
   Atom.keepAlive,

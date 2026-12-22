@@ -14,12 +14,14 @@ import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
 import {
   buildProjectGroups,
+  followRegroupedProject,
   derivePhysicalProjectKey,
   isRepositoryRootProject,
   isSubfolderOfRepositoryGroup,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
   type ProjectGroupingSettings,
+  withProjectGroupingOverride,
 } from "./projectGrouping.ts";
 
 const environmentId = EnvironmentId.make("environment");
@@ -455,5 +457,34 @@ describe("project pins and archives", () => {
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
+  });
+});
+
+describe("followRegroupedProject", () => {
+  it("keeps a page on its project, or follows its last checkout out and back", () => {
+    const first = makeProject("first", "/work/first");
+    const second = makeProject("second", "/work/second");
+    const projects = [first, second];
+    const groupKey = buildProjectGroups({ projects, settings: settings("repository") })[0]!.key;
+    const secondKey = derivePhysicalProjectKey(second);
+    const overrides = withProjectGroupingOverride({}, secondKey, "separate");
+    const separated = settings("repository", overrides);
+    const follow = { groupKey, changed: second, projects, settings: separated };
+
+    expect(followRegroupedProject({ ...follow, listed: projects })).toBe(groupKey);
+    // The page lists only the changed checkout, as with an environment filter.
+    expect(followRegroupedProject({ ...follow, listed: [second] })).toBe(secondKey);
+    expect(
+      followRegroupedProject({
+        groupKey: secondKey,
+        changed: second,
+        listed: [second],
+        projects,
+        settings: settings(
+          "repository",
+          withProjectGroupingOverride(overrides, secondKey, "inherit"),
+        ),
+      }),
+    ).toBe(groupKey);
   });
 });

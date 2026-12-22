@@ -29,7 +29,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
+import { projectGroupingSettingsAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
@@ -138,7 +138,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const { allProjects, environmentId, targets } = context;
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
-  const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  const groupingSettings = useAtomValue(projectGroupingSettingsAtom);
   const [query, setQuery] = useState("");
   // A scratch folder still being created must not land after another choice or after leaving.
   const pendingScratchRef = useRef<AbortController | null>(null);
@@ -159,7 +159,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
       pickableProjectGroups(
         sortHomeProjectScopes({
           scopes: buildHomeProjectScopes(
-            { projects: allProjects, environmentId: null, projectGroupingMode },
+            { projects: allProjects, environmentId: null, groupingSettings },
             m,
           ),
           threads,
@@ -167,7 +167,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
           projectSortOrder: "updated_at",
         }),
       ),
-    [allProjects, projectGroupingMode, threads, m],
+    [allProjects, groupingSettings, threads, m],
   );
   // The scratch folder has its own row above the list.
   const listed = scopes.filter(

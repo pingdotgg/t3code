@@ -17,7 +17,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { LanguageSettingsSection } from "./SettingsLanguageRouteScreen";
 import { NewThreadSettingsSection, WorkingSectionSettings } from "./ThreadSettingsSections";
 
-const GROUPING_OPTIONS: ReadonlyArray<{
+export const GROUPING_OPTIONS: ReadonlyArray<{
   readonly mode: SidebarProjectGroupingMode;
   readonly label: string;
   readonly description: string;

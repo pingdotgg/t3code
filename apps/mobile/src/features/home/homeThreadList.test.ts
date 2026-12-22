@@ -80,7 +80,10 @@ describe("home project scopes", () => {
     const scopes = buildHomeProjectScopes({
       projects,
       environmentId: null,
-      projectGroupingMode: "separate",
+      groupingSettings: {
+        sidebarProjectGroupingMode: "separate",
+        sidebarProjectGroupingOverrides: {},
+      },
     });
     expect(scopes).toHaveLength(2);
     const scratchScope = scopes.find((scope) => scope.representative.isScratch)!;
@@ -100,7 +103,10 @@ describe("home project scopes", () => {
     const remoteScopes = buildHomeProjectScopes({
       projects,
       environmentId: remoteEnvironmentId,
-      projectGroupingMode: "separate",
+      groupingSettings: {
+        sidebarProjectGroupingMode: "separate",
+        sidebarProjectGroupingOverrides: {},
+      },
     });
     const remoteScratch = remoteScopes.find((scope) => scope.representative.isScratch)!;
     expect(remoteScratch.key).toBe(scratchScope.key);
@@ -140,7 +146,10 @@ describe("home project scopes", () => {
       buildHomeProjectScopes({
         projects,
         environmentId: null,
-        projectGroupingMode: "repository",
+        groupingSettings: {
+          sidebarProjectGroupingMode: "repository",
+          sidebarProjectGroupingOverrides: {},
+        },
       }),
     ).toHaveLength(2);
   });

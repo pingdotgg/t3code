@@ -18,20 +18,10 @@ import { projectFaviconUrlAtom } from "../../state/assets";
 import { resolveThreadLink } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { mobilePreferencesAtom } from "../../state/preferences";
-import {
-  DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
-  resolveMobileProjectGroupingSettings,
-} from "../../state/project-grouping.logic";
+import { mobileProjectGroupingSettingsAtom } from "../../state/project-grouping";
 import { environmentProjects } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
-
-const projectGroupingModeAtom = Atom.make((get) => {
-  const preferences = get(mobilePreferencesAtom);
-  return AsyncResult.isSuccess(preferences)
-    ? resolveMobileProjectGroupingSettings(preferences.value).sidebarProjectGroupingMode
-    : DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS.sidebarProjectGroupingMode;
-}).pipe(Atom.withLabel("mobile-project-grouping-mode"));
 
 // The thread list's per-checkout fallbacks for one environment filter, shared so chips match its rows.
 const projectIconFallbacksByKeyAtom = Atom.family((environmentId: EnvironmentId | null) =>
@@ -40,7 +30,7 @@ const projectIconFallbacksByKeyAtom = Atom.family((environmentId: EnvironmentId 
       buildHomeProjectScopes({
         projects: get(environmentProjects.projectsAtom),
         environmentId,
-        projectGroupingMode: get(projectGroupingModeAtom),
+        groupingSettings: get(mobileProjectGroupingSettingsAtom),
       }),
     );
   }).pipe(Atom.withLabel(`mobile-project-icon-fallbacks:${environmentId ?? "all"}`)),

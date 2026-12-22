@@ -31,6 +31,17 @@ export function selectProjectGroupingSettings(settings: ClientSettings): Project
   };
 }
 
+export function withProjectGroupingOverride(
+  overrides: Readonly<Record<string, SidebarProjectGroupingMode>> | undefined,
+  overrideKey: string,
+  selection: SidebarProjectGroupingMode | "inherit",
+): Record<string, SidebarProjectGroupingMode> {
+  const next = { ...overrides };
+  if (selection === "inherit") delete next[overrideKey];
+  else next[overrideKey] = selection;
+  return next;
+}
+
 function uniqueNonEmptyValues(values: ReadonlyArray<string | null | undefined>): string[] {
   const seen = new Set<string>();
   const unique: string[] = [];
@@ -646,4 +657,26 @@ export function resolveProjectDisplayTitle(
     return project.title;
   }
   return singleGroupRenameTitle(target.logicalKey, groupMembers) ?? project.title;
+}
+
+/**
+ * The group a project page shows after `changed` got a new grouping rule: the same one while it
+ * still has a checkout the page listed, else the group `changed` moved to.
+ */
+export function followRegroupedProject(input: {
+  readonly groupKey: string;
+  readonly changed: EnvironmentProject;
+  readonly listed: ReadonlyArray<EnvironmentProject>;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly settings: ProjectGroupingSettings;
+}): string {
+  const groups = buildProjectGroups({ projects: input.projects, settings: input.settings });
+  const groupKeyOf = (project: EnvironmentProject) => {
+    const key = derivePhysicalProjectKey(project);
+    return groups.find((group) => group.members.some((member) => member.physicalProjectKey === key))
+      ?.key;
+  };
+  return input.listed.some((project) => groupKeyOf(project) === input.groupKey)
+    ? input.groupKey
+    : (groupKeyOf(input.changed) ?? input.groupKey);
 }

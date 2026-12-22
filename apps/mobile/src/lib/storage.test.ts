@@ -174,18 +174,26 @@ describe("mobile connection storage", () => {
       }).pipe(Effect.provide(PreferencesLayer)),
   );
 
-  it.effect("persists tab order locally and retains it when another preference changes", () =>
-    Effect.gen(function* () {
-      const navigationTabOrder = ["usage", "threads", "pullRequests"];
-      const hiddenNavigationTabs = ["issues", "home"];
-      yield* savePreferencesPatch({ navigationTabOrder, hiddenNavigationTabs });
-      yield* savePreferencesPatch({ baseFontSize: 19 });
-      expect(yield* loadPreferences).toEqual({
-        navigationTabOrder,
-        hiddenNavigationTabs,
-        baseFontSize: 19,
-      });
-    }).pipe(Effect.provide(PreferencesLayer)),
+  it.effect(
+    "persists tab order and checkout grouping rules locally and retains them when another preference changes",
+    () =>
+      Effect.gen(function* () {
+        const navigationTabOrder = ["usage", "threads", "pullRequests"];
+        const hiddenNavigationTabs = ["issues", "home"];
+        const projectGroupingOverrides = { "environment-1:/work/app": "separate" as const };
+        yield* savePreferencesPatch({
+          navigationTabOrder,
+          hiddenNavigationTabs,
+          projectGroupingOverrides,
+        });
+        yield* savePreferencesPatch({ baseFontSize: 19 });
+        expect(yield* loadPreferences).toEqual({
+          navigationTabOrder,
+          hiddenNavigationTabs,
+          projectGroupingOverrides,
+          baseFontSize: 19,
+        });
+      }).pipe(Effect.provide(PreferencesLayer)),
   );
 
   it.effect("falls back to secure storage when SQLite cannot save preferences", () =>

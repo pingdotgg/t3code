@@ -4,8 +4,9 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { Menu } from "../../components/ui/Menu";
 import * as Dialog from "../../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -13,7 +14,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   deriveProjectGroupLabel,
+  derivePhysicalProjectKey,
+  followRegroupedProject,
   type ProjectGroup,
+  withProjectGroupingOverride,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   type EnvironmentProject,
@@ -24,6 +28,12 @@ import { useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useProjects } from "../../state/entities";
+import { saveMobilePreferences } from "../../state/preferences";
+import {
+  readMobileProjectGroupingSettings,
+  useMobileProjectGroupingSettings,
+} from "../../state/project-grouping";
 import { projectEnvironment } from "../../state/projects";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentShell } from "../../state/shell";
@@ -43,7 +53,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { GROUPING_OPTIONS } from "./SettingsProjectGroupingRouteScreen";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -84,12 +96,39 @@ export function SettingsProjectOverviewRouteScreen() {
     // Otherwise the filter keeps pointing at the removed project as an unavailable one.
     selectProject(null);
   };
+  const projects = useProjects();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const group = projectGroups.find((entry) => entry.key === selectedProjectKey);
   const selectedEnvironmentIds = new Set(selectedTargets.map((entry) => entry.environmentId));
   const members =
     group?.members
       .map((entry) => entry.project)
       .filter((project) => selectedEnvironmentIds.has(project.environmentId)) ?? [];
+  const setGroupingRule = (
+    member: EnvironmentProject,
+    selection: SidebarProjectGroupingMode | "inherit",
+  ) => {
+    if (selectedProjectKey === null) return;
+    const withRule = (overrides: Record<string, SidebarProjectGroupingMode> | undefined) =>
+      withProjectGroupingOverride(overrides, derivePhysicalProjectKey(member), selection);
+    const current = readMobileProjectGroupingSettings();
+    void savePreferences({
+      transform: (preferences) => ({
+        projectGroupingOverrides: withRule(preferences.projectGroupingOverrides),
+      }),
+    });
+    const nextKey = followRegroupedProject({
+      groupKey: selectedProjectKey,
+      changed: member,
+      listed: members,
+      projects,
+      settings: {
+        ...current,
+        sidebarProjectGroupingOverrides: withRule(current.sidebarProjectGroupingOverrides),
+      },
+    });
+    if (nextKey !== selectedProjectKey) selectProject(nextKey);
+  };
 
   return (
     <SettingsScreen title={gt`Projects`} menus={[environmentMenu]}>
@@ -126,6 +165,7 @@ export function SettingsProjectOverviewRouteScreen() {
             finishRemoval={finishRemoval}
             projectKey={selectedProjectKey}
             onProjectRemoved={finishProjectRemoval}
+            onGroupingRuleChange={setGroupingRule}
           />
         )}
       </ScrollView>
@@ -146,6 +186,10 @@ function ProjectOverviewContent(props: {
   readonly finishRemoval: () => void;
   readonly projectKey: string | null;
   readonly onProjectRemoved: (projectKey: string | null) => void;
+  readonly onGroupingRuleChange: (
+    member: EnvironmentProject,
+    selection: SidebarProjectGroupingMode | "inherit",
+  ) => void;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -414,7 +458,10 @@ function ProjectOverviewContent(props: {
         </SettingsSection>
       ) : null}
 
-      <SettingsSection title={gt`Checkouts`}>
+      <SettingsSection
+        title={gt`Checkouts`}
+        footer={gt`Grouping rule decides how each checkout joins project groups in the sidebar. Changing it can move a checkout to a different project.`}
+      >
         {props.members.map((member, index) => {
           const environment = props.environments.find(
             (entry) => entry.environmentId === member.environmentId,
@@ -422,32 +469,40 @@ function ProjectOverviewContent(props: {
           return (
             <View
               key={`${member.environmentId}:${member.id}`}
-              className={index === 0 ? "gap-1 p-4" : "gap-1 border-t border-border-subtle p-4"}
+              className={index === 0 ? undefined : "border-t border-border-subtle"}
             >
-              <Text
-                className={
-                  Platform.OS === "android"
-                    ? "text-base text-foreground"
-                    : "text-lg text-foreground"
-                }
-              >
-                {environment?.label ?? gt`Environment`}
-              </Text>
-              {environment?.displayUrl ? (
-                <Text className="text-sm leading-normal text-foreground-muted">
-                  {environment.displayUrl}
+              <View className="gap-1 p-4">
+                <Text
+                  className={
+                    Platform.OS === "android"
+                      ? "text-base text-foreground"
+                      : "text-lg text-foreground"
+                  }
+                >
+                  {environment?.label ?? gt`Environment`}
                 </Text>
-              ) : null}
-              <Text className="text-sm leading-normal text-foreground-muted" selectable>
-                {member.workspaceRoot}
-              </Text>
-              {props.members.length > 1 || props.hasOtherMembers ? (
-                <RemoveCheckoutAction
-                  member={member}
-                  disabled={isRemoving}
-                  onPress={() => removeMembers([member])}
-                />
-              ) : null}
+                {environment?.displayUrl ? (
+                  <Text className="text-sm leading-normal text-foreground-muted">
+                    {environment.displayUrl}
+                  </Text>
+                ) : null}
+                <Text className="text-sm leading-normal text-foreground-muted" selectable>
+                  {member.workspaceRoot}
+                </Text>
+                {props.members.length > 1 || props.hasOtherMembers ? (
+                  <RemoveCheckoutAction
+                    member={member}
+                    disabled={isRemoving}
+                    onPress={() => removeMembers([member])}
+                  />
+                ) : null}
+              </View>
+              <CheckoutGroupingRow
+                member={member}
+                environment={environment?.label ?? member.environmentId}
+                disabled={isRemoving}
+                onSelect={(selection) => props.onGroupingRuleChange(member, selection)}
+              />
             </View>
           );
         })}
@@ -497,6 +552,60 @@ function ProjectOverviewContent(props: {
         />
       </SettingsSection>
     </>
+  );
+}
+
+// Grouping rules are preferences of this device, so they need no project write access.
+function CheckoutGroupingRow(props: {
+  readonly member: EnvironmentProject;
+  readonly environment: string;
+  readonly disabled: boolean;
+  readonly onSelect: (selection: SidebarProjectGroupingMode | "inherit") => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const settings = useMobileProjectGroupingSettings();
+  const selection =
+    settings.sidebarProjectGroupingOverrides[derivePhysicalProjectKey(props.member)] ?? "inherit";
+  const labelOf = (mode: SidebarProjectGroupingMode) =>
+    m(GROUPING_OPTIONS.find((option) => option.mode === mode)!.label);
+  const row = (
+    <SettingsRow
+      disabled={props.disabled}
+      icon="folder"
+      label={gt`Grouping rule`}
+      valuePosition="below"
+      value={
+        selection === "inherit"
+          ? gt`Default (${{ mode: labelOf(settings.sidebarProjectGroupingMode) }})`
+          : labelOf(selection)
+      }
+    />
+  );
+  if (props.disabled) return row;
+  return (
+    <Menu
+      title={gt`Grouping rule for ${{ path: props.member.workspaceRoot }} on ${{ environment: props.environment }}`}
+      actions={[
+        {
+          id: "inherit",
+          title: gt`Use global default`,
+          state: selection === "inherit" ? "on" : "off",
+        },
+        ...GROUPING_OPTIONS.map((option) => ({
+          id: option.mode,
+          title: m(option.label),
+          state: selection === option.mode ? ("on" as const) : ("off" as const),
+        })),
+      ]}
+      onPressAction={({ nativeEvent }) => {
+        const mode = GROUPING_OPTIONS.find((option) => option.mode === nativeEvent.event)?.mode;
+        if (mode !== undefined || nativeEvent.event === "inherit")
+          props.onSelect(mode ?? "inherit");
+      }}
+    >
+      {row}
+    </Menu>
   );
 }
 

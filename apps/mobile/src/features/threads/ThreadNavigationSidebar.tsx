@@ -243,11 +243,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         {
           projects,
           environmentId: options.selectedEnvironmentId,
-          projectGroupingMode: options.projectGroupingMode,
+          groupingSettings: options.groupingSettings,
         },
         messages,
       ),
-    [projects, options.selectedEnvironmentId, options.projectGroupingMode, messages],
+    [projects, options.selectedEnvironmentId, options.groupingSettings, messages],
   );
   const projectFilterOptions = pickableProjectGroups(
     sortHomeProjectScopes({

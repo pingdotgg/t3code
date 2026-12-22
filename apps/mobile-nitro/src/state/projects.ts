@@ -6,7 +6,7 @@ import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { m as mNow } from "../i18n/messages.ts";
-import { preferencesAtom } from "./preferences.ts";
+import { projectGroupingSettingsAtom } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentProjects } from "./threads.ts";
 
@@ -14,15 +14,12 @@ export const projectEnvironment = createProjectEnvironmentAtoms(connectionAtomRu
   projectAtom: environmentProjects.projectAtom,
 });
 
-/** Projects across environments, grouped the way Settings → General says. */
+/** Projects across environments, grouped the way Settings → General and each checkout's rule say. */
 export const projectGroupsAtom = Atom.make((get) =>
   buildProjectGroups(
     {
       projects: get(environmentProjects.projectsAtom),
-      settings: {
-        sidebarProjectGroupingMode: get(preferencesAtom).projectGroupingMode,
-        sidebarProjectGroupingOverrides: {},
-      },
+      settings: get(projectGroupingSettingsAtom),
     },
     mNow,
   ),

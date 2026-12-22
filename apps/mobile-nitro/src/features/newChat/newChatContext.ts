@@ -17,7 +17,7 @@ import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
 import { newChatFallbackProject } from "../../state/newThreadProject.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
+import { preferencesAtom, projectGroupingSettingsAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
@@ -87,7 +87,7 @@ function useWorktreeRepositoryChoices(project: EnvironmentProject | null): {
 export function useNewChatContext(draft: NewChatDraft) {
   const m = useMessages();
   const useLastProject = useAtomValue(preferencesAtom, (p) => p.useLastProjectForNewThreads);
-  const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  const groupingSettings = useAtomValue(projectGroupingSettingsAtom);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const targets = useAtomValue(newChatTargetsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
@@ -131,11 +131,8 @@ export function useNewChatContext(draft: NewChatDraft) {
   // The project's name as the thread list groups it (its repository), like apps/mobile's heading.
   const scopes = useMemo(
     () =>
-      buildHomeProjectScopes(
-        { projects: allProjects, environmentId: null, projectGroupingMode },
-        m,
-      ),
-    [allProjects, projectGroupingMode, m],
+      buildHomeProjectScopes({ projects: allProjects, environmentId: null, groupingSettings }, m),
+    [allProjects, groupingSettings, m],
   );
   const projectLabel =
     project === null

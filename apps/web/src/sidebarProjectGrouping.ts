@@ -24,17 +24,6 @@ export const PROJECT_GROUPING_MODE_LABELS: Record<SidebarProjectGroupingMode, st
   separate: msg({ context: "sidebar project grouping mode" })`Keep separate`,
 };
 
-export function withProjectGroupingOverride(
-  overrides: Readonly<Record<string, SidebarProjectGroupingMode>> | undefined,
-  overrideKey: string,
-  selection: SidebarProjectGroupingMode | "inherit",
-): Record<string, SidebarProjectGroupingMode> {
-  const next = { ...overrides };
-  if (selection === "inherit") delete next[overrideKey];
-  else next[overrideKey] = selection;
-  return next;
-}
-
 export type EnvironmentPresence = "local-only" | "remote-only" | "mixed";
 
 export interface SidebarProjectGroupMember extends Project {
