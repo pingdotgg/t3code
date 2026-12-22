@@ -57,6 +57,7 @@ import {
   submitRequested,
   threadComposerProps,
   composerApp,
+  editorChips,
   surface,
 } from "../testkit/ComposerHost.ts";
 import {
@@ -65,7 +66,11 @@ import {
   storedLocally,
   writeFromAnotherTab,
 } from "../testkit/FakeBrowser.ts";
-import { APPS_WEB_STASH_KEY, appsWebPromptStash } from "../testkit/fixtures/AppsWebDrafts.ts";
+import {
+  APPS_WEB_STASH_KEY,
+  appsWebComposerDrafts,
+  appsWebPromptStash,
+} from "../testkit/fixtures/AppsWebDrafts.ts";
 
 const repliedCitation: AssistantCitation = {
   version: 1,
@@ -1219,4 +1224,71 @@ it.effect(
         }),
       ),
     ),
+);
+
+const chipTitles = Effect.map(editorChips, (chips) =>
+  chips.map((chip) => chip.thread?.title ?? chip.title),
+);
+
+it.effect(
+  "a draft saved here is in apps/web's drafts, and the next page load opens it again with its upload",
+  () =>
+    Effect.gen(function* () {
+      const saved = yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+        yield* play.mounted(MountPromptEditor, edited("Read my notes "));
+        yield* play.drop(surface, { files: [new File(["notes"], "notes.txt")] });
+        yield* play.expect(HtmlLocator.label("Message")).toExist();
+        yield* TestClock.adjust("1 second");
+        const upload = (yield* PlayServers).primary.attachments.uploads[0]?.attachmentId;
+        const entry = yield* savedDraft;
+        assert.match(promptOf(entry) ?? "", /^Read my notes /);
+        // As apps/web keeps an uploaded file: by its upload, on its machine.
+        assert.deepInclude((entry as { readonly files: ReadonlyArray<unknown> }).files[0], {
+          name: "notes.txt",
+          attachmentId: upload,
+          environmentId: PRIMARY_ENVIRONMENT_ID,
+        });
+        return yield* storedLocally;
+      }).pipe(Effect.provide(playComposer()));
+
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+        yield* play.expect(HtmlLocator.label("Message")).toExist();
+        assert.match(yield* editorValue, /^Read my notes /);
+        assert.include(yield* chipTitles, "notes.txt");
+        // Landed already: nothing goes up again.
+        assert.lengthOf((yield* PlayServers).primary.attachments.uploads, 0);
+      }).pipe(
+        Effect.provide(
+          composerApp({ url: "/threads/thread-1", storage: { local: saved.local ?? {} } }),
+        ),
+      );
+    }),
+);
+
+it.effect("a draft apps/web saved opens in this composer: its text, files and context", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    assert.match(yield* editorValue, /^Look at /);
+    const titles = yield* chipTitles;
+    for (const title of [
+      "shot.png",
+      "notes.md",
+      "big.zip",
+      "Fix the build",
+      "Laptop",
+      "Terminal 1\nnpm test\nok",
+    ]) {
+      assert.include(titles, title);
+    }
+  }).pipe(
+    Effect.provide(
+      composerApp({
+        url: "/threads/thread-1",
+        storage: { local: { [DRAFTS_KEY]: toJson(appsWebComposerDrafts) } },
+      }),
+    ),
+  ),
 );
