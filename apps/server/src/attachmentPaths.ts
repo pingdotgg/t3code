@@ -3,15 +3,19 @@ import * as NodePath from "node:path";
 
 // Bump only the formats whose extracted text changed. The original .txt sidecar has no version suffix.
 const TEXT_VERSIONS = new Map([
-  [".docx", 34],
+  [".docx", 37],
+  [".pptx", 30],
+  [".xlsx", 9],
+]);
+
+// Agents read these formats themselves. Extracts from earlier releases still go with their attachment.
+const RETIRED_TEXT_VERSIONS = new Map([
   [".epub", 27],
   [".ipynb", 12],
-  [".odp", 12],
-  [".ods", 7],
-  [".odt", 24],
-  [".pptx", 27],
-  [".rtf", 19],
-  [".xlsx", 8],
+  [".odp", 13],
+  [".ods", 8],
+  [".odt", 25],
+  [".rtf", 21],
 ]);
 
 export function hasVersionedText(extension: string) {
@@ -20,7 +24,7 @@ export function hasVersionedText(extension: string) {
 
 function textCache(path: string) {
   const extension = NodePath.extname(path).toLowerCase();
-  const version = TEXT_VERSIONS.get(extension);
+  const version = TEXT_VERSIONS.get(extension) ?? RETIRED_TEXT_VERSIONS.get(extension);
   return version === undefined
     ? undefined
     : { base: path.slice(0, -extension.length) + extension, version };

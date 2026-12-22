@@ -419,6 +419,7 @@ function RemoteSubagentRow(props: {
         meta={
           preview ? (
             <span
+              dir="auto"
               className={cn(
                 "min-w-0 flex-1 truncate",
                 row.status === "failed" ? "text-destructive/90" : "text-muted-foreground/85",
@@ -585,6 +586,7 @@ function SubagentRowItem(props: {
                 meta={
                   detail ? (
                     <span
+                      dir="auto"
                       className={cn(
                         "min-w-0 flex-1 truncate",
                         memberFailed ? "text-destructive/90" : "text-muted-foreground/85",
@@ -811,7 +813,9 @@ function SubagentRowItem(props: {
                     aria-hidden
                     className={cn("size-3 shrink-0 transition-transform", !isOpen && "-rotate-90")}
                   />
-                  <span className="min-w-0 flex-1 truncate">{phase.title}</span>
+                  <span dir="auto" className="min-w-0 flex-1 truncate">
+                    {phase.title}
+                  </span>
                   <span className="shrink-0 tabular-nums">
                     {phase.settledCount}/{phase.members.length}
                   </span>
