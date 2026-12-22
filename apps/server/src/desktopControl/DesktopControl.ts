@@ -297,24 +297,25 @@ export class Turns extends Context.Service<
 const WAITING_REPLY = "…";
 const isWaiting = (text: string) => ["…", "..."].includes(text.trim());
 
-// The agent sees only the text, so it says where the request came from and what to reach for.
-// Readability comes first: a glass card beside the thing asked about, never over it.
-const ON_SCREEN = ` To answer about one thing on screen in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H is the box around the thing, in screenshot pixels) and then reply: your reply streams into that card as you write it.`;
+// The rules go once per thread (and again after a server restart), not with every utterance:
+// repeated copies grow the conversation and blur instructions with what the user said.
+const ON_SCREEN = ` To answer about one thing in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H: the box around it, in screenshot pixels), then reply: your reply streams into that card.`;
 
-// Speech can arrive in pieces; with careful voice on, the agent starts once the intent is clear.
-const fromPill = (text: string, patient: boolean, answerOnScreen = false) =>
-  `[Said or typed in the Tandem pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act.${
+const pillRules = (patient: boolean, answerOnScreen: boolean) =>
+  `[Tandem rules for messages from the Tandem pill on my Mac, about what's on my screen. Use desktop_observe and desktop_act when needed.${
     patient
-      ? ` When I speak, this is live speech-to-text from my microphone: words can be misheard (names especially), so read for what I most likely meant; fillers like "um" are left in; and one request can reach you as several messages while I'm still talking, each continuing the ones before. Start as soon as what I want is clear, without waiting for me to finish; when more arrives, adjust, redo or undo what you started. If it isn't clear yet, don't act: reply with only "${WAITING_REPLY}" and wait for the rest. Don't ask me to go on.`
+      ? ` I speak into the pill: read past likely transcription errors and fillers. A request can reach you in several messages while I'm still talking; start safe work as soon as my intent is clear and adjust when more arrives. If my intent isn't clear yet, reply only "${WAITING_REPLY}".`
       : ""
-  } Work like someone at my computer: do what I ask and leave the useful result on screen. The pill shows what you are working on; your reply in words shows in a white bubble below the pill, so when the result already says it, reply only "Done." and don't describe it. For a question, answer on screen when that says it better: a short label near its subject, or beside the pill for a general answer, never covering controls and on a contrasting background when needed; marks, a diagram or the source itself; a mark alone can be the whole answer. Otherwise answer in a sentence or two. Update or clear your marks when the subject changes. Ask only when real ambiguity or a permission I must give blocks you, and never message anyone unless I said to.${answerOnScreen ? ON_SCREEN : ""}]\n\n${text}`;
+  } Ask if my intent stays unclear. For actions, reply "Done." only after it worked; otherwise say briefly what remains. For a question about something on screen, call out the area (a callout, label or highlight near it, not covering controls) and answer in one or two sentences. The pill shows what you are working on; your reply in words shows in a white bubble below it. Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}]`;
+
+const fromPill = (text: string, rules: string | undefined) =>
+  `${rules ?? "[From the Tandem pill.]"}\n\n${text}`;
 
 // Orchestration cannot take back a sent message, so the agent is told which request this replaces.
-const revisedFromPill = (text: string, patient: boolean, answerOnScreen: boolean) =>
+const revisedFromPill = (text: string, rules: string | undefined) =>
   fromPill(
     `[This replaces my last message from the pill, which was sent before I finished. Act on this one.]\n\n${text}`,
-    patient,
-    answerOnScreen,
+    rules,
   );
 
 const CLARIFY =
@@ -331,6 +332,8 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
   const couldNot = (what: string) => () =>
     unavailable(`The Hub could not ${what} the request from the pill.`);
+  // Threads that have had the Tandem rules since this server started.
+  const ruled = yield* Ref.make(new Set<ThreadId>());
   const patient = settings.getSettings.pipe(
     Effect.map((current) => current.desktopControlCarefulVoice),
     Effect.orElseSucceed(() => false),
@@ -367,8 +370,10 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     send: Effect.fn("Turns.send")(function* (threadId, text, revises) {
       const shell = yield* shellOf(threadId);
       if (shell === null) return yield* couldNot("send")();
-      const careful = yield* patient;
-      const onScreen = yield* answerOnScreen;
+      const known = (yield* Ref.getAndUpdate(ruled, (all) => new Set(all).add(threadId))).has(
+        threadId,
+      );
+      const rules = known ? undefined : pillRules(yield* patient, yield* answerOnScreen);
       const dispatch = Effect.fn("Turns.dispatch")(function* (mode: "auto" | "restart") {
         const id = yield* random.uuidV4();
         yield* threads.sendToThread({
@@ -376,10 +381,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           commandId: CommandId.make(`desktop-pill:${id}`),
           threadId,
           messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
-          text:
-            revises === true
-              ? revisedFromPill(text, careful, onScreen)
-              : fromPill(text, careful, onScreen),
+          text: revises === true ? revisedFromPill(text, rules) : fromPill(text, rules),
           attachments: [],
           mode,
           createdBy: "user",
@@ -431,13 +433,14 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
-            text: fromPill(text, careful, current?.tandemAnswerOnScreen === true),
+            text: fromPill(text, pillRules(careful, current?.tandemAnswerOnScreen === true)),
             attachments: [],
           },
           createdBy: "user",
           creationSource: "server",
         })
         .pipe(Effect.mapError(couldNot("start a thread for")));
+      yield* Ref.update(ruled, (all) => new Set(all).add(launched.threadId));
       yield* snooze(launched.threadId);
       return launched.threadId;
     }),
