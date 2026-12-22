@@ -348,6 +348,17 @@ export function setBareLinkMeasure(measure: (text: string) => number | undefined
 
 const LIST_MARKER = /(?:\d{1,9}[.)]|[•◦▪‣·*+-])(?=\s)/y;
 
+/** Whether browsers leave this element's text out of the plain clipboard text. */
+function isOmittedFromPlain(element: Element, plain: string): boolean {
+  if (element instanceof SVGElement) return /^(?:title|desc|metadata)$/.test(element.localName);
+  // Hidden only by the browser stylesheet, so an inline display makes the title visible text.
+  if (element instanceof HTMLTitleElement) return element.style.display === "";
+  if (element.localName !== "noscript") return false;
+  // Pages copied with scripting off show this text, and then the plain text has it too.
+  const text = (element.textContent ?? "").replace(/\s/g, "");
+  return text !== "" && !plain.replace(/\s/g, "").includes(text);
+}
+
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */
 export function restorePastedMarkdownLinks(plain: string, html: string): string {
   if (!plain || !/<a[\s>]/i.test(html)) return plain;
@@ -356,11 +367,7 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   template.innerHTML = html;
   const fragment = template.content;
   const destinations = new Map<Node, string>();
-  for (const element of fragment.querySelectorAll("script, style, title, noscript, [hidden]"))
-    element.remove();
-  for (const element of fragment.querySelectorAll("svg desc, svg metadata, svg defs")) {
-    if (element instanceof SVGElement) element.remove();
-  }
+  for (const element of fragment.querySelectorAll("script, style, [hidden]")) element.remove();
   for (const element of fragment.querySelectorAll<HTMLElement | SVGElement>("[style]")) {
     if (element.style.display === "none") element.remove();
   }
@@ -375,6 +382,10 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
     if (node instanceof Text) {
       if (inheritsHidden) node.remove();
     } else if (node instanceof Element) {
+      if (isOmittedFromPlain(node, plain)) {
+        node.remove();
+        continue;
+      }
       const visibility =
         node instanceof HTMLElement || node instanceof SVGElement ? node.style.visibility : "";
       if (
