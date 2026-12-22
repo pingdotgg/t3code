@@ -972,6 +972,7 @@ describe("ssh tunnel scripts", () => {
       attempts: ["plain"],
       afterDisconnect: ["plain"],
       failure: null,
+      option: "PubkeyAcceptedAlgorithms",
     },
     {
       name: "forwards through it without asking a security key to sign",
@@ -981,6 +982,7 @@ describe("ssh tunnel scripts", () => {
       attempts: ["plain", "mux"],
       afterDisconnect: ["plain", "mux", "cancel"],
       failure: null,
+      option: "PubkeyAcceptedAlgorithms",
     },
     {
       name: "signs in with every key once the master refuses the forward",
@@ -990,6 +992,7 @@ describe("ssh tunnel scripts", () => {
       attempts: ["plain", "mux", "cancel", "full"],
       afterDisconnect: ["plain", "mux", "cancel", "full"],
       failure: null,
+      option: "PubkeyAcceptedAlgorithms",
     },
     {
       name: "signs in with every key once the master never opens the forward",
@@ -999,6 +1002,7 @@ describe("ssh tunnel scripts", () => {
       attempts: ["plain", "mux", "cancel", "full"],
       afterDisconnect: ["plain", "mux", "cancel", "full"],
       failure: null,
+      option: "PubkeyAcceptedAlgorithms",
     },
     {
       name: "reports the master's missing forward when no login is accepted",
@@ -1008,10 +1012,21 @@ describe("ssh tunnel scripts", () => {
       attempts: ["plain", "mux", "cancel", "full"],
       afterDisconnect: ["plain", "mux", "cancel", "full"],
       failure: "SshReadinessError",
+      option: "PubkeyAcceptedAlgorithms",
+    },
+    {
+      name: "leaves security keys out by the option name an older ssh knows",
+      plain: "denied" as const,
+      mux: "carries" as const,
+      full: "denied" as const,
+      attempts: ["plain", "mux"],
+      afterDisconnect: ["plain", "mux", "cancel"],
+      failure: null,
+      option: "PubkeyAcceptedKeyTypes",
     },
   ])(
     "with a live ControlMaster, $name",
-    ({ plain, mux, full, attempts, afterDisconnect, failure }) =>
+    ({ plain, mux, full, attempts, afterDisconnect, failure, option }) =>
       Effect.gen(function* () {
         const denied = "julius@devbox: Permission denied (publickey,keyboard-interactive).\n";
         // "plain" is the login that leaves security keys out, "full" the one that may ask them.
@@ -1030,7 +1045,7 @@ describe("ssh tunnel scripts", () => {
             if (args.includes("-G")) {
               return makeSuccessfulProcess(
                 "hostname devbox\ncontrolpath /tmp/t3-cm\n" +
-                  "pubkeyacceptedalgorithms sk-ssh-ed25519-cert-v01@openssh.com,ssh-ed25519,sk-ssh-ed25519@openssh.com,rsa-sha2-512\n",
+                  `${option.toLowerCase()} sk-ssh-ed25519-cert-v01@openssh.com,ssh-ed25519,sk-ssh-ed25519@openssh.com,rsa-sha2-512\n`,
               );
             }
             if (muxCommand === "check") return makeSuccessfulProcess("");
@@ -1040,7 +1055,7 @@ describe("ssh tunnel scripts", () => {
             }
             if (!args.includes("-L")) return makeSuccessfulProcess('{"remotePort":3773}\n');
             if (args.includes("ControlPath=none")) {
-              const attempt = args.includes("PubkeyAcceptedAlgorithms=ssh-ed25519,rsa-sha2-512")
+              const attempt = args.includes(`${option}=ssh-ed25519,rsa-sha2-512`)
                 ? "plain"
                 : "full";
               events.push(attempt);

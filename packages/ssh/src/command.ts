@@ -473,15 +473,18 @@ export const findLiveControlMaster = Effect.fn("ssh/command.findLiveControlMaste
   if (controlPath === undefined || controlPath === "none") {
     return null;
   }
-  // Filtering the resolved list keeps what the user's config added or removed. An ssh too old
-  // to print it has no security keys to leave out.
-  const algorithms = config.get("pubkeyacceptedalgorithms");
+  // Filtering the resolved list keeps what the user's config added or removed. OpenSSH before
+  // 8.5 has security keys too but knows the list only as PubkeyAcceptedKeyTypes; an ssh that
+  // prints neither has none to leave out.
+  const option = (["PubkeyAcceptedAlgorithms", "PubkeyAcceptedKeyTypes"] as const).find((name) =>
+    config.has(name.toLowerCase()),
+  );
   const withoutHardwareKeys =
-    algorithms === undefined
+    option === undefined
       ? []
       : [
           "-o",
-          `PubkeyAcceptedAlgorithms=${algorithms
+          `${option}=${(config.get(option.toLowerCase()) ?? "")
             .split(",")
             .filter((algorithm) => !/(?:^|-)sk-/u.test(algorithm))
             .join(",")}`,
