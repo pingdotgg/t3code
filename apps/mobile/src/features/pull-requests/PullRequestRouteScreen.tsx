@@ -964,8 +964,13 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                 pendingDescriptionJump.current = true;
               }}
             />
-          ) : summary && !result.error ? (
-            <PullRequestOverviewLoading summary={summary} params={params} stack={stack} />
+          ) : summary ? (
+            <PullRequestOverviewLoading
+              summary={summary}
+              params={params}
+              stack={stack}
+              failed={result.error !== null}
+            />
           ) : null}
           <View
             className="mt-8 border-t border-border-subtle pt-3"
