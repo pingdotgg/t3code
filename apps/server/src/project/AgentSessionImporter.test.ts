@@ -54,6 +54,8 @@ import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.t
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
+import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
+import { importAntigravitySessionState } from "../provider/acp/AntigravitySessionImport.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
@@ -252,6 +254,7 @@ const makeImporter = Effect.fn(function* (
     readonly workspaceRoot?: string;
     readonly realScanner?: boolean;
     readonly seedProject?: boolean;
+    readonly baseDir?: string;
   } = {},
 ) {
   const workspaceRoot = options.workspaceRoot ?? "/workspace/project";
@@ -262,9 +265,10 @@ const makeImporter = Effect.fn(function* (
   const layerDatabase = Layer.succeed(SqlClient.SqlClient, sql);
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   const layerWorkspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));
-  const layerConfig = ServerConfig.layerTest(workspaceRoot, {
-    prefix: "t3-agent-importer-",
-  }).pipe(Layer.provide(layerNode));
+  const configuredLayer = ServerConfig.layerTest(
+    workspaceRoot,
+    options.baseDir ?? { prefix: "t3-agent-importer-" },
+  ).pipe(Layer.provide(layerNode));
   const layerProjectStore = ProjectStore.layer.pipe(Layer.provide(layerDatabase));
   const layerSeedProject =
     options.seedProject === false
@@ -338,7 +342,7 @@ const makeImporter = Effect.fn(function* (
         baseSinkLayer,
         Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),
         LegacyV1ThreadImporter.layer.pipe(Layer.provide(baseSinkLayer)),
-        layerConfig,
+        configuredLayer,
         settings,
         ProjectEnrichmentService.layer.pipe(
           Layer.provide(
@@ -376,7 +380,7 @@ const makeImporter = Effect.fn(function* (
             Layer.provide(
               Layer.mergeAll(
                 settings,
-                layerConfig,
+                configuredLayer,
                 layerProjectStore,
                 Layer.succeed(
                   ProviderSessionRuntime.ProviderSessionRuntimeRepository,
@@ -413,6 +417,7 @@ const makeImporter = Effect.fn(function* (
       Layer.provide(
         Layer.mergeAll(
           layerOrchestrator,
+          configuredLayer,
           Layer.succeed(ProjectService.ProjectService, projects),
           layerAdapterRegistry,
           sinkLayer,
@@ -1150,6 +1155,8 @@ it.effect(
       const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-antigravity-e2e-" });
       const workspace = path.join(homeDir, "my project");
       const geminiHome = path.join(homeDir, ".gemini");
+      const serverBaseDir = path.join(homeDir, "server");
+      const stateDir = path.join(serverBaseDir, "userdata");
       yield* fs.makeDirectory(workspace, { recursive: true });
       const workspaceUri = NodeURL.pathToFileURL(workspace).href;
 
@@ -1239,6 +1246,24 @@ it.effect(
               db.close();
             }
           });
+        });
+
+      const openSessionDatabase = (store: string, conversationId: string, value: string) =>
+        Effect.gen(function* () {
+          const storeDir = path.join(geminiHome, store);
+          yield* fs.makeDirectory(path.join(storeDir, "conversations"), { recursive: true });
+          const databasePath = path.join(storeDir, "conversations", `${conversationId}.db`);
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              const connection = new NodeSqlite.DatabaseSync(databasePath);
+              connection.exec("PRAGMA journal_mode = WAL");
+              connection.exec("CREATE TABLE native_state (value TEXT NOT NULL)");
+              connection.prepare("INSERT INTO native_state VALUES (?)").run(value);
+              return connection;
+            }),
+            (connection) => Effect.sync(() => connection.close()),
+          );
+          return databasePath;
         });
 
       const appId = "11111111-1111-4111-8111-111111111111";
@@ -1350,6 +1375,33 @@ it.effect(
         transcript("CLI full prompt", "CLI full reply", "gemini-3.8-flash"),
         nowMs - 500,
       );
+      const appNativeDatabasePath = yield* openSessionDatabase(
+        "antigravity",
+        appId,
+        "native app state",
+      );
+      yield* openSessionDatabase("antigravity-ide", ideId, "ide state");
+      expect(yield* fs.exists(`${appNativeDatabasePath}-wal`)).toBe(true);
+      const appBrainNote = path.join(
+        geminiHome,
+        "antigravity",
+        "brain",
+        appId,
+        "notes",
+        "native.txt",
+      );
+      yield* fs.makeDirectory(path.dirname(appBrainNote), { recursive: true });
+      yield* fs.writeFileString(appBrainNote, "copied brain file");
+      const outsideBrainFile = path.join(homeDir, "outside-brain-file.txt");
+      yield* fs.writeFileString(outsideBrainFile, "must not be copied");
+      const ideBrainLink = path.join(
+        geminiHome,
+        "antigravity-ide",
+        "brain",
+        ideId,
+        "linked-file.txt",
+      );
+      yield* fs.symlink(outsideBrainFile, ideBrainLink);
       yield* writeFile(
         path.join(geminiHome, "antigravity-cli", "history.jsonl"),
         [
@@ -1394,7 +1446,12 @@ it.effect(
             },
           },
         }),
-        { workspaceRoot: workspace, realScanner: true, seedProject: false },
+        {
+          workspaceRoot: workspace,
+          realScanner: true,
+          seedProject: false,
+          baseDir: serverBaseDir,
+        },
       );
 
       // The Welcome flow: scan first, create the chosen project, then import.
@@ -1469,6 +1526,7 @@ it.effect(
         expect(records.providerThreads[0]).toMatchObject({
           driver: ProviderDriverKind.make("antigravity"),
           nativeThreadRef: { nativeId: entry.conversationId, strength: "strong" },
+          status: "not_loaded",
         });
         const runtime = Option.getOrThrow(yield* runtimes.getByThreadId({ threadId }));
         expect(runtime).toMatchObject({
@@ -1490,8 +1548,104 @@ it.effect(
       }
       expect(yield* runtimes.list()).toHaveLength(3);
 
+      const antigravityDirectories = yield* resolveAntigravityInstanceDirectories(
+        stateDir,
+        ProviderInstanceId.make("antigravity"),
+      );
+      const nativeDatabase = path.join(
+        antigravityDirectories.profile,
+        "antigravity-acp",
+        "conversations",
+        `${appId}.db`,
+      );
+      expect(
+        yield* Effect.sync(() => {
+          const copied = new NodeSqlite.DatabaseSync(nativeDatabase, { readOnly: true });
+          try {
+            return copied.prepare("SELECT value FROM native_state").get() as { value: string };
+          } finally {
+            copied.close();
+          }
+        }),
+      ).toEqual({ value: "native app state" });
+      expect(
+        yield* fs.readFileString(
+          path.join(
+            antigravityDirectories.profile,
+            "antigravity-acp",
+            "brain",
+            appId,
+            "notes",
+            "native.txt",
+          ),
+        ),
+      ).toBe("copied brain file");
+      const ideDatabase = path.join(
+        antigravityDirectories.profile,
+        "antigravity-acp",
+        "conversations",
+        `${ideId}.db`,
+      );
+      expect(yield* fs.exists(ideDatabase)).toBe(false);
+      expect(
+        yield* fs.exists(
+          path.join(
+            antigravityDirectories.profile,
+            "antigravity-acp",
+            "conversations",
+            `${cliId}.db`,
+          ),
+        ),
+      ).toBe(false);
+      const symlinkRejected = yield* importAntigravitySessionState({
+        stateDir,
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        conversationId: ideId,
+        sourceFilePath: path.join(
+          geminiHome,
+          "antigravity-ide",
+          "brain",
+          ideId,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        ),
+      }).pipe(Effect.match({ onFailure: () => true, onSuccess: () => false }));
+      expect(symlinkRejected).toBe(true);
+      const traversalRejected = yield* importAntigravitySessionState({
+        stateDir,
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        conversationId: "../outside",
+        sourceFilePath: path.join(
+          geminiHome,
+          "antigravity",
+          "brain",
+          "../outside",
+          "transcript.jsonl",
+        ),
+      }).pipe(Effect.match({ onFailure: () => true, onSuccess: () => false }));
+      expect(traversalRejected).toBe(true);
+
       // A second import of the same stores creates nothing new.
+      yield* Effect.sync(() => {
+        const newer = new NodeSqlite.DatabaseSync(nativeDatabase);
+        try {
+          newer.prepare("UPDATE native_state SET value = ?").run("newer native state");
+        } finally {
+          newer.close();
+        }
+      });
       expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 0 });
+      expect(
+        yield* Effect.sync(() => {
+          const copied = new NodeSqlite.DatabaseSync(nativeDatabase, { readOnly: true });
+          try {
+            return copied.prepare("SELECT value FROM native_state").get() as { value: string };
+          } finally {
+            copied.close();
+          }
+        }),
+      ).toEqual({ value: "newer native state" });
       for (const entry of expected) {
         const threadId = ThreadId.make(`import:antigravity:${entry.conversationId}`);
         expect((yield* events.read({ threadId }).pipe(Stream.runCollect)).length).toBe(
@@ -1516,5 +1670,8 @@ it.effect(
           git: null,
         },
       ]);
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(persistence, NodeServices.layer))),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+    ),
 );
