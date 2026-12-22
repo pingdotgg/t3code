@@ -470,7 +470,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       }
       const index = yield* readIndex(threadId);
       const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
-      const sequence = yield* readRevision(sourceThreadIds);
       const candidates = index
         .map((row, position) => ({ ...row, position }))
         .filter((row) =>
@@ -485,7 +484,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         }
         return loaded;
       });
-      const payloads = yield* loadAll(candidates);
+      const [sequence, payloads] = yield* Effect.all(
+        [readRevision(sourceThreadIds), loadAll(candidates)],
+        { concurrency: 2 },
+      );
       // Only runs with an empty reply can hide its fallback, so other tool payloads stay unread.
       const emptyReplyRunIds = new Set(
         payloads.flatMap((row) =>
