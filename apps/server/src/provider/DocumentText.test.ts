@@ -12,7 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 
-import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
+import { docxFixture, docxParagraph, officeFixture } from "../../testkit/docxFixture.ts";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
@@ -36,6 +36,40 @@ describe("DocumentText", () => {
       );
       expect(NodeFS.readFileSync((yield* documents.ensure(path))!, "utf8").trim()).toBe(
         "| Item | Total |\n| --- | --- |\n| North | 12 |",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("shows a formula saved without a result", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+      const rels = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+      const extract = Effect.fn(function* (name: string, cells: string) {
+        const path = NodePath.join(config.attachmentsDir, name);
+        NodeFS.writeFileSync(
+          path,
+          officeFixture({
+            "xl/workbook.xml": `<workbook xmlns="${ns}" xmlns:r="${rels}"><sheets><sheet name="Totals" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+            "xl/_rels/workbook.xml.rels": `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rels}/worksheet" Target="data/totals.xml"/></Relationships>`,
+            "xl/data/totals.xml": `<worksheet xmlns="${ns}"><sheetData><row r="1">${cells}</row></sheetData></worksheet>`,
+          }),
+        );
+        return NodeFS.readFileSync((yield* documents.ensure(path))!, "utf8");
+      });
+      // openpyxl writes the empty <v>; a zero, a saved empty string and a hidden value are results.
+      expect(
+        yield* extract(
+          "empty.xlsx",
+          `<c r="A1"><f>1+2</f><v/></c><c r="B1"><f>A1*2</f><v ></v></c><c r="C1"><f>1-1</f><v>0</v></c><c r="D1" t="str"><f>IF(C1,1,"")</f><v></v></c>`,
+        ),
+      ).toContain("| 1 | =1+2 | =A1\\*2 | 0 |  |");
+      const absent = yield* extract("absent.xlsx", `<c r="A1"><f>1+2</f></c>`);
+      expect(absent).toContain("| 1 | =1+2 |");
+      expect(absent).toContain("[Some formulas have no saved result.]");
+      expect(yield* extract("saved.xlsx", `<c r="A1"><f>1+2</f><v>3</v></c>`)).toContain(
+        "| 1 | 3 |",
       );
     }).pipe(Effect.provide(layer)),
   );

@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 const TEXT_VERSIONS = new Map([
   [".docx", 37],
   [".pptx", 30],
-  [".xlsx", 9],
+  [".xlsx", 10],
 ]);
 
 // Agents read these formats themselves. Extracts from earlier releases still go with their attachment.
