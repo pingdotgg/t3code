@@ -104,6 +104,17 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
     if (response !== 0) return;
     if (version === null) return yield* updates.install.pipe(Effect.asVoid);
     const result = yield* updates.installPrepared(version);
+    if (result.failed) {
+      yield* electronDialog.showMessageBox({
+        type: "warning",
+        title: m(msg("Could not install update")),
+        message: m(msg("Could not install update")),
+        detail:
+          result.state.message ?? m(msg("An unknown error occurred. Please try again later.")),
+        buttons: [m(msg("OK"))],
+      });
+      return;
+    }
     if (result.accepted || result.state.downloadedVersion === version) return;
     updateState = result.state;
   }

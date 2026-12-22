@@ -66,22 +66,25 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
 
 interface MenuServices {
   readonly checkResult?: DesktopUpdateCheckResult;
+  readonly installFailure?: string;
   readonly shownMessageBox?: Deferred.Deferred<Electron.MessageBoxOptions>;
 }
 
-const layerElectronDialog = ({ shownMessageBox }: MenuServices) =>
+const layerElectronDialog = ({ shownMessageBox, installFailure }: MenuServices) =>
   Layer.succeed(ElectronDialog.ElectronDialog, {
     pickFolder: () => Effect.succeedNone,
     pickFiles: () => Effect.succeed([]),
     showMessageBox: (options) =>
-      (shownMessageBox ? Deferred.succeed(shownMessageBox, options) : Effect.void).pipe(
-        Effect.as({ response: options.cancelId ?? 0, checkboxChecked: false }),
-      ),
+      installFailure !== undefined && options.buttons?.[0] === "Restart"
+        ? Effect.succeed({ response: 0, checkboxChecked: false })
+        : (shownMessageBox ? Deferred.succeed(shownMessageBox, options) : Effect.void).pipe(
+            Effect.as({ response: options.cancelId ?? 0, checkboxChecked: false }),
+          ),
     showMessageBoxSync: (options) => Effect.succeed(options.cancelId ?? 0),
     showErrorBox: () => Effect.void,
   } satisfies ElectronDialog.ElectronDialog["Service"]);
 
-const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
+const layerDesktopUpdates = ({ checkResult, installFailure }: MenuServices) =>
   Layer.succeed(DesktopUpdates.DesktopUpdates, {
     getState: Effect.die("unexpected getState"),
     isActionActive: Effect.succeed(false),
@@ -94,7 +97,15 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
     check: () => (checkResult ? Effect.succeed(checkResult) : Effect.die("unexpected check")),
     download: Effect.die("unexpected download"),
     install: Effect.die("unexpected install"),
-    installPrepared: () => Effect.die("unexpected installPrepared"),
+    installPrepared: () =>
+      checkResult && installFailure !== undefined
+        ? Effect.succeed({
+            accepted: true,
+            completed: false,
+            failed: true,
+            state: { ...checkResult.state, message: installFailure, errorContext: "install" },
+          })
+        : Effect.die("unexpected installPrepared"),
   } satisfies DesktopUpdates.DesktopUpdates["Service"]);
 
 const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
@@ -181,7 +192,7 @@ const configureMenu = (
     ),
   );
 
-const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
+const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>, installFailure?: string) =>
   Effect.gen(function* () {
     const applicationMenuTemplate =
       yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
@@ -204,6 +215,7 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
           },
         },
         shownMessageBox,
+        ...(installFailure === undefined ? {} : { installFailure }),
       },
     );
 
@@ -431,6 +443,16 @@ describe("DesktopApplicationMenu", () => {
         availableVersion: "0.1.7",
       });
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
+    }),
+  );
+
+  it.effect("shows why a confirmed update could not install", () =>
+    Effect.gen(function* () {
+      const dialog = yield* checkForUpdatesFromMacMenu(
+        { status: "downloaded", availableVersion: "0.1.6", downloadedVersion: "0.1.6" },
+        "Quit T3 Code and open it again.",
+      );
+      assert.equal(dialog.detail, "Quit T3 Code and open it again.");
     }),
   );
 });

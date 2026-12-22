@@ -32,7 +32,7 @@ const { logInfo, logWarning } = DesktopObservability.makeComponentLogger(
 
 export type StartupRecoveryOffer =
   | { readonly _tag: "Checking" }
-  | { readonly _tag: "Update"; readonly version: string }
+  | { readonly _tag: "Update"; readonly version: string; readonly installError?: string }
   | { readonly _tag: "Downloading"; readonly version: string; readonly percent: number | null }
   | { readonly _tag: "Releases" }
   | { readonly _tag: "ManagedPolicy" };
@@ -66,7 +66,13 @@ export function resolveStartupRecoveryOffer(
   const updateVersion =
     update.downloadedVersion ?? (update.status === "available" ? update.availableVersion : null);
   if (updateVersion !== null && isRecoveryUpdate(update, updateVersion)) {
-    return { _tag: "Update", version: updateVersion };
+    return {
+      _tag: "Update",
+      version: updateVersion,
+      ...(update.errorContext === "install" && update.message !== null
+        ? { installError: update.message }
+        : {}),
+    };
   }
   // A newer release can know a key this one refuses; an older one or the releases page cannot help.
   if (kind === "managed-policy") return { _tag: "ManagedPolicy" };
@@ -85,7 +91,9 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
       return { text: m(msg("Checking for a newer version…")), action: "" };
     case "Update":
       return {
-        text: m(msg`Version ${{ version: offer.version }} is available. It can contain a fix.`),
+        text:
+          offer.installError ??
+          m(msg`Version ${{ version: offer.version }} is available. It can contain a fix.`),
         action: actionLink("update", m(msg`Update to ${{ version: offer.version }}`), true),
       };
     case "Downloading":

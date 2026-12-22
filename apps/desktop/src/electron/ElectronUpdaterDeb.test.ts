@@ -27,7 +27,7 @@ const electronApp = vi.hoisted(() => {
   );
   NodeHoistedFS.writeFileSync(NodePath.join(resourcesPath, "package-type"), "deb");
   Object.assign(process, { resourcesPath });
-  const state = { relaunches: 0, onQuit: (): void => undefined };
+  const state = { onQuit: (): void => undefined };
   const electronModule = new NodeModule.Module(electronPath);
   electronModule.filename = electronPath;
   electronModule.loaded = true;
@@ -36,9 +36,6 @@ const electronApp = vi.hoisted(() => {
       getVersion: () => "1.0.0",
       getName: () => "T3 Code",
       isPackaged: true,
-      relaunch: () => {
-        state.relaunches += 1;
-      },
       quit: () => state.onQuit(),
       once: () => undefined,
     },
@@ -64,6 +61,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         const startedPath = path.join(dir, "started");
         const releasedPath = path.join(dir, "released");
         const installedPath = path.join(dir, "installed");
+        const relaunchPath = path.join(dir, "relaunch");
         yield* fileSystem.makeDirectory(bin);
         const tools = {
           pkexec: '[ "$1" = --disable-internal-agent ] && shift\nexec "$@"',
@@ -71,6 +69,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           // read's bound only lets a blocked main thread (the bug) fail instead of hanging forever.
           dpkg: `mkfifo '${releasedPath}'\nexec 3<>'${releasedPath}'\ntouch '${startedPath}'\nread -t 10 _ <&3 || exit 1\necho "$@" > '${installedPath}'`,
           "apt-get": "exit 1",
+          // Stands in for the relaunch helper, which would start this test process again.
+          bash: `shift 4\nprintf '%s\\n' "$@" > '${relaunchPath}.tmp'\nmv '${relaunchPath}.tmp' '${relaunchPath}'`,
         };
         for (const [name, script] of Object.entries(tools)) {
           yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
@@ -90,12 +90,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           },
         });
         const quit = yield* Deferred.make<void>();
+        const relaunched = yield* Deferred.make<void>();
         electronApp.onQuit = () => Deferred.doneUnsafe(quit, Effect.void);
 
         // The watcher fires only if the main thread is free while dpkg runs.
         yield* Effect.acquireRelease(
           Effect.sync(() =>
             NodeFS.watch(dir, (_event, name) => {
+              if (name === "relaunch") Deferred.doneUnsafe(relaunched, Effect.void);
               if (name !== "started") return;
               // Non-blocking: once dpkg has given up there is no reader, and the open fails instead
               // of wedging the main thread.
@@ -120,7 +122,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           (yield* fileSystem.readFileString(installedPath)).trim(),
           `-i ${path.join(dir, "t3-code_1.0.1_amd64.deb")}`,
         );
-        assert.strictEqual(electronApp.relaunches, 1);
+        // app.relaunch() would leave the new process unable to elevate for the next update.
+        yield* Deferred.await(relaunched);
+        assert.deepEqual(
+          (yield* fileSystem.readFileString(relaunchPath)).trim().split("\n").slice(0, 2),
+          [String(process.pid), process.execPath],
+        );
       }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
     );
   },
