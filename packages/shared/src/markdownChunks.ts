@@ -256,6 +256,8 @@ function nextLineBreak(text: string, from: number): number {
 }
 
 const hasFrontmatterClose = (lines: readonly string[]) =>
+  // As in maskMarkdownFrontmatter, a rule before a blank line opens no frontmatter.
+  lines[1]?.trim() !== "" &&
   lines.slice(1, FRONTMATTER_MAX_LINES + 1).some((line) => FRONTMATTER_CLOSE.test(line));
 
 // Footnotes are collected separately so body pieces do not each render their own footnote section.
