@@ -59,6 +59,7 @@ final class T3StartupPrefetch {
         return (url, entry)
       }
     }
+    T3EarlySockets.shared.start()
     for (url, entry) in started {
       fetch(url, entry)
     }
@@ -119,6 +120,9 @@ final class T3StartupPrefetch {
         )
       }
       self?.finish(entry, result)
+      if result?.status == 200, let data {
+        T3EarlySockets.shared.hostAnswered(requestUrl, descriptor: data)
+      }
     }.resume()
   }
 
