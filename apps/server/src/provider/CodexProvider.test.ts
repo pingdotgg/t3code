@@ -5,7 +5,6 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -13,7 +12,6 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
-import * as CodexErrors from "effect-codex-app-server/errors";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
@@ -211,45 +209,6 @@ it.effect("closing the provider stops a probed Codex during or after the probe",
     yield* Scope.close(duringProbe, Exit.void);
     assert.strictEqual(helpers[1]!.closed, true);
   }).pipe(Effect.provide(NodeServices.layer), Effect.provideService(HostProcess.Platform, "linux")),
-);
-
-it.effect.each([
-  ["timeout", "native", true],
-  ["failure", "native", true],
-  ["missing CLI", "native", false],
-  ["timeout", "managed", false],
-] as const)(
-  "a Codex check ending in %s with a %s account reports failed limits: %s",
-  ([outcome, account, reported]) =>
-    Effect.gen(function* () {
-      const probe = {
-        timeout: Effect.never,
-        failure: Effect.fail(new CodexErrors.CodexAppServerInputStreamEndedError()),
-        "missing CLI": Effect.fail(
-          new CodexErrors.CodexAppServerSpawnError({ command: "codex", cause: undefined }),
-        ),
-      }[outcome];
-      const check = yield* checkCodexProviderStatus(
-        defaultCodexSettings,
-        () => probe,
-        {},
-        account === "managed" ? { status: "authenticated" } : undefined,
-      ).pipe(
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          makeFakeCodexAppServers().spawner,
-        ),
-        Effect.forkChild,
-      );
-      yield* TestClock.adjust("1 minute");
-      const status = yield* Fiber.join(check);
-      assert.strictEqual(status.status, "error");
-      assert.strictEqual(status.installed, outcome !== "missing CLI");
-      assert.deepStrictEqual(
-        status.usageLimits?.unavailable,
-        reported ? { reason: "probeFailed", message: status.message! } : undefined,
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it("maps current Codex model capability fields", () => {

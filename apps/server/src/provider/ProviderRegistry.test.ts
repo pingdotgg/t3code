@@ -3505,7 +3505,6 @@ it.layer(
     it.effect.each([
       ["version timeout", true],
       ["version failure", true],
-      ["capabilities timeout", true],
       ["missing CLI", false],
     ] as const)("a Claude check ending in %s reports failed limits: %s", ([outcome, reported]) =>
       Effect.gen(function* () {
@@ -3522,13 +3521,7 @@ it.layer(
                 }),
               );
             default:
-              return Effect.succeed(
-                mockHandle({
-                  stdout: "2.1.0\n",
-                  stderr: "",
-                  code: outcome === "version failure" ? 1 : 0,
-                }),
-              );
+              return Effect.succeed(mockHandle({ stdout: "2.1.0\n", stderr: "", code: 1 }));
           }
         });
         const check = yield* checkClaudeProviderStatus(

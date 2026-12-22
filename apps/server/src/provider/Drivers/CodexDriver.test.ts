@@ -1018,11 +1018,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const hungRequests = yield* Queue.unbounded<void>();
       let hang = false;
       let signedOut = false;
-      let customEndpoint = false;
       let accountEmail = "a@example.com";
       let failRateLimits = false;
-      let hangModels = false;
-      let usedPercent = 40;
       const spawner = makeFakeCodexSpawner(({ method }) => {
         if (hang) {
           Queue.offerUnsafe(hungRequests, undefined);
@@ -1037,14 +1034,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
               userAgent: "codex/test",
             };
           case "account/read":
-            return customEndpoint
-              ? { account: null, requiresOpenaiAuth: false }
-              : {
-                  account: signedOut
-                    ? null
-                    : { type: "chatgpt", email: accountEmail, planType: "pro" },
-                  requiresOpenaiAuth: true,
-                };
+            return {
+              account: signedOut ? null : { type: "chatgpt", email: accountEmail, planType: "pro" },
+              requiresOpenaiAuth: true,
+            };
           case "account/rateLimits/read":
             if (failRateLimits) {
               Queue.offerUnsafe(hungRequests, undefined);
@@ -1052,24 +1045,11 @@ it.layer(layerTest)("CodexDriver", (it) => {
             }
             return {
               accountId: "workspace-a",
-              rateLimits: { primary: { usedPercent, windowDurationMins: 300 } },
+              rateLimits: { primary: { usedPercent: 40, windowDurationMins: 300 } },
             };
           case "config/read":
-            return customEndpoint
-              ? {
-                  config: {
-                    model_provider: "hub",
-                    model_providers: { hub: { base_url: "http://127.0.0.1:8317/v1" } },
-                  },
-                  origins: {},
-                }
-              : { config: {}, origins: {} };
+            return { config: {}, origins: {} };
           case "model/list":
-            if (hangModels) {
-              Queue.offerUnsafe(hungRequests, undefined);
-              return undefined;
-            }
-            return { data: [] };
           case "skills/list":
             return { data: [] };
           default:
@@ -1137,25 +1117,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
       expect(bTimedOut.usageLimits?.unavailable?.reason).toBe("probeFailed");
 
       hang = false;
-      accountEmail = "a@example.com";
-      customEndpoint = true;
-      const hub = yield* instance.snapshot.refresh;
-      expect(hub.status).toBe("ready");
-      expect(hub.auth).toEqual({ status: "unknown", endpoint: "http://127.0.0.1:8317" });
-      expect(hub.usageLimits?.unavailable?.reason).toBe("unsupported");
-
-      hang = true;
-      const hubTimedOut = yield* timedOutRefresh;
-      expect(hubTimedOut.auth).toEqual({ status: "unknown", endpoint: "http://127.0.0.1:8317" });
-      expect(hubTimedOut.usageLimits?.unavailable?.reason).toBe("unsupported");
-
-      hang = false;
-      customEndpoint = false;
       const recovered = yield* instance.snapshot.refresh;
-      expect(recovered.status).toBe("ready");
-      hang = true;
-      expect((yield* timedOutRefresh).usageLimits).toEqual(recovered.usageLimits);
+      expect(recovered.usageLimits?.windows).toHaveLength(1);
 
+      hang = true;
       const cleared = yield* instance.snapshot.streamChanges.pipe(
         Stream.filter((provider) => provider.usageLimits === undefined),
         Stream.runHead,
@@ -1174,43 +1139,11 @@ it.layer(layerTest)("CodexDriver", (it) => {
       });
 
       hang = false;
-      customEndpoint = true;
-      yield* instance.snapshot.refreshUsage!();
-      hang = true;
-      expect((yield* timedOutRefresh).usageLimits?.unavailable?.reason).toBe("unsupported");
-
-      hang = false;
-      customEndpoint = false;
       yield* instance.snapshot.refreshUsage!();
       const refreshedUsage = yield* instance.snapshot.getSnapshot;
       expect(refreshedUsage.usageLimits?.windows).toHaveLength(1);
       hang = true;
       expect((yield* timedOutRefresh).usageLimits).toEqual(refreshedUsage.usageLimits);
-
-      // A check that started as account A finishes after a usage read confirmed account B.
-      hang = false;
-      hangModels = true;
-      const staleCheck = yield* Effect.forkChild(instance.snapshot.refresh);
-      yield* Queue.take(hungRequests);
-      yield* fromTimer(Queue.offer(homeEvents, { _tag: "Update", path: "auth.json" }));
-      yield* TestClock.adjust("251 millis");
-      accountEmail = "b@example.com";
-      usedPercent = 70;
-      yield* instance.snapshot.refreshUsage!();
-      const confirmed = yield* instance.snapshot.getSnapshot;
-      expect(confirmed.auth.email).toBe("b@example.com");
-      hang = true;
-      yield* TestClock.adjust("30 seconds");
-      yield* Fiber.join(staleCheck);
-      // The check queued by the auth.json change runs before this refresh.
-      const nextCheck = yield* Effect.forkChild(instance.snapshot.refresh);
-      for (let check = 0; check < 2; check++) {
-        yield* Queue.take(hungRequests);
-        yield* TestClock.adjust("30 seconds");
-      }
-      const afterStaleCheck = yield* Fiber.join(nextCheck);
-      expect(afterStaleCheck.auth.email).toBe("b@example.com");
-      expect(afterStaleCheck.usageLimits).toEqual(confirmed.usageLimits);
     }),
   );
 

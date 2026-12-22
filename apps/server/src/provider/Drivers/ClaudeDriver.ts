@@ -250,7 +250,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const readLogin = Effect.map(readAccount, (account) =>
       JSON.stringify([loginGeneration, account?.organizationUuid, account?.accountUuid]),
     );
-    let checkedLogin = yield* readLogin;
+    let checkedLogin: string | undefined;
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -361,6 +361,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
     const checkProvider = Effect.gen(function* () {
       const checked = yield* readLogin;
+      checkedLogin ??= checked;
       const provider = yield* checkStatus;
       const login = yield* readLogin;
       const current = yield* readCurrentSnapshot;
