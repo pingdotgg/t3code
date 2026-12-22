@@ -15,6 +15,8 @@ export interface ToolsOptions {
   readonly agentServers?: ReadonlyArray<AgentMcpServer>;
   /** Servers T3 holds a sign-in for; an HTTP server without one needs signing in. */
   readonly signedIn?: ReadonlyArray<string>;
+  /** Servers whose sign-in check got no usable answer, and why when the server knows. */
+  readonly unreachable?: Readonly<Record<string, "no-answer" | "untrusted-certificate">>;
 }
 
 const summaryOf = (transport: McpServerTransport) =>
@@ -41,15 +43,22 @@ export const install = (ctx: ServerContext, options: ToolsOptions = {}) => {
   };
   answer(ctx.host, WS_METHODS.mcpGatewayServers, ({ projectId }) => ({
     enabled: ctx.host.serverConfig.settings.mcpGatewayEnabled,
-    servers: configured(projectId).map(({ name, transport }) => ({
-      name: McpServerName.make(name),
-      summary: summaryOf(transport),
-      signIn: signedIn.has(name)
-        ? ("signed-in" as const)
-        : transport.type === "http"
-          ? ("signed-out" as const)
-          : ("no-sign-in" as const),
-    })),
+    servers: configured(projectId).map(({ name, transport }) => {
+      const unreachable = options.unreachable?.[name];
+      return {
+        name: McpServerName.make(name),
+        summary: summaryOf(transport),
+        signIn:
+          unreachable !== undefined
+            ? ("unreachable" as const)
+            : signedIn.has(name)
+              ? ("signed-in" as const)
+              : transport.type === "http"
+                ? ("signed-out" as const)
+                : ("no-sign-in" as const),
+        ...(unreachable === "untrusted-certificate" ? { unreachableReason: unreachable } : {}),
+      };
+    }),
     ...(projectId === undefined ? {} : { projectId }),
   }));
   answer(ctx.host, WS_METHODS.mcpServerIcons, () => ({ icons: {} }));

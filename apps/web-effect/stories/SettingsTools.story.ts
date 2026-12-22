@@ -329,3 +329,30 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "a server whose certificate T3 couldn't verify says so, and one that didn't answer stays Unreachable (#62200)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      // Each row carries its note twice, for the narrow and the wide table.
+      yield* play.expect(Locator.text("Untrusted certificate")).toHaveCount(2);
+      yield* play.expect(Locator.text("Unreachable")).toHaveCount(2);
+    }).pipe(
+      Effect.provide(
+        toolsApp({
+          serverConfig: {
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              mcpGatewayEnabled: true,
+              mcpServers: {
+                [McpServerName.make("intranet")]: http("https://intranet.corp/mcp"),
+                [McpServerName.make("offline")]: http("https://offline.example/mcp"),
+              },
+            },
+          },
+          tools: { unreachable: { intranet: "untrusted-certificate", offline: "no-answer" } },
+        }),
+      ),
+    ),
+);
