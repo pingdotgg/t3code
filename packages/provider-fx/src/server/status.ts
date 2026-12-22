@@ -148,39 +148,13 @@ const snapshot = (
   supportsTextGeneration: false,
 });
 
-const FxStatusCache = Schema.fromJsonString(
-  Schema.Struct({
-    instanceId: Schema.String,
-    driver: Schema.String,
-    supportedRuntimeModes: Schema.optional(Schema.Array(Schema.String)),
-  }),
-);
-const decodeFxStatusCache = Schema.decodeUnknownOption(FxStatusCache);
-
 /**
- * Whether this instance's last check found Full access, from the status the
- * server saved for it. Only `fx status` knows, and a thread on Full access
- * that starts before the first check answers would otherwise run Supervised.
+ * Only `fx status` says whether the installed fx has Full access. Until the
+ * first check answers, the mode is listed so a thread on it is not resolved
+ * to Supervised for good; a session whose fx lacks it runs Supervised.
  */
-export const readFxRememberedFullAccess = Effect.fn("readFxRememberedFullAccess")(
-  function* (input: { readonly cacheDir: string; readonly instanceId: string }) {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const text = yield* fileSystem
-      .readFileString(path.join(input.cacheDir, `${input.instanceId}.json`))
-      .pipe(Effect.orElseSucceed(() => ""));
-    const cached = Option.getOrUndefined(decodeFxStatusCache(text));
-    return (
-      cached?.instanceId === input.instanceId &&
-      cached.driver === FX_DRIVER_KIND &&
-      (cached.supportedRuntimeModes?.includes("full-access") ?? false)
-    );
-  },
-);
-
 export const buildInitialFxProviderSnapshot = (
   settings: FxSettings,
-  rememberedFullAccess = false,
 ): Effect.Effect<ServerProviderDraft> =>
   Effect.map(DateTime.now, (now) =>
     snapshot(
@@ -197,7 +171,7 @@ export const buildInitialFxProviderSnapshot = (
       },
       undefined,
       [],
-      settings.enabled && rememberedFullAccess,
+      settings.enabled,
     ),
   );
 

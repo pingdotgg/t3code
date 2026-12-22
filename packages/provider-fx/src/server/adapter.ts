@@ -22,6 +22,7 @@ import {
   FX_DRIVER_KIND,
   FX_SESSION_META,
   fxPermissionDisposition,
+  makeFxSupervisedFallback,
   type FxModelChoice,
   FX_MODE_CONFIG_ID,
   fxToolCallWasCancelled,
@@ -219,6 +220,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
       }));
   // A runtime serves one folder; "Default" resolves there.
   const runtimeCwds = new WeakMap<AcpSessionRuntime.AcpSessionRuntime["Service"], string>();
+  const supervisedFallback = makeFxSupervisedFallback();
   return {
     driver: FX_DRIVER_KIND,
     runtimeHarness: "fx",
@@ -226,7 +228,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     deferMcpTools: "proxy",
     makeRuntime: (input) =>
       makeRuntime({ ...input, sessionMeta: () => FX_SESSION_META }).pipe(
-        Effect.map(withFxSessionMode),
+        Effect.map((runtime) => withFxSessionMode(runtime, supervisedFallback)),
         Effect.tap((runtime) => Effect.sync(() => runtimeCwds.set(runtime, input.cwd))),
       ),
     applyModelSelection: ({ runtime, modelSelection }) => {
@@ -240,7 +242,8 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     ownedModelOptionIds: [FX_MODE_CONFIG_ID],
     lockSessionModeToPolicy: true,
     sessionModeForPolicy: fxSessionModeForPolicy,
-    permissionDisposition: fxPermissionDisposition,
+    permissionDisposition: (policy, request) =>
+      fxPermissionDisposition(policy, request, supervisedFallback),
     promptFailure: (cause) =>
       isAcpRequestError(cause) && cause.code === -32602
         ? makeProviderFailure({

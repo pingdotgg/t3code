@@ -213,6 +213,13 @@ describe("FxAdapter", () => {
       [
         { scenario: "auto-0-0-13", runtimeMode: "auto", modes: FX_0_0_13_MODES, written: "code" },
         { scenario: "auto-main", runtimeMode: "auto", modes: FX_MAIN_MODES, written: "auto" },
+        // A thread can be on Full access before `fx status` has said this fx lacks it.
+        {
+          scenario: "full-access-0-0-13",
+          runtimeMode: "full-access",
+          modes: FX_0_0_13_MODES,
+          written: "ask",
+        },
         {
           scenario: "full-access-main",
           runtimeMode: "full-access",

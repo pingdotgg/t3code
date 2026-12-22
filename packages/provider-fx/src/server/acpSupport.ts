@@ -119,18 +119,32 @@ export function fxSessionModeForPolicy(
  * In automatic review fx asks only about what it refused itself, so every
  * prompt reaches the user. Full access answers by the shared ACP policy.
  */
+/**
+ * Where a Full access policy runs Supervised because the installed fx has no
+ * such mode. A subagent's prompt carries its own session id, so one from a
+ * session never configured here follows the session configured last.
+ */
+export interface FxSupervisedFallback {
+  readonly sessions: Set<string>;
+  latest: boolean;
+}
+export const makeFxSupervisedFallback = (): FxSupervisedFallback => ({
+  sessions: new Set(),
+  latest: false,
+});
+
 export function fxPermissionDisposition(
   policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
+  fallback?: FxSupervisedFallback,
 ): AcpPermissionDisposition {
-  switch (fxSessionModeForPolicy(policy)) {
-    case "auto":
-      return "ask";
-    case FX_FULL_ACCESS_MODE_ID:
-      return acpPermissionDisposition(policy, request);
-    case "ask":
-      return acpPermissionDisposition({ ...policy, runtimeMode: "approval-required" }, request);
-  }
+  const mode = fxSessionModeForPolicy(policy);
+  if (mode === "auto") return "ask";
+  const supervised =
+    fallback !== undefined && (fallback.latest || fallback.sessions.has(request.sessionId));
+  return mode === FX_FULL_ACCESS_MODE_ID && !supervised
+    ? acpPermissionDisposition(policy, request)
+    : acpPermissionDisposition({ ...policy, runtimeMode: "approval-required" }, request);
 }
 
 /**
@@ -150,14 +164,16 @@ function fxModeId(requested: string, advertised: ReadonlyArray<string>): string 
 }
 
 /**
- * fx 0.0.13 reports `ask` on a new or loaded session but enforces its saved
- * default until a client writes the mode, and the runtime skips writes that
- * match the reported mode. So the first write after start or load always goes
- * out. A mode fx does not advertise fails before anything is sent.
+ * fx 0.0.13 reports `ask` but enforces its saved default until a client writes the mode, so the
+ * first write after start or load always goes out. An unadvertised mode fails before anything is
+ * sent, except Full access, which a thread can ask for before `fx status` says this fx has it:
+ * that session runs `ask` and `fallback` keeps T3 from answering its prompts itself.
  */
 export function withFxSessionMode(
   runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
+  fallback = makeFxSupervisedFallback(),
 ): AcpSessionRuntime.AcpSessionRuntime["Service"] {
+  let sessionId: string | undefined;
   let pendingSessionId: string | undefined;
   const activated = <E, R>(
     effect: Effect.Effect<AcpSessionRuntime.AcpSessionRuntimeStartResult, E, R>,
@@ -165,6 +181,7 @@ export function withFxSessionMode(
     effect.pipe(
       Effect.tap((result) =>
         Effect.sync(() => {
+          sessionId = result.sessionId;
           pendingSessionId = result.sessionId;
         }),
       ),
@@ -179,7 +196,16 @@ export function withFxSessionMode(
     setMode: Effect.fn("setFxMode")(function* (requested) {
       const state = yield* runtime.getModeState;
       const advertised = state?.availableModes.map((mode) => mode.id) ?? [];
-      const target = fxModeId(requested, advertised);
+      const supervised =
+        requested === FX_FULL_ACCESS_MODE_ID &&
+        !advertised.includes(FX_FULL_ACCESS_MODE_ID) &&
+        advertised.includes("ask");
+      fallback.latest = supervised;
+      if (sessionId !== undefined) {
+        if (supervised) fallback.sessions.add(sessionId);
+        else fallback.sessions.delete(sessionId);
+      }
+      const target = fxModeId(supervised ? "ask" : requested, advertised);
       if (target === undefined) {
         return yield* new EffectAcpErrors.AcpRequestError({
           code: -32602,
@@ -191,14 +217,13 @@ export function withFxSessionMode(
           },
         });
       }
-      const sessionId = pendingSessionId;
-      if (sessionId === undefined || state?.currentModeId !== target) {
+      if (pendingSessionId === undefined || state?.currentModeId !== target) {
         const response = yield* runtime.setMode(target);
         pendingSessionId = undefined;
         return response;
       }
       yield* runtime.request("session/set_config_option", {
-        sessionId,
+        sessionId: pendingSessionId,
         configId: FX_MODE_CONFIG_ID,
         value: target,
       });

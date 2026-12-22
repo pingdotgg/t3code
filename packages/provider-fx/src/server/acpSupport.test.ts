@@ -14,6 +14,8 @@ import {
   fxPermissionDisposition,
   fxSessionModeForPolicy,
   fxToolCallWasCancelled,
+  makeFxSupervisedFallback,
+  withFxSessionMode,
 } from "./acpSupport.ts";
 
 const editRequest = {
@@ -70,6 +72,44 @@ describe("fx permission prompts", () => {
       );
     }
   });
+});
+
+describe("fx Full access on an fx without it", () => {
+  // The thread can be on Full access before `fx status` has said the installed fx lacks it.
+  it.effect.each([
+    { modes: ["code", "ask"], written: "ask", disposition: "ask" },
+    { modes: ["auto", "ask", "full-access"], written: "full-access", disposition: "allow" },
+  ] as const)("writes `$written` and answers prompts as `$disposition`", (row) =>
+    Effect.gen(function* () {
+      const written: Array<string> = [];
+      const fallback = makeFxSupervisedFallback();
+      const runtime = withFxSessionMode(
+        {
+          start: () => Effect.succeed({ sessionId: editRequest.sessionId }),
+          getModeState: Effect.succeed({
+            currentModeId: "code",
+            availableModes: row.modes.map((id) => ({ id, name: id })),
+          }),
+          setMode: (mode: string) => Effect.sync(() => void written.push(mode)).pipe(Effect.as({})),
+        } as unknown as Parameters<typeof withFxSessionMode>[0],
+        fallback,
+      );
+      const policy = ProviderAdapterRuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: "/work",
+      });
+      yield* runtime.start();
+      yield* runtime.setMode(fxSessionModeForPolicy(policy));
+      assert.deepEqual(written, [row.written]);
+      assert.equal(fxPermissionDisposition(policy, editRequest, fallback), row.disposition);
+      // A subagent's prompt names its own session.
+      assert.equal(
+        fxPermissionDisposition(policy, { ...editRequest, sessionId: "fx-child" }, fallback),
+        row.disposition,
+      );
+    }),
+  );
 });
 
 describe("fx model selection", () => {
