@@ -387,7 +387,7 @@ export {
 export function resolveWorktreeSetupProgress(input: {
   threadId: ThreadId;
   localPreparing: boolean;
-  runStatus: NonNullable<Thread["latestRun"]>["status"] | undefined;
+  runPreparingWorktree: boolean;
   latest: WorktreeSetupSnapshot | null | undefined;
   held: WorktreeSetupSnapshot | null;
 }) {
@@ -398,7 +398,7 @@ export function resolveWorktreeSetupProgress(input: {
     snapshot,
     isPreparingWorktree:
       input.localPreparing ||
-      input.runStatus === "preparing" ||
+      input.runPreparingWorktree ||
       (snapshot?.phase === "running" && !worktreeSetupAgentStarted(snapshot)),
   };
 }

@@ -8,7 +8,10 @@ import {
   type ThreadId,
   type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  isPreparingProjectFolder,
+  workspacePreparationRetryRunIds,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useEnvironmentQuery } from "../../state/query";
@@ -110,7 +113,7 @@ export function useWorktreeSetup(input: {
   const { snapshot: liveSnapshot, isPreparingWorktree } = resolveWorktreeSetupProgress({
     threadId: target.threadId,
     localPreparing,
-    runStatus: activityRun?.status,
+    runPreparingWorktree: runPreparing && !isPreparingProjectFolder(serverProjection?.runs ?? []),
     latest: latestSnapshot,
     held: heldSnapshot,
   });
