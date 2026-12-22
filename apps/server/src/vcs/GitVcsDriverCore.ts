@@ -2020,7 +2020,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ).pipe(Effect.map(([stdout, stderr, exitCode]) => [stdout, stderr, exitCode] as const));
         yield* trace2Monitor.flush;
 
-        const retryDelayMs = gitConfigLoadRetryDelayMs(attempt, exitCode, stdout.text, stderr.text);
+        const retryDelayMs = gitConfigLoadRetryDelayMs(
+          attempt,
+          commandInput.args,
+          exitCode,
+          stdout.text,
+          stderr.text,
+        );
         if (retryDelayMs !== null) return retryDelayMs;
         if (!input.allowNonZeroExit && exitCode !== 0) {
           const detail = prePush?.failedDetail() ?? null;

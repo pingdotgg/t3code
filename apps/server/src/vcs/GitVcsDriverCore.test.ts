@@ -9851,9 +9851,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* initRepoWithCommit(cwd);
         yield* git(cwd, ["config", "t3.test", "read"]);
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const configReadFailure =
-          "warning: unable to access '/repo/.git/config': Permission denied\n" +
-          "fatal: unknown error occurred while reading the configuration files\n";
+        const warning = "warning: unable to access '/repo/.git/config': Permission denied\n";
+        const fatal = "fatal: unknown error occurred while reading the configuration files\n";
         const failures = new Map<string, number>();
         const spawner = ChildProcessSpawner.make((command) => {
           if (!ChildProcess.isStandardCommand(command)) return delegate.spawn(command);
@@ -9864,7 +9863,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const seen = failures.get(key) ?? 0;
           failures.set(key, seen + 1);
           return seen === 0
-            ? Effect.succeed(makeFailedHandle(configReadFailure, 128))
+            ? Effect.succeed(
+                // git config can also skip the file, which looks like a key that is not set.
+                command.args[0] === "config"
+                  ? makeFailedHandle(warning, 1)
+                  : makeFailedHandle(warning + fatal, 128),
+              )
             : delegate.spawn(command);
         });
         const driver = yield* makeGitVcsDriverCore().pipe(
@@ -9894,22 +9898,27 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const hookLog = path.join(cwd, "hook.log");
-        yield* writeTextFile(
-          cwd,
-          ".git/hooks/pre-commit",
-          `#!/bin/sh\necho attempt >> '${hookLog}'\n` +
-            "echo 'fatal: unknown error occurred while reading the configuration files' >&2\n" +
-            "exit 128\n",
-        );
-        yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+        for (const hook of ["pre-commit", "post-checkout"]) {
+          yield* writeTextFile(
+            cwd,
+            `.git/hooks/${hook}`,
+            `#!/bin/sh\necho ${hook} >> '${hookLog}'\n` +
+              "echo 'fatal: unknown error occurred while reading the configuration files' >&2\n" +
+              "exit 128\n",
+          );
+          yield* fs.chmod(path.join(cwd, ".git/hooks", hook), 0o755);
+        }
         yield* writeTextFile(cwd, "other.txt", "other\n");
         const driver = yield* GitVcsDriver.GitVcsDriver;
 
         yield* driver
           .commit(cwd, "Add other", "", { stage: { filePaths: ["other.txt"] } })
           .pipe(Effect.flip, TestClock.withLive);
+        yield* driver
+          .execute({ operation: "test.restore", cwd, args: ["restore", "--", "README.md"] })
+          .pipe(Effect.flip, TestClock.withLive);
 
-        assert.equal(yield* fs.readFileString(hookLog), "attempt\n");
+        assert.equal(yield* fs.readFileString(hookLog), "pre-commit\npost-checkout\n");
       }),
     );
 

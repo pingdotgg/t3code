@@ -176,17 +176,18 @@ describe("VcsProcess.run", () => {
     expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "x" }, "linux")).toEqual({});
   });
 
-  // Without LANG, macOS Git follows the system language, as in an app launched from Finder.
   it.effect("runs Git again when it died reading a config file another process was replacing", () =>
     Effect.gen(function* () {
       let attempts = 0;
+      const timeouts: Array<ProcessRunner.ProcessRunInput["timeout"]> = [];
       const service = yield* VcsProcess.make.pipe(
         Effect.provideService(
           ProcessRunner.ProcessRunner,
           ProcessRunner.ProcessRunner.of({
-            run: () =>
+            run: (input) =>
               Effect.sync(() => {
                 attempts += 1;
+                timeouts.push(input.timeout);
                 return {
                   stdout: attempts === 1 ? "" : "origin\t/remote (fetch)\n",
                   stderr:
@@ -206,15 +207,21 @@ describe("VcsProcess.run", () => {
         ),
       );
 
-      const result = yield* service
-        .run({ ...baseInput, args: ["remote", "-v"], allowNonZeroExit: true })
-        .pipe(TestClock.withLive);
+      const remotes = { ...baseInput, args: ["remote", "-v"], allowNonZeroExit: true };
+      const result = yield* service.run({ ...remotes, timeoutMs: 5_000 }).pipe(TestClock.withLive);
 
       assert.equal(result.exitCode, 0);
       assert.equal(attempts, 2);
+      assert.isAtMost(Number(timeouts[1]), 4_980);
+
+      // No time left for another attempt: the caller gets Git's own failure.
+      attempts = 0;
+      assert.equal((yield* service.run({ ...remotes, timeoutMs: 20 })).exitCode, 128);
+      assert.equal(attempts, 1);
     }),
   );
 
+  // Without LANG, macOS Git follows the system language, as in an app launched from Finder.
   it.effect("reads Git failures in English when Git would follow the system language", () =>
     Effect.gen(function* () {
       let attempts = 0;

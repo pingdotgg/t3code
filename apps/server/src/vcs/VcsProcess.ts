@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -286,21 +287,33 @@ const isTransientGitExit = (stderr: string) =>
 // On Windows a Git process can fail to open .git/config while another one renames a replacement
 // into place, and dies with 128 before doing anything. Only that exact output is safe to repeat:
 // a hook can print the same lines, but its command then has output or an exit status of its own.
+// Not `git restore`, which exits with its post-checkout hook's status and prints nothing.
 const GIT_CONFIG_LOAD_FAILURE_LINE =
   /^(?:warning: unable to access '[^'\r\n]*[/\\]config': .+|fatal: unable to read config file '[^'\r\n]*[/\\]config': .+|fatal: unknown error occurred while reading the configuration files)$/i;
+// `git config` can instead skip the file and exit 1, as if the key were not set. It runs no hooks.
+// Only the repository's file: an unreadable global one warns every time.
+const GIT_CONFIG_SKIPPED_LINE =
+  /^warning: unable to access '(?:[^'\r\n]*[/\\])?\.git[/\\]config': .+$/i;
 const GIT_CONFIG_LOAD_RETRY_DELAYS_MS = [20, 40, 80, 160, 200];
 
 /** The delay before running a Git command again, or null when it must not run again. */
 export const gitConfigLoadRetryDelayMs = (
   attempt: number,
+  args: ReadonlyArray<string>,
   exitCode: number | null,
   stdout: string,
   stderr: string,
 ): number | null => {
   const delayMs = GIT_CONFIG_LOAD_RETRY_DELAYS_MS[attempt];
-  if (delayMs === undefined || exitCode !== 128 || stdout.length > 0) return null;
+  if (delayMs === undefined || stdout.length > 0 || args.includes("restore")) return null;
   const lines = stderr.split(/\r?\n/).filter((line) => line.length > 0);
+  if (exitCode === 1 && args[0] === "config") {
+    return lines.length > 0 && lines.every((line) => GIT_CONFIG_SKIPPED_LINE.test(line))
+      ? delayMs
+      : null;
+  }
   const diedReadingConfig =
+    exitCode === 128 &&
     lines.at(-1)?.startsWith("fatal: ") === true &&
     lines.every((line) => GIT_CONFIG_LOAD_FAILURE_LINE.test(line));
   return diedReadingConfig ? delayMs : null;
@@ -432,12 +445,21 @@ export const make = Effect.gen(function* () {
       argumentCount: input.args.length,
     };
 
+    const deadlineMs = (yield* Clock.currentTimeMillis) + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     let result = yield* spawn(input, baseError);
     for (let attempt = 0; input.command === "git"; attempt += 1) {
-      const delayMs = gitConfigLoadRetryDelayMs(attempt, result.code, result.stdout, result.stderr);
+      const delayMs = gitConfigLoadRetryDelayMs(
+        attempt,
+        input.args,
+        result.code,
+        result.stdout,
+        result.stderr,
+      );
       if (delayMs === null) break;
+      const timeoutMs = deadlineMs - (yield* Clock.currentTimeMillis) - delayMs;
+      if (timeoutMs <= 0) break;
       yield* Effect.sleep(delayMs);
-      result = yield* spawn(input, baseError);
+      result = yield* spawn({ ...input, timeoutMs }, baseError);
     }
 
     if (
