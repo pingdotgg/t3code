@@ -34,6 +34,7 @@ import { findLinkedRoute, findStackRoute, updateLinkedRoute } from "../../lib/ap
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { composerPullRequests } from "../../state/pull-requests";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -407,7 +408,7 @@ function resolveLink(linkSearch: string) {
     ),
     repository,
   );
-  const project = projects[0];
+  const project = projects[0] && readNewThreadProject(projects[0]);
   if (project) {
     const { pullRequest } = request;
     void (async () => {
