@@ -36,6 +36,7 @@ import {
   TextBlock,
   ToggleRow,
 } from "./controls.tsx";
+import { ProjectActionsSyncSection } from "./ProjectActionsSyncSection.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
@@ -263,6 +264,9 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
             : []),
         ])}
       </GroupedSection>
+      {new Set(members.map((member) => member.environmentId)).size > 1 ? (
+        <ProjectActionsSyncSection members={members} />
+      ) : null}
       {members.map((member) => (
         <ProjectRepositoriesSection
           key={`${member.environmentId}:${member.id}`}

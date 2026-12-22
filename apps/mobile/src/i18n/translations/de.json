@@ -12262,6 +12262,8 @@
   ],
   "97dc8d17b7903d75": "Aktualisieren",
   "29ae57a173db626e": "Noch keine neuere Version verfügbar.",
+  "abf442f5d96ccc55": "Projektaktionen konnten nicht gespeichert werden",
+  "78ee2949b3f9e682": "Aktionen synchronisiert",
   "4e75e24839ff0af8": [["name"], " aus dem Projekt entfernen"],
   "37e80263a4e725ab": "Entfernen",
   "fb3e47fd490abb12": "Thread-Suche leeren",
@@ -13798,6 +13800,52 @@
   "5963543c7c6a2c47": "Haptik",
   "b5db608b982cf547": "Haptik beim Streaming",
   "83b0225b2d79b155": "Vibrieren, während Antworten gestreamt werden.",
+  "27eaed50af3b806b": "Diese Verbindung kann keine Umgebungseinstellungen ändern.",
+  "73bca2b2043edc9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Aktion"],
+        "other": [["count"], " Aktionen"]
+      }
+    ],
+    " in ",
+    [
+      "checkouts",
+      "plural",
+      {
+        "one": [["checkouts"], " Checkout"],
+        "other": [["checkouts"], " Checkouts"]
+      }
+    ],
+    " kopiert."
+  ],
+  "dac5a3488e43a6ba": [
+    "Aktionen wurden bereits in ",
+    ["checkouts"],
+    " gespeichert. Versuche es erneut, um den Vorgang abzuschließen."
+  ],
+  "b25ee6d91075dd1d": "Aktionen synchronisieren",
+  "7aba03a56ac6b47f": "Kopiere Aktionen einmalig in die Checkouts dieses Projekts in anderen verbundenen Umgebungen. Deren Aktionslisten werden ersetzt. Tastenkürzel werden nicht kopiert.",
+  "576fd60086df6332": "Dieser Checkout hat keine Aktionen. Die Synchronisierung leert die Ziellisten.",
+  "c08cd8b7e551c15f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Aktion"],
+        "other": [["count"], " Aktionen"]
+      }
+    ],
+    ": ",
+    ["names"]
+  ],
+  "eda263afd955f1e6": [["checkout"], " (offline, übersprungen)"],
+  "f7e67a782bdb8b1b": [["checkout"], " (keine Berechtigung zum Bearbeiten von Aktionen)"],
+  "11fbfd54495dbbcd": "Kopieren von",
+  "50c2a3649fe720e6": "Kopieren nach",
+  "641e6e77325f4cd2": "Verbinde eine weitere Umgebung mit diesem Projekt, um seine Aktionen zu synchronisieren.",
   "d10ff70f121a7296": "Haptik",
   "b81bb062c27f461b": "Haptik beim Streaming",
   "a1c25237e923958d": "Vibration",

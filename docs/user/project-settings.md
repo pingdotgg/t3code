@@ -21,8 +21,10 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 ## Project actions
 
 To copy an existing action list between environments, open **Settings → Projects → Actions →
-Sync actions** on web or desktop and choose the source checkout. This replaces the project's
-action lists on its other connected environments once; offline environments are skipped.
+Sync actions** on web or desktop and choose the source checkout. On mobile, open
+**Settings → Projects**, choose the project, and tap the source checkout under **Sync actions**.
+This replaces the project's action lists on its other connected environments once; offline
+environments are skipped.
 Shortcuts aren't copied, and matching action names keep their destination shortcuts.
 
 ## Project icons and multi-repo projects

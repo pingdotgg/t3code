@@ -12227,6 +12227,8 @@
   ],
   "97dc8d17b7903d75": "Atualizar",
   "29ae57a173db626e": "Ainda não há uma versão mais nova disponível.",
+  "abf442f5d96ccc55": "Falha ao salvar as ações do projeto",
+  "78ee2949b3f9e682": "Ações sincronizadas",
   "4e75e24839ff0af8": ["Remover ", ["name"], " do projeto"],
   "37e80263a4e725ab": "Remover",
   "fb3e47fd490abb12": "Limpar pesquisa de threads",
@@ -13753,6 +13755,52 @@
   "5963543c7c6a2c47": "Resposta tátil",
   "b5db608b982cf547": "Resposta tátil ao transmitir",
   "83b0225b2d79b155": "Vibrar enquanto as respostas chegam.",
+  "27eaed50af3b806b": "Esta conexão não pode alterar as configurações do ambiente.",
+  "73bca2b2043edc9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ação copiada"],
+        "other": [["count"], " ações copiadas"]
+      }
+    ],
+    " para ",
+    [
+      "checkouts",
+      "plural",
+      {
+        "one": [["checkouts"], " checkout"],
+        "other": [["checkouts"], " checkouts"]
+      }
+    ],
+    "."
+  ],
+  "dac5a3488e43a6ba": [
+    "As ações já foram salvas em ",
+    ["checkouts"],
+    ". Tente novamente para concluir."
+  ],
+  "b25ee6d91075dd1d": "Sincronizar ações",
+  "7aba03a56ac6b47f": "Copie as ações uma vez para os checkouts deste projeto em outros ambientes conectados. As listas de ações deles serão substituídas. Os atalhos não são copiados.",
+  "576fd60086df6332": "Este checkout não tem ações. A sincronização limpará as listas de destino.",
+  "c08cd8b7e551c15f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ação"],
+        "other": [["count"], " ações"]
+      }
+    ],
+    ": ",
+    ["names"]
+  ],
+  "eda263afd955f1e6": [["checkout"], " (offline, ignorado)"],
+  "f7e67a782bdb8b1b": [["checkout"], " (sem permissão para editar ações)"],
+  "11fbfd54495dbbcd": "Copiar de",
+  "50c2a3649fe720e6": "Copiar para",
+  "641e6e77325f4cd2": "Conecte outro ambiente com este projeto para sincronizar suas ações.",
   "d10ff70f121a7296": "resposta tátil",
   "b81bb062c27f461b": "resposta tátil ao transmitir",
   "a1c25237e923958d": "vibração",

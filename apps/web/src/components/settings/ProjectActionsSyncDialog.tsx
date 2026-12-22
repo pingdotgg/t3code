@@ -1,10 +1,13 @@
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { fileBasename } from "@t3tools/shared/path";
-import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import {
+  planProjectActionsSync,
+  projectActionsSyncTransform,
+  takenProjectScriptIds,
+} from "@t3tools/client-runtime/state/project-actions";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { copyProjectScripts, projectScriptIdFromCommand } from "../../projectScripts";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useProjects } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -45,73 +48,42 @@ export function ProjectActionsSyncDialog({
     project,
     environment: environments.find((entry) => entry.environmentId === project.environmentId),
   }));
-  const sources = members.filter(
-    (member) => member.environment && isConnectedWithConfig(member.environment),
-  );
+  const checkouts = members.map(({ project, environment }) => ({
+    key: project.physicalProjectKey,
+    label: environment
+      ? `${settingsScopeEnvironmentLabel(environment, environments)} · ${project.workspaceRoot ?? project.title}`
+      : (project.workspaceRoot ?? project.title),
+    project,
+    environment,
+    config: environment && isConnectedWithConfig(environment) ? environment.serverConfig : null,
+    writable: writable.has(project.environmentId),
+  }));
   const [sourceKey, setSourceKey] = useState(
-    initialProjectKey ?? sources[0]?.project.physicalProjectKey ?? null,
+    initialProjectKey ?? checkouts.find((checkout) => checkout.config)?.key ?? null,
   );
-  const source = sources.find((member) => member.project.physicalProjectKey === sourceKey);
-  const sourceSettings = source?.environment?.serverConfig?.settings;
-  const scripts =
-    source && sourceSettings ? resolveProjectScripts(sourceSettings, source.project) : [];
-  const destinations = source
-    ? members.filter((member) => member.project.environmentId !== source.project.environmentId)
-    : [];
-  const targets = destinations.flatMap(({ project, environment }) =>
-    environment && isConnectedWithConfig(environment) && environment.serverConfig
-      ? [
-          {
-            environmentId: environment.environmentId,
-            label: `${settingsScopeEnvironmentLabel(environment, environments)} · ${project.workspaceRoot ?? project.title}`,
-            settings: environment.serverConfig.settings,
-            keybindings: environment.serverConfig.keybindings,
-            project,
-          },
-        ]
-      : [],
+  const { sources, source, scripts, destinations, targets, canSync } = planProjectActionsSync(
+    checkouts,
+    sourceKey,
   );
-  const canWrite =
-    targets.length > 0 && targets.every((entry) => writable.has(entry.environmentId));
   const { saving, persist } = useProjectScriptSettings(targets);
   const label = (member: (typeof members)[number]) =>
     `${member.environment ? settingsScopeEnvironmentLabel(member.environment, environments) : (member.project.environmentLabel ?? member.project.environmentId)} · ${member.project.workspaceRoot ? fileBasename(member.project.workspaceRoot) : member.project.title}`;
 
   const sync = async () => {
-    if (!source || !sourceSettings || !canWrite || saving) return;
-    const existingIds = new Set([
-      ...projects.flatMap((project) => project.scripts.map((script) => script.id)),
-      ...environments.flatMap(({ serverConfig }) =>
-        serverConfig
-          ? [
-              ...serverConfig.settings.defaultProjectScripts.map((script) => script.id),
-              ...Object.values(serverConfig.settings.projectScriptOverrides).flatMap(
-                (entry) => entry?.map((script) => script.id) ?? [],
-              ),
-              ...Object.values(serverConfig.settings.projectSettingsOverrides).flatMap(
-                (entry) => entry.defaultProjectScripts?.map((script) => script.id) ?? [],
-              ),
-              ...serverConfig.keybindings.flatMap((binding) => {
-                const id = projectScriptIdFromCommand(binding.command);
-                return id ? [id] : [];
-              }),
-            ]
-          : [],
-      ),
-    ]);
-    const result = await persist((current) => {
-      const copied = copyProjectScripts(scripts, current, existingIds);
-      for (const script of copied) existingIds.add(script.id);
-      return copied;
-    });
+    if (!source || !canSync || saving) return;
+    const takenIds = takenProjectScriptIds(
+      projects,
+      environments.flatMap(({ serverConfig }) => serverConfig ?? []),
+    );
+    const result = await persist(projectActionsSyncTransform(scripts, takenIds));
     if (result._tag !== "Success") return;
     const count = scripts.length;
-    const checkouts = targets.length;
+    const checkoutCount = targets.length;
     toastManager.add({
       type: "success",
       title: m(msg("Actions synced")),
       description: m(
-        msg`Copied ${plural({ count }, { one: part`${{ count }} action`, other: part`${{ count }} actions` })} to ${plural({ checkouts }, { one: part`${{ checkouts }} checkout`, other: part`${{ checkouts }} checkouts` })}.`,
+        msg`Copied ${plural({ count }, { one: part`${{ count }} action`, other: part`${{ count }} actions` })} to ${plural({ checkouts: checkoutCount }, { one: part`${{ checkouts: checkoutCount }} checkout`, other: part`${{ checkouts: checkoutCount }} checkouts` })}.`,
       ),
     });
     onClose();
@@ -152,10 +124,7 @@ export function ProjectActionsSyncDialog({
                 </SelectTrigger>
                 <SelectPopup>
                   {sources.map((member) => (
-                    <SelectItem
-                      key={member.project.physicalProjectKey}
-                      value={member.project.physicalProjectKey}
-                    >
+                    <SelectItem key={member.key} value={member.key}>
                       {label(member)}
                     </SelectItem>
                   ))}
@@ -174,13 +143,13 @@ export function ProjectActionsSyncDialog({
                 <T>Copy to</T>
               </p>
               <ul className="space-y-2 text-sm text-muted-foreground">
-                {destinations.map((member) => (
-                  <li key={member.project.physicalProjectKey}>
-                    {!member.environment || !isConnectedWithConfig(member.environment)
-                      ? gt`${{ checkout: label(member) }} (offline, skipped)`
-                      : !writable.has(member.project.environmentId)
-                        ? gt`${{ checkout: label(member) }} (no permission to edit actions)`
-                        : label(member)}
+                {destinations.map(({ checkout, status }) => (
+                  <li key={checkout.key}>
+                    {status === "offline"
+                      ? gt`${{ checkout: label(checkout) }} (offline, skipped)`
+                      : status === "readOnly"
+                        ? gt`${{ checkout: label(checkout) }} (no permission to edit actions)`
+                        : label(checkout)}
                   </li>
                 ))}
               </ul>
@@ -196,7 +165,7 @@ export function ProjectActionsSyncDialog({
           <Button variant="outline" disabled={saving} onClick={onClose}>
             <T>Cancel</T>
           </Button>
-          <Button disabled={!source || !canWrite || saving} onClick={() => void sync()}>
+          <Button disabled={!canSync || saving} onClick={() => void sync()}>
             {saving ? <Spinner size="sm" /> : null}
             <T>Sync actions</T>
           </Button>

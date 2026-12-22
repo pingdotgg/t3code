@@ -13252,6 +13252,8 @@
   ],
   "97dc8d17b7903d75": "Aktualizuj",
   "29ae57a173db626e": "Nowsza wersja nie jest jeszcze dostępna.",
+  "abf442f5d96ccc55": "Nie udało się zapisać akcji projektu",
+  "78ee2949b3f9e682": "Zsynchronizowano akcje",
   "4e75e24839ff0af8": ["Usuń ", ["name"], " z projektu"],
   "37e80263a4e725ab": "Usuń",
   "fb3e47fd490abb12": "Wyczyść wyszukiwanie wątków",
@@ -14825,6 +14827,57 @@
   "5963543c7c6a2c47": "Haptyka",
   "b5db608b982cf547": "Haptyka podczas strumieniowania",
   "83b0225b2d79b155": "Wibruj podczas strumieniowania odpowiedzi.",
+  "27eaed50af3b806b": "To połączenie nie może zmieniać ustawień środowiska.",
+  "73bca2b2043edc9b": [
+    "Skopiowano ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " akcję"],
+        "few": [["count"], " akcje"],
+        "many": [["count"], " akcji"],
+        "other": [["count"], " akcji"]
+      }
+    ],
+    " do ",
+    [
+      "checkouts",
+      "plural",
+      {
+        "one": [["checkouts"], " checkoutu"],
+        "other": [["checkouts"], " checkoutów"]
+      }
+    ],
+    "."
+  ],
+  "dac5a3488e43a6ba": [
+    "Akcje zapisano już w ",
+    ["checkouts"],
+    ". Spróbuj ponownie, aby zakończyć."
+  ],
+  "b25ee6d91075dd1d": "Synchronizuj akcje",
+  "7aba03a56ac6b47f": "Jednorazowo skopiuj akcje do checkoutów tego projektu w innych połączonych środowiskach. Ich listy akcji zostaną zastąpione. Skróty nie są kopiowane.",
+  "576fd60086df6332": "Ten checkout nie ma akcji. Synchronizacja wyczyści listy docelowe.",
+  "c08cd8b7e551c15f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " akcja"],
+        "few": [["count"], " akcje"],
+        "many": [["count"], " akcji"],
+        "other": [["count"], " akcji"]
+      }
+    ],
+    ": ",
+    ["names"]
+  ],
+  "eda263afd955f1e6": [["checkout"], " (offline, pominięty)"],
+  "f7e67a782bdb8b1b": [["checkout"], " (brak uprawnień do edycji akcji)"],
+  "11fbfd54495dbbcd": "Kopiuj z",
+  "50c2a3649fe720e6": "Kopiuj do",
+  "641e6e77325f4cd2": "Połącz inne środowisko zawierające ten projekt, aby zsynchronizować jego akcje.",
   "d10ff70f121a7296": "haptyka",
   "b81bb062c27f461b": "haptyka podczas strumieniowania",
   "a1c25237e923958d": "wibracje",

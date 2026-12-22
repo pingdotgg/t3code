@@ -12034,6 +12034,8 @@
   ],
   "97dc8d17b7903d75": "Update",
   "29ae57a173db626e": "No newer version is available yet.",
+  "abf442f5d96ccc55": "Failed to save project actions",
+  "78ee2949b3f9e682": "Actions synced",
   "4e75e24839ff0af8": ["Remove ", ["name"], " from the project"],
   "37e80263a4e725ab": "Remove",
   "fb3e47fd490abb12": "Clear thread search",
@@ -13530,6 +13532,49 @@
   "5963543c7c6a2c47": "Feedback",
   "b5db608b982cf547": "Streaming haptics",
   "83b0225b2d79b155": "Vibrate while replies stream in.",
+  "27eaed50af3b806b": "This connection cannot change environment settings.",
+  "73bca2b2043edc9b": [
+    "Copied ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " action"],
+        "other": [["count"], " actions"]
+      }
+    ],
+    " to ",
+    [
+      "checkouts",
+      "plural",
+      {
+        "one": [["checkouts"], " checkout"],
+        "other": [["checkouts"], " checkouts"]
+      }
+    ],
+    "."
+  ],
+  "dac5a3488e43a6ba": ["Actions were already saved to ", ["checkouts"], ". Retry to finish."],
+  "b25ee6d91075dd1d": "Sync actions",
+  "7aba03a56ac6b47f": "Copy actions once to this project's checkouts on other connected environments. Their action lists will be replaced. Shortcuts aren't copied.",
+  "576fd60086df6332": "This checkout has no actions. Syncing will clear the destination lists.",
+  "c08cd8b7e551c15f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " action"],
+        "other": [["count"], " actions"]
+      }
+    ],
+    ": ",
+    ["names"]
+  ],
+  "eda263afd955f1e6": [["checkout"], " (offline, skipped)"],
+  "f7e67a782bdb8b1b": [["checkout"], " (no permission to edit actions)"],
+  "11fbfd54495dbbcd": "Copy from",
+  "50c2a3649fe720e6": "Copy to",
+  "641e6e77325f4cd2": "Connect another environment with this project to sync its actions.",
   "d10ff70f121a7296": "haptics",
   "b81bb062c27f461b": "streaming haptics",
   "a1c25237e923958d": "vibration",

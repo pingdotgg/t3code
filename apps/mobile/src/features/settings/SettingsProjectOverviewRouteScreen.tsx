@@ -44,6 +44,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { ProjectActionsSyncSection } from "./ProjectActionsSyncSection";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -452,6 +453,9 @@ function ProjectOverviewContent(props: {
           );
         })}
       </SettingsSection>
+      {new Set(allMembers.map((member) => member.environmentId)).size > 1 ? (
+        <ProjectActionsSyncSection members={allMembers} connectedTargets={props.connectedTargets} />
+      ) : null}
       {props.members.map((member) => {
         const environment = props.environments.find(
           (entry) => entry.environmentId === member.environmentId,

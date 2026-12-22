@@ -1,4 +1,9 @@
 import {
+  shortcutToKeybindingInput,
+  shortcutToKeybindingParts,
+  whenAstToExpression,
+} from "@t3tools/client-runtime/state/project-actions";
+import {
   STATIC_KEYBINDING_COMMANDS,
   type ClientSettings,
   type KeybindingCommand,
@@ -74,6 +79,8 @@ export interface KeybindingRow {
 export type WhenVariableOption = string;
 export type KeybindingCommandOption = KeybindingCommand;
 
+export { shortcutToKeybindingInput, whenAstToExpression };
+
 const CORE_WHEN_VARIABLES = [
   "terminalFocus",
   "terminalOpen",
@@ -96,35 +103,6 @@ export const DEFAULT_WHEN_VARIABLE =
   ) ?? "terminalFocus";
 const KNOWN_WHEN_VARIABLES = new Set(DEFAULT_WHEN_VARIABLES);
 
-function shortcutToKeybindingParts(shortcut: KeybindingShortcut): ReadonlyArray<string> {
-  const parts: string[] = [];
-  if (shortcut.modKey) parts.push("mod");
-  if (shortcut.metaKey) parts.push("meta");
-  if (shortcut.ctrlKey) parts.push("ctrl");
-  if (shortcut.altKey) parts.push("alt");
-  if (shortcut.shiftKey) parts.push("shift");
-  parts.push(shortcut.key === " " ? "space" : shortcut.key === "escape" ? "esc" : shortcut.key);
-  return parts;
-}
-
-export function shortcutToKeybindingInput(shortcut: KeybindingShortcut): string {
-  return shortcutToKeybindingParts(shortcut).join("+");
-}
-
-export function whenAstToExpression(node: KeybindingWhenNode | undefined): string {
-  if (!node) return "";
-  switch (node.type) {
-    case "identifier":
-      return node.name;
-    case "not":
-      return `!${wrapWhenExpression(node.node)}`;
-    case "and":
-      return `${wrapWhenExpression(node.left)} && ${wrapWhenExpression(node.right)}`;
-    case "or":
-      return `${wrapWhenExpression(node.left)} || ${wrapWhenExpression(node.right)}`;
-  }
-}
-
 export function whenNodeRemoveLabel(
   node: KeybindingWhenNode,
   depth: number,
@@ -135,11 +113,6 @@ export function whenNodeRemoveLabel(
     return resolve(msg("Remove condition"));
   }
   return resolve(msg("Remove group and its conditions"));
-}
-
-function wrapWhenExpression(node: KeybindingWhenNode): string {
-  if (node.type === "identifier" || node.type === "not") return whenAstToExpression(node);
-  return `(${whenAstToExpression(node)})`;
 }
 
 export function parseWhenExpressionDraft(

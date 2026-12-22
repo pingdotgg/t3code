@@ -12290,6 +12290,8 @@
   ],
   "97dc8d17b7903d75": "Mettre à jour",
   "29ae57a173db626e": "Aucune version plus récente n’est encore disponible.",
+  "abf442f5d96ccc55": "Échec de l’enregistrement des actions du projet",
+  "78ee2949b3f9e682": "Actions synchronisées",
   "4e75e24839ff0af8": ["Retirer ", ["name"], " du projet"],
   "37e80263a4e725ab": "Retirer",
   "fb3e47fd490abb12": "Effacer la recherche de fils",
@@ -13806,6 +13808,52 @@
   "5963543c7c6a2c47": "Retour haptique",
   "b5db608b982cf547": "Haptique pendant la diffusion",
   "83b0225b2d79b155": "Vibrer pendant la réception des réponses.",
+  "27eaed50af3b806b": "Cette connexion ne peut pas modifier les paramètres de l’environnement.",
+  "73bca2b2043edc9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " action copiée"],
+        "other": [["count"], " actions copiées"]
+      }
+    ],
+    " vers ",
+    [
+      "checkouts",
+      "plural",
+      {
+        "one": [["checkouts"], " checkout"],
+        "other": [["checkouts"], " checkouts"]
+      }
+    ],
+    "."
+  ],
+  "dac5a3488e43a6ba": [
+    "Les actions ont déjà été enregistrées dans ",
+    ["checkouts"],
+    ". Réessayez pour terminer."
+  ],
+  "b25ee6d91075dd1d": "Synchroniser les actions",
+  "7aba03a56ac6b47f": "Copiez les actions une seule fois vers les checkouts de ce projet dans les autres environnements connectés. Leurs listes d’actions seront remplacées. Les raccourcis ne sont pas copiés.",
+  "576fd60086df6332": "Ce checkout ne contient aucune action. La synchronisation videra les listes de destination.",
+  "c08cd8b7e551c15f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " action"],
+        "other": [["count"], " actions"]
+      }
+    ],
+    " : ",
+    ["names"]
+  ],
+  "eda263afd955f1e6": [["checkout"], " (hors ligne, ignoré)"],
+  "f7e67a782bdb8b1b": [["checkout"], " (modification des actions non autorisée)"],
+  "11fbfd54495dbbcd": "Copier depuis",
+  "50c2a3649fe720e6": "Copier vers",
+  "641e6e77325f4cd2": "Connectez un autre environnement contenant ce projet pour synchroniser ses actions.",
   "d10ff70f121a7296": "haptique",
   "b81bb062c27f461b": "haptique pendant la diffusion",
   "a1c25237e923958d": "vibration",

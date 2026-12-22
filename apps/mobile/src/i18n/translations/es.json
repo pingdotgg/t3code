@@ -12240,6 +12240,8 @@
   ],
   "97dc8d17b7903d75": "Actualizar",
   "29ae57a173db626e": "Aún no hay ninguna versión más reciente.",
+  "abf442f5d96ccc55": "No se pudieron guardar las acciones del proyecto",
+  "78ee2949b3f9e682": "Acciones sincronizadas",
   "4e75e24839ff0af8": ["Quitar ", ["name"], " del proyecto"],
   "37e80263a4e725ab": "Quitar",
   "fb3e47fd490abb12": "Borrar búsqueda de hilos",
@@ -13761,6 +13763,53 @@
   "5963543c7c6a2c47": "Respuesta háptica",
   "b5db608b982cf547": "Háptica al transmitir",
   "83b0225b2d79b155": "Vibrar mientras llegan las respuestas.",
+  "27eaed50af3b806b": "Esta conexión no puede cambiar los ajustes del entorno.",
+  "73bca2b2043edc9b": [
+    "Se copiaron ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " acción"],
+        "other": [["count"], " acciones"]
+      }
+    ],
+    " a ",
+    [
+      "checkouts",
+      "plural",
+      {
+        "one": [["checkouts"], " checkout"],
+        "other": [["checkouts"], " checkouts"]
+      }
+    ],
+    "."
+  ],
+  "dac5a3488e43a6ba": [
+    "Las acciones ya se guardaron en ",
+    ["checkouts"],
+    ". Reintenta para terminar."
+  ],
+  "b25ee6d91075dd1d": "Sincronizar acciones",
+  "7aba03a56ac6b47f": "Copia las acciones una vez a los checkouts de este proyecto en otros entornos conectados. Se reemplazarán sus listas de acciones. Los atajos no se copian.",
+  "576fd60086df6332": "Este checkout no tiene acciones. La sincronización vaciará las listas de destino.",
+  "c08cd8b7e551c15f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " acción"],
+        "other": [["count"], " acciones"]
+      }
+    ],
+    ": ",
+    ["names"]
+  ],
+  "eda263afd955f1e6": [["checkout"], " (sin conexión, omitido)"],
+  "f7e67a782bdb8b1b": [["checkout"], " (sin permiso para editar acciones)"],
+  "11fbfd54495dbbcd": "Copiar desde",
+  "50c2a3649fe720e6": "Copiar a",
+  "641e6e77325f4cd2": "Conecta otro entorno con este proyecto para sincronizar sus acciones.",
   "d10ff70f121a7296": "háptica",
   "b81bb062c27f461b": "háptica al transmitir",
   "a1c25237e923958d": "vibración",
