@@ -34,6 +34,7 @@ import {
   appendUnsentAnswers,
   displacedCustomAnswer,
   pruneResolvedUserInputDrafts,
+  requestResponseFailure,
   seedUserInputDraftAnswers,
   unsentCustomAnswers,
   userInputDraftKey,
@@ -118,6 +119,23 @@ describe("declining approvals before sending", () => {
       true,
     );
     expect(respond.mock.calls).toEqual([[approval.requestId, "decline", "Safer please."]]);
+  });
+});
+
+describe("answers that did not go through", () => {
+  it("reports a connection that closed mid-send or was gone, never as a cancellation", () => {
+    for (const cause of [
+      Cause.interrupt(),
+      Cause.fail(new Error("Studio is not connected.")),
+    ] as const) {
+      expect(requestResponseFailure(AsyncResult.failure(cause))).toBe(
+        "The connection dropped while sending. If this is still open once you reconnect, send it again.",
+      );
+    }
+    expect(requestResponseFailure(AsyncResult.failure(Cause.fail(new Error("Not allowed"))))).toBe(
+      "Not allowed",
+    );
+    expect(requestResponseFailure(AsyncResult.success(undefined))).toBeNull();
   });
 });
 

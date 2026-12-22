@@ -226,6 +226,7 @@ import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
+import type { RequestResponseFailures } from "../../state/use-selected-thread-requests";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
 import {
@@ -323,6 +324,7 @@ export interface ThreadDetailScreenProps {
   readonly activePendingUserInputDrafts: Record<string, PendingUserInputDraftAnswer>;
   readonly activePendingUserInputAnswers: Record<string, string | ReadonlyArray<string>> | null;
   readonly respondingUserInputId: RuntimeRequestId | null;
+  readonly responseFailures: RequestResponseFailures;
   readonly connectionStateLabel: EnvironmentConnectionPhase;
   readonly historyControls?: ThreadFeedHistoryControls;
   readonly activeThreadBusy: boolean;
@@ -2192,6 +2194,10 @@ function ThreadDetailBody(
                               canOperateThread={props.canOperateThread}
                               approval={props.activePendingApproval}
                               respondingApprovalId={props.respondingApprovalId}
+                              failure={
+                                props.responseFailures[props.activePendingApproval.requestId] ??
+                                null
+                              }
                               onRespond={props.onRespondToApproval}
                             />
                           </Animated.ScrollView>
@@ -2218,6 +2224,9 @@ function ThreadDetailBody(
                             drafts={props.activePendingUserInputDrafts}
                             answers={props.activePendingUserInputAnswers}
                             respondingUserInputId={props.respondingUserInputId}
+                            failure={
+                              props.responseFailures[props.activePendingUserInput.requestId] ?? null
+                            }
                             onSelectOption={props.onSelectUserInputOption}
                             onChangeCustomAnswer={props.onChangeUserInputCustomAnswer}
                             onSubmit={props.onSubmitUserInput}

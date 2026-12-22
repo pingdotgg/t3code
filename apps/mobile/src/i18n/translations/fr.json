@@ -1,4 +1,5 @@
 {
+  "b4a5221ab6712e45": "La connexion a été interrompue pendant l’envoi. Si cette demande est toujours ouverte après la reconnexion, renvoyez votre réponse.",
   "50b334d6f70f8d11": "Audio brut",
   "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
@@ -12684,7 +12685,6 @@
   "bb5a5ea74c0d66a4": "Fast et Ultrafast ne sont pas disponibles avec cette connexion ChatGPT. Utilisez une connexion Codex CLI existante pour les options de vitesse prises en charge par votre compte.",
   "5c0eb4217bb673bd": "Forfait ChatGPT utilisé",
   "6df4c22a9ae17336": "Gérer l’utilisation",
-  "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
   "9230d94c079eb365": [
     "Approbation de ",
     {
@@ -12956,7 +12956,6 @@
   "d99c1065f27bc4be": "Essayez un autre nom de projet ou chemin d’espace de travail.",
   "3554fbab5a8480ce": "Approbation requise",
   "a5060e6a344b5097": "Le processus du fournisseur pour cette demande n’est plus disponible. Interrompez ou redémarrez l’exécution pour continuer.",
-  "72eea7fa7943b0d7": "Cette connexion ne peut pas répondre aux approbations.",
   "87b0fa38f9b4a6f9": "Arrêter",
   "6f4adb92c63e4dd7": [
     [
@@ -12970,7 +12969,6 @@
   ],
   "14e81fc5c0d311d9": "Réduire la saisie demandée",
   "d6b5637818cf8693": "Sélectionnez toutes les réponses qui s’appliquent",
-  "545e67cafc32dc6b": "Cette connexion ne peut pas envoyer de réponses.",
   "24072b0c95f5549b": [
     "Clonage de ",
     {

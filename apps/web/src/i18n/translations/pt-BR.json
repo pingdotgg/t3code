@@ -1,4 +1,6 @@
 {
+  "9fbfd08266c021d7": "Aguardando conexão…",
+  "b4a5221ab6712e45": "A conexão caiu durante o envio. Se isto ainda estiver aberto quando você se reconectar, envie novamente.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",
   "fb3692e31c480e22": "Gravar áudio",
@@ -9649,7 +9651,6 @@
   "95021203628e2378": "Reverter arquivos também",
   "c1c9ebabaa960f8c": "Reverter e manter as alterações",
   "a1aa5adb2216d8b8": ["Aprovação de ", ["title"]],
-  "a78c8455ab1af621": "Falha ao enviar a decisão de aprovação.",
   "3c3c80c2618f768d": [
     "Aprovação necessária de ",
     {
@@ -11727,8 +11728,6 @@
   "9dfc8e8321893f3b": "Volte ao rascunho original e envie ou limpe o prompt atual antes de restaurar.",
   "5fe5dba1cc9d4f85": "A resposta mudou enquanto os anexos eram preparados. Revise e envie novamente.",
   "04cc8c241c47c990": "Aguarde o término do upload dos anexos ou remova os uploads com falha.",
-  "cf08e690c050c0af": "Falha ao enviar a resposta.",
-  "23461ee9ffbb6b52": "Falha ao dispensar a pergunta.",
   "d048d81935bf7670": "O texto digitado foi deixado de lado",
   "ef734a83cd2b189e": "Ele volta ao editor de mensagens quando a pergunta for respondida.",
   "8b16abf8ce40a955": "Clonando o repositório",

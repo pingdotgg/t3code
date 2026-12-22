@@ -1,4 +1,6 @@
 {
+  "9fbfd08266c021d7": "Väntar på anslutning…",
+  "b4a5221ab6712e45": "Anslutningen bröts under sändningen. Om detta fortfarande är öppet när du har återanslutit skickar du det igen.",
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
   "86e2b95d33827ca8": "Röstinställningar",
   "fb3692e31c480e22": "Spela in ljud",
@@ -9565,7 +9567,6 @@
   "95021203628e2378": "Återställ även filer",
   "c1c9ebabaa960f8c": "Återställ och behåll ändringar",
   "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
-  "a78c8455ab1af621": "Det gick inte att skicka godkännandebeslutet.",
   "3c3c80c2618f768d": [
     "Godkännande behövs från ",
     {
@@ -11647,8 +11648,6 @@
   "9dfc8e8321893f3b": "Gå tillbaka till det ursprungliga utkastet och skicka eller rensa dess aktuella prompt innan du återställer.",
   "5fe5dba1cc9d4f85": "Svaret ändrades medan bilagorna förbereddes. Granska det och skicka igen.",
   "04cc8c241c47c990": "Vänta tills bilagorna har laddats upp eller ta bort misslyckade uppladdningar.",
-  "cf08e690c050c0af": "Det gick inte att skicka användarinmatningen.",
-  "23461ee9ffbb6b52": "Det gick inte att stänga frågan.",
   "d048d81935bf7670": "Din inskrivna text lades åt sidan",
   "ef734a83cd2b189e": "Den kommer tillbaka i inmatningsfältet när frågan har besvarats.",
   "8b16abf8ce40a955": "Klonar repo",

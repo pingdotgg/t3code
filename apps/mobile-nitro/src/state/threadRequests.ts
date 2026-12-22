@@ -4,7 +4,7 @@ import {
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
 } from "@t3tools/client-runtime/state/pending-user-input";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   appendUnsentAnswers,
   declinePendingApprovals,
@@ -45,8 +45,11 @@ export const userInputDraftsAtom = Atom.make<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
 >({}).pipe(Atom.keepAlive);
 
-/** The request a response is in flight for, so its buttons disable until the server answers. */
-export const respondingRequestsAtom = Atom.make<Readonly<Record<string, true>>>({}).pipe(
+/** A request's last answer: on its way, or the result that did not go through. */
+export type RequestResponse = "sending" | { readonly failure: AtomCommandResult<unknown, unknown> };
+
+/** One entry per request that has such an answer; one that went through leaves. */
+export const requestResponsesAtom = Atom.make<Readonly<Record<string, RequestResponse>>>({}).pipe(
   Atom.keepAlive,
 );
 
@@ -128,15 +131,23 @@ export function setUserInputCustomAnswer(
   );
 }
 
-async function whileResponding<A>(requestId: RuntimeRequestId, run: () => Promise<A>) {
-  const current = appAtomRegistry.get(respondingRequestsAtom);
-  if (current[requestId]) return undefined;
-  appAtomRegistry.set(respondingRequestsAtom, { ...current, [requestId]: true });
+async function whileResponding<A, E>(
+  requestId: RuntimeRequestId,
+  run: () => Promise<AtomCommandResult<A, E>>,
+) {
+  const current = appAtomRegistry.get(requestResponsesAtom);
+  if (current[requestId] === "sending") return undefined;
+  appAtomRegistry.set(requestResponsesAtom, { ...current, [requestId]: "sending" });
+  let result: AtomCommandResult<A, E> | undefined;
   try {
-    return await run();
+    result = await run();
+    return result;
   } finally {
-    const { [requestId]: _done, ...rest } = appAtomRegistry.get(respondingRequestsAtom);
-    appAtomRegistry.set(respondingRequestsAtom, rest);
+    const { [requestId]: _done, ...rest } = appAtomRegistry.get(requestResponsesAtom);
+    appAtomRegistry.set(
+      requestResponsesAtom,
+      result?._tag === "Failure" ? { ...rest, [requestId]: { failure: result } } : rest,
+    );
   }
 }
 

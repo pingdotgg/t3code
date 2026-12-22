@@ -1,4 +1,5 @@
 {
+  "b4a5221ab6712e45": "La conexión se cortó durante el envío. Si esto sigue abierto cuando vuelvas a conectarte, envíalo de nuevo.",
   "50b334d6f70f8d11": "Audio original",
   "e5b62c3f63ffccc9": "Adjunta la grabación sin transcribirla cuando el modelo admita audio.",
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",
@@ -12638,7 +12639,6 @@
   "bb5a5ea74c0d66a4": "Fast y Ultrafast no están disponibles con esta conexión de ChatGPT. Usa un inicio de sesión existente de Codex CLI para las opciones de velocidad que admita tu cuenta.",
   "5c0eb4217bb673bd": "Usando el plan de ChatGPT",
   "6df4c22a9ae17336": "Gestionar uso",
-  "a78c8455ab1af621": "No se pudo enviar la decisión de aprobación.",
   "9230d94c079eb365": [
     "Aprobación de ",
     {
@@ -12909,7 +12909,6 @@
   "d99c1065f27bc4be": "Prueba con otro nombre de proyecto u otra ruta de espacio de trabajo.",
   "3554fbab5a8480ce": "Se necesita aprobación",
   "a5060e6a344b5097": "El proceso del proveedor de esta solicitud ya no está disponible. Interrumpe o reinicia la ejecución para continuar.",
-  "72eea7fa7943b0d7": "Esta conexión no puede responder a aprobaciones.",
   "87b0fa38f9b4a6f9": "Detener",
   "6f4adb92c63e4dd7": [
     [
@@ -12923,7 +12922,6 @@
   ],
   "14e81fc5c0d311d9": "Contraer la entrada del usuario",
   "d6b5637818cf8693": "Selecciona todas las opciones que correspondan",
-  "545e67cafc32dc6b": "Esta conexión no puede enviar respuestas.",
   "24072b0c95f5549b": [
     "Clonando ",
     {

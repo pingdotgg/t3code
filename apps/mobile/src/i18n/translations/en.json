@@ -1,4 +1,5 @@
 {
+  "b4a5221ab6712e45": "The connection dropped while sending. If this is still open once you reconnect, send it again.",
   "50b334d6f70f8d11": "Raw audio",
   "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
@@ -12421,7 +12422,6 @@
   "bb5a5ea74c0d66a4": "Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.",
   "5c0eb4217bb673bd": "Using ChatGPT plan",
   "6df4c22a9ae17336": "Manage usage",
-  "a78c8455ab1af621": "Failed to submit approval decision.",
   "9230d94c079eb365": [
     "Approval from ",
     {
@@ -12692,7 +12692,6 @@
   "d99c1065f27bc4be": "Try a different project name or workspace path.",
   "3554fbab5a8480ce": "Approval needed",
   "a5060e6a344b5097": "The provider process for this request is no longer available. Interrupt or restart the run to continue.",
-  "72eea7fa7943b0d7": "This connection cannot respond to approvals.",
   "87b0fa38f9b4a6f9": "Stop",
   "6f4adb92c63e4dd7": [
     [
@@ -12706,7 +12705,6 @@
   ],
   "14e81fc5c0d311d9": "Collapse user input",
   "d6b5637818cf8693": "Select all that apply",
-  "545e67cafc32dc6b": "This connection cannot submit answers.",
   "24072b0c95f5549b": [
     "Cloning ",
     {

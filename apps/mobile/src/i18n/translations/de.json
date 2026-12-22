@@ -1,4 +1,5 @@
 {
+  "b4a5221ab6712e45": "Die Verbindung ist beim Senden abgebrochen. Falls dies nach dem erneuten Verbinden noch offen ist, sende es noch einmal.",
   "50b334d6f70f8d11": "Originalaudio",
   "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
@@ -12658,7 +12659,6 @@
   "bb5a5ea74c0d66a4": "Fast und Ultrafast sind mit dieser ChatGPT-Verbindung nicht verfügbar. Verwende ein vorhandenes Codex-CLI-Login für die Geschwindigkeitsoptionen, die dein Konto unterstützt.",
   "5c0eb4217bb673bd": "ChatGPT-Abo wird verwendet",
   "6df4c22a9ae17336": "Nutzung verwalten",
-  "a78c8455ab1af621": "Die Genehmigungsentscheidung konnte nicht übermittelt werden.",
   "9230d94c079eb365": [
     "Genehmigung von ",
     {
@@ -12931,7 +12931,6 @@
   "d99c1065f27bc4be": "Versuch einen anderen Projektnamen oder Arbeitsbereichspfad.",
   "3554fbab5a8480ce": "Genehmigung erforderlich",
   "a5060e6a344b5097": "Der Anbieterprozess für diese Anfrage ist nicht mehr verfügbar. Unterbrich den Lauf oder starte ihn neu, um fortzufahren.",
-  "72eea7fa7943b0d7": "Diese Verbindung kann nicht auf Genehmigungsanfragen antworten.",
   "87b0fa38f9b4a6f9": "Stoppen",
   "6f4adb92c63e4dd7": [
     [
@@ -12945,7 +12944,6 @@
   ],
   "14e81fc5c0d311d9": "Benutzereingabe einklappen",
   "d6b5637818cf8693": "Wähle alle zutreffenden Optionen aus",
-  "545e67cafc32dc6b": "Diese Verbindung kann keine Antworten absenden.",
   "24072b0c95f5549b": [
     {
       "i": 1,

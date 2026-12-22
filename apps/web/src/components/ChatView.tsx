@@ -995,7 +995,16 @@ export default function ChatView(props: ChatViewProps) {
   const localDraftError = serverThread
     ? null
     : ((draftId ? localDraftErrorsByDraftId[draftId]?.message : null) ?? null);
-  const localServerError = localServerErrorsByThreadKey[routeThreadKey]?.message ?? null;
+  const localServerErrorEntry = localServerErrorsByThreadKey[routeThreadKey];
+  const localServerErrorRequestId = localServerErrorEntry?.requestId;
+  const localServerErrorApplies =
+    localServerErrorRequestId === undefined ||
+    serverProjection?.runtimeRequests.some(
+      (request) => request.id === localServerErrorRequestId && request.status === "pending",
+    ) === true;
+  const localServerError = localServerErrorApplies
+    ? (localServerErrorEntry?.message ?? null)
+    : null;
   const promotedDraftError =
     serverThread && draftId ? localDraftErrorsByDraftId[draftId] : undefined;
   if (promotedDraftError !== undefined && draftId) {

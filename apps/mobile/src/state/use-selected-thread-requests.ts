@@ -47,6 +47,7 @@ import {
   unsentCustomAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
+import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
@@ -64,6 +65,19 @@ import { useAtomCommand } from "./use-atom-command";
 import { readEnvironmentScope } from "./session";
 
 const EMPTY_PENDING_REQUESTS: PendingThreadRequests = { approvals: [], userInputs: [] };
+
+/** Each request's last answer that did not go through. */
+export type RequestResponseFailures = Readonly<Record<string, AtomCommandResult<unknown, unknown>>>;
+
+/** A null result is an answer on its way, so sending again clears the request's earlier failure. */
+function withResponse(
+  failures: RequestResponseFailures,
+  requestId: RuntimeRequestId,
+  result: AtomCommandResult<unknown, unknown> | null,
+): RequestResponseFailures {
+  const { [requestId]: _previous, ...others } = failures;
+  return result?._tag === "Failure" ? { ...others, [requestId]: result } : others;
+}
 
 const userInputDraftsByRequestKeyAtom = Atom.make<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
@@ -235,6 +249,7 @@ export function useSelectedThreadRequests() {
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
   const [respondingUserInputId, setRespondingUserInputId] = useState<RuntimeRequestId | null>(null);
+  const [responseFailures, setResponseFailures] = useState<RequestResponseFailures>({});
 
   const activePendingApprovals = pendingRequests?.approvals ?? EMPTY_PENDING_REQUESTS.approvals;
   const activePendingApproval = activePendingApprovals[0] ?? null;
@@ -377,6 +392,11 @@ export function useSelectedThreadRequests() {
     setUserInputDraftCustomAnswer(requestKey, question, customAnswer);
   };
 
+  const recordResponse = (
+    requestId: RuntimeRequestId,
+    result: AtomCommandResult<unknown, unknown> | null,
+  ) => setResponseFailures((failures) => withResponse(failures, requestId, result));
+
   const onRespondToApproval = async (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
@@ -396,6 +416,7 @@ export function useSelectedThreadRequests() {
     }
 
     setRespondingApprovalId(requestId);
+    recordResponse(requestId, null);
     const result = await respondToApproval({
       environmentId: selectedThreadShell.environmentId,
       input: {
@@ -406,6 +427,7 @@ export function useSelectedThreadRequests() {
       },
     });
     setRespondingApprovalId((current) => (current === requestId ? null : current));
+    recordResponse(requestId, result);
     return result;
   };
 
@@ -469,6 +491,7 @@ export function useSelectedThreadRequests() {
     const pick = appAtomRegistry.get(composerDraftsAtom)[threadKey]?.modelSelection;
     userInputResponsesInFlight.current.add(responseKey);
     setRespondingUserInputId(activePendingUserInput.requestId);
+    recordResponse(activePendingUserInput.requestId, null);
     const result = await respondToUserInput({
       environmentId: selectedThreadShell.environmentId,
       input: {
@@ -485,6 +508,7 @@ export function useSelectedThreadRequests() {
     setRespondingUserInputId((current) =>
       current === activePendingUserInput.requestId ? null : current,
     );
+    recordResponse(activePendingUserInput.requestId, result);
     if (result._tag === "Success") {
       collectAnsweredRequestDrafts(
         selectedThreadShell.environmentId,
@@ -505,6 +529,7 @@ export function useSelectedThreadRequests() {
     }
 
     setRespondingUserInputId(activePendingUserInput.requestId);
+    recordResponse(activePendingUserInput.requestId, null);
     const result = await dismissUserInput({
       environmentId: selectedThreadShell.environmentId,
       input: {
@@ -515,6 +540,7 @@ export function useSelectedThreadRequests() {
     setRespondingUserInputId((current) =>
       current === activePendingUserInput.requestId ? null : current,
     );
+    recordResponse(activePendingUserInput.requestId, result);
     if (result._tag === "Success") {
       collectAnsweredRequestDrafts(
         selectedThreadShell.environmentId,
@@ -533,6 +559,7 @@ export function useSelectedThreadRequests() {
     activePendingUserInputAnswers,
     respondingApprovalId,
     respondingUserInputId,
+    responseFailures,
     onRespondToApproval,
     onSelectUserInputOption,
     onChangeUserInputCustomAnswer,

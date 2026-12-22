@@ -1,4 +1,6 @@
 {
+  "9fbfd08266c021d7": "Esperando la conexión…",
+  "b4a5221ab6712e45": "La conexión se cortó durante el envío. Si esto sigue abierto cuando vuelvas a conectarte, envíalo de nuevo.",
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",
   "86e2b95d33827ca8": "Ajustes de voz",
   "fb3692e31c480e22": "Grabar audio",
@@ -9609,7 +9611,6 @@
   "95021203628e2378": "Revertir también los archivos",
   "c1c9ebabaa960f8c": "Revertir y conservar los cambios",
   "a1aa5adb2216d8b8": ["Aprobación de ", ["title"]],
-  "a78c8455ab1af621": "No se pudo enviar la decisión de aprobación.",
   "3c3c80c2618f768d": [
     "Se necesita la aprobación de ",
     {
@@ -11683,8 +11684,6 @@
   "9dfc8e8321893f3b": "Vuelve al borrador original y envía o borra su prompt actual antes de restaurar.",
   "5fe5dba1cc9d4f85": "La respuesta cambió mientras se preparaban los adjuntos. Revísala y vuelve a enviarla.",
   "04cc8c241c47c990": "Espera a que terminen de subirse los adjuntos o quita las subidas fallidas.",
-  "cf08e690c050c0af": "No se pudo enviar la respuesta del usuario.",
-  "23461ee9ffbb6b52": "No se pudo descartar la pregunta.",
   "d048d81935bf7670": "Se apartó el texto que escribiste",
   "ef734a83cd2b189e": "Volverá al cuadro de mensaje cuando se responda a la pregunta.",
   "8b16abf8ce40a955": "Clonando el repositorio",

@@ -1,4 +1,6 @@
 {
+  "9fbfd08266c021d7": "Waiting for connection…",
+  "b4a5221ab6712e45": "The connection dropped while sending. If this is still open once you reconnect, send it again.",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
   "fb3692e31c480e22": "Record audio",
@@ -9466,7 +9468,6 @@
   "95021203628e2378": "Revert files too",
   "c1c9ebabaa960f8c": "Revert and keep changes",
   "a1aa5adb2216d8b8": ["Approval from ", ["title"]],
-  "a78c8455ab1af621": "Failed to submit approval decision.",
   "3c3c80c2618f768d": [
     "Approval needed from ",
     {
@@ -11509,8 +11510,6 @@
   "9dfc8e8321893f3b": "Return to the original draft and send or clear its current prompt before restoring.",
   "5fe5dba1cc9d4f85": "Answer changed while preparing attachments. Review it and send again.",
   "04cc8c241c47c990": "Wait for attachments to finish uploading, or remove failed uploads.",
-  "cf08e690c050c0af": "Failed to submit user input.",
-  "23461ee9ffbb6b52": "Failed to dismiss the question.",
   "d048d81935bf7670": "Your typed text was set aside",
   "ef734a83cd2b189e": "It will be back in the composer once the question is answered.",
   "8b16abf8ce40a955": "Cloning repository",
