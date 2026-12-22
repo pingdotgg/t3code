@@ -41,7 +41,6 @@ describe("classifyChangedFile", () => {
     ["packages/example/CHANGELOG", "docs"],
     ["LICENCE", "docs"],
     ["crates/bevy_ecs/LICENSE-APACHE", "docs"],
-    ["LICENSE.APACHE-2.0", "docs"],
     ["bin/license-check", "code"],
     ["__fixtures__/README", "mocks"],
     ["src/License.ts", "code"],

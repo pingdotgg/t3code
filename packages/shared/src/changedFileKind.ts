@@ -88,9 +88,8 @@ const TEST_DIRS = new Set([
 
 const DOCS_NAME =
   /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|\.(md|mdx|markdown|rst|adoc|txt)$/i;
-// `LICENSE-MIT`, `COPYING.LESSER`. Case-sensitive: `license-check` is a script, `License.ts` is code.
-const LICENSE_VARIANT_NAME =
-  /^(?:LICEN[SC]E|Licen[sc]e|COPYING)(?:[-_][\w-]+|\.[A-Z]{3,}[\w-]*)(?:\.\d+)*$/;
+// `LICENSE-MIT`, `LICENSE-APACHE-2.0`. Case-sensitive: `license-check` is a script.
+const LICENSE_VARIANT_NAME = /^(?:LICEN[SC]E|Licen[sc]e|COPYING)[-_][\w-]+(?:\.\d+)*$/;
 // Plain-text files that tools read as config or input, not prose.
 const NOT_DOCS_NAME =
   /^(requirements.*|(dev|test)-requirements|constraints.*|CMakeLists|robots|llms)\.txt$/i;
