@@ -100,6 +100,7 @@ const childSessionCapabilities = {
 };
 // Like a Claude process running a native subagent it resumed: no roster lists that work.
 const sessionsRunningNativeSubagents = new Set<ProviderSessionId>();
+const sessionsRunningDetachedCommands = new Set<ProviderSessionId>();
 const orchestrationAdapter = {
   instanceId: modelSelection.instanceId,
   driver,
@@ -130,6 +131,10 @@ const orchestrationAdapter = {
           hasPendingBackgroundWork: Effect.sync(() =>
             sessionsRunningNativeSubagents.has(input.providerSessionId),
           ),
+          hasRunningDetachedCommand: Effect.sync(() =>
+            sessionsRunningDetachedCommands.has(input.providerSessionId),
+          ),
+          idleTimeoutMs: 30 * 60_000,
         }) as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
     ),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
@@ -5489,6 +5494,125 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
           task.result!,
         );
       }),
+  );
+
+  it.effect("keeps a finished delegate's session until its detached command ends", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:detached-command-parent");
+      const projectId = ProjectId.make("project:detached-command");
+      const runId = RunId.make("run:detached-command-parent");
+      const rootNodeId = NodeId.make("node:detached-command-parent");
+      yield* seedParentWithTerminalTask({
+        threadId,
+        projectId,
+        runId,
+        rootNodeId,
+        taskId: NodeId.make("node:detached-command-seed"),
+        deliveryState: "acknowledged",
+        now,
+      });
+      const child = yield* seedRestartCancelledChild({
+        parentThreadId: threadId,
+        projectId,
+        parentRunId: runId,
+        rootNodeId,
+        name: "detached-command-child",
+        completionWake: "always",
+        continuationPending: false,
+        runStatus: "completed",
+        now,
+      });
+      const parent = yield* orchestrator.getThreadProjection(threadId);
+      const seeded = yield* orchestrator.getThreadProjection(child.childThreadId);
+      const providerThreadId = ProviderThreadId.make("provider-thread:detached-command-child");
+      const providerSessionId = ProviderSessionId.make("provider-session:detached-command-child");
+      sessionsRunningDetachedCommands.add(providerSessionId);
+      yield* (yield* ProviderSessionManager.ProviderSessionManagerV2).open({
+        threadId: child.childThreadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+      });
+      const scope = { threadId: child.childThreadId, occurredAt: now };
+      yield* eventSink.write({
+        commandId: CommandId.make("command:detached-command-child-provider"),
+        events: [
+          {
+            ...scope,
+            id: EventId.make("event:detached-command-child-provider"),
+            type: "provider-thread.updated",
+            payload: {
+              ...parent.providerThreads[0]!,
+              id: providerThreadId,
+              providerSessionId,
+              appThreadId: child.childThreadId,
+              pendingBackgroundTasks: [],
+              updatedAt: now,
+            },
+          },
+          {
+            ...scope,
+            id: EventId.make("event:detached-command-child-thread"),
+            type: "thread.metadata-updated",
+            payload: { ...seeded.thread, activeProviderThreadId: providerThreadId },
+          },
+          {
+            ...scope,
+            id: EventId.make("event:detached-command-child-run"),
+            type: "run.updated",
+            runId: child.childRunId,
+            payload: { ...seeded.runs[0]!, providerThreadId },
+          },
+          {
+            ...scope,
+            id: EventId.make("event:detached-command-child-command"),
+            type: "turn-item.updated",
+            runId: child.childRunId,
+            payload: {
+              id: TurnItemId.make("turn-item:detached-command-child"),
+              threadId: child.childThreadId,
+              runId: child.childRunId,
+              nodeId: null,
+              providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "running",
+              title: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              type: "command_execution",
+              input: "make",
+            },
+          },
+        ],
+      });
+
+      yield* orchestrator.recoverDelegatedTasks;
+      const autoSettle = (key: string) =>
+        orchestrator.dispatch({
+          type: "thread.auto-settle",
+          commandId: CommandId.make(`command:detached-command-child:${key}`),
+          threadId: child.childThreadId,
+          snapshotAt: now,
+        });
+      const refused = yield* autoSettle("running").pipe(Effect.flip);
+      assert.include(String(refused.cause), "still has a running background command");
+      const held = yield* orchestrator.getThreadProjection(child.childThreadId);
+      assert.isNull(held.thread.settledAt);
+      assert.lengthOf(held.providerSessions, 1);
+
+      sessionsRunningDetachedCommands.delete(providerSessionId);
+      yield* autoSettle("ended");
+      const settled = yield* orchestrator.getThreadProjection(child.childThreadId);
+      assert.isNotNull(settled.thread.settledAt);
+      assert.isEmpty(settled.providerSessions);
+    }),
   );
 
   it.effect("holds a restart-cancelled child for its continuation's result", () =>

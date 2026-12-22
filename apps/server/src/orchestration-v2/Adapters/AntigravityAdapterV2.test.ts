@@ -2479,8 +2479,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       );
       // Its exit may never be reported, so it must not pin the session or block worktree switches.
       assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      assert.isTrue(yield* session.hasRunningDetachedCommand!);
       yield* send(commandDone(command));
       yield* until(isCommandCompleted(command));
+      assert.isFalse(yield* session.hasRunningDetachedCommand!);
     }).pipe(Effect.provide(layerSession)),
   );
 
