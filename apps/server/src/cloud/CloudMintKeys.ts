@@ -150,8 +150,9 @@ export class CloudMintKeys extends Context.Service<
       },
     ) => Effect.Effect<RelayProof<A>, EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError>;
     /**
-     * Runs a write of the pinned key or the followed manifest. Discovery that started before it
-     * never persists afterwards, so a relink cannot be undone by an in-flight refresh.
+     * Runs a write of the link: the relay's URL and credential, the pinned key and the followed
+     * manifest. Discovery that started before it never persists afterwards, so a relink cannot be
+     * undone by an in-flight refresh.
      */
     readonly replaceLink: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }
@@ -439,10 +440,20 @@ const make = Effect.gen(function* () {
   // retires the older one, trusted only through its signature, like any other.
   const reportReadiness = Effect.fn("CloudMintKeys.reportReadiness")(
     function* (issuer: string, epoch: number) {
-      const snapshot = yield* readSnapshot;
+      // Read under the link lock, or a relink could pair one relay's URL with another's credential.
+      const link = yield* linkLock.withPermits(1)(
+        Effect.gen(function* () {
+          if ((yield* Ref.get(linkEpoch)) !== epoch) return undefined;
+          return {
+            snapshot: yield* readSnapshot,
+            relayUrl: yield* readSecret(RELAY_URL_SECRET),
+            credential: yield* readSecret(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+          };
+        }),
+      );
+      if (link === undefined) return;
+      const { snapshot, relayUrl, credential } = link;
       const keys = [...(yield* usableKeys(snapshot.set)).keys()];
-      const relayUrl = yield* readSecret(RELAY_URL_SECRET);
-      const credential = yield* readSecret(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
       if (keys.length < 2 || Option.isNone(relayUrl) || Option.isNone(credential)) return;
       const environmentId = yield* environment.getEnvironmentId;
       const answer = yield* HttpClientRequest.post(
