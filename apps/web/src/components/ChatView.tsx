@@ -89,6 +89,7 @@ import {
   useComposerSendHeld,
 } from "./chat/preparingComposerImages";
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
+import { cloudMachineBannerItem, useCloudMachineProgress } from "./chat/useCloudMachineProgress";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -1951,9 +1952,20 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection,
     activityRun: activeActivityRun,
     localPreparing: isLocallyPreparingWorktree,
+    isCloud,
     sendQueuesBehindSetup,
     // Include optimistic sends to retire the row before the server echo.
     userMessages: timelineMessages.filter((message) => message.role === "user"),
+  });
+  const cloudMachineProgress = useCloudMachineProgress({
+    threadRef: activeThreadRef ?? routeThreadRef,
+    isCloud: isCloud && (isServerThread || isSendBusy),
+    firstMessageSentAt:
+      isWorking &&
+      timelineMessages.filter((message) => message.role === "user").length === 1 &&
+      serverVisibleTurnItems.every((row) => row.item.type === "user_message")
+        ? activeWorkStartedAt
+        : null,
   });
   const onCancelWorktreeSetupStable = useStableCallback(() => void cancelWorktreeSetup());
   const [dockedDraftHeroThreadKey, setDockedDraftHeroThreadKey] = useState<string | null>(null);
@@ -3168,7 +3180,13 @@ export default function ChatView(props: ChatViewProps) {
   );
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
   const composerBannerItems = (() => {
-    const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
+    const machineBannerItem =
+      cloudMachineProgress === null || isWorking
+        ? null
+        : cloudMachineBannerItem(cloudMachineProgress);
+    const handoffItems = [threadHandoffBannerItem, machineBannerItem].filter(
+      (item) => item !== null,
+    );
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
       draftDefaultModelSelection ??
@@ -4310,7 +4328,7 @@ export default function ChatView(props: ChatViewProps) {
                       ? (providerStartingRun.providerStarting ?? null)
                       : null
                   }
-                  worktreeSetup={worktreeSetup}
+                  worktreeSetup={worktreeSetup ?? (isWorking ? cloudMachineProgress : null)}
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
                   onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}

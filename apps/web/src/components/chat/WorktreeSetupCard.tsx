@@ -155,16 +155,19 @@ function StageRow({
   setupRunning,
   setupEndedAt,
   scriptName,
+  isMachine,
 }: {
   stage: WorktreeSetupStage;
+  isMachine: boolean;
   setupRunning: boolean;
   setupEndedAt: string | null;
   scriptName: string | null;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const label =
+  const stageLabel =
     stage.id === "setup-script" && scriptName ? scriptName : worktreeSetupStageLabel(stage.id, m);
+  const label = isMachine ? (stage.detail ?? stageLabel) : stageLabel;
   const running = stage.status === "running";
   const trailing =
     stage.status === "pending"
@@ -173,7 +176,15 @@ function StageRow({
         ? (stage.detail ?? gt({ context: "worktree setup stage status" })`skipped`)
         : stage.id === "checkout" && running && stage.percent !== null
           ? `${stage.percent}%`
-          : stage.detail;
+          : isMachine
+            ? null
+            : stage.detail;
+  // "Using a machine that is already running" takes no time worth reading.
+  const isInstant =
+    isMachine &&
+    stage.startedAt !== null &&
+    stage.endedAt !== null &&
+    Date.parse(stage.endedAt) - Date.parse(stage.startedAt) < 1_000;
   return (
     <WorkLogRow
       data-worktree-setup-stage={stage.id}
@@ -202,7 +213,7 @@ function StageRow({
               {trailing}
             </span>
           ) : null}
-          {stage.status !== "skipped" && stage.status !== "pending" ? (
+          {stage.status !== "skipped" && stage.status !== "pending" && !isInstant ? (
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums empty:hidden">
               <Elapsed
                 startedAt={stage.startedAt}
@@ -345,6 +356,7 @@ export function WorktreeSetupCard({
   const checkingProject = snapshot.stages.some(
     (stage) => stage.id === "check-project" && stage.status === "running",
   );
+  const isMachine = snapshot.purpose === "machine";
   const [detailsOpen, setDetailsOpen] = useState(false);
   const setupStage = snapshot.stages.find((stage) => stage.id === "setup-script");
   const showTerminal = onOpenTerminal && setupStage && setupStage.status !== "pending";
@@ -356,7 +368,10 @@ export function WorktreeSetupCard({
       (setupStage.status === "running" && setupStage.tail.length > 0));
 
   return (
-    <section aria-label={gt`Worktree setup`} data-worktree-setup-phase={snapshot.phase}>
+    <section
+      aria-label={isMachine ? gt`Cloud machine` : gt`Worktree setup`}
+      data-worktree-setup-phase={snapshot.phase}
+    >
       {showHeader ? <SetupHeaderRow snapshot={snapshot} /> : null}
       {collapsed ? (
         <CollapsedSummaryRow snapshot={snapshot} />
@@ -369,6 +384,7 @@ export function WorktreeSetupCard({
                 setupRunning={running}
                 setupEndedAt={snapshot.endedAt}
                 scriptName={snapshot.setupScript?.name ?? null}
+                isMachine={isMachine}
               />
               {stage.id === "setup-script" && showTail ? (
                 <OutputTail lines={stage.tail} failed={stage.status === "failed"} />
@@ -382,36 +398,38 @@ export function WorktreeSetupCard({
         <p className="mt-1 ml-8 text-xs text-muted-foreground">{snapshot.error}</p>
       ) : null}
 
-      <div className="mt-0.5 ml-[calc(--spacing(6)+2px-(--spacing(2)-1px))] flex flex-wrap items-center gap-0.5">
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost-muted"
-          aria-expanded={detailsOpen}
-          onClick={() => setDetailsOpen((open) => !open)}
-        >
-          {detailsOpen ? <ChevronDownIcon aria-hidden /> : <ChevronRightIcon aria-hidden />}
-          <T>Details</T>
-        </Button>
-        {showTerminal ? (
-          <Button type="button" size="xs" variant="ghost-muted" onClick={onOpenTerminal}>
-            <TerminalIcon aria-hidden />
-            <T>Open terminal</T>
+      {isMachine ? null : (
+        <div className="mt-0.5 ml-[calc(--spacing(6)+2px-(--spacing(2)-1px))] flex flex-wrap items-center gap-0.5">
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost-muted"
+            aria-expanded={detailsOpen}
+            onClick={() => setDetailsOpen((open) => !open)}
+          >
+            {detailsOpen ? <ChevronDownIcon aria-hidden /> : <ChevronRightIcon aria-hidden />}
+            <T>Details</T>
           </Button>
-        ) : null}
-        {onWorkLocally && !checkingProject ? (
-          <Button type="button" size="xs" variant="ghost-muted" onClick={onWorkLocally}>
-            <LaptopIcon aria-hidden />
-            <T>Work locally</T>
-          </Button>
-        ) : null}
-        {onCancel && running && !checkingProject ? (
-          <Button type="button" size="xs" variant="ghost-muted" onClick={onCancel}>
-            <XIcon aria-hidden />
-            <T>Cancel</T>
-          </Button>
-        ) : null}
-      </div>
+          {showTerminal ? (
+            <Button type="button" size="xs" variant="ghost-muted" onClick={onOpenTerminal}>
+              <TerminalIcon aria-hidden />
+              <T>Open terminal</T>
+            </Button>
+          ) : null}
+          {onWorkLocally && !checkingProject ? (
+            <Button type="button" size="xs" variant="ghost-muted" onClick={onWorkLocally}>
+              <LaptopIcon aria-hidden />
+              <T>Work locally</T>
+            </Button>
+          ) : null}
+          {onCancel && running && !checkingProject ? (
+            <Button type="button" size="xs" variant="ghost-muted" onClick={onCancel}>
+              <XIcon aria-hidden />
+              <T>Cancel</T>
+            </Button>
+          ) : null}
+        </div>
+      )}
       {detailsOpen ? (
         <>
           <SetupDetails

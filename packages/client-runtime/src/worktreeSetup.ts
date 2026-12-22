@@ -15,6 +15,10 @@ export function resolveVisibleWorktreeSetup(input: {
       ? input.live
       : input.recorded;
   if (!snapshot) return null;
+  if (snapshot.purpose === "machine") {
+    // A failure is left to the message or folder that waited, which reports it in the same words.
+    return snapshot.phase === "running" && !worktreeSetupAgentStarted(snapshot) ? snapshot : null;
+  }
   if (snapshot.phase === "running") return snapshot;
   const sentAt = new Map(input.userMessages.map((message) => [message.id, message.createdAt]));
   for (const run of input.runs) {

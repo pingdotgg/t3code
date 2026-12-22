@@ -20,6 +20,8 @@ export const WorktreeSetupStageId = Schema.Literals([
   "submodules",
   "setup-script",
   "agent",
+  "machine",
+  "restore",
 ]);
 export type WorktreeSetupStageId = typeof WorktreeSetupStageId.Type;
 
@@ -67,6 +69,11 @@ export const WorktreeSetupSnapshot = Schema.Struct({
   sequence: NonNegativeInt,
   // Orders snapshots only within one attempt; sequences can restart across attempts.
   attemptId: Schema.optionalKey(TrimmedNonEmptyString),
+  /**
+   * A thread waiting for its cloud machine, on any message, rather than for a new worktree. Each
+   * stage's `detail` then says in a sentence what is happening, in place of the stage's label.
+   */
+  purpose: Schema.optionalKey(Schema.Literal("machine")),
 });
 export type WorktreeSetupSnapshot = typeof WorktreeSetupSnapshot.Type;
 
@@ -74,6 +81,7 @@ export const WorktreeSetupSubscribeInput = Schema.Struct({
   threadId: ThreadId,
   // Older subscribers reject the entire snapshot if it contains an unknown stage.
   includeProjectCheck: Schema.optionalKey(Schema.Boolean),
+  includeMachine: Schema.optionalKey(Schema.Boolean),
 });
 export type WorktreeSetupSubscribeInput = typeof WorktreeSetupSubscribeInput.Type;
 
@@ -124,5 +132,9 @@ export function worktreeSetupStageLabel(id: WorktreeSetupStageId): string {
       return "Run setup script";
     case "agent":
       return "Start agent";
+    case "machine":
+      return "Get a machine ready";
+    case "restore":
+      return "Bring back your files";
   }
 }

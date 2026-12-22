@@ -47,6 +47,7 @@ export function worktreeSetupCardMode(
 export function resolveWorktreeSetupAnchorIndex(
   feed: ReadonlyArray<ThreadFeedEntry>,
   handedOffSnapshot: WorktreeSetupSnapshot | null,
+  isCloud = false,
 ): number {
   const userEntries = feed.flatMap((entry, index) =>
     entry.type === "message" && entry.message.role === "user"
@@ -61,5 +62,6 @@ export function resolveWorktreeSetupAnchorIndex(
     : -1;
   return lateTurn > 0
     ? (userEntries[lateTurn + 1]?.index ?? feed.length) - 1
-    : (userEntries[0]?.index ?? -1);
+    : // A worktree is made for the first prompt; a cloud machine can start for any later one.
+      ((isCloud ? userEntries.at(-1) : userEntries[0])?.index ?? -1);
 }

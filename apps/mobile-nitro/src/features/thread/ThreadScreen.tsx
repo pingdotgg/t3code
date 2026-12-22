@@ -1,3 +1,4 @@
+import { isCloudEnvironment } from "@t3tools/client-runtime/operations/repositories";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -194,6 +195,7 @@ import {
 } from "./Timeline.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
 import {
+  CloudMachineCard,
   syncWorktreeSetupDetails,
   useWorktreeSetup,
   WorktreePreparingHeader,
@@ -243,7 +245,11 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
 
 type Rows = { [Type in EntryCellType]: TimelineRow } & {
   history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
-  worktreeSetup: { readonly setup: WorktreeSetupCardProps | null; readonly chipCarried: boolean };
+  worktreeSetup: {
+    readonly setup: WorktreeSetupCardProps | null;
+    readonly chipCarried: boolean;
+    readonly isCloud: boolean;
+  };
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
 };
 
@@ -278,7 +284,8 @@ const sameWorktreeSetupRow = (
 ) =>
   left.data.setup?.snapshot === right.data.setup?.snapshot &&
   left.data.setup?.turnStarted === right.data.setup?.turnStarted &&
-  left.data.chipCarried === right.data.chipCarried;
+  left.data.chipCarried === right.data.chipCarried &&
+  left.data.isCloud === right.data.isCloud;
 
 const samePendingGuestRow = (
   left: { readonly data: Rows["pendingGuest"] },
@@ -295,7 +302,11 @@ const renderers = {
   ),
   worktreeSetup: ({ item }: { readonly item: { readonly data: Rows["worktreeSetup"] } }) =>
     item.data.setup === null ? (
-      <WorktreePreparingHeader />
+      item.data.isCloud ? (
+        <CloudMachineCard snapshot={null} />
+      ) : (
+        <WorktreePreparingHeader />
+      )
     ) : (
       <WorktreeSetupCard {...item.data.setup} chipCarried={item.data.chipCarried} />
     ),
@@ -1629,6 +1640,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     runs: projection?.runs ?? [],
     userMessages,
   });
+  const isCloud = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    isCloudEnvironment,
+  );
   const setupTurnStarted = latestRun?.startedAt != null;
   const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
     () =>
@@ -1719,6 +1734,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       worktreeSetupProps !== null && worktreeSetupHandedOff(worktreeSetupProps)
         ? worktreeSetupProps.snapshot
         : null,
+      isCloud,
     );
 
     const toRow = (entry: ThreadFeedEntry): ListItem<Rows> => {
@@ -1758,7 +1774,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         listed.push({
           type: "worktreeSetup",
           key: `worktree-setup:${threadId}`,
-          data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined },
+          data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined, isCloud },
         });
       }
     }
@@ -1766,7 +1782,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       listed.push({
         type: "worktreeSetup",
         key: `worktree-setup:${threadId}`,
-        data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined },
+        data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined, isCloud },
       });
     }
     if (pendingEntry !== null && presented.length === 0) {
@@ -1959,6 +1975,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     windowsDrivePaths,
     windowsHost,
     worktreeSetupProps,
+    isCloud,
   ]);
 
   const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);

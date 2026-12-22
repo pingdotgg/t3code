@@ -24,6 +24,7 @@ import { ListSection } from "../../components/ui/ListSection";
 import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { isCloudEnvironment } from "@t3tools/client-runtime/operations/repositories";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
@@ -63,6 +64,7 @@ import { HandoffRequestCard } from "./HandoffRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import {
+  CloudMachineCard,
   WorktreePreparingHeader,
   WorktreeSetupCard,
   WorktreeSetupDetails,
@@ -4669,9 +4671,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     props.worktreeSetup && worktreeSetupHandedOff(props.worktreeSetup)
       ? props.worktreeSetup.snapshot
       : null;
+  const isCloud = useAtomValue(
+    serverEnvironment.configValueAtom(props.environmentId),
+    isCloudEnvironment,
+  );
+  const preparingHeader = isCloud ? (
+    <CloudMachineCard snapshot={null} />
+  ) : (
+    <WorktreePreparingHeader />
+  );
   const setupAnchorIndex =
     props.worktreeSetup || props.preparingWorktree
-      ? resolveWorktreeSetupAnchorIndex(presentedFeed, handedOffSetup)
+      ? resolveWorktreeSetupAnchorIndex(presentedFeed, handedOffSetup, isCloud)
       : -1;
   // As on web, setup still running after the agent took the turn rides on the live Working row.
   const setupFoldRowId =
@@ -5475,7 +5486,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               onOpenDetails={openSetupDetails}
             />
           ) : props.preparingWorktree && info.index === setupAnchorIndex ? (
-            <WorktreePreparingHeader />
+            preparingHeader
           ) : null}
         </ThreadMediaVisibility>
       </MessageImageGalleryScope>
@@ -5612,7 +5623,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                     onOpenDetails={openSetupDetails}
                   />
                 ) : setupAnchorIndex < 0 && props.preparingWorktree ? (
-                  <WorktreePreparingHeader />
+                  preparingHeader
                 ) : null}
                 {props.historyControls ? (
                   <ThreadFeedLoadEarlierControl {...props.historyControls} />

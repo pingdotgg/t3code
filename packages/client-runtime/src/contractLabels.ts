@@ -29,6 +29,8 @@ const WORKTREE_SETUP_STAGE_LABELS: Readonly<Record<string, string>> = {
   "Init submodules": msg("Init submodules"),
   "Run setup script": msg("Run setup script"),
   "Start agent": msg("Start agent"),
+  "Get a machine ready": msg("Get a machine ready"),
+  "Bring back your files": msg("Bring back your files"),
 };
 
 /** @public */

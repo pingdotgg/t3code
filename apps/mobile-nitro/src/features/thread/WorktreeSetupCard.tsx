@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { isCloudEnvironment } from "@t3tools/client-runtime/operations/repositories";
 import {
   type HeldWorktreeSetup,
   resolveVisibleWorktreeSetup,
@@ -6,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/worktree-setup";
 import {
   type EnvironmentId,
+  pendingWorktreeSetupStage,
   type ThreadId,
   WORKTREE_SETUP_STAGE_ORDER,
   type WorktreeSetupSnapshot,
@@ -21,6 +23,7 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -57,10 +60,16 @@ export function useWorktreeSetup(input: {
   } | null>(null);
   const current = held?.key === key ? held.hold : null;
   const live = current?.snapshot ?? null;
+  // Any message can wait for a cloud machine, and so can opening the thread's files.
+  const isCloud = useAtomValue(
+    serverEnvironment.configValueAtom(input.environmentId),
+    isCloudEnvironment,
+  );
   const query = useAtomValue(
     input.environmentId &&
       input.threadId &&
-      (input.preparing ||
+      (isCloud ||
+        input.preparing ||
         live?.phase === "running" ||
         input.retryablePreparation ||
         (!live && input.hasWorktree))
@@ -116,6 +125,8 @@ const stageLabels = {
   submodules: msg("Init submodules"),
   "setup-script": msg("Run setup script"),
   agent: msg("Start agent"),
+  machine: msg("Get a machine ready"),
+  restore: msg("Bring back your files"),
 } as const satisfies Record<WorktreeSetupStage["id"], string>;
 
 const statusLabels = {
@@ -216,6 +227,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
   const { snapshot } = props;
   const theme = useTheme();
   const m = useMessages();
+  if (snapshot.purpose === "machine") return <CloudMachineCard snapshot={snapshot} />;
   const running = snapshot.phase === "running";
   const failed =
     snapshot.phase === "failed" || snapshot.stages.some((stage) => stage.status === "failed");
@@ -278,6 +290,49 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
               compact
             />
           ))}
+      </View>
+    </View>
+  );
+}
+
+/** What a cloud thread waits for, step by step; without a snapshot, until the first one arrives. */
+export function CloudMachineCard(props: { readonly snapshot: WorktreeSetupSnapshot | null }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const stages = props.snapshot?.stages ?? [
+    { ...pendingWorktreeSetupStage("machine"), status: "running" as const },
+  ];
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}>
+      <View
+        layout={{
+          minHeight: 44,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingLeft: 4,
+          paddingRight: 4,
+        }}
+      >
+        <SetupLabel
+          label={m(msg("Getting your cloud machine ready…"))}
+          color={theme.muted}
+          running
+        />
+        <Elapsed startedAt={props.snapshot?.startedAt ?? null} endedAt={null} live />
+      </View>
+      <View layout={{ height: 1 }} style={{ background: theme.border }} />
+      <View layout={{ paddingTop: 4, paddingBottom: 8 }}>
+        {stages.map((stage) => (
+          <StageRow
+            key={stage.id}
+            stage={stage}
+            scriptName={null}
+            setupEndedAt={null}
+            compact
+            isMachine
+          />
+        ))}
       </View>
     </View>
   );
@@ -469,14 +524,17 @@ function StageRow(props: {
   readonly scriptName: string | null;
   readonly setupEndedAt: string | null;
   readonly compact?: boolean;
+  /** The detail is a sentence that takes the label's place. */
+  readonly isMachine?: boolean;
 }) {
-  const { stage, scriptName, setupEndedAt, compact = false } = props;
+  const { stage, scriptName, setupEndedAt, compact = false, isMachine = false } = props;
   const theme = useTheme();
   const m = useMessages();
-  const label =
+  const stageLabel =
     stage.id === "setup-script"
       ? (scriptName ?? m(stageLabels[stage.id]))
       : m(stageLabels[stage.id]);
+  const label = isMachine ? (stage.detail ?? stageLabel) : stageLabel;
   const detail =
     stage.status === "pending"
       ? null
@@ -484,7 +542,9 @@ function StageRow(props: {
         ? (stage.detail ?? m(statusLabels.skipped))
         : stage.id === "checkout" && stage.status === "running" && stage.percent !== null
           ? `${stage.percent}%`
-          : stage.detail;
+          : isMachine
+            ? null
+            : stage.detail;
 
   return (
     <View

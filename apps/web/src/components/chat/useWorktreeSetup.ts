@@ -40,6 +40,8 @@ export function useWorktreeSetup(input: {
   readonly serverProjection: ThreadStructure | null;
   readonly activityRun: Thread["latestRun"] | null;
   readonly localPreparing: boolean;
+  /** Its runs prepare a machine, which useCloudMachineProgress shows, and never a worktree. */
+  readonly isCloud: boolean;
   readonly sendQueuesBehindSetup: boolean;
   readonly userMessages: ReadonlyArray<{ readonly id: string; readonly createdAt: string }>;
 }) {
@@ -51,6 +53,7 @@ export function useWorktreeSetup(input: {
     serverProjection,
     activityRun,
     localPreparing,
+    isCloud,
     sendQueuesBehindSetup,
     userMessages,
   } = input;
@@ -92,7 +95,12 @@ export function useWorktreeSetup(input: {
         })
       : null,
   );
-  const latestSnapshot = snapshotQuery.isSuccess ? snapshotQuery.data : undefined;
+  // A cloud machine's progress shares this stream; useCloudMachineProgress shows it.
+  const latestSnapshot = snapshotQuery.isSuccess
+    ? snapshotQuery.data?.purpose === "machine"
+      ? null
+      : snapshotQuery.data
+    : undefined;
   const [heldFor, setHeldFor] = useState<{
     readonly routeThreadRef: ScopedThreadRef;
     readonly latestSnapshot: WorktreeSetupSnapshot | null | undefined;
@@ -110,7 +118,7 @@ export function useWorktreeSetup(input: {
   const { snapshot: liveSnapshot, isPreparingWorktree } = resolveWorktreeSetupProgress({
     threadId: target.threadId,
     localPreparing,
-    runStatus: activityRun?.status,
+    runStatus: isCloud ? undefined : activityRun?.status,
     latest: latestSnapshot,
     held: heldSnapshot,
   });

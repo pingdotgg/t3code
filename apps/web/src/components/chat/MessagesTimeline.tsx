@@ -1576,6 +1576,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     backgroundWorktreeSetup,
     awaitingUser: awaitingUser !== null,
     isPreparingWorktree,
+    isPreparingMachine: worktreeSetup?.purpose === "machine" && worktreeSetup.phase === "running",
     providerStartingLabel,
     providerStarting,
     latestRunId: latestRun?.runId ?? null,

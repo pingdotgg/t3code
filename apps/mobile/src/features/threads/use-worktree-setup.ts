@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { isCloudEnvironment } from "@t3tools/client-runtime/operations/repositories";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   resolveVisibleWorktreeSetup,
@@ -5,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/worktree-setup";
 import { useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { vcsEnvironment } from "../../state/vcs";
 import { resolveWorktreeSetupSnapshot } from "./worktree-setup-state";
 
@@ -21,10 +24,16 @@ export function useWorktreeSetup(input: {
   const [held, setHeld] = useState<{ key: string; hold: HeldWorktreeSetup } | null>(null);
   const current = held?.key === key ? held.hold : null;
   const live = current?.snapshot ?? null;
+  // Any message can wait for a cloud machine, and so can opening the thread's files.
+  const isCloud = useAtomValue(
+    serverEnvironment.configValueAtom(input.environmentId),
+    isCloudEnvironment,
+  );
   const query = useEnvironmentQuery(
     input.environmentId &&
       input.threadId &&
-      (input.preparing ||
+      (isCloud ||
+        input.preparing ||
         live?.phase === "running" ||
         input.retryablePreparation ||
         (!live && input.hasWorktree))

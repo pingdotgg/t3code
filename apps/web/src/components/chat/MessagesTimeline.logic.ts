@@ -2898,7 +2898,9 @@ export function deriveMessagesTimelineRows(
         ? [{ index, sentAt: row.createdAt }]
         : [],
     );
-    const firstUserRowIndex = userRows[0]?.index ?? -1;
+    // A worktree is made for the first message; a cloud machine can start for any later one.
+    const setupUserRowIndex =
+      (input.worktreeSetup.purpose === "machine" ? userRows.at(-1) : userRows[0])?.index ?? -1;
     const workingRowIndex = setupOwnsWorkingSlot
       ? nextRows.findIndex((row) => row.kind === "working")
       : -1;
@@ -2914,7 +2916,7 @@ export function deriveMessagesTimelineRows(
     } else if (workingRowIndex >= 0) {
       nextRows.splice(workingRowIndex + 1, 0, setupRow);
     } else {
-      const insertAt = firstUserRowIndex >= 0 ? firstUserRowIndex + 1 : nextRows.length;
+      const insertAt = setupUserRowIndex >= 0 ? setupUserRowIndex + 1 : nextRows.length;
       nextRows.splice(
         insertAt,
         0,

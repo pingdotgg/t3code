@@ -3,6 +3,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 
 import { Button } from "../../components/ui/Button";
 import {
+  pendingWorktreeSetupStage,
   WORKTREE_SETUP_STAGE_ORDER,
   type WorktreeSetupSnapshot,
   type WorktreeSetupStage,
@@ -65,6 +66,8 @@ const stageLabels = {
   submodules: msg("Init submodules"),
   "setup-script": msg("Run setup script"),
   agent: msg("Start agent"),
+  machine: msg("Get a machine ready"),
+  restore: msg("Bring back your files"),
 } as const satisfies Record<WorktreeSetupStage["id"], string>;
 
 const icons: Record<WorktreeSetupStage["status"], AppSymbolName> = {
@@ -97,6 +100,7 @@ export function WorktreeSetupCard(
 function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsControl) {
   const { snapshot, detailsOpen } = props;
   const gt = useGT();
+  if (snapshot.purpose === "machine") return <CloudMachineCard snapshot={snapshot} />;
   const running = snapshot.phase === "running";
   const failed =
     snapshot.phase === "failed" || snapshot.stages.some((stage) => stage.status === "failed");
@@ -150,6 +154,38 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsCon
               animate={!detailsOpen}
             />
           ))}
+      </View>
+    </View>
+  );
+}
+
+/** What a cloud thread waits for, step by step; without a snapshot, until the first one arrives. */
+export function CloudMachineCard({
+  snapshot,
+}: {
+  readonly snapshot: WorktreeSetupSnapshot | null;
+}) {
+  const gt = useGT();
+  const stages = snapshot?.stages ?? [
+    { ...pendingWorktreeSetupStage("machine"), status: "running" as const },
+  ];
+  return (
+    <View accessibilityLabel={gt`Cloud machine`} className="py-1">
+      <View className="min-h-11 flex-row items-center gap-2 border-b border-border px-1">
+        <HeaderLabel label={gt`Getting your cloud machine ready…`} active />
+        <Elapsed startedAt={snapshot?.startedAt ?? null} endedAt={null} live />
+      </View>
+      <View className="pt-1 pb-2">
+        {stages.map((stage) => (
+          <StageRow
+            key={stage.id}
+            stage={stage}
+            scriptName={null}
+            setupEndedAt={null}
+            compact
+            isMachine
+          />
+        ))}
       </View>
     </View>
   );
@@ -357,8 +393,11 @@ function StageRow({
   setupEndedAt,
   compact = false,
   animate = true,
+  isMachine = false,
 }: {
   stage: WorktreeSetupStage;
+  /** The detail is a sentence that takes the label's place. */
+  isMachine?: boolean;
   scriptName: string | null;
   setupEndedAt: string | null;
   compact?: boolean;
@@ -366,10 +405,11 @@ function StageRow({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const label =
+  const stageLabel =
     stage.id === "setup-script"
       ? (scriptName ?? m(stageLabels[stage.id]))
       : m(stageLabels[stage.id]);
+  const label = isMachine ? (stage.detail ?? stageLabel) : stageLabel;
   const detail =
     stage.status === "pending"
       ? null
@@ -377,7 +417,9 @@ function StageRow({
         ? (stage.detail ?? m(statusLabels.skipped))
         : stage.id === "checkout" && stage.status === "running" && stage.percent !== null
           ? `${stage.percent}%`
-          : stage.detail;
+          : isMachine
+            ? null
+            : stage.detail;
   return (
     <View
       accessibilityLabel={gt`${{ label }}, ${{ status: m(statusLabels[stage.status]) }}`}
