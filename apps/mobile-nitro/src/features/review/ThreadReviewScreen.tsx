@@ -60,8 +60,8 @@ import {
 import { type ReviewDiffHandle, ReviewDiffView } from "./ReviewDiffView.tsx";
 import {
   applyReviewDiffMetadata,
-  buildReviewParsedDiff,
   buildReviewSectionItems,
+  getCachedReviewParsedDiff,
   getReadyReviewCheckpoints,
   getReviewSectionIdForCheckpoint,
   type ReviewGitSectionKind,
@@ -208,13 +208,19 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const diffText = section?.diff;
   const files = section?.files;
   const truncated = section?.truncated;
+  const source = section?.source;
   const parsed = useMemo(
     () =>
-      applyReviewDiffMetadata(buildReviewParsedDiff(diffText, sectionKey, m), {
-        ...(files === undefined ? {} : { files }),
-        ...(truncated === undefined ? {} : { truncated }),
-      }),
-    [diffText, files, truncated, sectionKey, m],
+      applyReviewDiffMetadata(
+        getCachedReviewParsedDiff(diffText, sectionKey, m, locale),
+        {
+          ...(files === undefined ? {} : { files }),
+          ...(truncated === undefined ? {} : { truncated }),
+          ...(source === undefined ? {} : { source }),
+        },
+        m,
+      ),
+    [diffText, files, truncated, source, sectionKey, m, locale],
   );
   const pending = useAtomValue(pendingReviewCommentsAtom(threadRef));
   const sectionId = section?.id;

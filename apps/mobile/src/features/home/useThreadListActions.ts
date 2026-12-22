@@ -376,9 +376,6 @@ export function useThreadListActions(): {
             return true;
           }
           case "snooze": {
-            if (Date.parse(step.snoozedUntil) <= Date.now()) {
-              return action === "Snoozed" ? unsnoozeThread(thread) : true;
-            }
             const failureTitle =
               action === "Snoozed"
                 ? m(msg("Could not restore snooze"))
@@ -386,15 +383,16 @@ export function useThreadListActions(): {
                   ? m(msg("Could not undo unpin"))
                   : m(msg("Could not undo settle"));
             if (!checkThreadOperationPermission(m, thread, failureTitle, true)) return false;
-            const result = await snoozeMutation({
-              environmentId: thread.environmentId,
-              input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
-            });
+            const result = await ThreadUndo.restoreSnooze(plan, step, () =>
+              snoozeMutation({
+                environmentId: thread.environmentId,
+                input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
+              }),
+            );
+            if (result === "wake") return unsnoozeThread(thread);
+            if (result === "skip") return true;
             if (result._tag === "Failure") {
               const error = Cause.squash(result.cause);
-              if (ThreadUndo.isExpiredSnoozeRestoreFailure(error, step.snoozedUntil)) {
-                return action === "Snoozed" ? unsnoozeThread(thread) : true;
-              }
               Dialog.alert(
                 m(msg("Could not restore snooze")),
                 error instanceof Error
