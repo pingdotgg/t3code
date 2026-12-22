@@ -117,6 +117,7 @@ import { RecentSearchList } from "../home/RecentSearchList";
 import { useRememberThreadSearch } from "../home/useThreadSearchHistory";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useThreadListSelection } from "./ThreadListSelectionBar";
+import { planNextUnsettledThread } from "./next-thread";
 
 type SidebarListItem =
   | ThreadListRowItem
@@ -408,6 +409,51 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const visibleThreads = threadListItems.flatMap((item) =>
     item.type === "list-thread" ? [item.item.thread] : [],
   );
+  // Settling the thread on screen moves on to the next unsettled one, as on web.
+  const advancePastSettledOpenThread = (
+    current: EnvironmentThreadShell,
+    exclude: ReadonlyArray<EnvironmentThreadShell>,
+  ) => {
+    const next = planNextUnsettledThread({
+      threads: visibleThreads,
+      current,
+      now: new Date().toISOString(),
+      wrap: true,
+      exclude,
+    });
+    if (next === null) return;
+    props.onSelectThread(next);
+    openSwipeableRef.current?.close();
+  };
+  const settleThreadAndAdvance = async (thread: EnvironmentThreadShell) => {
+    const wasOpen =
+      !activeNewTask && scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey;
+    const settled = await settleThread(thread);
+    if (settled && wasOpen) advancePastSettledOpenThread(thread, []);
+    return settled;
+  };
+  const settleThreadsAndAdvance = async (
+    threadsToSettle: ReadonlyArray<EnvironmentThreadShell>,
+  ) => {
+    const openThread = activeNewTask
+      ? undefined
+      : visibleThreads.find(
+          (thread) => scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey,
+        );
+    const settledCount = await threadListActions.settleThreads(threadsToSettle);
+    if (
+      settledCount > 0 &&
+      openThread !== undefined &&
+      threadsToSettle.some(
+        (thread) =>
+          thread.environmentId === openThread.environmentId && thread.id === openThread.id,
+      )
+    ) {
+      advancePastSettledOpenThread(openThread, threadsToSettle);
+    }
+    return settledCount;
+  };
+  const selectionActions = { ...threadListActions, settleThreads: settleThreadsAndAdvance };
   const { selectionMode, selectedThreadKeys, startSelection, toggleSelection, selectionBar } =
     useThreadListSelection({
       selection: effectiveSelection,
@@ -419,7 +465,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       rowPermissionsByEnvironmentId,
       resolvedSnoozePresets,
       queuedThreadKeys,
-      actions: threadListActions,
+      actions: selectionActions,
       onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
     });
   const baseListItems: readonly Exclude<SidebarListItem, ThreadListShelfSpacerItem>[] =
@@ -660,7 +706,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             canShareWithGuest={rowPermissions.canShareWithGuest}
             canMoveThreads={rowPermissions.canMoveThreads}
             settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
-            onSettleThread={settleThread}
+            onSettleThread={settleThreadAndAdvance}
             snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
             snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}
             pinningSupported={pinningEnvironmentIds.has(thread.environmentId)}

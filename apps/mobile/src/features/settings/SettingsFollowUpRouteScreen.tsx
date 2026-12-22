@@ -54,6 +54,9 @@ export function SettingsFollowUpRouteScreen() {
   const resizeImageAttachments = AsyncResult.isSuccess(preferencesResult)
     ? resizeImageAttachmentsFromPreferences(preferencesResult.value)
     : true;
+  const advanceToNextThreadAfterSend = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.advanceToNextThreadAfterSend === true
+    : false;
 
   const content = (
     <ScrollView
@@ -87,6 +90,17 @@ export function SettingsFollowUpRouteScreen() {
           </T>
         </Text>
       </View>
+      <SettingsSection title={gt`After sending`}>
+        <SettingsSwitchRow
+          label={gt`Move to next thread`}
+          subtitle={gt`Open the next unsettled thread after you send a message.`}
+          value={advanceToNextThreadAfterSend}
+          disabled={!preferencesReady}
+          onValueChange={(value) => {
+            void savePreferences({ advanceToNextThreadAfterSend: value });
+          }}
+        />
+      </SettingsSection>
       <SettingsSection title={gt`Opening threads`}>
         <SettingsSwitchRow
           label={gt`Open threads at your last message`}
