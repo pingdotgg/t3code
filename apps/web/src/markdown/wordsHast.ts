@@ -20,7 +20,11 @@ import {
 } from "@t3tools/shared/markdownGithubAlerts";
 import { parseUrl } from "@t3tools/shared/url";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  absoluteFilePathMatches,
+  linkAttributeListEnd,
+  literalFileLinkLabel,
+} from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -62,6 +66,8 @@ export interface MarkdownExtensions {
   readonly mediaPage?: { readonly provider: string; readonly url: string };
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
+  /** Leave out the `{: … }` attribute list a host hides after a link or image. */
+  readonly linkAttributeLists?: boolean;
   /**
    * Chunked Markdown footnote rendering mode:
    * - `"omit"` hides the per-chunk `<section data-footnotes>`.
@@ -990,6 +996,25 @@ function expandChildren(children: ElementContent[]) {
   };
 }
 
+/**
+ * Leaves out the attribute list written directly after the inline link or image at `index`, as
+ * Bitbucket does. `source` is the Markdown the tree's positions point into.
+ */
+export function dropLinkAttributeList(
+  children: ReadonlyArray<Root["children"][number]>,
+  index: number,
+  source: string,
+) {
+  const next = children[index + 1];
+  if (next?.type !== "text" || !next.value.startsWith("{:")) return;
+  const child = children[index]!;
+  if (child.type !== "element" || (child.tagName !== "a" && child.tagName !== "img")) return;
+  const end = child.position?.end.offset;
+  // Raw HTML, autolinks and reference links end otherwise; an escaped `\{` is not a list.
+  if (end === undefined || source[end - 1] !== ")" || source[end] !== "{") return;
+  next.value = next.value.slice(linkAttributeListEnd(next.value, 0));
+}
+
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
   let loose: boolean | undefined;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
@@ -1010,6 +1035,9 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       continue;
     }
     if (child.type !== "element") continue;
+    if (walk.options.extensions.linkAttributeLists) {
+      dropLinkAttributeList(children, index, walk.source);
+    }
     // Words gives what it generates a source position; raw HTML that copies its attributes has none.
     if (child.properties.dataDirective !== undefined && child.position) {
       children[index] = codexDirective(child, walk, inLink);

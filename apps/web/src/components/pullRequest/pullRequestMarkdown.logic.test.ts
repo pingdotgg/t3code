@@ -210,6 +210,17 @@ describe("pullRequestCommentPreview", () => {
     ["Timeout is 10<sup>-3</sup> s; store H<sub>2</sub>O.", "Timeout is 10⁻³ s; store H₂O."],
     ["See note<sup>[2](#n2)</sup> and Q<sup>th</sup>.", "See note2 and Qth."],
     ["- [x] Ran the tests\n- [ ] Update the docs", "[x] Ran the tests [ ] Update the docs"],
+    [
+      "[https://a.co](https://a.co){: data-inline-card='' } done ![x](https://a.co/i.png){: data-layout='center' } after",
+      "https://a.co done x after",
+      "bitbucket",
+    ],
+    [
+      "`[a](b){: x }` text {: note } [a](b)\\{: y } <https://a.co>{: z }",
+      "[a](b){: x } text {: note } a{: y } https://a.co{: z }",
+      "bitbucket",
+    ],
+    ["[a](https://a.co){: x } done", "a{: x } done"],
   ])("extracts readable text from %s", (body, expected, provider = "github") => {
     expect(pullRequestCommentPreview(body, provider)).toBe(expected);
   });

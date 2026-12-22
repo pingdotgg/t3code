@@ -1,5 +1,6 @@
 import { githubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import type { ReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
+import { linkAttributeLists } from "@t3tools/shared/markdownLinks";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -31,21 +32,25 @@ const UNLINKED_TYPES = new Set([
 ]);
 
 /**
- * Rewrites the references `autolinks` finds in the markdown's prose as markdown links, and GitHub's
- * `:alias:` emoji as the emoji, because the native renderer takes markdown text. Text is searched
- * as written, escapes included. The result drops a leading BOM, which the native parser would read
- * as text. `sourceOffset` maps an offset in the result back to `markdown`.
+ * Rewrites the host's references as links, `:alias:` emoji as the emoji, and with `attributeLists`
+ * drops the `{: … }` a host hides after a link or image, which needs no parse. Text is searched
+ * as written. The result has no leading BOM; `sourceOffset` maps its offsets back to `markdown`.
  */
 export function nativePullRequestMarkdown(
   markdown: string,
   autolinks: ReferenceAutolinker | null,
   githubEmoji: boolean,
+  attributeLists = false,
 ): { readonly markdown: string; readonly sourceOffset: (offset: number) => number } {
   const [bom, source] = splitLeadingBom(markdown);
   const unchanged = { markdown: source, sourceOffset: (offset: number) => bom.length + offset };
   const mayLink = autolinks !== null && (autolinks.candidate?.test(source) ?? true);
-  if (!mayLink && !(githubEmoji && /:[^:\s]+:/u.test(source))) return unchanged;
-  const edits: { start: number; end: number; value: string }[] = [];
+  const hidden = attributeLists
+    ? linkAttributeLists(source).map((list) => ({ ...list, value: "" }))
+    : [];
+  const parses = mayLink || (githubEmoji && /:[^:\s]+:/u.test(source));
+  if (!parses && hidden.length === 0) return unchanged;
+  let edits: { start: number; end: number; value: string }[] = [];
   const visit = (node: MarkdownNode, inLink: boolean) => {
     // Only a bracketed label is prose; an autolink's text is its destination.
     const labelled = source[node.position?.start.offset ?? -1] === "[";
@@ -95,7 +100,15 @@ export function nativePullRequestMarkdown(
       }
     }
   };
-  visit(parser.parse(markdown), false);
+  if (parses) visit(parser.parse(markdown), false);
+  if (hidden.length > 0) {
+    // A hidden list wins over an alias or reference found inside it.
+    const found = edits;
+    edits = [];
+    for (const edit of [...hidden, ...found].sort((left, right) => left.start - right.start)) {
+      if (edit.start >= (edits.at(-1)?.end ?? 0)) edits.push(edit);
+    }
+  }
   if (edits.length === 0) return unchanged;
   let rewritten = "";
   let cursor = 0;

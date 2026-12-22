@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import {
   expandGithubEmojiAliases,
+  hostDisplaySegments,
   makePullRequestMediaKindAtom,
   splitPullRequestBody,
   type PullRequestBodySegment,
@@ -339,9 +340,14 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   );
 
   const expanded = useMemo(() => expandGithubEmojiAliases(props.text), [props.text]);
+  const provider = changeRequest?.provider;
   const segments = useMemo(
-    () => splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, resolveUrl),
-    [expanded, resolveUrl],
+    () =>
+      hostDisplaySegments(
+        splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, resolveUrl),
+        provider,
+      ),
+    [expanded, resolveUrl, provider],
   );
   const gallery = useMemo(() => collectGalleryItems(segments, location), [segments, location]);
 

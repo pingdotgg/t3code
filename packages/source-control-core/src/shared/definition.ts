@@ -375,6 +375,8 @@ export interface SourceControlDefinition {
   readonly hardLineBreaks?: boolean;
   /** True when the host renders GitHub's `:alias:` emoji in change request text. */
   readonly githubEmoji?: boolean;
+  /** True when the host hides a `{: … }` attribute list after a link or image in change request text. */
+  readonly linkAttributeLists?: boolean;
   /**
    * What the host lets a writer add inside a link to choose how it reads, as GitLab's
    * `/-/issues/12+` shows the title. The address does not open until it is removed.

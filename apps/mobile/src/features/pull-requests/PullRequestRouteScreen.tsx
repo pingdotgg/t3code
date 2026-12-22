@@ -1321,6 +1321,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
         commit ? [] : reviewDraft.draft.comments,
         diffHead.sha ?? undefined,
         messages,
+        detail.data?.provider,
       ),
     [
       baseData,
@@ -1331,6 +1332,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       reviewDraft.draft.comments,
       diffHead.sha,
       messages,
+      detail.data?.provider,
     ],
   );
   const viewedIds = data.files

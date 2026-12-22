@@ -1225,6 +1225,40 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
   return hrefs.map(({ href }) => href);
 }
 
+// Python-Markdown's attribute list, which needs a name or value between the braces.
+const LINK_ATTRIBUTE_LIST = /\{: *[^{}\s][^{}\r\n]*\}/y;
+
+/** Where the `{: … }` attribute list starting at `start` ends, or `start` when none starts there. */
+export function linkAttributeListEnd(text: string, start: number): number {
+  LINK_ATTRIBUTE_LIST.lastIndex = start;
+  return LINK_ATTRIBUTE_LIST.test(text) ? LINK_ATTRIBUTE_LIST.lastIndex : start;
+}
+
+/**
+ * The attribute lists written directly after an inline link or image outside code, in order.
+ * Bitbucket's editor stores a pasted link as `[url](url){: data-inline-card='' }`.
+ */
+export function linkAttributeLists(text: string): Array<{ start: number; end: number }> {
+  if (!text.includes("){:")) return [];
+  const lists: Array<{ start: number; end: number }> = [];
+  visitLinkTails(normalizeLoneCarriageReturns(text), (_href, _from, start) => {
+    const end = linkAttributeListEnd(text, start);
+    if (end > start) lists.push({ start, end });
+  });
+  return lists;
+}
+
+/** `text` without the attribute lists `linkAttributeLists` finds. */
+export function withoutLinkAttributeLists(text: string): string {
+  let kept = "";
+  let copied = 0;
+  for (const list of linkAttributeLists(text)) {
+    kept += text.slice(copied, list.start);
+    copied = list.end;
+  }
+  return copied === 0 ? text : kept + text.slice(copied);
+}
+
 export function resolveMarkdownFileLinkTarget(
   href: string | undefined,
   cwd?: string,

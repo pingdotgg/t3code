@@ -87,8 +87,17 @@ export function PullRequestDiffScreen() {
         reviewDraft.draft.comments,
         diffHead.sha ?? undefined,
         m,
+        detail?.provider,
       ),
-    [baseData, staleDiff, reviewThreads, reviewDraft.draft.comments, diffHead.sha, m],
+    [
+      baseData,
+      staleDiff,
+      reviewThreads,
+      reviewDraft.draft.comments,
+      diffHead.sha,
+      m,
+      detail?.provider,
+    ],
   );
   const handle = useRef<ReviewDiffHandle | null>(null);
   const { draftId: replacingDraftId, resetOnReload } = reviewDraftReplacement(

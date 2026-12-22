@@ -38,4 +38,14 @@ describe("nativePullRequestMarkdown", () => {
     const marker = native.markdown.lastIndexOf("[ ]");
     expect(native.sourceOffset(marker)).toBe(text.lastIndexOf("[ ]"));
   });
+
+  it("leaves out the attribute lists a host hides, mapping offsets back", () => {
+    const text =
+      "- [ ] [https://a.co](https://a.co){: data-inline-card='' }\n- [ ] `[a](b){: x }` done";
+    expect(nativePullRequestMarkdown(text, null, false).markdown).toBe(text);
+    const native = nativePullRequestMarkdown(text, null, false, true);
+    expect(native.markdown).toBe("- [ ] [https://a.co](https://a.co)\n- [ ] `[a](b){: x }` done");
+    const marker = native.markdown.lastIndexOf("[ ]");
+    expect(native.sourceOffset(marker)).toBe(text.lastIndexOf("[ ]"));
+  });
 });

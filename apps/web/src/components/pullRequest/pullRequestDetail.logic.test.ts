@@ -1246,6 +1246,27 @@ describe("pullRequestLinkSubject", () => {
     ).toMatchObject({ excerpt: "🎉 تم!", direction: "rtl" });
   });
 
+  it("leaves out the attribute lists Bitbucket hides in a linked comment's excerpt", () => {
+    const url = "https://bitbucket.org/acme/app/pull-requests/7#comment-5";
+    const subject = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c5",
+          kind: "issue-comment",
+          author: null,
+          body: "See [the card](https://a.co){: data-inline-card='' } and `[a](b){: x }`.",
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({ excerpt: "See the card and [a](b){: x }." });
+  });
+
   it("reads a linked comment's direction from its prose, not its inline code", () => {
     const url = "https://github.com/acme/app/pull/7#issuecomment-5";
     const subject = pullRequestLinkSubject(url, {

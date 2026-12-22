@@ -161,6 +161,8 @@ export function pullRequestMarkdownExtensions(
         autolinks: changeRequestReferenceAutolinker(changeRequest),
       },
       githubEmoji: sourceControlClients.get(changeRequest.provider).githubEmoji ?? false,
+      linkAttributeLists:
+        sourceControlClients.get(changeRequest.provider).linkAttributeLists ?? false,
     };
     markdownExtensions.set(key, extensions);
   }
@@ -177,6 +179,10 @@ const PREVIEW_MARKDOWN = {
 const EMOJI_PREVIEW_MARKDOWN = {
   ...PREVIEW_MARKDOWN,
   extensions: { githubEmoji: true },
+};
+const ATTRIBUTE_LIST_PREVIEW_MARKDOWN = {
+  ...PREVIEW_MARKDOWN,
+  extensions: { linkAttributeLists: true },
 };
 
 /** Tags whose text a one-line preview keeps apart from its neighbours. */
@@ -234,8 +240,12 @@ function commentPreviewText(node: Nodes): string {
 }
 
 export function pullRequestCommentPreview(body: string, provider: string): string {
-  const options = sourceControlClients.get(provider).githubEmoji
+  const host = sourceControlClients.get(provider);
+  // No host has both today.
+  const options = host.githubEmoji
     ? EMOJI_PREVIEW_MARKDOWN
-    : PREVIEW_MARKDOWN;
+    : host.linkAttributeLists
+      ? ATTRIBUTE_LIST_PREVIEW_MARKDOWN
+      : PREVIEW_MARKDOWN;
   return commentPreviewText(wordsHast(body, options)).replace(/\s+/gu, " ").trim();
 }

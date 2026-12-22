@@ -4,6 +4,7 @@ import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   resolveMarkdownFileLinkTarget,
+  withoutLinkAttributeLists,
 } from "./markdownLinks.ts";
 
 import {
@@ -197,6 +198,31 @@ describe("extractInlineCodeSpans", () => {
     ["![[`./a/shared.ts`](y) `./c.ts`](i.png) `./b/shared.ts`", ["./b/shared.ts"]],
   ])("skips code spans inside link and image labels in %j", (markdown, spans) => {
     expect(extractInlineCodeSpans(markdown)).toEqual(spans);
+  });
+});
+
+describe("withoutLinkAttributeLists", () => {
+  it.each([
+    [
+      "[https://a.co](https://a.co){: data-inline-card='' } done",
+      "[https://a.co](https://a.co) done",
+    ],
+    ["![x](https://a.co/i.png){: data-layout='center' }\nafter", "![x](https://a.co/i.png)\nafter"],
+    ["[![i](u.png){: a='1' }](h){: b='2' }", "[![i](u.png)](h)"],
+    ['[a](b "t"){: x } [c](<d e>){:y}', '[a](b "t") [c](<d e>)'],
+  ])("leaves out the list after a link or image in %s", (markdown, shown) => {
+    expect(withoutLinkAttributeLists(markdown)).toBe(shown);
+  });
+
+  it.each([
+    "`[a](b){: x }`",
+    "```\n[a](b){: x }\n```",
+    "    [a](b){: x }",
+    "text (aside){: note } and [a](b) {: x }",
+    "[a](b)\\{: x } [a](b){: } [a](b){:\nx }",
+    "[a][b]{: x }\n\n[b]: https://b.co",
+  ])("keeps %s as written", (markdown) => {
+    expect(withoutLinkAttributeLists(markdown)).toBe(markdown);
   });
 });
 

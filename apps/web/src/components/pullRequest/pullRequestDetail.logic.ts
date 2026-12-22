@@ -19,6 +19,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-actions";
 
 import {
+  dropLinkAttributeList,
   isEscapedAlertQuote,
   isMarkdownHardBreak,
   markdownHtmlComments,
@@ -739,8 +740,10 @@ const LINK_EXCERPT_LENGTH = 280;
 /** The words of a markdown body, without markup, HTML tags or images, for a short preview. */
 function markdownExcerpt(
   body: string,
-  githubEmoji: boolean,
+  host: { readonly githubEmoji?: boolean; readonly linkAttributeLists?: boolean } | undefined,
 ): { readonly excerpt: string | null; readonly direction: TextDirection | undefined } {
+  const githubEmoji = host?.githubEmoji ?? false;
+  const attributeLists = host?.linkAttributeLists ?? false;
   const words: string[] = [];
   // The same words with inline code masked to non-letters of equal length, so the direction is
   // read from the prose the excerpt shows and cut off where the excerpt is.
@@ -825,6 +828,7 @@ function markdownExcerpt(
     if (block) pending.push(" ");
     if ("children" in node) {
       for (let index = node.children.length - 1; index >= 0; index--) {
+        if (attributeLists) dropLinkAttributeList(node.children, index, body);
         pending.push({ node: node.children[index]!, inCode: code });
       }
     }
@@ -880,10 +884,7 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
-    ...markdownExcerpt(
-      found.body,
-      sourceControlClients.parseChangeRequestUrl(url)?.definition.githubEmoji ?? false,
-    ),
+    ...markdownExcerpt(found.body, sourceControlClients.parseChangeRequestUrl(url)?.definition),
   };
 }
 
