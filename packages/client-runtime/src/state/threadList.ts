@@ -475,7 +475,7 @@ export function searchThreadList<
   // oxlint-disable-next-line effecttsgo/global-date -- Search recency uses wall-clock time outside an Effect runtime.
   now = Date.now(),
   searchOptions?: ThreadListSearchOptions<T>,
-): { readonly results: T[]; readonly contentMatches: T[] } {
+): { readonly results: ReadonlyArray<T>; readonly contentMatches: ReadonlyArray<T> } {
   const normalizedQuery = foldSearchQuery(query);
   if (normalizedQuery.length === 0) return { results: [], contentMatches: [] };
   const rankedTitles = rankSearchItems(threads, (thread, options) =>
@@ -506,27 +506,22 @@ export function searchThreadList<
       thread,
     ]),
   );
-  const byName = new Set(
-    titleMatches.flatMap(({ item, match }) => (match.contextOnly ? [item] : [])),
-  );
   let lead: T | undefined;
   const contentMatches = [...messageMatches].flatMap(([key, { leads }]) => {
     const thread = threadByKey.get(key);
-    if (thread === undefined) return [];
-    // A title that is only a typo away lists the thread too, but its messages hold the word itself.
-    if (leads && byName.size > 0) lead = thread;
-    else if (listed.has(thread)) return [];
-    return [thread];
+    if (leads) lead = thread;
+    return thread && !listed.has(thread) ? [thread] : [];
   });
-  const titled = titleMatches.flatMap(({ item }) => (item === lead ? [] : [item]));
-  if (lead === undefined) return { results: [...titled, ...contentMatches], contentMatches };
-  return {
-    results: [
-      ...insertLead(titled, lead, (thread) => byName.has(thread)),
-      ...contentMatches.filter((thread) => thread !== lead),
-    ],
-    contentMatches,
-  };
+  const rows = [...titleMatches.map(({ item }) => item), ...contentMatches];
+  if (lead === undefined) return { results: rows, contentMatches };
+  const byName = new Set(
+    titleMatches.flatMap(({ item, match }) => (match.contextOnly ? [item] : [])),
+  );
+  const results = insertLead(rows, lead, (thread) => byName.has(thread));
+  // A title one typo away lists the lead too. Moved up for its messages, it shows one.
+  return results !== rows && listed.has(lead)
+    ? { results, contentMatches: [lead, ...contentMatches] }
+    : { results, contentMatches };
 }
 
 /**

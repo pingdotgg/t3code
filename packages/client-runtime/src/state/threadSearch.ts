@@ -462,14 +462,20 @@ export function leadFor(order: ShownOrder, typed: string): string | null {
   return order.query === typed.trim() ? order.lead : null;
 }
 
-/** `rows` with `lead` above the first one matched only by name. The other rows keep their order. */
+/**
+ * `rows` with `lead` directly above the first other one matched only by name, whether or not the
+ * rows hold it already. Never moves it down, and returns `rows` itself when nothing changes.
+ */
 export function insertLead<T>(
   rows: ReadonlyArray<T>,
   lead: T,
   onlyByName: (row: T) => boolean,
 ): ReadonlyArray<T> {
-  const at = rows.findIndex(onlyByName);
-  return at === -1 ? rows : [...rows.slice(0, at), lead, ...rows.slice(at)];
+  const to = rows.findIndex((row) => row !== lead && onlyByName(row));
+  const from = rows.indexOf(lead);
+  if (to === -1 || (from !== -1 && from < to)) return rows;
+  const rest = rows.filter((row) => row !== lead);
+  return [...rest.slice(0, to), lead, ...rest.slice(to)];
 }
 
 /**

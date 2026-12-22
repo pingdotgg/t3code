@@ -178,6 +178,34 @@ describe("searchThreadList", () => {
     });
   });
 
+  it("raises the leading match without dropping it or moving it down", () => {
+    const search = (query: string, projects: Record<string, string>, lead: string) =>
+      searchThreadList(
+        threads.filter((thread) => thread.id in projects),
+        query,
+        new Map([
+          [
+            threadSearchMatchKey({ environmentId: envA, threadId: ThreadId.make(lead) }),
+            { leads: true },
+          ],
+        ]),
+        now,
+        { projectTitleOf: (thread) => projects[thread.id] },
+      ).results.map((thread) => thread.id);
+
+    expect(search("redis", { "thread-1": "redis", "thread-2": "ops" }, "thread-2")).toEqual([
+      "thread-2",
+      "thread-1",
+    ]);
+    // Its own project name is a typo away and nothing else matches.
+    expect(search("redis", { "thread-2": "redist" }, "thread-2")).toEqual(["thread-2"]);
+    // Already above the only thread matched by name.
+    expect(search("providrs", { "thread-2": "ops", "thread-3": "providrs" }, "thread-2")).toEqual([
+      "thread-2",
+      "thread-3",
+    ]);
+  });
+
   it("matches project titles and environment labels when provided", () => {
     const multiEnvThreads = [
       searchThread("thread-local", "Fix auth", "2026-10-20T00:00:00.000Z"),
