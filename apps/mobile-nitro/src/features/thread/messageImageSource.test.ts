@@ -7,7 +7,11 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUri.ts";
-import { buildMessageImageGallery, resolveMessageMedia } from "./messageImageSource.ts";
+import {
+  buildMessageImageGallery,
+  directImageKey,
+  resolveMessageMedia,
+} from "./messageImageSource.ts";
 
 const baseContext = {
   environmentId: EnvironmentId.make("env-1"),
@@ -217,15 +221,19 @@ describe("buildMessageImageGallery", () => {
     expect(gallery.indexByUrl.get("https://example.com/after.png")).toBe(1);
   });
 
-  it("leaves out an image that still waits for a tap", () => {
-    const upload = { alt: "Upload", url: "https://github.com/user-attachments/assets/a" };
-    const other = { alt: "Other", url: "https://example.com/other.png" };
-    const titles = (loaded: boolean) =>
-      buildMessageImageGallery([upload, other], baseContext, () => loaded).items.map(
-        (i) => i.title,
-      );
-    expect(titles(false)).toEqual(["Other"]);
-    expect(titles(true)).toEqual(["Upload", "Other"]);
+  it("shows an upload in the form that has loaded, and leaves out one that waits for a tap", () => {
+    const url = "https://github.com/user-attachments/assets/a";
+    const full = { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd: baseContext.workspaceRoot, url };
+    const free = { ...full, repository: FREE_MEDIA_REPOSITORY };
+    const pages = (loaded?: typeof full) =>
+      buildMessageImageGallery(
+        [{ alt: "Upload", url }],
+        baseContext,
+        (key) => loaded !== undefined && key === directImageKey(url, loaded),
+      ).items;
+    expect(pages()).toEqual([]);
+    expect(pages(free)).toEqual([{ title: "Upload", resource: free }]);
+    expect(pages(full)).toEqual([{ title: "Upload", resource: full }]);
   });
 });
 

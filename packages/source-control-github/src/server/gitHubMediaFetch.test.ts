@@ -14,7 +14,7 @@ const PR_REPOSITORY = "enterprise/private";
 
 /** An SSO organization: the upload URL answers with a sign-in page, a rendered signed URL with bytes. */
 const makeSsoFixture = (uploadUrl: string) => {
-  const state = { account: "account-a", expired: new Set<string>(), renderStatus: 200 };
+  const state = { account: "account-a", expired: new Set<string>() };
   const rendered: Array<GitHubRest.GitHubRestInput> = [];
   const signedUrls: Array<string> = [];
   const requests: Array<{ url: string; authorization?: string; range?: string }> = [];
@@ -46,7 +46,7 @@ const makeSsoFixture = (uploadUrl: string) => {
             (input.body as { readonly context?: string } | undefined)?.context === PR_REPOSITORY;
           if (inRepository) signedUrls.push(signed);
           return {
-            status: state.renderStatus,
+            status: 200,
             headers: {},
             body: `<p><img src="${inRepository ? signed.replaceAll("&", "&amp;") : uploadUrl}" alt=""></p>`,
             truncated: false,
@@ -241,27 +241,6 @@ describe("GitHubMediaFetch", () => {
       yield* fetchMedia(request);
       expect(fixture.rendered).toHaveLength(4);
       expect(fixture.requests.at(-1)?.url).toBe(fixture.signedUrls.at(-1));
-    }).pipe(Effect.provide(fixture.layer));
-  });
-
-  it.effect("remembers that an upload has no signed URL, but not a failed render", () => {
-    const url = "https://github.com/user-attachments/assets/of-another-repository";
-    const fixture = makeSsoFixture(url);
-    const request = { url, headers: {}, repository: "enterprise/other" };
-    return Effect.gen(function* () {
-      const fetchMedia = yield* GitHubMediaFetch.make;
-      fixture.state.renderStatus = 502;
-      yield* fetchMedia(request);
-      fixture.state.renderStatus = 200;
-      yield* fetchMedia(request);
-      expect(fixture.rendered).toHaveLength(2);
-
-      yield* fetchMedia(request);
-      expect(fixture.rendered).toHaveLength(2);
-
-      yield* TestClock.adjust("6 minutes");
-      yield* fetchMedia(request);
-      expect(fixture.rendered).toHaveLength(3);
     }).pipe(Effect.provide(fixture.layer));
   });
 

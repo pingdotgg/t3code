@@ -30,7 +30,7 @@ export type ResolvedMessageMedia =
       readonly title: string;
       readonly alt: string;
       readonly forgeResource?: AssetResource;
-      /** In a chat, what a tap asks for until the image has loaded. It can cost an API request. */
+      /** In a chat, what only a tap asks for: it can cost an API request. */
       readonly tapResource?: AssetResource;
     }
   | {
@@ -219,15 +219,13 @@ export function buildMessageImageGallery(
     if (indexByUrl.has(image.url)) continue;
     const resolved = resolveMessageMedia(image.url, image.alt, context);
     if (resolved.kind === "direct-image") {
-      // What still waits for a tap opens alone, and is no page for the others.
-      const key = directImageKey(resolved.uri, resolved.forgeResource);
-      if (resolved.tapResource && !hasLoaded(key)) continue;
+      const { title, uri, forgeResource, tapResource } = resolved;
+      const tapped = tapResource && hasLoaded(directImageKey(uri, tapResource));
+      const resource = tapped ? tapResource : forgeResource;
+      // What still waits for a tap is no page of the gallery: there it could not load.
+      if (tapResource && !hasLoaded(directImageKey(uri, resource))) continue;
       indexByUrl.set(image.url, items.length);
-      items.push(
-        resolved.forgeResource
-          ? { title: resolved.title, resource: resolved.forgeResource }
-          : { title: resolved.title, url: resolved.uri },
-      );
+      items.push(resource ? { title, resource } : { title, url: uri });
     } else if (resolved.kind === "environment-image") {
       indexByUrl.set(image.url, items.length);
       items.push({ title: resolved.title, resource: resolved.resource });

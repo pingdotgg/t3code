@@ -788,7 +788,6 @@ interface InlineAssetEntry {
   readonly href: string;
   readonly resource: AssetResource;
   readonly srcFragment: string;
-  readonly waits?: boolean;
 }
 
 /**
@@ -831,9 +830,11 @@ function InlineResolvedMarkdown(props: {
     () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
     [props.text, signedByHref],
   );
-  // What waits for a tap in a chat needs its own URL again, also where it stands by itself.
+  // A chat's upload needs its own URL again for a tap, also where the same one stands by itself.
   const ownUrl = (url: string) =>
-    inlineAssets.find((entry) => entry.waits && signedByHref.get(entry.href) === url)?.href ?? url;
+    inlineAssets.find(
+      (entry) => "repository" in entry.resource && signedByHref.get(entry.href) === url,
+    )?.href ?? url;
 
   return (
     <>
@@ -1010,7 +1011,6 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
               href,
               resource: resolved.forgeResource,
               srcFragment: "",
-              waits: resolved.tapResource !== undefined,
             });
           }
           if (resolved.kind === "environment-image" || resolved.kind === "direct-image") {
@@ -1459,10 +1459,15 @@ function DirectMessageImage(props: {
   const theme = useTheme();
   const m = useMessages();
   const thumbnail = useRef<NativeView | null>(null);
-  const forgeAsset = useAssetUrlState(props.environmentId, props.forgeResource ?? null);
-  const resolved = forgeMediaUri(props.uri, props.forgeResource !== undefined, forgeAsset);
+  // In full after a tap, and once that has loaded, also when it is drawn again.
+  const loadedInFull = cachedImageDimensions(directImageKey(props.uri, props.tapResource));
+  const [tapped, setTapped] = useState(loadedInFull && props.uri);
+  const waits = props.tapResource !== undefined && tapped !== props.uri;
+  const forgeResource = waits ? props.forgeResource : (props.tapResource ?? props.forgeResource);
+  const forgeAsset = useAssetUrlState(props.environmentId, forgeResource ?? null);
+  const resolved = forgeMediaUri(props.uri, forgeResource !== undefined, forgeAsset);
   const effectiveUrl = resolved.uri;
-  const cacheKey = directImageKey(props.uri, props.forgeResource);
+  const cacheKey = directImageKey(props.uri, forgeResource);
   if (forgeAsset._tag === "Success" && forgeAsset.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, forgeAsset.imageDimensions);
   }
@@ -1496,9 +1501,13 @@ function DirectMessageImage(props: {
     };
   }, [cacheKey, effectiveUrl, knownDimensions, props.svg]);
 
-  const failed = effectiveUrl !== null && failedUrl === effectiveUrl;
-  if (resolved.unavailable || (failed && !props.tapResource)) {
-    return <ImageUnavailableBox width={props.width} alt={props.alt} />;
+  if (resolved.unavailable || (effectiveUrl !== null && failedUrl === effectiveUrl)) {
+    if (!waits) return <ImageUnavailableBox width={props.width} alt={props.alt} />;
+    return (
+      <Pressable onPress={() => setTapped(props.uri)}>
+        <ImageUnavailableBox width={props.width} alt={props.alt} detail={m(msg("Tap to load."))} />
+      </Pressable>
+    );
   }
 
   const size = displaySize(props.width, knownDimensions);
@@ -1517,35 +1526,35 @@ function DirectMessageImage(props: {
   }
 
   const loader = props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl);
-  const waits = knownDimensions === undefined && props.tapResource;
-  const resource = waits || (resolved.proxied ? props.forgeResource : undefined);
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <Pressable
-        onPress={() =>
+        onPress={() => {
+          if (waits && knownDimensions === undefined) return setTapped(props.uri);
           openImageInPreview(
             props.navigation,
             props.environmentId,
             props.gallery,
             props.sourceUrl,
-            { title: props.title, ...(resource ? { resource } : { uri: effectiveUrl }) },
+            {
+              title: props.title,
+              ...(forgeResource !== undefined && resolved.proxied
+                ? { resource: forgeResource }
+                : { uri: effectiveUrl }),
+            },
             thumbnail.current,
-          )
-        }
+          );
+        }}
       >
-        {failed ? (
-          <ImageUnavailableBox width={props.width} alt="" detail={m(msg("Tap to load."))} />
-        ) : (
-          <Image
-            ref={(view: NativeView | null) => {
-              thumbnail.current = view;
-            }}
-            image={loader}
-            resizeMode="contain"
-            layout={size}
-            style={{ background: theme.codeBackground, cornerRadius: 10 }}
-          />
-        )}
+        <Image
+          ref={(view: NativeView | null) => {
+            thumbnail.current = view;
+          }}
+          image={loader}
+          resizeMode="contain"
+          layout={size}
+          style={{ background: theme.codeBackground, cornerRadius: 10 }}
+        />
       </Pressable>
       <ImageCaption alt={props.alt} />
     </View>
