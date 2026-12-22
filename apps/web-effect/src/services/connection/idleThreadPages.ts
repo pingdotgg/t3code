@@ -1,7 +1,9 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   EnvironmentThreads,
+  movedThreadCopyKeys,
   pendingSubagentRequestsByThread,
   ThreadCommandQueue,
   threadsThatWentIdle,
@@ -27,31 +29,51 @@ import { hiddenThreadTagChanges } from "../ServerConfig.ts";
 
 type Seen = Parameters<typeof threadsThatWentIdle>[0];
 
+interface EnvironmentShells {
+  readonly environmentId: EnvironmentId;
+  readonly snapshot: OrchestrationV2ShellSnapshot;
+  /** The tags the environment's tag filter hides, null while it is off. */
+  readonly hiddenTags: ReadonlyArray<string> | null;
+}
+
 /**
- * The rows the sidebar lists, as client-runtime's navigation thread shells: a thread the
- * environment's tag filter hides is left out too.
+ * The rows the sidebar lists, as client-runtime's liveNavigationThreadShellsAtom: no thread the
+ * tag filter hides, no task shown under a parent another environment lists, and no copy a move
+ * left behind where the thread it continues as is listed.
  */
-const listedThreads = (
-  environmentId: EnvironmentId,
-  snapshot: OrchestrationV2ShellSnapshot,
-  hiddenTags: ReadonlyArray<string> | null,
-) => {
-  const requests = pendingSubagentRequestsByThread(snapshot.threads);
-  const hidden =
-    hiddenTags === null ? null : tagHiddenThreadIds(environmentId, snapshot, hiddenTags);
-  return snapshot.threads
-    .filter(
-      (thread) =>
-        isListedThreadLineage(thread.lineage) && (hidden === null || !hidden.has(thread.id)),
-    )
-    .map((thread) => {
-      const request = requests.get(thread.id);
-      return presentThreadShell(
-        environmentId,
-        thread,
-        request === undefined ? null : request === "user_only_input" ? "user_input" : request,
+const listedThreads = (environments: ReadonlyArray<EnvironmentShells>) => {
+  const unarchived = new Set(
+    environments.flatMap(({ environmentId, snapshot }) =>
+      snapshot.threads.map((thread) => threadKey({ environmentId, threadId: thread.id })),
+    ),
+  );
+  const listed = environments.flatMap(({ environmentId, snapshot, hiddenTags }) => {
+    const requests = pendingSubagentRequestsByThread(snapshot.threads);
+    const hidden =
+      hiddenTags === null ? null : tagHiddenThreadIds(environmentId, snapshot, hiddenTags);
+    return snapshot.threads
+      .filter(
+        (thread) =>
+          isListedThreadLineage(thread.lineage) &&
+          (hidden === null || !hidden.has(thread.id)) &&
+          (thread.delegatedFrom == null || !unarchived.has(threadKey(thread.delegatedFrom))),
+      )
+      .map((thread) => {
+        const request = requests.get(thread.id);
+        return presentThreadShell(
+          environmentId,
+          thread,
+          request === undefined ? null : request === "user_only_input" ? "user_input" : request,
+        );
+      });
+  });
+  const movedCopies = movedThreadCopyKeys(listed);
+  return movedCopies.size === 0
+    ? listed
+    : listed.filter(
+        (thread) =>
+          !movedCopies.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id })),
       );
-    });
 };
 
 /**
@@ -72,22 +94,44 @@ export const startIdleThreadPageSaver = (input: {
 }) => {
   // Outlives a restart of the environment streams, so a change to the list loses no transition.
   const seenByEnvironment = new Map<EnvironmentId, Seen>();
-  const saveIdlePages = (environmentId: EnvironmentId) =>
+  const environmentShells = (environmentId: EnvironmentId) =>
     input.snapshots(environmentId).pipe(
       Stream.filterMap((snapshot) => Result.fromOption(snapshot, () => undefined)),
       Stream.zipLatest(input.hiddenTags(environmentId)),
-      Stream.mapEffect(([snapshot, hiddenTags]) =>
+      Stream.map(([snapshot, hiddenTags]): EnvironmentShells => ({
+        environmentId,
+        snapshot,
+        hiddenTags,
+      })),
+    );
+  // Whether a row is listed can depend on another environment, so every update reads them all.
+  const saveIdlePages = (ids: ReadonlyArray<EnvironmentId>) =>
+    Stream.mergeAll(ids.map(environmentShells), { concurrency: "unbounded" }).pipe(
+      Stream.scan(
+        () => new Map<EnvironmentId, EnvironmentShells>(),
+        (latest, shells) => new Map(latest).set(shells.environmentId, shells),
+      ),
+      Stream.mapEffect((latest) =>
         Effect.map(DateTime.now, (now) => {
-          const result = threadsThatWentIdle(
-            seenByEnvironment.get(environmentId) ?? new Map(),
-            listedThreads(environmentId, snapshot, hiddenTags),
-            DateTime.formatIso(now),
-          );
-          seenByEnvironment.set(environmentId, result.seen);
-          return result.idle;
+          const listed = listedThreads([...latest.values()]);
+          return [...latest.keys()].map((environmentId) => {
+            const result = threadsThatWentIdle(
+              seenByEnvironment.get(environmentId) ?? new Map(),
+              listed.filter((thread) => thread.environmentId === environmentId),
+              DateTime.formatIso(now),
+            );
+            seenByEnvironment.set(environmentId, result.seen);
+            return result.idle;
+          });
         }),
       ),
-      Stream.runForEach((idle) => Effect.forEach(idle, input.save, { discard: true })),
+      Stream.runForEach((idleByEnvironment) =>
+        Effect.forEach(
+          idleByEnvironment,
+          (idle) => Effect.forEach(idle, input.save, { discard: true }),
+          { concurrency: "unbounded", discard: true },
+        ),
+      ),
     );
   return input.environmentIds.pipe(
     Stream.changesWith(
@@ -101,12 +145,7 @@ export const startIdleThreadPageSaver = (input: {
         }
       }),
     ),
-    Stream.switchMap((ids) =>
-      Stream.mergeAll(
-        ids.map((id) => Stream.fromEffect(saveIdlePages(id))),
-        { concurrency: "unbounded" },
-      ),
-    ),
+    Stream.switchMap((ids) => Stream.fromEffect(saveIdlePages(ids))),
     Stream.runDrain,
     Effect.forkScoped,
   );
