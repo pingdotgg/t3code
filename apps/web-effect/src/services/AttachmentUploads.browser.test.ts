@@ -1,14 +1,12 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { AssetAttachmentNotFoundError, WS_METHODS } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import { AtomRegistry } from "effect/reactivity";
 
 import { readVoiceRecording, saveVoiceRecording } from "../lib/voiceRecordingStore.ts";
 import { AttachmentUploads } from "./AttachmentUploads.ts";
-import { makeMemory } from "./AttachmentUploads.test-fixtures.ts";
+import { makeBrowserApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../../testkit/PlayApp.ts";
 
-const environmentId = EnvironmentId.make("studio");
+const environmentId = PRIMARY_ENVIRONMENT_ID;
 
 it.effect("re-uploads an expired voice recording from its saved bytes at send", () =>
   Effect.gen(function* () {
@@ -29,7 +27,8 @@ it.effect("re-uploads an expired voice recording from its saved bytes at send", 
       sizeBytes: bytes.size,
     } as const;
     const renamed = yield* uploads.prepareSend(environmentId, [recording]);
-    assert.strictEqual(renamed.get(recording.id), "memory-upload-1");
+    const sent = (yield* PlayServers).primary.attachments.uploads;
+    assert.deepStrictEqual([renamed.get(recording.id), sent.length], [sent[0]?.attachmentId, 1]);
 
     // An expired file with no saved bytes still asks to be attached again.
     const error = yield* uploads
@@ -37,10 +36,16 @@ it.effect("re-uploads an expired voice recording from its saved bytes at send", 
       .pipe(Effect.flip);
     assert.include(error.message, "expired");
   }).pipe(
+    // The server no longer holds any attachment.
     Effect.provide(
-      makeMemory({ verify: () => Effect.succeed({ status: "missing" } as const) }).pipe(
-        Layer.provide(AtomRegistry.layer),
-      ),
+      makeBrowserApp({
+        primary: {
+          answers: {
+            [WS_METHODS.assetsCreateUrl]: ({ resource }) =>
+              Effect.fail(new AssetAttachmentNotFoundError({ resource })),
+          },
+        },
+      }),
     ),
     Effect.scoped,
   ),

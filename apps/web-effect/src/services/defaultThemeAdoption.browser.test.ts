@@ -1,10 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import * as ServerConfigFixtures from "./ServerConfig.test-fixtures.ts";
+import { ServerConfig } from "./ServerConfig.ts";
 import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
 import {
   followAgentSidebarRowLayout,
@@ -33,16 +34,18 @@ const fresh = (entries: Readonly<Record<string, string>>) =>
     () => Effect.sync(() => KEYS.forEach((key) => window.localStorage.removeItem(key))),
   );
 
-const serverDefault = ServerConfigFixtures.makeMemory(
-  serverConfig({
-    settings: {
-      defaultTheme: "grove",
-      defaultThemeSetAt: SET_AT,
-      defaultAppearance: "dark",
-      defaultAppearanceSetAt: SET_AT,
-    },
-  }),
-);
+const serverDefault = Layer.succeed(ServerConfig, {
+  config: Stream.make(
+    serverConfig({
+      settings: {
+        defaultTheme: "grove",
+        defaultThemeSetAt: SET_AT,
+        defaultAppearance: "dark",
+        defaultAppearanceSetAt: SET_AT,
+      },
+    }),
+  ).pipe(Stream.concat(Stream.never)),
+});
 
 /** The device's theme once adoption applied the server's default mode. */
 const adopted = Effect.gen(function* () {

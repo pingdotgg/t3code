@@ -1,10 +1,7 @@
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
-import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
-import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
-  OrchestrationV2ShellSnapshot,
   ProjectId,
   PullRequestUnavailableError,
   SourceControlProviderKind,
@@ -14,18 +11,22 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { TestHost } from "effect/ui/testing";
 
-import * as LayersFixtures from "./layers.test-fixtures.ts";
-import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
+import * as Environments from "./Environments.ts";
 import * as SourceControlAcrossEnvironments from "./SourceControlAcrossEnvironments.ts";
 import * as SourceControlApi from "./SourceControlApi.ts";
-import * as SourceControlApiFixtures from "./SourceControlApi.test-fixtures.ts";
 import { listArgsOf } from "../components/pullRequest/pullRequestList.ts";
 import { listFilters } from "../components/pullRequest/pullRequestListQueries.ts";
 import { pullRequestListQueryKey } from "./pullRequestListQueryCache.ts";
 import { issueListErrors, mergedListAnswer } from "./SourceControlAcrossEnvironments.ts";
+import { makePlayApp } from "../../testkit/PlayApp.ts";
+import { project } from "../../testkit/fixtures/ServerData.ts";
+import {
+  initialMemoryIssues,
+  initialMemoryPullRequests,
+} from "../../testkit/fixtures/SourceControl.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 
 it("shows a repository's issue errors once when two environments hold it", () => {
@@ -50,13 +51,9 @@ it("shows a repository's issue errors once when two environments hold it", () =>
 });
 
 // One repository cloned on this machine and the build box, and one only on the build box.
-const shellWith = (projects: ReadonlyArray<{ readonly id: string; readonly key: string }>) =>
-  decodeShellSnapshot({
-    schemaVersion: 1,
-    snapshotSequence: 1,
-    threads: [],
-    archivedThreads: [],
-    projects: projects.map(({ id, key }) => ({
+const projectsOf = (projects: ReadonlyArray<{ readonly id: string; readonly key: string }>) =>
+  projects.map(({ id, key }) =>
+    project({
       id,
       title: id,
       workspaceRoot: `/workspace/${id}`,
@@ -66,80 +63,84 @@ const shellWith = (projects: ReadonlyArray<{ readonly id: string; readonly key: 
         displayName: id,
         provider: "github",
       },
-      defaultModelSelection: null,
-      scripts: [],
-      createdAt: "2026-12-01T00:00:00.000Z",
-      updatedAt: "2026-12-01T00:00:00.000Z",
-    })),
-  });
-const decodeShellSnapshot = Schema.decodeUnknownSync(OrchestrationV2ShellSnapshot);
+    }),
+  );
 
-/** A shell whose quiet changes are its changes. */
-const shellsOf = (changes: EnvironmentShells.EnvironmentShells["Service"]["changes"]) =>
-  EnvironmentShells.EnvironmentShells.of({ changes, quietChanges: changes });
+const box = EnvironmentId.make("build-box");
+type BoxPhase = "connected" | "offline" | "connecting";
 
+/**
+ * This machine and the build box, each hosting the pull requests of `fixtures/SourceControl.ts`.
+ * The page's Environments reports the build box at `phase`, and apps/web's per-query cache is
+ * `queryStore`, in memory. `primary` stands in for this machine's own pull request reads.
+ */
 const twoMachines = (
   boxProjects: ReadonlyArray<{ readonly id: string; readonly key: string }>,
-  box: { readonly phase: "connected" | "offline" | "connecting" } = { phase: "connected" },
+  phase: BoxPhase = "connected",
   queryStore: Map<string, string> = new Map(),
-) =>
-  LayersFixtures.makeTest({
-    url: "/",
-    environments: [
-      LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
-      {
-        environmentId: EnvironmentId.make("build-box"),
-        label: "Build box",
-        primary: false,
-        phase: box.phase,
-        connectionPhase: box.phase,
-        attempt: 0,
-        enabled: true,
-        error: null,
-        address: "https://build-box.example",
-      },
-    ],
-    connectionStates: new Map([
-      [
-        EnvironmentId.make("build-box"),
-        { ...AVAILABLE_CONNECTION_STATE, desired: true, phase: box.phase },
-      ],
-    ]),
-  }).pipe(
-    // apps/web's per-query cache, in memory.
-    Layer.provideMerge(
-      Layer.succeed(EnvironmentQueryStore, {
-        load: (environmentId, key) =>
-          Effect.sync(() => Option.fromNullishOr(queryStore.get(`${environmentId}:v1:${key}`))),
-        save: (environmentId, key, payload) =>
-          Effect.sync(() => void queryStore.set(`${environmentId}:v1:${key}`, payload)),
-      }),
-    ),
-    // Its server config is kept from an earlier session, so the list still reads it.
-    Layer.provideMerge(
-      Layer.mock(EnvironmentServers.EnvironmentServers, {
-        subscription: {},
-        config: () => Stream.make(serverConfig()),
-      }),
-    ),
-    Layer.provideMerge(
-      Layer.succeed(
-        EnvironmentShells.EnvironmentShells,
-        shellsOf((environmentId) =>
-          Stream.make({
-            ...EMPTY_SHELL_STATE,
-            snapshot: Option.some(
-              shellWith(
-                environmentId === "build-box"
-                  ? boxProjects
-                  : [{ id: "t3code", key: "github.com/pingdotgg/t3code" }],
-              ),
+  primary?: Layer.Layer<
+    SourceControlApi.SourceControlApi,
+    never,
+    SourceControlApi.SourceControlApi
+  >,
+) => {
+  const hosted = {
+    pullRequests: { hosted: initialMemoryPullRequests() },
+    issues: { hosted: initialMemoryIssues() },
+  };
+  const environments = Layer.effect(
+    Environments.Environments,
+    Effect.map(Effect.service(Environments.Environments), (base) =>
+      Environments.Environments.of({
+        ...base,
+        entries: base.entries.pipe(
+          Stream.map((entries) =>
+            entries.map((entry) =>
+              entry.environmentId === box ? { ...entry, phase, connectionPhase: phase } : entry,
             ),
-          }),
+          ),
         ),
-      ),
+        connectionState: (environmentId) =>
+          environmentId === box
+            ? Stream.make({ ...AVAILABLE_CONNECTION_STATE, desired: true, phase })
+            : base.connectionState(environmentId),
+      }),
     ),
   );
+  const store = Layer.succeed(EnvironmentQueryStore, {
+    load: (environmentId, key) =>
+      Effect.sync(() => Option.fromNullishOr(queryStore.get(`${environmentId}:v1:${key}`))),
+    save: (environmentId, key, payload) =>
+      Effect.sync(() => void queryStore.set(`${environmentId}:v1:${key}`, payload)),
+  });
+  // Fresh: the app already built the list across machines over its own Environments. The
+  // machines' shells have arrived before a test reads.
+  return Layer.effectDiscard(TestHost.settle).pipe(
+    Layer.provideMerge(Layer.fresh(SourceControlAcrossEnvironments.layer)),
+    Layer.provide(
+      primary === undefined
+        ? Layer.fresh(SourceControlApi.layer)
+        : primary.pipe(Layer.provide(Layer.fresh(SourceControlApi.layer))),
+    ),
+    Layer.provide(Layer.merge(environments, store)),
+    Layer.provideMerge(
+      makePlayApp({
+        primary: {
+          ...hosted,
+          shell: { projects: projectsOf([{ id: "t3code", key: "github.com/pingdotgg/t3code" }]) },
+        },
+        saved: [
+          {
+            environmentId: box,
+            label: "Build box",
+            ...hosted,
+            shell: { projects: projectsOf(boxProjects), threads: [] },
+          },
+        ],
+      }),
+    ),
+  );
+};
 
 it.effect("a repository on two machines is read on one, as apps/web assigns projects", () =>
   Effect.gen(function* () {
@@ -174,7 +175,6 @@ it.effect("a live list across machines is merged as apps/web's mergePullRequestL
     const listed = yield* api.listPullRequests({ state: "open", involvement: "all" });
     const [newer, older] = listed.entries;
     if (newer === undefined || older === undefined) return assert.fail("two listed rows");
-    const box = EnvironmentId.make("build-box");
     const github = (projectCount: number) => ({
       host: "github.com",
       kind: SourceControlProviderKind.make("github"),
@@ -217,7 +217,6 @@ it.effect("a live list across machines is merged as apps/web's mergePullRequestL
 it.effect("a project only a disconnected machine holds is read there and its failure shown", () =>
   Effect.gen(function* () {
     const api = yield* SourceControlApi.SourceControlApi;
-    const box = EnvironmentId.make("build-box");
     const input = { state: "open", involvement: "all" } as const;
     // The clone it shares with this machine is read here; its own repository stays with it.
     assert.deepStrictEqual(yield* api.listEnvironmentIds(input), [LOCAL_ENVIRONMENT_ID, box]);
@@ -232,7 +231,7 @@ it.effect("a project only a disconnected machine holds is read there and its fai
           { id: "t3code-box", key: "github.com/pingdotgg/t3code" },
           { id: "infra", key: "github.com/pingdotgg/infra" },
         ],
-        { phase: "offline" },
+        "offline",
       ),
     ),
   ),
@@ -242,10 +241,9 @@ const OWN_PROJECTS = [
   { id: "t3code-box", key: "github.com/pingdotgg/t3code" },
   { id: "infra", key: "github.com/pingdotgg/infra" },
 ];
-const box = EnvironmentId.make("build-box");
 const openList = { state: "open", involvement: "all" } as const;
 
-/** This machine's server, counting its list reads and failing them while `failing` holds. */
+/** This machine's reads, counted and failing while `failing` holds. */
 const countedPrimary = (
   calls: Ref.Ref<number>,
   failing: Ref.Ref<boolean>,
@@ -254,9 +252,9 @@ const countedPrimary = (
   Layer.effect(
     SourceControlApi.SourceControlApi,
     Effect.gen(function* () {
-      const memory = yield* SourceControlApi.SourceControlApi;
+      const own = yield* SourceControlApi.SourceControlApi;
       return SourceControlApi.SourceControlApi.of({
-        ...memory,
+        ...own,
         listPullRequests: (input) =>
           Effect.andThen(
             Ref.update(calls, (count) => count + 1),
@@ -268,18 +266,11 @@ const countedPrimary = (
                       cause,
                     }),
                   )
-                : memory.listPullRequests(input),
+                : own.listPullRequests(input),
             ),
           ),
       });
     }),
-  ).pipe(Layer.provide(SourceControlApiFixtures.makeMemory(LOCAL_ENVIRONMENT_ID)));
-
-// The list across machines over that server; the machines come from the layer around it.
-const acrossWith = (calls: Ref.Ref<number>, failing: Ref.Ref<boolean>, cause?: unknown) =>
-  // Fresh: the layer around it already built the list over the memory server.
-  Layer.fresh(SourceControlAcrossEnvironments.layer).pipe(
-    Layer.provide(countedPrimary(calls, failing, cause)),
   );
 
 it.effect("this machine's failed read leaves the other machines' rows, with its failure", () =>
@@ -298,9 +289,7 @@ it.effect("this machine's failed read leaves the other machines' rows, with its 
       assert.isTrue(listed.entries.every((entry) => entry.environmentId === box));
     }).pipe(
       Effect.provide(
-        acrossWith(calls, failing).pipe(
-          Layer.provideMerge(twoMachines(OWN_PROJECTS, { phase: "connected" })),
-        ),
+        twoMachines(OWN_PROJECTS, "connected", new Map(), countedPrimary(calls, failing)),
       ),
     );
   }),
@@ -321,8 +310,11 @@ it.effect("a Bitbucket read missing its credentials points to Settings, as apps/
       assert.isTrue(listed.failed?.opensSettings);
     }).pipe(
       Effect.provide(
-        acrossWith(calls, failing, unauthenticated).pipe(
-          Layer.provideMerge(twoMachines(OWN_PROJECTS, { phase: "connected" })),
+        twoMachines(
+          OWN_PROJECTS,
+          "connected",
+          new Map(),
+          countedPrimary(calls, failing, unauthenticated),
         ),
       ),
     );
@@ -349,9 +341,7 @@ it.effect("Retry repeats only the reads that failed, as apps/web's", () =>
       assert.strictEqual(yield* Ref.get(calls), 2);
     }).pipe(
       Effect.provide(
-        acrossWith(calls, failing).pipe(
-          Layer.provideMerge(twoMachines(OWN_PROJECTS, { phase: "offline" })),
-        ),
+        twoMachines(OWN_PROJECTS, "offline", new Map(), countedPrimary(calls, failing)),
       ),
     );
   }),
@@ -366,7 +356,7 @@ it.effect("a machine still connecting keeps the list waiting on it, with the oth
       { environmentId: box, phase: "connecting", attempt: 0 },
     ]);
     assert.isTrue(listed.entries.every((entry) => entry.environmentId === LOCAL_ENVIRONMENT_ID));
-  }).pipe(Effect.provide(twoMachines(OWN_PROJECTS, { phase: "connecting" }))),
+  }).pipe(Effect.provide(twoMachines(OWN_PROJECTS, "connecting"))),
 );
 
 const keptReads = new Map([
@@ -423,7 +413,7 @@ it.effect("an offline machine answers from apps/web's per-query cache, which rea
     assert.isTrue(
       [...keptReads.keys()].some((key) => key.startsWith(`${LOCAL_ENVIRONMENT_ID}:v1:`)),
     );
-  }).pipe(Effect.provide(twoMachines(OWN_PROJECTS, { phase: "offline" }, keptReads))),
+  }).pipe(Effect.provide(twoMachines(OWN_PROJECTS, "offline", keptReads))),
 );
 
 it("names a list read as apps/web's per-query cache does", () => {
@@ -480,5 +470,5 @@ it.effect("a filtered list read is kept under apps/web's key for the same filter
       },
     ]);
     assert.isTrue(kept.has(`${LOCAL_ENVIRONMENT_ID}:v1:${appsWebKey}`));
-  }).pipe(Effect.provide(twoMachines(OWN_PROJECTS, { phase: "connected" }, kept)));
+  }).pipe(Effect.provide(twoMachines(OWN_PROJECTS, "connected", kept)));
 });
