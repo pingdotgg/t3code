@@ -292,6 +292,7 @@ import {
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
+import { SidebarSearchResultList } from "./sidebar/SidebarSearchResultList";
 import {
   draftTerminalLabel,
   SidebarDraftBlock,
@@ -1172,7 +1173,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
   const threadListRef = useRef<HTMLUListElement | null>(null);
-  const searchResultsListRef = useRef<HTMLUListElement | null>(null);
+  const searchResultsListRef = useRef<HTMLDivElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
   const dragLabelOffsetRef = useRef(0);
   const dragCarriedRef = useRef<{ height: number; contentHeight: number } | null>(null);
@@ -1599,7 +1600,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ...(searchEnvironmentLabelOf === undefined
         ? {}
         : { environmentLabelOf: searchEnvironmentLabelOf }),
-      // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
+      // Keep the list short when a query matches a large project name.
       titleLimit: 50,
     });
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
@@ -3898,14 +3899,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   contextDragKeyRef.current = String(event.active.id);
                 }}
               >
-                <ul
-                  ref={searchResultsListRef}
-                  id="sidebar-thread-search-results"
-                  role="listbox"
-                  aria-label={gt`Thread search results`}
-                  className="flex flex-col gap-px"
-                >
-                  {threadSearchResults.map((thread, index) => {
+                <SidebarSearchResultList
+                  listRef={searchResultsListRef}
+                  results={threadSearchResults}
+                  activeKey={searchResultKeys[activeSearchResultIndex]}
+                  renderResult={(thread, index) => {
                     const threadKey = scopedThreadKey(
                       scopeThreadRef(thread.environmentId, thread.id),
                     );
@@ -3913,7 +3911,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     return (
                       <SidebarSearchResultRow
                         isSettled={settledThreadKeys.has(threadKey)}
-                        key={threadKey}
                         thread={thread}
                         project={
                           projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
@@ -3940,6 +3937,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         isRouteActive={routeRowThreadKey === threadKey}
                         resultId={threadSearchResultId(index)}
                         resultIndex={index}
+                        resultCount={threadSearchResults.length}
                         searchMatch={
                           threadSearchMatchByKey.get(
                             threadSearchMatchKey({
@@ -3956,8 +3954,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onFileDropThreads={handleFileDrop}
                       />
                     );
-                  })}
-                </ul>
+                  }}
+                />
               </DndContext>
             ) : (
               <p
