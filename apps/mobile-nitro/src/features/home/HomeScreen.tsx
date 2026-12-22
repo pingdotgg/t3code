@@ -117,6 +117,7 @@ import {
   pendingTasksAtom,
   selectNewChatProject,
 } from "../../state/newChat.ts";
+import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import {
   showMoreOlderSettled,
   useOlderSettledShelf,
@@ -1008,7 +1009,6 @@ function ChatsContent() {
         settledShelfExpanded,
         settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
         snoozeLabelNow,
-        snoozeEnvironmentIds,
         moveAvailability,
         groupHeadings: layout.groupHeadings,
         resolve: m,
@@ -1020,7 +1020,6 @@ function ChatsContent() {
       snoozedShelfExpanded,
       settledShelfExpanded,
       snoozeLabelNow,
-      snoozeEnvironmentIds,
       moveAvailability,
       m,
     ],
@@ -1178,6 +1177,10 @@ function ChatsContent() {
       const { thread, pinned } = item.item;
       const environmentId = thread.environmentId;
       const matchKey = threadSearchMatchKey({ environmentId, threadId: thread.id });
+      // Only rows listed for their messages show one.
+      const searchMatch = layout.contentOnlyThreadKeys.has(matchKey)
+        ? searchMatches.get(matchKey)
+        : undefined;
       const operate = operateScopes.get(environmentId);
       const projectKey = `${environmentId}:${thread.projectId}`;
       return {
@@ -1202,11 +1205,9 @@ function ChatsContent() {
         reorderSupported: pinned
           ? pinReorderEnvironmentIds.has(environmentId)
           : !activeReorderDisabled && activeReorderEnvironmentIds.has(environmentId),
-        // Only rows listed for their messages show one.
-        searchMatch: layout.contentOnlyThreadKeys.has(matchKey)
-          ? searchMatches.get(matchKey)
-          : undefined,
-        searchQuery: rowSearchQuery,
+        searchMatch,
+        // Only rows that show the query get it, so a new one does not render the others.
+        searchQuery: searchMatch ? rowSearchQuery : "",
         threadSwipes: preferences.threadSwipes,
         titleQuery: searchQuery,
         rowLayout: threadRowLayout,
@@ -1272,7 +1273,8 @@ function ChatsContent() {
       return next;
     });
   }, []);
-  const startNewThreadInProject = useCallback((project: HomeProjectScope["representative"]) => {
+  const startNewThreadInProject = useCallback((picked: HomeProjectScope["representative"]) => {
+    const project = readNewThreadProject(picked);
     beginNewChat();
     selectNewChatProject(project.environmentId, project.id);
     openNewChatWithDraft();

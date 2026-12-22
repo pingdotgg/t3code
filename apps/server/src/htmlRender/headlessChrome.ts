@@ -114,6 +114,29 @@ const remoteObjectText = (value: typeof RemoteObject.Type) =>
     ? value.value
     : (value.description ?? (value.value === undefined ? value.type : String(value.value)));
 
+const formatTokens = (format: string) => format.split(/(%[%sdifoOc])/).reverse();
+
+// Chrome sends a format string and its values apart; `%c` only styles the text.
+const consoleArgsText = (args: ReadonlyArray<typeof RemoteObject.Type>) => {
+  const [first, ...rest] = args;
+  if (first?.type !== "string") return args.map(remoteObjectText).join(" ");
+  let text = "";
+  const tokens = formatTokens(remoteObjectText(first));
+  for (let token = tokens.pop(); token !== undefined; token = tokens.pop()) {
+    if (token === "%%") text += "%";
+    else if (!/^%[sdifoOc]$/.test(token)) text += token;
+    else {
+      const value = rest.shift();
+      if (!value) text += token;
+      // Text filled in by `%s` can hold placeholders of its own.
+      else if (token === "%s") {
+        for (const nested of formatTokens(remoteObjectText(value))) tokens.push(nested);
+      } else if (token !== "%c") text += remoteObjectText(value);
+    }
+  }
+  return [text, ...rest.map(remoteObjectText)].join(" ");
+};
+
 const CONSOLE_LEVELS: Readonly<Record<string, ConsoleMessage["level"]>> = {
   log: "log",
   debug: "log",
@@ -121,6 +144,9 @@ const CONSOLE_LEVELS: Readonly<Record<string, ConsoleMessage["level"]>> = {
   dirxml: "log",
   table: "log",
   trace: "log",
+  // Chrome sends the label already formatted with its count or elapsed time.
+  count: "log",
+  timeEnd: "log",
   info: "info",
   warning: "warning",
   error: "error",
@@ -131,13 +157,21 @@ const consoleMessageFromEvent = (method: string, params: unknown): ConsoleMessag
   if (method === "Runtime.consoleAPICalled") {
     const event = Option.getOrUndefined(decodeConsoleApiCalled(params));
     const level = event === undefined ? undefined : CONSOLE_LEVELS[event.type];
-    return event && level ? { level, text: event.args.map(remoteObjectText).join(" ") } : undefined;
+    if (!event || !level) return undefined;
+    // `console.dir` shows a value as it is, never as a format string.
+    const text =
+      event.type === "dir"
+        ? event.args.map(remoteObjectText).join(" ")
+        : consoleArgsText(event.args);
+    return { level, text };
   }
   if (method === "Runtime.exceptionThrown") {
     const details = Option.getOrUndefined(decodeExceptionThrown(params))?.exceptionDetails;
-    return details
-      ? { level: "error", text: details.exception?.description ?? details.text }
-      : undefined;
+    if (!details) return undefined;
+    const { exception, text } = details;
+    // A thrown string, boolean, null or undefined has no description.
+    const thrown = exception ? `${text} ${remoteObjectText(exception)}` : text;
+    return { level: "error", text: exception?.description ?? thrown };
   }
   if (method === "Log.entryAdded") {
     const entry = Option.getOrUndefined(decodeLogEntryAdded(params))?.entry;

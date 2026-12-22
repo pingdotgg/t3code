@@ -190,15 +190,19 @@ function serializeListItem(
   ].join("\n");
 }
 
+/** A list number as browsers read it: one that does not fit 32 bits is ignored. */
+function listNumber(attribute: string | null): number | null {
+  const number = Number.parseInt(attribute ?? "", 10);
+  return (number | 0) === number ? number : null;
+}
+
 /** A list's items with the numbers an ordered list shows: from `start`, reset by each `value`. */
-function numberedListItems(list: Element): { item: Element; number: number }[] {
-  const start = Number.parseInt(list.getAttribute("start") ?? "1", 10);
-  let next = Number.isNaN(start) ? 1 : start;
+export function numberedListItems(list: Element): { item: Element; number: number }[] {
+  let next = listNumber(list.getAttribute("start")) ?? 1;
   return [...list.children]
     .filter((child) => child.tagName === "LI")
     .map((item) => {
-      const value = Number.parseInt(item.getAttribute("value") ?? "", 10);
-      if (!Number.isNaN(value)) next = value;
+      next = listNumber(item.getAttribute("value")) ?? next;
       return { item, number: next++ };
     });
 }
@@ -345,7 +349,11 @@ export function setBareLinkMeasure(measure: (text: string) => number | undefined
 const LIST_MARKER = /(?:\d{1,9}[.)]|[•◦▪‣·*+-])(?=\s)/y;
 
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */
-export function restorePastedMarkdownLinks(plain: string, html: string): string {
+export function restorePastedMarkdownLinks(
+  plain: string,
+  html: string,
+  dropUsuallyHidden = false,
+): string {
   if (!plain || !/<a[\s>]/i.test(html)) return plain;
   // Template contents stay inert, including resources and custom elements.
   const template = document.createElement("template");
@@ -353,6 +361,10 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   const fragment = template.content;
   const destinations = new Map<Node, string>();
   for (const element of fragment.querySelectorAll("script, style, [hidden]")) element.remove();
+  if (dropUsuallyHidden) {
+    const usuallyHidden = 'title:not([style*="display"]), noscript, desc, metadata';
+    for (const element of fragment.querySelectorAll(usuallyHidden)) element.remove();
+  }
   for (const element of fragment.querySelectorAll<HTMLElement | SVGElement>("[style]")) {
     if (element.style.display === "none") element.remove();
   }
@@ -416,7 +428,12 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
         }
       }
       if (item) markedItems.add(item);
-      if (match?.[0] !== character[0]) return plain;
+      if (match?.[0] !== character[0]) {
+        // Whether a page showed these is not in the HTML, so drop them only once their text fails.
+        return !dropUsuallyHidden && /<(?:title|noscript|desc|metadata)[\s>]/i.test(html)
+          ? restorePastedMarkdownLinks(plain, html, true)
+          : plain;
+      }
       start ??= match.index;
       end = match.index + 1;
     }
@@ -1230,6 +1247,12 @@ function sanitizedHtmlFrom(container: Element): string {
   }
   for (const wrapper of container.querySelectorAll(MATH_SELECTOR)) {
     wrapper.replaceWith(mathSourceElement(wrapper));
+  }
+  // A details summary renders as its toggle button, which is dropped below with other controls.
+  for (const summary of container.querySelectorAll("[data-markdown-details-summary]")) {
+    const paragraph = document.createElement("p");
+    paragraph.append(...summary.childNodes);
+    summary.replaceWith(paragraph);
   }
   for (const node of container.querySelectorAll(SANITIZED_HTML_SELECTOR)) {
     if (
