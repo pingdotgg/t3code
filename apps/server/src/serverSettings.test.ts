@@ -32,6 +32,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
+import { updateSettingsFile } from "./cli/theme.ts";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -455,6 +456,51 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(afterProviderSave.responseStreamingMode, "paragraph");
       assert.equal(afterProviderSave.providerInstances[instanceId]?.displayName, "Kilo");
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect.each(["before", "during"])("keeps a CLI rename %s a settings save", (when) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      let interleave: Effect.Effect<void> = Effect.void;
+      const racingFs = FileSystem.FileSystem.of({
+        ...fs,
+        makeTempDirectory: (options) =>
+          Effect.suspend(() => interleave).pipe(Effect.andThen(fs.makeTempDirectory(options))),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const read = fs.readFileString(settingsPath).pipe(Effect.flatMap(decodeServerSettingsJson));
+        yield* service.updateSettings({ environmentName: "Alpha" });
+        const rename = Effect.gen(function* () {
+          yield* updateSettingsFile(settingsPath, (settings) => ({
+            ...settings,
+            environmentName: "Beta",
+          }));
+          assert.equal((yield* read).environmentName, "Beta");
+        }).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
+
+        if (when === "before") yield* rename;
+        else {
+          const lock = path.join(path.dirname(settingsPath), ".settings.json.lock");
+          interleave = Effect.gen(function* () {
+            if (yield* fs.exists(lock)) return;
+            interleave = Effect.void;
+            yield* rename;
+          }).pipe(Effect.orDie);
+        }
+        yield* service.updateSettings({ defaultAutoPull: true });
+        // A server sharing the CLI lock would let the rename finish only after its own save.
+        yield* interleave;
+        const saved = yield* read;
+        assert.isTrue(saved.defaultAutoPull);
+        assert.equal(saved.environmentName, "Beta");
+      }).pipe(
+        Effect.provide(layerServerSettings()),
+        Effect.provideService(FileSystem.FileSystem, racingFs),
+      );
+    }),
   );
 
   it.effect("refuses to save over a settings file it cannot parse", () =>
