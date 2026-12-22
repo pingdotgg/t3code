@@ -36,7 +36,6 @@ const writableEnvironmentsAtom = Atom.family((key: string) => {
 
 export function usePullRequestListActions(
   environmentIds: readonly EnvironmentId[],
-  hostActions: ReadonlyMap<string, ReadonlySet<PullRequestAction>>,
   onChanged: (
     entry: EnvironmentPullRequestListEntry,
     patch: Partial<EnvironmentPullRequestListEntry>,
@@ -209,7 +208,7 @@ export function usePullRequestListActions(
           ]
         : []),
       ...(writableEnvironments.has(entry.environmentId)
-        ? pullRequestListRowActions(entry, hostActions).map((action) => ({
+        ? pullRequestListRowActions(entry).map((action) => ({
             id: action,
             title: pullRequestActionLabel(action, terminology, m),
             image:

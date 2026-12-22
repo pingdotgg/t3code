@@ -11,6 +11,7 @@ import {
   type SourceControlProviderKind,
 } from "@t3tools/contracts";
 
+import { pullRequestListHostActions, type PullRequestListHostActions } from "./pullRequestList.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import { toSortableTimestamp } from "./state/threadSort.ts";
 
@@ -56,6 +57,8 @@ export interface MergedPullRequestList {
   /** Each environment's viewer per host, keyed `${environmentId} ${host}`. */
   readonly viewers: Readonly<Record<string, string>>;
   readonly providers: PullRequestListResult["providers"];
+  /** `providers` adds a host up over the environments; a row's actions are its own environment's. */
+  readonly hostActions: PullRequestListHostActions;
   /** `[environmentId, projectId]` keys of the projects a host answered for. */
   readonly refinedProjectKeys: ReadonlySet<string>;
   readonly entries: ReadonlyArray<EnvironmentPullRequestEntry>;
@@ -133,6 +136,7 @@ export function mergePullRequestLists(
   return {
     viewers,
     providers: [...providers.values()],
+    hostActions: pullRequestListHostActions(answers),
     refinedProjectKeys,
     entries: merged,
     errors,

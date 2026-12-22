@@ -3,7 +3,7 @@ import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-
 import { pullRequestListRowActions } from "@t3tools/client-runtime/pull-request-list";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, PullRequestAction } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -90,7 +90,6 @@ export const pullRequestRowsWritableAtom = Atom.family((environmentId: Environme
 export function pullRequestRowMenu(
   entry: EnvironmentPullRequestListEntry,
   writable: boolean,
-  hostActions: ReadonlyMap<string, ReadonlySet<PullRequestAction>>,
   resolve: MessageResolver,
 ): ReadonlyArray<MenuEntry> {
   const term = changeRequestTerm(entry.provider);
@@ -112,7 +111,7 @@ export function pullRequestRowMenu(
         ]
       : []),
     ...(writable
-      ? pullRequestListRowActions(entry, hostActions).map((action) => ({
+      ? pullRequestListRowActions(entry).map((action) => ({
           id: action,
           title: pullRequestActionLabel(action, term, resolve),
           systemImage:

@@ -1,8 +1,10 @@
 import {
+  pullRequestListEntryHostActions,
   pullRequestListHostActions,
   pullRequestListKey,
   sortByUpdatedAtDesc,
   type PullRequestListControls,
+  type PullRequestListRowReport,
 } from "@t3tools/client-runtime/pull-request-list";
 import {
   boundPullRequestFilters,
@@ -40,9 +42,8 @@ export {
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
 
-export type EnvironmentPullRequestListEntry = PullRequestListEntry & {
-  readonly environmentId: EnvironmentId;
-};
+export type EnvironmentPullRequestListEntry = PullRequestListEntry &
+  PullRequestListRowReport & { readonly environmentId: EnvironmentId };
 
 export const scopedPullRequestListKey = (entry: EnvironmentPullRequestListEntry) =>
   `${entry.environmentId}:${pullRequestListKey(entry)}`;
@@ -165,7 +166,17 @@ export function mergeEnvironmentPullRequestPages(
   const entries: EnvironmentPullRequestListEntry[] = [];
   const errors = [];
   for (const { environmentId, pages } of sources) {
-    entries.push(...pages.entries.map((entry) => ({ ...entry, environmentId })));
+    const hostActions = pullRequestListHostActions([[environmentId, pages.head]]);
+    for (const entry of pages.entries) {
+      entries.push({
+        ...entry,
+        environmentId,
+        hostActions: pullRequestListEntryHostActions(hostActions, {
+          environmentId,
+          host: entry.host,
+        }),
+      });
+    }
     for (const [host, viewer] of Object.entries(pages.head.viewers))
       viewers[`${environmentId} ${host}`] = viewer;
     for (const provider of pages.head.providers)
@@ -176,9 +187,6 @@ export function mergeEnvironmentPullRequestPages(
     entries,
     viewers,
     localSearchHosts,
-    hostActions: pullRequestListHostActions(
-      sources.map(({ environmentId, pages }) => ({ environmentId, head: pages.head })),
-    ),
     errors,
     continued: sources.some(({ pages }) => pages.continued),
   };

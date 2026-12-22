@@ -402,11 +402,16 @@ export function pullRequestViewMatches(
   return key(view) === key(scope);
 }
 
-/** Whether a list row would draw the same; rows are rebuilt on every answer. */
-export function pullRequestListRowsAreEqual(
-  previous: PullRequestListEntry & { readonly environmentId?: string },
-  next: PullRequestListEntry & { readonly environmentId?: string },
-) {
+export interface PullRequestListRowReport {
+  /** What the row's environment reports its host can do; absent when it reports nothing. */
+  readonly hostActions?: readonly PullRequestAction[] | undefined;
+}
+
+type ComparedRow = PullRequestListEntry &
+  PullRequestListRowReport & { readonly environmentId?: string };
+
+/** Whether a list row would draw the same and offer the same menu; rows are rebuilt on every answer. */
+export function pullRequestListRowsAreEqual(previous: ComparedRow, next: ComparedRow) {
   return (
     previous === next ||
     (previous.environmentId === next.environmentId &&
@@ -435,47 +440,45 @@ export function pullRequestListRowsAreEqual(
       previous.labels.every(
         (label, index) =>
           label.name === next.labels[index]?.name && label.color === next.labels[index]?.color,
-      ))
+      ) &&
+      (previous.hostActions === next.hostActions ||
+        pullRequestListRowActions(previous).join() === pullRequestListRowActions(next).join()))
   );
 }
 
+const hostActionsKey = (environmentId: string, host: string) =>
+  `${environmentId} ${host.toLowerCase()}`;
+
+/** What each environment reports its hosts can do; undefined where a server reports nothing. */
+export type PullRequestListHostActions = ReadonlyMap<
+  string,
+  readonly PullRequestAction[] | undefined
+>;
+
 export function pullRequestListHostActions(
-  sources: readonly {
-    readonly environmentId: string;
-    readonly head: Pick<PullRequestListResult, "providers">;
-  }[],
-) {
-  const actions = new Map<string, ReadonlySet<PullRequestAction>>();
-  for (const { environmentId, head } of sources) {
-    for (const provider of head.providers) {
-      if (provider.actions !== undefined)
-        actions.set(`${environmentId} ${provider.host.toLowerCase()}`, new Set(provider.actions));
-    }
-  }
+  answers: Iterable<readonly [environmentId: string, Pick<PullRequestListResult, "providers">]>,
+): PullRequestListHostActions {
+  const actions = new Map<string, readonly PullRequestAction[] | undefined>();
+  for (const [environmentId, { providers }] of answers)
+    for (const provider of providers)
+      actions.set(hostActionsKey(environmentId, provider.host), provider.actions);
   return actions;
 }
 
-export function pullRequestListHostActionsKey(
-  hostActions: ReadonlyMap<string, ReadonlySet<PullRequestAction>>,
-): string {
-  return JSON.stringify(
-    [...hostActions]
-      .map(([host, actions]) => [host, [...actions].sort()] as const)
-      .sort(([a], [b]) => a.localeCompare(b)),
-  );
-}
+export const pullRequestListEntryHostActions = (
+  hostActions: PullRequestListHostActions,
+  entry: { readonly environmentId: string; readonly host: string },
+) => hostActions.get(hostActionsKey(entry.environmentId, entry.host));
 
+const ROW_ACTIONS: readonly PullRequestRowAction[] = ["ready", "draft", "close", "reopen"];
+
+/** Servers that report no host actions keep every action the row's state allows. */
 export function pullRequestListRowActions(
-  entry: Pick<PullRequestListEntry, "host" | "provider" | "state" | "isDraft"> & {
-    readonly environmentId: string;
-  },
-  hostActions: ReadonlyMap<string, ReadonlySet<PullRequestAction>>,
+  entry: Pick<PullRequestListEntry, "state" | "isDraft"> & PullRequestListRowReport,
 ): readonly PullRequestRowAction[] {
-  const candidates: readonly PullRequestRowAction[] = ["ready", "draft", "close", "reopen"];
-  const supported = hostActions.get(`${entry.environmentId} ${entry.host.toLowerCase()}`);
-  return candidates.filter(
+  return ROW_ACTIONS.filter(
     (action) =>
-      (supported === undefined || supported.has(action)) &&
+      (entry.hostActions === undefined || entry.hostActions.includes(action)) &&
       pullRequestRowActionAllowedByState(entry, action),
   );
 }

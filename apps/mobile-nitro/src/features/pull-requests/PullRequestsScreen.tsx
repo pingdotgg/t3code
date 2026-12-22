@@ -4,7 +4,6 @@ import {
   filterPullRequestList,
   pullRequestListCoveredRepositories,
   pullRequestListFacets,
-  pullRequestListHostActionsKey,
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
   pullRequestViewMatches,
@@ -16,7 +15,6 @@ import {
   pullRequestMenuFilters,
   typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
-import type { PullRequestAction } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import {
   createContext,
@@ -81,8 +79,6 @@ type Rows = {
   filters: Record<string, never>;
   pullRequest: {
     readonly entry: EnvironmentPullRequestListEntry;
-    readonly hostActions: ReadonlyMap<string, ReadonlySet<PullRequestAction>>;
-    readonly hostActionsKey: string;
     readonly nowMs: number;
     readonly selected: boolean;
   };
@@ -107,7 +103,6 @@ const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) 
     pullRequestRowMenu(
       entry,
       appAtomRegistry.get(pullRequestRowsWritableAtom(entry.environmentId)),
-      props.hostActions,
       m,
     );
   return (
@@ -128,7 +123,6 @@ const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   filters: () => true,
   pullRequest: (left, right) =>
-    left.data.hostActionsKey === right.data.hostActionsKey &&
     left.data.selected === right.data.selected &&
     pullRequestListRowsAreEqual(left.data.entry, right.data.entry) &&
     Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
@@ -174,7 +168,9 @@ function MoreRow(props: Rows["more"]) {
 
 const renderers: ListRenderers<Rows> = {
   filters: () => <FiltersRow />,
-  pullRequest: ({ item }) => <PullRequestRow {...item.data} />,
+  pullRequest: ({ item }) => (
+    <PullRequestRow entry={item.data.entry} nowMs={item.data.nowMs} selected={item.data.selected} />
+  ),
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
     <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
@@ -385,7 +381,6 @@ export function PullRequestsScreen() {
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
     const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
-    const hostActionsKey = listing ? pullRequestListHostActionsKey(listing.hostActions) : "";
     const next: Array<ListItem<Rows>> = [
       { type: "filters" as const, key: "filters", data: {} },
       ...notices.map((message) => ({
@@ -402,8 +397,6 @@ export function PullRequestsScreen() {
             key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
             data: {
               entry,
-              hostActions: listing!.hostActions,
-              hostActionsKey,
               nowMs: nowMinuteMs,
               selected:
                 selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
