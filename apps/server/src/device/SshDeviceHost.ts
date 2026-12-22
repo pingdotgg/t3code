@@ -85,6 +85,7 @@ const Probe = Schema.Struct({
   nodePath: Schema.String,
   tools: Schema.optional(DeviceToolVersions),
   platforms: Schema.Array(DevicePlatformAvailability),
+  xcodeSetupPending: Schema.optionalKey(Schema.Boolean),
 });
 const Started = Schema.Struct({
   ...Probe.fields,
@@ -117,13 +118,14 @@ const bootstrap = (
   config: SshDeviceHostConfig,
   owner: string,
   mode: "probe" | "start" | "agent-start" | "stop-agent" | "stop",
+  xcodeReady = false,
 ) =>
   runSshCommand(targetFor(config), {
     preHostArgs: identityArgs(config),
     remoteCommandArgs: commandArgs(
       'command -v node >/dev/null 2>&1 || { echo "Node is missing from the non-interactive SSH PATH" >&2; exit 1; }; exec node',
     ),
-    stdin: remoteDeviceScript(owner, mode),
+    stdin: remoteDeviceScript(owner, mode, xcodeReady),
     timeoutMs: mode === "start" || mode === "agent-start" ? 1_300_000 : 45_000,
   }).pipe(
     Effect.mapError(
@@ -225,7 +227,7 @@ const ownerFor = Effect.fn("SshDeviceHost.ownerFor")(function* (hostId: string) 
   return owner.slice(0, 24);
 });
 
-export const probe = Effect.fn("SshDeviceHost.probe")(function* (
+const probeHost = Effect.fn("SshDeviceHost.probeHost")(function* (
   config: SshDeviceHostConfig,
   owner?: string,
 ) {
@@ -241,7 +243,7 @@ export const probe = Effect.fn("SshDeviceHost.probe")(function* (
         new DeviceHost.DeviceHostError({ hostId: config.id, step: "reading probe result", cause }),
     ),
   );
-  return {
+  const summary = {
     id: config.id,
     label: config.label,
     kind: "ssh",
@@ -252,7 +254,11 @@ export const probe = Effect.fn("SshDeviceHost.probe")(function* (
       value.tools?.agent.installedVersions.includes(value.tools.agent.requiredVersion) ?? false,
     platforms: value.platforms,
   } satisfies DeviceHostSummary;
+  return { summary, xcodeSetupPending: value.xcodeSetupPending ?? false };
 });
+
+export const probe = (config: SshDeviceHostConfig) =>
+  probeHost(config).pipe(Effect.map(({ summary }) => summary));
 
 export const make = Effect.fn("SshDeviceHost.make")(function* (
   config: SshDeviceHostConfig,
@@ -296,6 +302,9 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
   let stopped = false;
   let activated = false;
   let wantsAgent = false;
+  let xcodeSetupPending = false;
+  /** The connected hub was started for Android only, to keep it off a Mac with unfinished setup. */
+  let hubAwaitsXcode = false;
   let ready:
     | (DeviceHost.DeviceHostReady & {
         agentDevice?: DeviceHost.DeviceHostAgentReady["agentDevice"];
@@ -335,10 +344,17 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       ),
     );
 
+  const probeCurrent = provide(probeHost(config, owner)).pipe(
+    Effect.map((value) => {
+      xcodeSetupPending = value.xcodeSetupPending;
+      return value.summary;
+    }),
+  );
+
   const platformAvailability: DeviceHost.DeviceHost["Service"]["platformAvailability"] = (
     platform,
   ) =>
-    provide(probe(config, owner)).pipe(
+    probeCurrent.pipe(
       Effect.map((value) => {
         summary = { ...summary, platforms: value.platforms };
         return value.platforms.find((p) => p.platform === platform)!;
@@ -355,7 +371,10 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     DeviceHost.DeviceHostError
   > {
     activated = true;
-    const result = yield* provide(bootstrap(config, owner, wantsAgent ? "agent-start" : "start"));
+    const xcodeReady = summary.platforms.some((p) => p.platform === "ios" && p.available);
+    const result = yield* provide(
+      bootstrap(config, owner, wantsAgent ? "agent-start" : "start", xcodeReady),
+    );
     yield* onStatus("starting");
     const remote = yield* decodeStarted(result.stdout.trim()).pipe(
       Effect.mapError(
@@ -367,6 +386,8 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           }),
       ),
     );
+    xcodeSetupPending = remote.xcodeSetupPending ?? false;
+    hubAwaitsXcode = xcodeSetupPending;
     summary = {
       ...summary,
       platforms: remote.platforms,
@@ -626,8 +647,13 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     lock.withPermit(
       Effect.gen(function* () {
         stopped = false;
-        if (ready) return ready;
-        summary = yield* provide(probe(config, owner));
+        if (ready) {
+          if (!hubAwaitsXcode || xcodeSetupPending) return ready;
+          // Setup finished since: starting again replaces the Android-only hub.
+          reconnectScope = null;
+          yield* closeConnection;
+        }
+        summary = yield* probeCurrent;
         yield* onPhase(
           summary.hubInstalled ? "starting" : "installing",
           summary.hubInstalled
@@ -683,7 +709,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     id: config.id,
     label: config.label,
     summary: Effect.sync(() => summary),
-    inspect: provide(probe(config, owner)).pipe(
+    inspect: probeCurrent.pipe(
       Effect.tap((value) =>
         Effect.sync(() => {
           summary = value;
@@ -718,5 +744,8 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     stopAgent: changeAgent(false).pipe(Effect.asVoid, Effect.ignore),
     stop,
     platformAvailability,
+    recheckPlatforms: Effect.suspend(() =>
+      ready && hubAwaitsXcode ? Effect.asVoid(platformAvailability("ios")) : Effect.void,
+    ),
   } satisfies DeviceHost.DeviceHost["Service"];
 });

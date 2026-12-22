@@ -351,6 +351,15 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     return next;
   }).pipe(iosCheckLock.withPermits(1));
 
+  // Listings and hub restarts do not wait on a Mac that passed its last check: a new check runs
+  // beside them, and the next listing follows its result.
+  const recentIosCheck = Effect.gen(function* () {
+    const last = yield* Ref.get(lastIosCheckRef);
+    if (last?.reason !== null) return yield* currentIosCheck;
+    yield* Effect.forkDetach(currentIosCheck);
+    return last;
+  });
+
   const platformAvailability = Effect.fn("LocalDeviceHost.platformAvailability")(function* (
     platform: DevicePlatform,
   ): Effect.fn.Return<DevicePlatformAvailability> {
@@ -676,7 +685,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
               hubTool,
               hub.nodePath,
               yield* currentHubEnvironment,
-              (yield* currentIosCheck).reason === null,
+              (yield* recentIosCheck).reason === null,
             );
             yield* Ref.set(runningRef, { ...current, hub: replacement });
             yield* Effect.forkDetach(superviseHub(replacement, hubTool));
@@ -923,7 +932,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       hubTool,
       nodePath,
       env ?? (yield* currentHubEnvironment),
-      (yield* currentIosCheck).reason === null,
+      (yield* recentIosCheck).reason === null,
     );
     const next = yield* Effect.gen(function* () {
       yield* pruneLocalDeviceTools(config.baseDir, nodePath, "hub").pipe(
@@ -1127,6 +1136,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     label: LOCAL_DEVICE_HOST_LABEL,
     summary,
     platformAvailability,
+    recheckPlatforms: Effect.asVoid(recentIosCheck),
     ensureReady,
     ensureAgentReady,
     current,

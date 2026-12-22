@@ -52,10 +52,15 @@ const probePlatforms = (setup: (home: string) => Promise<Record<string, string>>
         },
       );
       const [inventory = "", ...rest] = result.stdout.trim().split("\n");
-      const { platforms } = JSON.parse(inventory);
+      const { platforms, xcodeSetupPending } = JSON.parse(inventory);
       const find = (platform: string) =>
         platforms.find((entry: { platform: string }) => entry.platform === platform);
-      return { android: find("android"), ios: find("ios"), after: rest.join("\n") };
+      return {
+        android: find("android"),
+        ios: find("ios"),
+        xcodeSetupPending,
+        after: rest.join("\n"),
+      };
     } finally {
       await NodeFSP.rm(home, { recursive: true, force: true });
     }
@@ -322,6 +327,8 @@ it.effect("runs no Apple device tool while Xcode setup is unfinished", () =>
       available: false,
       reason: expect.stringContaining("Xcode setup is unfinished"),
     });
+    // The server rechecks a connected host only while this is set.
+    expect(result.xcodeSetupPending).toBe(true);
     expect(result.after).toBe("untouched");
   }),
 );

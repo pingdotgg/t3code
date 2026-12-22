@@ -198,6 +198,8 @@ export class DeviceHost extends Context.Service<
     readonly platformAvailability: (
       platform: DevicePlatform,
     ) => Effect.Effect<DevicePlatformAvailability>;
+    /** Runs before a listing on hosts whose platforms can change while they stay connected. */
+    readonly recheckPlatforms?: Effect.Effect<void>;
     readonly ensureReady: (
       onPhase: (phase: "installing" | "starting", detail?: string) => Effect.Effect<void>,
     ) => Effect.Effect<DeviceHostReady, DeviceHostError | NodeRuntimeUnavailableError>;

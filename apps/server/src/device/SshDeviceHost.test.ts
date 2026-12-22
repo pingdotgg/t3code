@@ -457,6 +457,94 @@ it.effect("lists Android devices without probing the host again once it reports 
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+// regression: #62940 an Android-only hub outlived the Xcode setup it was waiting for
+it.effect("lists simulators on the same connection once Xcode setup is finished", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped();
+    const modes: string[] = [];
+    let xcodeSetupPending = true;
+    let hubListsSimulators = false;
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
+        const forwarding = command.args.includes("-L");
+        let output = FORWARDS_HELD;
+        if (!forwarding) {
+          const stdin = command.options.stdin;
+          if (!stdin || typeof stdin !== "object" || !("stream" in stdin))
+            return yield* Effect.die("Missing script");
+          if (!Stream.isStream(stdin.stream)) return yield* Effect.die("Missing script");
+          const script = yield* stdin.stream.pipe(Stream.decodeText(), Stream.mkString);
+          const mode = /const mode = "([^"]+)"/.exec(script)?.[1] ?? "";
+          modes.push(mode);
+          if (mode === "start") hubListsSimulators = !xcodeSetupPending;
+          output = JSON.stringify({
+            nodePath: "/node",
+            platforms: [
+              { platform: "ios", available: !xcodeSetupPending },
+              { platform: "android", available: true },
+            ],
+            xcodeSetupPending,
+            hubPort: 1234,
+            hubToken: "hub-token",
+            helpers: { serveSimAxSettings: null, serveSimCli: null },
+          });
+        }
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(123),
+          stdout: Stream.make(new TextEncoder().encode(output)),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          exitCode: forwarding ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          exitStatus: forwarding
+            ? Effect.never
+            : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+          isRunning: Effect.succeed(forwarding),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        });
+      }),
+    );
+    const host = yield* SshDeviceHost.make({
+      kind: "ssh",
+      id: "test",
+      label: "Test",
+      target: "test.example",
+    }).pipe(
+      Effect.provide(Layer.mergeAll(ServerConfig.layerTest(home, home), Net.layer)),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response("ok"))),
+        ),
+      ),
+    );
+    // What a device listing does before it asks the hub.
+    const listing = Effect.suspend(() => host.recheckPlatforms).pipe(
+      Effect.andThen(host.ensureReady(() => Effect.void)),
+      Effect.andThen(Effect.sync(() => ({ hubListsSimulators, modes: modes.splice(0) }))),
+    );
+    expect(yield* listing).toEqual({ hubListsSimulators: false, modes: ["probe", "start"] });
+    // Device actions reuse the connection without a probe.
+    yield* host.ensureReady(() => Effect.void);
+    expect(modes).toEqual([]);
+    expect(yield* listing).toEqual({ hubListsSimulators: false, modes: ["probe"] });
+
+    xcodeSetupPending = false;
+    expect(yield* listing).toEqual({
+      hubListsSimulators: true,
+      modes: ["probe", "probe", "start"],
+    });
+    expect(yield* listing).toEqual({ hubListsSimulators: true, modes: [] });
+    yield* host.stop;
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect(
   "keeps the SSH forward through slow health probes and reconnects once the hub stays down",
   () =>

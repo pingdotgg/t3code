@@ -454,6 +454,7 @@ it.effect("reports local Android and iOS availability without ffmpeg", () =>
   Effect.gen(function* () {
     let xcodeStatus = 0;
     let checks = 0;
+    let pendingCheck: Deferred.Deferred<void> | undefined;
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-ffmpeg-" });
     yield* fs.makeDirectory(`${baseDir}/bin`);
@@ -487,7 +488,9 @@ it.effect("reports local Android and iOS availability without ffmpeg", () =>
         run: (input) => {
           expect([input.command, ...input.args]).toEqual(["xcodebuild", "-checkFirstLaunchStatus"]);
           checks++;
-          return Effect.succeed(processOutput(xcodeStatus));
+          return (pendingCheck ? Deferred.await(pendingCheck) : Effect.void).pipe(
+            Effect.andThen(Effect.sync(() => processOutput(xcodeStatus))),
+          );
         },
       }),
     );
@@ -510,6 +513,10 @@ it.effect("reports local Android and iOS availability without ffmpeg", () =>
 
     xcodeStatus = 69;
     yield* TestClock.adjust("10 seconds");
+    // A listing after a passed check does not wait for the next one.
+    pendingCheck = yield* Deferred.make<void>();
+    yield* onTestHost(host.recheckPlatforms!);
+    yield* Deferred.succeed(pendingCheck, undefined);
     const unfinished = {
       platform: "ios",
       available: false,

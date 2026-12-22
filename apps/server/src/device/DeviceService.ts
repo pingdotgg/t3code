@@ -592,11 +592,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const hasPlatform = Effect.fn("DeviceService.hasPlatform")(function* (
     host: DeviceHost.DeviceHost["Service"],
   ) {
-    if ((yield* host.summary).kind !== "local") return true;
-    // The local summary repeats the last Xcode check; this runs a new one when that is old.
-    yield* host.platformAvailability("ios");
+    if (host.recheckPlatforms) yield* host.recheckPlatforms;
     const summary = yield* host.summary;
-    if (summary.platforms.some((platform) => platform.available)) return true;
+    if (summary.kind !== "local" || summary.platforms.some((platform) => platform.available))
+      return true;
     // Nothing is listed on such a host, so this is where a changed reason reaches clients.
     const { state } = yield* SynchronizedRef.get(stateRef);
     const published = state.hosts.find((candidate) => candidate.id === host.id);
