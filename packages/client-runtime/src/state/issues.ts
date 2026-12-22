@@ -189,7 +189,7 @@ export function createIssueCommentPager<E>(
   >,
 ) {
   const state = Atom.make<{
-    readonly older: (IssueCommentsPage & { readonly seed: string }) | null;
+    readonly older: (IssueCommentsPage & { readonly key: string }) | null;
     readonly loadingOlder: boolean;
     readonly refreshing: boolean;
     readonly refreshes: number;
@@ -199,11 +199,16 @@ export function createIssueCommentPager<E>(
     const detail = AsyncResult.getOrElse(detailResult, () => null);
     const current = get(state);
     const seed = detail?.commentsCursor ?? null;
-    const older = current.older?.seed === seed ? current.older : null;
+    // Offset-based trackers (Jira) reuse commentsCursor after a new comment shifts the newest page.
+    const key =
+      seed === null
+        ? null
+        : JSON.stringify([seed, ...(detail?.comments ?? []).map(({ id }) => id)]);
+    const older = key !== null && current.older?.key === key ? current.older : null;
     const nextCursor = older ? older.nextCursor : seed;
     return {
       comments: detail?.comments ?? [],
-      seed,
+      key,
       older,
       nextCursor,
       loadingOlder: current.loadingOlder,
@@ -247,8 +252,8 @@ export function createIssueCommentPager<E>(
       registry: AtomRegistry.AtomRegistry,
       read: (cursor: string) => Promise<AtomCommandResult<IssueCommentsPage, unknown>>,
     ) {
-      const { seed, older, nextCursor, unavailable } = registry.get(page);
-      if (seed === null || nextCursor === null || unavailable) return;
+      const { key, older, nextCursor, unavailable } = registry.get(page);
+      if (key === null || nextCursor === null || unavailable) return;
       const current = registry.get(state);
       registry.set(state, { ...current, loadingOlder: true });
       try {
@@ -259,7 +264,7 @@ export function createIssueCommentPager<E>(
         registry.set(state, {
           ...latest,
           older: {
-            seed,
+            key,
             comments: prependIssueComments(older?.comments ?? [], result.value.comments),
             nextCursor: result.value.nextCursor,
           },

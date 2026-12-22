@@ -121,6 +121,61 @@ describe("createIssueCommentPager", () => {
       registry.dispose();
     }
   });
+
+  it("drops older pages when the newest page shifts behind the same offset cursor and keeps them on edits", async () => {
+    const detail = Atom.make(
+      AsyncResult.success({ comments: [comment("c2"), comment("c3")], commentsCursor: "2" }),
+    );
+    const pager = createIssueCommentPager(detail);
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(pager.view);
+    const ids = () => registry.get(pager.view).comments.map(({ id }) => id);
+    const cursors: string[] = [];
+    try {
+      await pager.loadOlder(registry, async (cursor) => {
+        cursors.push(cursor);
+        return AsyncResult.success<IssueCommentsPage>({
+          comments: [comment("c1")],
+          nextCursor: null,
+        });
+      });
+      expect(ids()).toEqual(["c1", "c2", "c3"]);
+      expect(registry.get(pager.view).canLoadOlder).toBe(false);
+
+      // Editing a comment keeps the same IDs, so loaded older pages stay.
+      registry.set(
+        detail,
+        AsyncResult.success({
+          comments: [{ ...comment("c2"), body: "edited" }, comment("c3")],
+          commentsCursor: "2",
+        }),
+      );
+      expect(ids()).toEqual(["c1", "c2", "c3"]);
+      expect(registry.get(pager.view).canLoadOlder).toBe(false);
+
+      // Posting shifts the newest page behind the same numeric offset cursor.
+      registry.set(
+        detail,
+        AsyncResult.success({ comments: [comment("c3"), comment("c4")], commentsCursor: "2" }),
+      );
+      expect(ids()).toEqual(["c3", "c4"]);
+      expect(registry.get(pager.view).canLoadOlder).toBe(true);
+      expect(registry.get(pager.view).nextCursor).toBe("2");
+
+      await pager.loadOlder(registry, async (cursor) => {
+        cursors.push(cursor);
+        return AsyncResult.success<IssueCommentsPage>({
+          comments: [comment("c1"), comment("c2")],
+          nextCursor: null,
+        });
+      });
+      expect(cursors).toEqual(["2", "2"]);
+      expect(ids()).toEqual(["c1", "c2", "c3", "c4"]);
+    } finally {
+      unmount();
+      registry.dispose();
+    }
+  });
 });
 
 describe("createMergedIssueListAtoms", () => {
