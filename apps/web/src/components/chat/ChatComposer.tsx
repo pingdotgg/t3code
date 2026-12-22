@@ -2939,7 +2939,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
 
   const shouldBlurMobileComposerOnSubmit = () => {
-    // Tablets keep the keyboard open after sending; the collapsed phone composer dismisses it.
+    // Only the phone composer collapses after a send; a tablet keeps its keyboard for the next message.
     if (!isSoftwareKeyboardOpen || !isMobileViewport) return false;
     if (isSendBusy || submissionBlocked || environmentUnavailable !== null || phase === "running") {
       return false;
