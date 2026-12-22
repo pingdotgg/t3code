@@ -866,6 +866,42 @@ it.effect.each([
   }).pipe(Effect.provide(playComposer())),
 );
 
+// apps/web's sendStandaloneCommand returns while the composer has no provider to send on, and
+// nothing retries it once the providers load.
+it.effect(
+  "a standalone command asked for before the providers load is dropped, as apps/web",
+  () => {
+    const loaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        request: {
+          seq: 1,
+          ask: ComposerAsk.SendCommand({
+            text: "/goal clear",
+            failureMessage: "Failed to clear goal.",
+          }),
+        },
+      });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.deepStrictEqual(
+        play.root.emitted.filter((event) => event._tag === "HandledRequest"),
+        [ComposerEvents.HandledRequest({ seq: 1 })],
+      );
+      yield* Deferred.succeed(loaded, undefined);
+      yield* play.expect(HtmlLocator.role("button", { name: "Submit message" })).toExist();
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(yield* commandTypes, []);
+      assert.deepStrictEqual(
+        play.root.emitted.filter((event) => event._tag === "FailedSendCommand"),
+        [],
+      );
+    }).pipe(
+      Effect.provide(playComposer({ transport: (host) => host.setDeferInitialConfig(loaded) })),
+    );
+  },
+);
+
 it.effect("deleting the last stashed prompt closes the drawer, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
