@@ -17,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
+import { isScheduledFreshRun } from "./contextBoundary.ts";
 
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
@@ -663,6 +664,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ),
         );
       const runsById = new Map(input.runs?.map((run) => [run.id, run]));
+      const prompts = input.items.filter((item) => "type" in item && item.type === "user_message");
       const unread = input.items.filter((item) => "unread" in item);
       // Items come oldest first, so the last one of a run sets how far its unread rows reach.
       const omittedRuns = new Map(
@@ -679,6 +681,12 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           if (message === null) return [];
           const run = item.runId === null ? undefined : runsById.get(item.runId);
           if (!run) return [message];
+          const hasImages =
+            run.status === "completed" &&
+            item.type === "user_message" &&
+            item.providerThreadId !== null &&
+            !isScheduledFreshRun(run, prompts) &&
+            item.attachments.some((attachment) => attachment.type === "image");
           const usageLimitResume =
             run.usageLimitContinuationOfRunId !== undefined &&
             item.type === "user_message" &&
@@ -687,6 +695,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             {
               ...message,
               runStatus: run.status,
+              ...(hasImages ? { hasImages: true } : {}),
               ...(usageLimitResume ? { usageLimitResume: true } : {}),
             },
           ];

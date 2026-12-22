@@ -1,6 +1,7 @@
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type AntigravityAuthMethod,
+  type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ProviderSendTurnInput,
@@ -449,6 +450,90 @@ const MAX_TOTAL_ATTACHMENT_BYTES = PROVIDER_SEND_TURN_MAX_FILE_BYTES;
 // agy rejects a prompt whose decoded image and audio data exceeds 30 MiB (-32602).
 const ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES = 30 * 1024 * 1024;
 
+function inlineAttachment(
+  attachment: ChatAttachment,
+  size: number,
+  promptCapabilities: EffectAcpSchema.AgentCapabilities["promptCapabilities"],
+  path: Path.Path,
+  totalBytes: number,
+  inlineMediaBytes: number,
+) {
+  const isPastedText =
+    attachment.type === "file" &&
+    "source" in attachment &&
+    attachment.source?._tag === "pasted-text";
+  // The text already carries the path; keep folded pastes lazy so agents can search without embedding the whole file.
+  const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  const image = attachment.type === "image" && IMAGE_MIME_TYPES.has(mimeType);
+  const audio = attachment.type === "file" && AUDIO_MIME_TYPES.has(mimeType);
+  const pdf = attachment.type === "file" && mimeType === "application/pdf";
+  const textFile =
+    attachment.type === "file" &&
+    (mimeType.startsWith("text/") ||
+      TEXT_MIME_TYPES.has(mimeType) ||
+      TEXT_FILE_EXTENSIONS.has(path.extname(attachment.name).toLowerCase()));
+  const isPathOnly =
+    (attachment.type === "image" && (!image || promptCapabilities?.image !== true)) ||
+    (attachment.type === "file" &&
+      (isPastedText ||
+        (audio
+          ? promptCapabilities?.audio !== true
+          : !(pdf || textFile) || promptCapabilities?.embeddedContext !== true)));
+  if (isPathOnly) return;
+  const limit = image
+    ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+    : audio
+      ? ANTIGRAVITY_MAX_AUDIO_ATTACHMENT_BYTES
+      : pdf
+        ? MAX_TOTAL_ATTACHMENT_BYTES
+        : ANTIGRAVITY_MAX_TEXT_ATTACHMENT_BYTES;
+  if (
+    attachment.type === "file" &&
+    (size > limit || totalBytes + size > MAX_TOTAL_ATTACHMENT_BYTES)
+  ) {
+    return;
+  }
+  // The prompt text already lists the path, so media past agy's budget stays path-only.
+  if (
+    (image || audio) &&
+    size <= limit &&
+    inlineMediaBytes + size > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
+  ) {
+    return;
+  }
+  return { mimeType, image, audio, pdf, limit };
+}
+
+export function antigravityHandoffImageBudget(
+  attachments: ReadonlyArray<ChatAttachment>,
+  promptCapabilities: EffectAcpSchema.AgentCapabilities["promptCapabilities"],
+  path: Path.Path,
+) {
+  if (!promptCapabilities?.image) return { bytes: 0 };
+  let total = 0;
+  let media = 0;
+  let imageOffset = 0;
+  for (const attachment of attachments) {
+    const inline = inlineAttachment(
+      attachment,
+      attachment.sizeBytes,
+      promptCapabilities,
+      path,
+      total,
+      media,
+    );
+    if (!inline) continue;
+    total += attachment.sizeBytes;
+    if (inline.image || inline.audio) media += attachment.sizeBytes;
+    if (inline.image) imageOffset++;
+  }
+  return {
+    bytes: Math.min(MAX_TOTAL_ATTACHMENT_BYTES - total, ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES - media),
+    imageOffset,
+    mimeTypes: IMAGE_MIME_TYPES,
+  };
+}
+
 export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(function* (input: {
   readonly input: ProviderSendTurnInput["input"];
   readonly attachments: ProviderSendTurnInput["attachments"];
@@ -470,27 +555,6 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
   let inlineMediaBytes = 0;
 
   for (const attachment of input.attachments ?? []) {
-    const isPastedText =
-      attachment.type === "file" &&
-      "source" in attachment &&
-      attachment.source?._tag === "pasted-text";
-    // The text already carries the path; keep folded pastes lazy so agents can search without embedding the whole file.
-    const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-    const image = attachment.type === "image" && IMAGE_MIME_TYPES.has(mimeType);
-    const audio = attachment.type === "file" && AUDIO_MIME_TYPES.has(mimeType);
-    const pdf = attachment.type === "file" && mimeType === "application/pdf";
-    const textFile =
-      attachment.type === "file" &&
-      (mimeType.startsWith("text/") ||
-        TEXT_MIME_TYPES.has(mimeType) ||
-        TEXT_FILE_EXTENSIONS.has(path.extname(attachment.name).toLowerCase()));
-    const isPathOnly =
-      (attachment.type === "image" && (!image || input.promptCapabilities?.image !== true)) ||
-      (attachment.type === "file" &&
-        (isPastedText ||
-          (audio
-            ? input.promptCapabilities?.audio !== true
-            : !(pdf || textFile) || input.promptCapabilities?.embeddedContext !== true)));
     const attachmentPath = input.resolveAttachmentPath(attachment);
     if (!attachmentPath) {
       return yield* EffectAcpErrors.AcpRequestError.invalidParams(
@@ -511,29 +575,17 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
         `Could not read attachment '${attachment.name}'.`,
       );
     }
-    if (isPathOnly) continue;
     const size = Number(info.size);
-    const limit = image
-      ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-      : audio
-        ? ANTIGRAVITY_MAX_AUDIO_ATTACHMENT_BYTES
-        : pdf
-          ? MAX_TOTAL_ATTACHMENT_BYTES
-          : ANTIGRAVITY_MAX_TEXT_ATTACHMENT_BYTES;
-    if (
-      attachment.type === "file" &&
-      (size > limit || totalBytes + size > MAX_TOTAL_ATTACHMENT_BYTES)
-    ) {
-      continue;
-    }
-    // The prompt text already lists the path, so media past agy's budget stays path-only.
-    if (
-      (image || audio) &&
-      size <= limit &&
-      inlineMediaBytes + size > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
-    ) {
-      continue;
-    }
+    const inline = inlineAttachment(
+      attachment,
+      size,
+      input.promptCapabilities,
+      path,
+      totalBytes,
+      inlineMediaBytes,
+    );
+    if (!inline) continue;
+    const { mimeType, image, audio, pdf, limit } = inline;
     totalBytes += size;
     if (size > limit || totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
       return yield* EffectAcpErrors.AcpRequestError.invalidParams(

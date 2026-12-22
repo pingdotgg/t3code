@@ -1479,6 +1479,7 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   runStatus: Schema.optional(Schema.String),
+  hasImages: Schema.optional(Schema.Boolean),
   usageLimitResume: Schema.optional(Schema.Boolean),
   /** Set when the text is a compaction command: false when it was sent with attachments. */
   compactionCommand: Schema.optional(Schema.Boolean),
@@ -1533,6 +1534,7 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       status: Schema.Literals(["pending", "injected", "inline"]),
       runId: Schema.optional(RunId),
       itemIds: Schema.Array(TurnItemId),
+      imageCount: Schema.optional(NonNegativeInt),
       /** Items delivery dropped on top of `history.omittedItemIds`; older records repeat those here. */
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
     }),

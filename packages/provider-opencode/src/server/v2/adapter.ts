@@ -5447,6 +5447,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
+      handoffImageBudget: connection.external ? () => ({ bytes: 0 }) : undefined,
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,

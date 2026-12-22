@@ -772,20 +772,48 @@ describe("handoff delivery", () => {
     "uses the same selection on explicit native fallback, marking only accepted input",
     () =>
       Effect.gen(function* () {
-        let durable = handoff;
+        const image = {
+          type: "image",
+          id: "a",
+          name: "shot.png",
+          mimeType: "image/png",
+          sizeBytes: 10,
+        } as const;
+        const first = { ...messages[0]!, runStatus: "completed", hasImages: true };
+        let durable: OrchestrationV2ContextHandoff = {
+          ...handoff,
+          fromProviderThreadIds: [first.providerThreadId!],
+          history: { ...handoff.history!, messages: [first, messages[1]!] },
+        };
         const result = yield* deliverContextHandoffs({
-          handoffs: [handoff],
+          handoffs: [durable],
           providerThread,
           budget: 16_000,
           alreadyDeliveredItemIds: new Set(),
-          inject: () => Effect.succeed(false),
+          promptAttachments: [{ ...image, id: "current" }],
+          loadImages: () => Effect.succeed([image, { ...image, id: "b" }]),
+          inject: ({ messages }) => {
+            assert.deepEqual(
+              messages[0]?.images?.map((image) => image.id),
+              ["a"],
+            );
+            assert.isUndefined(messages[1]?.images);
+            return Effect.succeed(false);
+          },
           persist: (value) =>
             Effect.sync(() => {
               durable = value;
             }),
         });
-        assert.include(result.context, messages[0]!.text);
+        assert.include(
+          result.context,
+          first.text + "\n[Image 2 belongs to this historical message]",
+        );
         assert.include(result.context, messages[1]!.text);
+        assert.deepEqual(
+          result.images.map((image) => image.id),
+          ["a"],
+        );
         assert.equal(durable.delivery?.status, "pending");
         yield* result.delivered;
         assert.equal(durable.delivery?.status, "inline");

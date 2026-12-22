@@ -5,6 +5,7 @@ import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
   ChatAttachment,
+  type ChatImageAttachment,
   CheckpointId,
   MessageId,
   ModelSelection,
@@ -789,8 +790,12 @@ export interface ProviderAdapterEventSubscription {
   readonly close: Effect.Effect<void>;
 }
 
+export interface ProviderAdapterHistoricalMessage extends OrchestrationV2HistoricalMessage {
+  readonly images?: ReadonlyArray<ChatImageAttachment>;
+}
+
 export interface ProviderAdapterHistoricalContext {
-  readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
+  readonly messages: ReadonlyArray<ProviderAdapterHistoricalMessage>;
   readonly context: string;
 }
 
@@ -861,7 +866,17 @@ export type ProviderAdapterSubagentOutcome = {
   readonly result: OrchestrationV2Subagent["result"];
 };
 
+export interface HandoffImageBudget {
+  readonly bytes: number;
+  readonly imageOffset?: number;
+  readonly mimeTypes?: ReadonlySet<string>;
+}
+
 export interface ProviderAdapterSessionRuntime {
+  /** Remaining capacity and image count after the adapter skips path-only attachments. */
+  readonly handoffImageBudget?:
+    | ((attachments: ReadonlyArray<ChatAttachment>) => HandoffImageBudget)
+    | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly providerSessionId: ProviderSessionId;

@@ -1,14 +1,19 @@
-import { isCompactionCommandMessage } from "@t3tools/contracts";
+import { getProviderAttachmentLimitError, isCompactionCommandMessage } from "@t3tools/contracts";
 import type {
+  ChatAttachment,
+  ChatImageAttachment,
+  OrchestrationV2HistoricalMessage,
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProviderThread,
   RunId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/attachmentPrompt";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
+  IMAGE_TOKEN_ALLOWANCE,
   historyCost,
   renderHistory,
   selectHistory,
@@ -50,11 +55,24 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly budget: number | Effect.Effect<number, BudgetError>;
     readonly deferInline?: boolean;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
+    readonly promptAttachments?: ReadonlyArray<ChatAttachment>;
+    readonly imageBudget?: ProviderAdapter.HandoffImageBudget | undefined;
+    readonly replacedNativeThread?: boolean;
+    readonly loadImages?: (
+      message: OrchestrationV2HistoricalMessage,
+    ) => Effect.Effect<ReadonlyArray<ChatImageAttachment>>;
     readonly inject?: (
       history: ProviderAdapter.ProviderAdapterHistoricalContext,
     ) => Effect.Effect<boolean, InjectError>;
     readonly persist: (handoff: OrchestrationV2ContextHandoff) => Effect.Effect<void, PersistError>;
   }) {
+    const empty = {
+      context: "",
+      images: [],
+      delivered: Effect.void,
+      unsent: Effect.void,
+      inlineHandoffs: [],
+    };
     const nativeThreadId = input.providerThread.nativeThreadRef?.nativeId ?? undefined;
     const pending = input.handoffs.filter(
       (handoff) =>
@@ -62,8 +80,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         handoff.delivery?.nativeThreadId !== nativeThreadId ||
         handoff.delivery.status === "pending",
     );
-    if (pending.length === 0 || (input.deferInline && input.inject === undefined))
-      return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+    if (pending.length === 0 || (input.deferInline && input.inject === undefined)) return empty;
     const budget = typeof input.budget === "number" ? input.budget : yield* input.budget;
     let coverage = pending
       .map(
@@ -112,11 +129,55 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
       budget,
     });
-    if (historyCost(selected.messages, selected.context) > budget) {
-      if (input.deferInline)
-        return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+    const remaining = budget - historyCost(selected.messages, selected.context);
+    if (remaining < 0) {
+      if (input.deferInline) return empty;
       return yield* new ContextHandoffBudgetError();
     }
+    // Reserve room for the inline label and attachment reference. Prefer recent images,
+    // then restore transcript order below.
+    let slots = Math.floor(remaining / (IMAGE_TOKEN_ALLOWANCE + 512));
+    const attachments = [...(input.promptAttachments ?? [])];
+    // A failed resume can put the same item in both a recovery summary and a switch delta.
+    const switching = pending.some((handoff) =>
+      handoff.fromProviderThreadIds.some((id) => id !== input.providerThread.id),
+    );
+    let bytesLeft = switching ? (input.imageBudget?.bytes ?? Infinity) : 0;
+    const imageOffset =
+      input.imageBudget?.imageOffset ?? attachments.filter(isProviderNativeImageAttachment).length;
+    const history: ProviderAdapter.ProviderAdapterHistoricalMessage[] = [...selected.messages];
+    for (
+      let i = history.length - 1;
+      input.loadImages && slots > 0 && bytesLeft > 0 && i >= 0;
+      i--
+    ) {
+      const message = history[i]!;
+      if (
+        !message.hasImages ||
+        message.threadId !== input.providerThread.appThreadId ||
+        (!input.replacedNativeThread && message.providerThreadId === input.providerThread.id) ||
+        message.runStatus !== "completed" ||
+        message.kind !== "user_message"
+      )
+        continue;
+      const images: ChatImageAttachment[] = [];
+      for (const image of yield* input.loadImages(message)) {
+        if (
+          image.sizeBytes > bytesLeft ||
+          (input.imageBudget?.mimeTypes &&
+            !input.imageBudget.mimeTypes.has(image.mimeType.toLowerCase())) ||
+          attachments.some((other) => other.id === image.id) ||
+          getProviderAttachmentLimitError([...attachments, image])
+        )
+          continue;
+        images.push(image);
+        attachments.push(image);
+        bytesLeft -= image.sizeBytes;
+        if (--slots === 0) break;
+      }
+      if (images.length) history[i] = { ...message, images };
+    }
+    const imageCount = attachments.length - (input.promptAttachments?.length ?? 0);
     const omittedItemIds = new Set(selected.omittedItemIds);
     const persist = (status: "pending" | "injected" | "inline") =>
       Effect.forEach(
@@ -130,6 +191,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                   delivery: {
                     nativeThreadId,
                     status,
+                    // The records share one delivery. Charge its images once when estimating native usage.
+                    ...(handoff === pending[0] && imageCount > 0 ? { imageCount } : {}),
                     ...(input.runId === undefined ? {} : { runId: input.runId }),
                     omittedItemIds: (handoff.history?.messages ?? [])
                       .filter((message) => omittedItemIds.has(message.itemId))
@@ -158,12 +221,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       }
       yield* persist("pending");
       const injected = yield* input.inject({
-        messages: selected.messages,
+        messages: history,
         context: selected.context,
       });
       if (injected) {
         yield* persist("injected");
-        return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+        return empty;
       }
     } else {
       yield* persist("pending");
@@ -171,10 +234,21 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     if (input.deferInline) {
       // Compaction cannot carry inline transcripts; retain for the next turn if native injection is unsupported.
       yield* Effect.forEach(pending, input.persist, { discard: true });
-      return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+      return empty;
     }
+    const inlineImages: ChatImageAttachment[] = [];
+    const inlineMessages = history.map((message) => {
+      if (!message.images) return message;
+      const labels = message.images.map((image) => {
+        const name = `Image ${imageOffset + inlineImages.length + 1}`;
+        inlineImages.push({ ...image, name });
+        return `[${name} belongs to this historical message]`;
+      });
+      return { ...message, text: [message.text, ...labels].join("\n") };
+    });
     return {
-      context: renderHistory(selected.messages, selected.context),
+      images: inlineImages,
+      context: renderHistory(inlineMessages, selected.context),
       delivered: persist("inline"),
       unsent: Effect.forEach(pending, input.persist, { discard: true }),
       inlineHandoffs: pending,

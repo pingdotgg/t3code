@@ -3,6 +3,7 @@ import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -11,11 +12,13 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
+  type ChatImageAttachment,
   type CheckpointId,
   type MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -46,6 +49,12 @@ import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
+import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/attachmentPrompt";
+import {
+  parseThreadSegmentFromAttachmentId,
+  resolveAttachmentPath,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
@@ -81,6 +90,7 @@ import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
+  IMAGE_TOKEN_ALLOWANCE,
   handoffTokenCapConfig,
   handoffBudget,
   attachmentTokenAllowance,
@@ -487,6 +497,7 @@ export const layer: Layer.Layer<
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const fileSystem = yield* FileSystem.FileSystem;
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
     const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
     const path = yield* Path.Path;
     const projects = yield* ProjectStore.ProjectStoreV2;
@@ -506,6 +517,49 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+
+    const readableImage = Effect.fn("ProviderTurnStartService.readableImage")(
+      function* (path: string, size: number) {
+        const file = yield* fileSystem.open(path);
+        const stat = yield* file.stat;
+        if (stat.type !== "File" || Number(stat.size) !== size) return false;
+        const header = yield* file.readAlloc(12);
+        return Option.isSome(header) && imageMimeTypeFromBytes(header.value) !== null;
+      },
+      Effect.scoped,
+      Effect.orElseSucceed(() => false),
+    );
+
+    const loadHandoffImages = Effect.fn("ProviderTurnStartService.loadHandoffImages")(function* (
+      message: OrchestrationV2HistoricalMessage,
+    ) {
+      const { threadId, itemId } = message;
+      const item = yield* projectionStore
+        .getTurnItem({ threadId, itemId })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (
+        item?.type !== "user_message" ||
+        item.runId !== message.runId ||
+        item.providerThreadId !== message.providerThreadId
+      )
+        return [];
+      const owner = toSafeThreadAttachmentSegment(threadId);
+      const images: ChatImageAttachment[] = [];
+      for (const attachment of item.attachments) {
+        if (
+          !owner ||
+          !isProviderNativeImageAttachment(attachment) ||
+          parseThreadSegmentFromAttachmentId(attachment.id) !== owner
+        )
+          continue;
+        const path = resolveAttachmentPath({ attachmentsDir, attachment });
+        if (!path || !(yield* readableImage(path, attachment.sizeBytes))) continue;
+        // A captured window's accessibility tree and app metadata stay on the original turn.
+        const { id, name, mimeType, sizeBytes } = attachment;
+        images.push({ type: "image", id, name, mimeType, sizeBytes });
+      }
+      return images;
+    });
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -2137,7 +2191,7 @@ export const layer: Layer.Layer<
               .filter((source) => source.status === "rolled_back")
               .map((source) => source.id),
           );
-          return yield* projectionStore.sumTurnStartHistory(input.threadId, (item) => {
+          const tokens = yield* projectionStore.sumTurnStartHistory(input.threadId, (item) => {
             const acceptedNatively =
               item.providerThreadId === providerThread.id &&
               item.runId !== null &&
@@ -2157,6 +2211,13 @@ export const layer: Layer.Layer<
               (historical === null ? 0 : estimateTextTokens(historical.text)) + nativeAttachments
             );
           });
+          return (
+            tokens +
+            settledHandoffs.reduce(
+              (sum, handoff) => sum + (handoff.delivery?.imageCount ?? 0) * IMAGE_TOKEN_ALLOWANCE,
+              0,
+            )
+          );
         });
         const modelContextWindow =
           knownModelWindow ??
@@ -2235,8 +2296,7 @@ export const layer: Layer.Layer<
                     createdAt: yield* DateTime.now,
                   }),
                 ];
-          // History delivery (inline or injected) is text only, so missed images ride on prompts
-          // until a later run's is accepted. Slash command starts carry none. A missed run's
+          // Missed images ride on prompts until one is accepted. Slash commands carry none. A missed run's
           // own accepted attempt predates its unsent steering input, so it does not count.
           const runsById = new Map(projection.runs.map((source) => [source.id, source]));
           const messagesById = new Map(projection.messages.map((message) => [message.id, message]));
@@ -2974,9 +3034,7 @@ export const layer: Layer.Layer<
       const { sameNativeThread, handoffUsage, deliveredItemIds, acceptedAttempts, budget } =
         handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
-      // A provider switch hands history over as text only, so files from a request another
-      // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
-      // prompt.
+      // Unanswered requests still owe their files even when history selection omits the prompt.
       const deliveryRuns = effectiveHandoffs.length === 0 ? [] : yield* handoffRuns;
       const unansweredRunIds = new Set(
         effectiveHandoffs.flatMap((handoff) => {
@@ -3310,6 +3368,14 @@ export const layer: Layer.Layer<
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           // Delivery is what first stores a retry handoff; every other one is already stored.
           const unstoredHandoffIds = new Set(retryHandoffIds);
+          const missedAttachments =
+            compact || slashCommand
+              ? []
+              : pendingAttachments(retryHandoff).filter(
+                  (missed) =>
+                    !turnInput.message.attachments.some((current) => current.id === missed.id),
+                );
+          const attachments = [...missedAttachments, ...turnInput.message.attachments];
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline: compact || slashCommand,
@@ -3317,6 +3383,10 @@ export const layer: Layer.Layer<
             runId: run.id,
             budget: deliveryTarget.budget,
             alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
+            promptAttachments: attachments,
+            imageBudget: session.handoffImageBudget?.(attachments),
+            replacedNativeThread: resumeFellBack,
+            loadImages: loadHandoffImages,
             ...(session.injectHistory === undefined
               ? {}
               : {
@@ -3368,13 +3438,6 @@ export const layer: Layer.Layer<
           const startInput = noteContinuation ? promptedInput : turnInput;
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
-          const missedAttachments =
-            compact || slashCommand
-              ? []
-              : pendingAttachments(retryHandoff).filter(
-                  (missed) =>
-                    !turnInput.message.attachments.some((current) => current.id === missed.id),
-                );
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
@@ -3395,9 +3458,7 @@ export const layer: Layer.Layer<
                   message: {
                     ...turnInput.message,
                     text,
-                    ...(missedAttachments.length === 0
-                      ? {}
-                      : { attachments: [...missedAttachments, ...turnInput.message.attachments] }),
+                    attachments: [...attachments, ...delivery.images],
                   },
                   ...(text === userText
                     ? {}

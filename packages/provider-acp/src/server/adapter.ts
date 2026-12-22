@@ -851,6 +851,9 @@ export interface AcpAdapterFlavor {
    * override, screenshot turns fail before `session/prompt`.
    */
   readonly supportsImagePrompts?: boolean;
+  readonly handoffImageBudget?: (
+    capabilities: EffectAcpSchema.AgentCapabilities["promptCapabilities"],
+  ) => ProviderAdapter.ProviderAdapterSessionRuntime["handoffImageBudget"];
   /**
    * True when this session's native system prompt carries T3's PR-linking instructions, so
    * turns omit them. Must use the same negotiated check that sent them on session setup.
@@ -12592,6 +12595,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return false;
         });
         const sessionRuntime: ProviderAdapter.ProviderAdapterSessionRuntime = {
+          handoffImageBudget: supportsImagePrompts
+            ? flavor.handoffImageBudget?.(
+                started.initializeResult.agentCapabilities?.promptCapabilities,
+              )
+            : () => ({ bytes: 0 }),
           instanceId: options.instanceId,
           driver,
           providerSessionId: input.providerSessionId,

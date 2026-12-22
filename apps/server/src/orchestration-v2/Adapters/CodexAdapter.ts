@@ -10081,10 +10081,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           injectHistory: Effect.fn("CodexAdapter.injectHistory")(
             function* (input) {
               const threadId = yield* getNativeThreadId(input.providerThread);
+              const messages = yield* Effect.forEach(input.messages, (message) =>
+                Effect.gen(function* () {
+                  if (!message.images) return message;
+                  const imageUrls: string[] = [];
+                  for (const image of message.images) {
+                    const resolved = yield* Effect.option(resolveCodexAttachment(image));
+                    if (Option.isSome(resolved)) imageUrls.push(resolved.value.url);
+                  }
+                  return { ...message, imageUrls };
+                }),
+              );
               return yield* client
                 .request("thread/inject_items", {
                   threadId,
-                  items: historyResponseItems(input.messages, input.context),
+                  items: historyResponseItems(messages, input.context),
                 })
                 .pipe(
                   Effect.as(true),

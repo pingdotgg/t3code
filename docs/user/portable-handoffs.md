@@ -8,7 +8,8 @@ When you switch providers mid-thread, continue after a portable restart, or fork
 - Longer conversations prioritize the original request, recent user/assistant turns (including partial work from interrupted turns), and key activity like command outcomes.
 - Your new prompt is never shortened to make history fit.
 - Codex receives historical messages directly when supported; other providers receive attributed conversation context.
-- Reasoning traces, raw tool-call state, and attachments are not copied.
+- When you switch providers, recent images from completed turns in this thread can travel with their original messages. Your new attachments take priority. If an image is unavailable, the provider cannot accept images, or history is full, attach it again when needed.
+- Reasoning traces and raw tool-call state stay with the original session.
 - Omitted history is referenced so the agent can retrieve saved messages on demand using T3 Code's thread-reading tool. Still, repeat any critical constraint in your next message if you want to be sure.
 
 ## Context limits and configuration
