@@ -38,7 +38,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { ReviewCommentInbox } from "../src/components/composer/reviewComments.ts";
 import { DesktopBridgeRef, desktopWindowAtom } from "../src/lib/desktop.ts";
-import { fakeDesktopBridge } from "./FakeDesktop.ts";
+import { DESKTOP_WINDOW, fakeDesktopBridge } from "./FakeDesktop.ts";
 import { VoiceOwners } from "../src/components/composer/voiceOwners.ts";
 import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
 import { ThreadShortcutContext } from "../src/components/threadShortcutContext.ts";
@@ -157,7 +157,7 @@ export interface PlayAppOptions {
   readonly saved?: ReadonlyArray<PlayHost>;
   /** Local storage as an earlier visit left it, such as `storedLocally` read before a reload. */
   readonly storage?: PageStorage;
-  /** The desktop app's bridge members the story uses; a browser without it when omitted. */
+  /** The desktop bridge members the story uses, over `DESKTOP_WINDOW`; a browser when omitted. */
   readonly desktop?: Partial<DesktopBridge>;
   /**
    * The desktop's preview host (its webviews, element picks, captures and favicons), over one
@@ -349,7 +349,9 @@ const appOver = (options: PlayAppOptions) =>
 const desktopOf = (options: PlayAppOptions) =>
   Layer.succeed(
     DesktopBridgeRef,
-    options.desktop === undefined ? undefined : fakeDesktopBridge(options.desktop),
+    options.desktop === undefined
+      ? undefined
+      : fakeDesktopBridge({ ...DESKTOP_WINDOW, ...options.desktop }),
   );
 
 /**
@@ -357,23 +359,26 @@ const desktopOf = (options: PlayAppOptions) =>
  * test host beneath, so a Play exercises the same code the app runs down to the wire.
  */
 export const makePlayApp = (options: PlayAppOptions = {}) =>
-  appOver(options).pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        testHost,
-        layerWindow(
-          new URL(
-            options.url ?? "/",
-            options.primary?.origin ?? `http://${PRIMARY_ENVIRONMENT_ID}.test`,
-          ).href,
-          options.storage,
-        ),
-        layerStartTime,
-        layerWindowReferences,
-        desktopOf(options),
-      ),
+  playAppServices(options).pipe(Layer.provideMerge(playAppHost(options)));
+
+/** `makePlayApp`'s test host, window and clock, for a Play that builds the services later. */
+export const playAppHost = (options: PlayAppOptions = {}) =>
+  Layer.mergeAll(
+    testHost,
+    layerWindow(
+      new URL(
+        options.url ?? "/",
+        options.primary?.origin ?? `http://${PRIMARY_ENVIRONMENT_ID}.test`,
+      ).href,
+      options.storage,
     ),
+    layerStartTime,
+    layerWindowReferences,
+    desktopOf(options),
   );
+
+/** `makePlayApp`'s fake servers, app services, Router and atom registry, over `playAppHost`. */
+export const playAppServices = appOver;
 
 /**
  * `makePlayApp` for a browser test, which mounts with `BrowserHost` into the real page: the same

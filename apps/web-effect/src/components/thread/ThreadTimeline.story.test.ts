@@ -9,7 +9,7 @@ import { Locator, Story } from "effect/ui/testing";
 
 import { snapshotFromDetail, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
 import { I18n } from "../../i18n/I18n.ts";
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
+import { makePlayApp } from "../../../testkit/PlayApp.ts";
 import { Confirmations } from "../../ui/Confirmations.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
@@ -622,9 +622,8 @@ it.effect("keeps a cited plan the reader collapsed collapsed when its row remoun
     yield* play.expect(collapse).toBeAbsent();
   }).pipe(
     Effect.provide(
-      LayersFixtures.makeTestWith(
-        { url: "/" },
-        Layer.merge(Confirmations.layer, ImageLightbox.layer),
+      Layer.merge(Confirmations.layer, ImageLightbox.layer).pipe(
+        Layer.provideMerge(makePlayApp({ url: "/" })),
       ),
     ),
   ),

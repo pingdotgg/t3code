@@ -9,10 +9,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import * as FakeDesktop from "../../../../testkit/FakeDesktop.ts";
 import * as SnapShots from "../../../services/desktop/SnapShots.ts";
 import * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
-import * as SettingsCoreApiFixtures from "../../../services/SettingsCoreApi.test-fixtures.ts";
+import { makePlayApp } from "../../../../testkit/PlayApp.ts";
 import { EnableForSetup, PrepareSetup, SaveSettings } from "./SnapShotDesktopSettings.ts";
 import { Message } from "./snapShotModel.ts";
 
@@ -59,10 +58,12 @@ const run = <A, E>(
     Effect.provide(
       Layer.mergeAll(PrepareSetup.layer, EnableForSetup.layer, SaveSettings.layer).pipe(
         Layer.provideMerge(
-          Layer.mergeAll(
-            SettingsCoreApiFixtures.makeMemory({ client: { snapShotEnabled: enabled } }),
-            SnapShots.layerFor(FakeDesktop.fakeDesktopBridge(bridge)),
-          ),
+          makePlayApp({
+            desktop: bridge,
+            storage: {
+              local: { "t3code:client-settings:v1": JSON.stringify({ snapShotEnabled: enabled }) },
+            },
+          }),
         ),
       ),
     ),
