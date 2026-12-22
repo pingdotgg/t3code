@@ -940,7 +940,8 @@ function openCode2ModelCapabilities(
   const primaryAgents = agents.filter(
     (agent) => !agent.hidden && (agent.mode === "primary" || agent.mode === "all"),
   );
-  const defaultAgent = primaryAgents.find((agent) => agent.id === "build")?.id;
+  const defaultAgent =
+    primaryAgents.find((agent) => agent.id === "build")?.id ?? primaryAgents[0]?.id;
   const agentDescriptor =
     primaryAgents.length > 0
       ? {
