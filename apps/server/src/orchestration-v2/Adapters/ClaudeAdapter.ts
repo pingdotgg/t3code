@@ -2857,6 +2857,12 @@ const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
 To wait for a background command or Monitor, call \`t3_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. If only the user can end it (a sign-in), add \`needsUserAction: true\`. Do not mark work you leave running, or PRs.
 `;
 
+// Claude Code words every `Query.backgroundTasks` move as the user's, and only T3 calls it.
+const CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS = `
+
+T3 Code moves a running foreground command or subagent to the background when a message arrives mid-turn, so you can read it. Claude Code reports this as "manually backgrounded by user", but T3 Code did it, not the user.
+`;
+
 // Claude 5.1+ returns text written before a tool call as a progress update, which the API
 // returns only as a summary.
 const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
@@ -3074,6 +3080,7 @@ export function makeClaudeQueryOptions(input: {
           agentFeedback,
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
         }) +
+          CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
             : t3CodeOrchestrationInstructions({
