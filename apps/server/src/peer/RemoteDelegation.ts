@@ -496,7 +496,10 @@ const make = Effect.gen(function* () {
         return sent;
       const parentThreadId = scope.thread.threadId;
       const parent = yield* threads
-        .getThreadRecords(parentThreadId, ["runs", "subagents"])
+        .getThreadRecords(parentThreadId, ["runs", "subagents"], {
+          runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES,
+          includeLatestExecutedRun: true,
+        })
         .pipe(Effect.orElseSucceed(() => undefined));
       const isThere = (task: OrchestrationV2Subagent) =>
         task.remoteChild?.environmentId === environmentId &&
