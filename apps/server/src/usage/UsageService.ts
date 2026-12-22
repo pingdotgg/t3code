@@ -1043,7 +1043,7 @@ export const make = Effect.gen(function* () {
     }
     const document = Option.getOrUndefined(decodeScanCacheFile(raw.success));
     return Predicate.isObject(document)
-      ? { status: "ok" as const, document }
+      ? { status: "ok" as const, document, raw: raw.success }
       : { status: "corrupt" as const };
   });
 
@@ -1125,9 +1125,7 @@ export const make = Effect.gen(function* () {
           continue;
         }
         const legacy = decodeSnapshot(saved.document);
-        const importId =
-          legacy.id ??
-          `legacy:${fileName}:${hashCacheDiscriminator(encodeUsageRecordKey(legacy.paths))}`;
+        const importId = legacy.id ?? `legacy:${fileName}:${hashCacheDiscriminator(saved.raw)}`;
         const snapshotAlreadyImported = imported.has(importId);
         active.add(importId);
         let legacyDocument = saved.document;
@@ -1138,26 +1136,38 @@ export const make = Effect.gen(function* () {
             : { status: "missing" as const };
         let changesDone = sidecar.status === "missing";
         let patched: ScanCache | undefined;
+        const sidecarPrefix = `sidecar:${legacy.id}:`;
         if (sidecar.status === "ok" && typeof sidecar.document.baseId === "string") {
           if (sidecar.document.baseId !== legacy.id) {
             changesDone = true;
           } else {
+            const sidecarId = sidecarPrefix + hashCacheDiscriminator(sidecar.raw);
+            active.add(sidecarId);
             const patch = decodeSnapshot(sidecar.document);
-            patched = patch.files;
+            if (!imported.has(sidecarId)) patched = patch.files;
             legacyDocument = sidecar.document;
             changesDone = patch.complete;
           }
+        } else if (!changesDone) {
+          // A transient read failure must not make an imported sidecar look new on retry.
+          for (const id of imported) if (id.startsWith(sidecarPrefix)) active.add(id);
         }
         if (!snapshotAlreadyImported) {
-          for (const [path, entry] of legacy.files) {
-            if (!patched?.has(path)) merge(path, entry);
+          // Deleted transcripts with the same dedupe key keep the first file's model.
+          for (const [path, original] of legacy.files) {
+            const replacement = patched?.get(path);
+            if (replacement !== undefined) merge(path, replacement, original);
+            else merge(path, original);
+          }
+          if (patched !== undefined) {
+            for (const [path, entry] of patched) {
+              if (!legacy.files.has(path)) merge(path, entry);
+            }
           }
           document ??= legacyDocument;
-        }
-        if (patched !== undefined) {
-          // A matching sidecar replaces its own snapshot even if the transcript shrank.
+        } else if (patched !== undefined) {
           for (const [path, entry] of patched) {
-            merge(path, entry, legacy.files.get(path), snapshotAlreadyImported);
+            merge(path, entry, legacy.files.get(path), true);
           }
         }
         if (legacy.complete && changesDone) {
