@@ -83,6 +83,11 @@ describe("markdownProseDirection", () => {
       "API\n~~~\n~~~ x\nهذا نص عربي واضح\nهذا نص عربي واضح\n~~~",
       "ltr",
     ],
+    [
+      "Arabic inside a backtick fence after a line that holds backticks",
+      'API\n```\nconst fence = "```";\nهذا نص عربي واضح\nهذا نص عربي واضح\n```',
+      "ltr",
+    ],
     ["Arabic inside a quoted tilde fence", "API\n> ~~~\n> هذا نص عربي واضح\n> ~~~", "ltr"],
     ["Arabic inside a list tilde fence", "API\n1. - ~~~\n     هذا نص عربي واضح\n     ~~~", "ltr"],
   ])("reads %s", (_, markdown, direction) => {

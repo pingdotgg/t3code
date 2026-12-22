@@ -81,13 +81,13 @@ export function withTextDirectionMark(text: string): string {
     : text;
 }
 
-// A run of tildes is a code fence only where it opens a line, after any quote and list markers;
-// anywhere else it is prose. Backticks open code wherever they stand.
-const TILDE_FENCE =
-  /(?<![^\n\r])[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)*(?<tildes>~{3,})[\s\S]*?(?:[\n\r][ \t>]*\k<tildes>~*[ \t]*(?=[\n\r]|$)|$)/
+// A fence opens a line, after any quote and list markers, and closes on a line of its own.
+// Elsewhere tildes are prose, and backticks, or ones closed on the line they open, are inline code.
+const CODE_FENCE =
+  /(?<![^\n\r])[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)*(?<fence>(?<mark>[`~])\k<mark>{2,})(?!(?<=`)[^\n\r]*`)[\s\S]*?(?:[\n\r][ \t>]*\k<fence>\k<mark>*[ \t]*(?=[\n\r]|$)|$)/
     .source;
 const MARKDOWN_CODE_OR_URL = new RegExp(
-  `${TILDE_FENCE}|${/(?<fence>`{3,})[\s\S]*?(?:\k<fence>|$)|(?<span>`{1,2})(?!`)[\s\S]*?(?<!`)\k<span>(?!`)|<https?:\/\/[^\s<>]+>|https?:\/\/\S+/.source}`,
+  `${CODE_FENCE}|${/(?<run>`{3,})[\s\S]*?(?:\k<run>|$)|(?<span>`{1,2})(?!`)[\s\S]*?(?<!`)\k<span>(?!`)|<https?:\/\/[^\s<>]+>|https?:\/\/\S+/.source}`,
   "gi",
 );
 
@@ -96,7 +96,7 @@ function markdownProse(markdown: string): string {
 }
 
 /**
- * Tilde fences are found by line, so pass the text with its line breaks. `flatten` then reads
+ * Code fences are found by line, so pass the text with its line breaks. `flatten` then reads
  * the prose as one line, for a caller whose text is shown with its line breaks collapsed.
  */
 export function markdownProseDirection(
