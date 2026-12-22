@@ -1,4 +1,15 @@
 if (window === window.top) {
+  const updateActivity = () => {
+    document.documentElement?.toggleAttribute(
+      "data-tauri-inactive",
+      document.hidden || !document.hasFocus(),
+    );
+  };
+  window.addEventListener("focus", updateActivity);
+  window.addEventListener("blur", updateActivity);
+  document.addEventListener("visibilitychange", updateActivity);
+  document.addEventListener("DOMContentLoaded", updateActivity, { once: true });
+
   const action = (command) => window.__TAURI_INTERNALS__.invoke("plugin:window|" + command);
   document.addEventListener("mousedown", (event) => {
     const target = event.target;
