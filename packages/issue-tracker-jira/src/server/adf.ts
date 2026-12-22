@@ -104,7 +104,28 @@ function inline(node: AdfNode): string {
   }
 }
 
-const inlines = (node: AdfNode) => children(node).map(inline).join("");
+/** What markdown shows of a text node's marks: Jira's others are dropped, and code hides all but a link. */
+function formatting(node: AdfNode): string {
+  const marks = (node.marks ?? []).filter((mark) => WRITABLE_MARKS.has(mark.type));
+  const code = marks.some((mark) => mark.type === "code");
+  return marks
+    .filter((mark) => !code || mark.type === "code" || mark.type === "link")
+    .map((mark) => (mark.type === "link" ? `link ${String(mark.attrs?.["href"])}` : mark.type))
+    .sort()
+    .join("\n");
+}
+
+/** Text runs that read the same are joined first: `**a****b**` would show its inner asterisks. */
+function inlines(node: AdfNode): string {
+  const runs: AdfNode[] = [];
+  for (const child of children(node)) {
+    const last = runs.at(-1);
+    if (last?.type === "text" && child.type === "text" && formatting(last) === formatting(child)) {
+      runs[runs.length - 1] = { ...last, text: `${last.text ?? ""}${child.text ?? ""}` };
+    } else runs.push(child);
+  }
+  return runs.map(inline).join("");
+}
 
 const indent = (text: string, prefix: string) =>
   text
