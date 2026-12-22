@@ -514,3 +514,17 @@ it.live("keeps a Mermaid diagram's source visible until it draws, as apps/web (#
     expect(source()?.hidden).toBe(true);
   }),
 );
+
+it("keeps IPv6 host brackets in Markdown links and autolinks without decoding the path or query, as apps/web (#61750)", () => {
+  const href = (markdown: string) => {
+    const template = document.createElement("template");
+    template.innerHTML = renderWordsHtml(markdown);
+    return template.content.querySelector("a")?.getAttribute("href");
+  };
+  expect(href("[Preview](http://[::1]:5173/)")).toBe("http://[::1]:5173/");
+  expect(href("<https://[2001:db8::1]/a[b]?q=%5Bx%5D>")).toBe(
+    "https://[2001:db8::1]/a%5Bb%5D?q=%5Bx%5D",
+  );
+  expect(href("[other](https://[::1]@example.test/)")).toBe("https://%5B::1%5D@example.test/");
+  expect(href("[invalid](http://[dead:beef]/)")).toBe("http://%5Bdead:beef%5D/");
+});

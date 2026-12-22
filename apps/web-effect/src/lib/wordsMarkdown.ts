@@ -63,6 +63,7 @@ import {
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
+import { parseUrl } from "@t3tools/shared/url";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
@@ -523,7 +524,7 @@ function renderUncachedWordsHtml(
     } else if (directives) {
       rawHtml = mathSourceOffsets(rawHtml, offsetOf, sourcePositions);
     }
-    rawHtml = fileLinksPastSanitizer(rawHtml);
+    rawHtml = restoreIpv6Hosts(fileLinksPastSanitizer(rawHtml));
     return DOMPurify.sanitize(userMessage ? rawHtml : preserveBareAnchorPlaceholders(rawHtml), {
       USE_PROFILES: { html: true, svg: true, svgFilters: true },
       ADD_ATTR: ["target", "rel", "class"],
@@ -553,6 +554,17 @@ function fileLinksPastSanitizer(html: string): string {
       ? `${open}./${href}"`
       : whole,
   );
+}
+
+const ESCAPED_IPV6_HOST = /^(https?:\/\/)%5B([\da-f:.]+)%5D(?=(?::\d+)?(?:[/?#]|$))/i;
+
+/** apps/web's restoreIpv6Host: Words escapes an IPv6 host's brackets; restore only those. */
+function restoreIpv6Hosts(html: string): string {
+  if (!html.includes("%5B")) return html;
+  return html.replace(ANCHOR_HREF, (whole, open: string, href: string) => {
+    const restored = href.replace(ESCAPED_IPV6_HOST, "$1[$2]");
+    return restored !== href && parseUrl(restored) ? `${open}${restored}"` : whole;
+  });
 }
 
 // Elements whose children run together; every other element is separated by a space.
