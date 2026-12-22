@@ -27,8 +27,9 @@ import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, Multipart } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
-import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
+import { HTML_RENDER_PHONE_PARAM, htmlRenderFileName } from "@t3tools/shared/htmlRender";
 
+import { htmlPhoneCopyPath } from "../attachmentPaths.ts";
 import { eventStreamResponse } from "../eventStreamResponse.ts";
 import { assetFileResponse, downloadContentDisposition } from "../http.ts";
 import type { GuestUpload } from "./guestAttachments.ts";
@@ -250,13 +251,24 @@ const renderRoute = HttpRouter.add(
   "GET",
   GUEST_RENDER_ROUTE,
   Effect.gen(function* () {
-    const itemId = yield* itemParam;
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const params = new URLSearchParams(request.url.split("?", 2)[1] ?? "");
+    const itemId = params.get("item");
     if (!itemId) return yield* badRequest;
     const guestShares = yield* GuestShareService;
     return yield* guestShares.render(yield* sessionToken, itemId).pipe(
-      Effect.flatMap(({ path, title }) =>
-        assetFileResponse({ path, mimeType: "text/html", fileName: htmlRenderFileName(title) }),
-      ),
+      Effect.flatMap(({ path, title }) => {
+        const respond = (filePath: string) =>
+          assetFileResponse({
+            path: filePath,
+            mimeType: "text/html",
+            fileName: htmlRenderFileName(title),
+          });
+        const copy = params.has(HTML_RENDER_PHONE_PARAM) ? htmlPhoneCopyPath(path) : null;
+        return copy === null
+          ? respond(path)
+          : respond(copy).pipe(Effect.catch(() => respond(path)));
+      }),
       // Each load re-checks the share, so a closed, replaced, or expired link stops it at once.
       Effect.map((response) => HttpServerResponse.setHeaders(response, NO_STORE)),
       Effect.catchTags({ GuestShareAccessError: errorResponse }),

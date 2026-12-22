@@ -352,6 +352,8 @@ export function HtmlRenderDocument(props: {
   readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
+  /** Where to load the original of an image the page shows compressed. */
+  readonly originalImageUrl?: (src: string) => string;
   readonly onContentHeight?: (height: number) => void;
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
@@ -495,7 +497,13 @@ export function HtmlRenderDocument(props: {
     }
     const imageRequest = readHtmlRenderImageRequest(event.data);
     if (imageRequest !== undefined) {
-      setExpandedImage({ images: [...imageRequest.images], index: imageRequest.index });
+      setExpandedImage({
+        images: imageRequest.images.map((image) => ({
+          ...image,
+          src: props.originalImageUrl?.(image.src) ?? image.src,
+        })),
+        index: imageRequest.index,
+      });
     }
   });
   // Attach at commit because a fast page may post its initial height before passive effects run.

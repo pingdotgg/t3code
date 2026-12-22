@@ -76,7 +76,7 @@ const makeRoom = Effect.fn("HtmlPhoneCopy.makeRoom")(function* (directory: strin
 });
 
 /**
- * Stores a copy of a published page whose large images are at most as wide as a phone draws them.
+ * Stores a copy of a published page whose large images are compressed for a slow line.
  * A page never changes under its attachment id, so neither does its copy.
  */
 export const makeHtmlPhoneCopy = Effect.fn("HtmlPhoneCopy.make")(function* <E, R>(

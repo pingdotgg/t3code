@@ -599,7 +599,12 @@ describe("HtmlRender", () => {
         expect(original?.mimeType).toBe("image/png");
         expect(Buffer.from(original!.bytes).toString("base64")).toBe(image.split(",")[1]);
         expect(copy).toContain("<p>Text</p>");
-        expect(copy.length).toBeLessThan((yield* fileSystem.readFileString(page)).length / 2);
+        const html = yield* fileSystem.readFileString(page);
+        expect(copy.length).toBeLessThan(html.length / 2);
+        // The unsized image sets the page's height, so a copy that resized it would lay out differently.
+        const shown = yield* htmlRender.preview({ html, width: 360, localImages: false });
+        const copyShown = yield* htmlRender.preview({ html: copy, width: 360, localImages: false });
+        expect(copyShown.contentHeight).toBe(shown.contentHeight);
         yield* removeAttachmentFiles(fileSystem, page);
         expect(yield* fileSystem.readDirectory(attachmentsDir)).toEqual([]);
       }).pipe(Effect.provide(layerHtmlRender(executable)));

@@ -1,14 +1,37 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  htmlRenderEmbeddedImages,
   htmlRenderFrameHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
+  replaceHtmlRenderImages,
 } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
 const reference = { attachmentId: "thread-abc-123.html", title: "Chart", height: 420 };
+
+describe("replaceHtmlRenderImages", () => {
+  it("replaces images of any size, but not the images of scripts and styles", () => {
+    const large = `data:image/png;base64,${"A".repeat(8_000_000)}`;
+    const small = `data:image/png;base64,${"B".repeat(30_000)}`;
+    const page = (first: string, second: string) =>
+      `<style>.a{background:url("${small}")}</style><img alt="" src="${first}">` +
+      `<script>const image = new Image(); image.src = "${large}"; const html = '<img src="${small}">';</script>` +
+      `<img src='${second}'>`;
+    expect(htmlRenderEmbeddedImages(page(large, small))).toEqual([large, small]);
+    expect(
+      replaceHtmlRenderImages(
+        page(large, small),
+        new Map([
+          [large, "data:image/webp;base64,x"],
+          [small, "data:image/webp;base64,y"],
+        ]),
+      ),
+    ).toBe(page("data:image/webp;t3-image=0;base64,x", "data:image/webp;t3-image=1;base64,y"));
+  });
+});
 
 describe("htmlRenderFrameHeight", () => {
   const responsive = {

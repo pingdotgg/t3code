@@ -4,6 +4,8 @@ import {
   HTML_RENDER_FULLSCREEN_PARAM,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderOriginalImageUrl,
+  htmlRenderPhoneUrl,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
@@ -43,7 +45,7 @@ export function HtmlRenderFrame(props: {
 }) {
   const gt = useGT();
   const { attachmentId, title } = props.htmlRender;
-  const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
+  const [width, setWidth] = useState<number | null>(null);
   const observeBox = (box: HTMLDivElement) => {
     setWidth(box.clientWidth);
     return observeResize(box, ([entry]) => {
@@ -54,7 +56,11 @@ export function HtmlRenderFrame(props: {
   const [contentHeight, setContentHeight] = useState(() =>
     measuredContentHeights.get(attachmentId),
   );
-  const height = htmlRenderFrameHeight(props.htmlRender, width, contentHeight);
+  const height = htmlRenderFrameHeight(
+    props.htmlRender,
+    width ?? HTML_RENDER_COLUMN_WIDTH,
+    contentHeight,
+  );
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -63,13 +69,20 @@ export function HtmlRenderFrame(props: {
     mimeType: "text/html",
     disposition: "inline" as const,
   };
-  // The frame keeps the first URL it loads, so later mints do not reload the page.
-  const [loaded, setLoaded] = useState<{ src: string; expiresAt: number } | null>(null);
+  // The frame keeps the first URL it loads, so later mints and widths do not reload the page.
+  const [loaded, setLoaded] = useState<{
+    src: string;
+    frameSrc: string;
+    expiresAt: number;
+  } | null>(null);
   const assetUrl = useLongLivedAssetUrl(loaded === null ? props.environmentId : null, resource);
-  if (loaded === null && assetUrl._tag === "Success") {
-    setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt });
+  if (loaded === null && width !== null && assetUrl._tag === "Success") {
+    setLoaded({
+      src: assetUrl.url,
+      frameSrc: htmlRenderPhoneUrl(assetUrl.url, width),
+      expiresAt: assetUrl.expiresAt,
+    });
   }
-  const src = loaded?.src ?? null;
   const failed = loaded === null && assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
@@ -86,11 +99,15 @@ export function HtmlRenderFrame(props: {
 
   return (
     <div ref={observeBox} className="group/html-render relative" style={{ height }}>
-      {src !== null ? (
+      {loaded !== null ? (
         <>
           <HtmlRenderDocument
-            src={src}
+            src={loaded.frameSrc}
             title={title}
+            // An expired address cannot load the original, so the copy's own image opens instead.
+            originalImageUrl={(image) =>
+              loaded.expiresAt > Date.now() ? htmlRenderOriginalImageUrl(loaded.src, image) : image
+            }
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
@@ -109,8 +126,8 @@ export function HtmlRenderFrame(props: {
                   variant="glass"
                   onClick={async () => {
                     const url =
-                      loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
-                        ? src
+                      loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
+                        ? loaded.src
                         : await refresh().catch(() => null);
                     if (url !== null) {
                       const fullscreenUrl = new URL(url, window.location.href);

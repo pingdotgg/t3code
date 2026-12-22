@@ -55,20 +55,20 @@ const PAGE_ORIGIN = "http://t3-page.localhost";
 const PAGE_URL = `${PAGE_ORIGIN}/page.html`;
 const PAGE_NAME = "page.html";
 const MEASURE_CONCURRENCY = 3;
-// About three pixels per point on a phone. Text in screenshots stays sharp from quality 68.
+// Keeps the image's own size, which page layout and scripts can depend on. Text in screenshots
+// stays sharp from quality 68. Chrome cuts a WebP off at 16,383 pixels without an error.
 const PHONE_IMAGE_EXPRESSION = `async (url) => {
   try {
-    const image = await createImageBitmap(await (await fetch(url)).blob());
-    const scale = Math.min(1, 1110 / image.width);
-    const canvas = new OffscreenCanvas(Math.round(image.width * scale), Math.max(1, Math.round(image.height * scale)));
-    const context = canvas.getContext("2d");
-    context.imageSmoothingQuality = "high";
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    image.close();
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    if (Math.max(image.naturalWidth, image.naturalHeight) > 16383) return null;
+    const canvas = new OffscreenCanvas(image.naturalWidth, image.naturalHeight);
+    canvas.getContext("2d").drawImage(image, 0, 0);
     const blob = await canvas.convertToBlob({ type: "image/webp", quality: 0.68 });
     const reader = new FileReader();
     await new Promise((resolve) => { reader.onload = resolve; reader.readAsDataURL(blob); });
-    return reader.result.length < url.length * 0.8 ? reader.result : null;
+    return blob.type === "image/webp" && reader.result.length < url.length * 0.8 ? reader.result : null;
   } catch {
     return null;
   }

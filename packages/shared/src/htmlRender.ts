@@ -300,7 +300,40 @@ export const HTML_RENDER_PHONE_PARAM = "t3-phone";
 export const HTML_RENDER_IMAGE_PARAM = "t3-image";
 
 // A smaller image saves less than a round trip on a slow line.
-const EMBEDDED_IMAGE = /data:image\/(?:png|jpe?g|webp);base64,[A-Za-z0-9+/=]{20000,}/g;
+const MIN_EMBEDDED_IMAGE_LENGTH = 20_000;
+const SCRIPT_OR_IMAGE_SRC =
+  /<script\b|<img\b[^<>]{0,1000}?\ssrc\s*=\s*["'](?=data:image\/(?:png|jpe?g|webp);base64,)/gi;
+
+/** Only `<img>` sources: a script or a style sheet may need the exact pixels of its images. */
+function embeddedImageSpans(page: string) {
+  const spans: Array<{ readonly start: number; readonly end: number }> = [];
+  const tokens = new RegExp(SCRIPT_OR_IMAGE_SRC);
+  const scriptEnd = /<\/script/gi;
+  for (let token = tokens.exec(page); token; token = tokens.exec(page)) {
+    const start = tokens.lastIndex;
+    if (/^<script/i.test(token[0])) {
+      scriptEnd.lastIndex = start;
+      if (scriptEnd.exec(page) === null) break;
+      tokens.lastIndex = scriptEnd.lastIndex;
+      continue;
+    }
+    // One regular expression over a whole image overflows the stack from about 4 MB.
+    const notBase64 = /[^A-Za-z0-9+/=]/g;
+    notBase64.lastIndex = page.indexOf(",", start) + 1;
+    const end = notBase64.exec(page)?.index;
+    if (end === undefined) break;
+    tokens.lastIndex = end;
+    if (page[end] === page[start - 1] && end - start >= MIN_EMBEDDED_IMAGE_LENGTH) {
+      spans.push({ start, end });
+    }
+  }
+  return spans;
+}
+
+/** The large images a page shows from inside itself, each one once. */
+export const htmlRenderEmbeddedImages = (page: string): ReadonlyArray<string> => [
+  ...new Set(embeddedImageSpans(page).map(({ start, end }) => page.slice(start, end))),
+];
 
 /** A page with other versions of its large images. Each one carries the number of its original. */
 export function replaceHtmlRenderImages(
@@ -308,21 +341,21 @@ export function replaceHtmlRenderImages(
   replacements: ReadonlyMap<string, string>,
 ): string {
   const images = htmlRenderEmbeddedImages(page);
-  return page.replace(EMBEDDED_IMAGE, (image) => {
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const { start, end } of embeddedImageSpans(page)) {
+    const image = page.slice(start, end);
     const replacement = replacements.get(image);
-    return replacement === undefined
-      ? image
-      : replacement.replace(
-          ";base64,",
-          `;${HTML_RENDER_IMAGE_PARAM}=${images.indexOf(image)};base64,`,
-        );
-  });
+    if (replacement === undefined) continue;
+    const number = images.indexOf(image);
+    parts.push(
+      page.slice(cursor, start),
+      replacement.replace(";base64,", `;${HTML_RENDER_IMAGE_PARAM}=${number};base64,`),
+    );
+    cursor = end;
+  }
+  return parts.join("") + page.slice(cursor);
 }
-
-/** The large images a page carries inside itself, each one once. */
-export const htmlRenderEmbeddedImages = (page: string): ReadonlyArray<string> => [
-  ...new Set(page.match(EMBEDDED_IMAGE)),
-];
 
 /** Where to load the original of an image from a page's phone copy. Other images stay as they are. */
 export function htmlRenderOriginalImageUrl(pageUrl: string, src: string): string {
@@ -330,12 +363,14 @@ export function htmlRenderOriginalImageUrl(pageUrl: string, src: string): string
   return number === undefined ? src : `${pageUrl}?${HTML_RENDER_IMAGE_PARAM}=${number}`;
 }
 
-// Tablets and phones on their side draw images wider than the copy keeps them.
+// Wider frames show enough detail for the copy's compression to be visible.
 const MAX_PHONE_FRAME_WIDTH = 480;
 
-/** A page's address for an inline frame on mobile. Full screen keeps the page itself. */
+/** A page's address for an inline frame. Full screen keeps the page itself. */
 export const htmlRenderPhoneUrl = (url: string, frameWidth: number) =>
-  frameWidth <= MAX_PHONE_FRAME_WIDTH ? `${url}?${HTML_RENDER_PHONE_PARAM}` : url;
+  frameWidth <= MAX_PHONE_FRAME_WIDTH
+    ? `${url}${url.includes("?") ? "&" : "?"}${HTML_RENDER_PHONE_PARAM}`
+    : url;
 
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;

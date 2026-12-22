@@ -5,6 +5,7 @@ import {
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
   htmlRenderFrameHeight,
   htmlRenderHeightFollower,
+  htmlRenderPhoneUrl,
   htmlRenderResult,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
@@ -33,14 +34,18 @@ export function GuestHtmlRender({
   const theme = useHtmlRenderTheme();
   const boxRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
+  const [width, setWidth] = useState<number | null>(null);
   const [contentHeight, setContentHeight] = useState<number>();
   // The theme rides in the fragment for the first paint; later changes are posted. The page sits
   // inline among the shared messages, so its scrollIntoView calls are contained.
-  const [src] = useState(
-    () =>
-      `${GUEST_RENDER_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&item=${encodeURIComponent(itemId)}${htmlRenderThemeFragment(theme)}${HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`,
-  );
+  // It waits for the first measured width, which decides whether the page's phone copy loads.
+  const [src, setSrc] = useState<string | null>(null);
+  if (src === null && width !== null) {
+    const url = `${GUEST_RENDER_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&item=${encodeURIComponent(itemId)}`;
+    setSrc(
+      `${htmlRenderPhoneUrl(url, width)}${htmlRenderThemeFragment(theme)}${HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`,
+    );
+  }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the frame box and follows its width with a ResizeObserver before paint
   useLayoutEffect(() => {
     const box = boxRef.current;
@@ -85,16 +90,18 @@ export function GuestHtmlRender({
     <div
       ref={boxRef}
       style={{
-        height: htmlRenderFrameHeight(reference, width, contentHeight),
+        height: htmlRenderFrameHeight(reference, width ?? HTML_RENDER_COLUMN_WIDTH, contentHeight),
       }}
     >
-      <iframe
-        ref={frameRef}
-        src={src}
-        title={reference.title}
-        sandbox="allow-scripts allow-forms allow-popups allow-downloads"
-        className="block size-full rounded-lg border border-border"
-      />
+      {src === null ? null : (
+        <iframe
+          ref={frameRef}
+          src={src}
+          title={reference.title}
+          sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+          className="block size-full rounded-lg border border-border"
+        />
+      )}
     </div>
   );
 }
