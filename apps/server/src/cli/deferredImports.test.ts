@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -61,7 +62,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
     }),
   );
 
-  it.effect("fails a server start on a broken import before resolving config", () =>
+  it.effect("fails a server start on a broken import without leaving a running server behind", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-deferred-server-" });
@@ -72,6 +73,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
         assert.isTrue(Exit.hasDies(exit));
       }
 
+      assert.isFalse(yield* fs.exists(NodePath.join(baseDir, "userdata", "server-runtime.json")));
+    }),
+  );
+
+  it.effect("fails a Windows server start on a broken import before resolving config", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-deferred-server-" });
+      const baseDir = NodePath.join(root, "state");
+
+      const exit = yield* runCli(["serve", "--base-dir", baseDir]).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.exit,
+      );
+
+      assert.isTrue(Exit.hasDies(exit));
       assert.isFalse(yield* fs.exists(baseDir));
     }),
   );

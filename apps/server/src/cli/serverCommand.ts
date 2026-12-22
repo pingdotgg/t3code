@@ -13,6 +13,7 @@ import * as ServerConfig from "../config.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { runServer } from "../serverStartup.ts";
 import * as AutomaticPort from "./automaticPort.ts";
 import {
   type CliServerFlags,
@@ -45,8 +46,11 @@ const runServerCommand = Effect.fnUntraced(function* (
 ) {
   // First: a supervisor can also stop the server while it is still starting.
   yield* markServerRunning;
-  // Before config resolution, which claims a port and creates directories.
-  const { runServer } = yield* Effect.promise(() => import("../server.ts"));
+  const platform = yield* HostProcess.Platform;
+  // Before config resolution, which claims a port and creates directories. serverStartup.ts loads
+  // the application later, while the login shell runs. Windows has no login shell to wait for, and
+  // loading modules beside its registry PATH read can use up that read's timeout.
+  if (platform === "win32") yield* Effect.promise(() => import("../server.ts"));
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });

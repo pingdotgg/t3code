@@ -1,25 +1,29 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { CommandAvailability, WindowsShellEnvironment } from "@t3tools/shared/shell";
+import {
+  CommandAvailability,
+  PosixProbeTimeoutError,
+  WindowsShellEnvironment,
+} from "@t3tools/shared/shell";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Observe the existing synchronous shell probe without launching the user's login shell.
-import * as NodeChildProcess from "node:child_process";
+import * as FileSystem from "effect/FileSystem";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The fake login shell is a script the real probe spawns.
 import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The fake login shell is a script the real probe spawns.
 import * as NodePath from "node:path";
-import { assert, it, vi } from "vite-plus/test";
+import { assert, it } from "vite-plus/test";
 
 import {
   fixPath,
   hydratePosixHome,
+  PosixShellProbe,
   refreshPathFromLoginShell,
   refreshWindowsPath,
 } from "./os-jank.ts";
-
-vi.mock("node:child_process", { spy: true });
 
 it("hydrates HOME independently of a blank process HOME", () => {
   const originalHome = process.env.HOME;
@@ -49,89 +53,113 @@ it("preserves an explicitly configured HOME", () => {
   assert.equal(env.HOME, "/custom/home");
 });
 
-effectIt.effect("hydrates PATH when the desktop handoff is absent", () =>
-  Effect.acquireUseRelease(
-    Effect.sync(() =>
-      vi
-        .spyOn(NodeChildProcess, "execFileSync")
-        .mockReturnValue("__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n"),
-    ),
-    (probe) =>
-      Effect.gen(function* () {
-        const env: NodeJS.ProcessEnv = { SHELL: "/bin/bash", PATH: "/usr/bin" };
+const PROBED_PATH = "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n";
 
-        yield* fixPath().pipe(
-          Effect.provideService(HostProcess.Platform, "linux"),
-          Effect.provideService(HostProcess.Environment, env),
-          Effect.provide(NodeServices.layer),
-        );
+effectIt.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "keeps the event loop free while the login shell runs",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped();
+      const node = yield* HostProcess.ExecutablePath;
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeNet.createServer((socket) => socket.end("answer"))),
+        (server) => Effect.sync(() => server.close()),
+      );
+      yield* Effect.callback<void>((resume) => {
+        server.listen(0, "127.0.0.1", () => resume(Effect.void));
+      });
+      const { port } = server.address() as NodeNet.AddressInfo;
+      const shell = `${directory}/login-shell`;
+      // The shell finishes only after this process answers it, which a blocking probe prevents.
+      yield* fileSystem.writeFileString(
+        shell,
+        `#!/bin/sh
+"${node}" -e 'require("node:net").connect(${port}, "127.0.0.1").resume()' || exit 1
+PATH="/opt/tools/bin:$PATH"
+export PATH
+eval "$2"
+`,
+        { mode: 0o755 },
+      );
+      const env: NodeJS.ProcessEnv = { HOME: "/home/user", SHELL: shell, PATH: "/usr/bin" };
 
-        assert.equal(probe.mock.calls.length, 1);
-        assert.equal(env.PATH, "/opt/tools/bin:/usr/bin");
-      }),
-    (probe) => Effect.sync(() => probe.mockRestore()),
-  ),
+      yield* fixPath().pipe(Effect.provideService(HostProcess.Environment, env));
+
+      assert.equal(env.PATH?.split(":")[0], "/opt/tools/bin");
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-const timedOut = (file: string) =>
-  Object.assign(new Error(`spawnSync ${file} ETIMEDOUT`), { code: "ETIMEDOUT" });
+effectIt.effect("hydrates PATH when the desktop handoff is absent", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const env: NodeJS.ProcessEnv = { SHELL: "/bin/bash", PATH: "/usr/bin" };
+
+    yield* fixPath().pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Environment, env),
+      Effect.provideService(PosixShellProbe, () => {
+        calls += 1;
+        return Effect.succeed(PROBED_PATH);
+      }),
+      Effect.provide(NodeServices.layer),
+    );
+
+    assert.equal(calls, 1);
+    assert.equal(env.PATH, "/opt/tools/bin:/usr/bin");
+  }),
+);
 
 effectIt.effect("waits longer for a login shell that times out at startup", () =>
-  Effect.acquireUseRelease(
-    Effect.sync(() =>
-      vi.spyOn(NodeChildProcess, "execFileSync").mockImplementation((file, _args, options) => {
+  Effect.gen(function* () {
+    const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+
+    yield* fixPath().pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Environment, env),
+      Effect.provideService(PosixShellProbe, (file, _args, timeout) =>
         // This profile takes 8 seconds while the machine is under load.
-        if ((options?.timeout ?? 0) < 8_000) throw timedOut(String(file));
-        return "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n";
-      }),
-    ),
-    () =>
-      Effect.gen(function* () {
-        const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+        Duration.toSeconds(timeout) < 8
+          ? Effect.fail(new PosixProbeTimeoutError({ file }))
+          : Effect.succeed(PROBED_PATH),
+      ),
+      Effect.provide(NodeServices.layer),
+    );
 
-        yield* fixPath().pipe(
-          Effect.provideService(HostProcess.Platform, "linux"),
-          Effect.provideService(HostProcess.Environment, env),
-          Effect.provide(NodeServices.layer),
-        );
-
-        assert.equal(env.PATH, "/opt/tools/bin:/usr/bin");
-      }),
-    (probe) => Effect.sync(() => probe.mockRestore()),
-  ),
+    assert.equal(env.PATH, "/opt/tools/bin:/usr/bin");
+  }),
 );
 
 effectIt.effect("waits longer for only one hung login shell", () =>
-  Effect.acquireUseRelease(
-    Effect.sync(() =>
-      vi.spyOn(NodeChildProcess, "execFileSync").mockImplementation((file) => {
-        throw timedOut(String(file));
-      }),
-    ),
-    (probe) =>
-      Effect.gen(function* () {
-        const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+  Effect.gen(function* () {
+    const timeouts: Array<number> = [];
+    const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
 
-        yield* fixPath().pipe(
-          Effect.provideService(HostProcess.Platform, "linux"),
-          Effect.provideService(HostProcess.Environment, env),
-          Effect.provide(NodeServices.layer),
-        );
-
-        const timeouts = probe.mock.calls.map(([, , options]) => options?.timeout);
-        assert.equal(timeouts.filter((timeout) => (timeout ?? 0) > 5_000).length, 1);
-        assert.equal(env.PATH, "/usr/bin");
+    yield* fixPath().pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Environment, env),
+      Effect.provideService(PosixShellProbe, (file, _args, timeout) => {
+        timeouts.push(Duration.toSeconds(timeout));
+        return Effect.fail(new PosixProbeTimeoutError({ file }));
       }),
-    (probe) => Effect.sync(() => probe.mockRestore()),
-  ),
+      Effect.provide(NodeServices.layer),
+    );
+
+    assert.isAbove(timeouts.length, 2);
+    assert.equal(timeouts.filter((timeout) => timeout > 5).length, 1);
+    assert.equal(env.PATH, "/usr/bin");
+  }),
 );
 
 effectIt.effect("keeps mise's PATH record with the login shell PATH", () =>
-  Effect.acquireUseRelease(
-    Effect.sync(() =>
-      vi
-        .spyOn(NodeChildProcess, "execFileSync")
-        .mockReturnValue(
+  Effect.gen(function* () {
+    const env: NodeJS.ProcessEnv = { SHELL: "/bin/bash", PATH: "/usr/bin" };
+
+    yield* fixPath().pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Environment, env),
+      Effect.provideService(PosixShellProbe, () =>
+        Effect.succeed(
           [
             "__T3CODE_ENV_PATH_START__",
             "/home/me/.local/bin:/mise/installs/claude/latest:/mise/shims",
@@ -141,69 +169,54 @@ effectIt.effect("keeps mise's PATH record with the login shell PATH", () =>
             "__T3CODE_ENV___MISE_DIFF_END__",
           ].join("\n"),
         ),
-    ),
-    () =>
-      Effect.gen(function* () {
-        const env: NodeJS.ProcessEnv = { SHELL: "/bin/bash", PATH: "/usr/bin" };
+      ),
+      Effect.provide(NodeServices.layer),
+    );
 
-        yield* fixPath().pipe(
-          Effect.provideService(HostProcess.Platform, "linux"),
-          Effect.provideService(HostProcess.Environment, env),
-          Effect.provide(NodeServices.layer),
-        );
-
-        assert.equal(env.__MISE_DIFF, "mise-diff");
-      }),
-    (probe) => Effect.sync(() => probe.mockRestore()),
-  ),
+    assert.equal(env.__MISE_DIFF, "mise-diff");
+  }),
 );
 
 effectIt.effect(
   "hydrates missing JAVA_HOME and feature flags from the login shell and keeps explicit ones",
   () =>
-    Effect.acquireUseRelease(
-      Effect.sync(() =>
-        vi
-          .spyOn(NodeChildProcess, "execFileSync")
-          .mockReturnValue(
-            [
-              "__T3CODE_ENV_PATH_START__",
-              "/opt/homebrew/bin",
-              "__T3CODE_ENV_PATH_END__",
-              "__T3CODE_ENV_JAVA_HOME_START__",
-              "/opt/homebrew/opt/openjdk@17",
-              "__T3CODE_ENV_JAVA_HOME_END__",
-              "__T3CODE_ENV_T3CODE_FEATURE_FLAGS_START__",
-              "tanstack_source",
-              "__T3CODE_ENV_T3CODE_FEATURE_FLAGS_END__",
-            ].join("\n"),
+    Effect.gen(function* () {
+      const missing: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+      const explicit: NodeJS.ProcessEnv = {
+        SHELL: "/bin/zsh",
+        PATH: "/usr/bin",
+        JAVA_HOME: "/custom/jdk",
+        T3CODE_FEATURE_FLAGS: "",
+      };
+
+      for (const env of [missing, explicit]) {
+        yield* fixPath().pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(HostProcess.Environment, env),
+          Effect.provideService(PosixShellProbe, () =>
+            Effect.succeed(
+              [
+                "__T3CODE_ENV_PATH_START__",
+                "/opt/homebrew/bin",
+                "__T3CODE_ENV_PATH_END__",
+                "__T3CODE_ENV_JAVA_HOME_START__",
+                "/opt/homebrew/opt/openjdk@17",
+                "__T3CODE_ENV_JAVA_HOME_END__",
+                "__T3CODE_ENV_T3CODE_FEATURE_FLAGS_START__",
+                "tanstack_source",
+                "__T3CODE_ENV_T3CODE_FEATURE_FLAGS_END__",
+              ].join("\n"),
+            ),
           ),
-      ),
-      () =>
-        Effect.gen(function* () {
-          const missing: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
-          const explicit: NodeJS.ProcessEnv = {
-            SHELL: "/bin/zsh",
-            PATH: "/usr/bin",
-            JAVA_HOME: "/custom/jdk",
-            T3CODE_FEATURE_FLAGS: "",
-          };
+          Effect.provide(NodeServices.layer),
+        );
+      }
 
-          for (const env of [missing, explicit]) {
-            yield* fixPath().pipe(
-              Effect.provideService(HostProcess.Platform, "darwin"),
-              Effect.provideService(HostProcess.Environment, env),
-              Effect.provide(NodeServices.layer),
-            );
-          }
-
-          assert.equal(missing.JAVA_HOME, "/opt/homebrew/opt/openjdk@17");
-          assert.equal(explicit.JAVA_HOME, "/custom/jdk");
-          assert.equal(missing.T3CODE_FEATURE_FLAGS, "tanstack_source");
-          assert.equal(explicit.T3CODE_FEATURE_FLAGS, "");
-        }),
-      (probe) => Effect.sync(() => probe.mockRestore()),
-    ),
+      assert.equal(missing.JAVA_HOME, "/opt/homebrew/opt/openjdk@17");
+      assert.equal(explicit.JAVA_HOME, "/custom/jdk");
+      assert.equal(missing.T3CODE_FEATURE_FLAGS, "tanstack_source");
+      assert.equal(explicit.T3CODE_FEATURE_FLAGS, "");
+    }),
 );
 
 // Like a profile running `eval "$(fnm env)"`: each login shell gets a new multishell folder.
