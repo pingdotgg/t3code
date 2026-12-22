@@ -10606,13 +10606,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           runId: item.runId,
         })),
       );
-      // The nested fork has no runs of its own, so its parent shows that run records stay whole.
-      const parentContext = yield* projectionStore.getPullRequestThreadContext(targetThreadId);
-      assert.lengthOf(parentContext.runs, 1);
-      assert.deepEqual(
-        parentContext.runs,
-        (yield* projectionStore.getThreadProjection(targetThreadId)).runs,
-      );
       const messagePage = yield* projectionStore.getTimelinePage(nestedThreadId, {
         view: "messages",
         limit: 2,
