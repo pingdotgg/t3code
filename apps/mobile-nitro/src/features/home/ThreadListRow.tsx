@@ -1,5 +1,6 @@
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { issueChoiceLabel } from "@t3tools/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
@@ -1607,8 +1608,7 @@ function ThreadListRowView(props: ThreadRowData) {
           void chooseOption(
             thread.title,
             issues.map((issue) => ({
-              // A Linear key already names its team; a git host's number needs the repository.
-              title: `${issue.displayKey.startsWith(`${issue.scope}-`) ? issue.displayKey : `${issue.scope} ${issue.displayKey}`} · ${issue.title}`,
+              title: issueChoiceLabel(issue),
               selected: false,
             })),
           ).then((index) => {

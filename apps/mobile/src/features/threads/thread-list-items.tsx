@@ -40,6 +40,7 @@ import {
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { issueChoiceLabel } from "@t3tools/client-runtime/issue-presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
@@ -94,7 +95,6 @@ import type {
   ThreadListProjectFolderMoreListItem,
   ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
-import { issueDisplayKey } from "../issues/issuePresentation";
 import type { HomeProjectScope } from "../home/homeThreadList";
 import {
   ProviderIcon,
@@ -1711,7 +1711,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     void Dialog.choose(
       issueBadgeLabel,
       issues.map((issue) => ({
-        text: `${issueDisplayKey(issue)} · ${issue.title}`,
+        text: issueChoiceLabel(issue),
         onPress: () => openIssue(issue),
       })),
     );

@@ -1,4 +1,5 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
+import { issueDisplayKey } from "@t3tools/client-runtime/issue-presentation";
 import { useGT, plural, part } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
@@ -14,7 +15,7 @@ import {
   THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE,
   THREAD_LIST_SIDEBAR_ROW_STYLE,
 } from "../threads/thread-list-row-appearance";
-import { issueDisplayKey, issueStatus } from "./issuePresentation";
+import { issueStatus } from "./issuePresentation";
 
 export const IssueListRow = memo(function IssueListRow(props: {
   readonly item: EnvironmentIssueEntry;
