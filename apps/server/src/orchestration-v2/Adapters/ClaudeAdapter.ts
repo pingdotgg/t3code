@@ -2499,6 +2499,8 @@ export const makeClaudeQueryRunner = (
           },
           catch: (cause) => queryRunnerError(cause, "interrupt"),
         }).pipe(
+          // Rejected, so the CLI goes on and a later close is no Stop.
+          Effect.tapError(() => Effect.sync(() => (stopped = false))),
           Effect.tap(() =>
             logProtocolEvent({
               direction: "outgoing",

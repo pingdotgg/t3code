@@ -409,9 +409,11 @@ it.effect("starts the next CLI of a session once the closed one has exited", () 
             const { signal } = new AbortController();
             options!.spawnClaudeCodeProcess!({ command: "claude", args: [], env: {}, signal });
             const init = { type: "system", subtype: "init", session_id: "cleared" };
+            const rejectsStop = clis.length === 1;
             return {
               next: async () => ({ done: false, value: init }),
-              interrupt: async () => {},
+              interrupt: () =>
+                rejectsStop ? Promise.reject(new Error("No.")) : new Promise(() => {}),
               close: () => {},
             } as unknown as ClaudeSdk.Query;
           },
@@ -434,6 +436,8 @@ it.effect("starts the next CLI of a session once the closed one has exited", () 
     const closed = yield* open(FORK_SESSION_ID);
     // After `/clear` it writes the transcript of another session.
     yield* closed.messages.pipe(Stream.take(1), Stream.runDrain);
+    // It goes on after a Stop that it rejects, so that Stop does not count.
+    yield* Effect.flip(closed.interrupt);
     yield* closed.close;
     const next = yield* Effect.forkChild(open("cleared"));
     clis[0]!.emit("error", new Error("An aborted CLI still runs."));
@@ -442,8 +446,13 @@ it.effect("starts the next CLI of a session once the closed one has exited", () 
     clis[0]!.emit("exit", 0, null);
     const stopped = yield* Fiber.join(next);
 
-    // From here on no CLI exits. After a Stop, even a forced one, the next starts at once.
-    yield* stopped.interrupt;
+    // From here on no CLI answers or exits. After a Stop, even a forced one, the next starts at once.
+    const stop = yield* stopped.interrupt.pipe(
+      Effect.timeoutOption("10 seconds"),
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust("10 seconds");
+    yield* Fiber.join(stop);
     yield* stopped.close;
     const hanging = yield* open("cleared");
 
