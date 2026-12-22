@@ -46,9 +46,20 @@ describe("projectPendingUserInputAnswer", () => {
       screenshot: null,
       createdAt: "2026-01-01T00:00:00.000Z",
     };
+    const terminalContext = {
+      id: "terminal-1",
+      threadId: ThreadId.make("reference-thread"),
+      createdAt: "2026-01-01T00:00:00.000Z",
+      terminalId: "term-1",
+      terminalLabel: "Terminal 1",
+      lineStart: 5,
+      lineEnd: 6,
+      text: "npm test failed\nAssertionError: expected false to be true",
+    };
     const records = answerContextRecords(undefined, {
       reviewComments: [reviewComment],
       previewAnnotations: [annotation],
+      terminalContexts: [terminalContext],
     });
     const answer = `See my notes: ${records
       .map((record) =>
@@ -63,6 +74,9 @@ describe("projectPendingUserInputAnswer", () => {
     expect(projected).toContain("Rename this to line two updated");
     expect(projected).toContain("+line two changed");
     expect(projected).toContain(`comment: ${annotation.comment}`);
+    expect(projected).toContain(
+      "5 | npm test failed\n6 | AssertionError: expected false to be true",
+    );
   });
 
   // regression: #18789 answers to pending questions lost exact text and option values
