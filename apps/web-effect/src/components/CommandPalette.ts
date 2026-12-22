@@ -3710,12 +3710,15 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     // apps/web offers Find on page only while the desktop's preview is the panel's tab in front.
     props.open &&
       props.activeThread != null &&
-      Subscription.make("preview-in-front", props.activeThread.threadId, (threadId) =>
-        Stream.fromEffect(
-          Effect.map(rightPanelFrontKind(threadId), (kind) =>
-            CommandPaletteMessage.ReadPanelFront({ preview: kind === "preview" }),
+      Subscription.make(
+        "preview-in-front",
+        [props.activeThread.environmentId, props.activeThread.threadId],
+        ([environmentId, threadId]) =>
+          Stream.fromEffect(
+            Effect.map(rightPanelFrontKind({ environmentId, threadId }), (kind) =>
+              CommandPaletteMessage.ReadPanelFront({ preview: kind === "preview" }),
+            ),
           ),
-        ),
       ),
     Subscription.make("initialQuery", [props.open, props.initialQuery ?? ""], ([open, query]) =>
       open && query !== ""

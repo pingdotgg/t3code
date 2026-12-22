@@ -17,6 +17,7 @@ import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
 import { memoryStorage } from "../../testkit/fixtures/AppsWebDrafts.ts";
+import { savedRightPanels } from "../../testkit/fixtures/RightPanel.ts";
 import { snapshotFromDetail } from "../domain/thread/timeline.ts";
 import { citationPath } from "../lib/markdown/citations.ts";
 import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
@@ -957,12 +958,17 @@ describe("ThreadView floating browser", () => {
     "a forced reveal of a panel tab opens the panel on that tab, as apps/web (#53149)",
     () =>
       Effect.gen(function* () {
-        const { storage } = memoryStorage({
-          [`t3code.effect.rightPanel.${threadId}`]: JSON.stringify({
-            surfaces: [{ id: "browser:tab-1" }],
-            activeId: "diff",
+        const { storage } = memoryStorage(
+          savedRightPanels({
+            [`${LOCAL_ENVIRONMENT_ID}:${threadId}`]: {
+              surfaces: [
+                { id: "diff", kind: "diff" },
+                { id: "browser:tab-1", kind: "preview", resourceId: "tab-1" },
+              ],
+              activeSurfaceId: "diff",
+            },
           }),
-        });
+        );
         vi.stubGlobal("window", { localStorage: storage });
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
         const s = yield* floating(false);

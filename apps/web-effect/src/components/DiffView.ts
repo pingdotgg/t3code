@@ -94,13 +94,8 @@ import {
   withoutTabs,
 } from "./device/agentOpenedDevices.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
-import {
-  APPS_WEB_RIGHT_PANEL_KEY,
-  appsWebPersistedState,
-  panelTabsFromAppsWeb,
-} from "./panel/appsWebPanels.ts";
-import { rightPanelStorageKey } from "./panel/panelFront.ts";
 import { RightPanelStore } from "./app/appCommands.ts";
+import { ChangeRightPanel, rightPanelNow, savedPanelIn } from "./panel/rightPanelStore.ts";
 import { rightPanelMaximizedIn, withRightPanelMaximized } from "./app/appState.ts";
 import { PanelSurface, pullRequestPath, pullRequestTab } from "./panel/panelSurface.ts";
 import {
@@ -130,7 +125,7 @@ import { EMPTY_SUBAGENTS_SUMMARY, SubagentsSummary } from "../domain/thread/suba
 import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
 import { FileTypeIcon } from "./panel/panelIcons.ts";
 import { ResizeHandle } from "./panel/resize.ts";
-import { otherTabWrites, readStoredText, storedJson } from "../lib/storage.ts";
+import { otherTabWrites, storedJson } from "../lib/storage.ts";
 import { focusPanelDefault, tabbablesIn } from "../lib/workspaceFocus.ts";
 import {
   FileDiff,
@@ -310,17 +305,6 @@ const keptFile = (surface: Surface): Surface => {
 const keepFileTab = (surfaces: ReadonlyArray<Surface>, id: string) =>
   surfaces.map((surface) => (surface.id === id ? keptFile(surface) : surface));
 
-const storedPanel = (props: DiffViewProps) =>
-  storedJson(
-    rightPanelStorageKey(props.threadId ?? (props.cwd || "default")),
-    Schema.Struct({
-      /** The thread's environment, where stopping a device closes its tab (CloseStoppedDevices). */
-      environmentId: Schema.optional(Schema.String),
-      surfaces: Schema.Array(Surface),
-      activeId: Schema.String,
-      closed: Schema.optional(Schema.Array(Surface)),
-    }),
-  );
 // apps/web keeps one explorer choice for every file tab, shown until the user hides it.
 const storedExplorerOpen = storedJson("t3code.fileExplorerOpen", Schema.Boolean);
 
@@ -789,14 +773,14 @@ const persistPanel = (
 ) => {
   // A new-browser page has no server tab to come back to.
   const surfaces = model.surfaces.filter((surface) => surface.kind !== "browser-new");
-  const held =
-    props.inPopout === true
-      ? (Option.getOrNull(storedPanel(props).read())?.surfaces ?? []).filter(isConversationSurface)
-      : [];
-  return storedPanel(props).save({
-    environmentId: props.environmentId,
-    surfaces: [...surfaces, ...held],
-    activeId: model.activeId,
+  return ChangeRightPanel.make({
+    change: {
+      _tag: "SetTabs",
+      key: panelKey(props),
+      surfaces,
+      activeId: model.activeId,
+      keepConversations: props.inPopout === true,
+    },
   });
 };
 
@@ -1595,15 +1579,8 @@ export const DiffViewNoDeps = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    // A thread's first open shows the launcher, as apps/web does; later opens restore its tabs,
-    // which on a first run here are the ones apps/web had open for the thread.
-    const saved = Option.getOrNull(storedPanel($.props).read());
-    const stored =
-      saved ??
-      panelTabsFromAppsWeb(
-        appsWebPersistedState(readStoredText(APPS_WEB_RIGHT_PANEL_KEY)),
-        scopedThreadKey({ environmentId: $.props.environmentId, threadId: $.props.threadId }),
-      );
+    // A thread's first open shows the launcher, as apps/web does; later opens restore its tabs.
+    const stored = savedPanelIn(rightPanelNow(), panelKey($.props));
     // Earlier builds could save a tab twice, which stops the panel drawing.
     const deduped = Arr.dedupeWith(stored?.surfaces ?? [], (a, b) => a.id === b.id).filter(
       (surface) => $.props.inPopout !== true || !isConversationSurface(surface),
@@ -1658,9 +1635,7 @@ export const DiffViewNoDeps = Html.component({
       renaming: null,
     });
     // A restored panel leaves focus where it is; opening it asks for focus (PanelAsk.Focus).
-    return saved === null && stored !== null
-      ? step.run(persistPanel($.props, { surfaces, activeId }))
-      : step;
+    return step;
   },
   update: {
     ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
@@ -3796,6 +3771,7 @@ export const DiffView = DiffViewNoDeps.pipe(
   Component.provide(ClosePreview.layer),
   Component.provide(DuplicatePreview.layer),
   Component.provide(RememberClosedViews.layer),
+  Component.provide(ChangeRightPanel.layer),
   Component.provide(DeferClosedView.layer),
   Component.provide(ClearPanelRestores.layer),
   Component.provide(ClearAgentDevices.layer),

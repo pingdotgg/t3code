@@ -730,7 +730,7 @@ export const AppNoDeps = Html.component({
         const id = deviceTabId(target);
         if (
           dismissedDevicesIn($.reads.rightPanelStore, key).includes(id) ||
-          savedPanelTabIds(thread.threadId).includes(id)
+          savedPanelTabIds(thread).includes(id)
         ) {
           return $;
         }

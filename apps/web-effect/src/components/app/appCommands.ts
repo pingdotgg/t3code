@@ -2,6 +2,7 @@ import { Command, Component, Router, UiAtom } from "effect/ui";
 import { Toaster } from "../../ui/Toaster.ts";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { LiveShells } from "../../queries/LiveShells.ts";
@@ -35,6 +36,7 @@ import { AppMessage } from "./appSchema.ts";
 import { emptyStore, type PanelStores } from "./appState.ts";
 import { draftComposerKey, draftSessionStore } from "../newThread/draftSession.ts";
 import { savePullRequestGuidePanel } from "../panel/panelFront.ts";
+import { rightPanelNow } from "../panel/rightPanelStore.ts";
 import { AskDraft, handoffDraftText } from "../pullRequest/pullRequestHandoff.ts";
 
 export class CheckAuth extends Command.Service<CheckAuth>()("t3/CheckAuth", {
@@ -89,6 +91,7 @@ export class OpenAskDraft extends Command.Service<OpenAskDraft>()("t3/OpenAskDra
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const composer = yield* ComposerApi.ComposerApi;
+      const registry = yield* AtomRegistry.AtomRegistry;
       return ({ project, prompt, draft }) =>
         Effect.gen(function* () {
           const draftId = DraftId.make(SecureRandom.uuidV4Unsafe());
@@ -116,11 +119,10 @@ export class OpenAskDraft extends Command.Service<OpenAskDraft>()("t3/OpenAskDra
           });
           if (draft.pullRequest !== undefined) {
             yield* savePullRequestGuidePanel(
-              threadId,
+              { environmentId: project.environmentId, threadId },
               draft.pullRequest,
               project.projectId,
-              project.environmentId,
-            );
+            ).pipe(Effect.provideService(AtomRegistry.AtomRegistry, registry));
           }
           return AppMessage.OpenedAskDraft({
             draftId,
@@ -586,25 +588,13 @@ export class UpdateTheme extends Command.Service<UpdateTheme>()("t3/UpdateTheme"
   );
 }
 
-// apps/web's persisted right-panel and terminal UI stores, whole: this app reads and writes only
-// each thread's `isOpen` and `terminalOpen` (see appState.ts), keeping every field apps/web wrote.
-const RIGHT_PANEL_STORE_KEY = "t3code:right-panel-state:v2";
+// apps/web's persisted terminal UI store, whole: this app reads and writes each thread's
+// `terminalOpen` (see appState.ts) and its drawer, keeping every field apps/web wrote.
 const TERMINAL_STORE_KEY = "t3code:terminal-state:v1";
 const StoredRecord = Schema.Record(Schema.String, Schema.Unknown);
-const emptyRightPanelStore = () => emptyStore("rightPanel");
 const emptyTerminalStore = () => emptyStore("terminal");
 
-/** apps/web's right-panel store, which holds whether each thread's right panel is open. */
-/** The right-panel store's atom, which a subscription can follow as the panel changes. */
-export const rightPanelStoreAtom = storedAtom(
-  RIGHT_PANEL_STORE_KEY,
-  StoredRecord,
-  emptyRightPanelStore,
-);
-export const RightPanelStore = UiAtom.share(rightPanelStoreAtom, {
-  name: "RightPanelStore",
-  schema: StoredRecord,
-});
+export { RightPanelStore, rightPanelStoreAtom } from "../panel/rightPanelStore.ts";
 
 /** apps/web's terminal UI store, which holds whether each thread's terminal drawer is open. */
 export const TerminalStore = UiAtom.share(
@@ -613,7 +603,6 @@ export const TerminalStore = UiAtom.share(
 );
 
 /** Both stores as saved now, for the document key listener, which has no `reads`. */
-const rightPanelNow = storedAtomSnapshot(RIGHT_PANEL_STORE_KEY, StoredRecord, emptyRightPanelStore);
 const terminalNow = storedAtomSnapshot(TERMINAL_STORE_KEY, StoredRecord, emptyTerminalStore);
 export const panelStoresNow = (): PanelStores => ({
   rightPanel: rightPanelNow(),

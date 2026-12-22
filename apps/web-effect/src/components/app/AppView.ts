@@ -113,7 +113,7 @@ const panelCopyOf = (
     };
   }
   if (thread === null || !rightPanelOpenIn(model.panels, scopedThreadKey(thread))) return null;
-  const surface = rightPanelFrontSurface(thread.threadId);
+  const surface = rightPanelFrontSurface(model.panels.rightPanel, scopedThreadKey(thread));
   if (surface === null || surface.kind === "preview") return null;
   const context = threadContextOf(model, thread);
   const cwd = context.item?.worktreePath ?? context.project?.workspaceRoot ?? "";
@@ -149,7 +149,7 @@ const panelPreviewOf = (
   thread: ScopedThreadRef | null,
 ) => {
   if (thread === null || !rightPanelOpenIn(model.panels, scopedThreadKey(thread))) return null;
-  const surface = rightPanelFrontSurface(thread.threadId);
+  const surface = rightPanelFrontSurface(model.panels.rightPanel, scopedThreadKey(thread));
   return surface?.kind === "preview"
     ? { environmentId: thread.environmentId, threadId: thread.threadId, tabId: surface.path }
     : null;

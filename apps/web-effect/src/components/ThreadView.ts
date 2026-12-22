@@ -168,7 +168,7 @@ import {
   withProactiveOffer,
 } from "./panel/proactivePanels.ts";
 import { panelStoresNow, RightPanelStore, rightPanelStoreAtom } from "./app/appCommands.ts";
-import { panelTabsFromAppsWeb } from "./panel/appsWebPanels.ts";
+import { savedPanelIn } from "./panel/rightPanelStore.ts";
 import {
   commitLinkAsk,
   LookupCommitLink,
@@ -3553,7 +3553,7 @@ const ThreadViewBase = Html.component({
               proactiveRun: {
                 runId,
                 panelOpen: $.props.diffPanelOpen,
-                activeId: savedPanelActiveId($.props.threadId),
+                activeId: savedPanelActiveId($.props),
               },
               ...($.model.proactiveRun?.runId === runId
                 ? {}
@@ -3822,7 +3822,7 @@ const ThreadViewBase = Html.component({
           autoShow:
             settings?.browserAutoShowFloatingPreview ?? DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
           force,
-          inPanel: known && savedPanelTabIds($.props.threadId).includes(`browser:${tabId}`),
+          inPanel: known && savedPanelTabIds($.props).includes(`browser:${tabId}`),
           panelOpen: $.props.diffPanelOpen,
         });
         // The panel shows the tab, so it does not float too.
@@ -3878,7 +3878,7 @@ const ThreadViewBase = Html.component({
             openerTabId !== null &&
             $.model.floatingPreviewThreadId === null &&
             $.props.diffPanelOpen &&
-            savedPanelActiveId($.props.threadId) === `browser:${openerTabId}`
+            savedPanelActiveId($.props) === `browser:${openerTabId}`
               ? null
               : openerTabId,
         }),
@@ -3917,7 +3917,7 @@ const ThreadViewBase = Html.component({
               ),
             ).pipe(
               Stream.map((store) =>
-                (panelTabsFromAppsWeb(store, key)?.surfaces ?? []).flatMap((surface) =>
+                (savedPanelIn(store, key)?.surfaces ?? []).flatMap((surface) =>
                   surface.kind === "thread" && surface.path !== props.threadId
                     ? [ThreadId.make(surface.path)]
                     : [],
@@ -5921,7 +5921,7 @@ function offerTurnDiff<R, L>(step: ThreadViewStep<R, L>, props: ThreadViewProps,
   if (subagents.active) {
     return step.evolve({ proactiveSubagents: { ...subagents, deferredRunId: runId } });
   }
-  const activeId = savedPanelActiveId(props.threadId);
+  const activeId = savedPanelActiveId(props);
   const userChanged =
     observed?.runId === runId &&
     (observed.panelOpen !== props.diffPanelOpen || observed.activeId !== activeId);
@@ -5964,7 +5964,7 @@ function offerPullRequests<R, L>(
     RightPanelStore.set(withProactiveOffer(store, key, "proactivePullRequestsKey", offerKey)),
   );
   // An existing tab stays where the user left it.
-  if (savedPanelTabIds(props.threadId).includes(tabId)) return recorded;
+  if (savedPanelTabIds(props).includes(tabId)) return recorded;
   return askPanel(
     recorded,
     links.length === 1 && only !== undefined
@@ -5982,8 +5982,8 @@ function offerPullRequests<R, L>(
 /** The thread's right panel now, as the proactive offers compare it. */
 const panelNow = (props: ThreadViewProps) => ({
   panelOpen: props.diffPanelOpen,
-  activeId: savedPanelActiveId(props.threadId),
-  tabIds: savedPanelTabIds(props.threadId),
+  activeId: savedPanelActiveId(props),
+  tabIds: savedPanelTabIds(props),
 });
 
 /**

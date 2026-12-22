@@ -20,6 +20,7 @@ import {
   TerminalDrawerMessage,
 } from "./TerminalDrawer.ts";
 import { TerminalStore } from "./app/appCommands.ts";
+import { ChangeRightPanel } from "./panel/rightPanelStore.ts";
 import { GhosttyTerminalEvent, TerminalFindAction } from "./terminal/GhosttyTerminal.ts";
 import { draftTerminalProps } from "./NewThreadView.ts";
 
@@ -234,6 +235,30 @@ it.effect("a split saves the drawer into apps/web's terminal store, keeping its 
         },
       },
       version: 4,
+    });
+    s.expectExact(saved).resolve(saved, Component.noop);
+  }),
+);
+
+it.effect("a split in the right panel saves its terminals in apps/web's right-panel store", () =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("local");
+    const key = scopedThreadKey({ environmentId, threadId: props.threadId });
+    const s = (yield* Story.make(TerminalDrawer, { ...props, environmentId, placement: "panel" }))
+      .shared(TerminalStore, { state: { terminalUiStateByThreadKey: {} }, version: 4 })
+      .loaded("client", DEFAULT_CLIENT_SETTINGS)
+      .loaded("device", DEFAULT_CORE_DEVICE_PREFERENCES)
+      .loaded("access", { operate: true, preview: false, openPaths: false })
+      .keepPending("terminals")
+      .keepPending("config")
+      .send(TerminalDrawerMessage.PressedSplit({ direction: "vertical" }));
+    const saved = ChangeRightPanel.make({
+      change: {
+        _tag: "SetTerminals",
+        key,
+        groups: [{ terminalIds: [DEFAULT_TERMINAL_ID, "term-2"], splitDirection: "vertical" }],
+        activeId: "term-2",
+      },
     });
     s.expectExact(saved).resolve(saved, Component.noop);
   }),

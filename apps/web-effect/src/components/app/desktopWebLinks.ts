@@ -2,6 +2,7 @@ import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-r
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { Command, Component } from "effect/ui";
@@ -9,7 +10,6 @@ import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { failureReason } from "../../lib/failureReason.ts";
-import { storedJson } from "../../lib/storage.ts";
 import type { ProjectItem } from "../../model.ts";
 import { AppRoute, DraftId } from "../../routes.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
@@ -19,7 +19,8 @@ import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Confirmations } from "../../ui/Confirmations.ts";
 import { Toaster } from "../../ui/Toaster.ts";
 import { draftSessionStore } from "../newThread/draftSession.ts";
-import { rightPanelFrontKind, rightPanelStorageKey } from "../panel/panelFront.ts";
+import { rightPanelFrontKind } from "../panel/panelFront.ts";
+import { rightPanelChangeAtom, rightPanelKeyOf } from "../panel/rightPanelStore.ts";
 import { AppMessage } from "./appSchema.ts";
 
 // apps/web DesktopWebLinkCoordinator: links the OS hands the desktop app. A pairing link adds a
@@ -126,19 +127,6 @@ const fileUrlPath = (url: string): string | null => {
   }
 };
 
-const SavedPreviewPanel = Schema.Struct({
-  environmentId: Schema.optional(Schema.String),
-  surfaces: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      kind: Schema.Literal("preview"),
-      path: Schema.String,
-      revealLine: Schema.Number,
-    }),
-  ),
-  activeId: Schema.String,
-});
-
 /**
  * apps/web's openInBrowser: the thread on screen takes the page when its right panel shows the
  * browser; otherwise a scratch thread starts for it with the panel maximized. A file is served by
@@ -170,6 +158,7 @@ export class OpenWebLinkInBrowser extends Command.Service<OpenWebLinkInBrowser>(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const toaster = yield* Toaster;
+      const registry = yield* AtomRegistry.AtomRegistry;
       const services = yield* EnvironmentServices.EnvironmentServices;
       const root = yield* Effect.context<ThreadApi.ThreadApi | PreviewApi.PreviewApi>();
       const inEnvironment = <A, E>(
@@ -202,7 +191,7 @@ export class OpenWebLinkInBrowser extends Command.Service<OpenWebLinkInBrowser>(
             active !== null &&
             active.panelOpen &&
             (filePath === null || active.environmentId === primaryEnvironmentId) &&
-            (yield* rightPanelFrontKind(active.threadId)) === "preview";
+            (yield* rightPanelFrontKind(active)) === "preview";
           const environmentId =
             filePath !== null
               ? primaryEnvironmentId
@@ -261,10 +250,12 @@ export class OpenWebLinkInBrowser extends Command.Service<OpenWebLinkInBrowser>(
             threadId: thread.threadId,
           });
           const surfaceId = `browser:${tabId}`;
-          yield* storedJson(rightPanelStorageKey(thread.threadId), SavedPreviewPanel).set({
-            environmentId: thread.environmentId,
+          registry.set(rightPanelChangeAtom, {
+            _tag: "SetTabs",
+            key: rightPanelKeyOf(thread),
             surfaces: [{ id: surfaceId, kind: "preview", path: tabId, revealLine: 0 }],
             activeId: surfaceId,
+            keepConversations: false,
           });
           return AppMessage.OpenedWebLinkDraft({ draftId, thread });
         });

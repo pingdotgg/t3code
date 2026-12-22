@@ -64,6 +64,7 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { panelStoresNow, TerminalStore } from "./app/appCommands.ts";
+import { ChangeRightPanel, rightPanelNow, savedPanelIn } from "./panel/rightPanelStore.ts";
 import {
   DEFAULT_TERMINAL_HEIGHT,
   savedTerminal,
@@ -446,15 +447,24 @@ const forget = (observed: TerminalDrawerModel["observed"], id: string) =>
     : { ...observed, ids: observed.ids.filter((entry) => entry !== id) };
 
 /**
- * The thread's key in apps/web's terminal store, which holds the drawer under the chat; none
- * without the thread's environment, and none for the right panel's terminals.
+ * The thread's key in apps/web's stores: its terminal store holds the drawer under the chat, its
+ * right-panel store the right panel's terminals. None without the thread's environment.
  */
 const storeKey = (props: TerminalDrawerProps) =>
-  props.environmentId === undefined || props.placement === "panel"
+  props.environmentId === undefined
     ? null
     : scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
 
-/** Saves the drawer's terminals or height in apps/web's terminal store, as apps/web does. */
+/** The terminals and height saved for the thread, as apps/web saves them. */
+const savedLayout = (props: TerminalDrawerProps) => {
+  const key = storeKey(props);
+  if (key === null) return null;
+  if (props.placement !== "panel") return savedTerminal(panelStoresNow().terminal, key);
+  const terminals = savedPanelIn(rightPanelNow(), key)?.terminals ?? null;
+  return terminals === null ? null : { ...terminals, height: null };
+};
+
+/** Saves the terminals or the drawer's height where apps/web keeps them. */
 const persist = (
   $: Pick<TerminalDrawerUpdate, "props" | "reads">,
   change:
@@ -462,9 +472,13 @@ const persist = (
     | { readonly groups: ReadonlyArray<TerminalGroup>; readonly activeId: string },
 ) => {
   const key = storeKey($.props);
-  return key === null
+  if (key === null) return [];
+  if ($.props.placement !== "panel") {
+    return [TerminalStore.set(withSavedTerminal($.reads.terminalStore, key, change))];
+  }
+  return "height" in change
     ? []
-    : [TerminalStore.set(withSavedTerminal($.reads.terminalStore, key, change))];
+    : [ChangeRightPanel.make({ change: { _tag: "SetTerminals", key, ...change } })];
 };
 
 const persistGroups = (
@@ -586,8 +600,7 @@ export const TerminalDrawer = Html.component({
 })
   .make({
     init: ($) => {
-      const key = storeKey($.props);
-      const stored = key === null ? null : savedTerminal(panelStoresNow().terminal, key);
+      const stored = savedLayout($.props);
       const height = stored?.height ?? DEFAULT_TERMINAL_HEIGHT;
       const kept = (stored?.groups ?? []).filter((group) => group.terminalIds.length > 0);
       const reveal = $.props.revealTerminalId ?? null;
@@ -1398,6 +1411,7 @@ export const TerminalDrawer = Html.component({
   .pipe(
     Component.provide([
       ControlTerminal.layer,
+      ChangeRightPanel.layer,
       ShowNativeMenu.layer,
       LiveClientSettings.layer,
       LiveDevicePreferences.layer,
