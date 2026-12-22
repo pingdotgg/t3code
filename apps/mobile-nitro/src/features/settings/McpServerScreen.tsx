@@ -163,6 +163,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             label={m(msg("Name"))}
             defaultValue={draft.name}
             verbatim
+            placeholder="my-server"
             disabled={saving || mode.kind === "edit"}
             onChange={(name) => update({ name })}
           />

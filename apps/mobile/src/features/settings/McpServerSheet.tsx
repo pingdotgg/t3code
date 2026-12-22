@@ -223,6 +223,7 @@ export function McpServerSheet(props: {
               label={gt`Name`}
               value={draft.name}
               keyboard="verbatim"
+              placeholder="my-server"
               disabled={saving || mode.kind === "edit"}
               onChangeText={(name) => update({ name })}
             />
@@ -376,8 +377,8 @@ export function McpServerSheet(props: {
   );
 }
 
-/** How far the iOS sheet's glass bar covers its content; Android draws the bar above it. */
-const SHEET_BAR_HEIGHT = Platform.OS === "ios" ? 64 : 0;
+/** How far the iOS sheet's glass bar and its blur cover the content; Android draws the bar above. */
+const SHEET_BAR_HEIGHT = Platform.OS === "ios" ? 100 : 0;
 
 function FormScrollView({
   ref,

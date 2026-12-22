@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";
 
 import { cn } from "../../lib/cn";
-import { AppText, AppTextInput, PLAIN_INPUT_CLASS_NAME } from "./AppText";
+import { AppText, AppTextInput, PLAIN_INPUT_CLASS_NAME, PLAIN_INPUT_LINE_STYLE } from "./AppText";
 import { SecretTextInput } from "./SecretTextInput";
 
 type ListInputRowProps = {
@@ -92,6 +92,7 @@ export function ListInputRow(props: ListInputRowProps) {
               multiline && "min-h-24",
               disabled && "text-foreground-muted",
             )}
+            style={multiline ? undefined : PLAIN_INPUT_LINE_STYLE}
             textAlignVertical={multiline ? "top" : "center"}
             {...(verbatim
               ? {

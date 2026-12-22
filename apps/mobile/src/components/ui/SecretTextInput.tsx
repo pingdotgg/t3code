@@ -2,7 +2,7 @@ import { useState } from "react";
 import { View } from "react-native";
 
 import { cn } from "../../lib/cn";
-import { AppTextInput, PLAIN_INPUT_CLASS_NAME } from "./AppText";
+import { AppTextInput, PLAIN_INPUT_CLASS_NAME, PLAIN_INPUT_LINE_STYLE } from "./AppText";
 import { SecretRevealButton } from "./SecretRevealButton";
 import type { SecretTextInputProps } from "./SecretTextInput.types";
 
@@ -20,6 +20,7 @@ export function SecretTextInput({
       <AppTextInput
         ref={onMount}
         className={cn(plain && PLAIN_INPUT_CLASS_NAME, secret && (plain ? "pr-9" : "pr-12"))}
+        style={plain ? PLAIN_INPUT_LINE_STYLE : undefined}
         accessibilityLabel={props.accessibilityLabel}
         placeholder={props.placeholder}
         value={props.value}
