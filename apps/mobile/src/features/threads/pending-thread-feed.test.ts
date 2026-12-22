@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
   appendAcceptedThreadMessages,
@@ -61,6 +68,36 @@ describe("pending timeline messages", () => {
     expect(steers[1]?.userMessageGrouping.continuesSteer).toBe(true);
     expect(singleSteer[1]?.userMessageGrouping.continuesSteer).toBe(false);
     expect(steers[1]).not.toBe(singleSteer[1]);
+  });
+
+  it("moves the assistant footer when a later answer arrives in the same run", () => {
+    const group = createThreadFeedGrouping();
+    const [prompt] = appendPendingThreadMessages([], [], [pending("prompt")]);
+    if (prompt?.type !== "message") throw new Error("Expected a prompt");
+    const runId = RunId.make("run");
+    const answer = (id: string) => ({
+      type: "message" as const,
+      id,
+      createdAt: prompt.createdAt,
+      message: { ...prompt.message, role: "assistant" as const, id: MessageId.make(id), runId },
+    });
+    const first = answer("first");
+    const last = answer("last");
+    const initial = group([prompt, first], {});
+    const feed = [prompt, first, last];
+    const appended = group(feed, {});
+    expect(appended[0]).toBe(initial[0]);
+    expect(appended[1]).not.toBe(initial[1]);
+    expect(initial[1]?.terminalAssistant).toBe(true);
+    expect(appended[1]?.terminalAssistant).toBe(false);
+    expect(appended[2]?.terminalAssistant).toBe(true);
+
+    const folded = group([prompt, first], { unfoldedFeed: feed });
+    expect(folded[1]).toBe(appended[1]);
+    const failed = group(feed, { failedRunIds: new Set([runId]) });
+    expect(failed[1]).toBe(appended[1]);
+    expect(failed[2]).not.toBe(appended[2]);
+    expect(failed[2]?.failedRun).toBe(true);
   });
 
   it("marks the synthetic creation prompt pending without duplicating it", () => {
