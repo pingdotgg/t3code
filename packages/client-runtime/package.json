@@ -48,6 +48,10 @@
       "types": "./src/zip/zipErrorMessages.ts",
       "default": "./src/zip/zipErrorMessages.ts"
     },
+    "./zip/tree": {
+      "types": "./src/zip/zipTree.ts",
+      "default": "./src/zip/zipTree.ts"
+    },
     "./project-entry-path": {
       "types": "./src/projectEntryPath.ts",
       "default": "./src/projectEntryPath.ts"
@@ -244,6 +248,10 @@
       "types": "./src/hostPressureDismissals.ts",
       "default": "./src/hostPressureDismissals.ts"
     },
+    "./host-storage": {
+      "types": "./src/hostStorage.ts",
+      "default": "./src/hostStorage.ts"
+    },
     "./github-star-prompt": {
       "types": "./src/githubStarPrompt.ts",
       "default": "./src/githubStarPrompt.ts"
@@ -323,6 +331,10 @@
     "./state/auth": {
       "types": "./src/state/auth.ts",
       "default": "./src/state/auth.ts"
+    },
+    "./state/asset-image-cache-key": {
+      "types": "./src/state/assetImageCacheKey.ts",
+      "default": "./src/state/assetImageCacheKey.ts"
     },
     "./state/assets": {
       "types": "./src/state/assets.ts",

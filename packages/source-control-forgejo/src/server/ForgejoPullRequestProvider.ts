@@ -272,7 +272,7 @@ export const make = Effect.gen(function* () {
       [getRepo(input), getPull(input), getViewer(input)],
       { concurrency: 3 },
     );
-    return permissions(repo, pr, viewer);
+    return { ...permissions(repo, pr, viewer), headSha: pr.head.sha };
   });
   const readChecks = Effect.fn("ForgejoPullRequestProvider.readChecks")(function* (
     input: ProviderRepositoryRef,

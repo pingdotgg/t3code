@@ -632,13 +632,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             paddingBottom: 8,
           }}
         >
-          <ProjectCloneBanner
-            clone={clone}
-            project={project}
-            onRemoved={() =>
-              updateNewChat({ projectId: null, baseBranch: null, repositories: null })
-            }
-          />
+          <ProjectCloneBanner clone={clone} project={project} />
         </View>
       ) : null}
       {threadRef === null || project === null ? null : (
