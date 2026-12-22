@@ -268,11 +268,14 @@ function WorkspaceColumns(
       headerOnly,
       keys: headerOnly ? new Set() : new Set(props.detail.map((route) => route.key)),
     });
-  const inspector = use(NativeWorkspaceInspectorContext);
-  const hideInspector = () => {
-    if (inspector.visible) toggleAuxiliaryPane();
-  };
   const activeDetailKey = props.detail.at(-1)?.key;
+  const inspector = use(NativeWorkspaceInspectorContext);
+  // Each retained tab has its own split. Updating a hidden tab's inspector can leave that column open.
+  const ownsInspector = activeDetailKey !== undefined && activeDetailKey === inspector.routeKey;
+  const showInspector = ownsInspector && inspector.visible;
+  const hideInspector = () => {
+    if (showInspector) toggleAuxiliaryPane();
+  };
   const compactColumn = activeDetailKey ? "secondary" : "primary";
   const hostRef = useRef<SplitHostCommands>(null);
   const { followAppearance, onCollapse, onExpand } = useCollapsedSplitColumn({
@@ -370,7 +373,7 @@ function WorkspaceColumns(
       }}
       displayModeButtonVisibility="never"
       presentsWithGesture
-      showInspector={inspector.visible}
+      showInspector={showInspector}
       onInspectorHide={hideInspector}
       columnMetrics={{
         minimumPrimaryColumnWidth: layout.variant === "medium" ? primaryColumnWidth : 280,
@@ -438,10 +441,10 @@ function WorkspaceColumns(
         </Stack.Host>
       </Split.Column>
       <InspectorColumnScreens
-        content={inspector.content}
+        content={ownsInspector ? inspector.content : undefined}
         onClose={hideInspector}
         overlay={
-          inspector.visible ? (
+          showInspector ? (
             <GestureHandlerRootView
               style={[StyleSheet.absoluteFill, { zIndex: 100 }]}
               pointerEvents="box-none"
