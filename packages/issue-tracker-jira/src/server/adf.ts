@@ -155,6 +155,7 @@ function table(node: AdfNode): string {
 function block(node: AdfNode): string {
   switch (node.type) {
     case "paragraph":
+    case "decisionItem":
       return escapeLineStarts(inlines(node));
     case "heading": {
       const level = Math.min(6, Math.max(1, Number(node.attrs?.["level"]) || 1));
