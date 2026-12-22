@@ -323,6 +323,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
 
       const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
         load: () => Effect.succeed({ _tag: "unavailable" }),
+        loadFirstLooks: () => Effect.succeed([]),
       });
 
       const threadState = yield* makeEnvironmentThreadState(v2ThreadId, options?.resumeCache).pipe(

@@ -1103,7 +1103,7 @@ export const layer = Layer.effectContext(
               THREAD_STORE_NAME,
               threadCacheKey(environmentId, threadId),
               encoded.value,
-              (stored) => wanted() && storedThreadIsOlderThan(stored, snapshot.snapshotSequence),
+              (stored) => wanted() && storedThreadIsOlderThan(stored, snapshot),
             ),
           );
         },

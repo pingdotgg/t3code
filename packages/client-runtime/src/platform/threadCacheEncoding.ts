@@ -139,16 +139,23 @@ interface EncodedRow {
 }
 
 /**
- * Whether a stored thread record is absent or older than `sequence`, without decoding it. A
- * record leads with its ids, then its snapshot's sequence; quotes inside an id are escaped, so
- * the first match is that field. A record with no readable sequence is not older: a reader
- * discards it.
+ * Whether a stored thread record is absent, older than `snapshot`, or its first look, without
+ * decoding it. A record leads with its ids, then its snapshot's sequence and first look mark;
+ * quotes inside an id are escaped, so the first match is those fields. A record with no readable
+ * sequence is not older: a reader discards it.
  */
-export function storedThreadIsOlderThan(raw: unknown, sequence: number): boolean {
+export function storedThreadIsOlderThan(
+  raw: unknown,
+  snapshot: Pick<StoredThread["snapshot"], "snapshotSequence" | "firstLook">,
+): boolean {
   if (raw === undefined) return true;
   if (typeof raw !== "string") return false;
-  const stored = /"snapshot":\{"snapshotSequence":(\d+)[,}]/.exec(raw);
-  return stored !== null && Number(stored[1]) < sequence;
+  const stored = /"snapshot":\{"snapshotSequence":(\d+)(,"firstLook":true)?[,}]/.exec(raw);
+  if (stored === null) return false;
+  const sequence = Number(stored[1]);
+  // On a quiet server the full page has the sequence of the first look it completes.
+  const completes = stored[2] !== undefined && snapshot.firstLook !== true;
+  return completes ? sequence <= snapshot.snapshotSequence : sequence < snapshot.snapshotSequence;
 }
 
 /**

@@ -43,6 +43,7 @@ import {
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import * as EnvironmentThreads from "./environmentThreads.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
 import {
@@ -206,6 +207,17 @@ function shellIdentity(
   };
 }
 
+/** When the held rows last changed, by the server's clock. */
+function newestThreadUpdate(snapshot: OrchestrationV2ShellSnapshot): string | null {
+  let newest: DateTime.Utc | null = null;
+  for (const { updatedAt } of snapshot.threads) {
+    if (newest === null || updatedAt.epochMilliseconds > newest.epochMilliseconds) {
+      newest = updatedAt;
+    }
+  }
+  return newest === null ? null : DateTime.formatIso(newest);
+}
+
 function sameConnection(left: PreparedConnection, right: PreparedConnection): boolean {
   const keys = Object.keys({ ...left, ...right }) as Array<keyof PreparedConnection>;
   return keys.every((key) => key === "httpAuthorization" || left[key] === right[key]);
@@ -264,6 +276,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
+  const threads = yield* Effect.serviceOption(EnvironmentThreads.EnvironmentThreads);
   const environmentId = supervisor.target.environmentId;
   const inRegistry = Option.match(registry, {
     onNone: () => Effect.succeed(true),
@@ -1006,6 +1019,31 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     ),
     Effect.forkScoped,
   );
+
+  // Asked beside the socket, not on it, so the looks never hold up the rows.
+  yield* Option.match(threads, {
+    onNone: () => Effect.void,
+    onSome: (service) =>
+      SubscriptionRef.changes(supervisor.prepared).pipe(
+        Stream.map(Option.getOrNull),
+        Stream.filter((prepared) => prepared !== null),
+        Stream.changesWith(sameConnection),
+        Stream.filter(({ descriptor }) => descriptor?.capabilities.threadFirstLooks === true),
+        // A replaced connection must not wait for the old one's request.
+        Stream.switchMap((prepared) =>
+          Stream.fromEffectDrain(
+            Effect.flatMap(SubscriptionRef.get(state), ({ snapshot }) => {
+              const updatedAfter = Option.map(snapshot, newestThreadUpdate);
+              return Option.isSome(updatedAfter) && updatedAfter.value !== null
+                ? service.saveFirstLooks(environmentId, prepared, updatedAfter.value)
+                : Effect.void;
+            }),
+          ),
+        ),
+        Stream.runDrain,
+        Effect.forkScoped,
+      ),
+  });
 
   const resubscriptions = Stream.merge(
     Stream.fromQueue(reloadRequests),
