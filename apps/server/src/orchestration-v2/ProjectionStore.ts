@@ -1321,6 +1321,10 @@ const threadTouch = (sql: SqlClient.SqlClient, threadId: ThreadId, updatedAt: st
     updated_at = ${updatedAt},
     payload_json = json_set(payload_json, '$.updatedAt', ${updatedAt})
   WHERE thread_id = ${threadId}
+    AND (
+      updated_at IS NOT ${updatedAt}
+      OR json_extract(payload_json, '$.updatedAt') IS NOT ${updatedAt}
+    )
 `;
 
 export const ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION = 2;

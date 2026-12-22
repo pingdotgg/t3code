@@ -403,7 +403,13 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     yield* Effect.forever(
       Effect.gen(function* () {
         const batch = nextBatch(yield* Clock.currentTimeMillis);
-        if (batch === undefined) return yield* Queue.take(wake);
+        if (batch === undefined) {
+          yield* Queue.take(wake);
+          // Let ready snapshots share the first transaction after idle. Never wait on a timer
+          // or yield while a command is waiting for its thread's snapshots.
+          if (pending.size > 0 && waitingWrites.size === 0) yield* Effect.yieldNow;
+          return;
+        }
         const taken = yield* commitPrefix(batch.units, batch.reason);
         let released = batch.dequeued;
         if (taken < batch.units.length) {
