@@ -28,6 +28,7 @@ import {
 import { flushSync } from "react-dom";
 
 import { useAtomValue } from "@effect/atom-react";
+import { useIsCloudEnvironment } from "../state/cloudEnvironment";
 import {
   useComposerDraftStore,
   type ComposerThreadTarget,
@@ -366,7 +367,7 @@ const RunContextSelector = memo(function RunContextSelector({
           workspaceLabel
         )}
       </ComposerContextLabel>
-      {mode === "machine" && !offersWorkspaceModes ? workspaceIcon : null}
+      {mode === "machine" && !offersWorkspaceModes && workspaceRoot ? workspaceIcon : null}
     </>
   );
 
@@ -774,7 +775,8 @@ export const BranchToolbar = memo(function BranchToolbar({
   // The composer retains resolved thread details while bootstrap cleanup can remove its shell.
   const activeProjectRef = scopeProjectRef(environmentId, projectId);
   const activeProject = useProject(activeProjectRef);
-  const activeWorktreePath = forceNewWorktree ? null : worktreePath;
+  const isCloud = useIsCloudEnvironment(environmentId);
+  const activeWorktreePath = forceNewWorktree || isCloud ? null : worktreePath;
   const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
@@ -849,8 +851,9 @@ export const BranchToolbar = memo(function BranchToolbar({
 
   const runContextProps = {
     forceNewWorktree,
-    offersWorkspaceModes: showGitControls,
-    workspaceRoot: activeProject.workspaceRoot,
+    offersWorkspaceModes: showGitControls && !isCloud,
+    // A folder on a cloud machine means nothing to the person reading it.
+    ...(isCloud ? {} : { workspaceRoot: activeProject.workspaceRoot }),
     autoEnvironmentLabel,
     onAutoEnvironment,
     envLocked,
@@ -878,6 +881,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       (!envLocked && addTargets.length > 0);
     const showMachineRow = showMachine && (panelSection === "all" || panelSection === "machine");
     const showWorkspaceRow =
+      !isCloud &&
       (showGitControls || !showMachine || machineRowHidden) &&
       (panelSection === "all" || panelSection === "workspace");
     const showBranchRow = panelSection === "all" || panelSection === "branch";
@@ -889,7 +893,7 @@ export const BranchToolbar = memo(function BranchToolbar({
           <RunContextSelector
             {...runContextProps}
             mode="machine"
-            badgeWorkspaceMode={badgeWorkspaceMode && showGitControls}
+            badgeWorkspaceMode={badgeWorkspaceMode && showGitControls && !isCloud}
           />
         ) : null}
         {showWorkspaceRow ? <RunContextSelector {...runContextProps} mode="workspace" /> : null}
@@ -922,7 +926,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       data-compact={labelsOverflow ? "" : undefined}
       className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
     >
-      {showGitControls ? (
+      {showGitControls && !isCloud ? (
         <div className="contents @xl/composer-surface:hidden">
           <RunContextSelector {...runContextProps} />
         </div>
@@ -931,7 +935,7 @@ export const BranchToolbar = memo(function BranchToolbar({
         <div
           className={cn(
             "min-h-7 min-w-10 items-center gap-1 sm:min-h-6",
-            showGitControls ? "hidden @xl/composer-surface:flex" : "flex",
+            showGitControls && !isCloud ? "hidden @xl/composer-surface:flex" : "flex",
             "flex-1",
           )}
         >
@@ -946,7 +950,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
                 {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
               />
-              {showGitControls ? (
+              {showGitControls && !isCloud ? (
                 <Separator
                   orientation="vertical"
                   className="mx-0.5 h-3.5!"
@@ -955,7 +959,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               ) : null}
             </>
           )}
-          {showGitControls ? (
+          {showGitControls && !isCloud ? (
             <BranchToolbarEnvModeSelector
               forceNewWorktree={forceNewWorktree}
               envLocked={envModeLocked}

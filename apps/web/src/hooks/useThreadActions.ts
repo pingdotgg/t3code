@@ -32,6 +32,7 @@ import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../component
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { isCloudEnvironment } from "@t3tools/client-runtime/operations/repositories";
 import { environmentServerConfigsAtom } from "../state/server";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { orchestrationEnvironment } from "../state/orchestration";
@@ -723,7 +724,10 @@ export function useThreadActions() {
         [...knownProjects, ...currentLiveProjects, ...freshArchived.value.projects],
       );
     };
-    const orphanedWorktreePath = await findOrphanedWorktreePath(survivingThreads);
+    // A cloud thread's folder goes with the thread, so there is nothing to ask about.
+    const orphanedWorktreePath = isCloudEnvironment(environmentConfig)
+      ? null
+      : await findOrphanedWorktreePath(survivingThreads);
     const displayWorktreePath = orphanedWorktreePath
       ? formatWorktreePathForDisplay(orphanedWorktreePath)
       : null;

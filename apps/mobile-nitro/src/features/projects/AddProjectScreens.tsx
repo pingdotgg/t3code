@@ -223,21 +223,23 @@ export function AddProjectScreen() {
               }
             />
           )}
-          <GroupedRow
-            key="local"
-            icon="folder.badge.plus"
-            title={m(msg("Local folder"))}
-            subtitle={
-              canCreate
-                ? m(msg("Browse a folder on disk"))
-                : m(msg("This connection cannot add projects."))
-            }
-            chevron
-            disabled={!connected || !canCreate}
-            onPress={() =>
-              navigation.push("AddProjectLocal", { environmentId: selected.environmentId })
-            }
-          />
+          {selected.isCloud ? null : (
+            <GroupedRow
+              key="local"
+              icon="folder.badge.plus"
+              title={m(msg("Local folder"))}
+              subtitle={
+                canCreate
+                  ? m(msg("Browse a folder on disk"))
+                  : m(msg("This connection cannot add projects."))
+              }
+              chevron
+              disabled={!connected || !canCreate}
+              onPress={() =>
+                navigation.push("AddProjectLocal", { environmentId: selected.environmentId })
+              }
+            />
+          )}
           {sources.map((source) => {
             const ready = canClone && readiness(source).ready;
             const label = addProjectRemoteSourceLabel(source, m);

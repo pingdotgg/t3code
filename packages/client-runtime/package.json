@@ -84,6 +84,7 @@
     "./state/resume-thread": "./src/state/resumeThread.ts",
     "./operations": "./src/operations/index.ts",
     "./operations/projects": "./src/operations/projects.ts",
+    "./operations/repositories": "./src/operations/repositories.ts",
     "./platform": "./src/platform/index.ts",
     "./providerSkills": "./src/providerSkills.ts",
     "./providerUpdateRequiredModels": "./src/providerUpdateRequiredModels.ts",

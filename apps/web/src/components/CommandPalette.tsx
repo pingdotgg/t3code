@@ -32,6 +32,10 @@ import {
   type AddProjectRemoteSource,
   type AddProjectRemoteSourceReadiness,
 } from "@t3tools/client-runtime/operations/projects";
+import {
+  isCloudEnvironment,
+  listsRepositories,
+} from "@t3tools/client-runtime/operations/repositories";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { connectionStatusText } from "@t3tools/client-runtime/connection";
 import {
@@ -54,6 +58,7 @@ import {
   type EnvironmentId,
   type FilesystemBrowseResult,
   SourceControlProviderKind,
+  type SourceControlRepositoryInfo,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type Project,
   resolveEnvironmentMachineKind,
@@ -134,7 +139,7 @@ import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
-import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import { readEnvironmentScope, readPreparedConnection, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -225,6 +230,7 @@ import {
   enumerateCommandPaletteItems,
   newThreadNoProjectIndex,
   findHighlightedCommandPaletteItem,
+  type CloudProjectStart,
   type CommandPaletteActionItem,
   type CommandPaletteOpenIntent,
   type CommandPaletteProject,
@@ -285,6 +291,7 @@ import {
   CommandPaletteVirtualizedResults,
   scrollCommandPaletteRowIntoView,
 } from "./CommandPaletteResults";
+import { ChooseRepository, CloudProjectView } from "./CommandPaletteRepositories";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
@@ -314,6 +321,7 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
+const GITHUB = SourceControlProviderKind.make("github");
 const NEW_THREAD_IN_GROUP = "projects";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
@@ -685,6 +693,8 @@ function OpenCommandPaletteDialog(props: {
     readonly environmentId: EnvironmentId;
     readonly sourcesEnvironmentId: EnvironmentId | null;
   } | null>(null);
+  const [cloudProjectFlow, setCloudProjectFlow] = useState<CloudProjectStart | null>(null);
+  const cloudProjectBackRef = useRef<(() => void) | null>(null);
   const [newProjectPublishes, setNewProjectPublishes] = useState(false);
   const [newProjectPublishKind, setNewProjectPublishKind] =
     useState<SourceControlProviderKind | null>(null);
@@ -770,6 +780,30 @@ function OpenCommandPaletteDialog(props: {
             environmentId: projectRef.environmentId,
           });
     await openSyncedProject(projectRef, project, projectOpen);
+  };
+  const openWhenAdded = async (add: () => Promise<ScopedProjectRef | null>): Promise<void> => {
+    const { session } = useCommandPaletteStore.getState();
+    const view = viewGeneration.current;
+    using projectOpen = captureProjectOpen();
+    const projectRef = await add();
+    if (projectRef === null) return;
+    const palette = useCommandPaletteStore.getState();
+    // Closing the palette leaves the project opening; going back or on to something else does not.
+    if (palette.session !== session || (palette.open && viewGeneration.current !== view)) return;
+    if (palette.open) setOpen(false);
+    const project = await waitForProject(projectRef, 6_000).catch(() => null);
+    const opened = await settlePromise(() => openSyncedProject(projectRef, project, projectOpen));
+    if (opened._tag === "Failure") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Failed to open project`,
+          description:
+            thrownErrorMessage(squashAtomCommandFailure(opened), messages) ??
+            gt`An error occurred.`,
+        }),
+      );
+    }
   };
   const createNewProject = useNewProject();
   const cloneLookupGeneration = useRef(0);
@@ -1228,6 +1262,7 @@ function OpenCommandPaletteDialog(props: {
     setIsRemoteProjectLookingUp(false);
     setAddProjectCloneFlow(null);
     setNewProjectFlow(null);
+    setCloudProjectFlow(null);
     if (viewStack.length <= 1) {
       setAddProjectEnvironmentId(null);
     } else if (newProjectFlow?.sourcesEnvironmentId) {
@@ -1326,10 +1361,30 @@ function OpenCommandPaletteDialog(props: {
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
       ?.settings.offeredSourceControlProviders;
 
+  const isCloud = (environmentId: EnvironmentId): boolean =>
+    isCloudEnvironment(
+      environments.find((environment) => environment.environmentId === environmentId)?.serverConfig,
+    );
+
+  const startCloudProject = (flow: CloudProjectStart): void => {
+    setAddProjectEnvironmentId(flow.environmentId);
+    setAddProjectCloneFlow(null);
+    setNewProjectFlow(null);
+    setCloudProjectFlow(flow);
+    pushPaletteView({
+      addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
+      groups: [],
+    });
+  };
+
   const startNewProject = (
     environmentId: EnvironmentId,
     sourcesEnvironmentId: EnvironmentId | null,
   ): void => {
+    if (isCloud(environmentId)) {
+      startCloudProject({ environmentId, start: "create" });
+      return;
+    }
     setAddProjectEnvironmentId(environmentId);
     setAddProjectCloneFlow(null);
     setNewProjectFlow({ environmentId, sourcesEnvironmentId });
@@ -1344,6 +1399,14 @@ function OpenCommandPaletteDialog(props: {
   const openSourceControlSettings = () => {
     setOpen(false);
     void navigate({ to: "/settings/source-control" });
+  };
+
+  /** A cloud signs in to GitHub on its own page, which can keep the account's token. */
+  const openCloudAccounts = (environmentId: EnvironmentId) => {
+    const connection = readPreparedConnection(environmentId);
+    if (!connection) return;
+    setOpen(false);
+    void readLocalApi()?.shell.openExternal(new URL("/fleet", connection.httpBaseUrl).href);
   };
 
   const buildAddProjectSourceGroups = (
@@ -1467,6 +1530,10 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
+    if (isCloud(environmentId)) {
+      startCloudProject({ environmentId, start: "choose" });
+      return;
+    }
     setAddProjectEnvironmentId(environmentId);
     setAddProjectCloneFlow(null);
     pushPaletteView({
@@ -1490,11 +1557,13 @@ function OpenCommandPaletteDialog(props: {
     value,
     searchTerms: [option.label, option.environmentId, option.isPrimary ? "this device" : ""],
     title: option.label,
-    description: option.isConnected
-      ? option.isPrimary
-        ? gt`This device`
-        : option.environmentId
-      : option.status,
+    description: !option.isConnected
+      ? option.status
+      : isCloud(option.environmentId)
+        ? gt`Works while your computer is off`
+        : option.isPrimary
+          ? gt`This device`
+          : option.environmentId,
     disabled: !option.isConnected,
     icon: <EnvironmentMachineIcon kind={option.machine} className={ITEM_ICON_CLASS} />,
     pin: {
@@ -2678,6 +2747,25 @@ function OpenCommandPaletteDialog(props: {
     );
   }
 
+  const confirmRepositoryClone = (
+    environmentId: EnvironmentId,
+    repositoryInput: string,
+    repository: SourceControlRepositoryInfo,
+  ): void => {
+    const remoteUrl = getDefaultCloneUrl(repository);
+    setAddProjectCloneFlow({
+      step: "confirm",
+      environmentId,
+      source: repository.provider,
+      repositoryInput,
+      repository,
+      remoteUrl,
+    });
+    setHighlightedItemValue(null);
+    setQuery(getDefaultCloneDestination(environmentId, remoteUrl, repository.nameWithOwner));
+    setBrowseGeneration((generation) => generation + 1);
+  };
+
   async function submitAddProjectCloneFlow(destinationPathInput?: string): Promise<void> {
     if (!addProjectCloneFlow) {
       return;
@@ -2761,24 +2849,7 @@ function OpenCommandPaletteDialog(props: {
         }
         return;
       }
-      const repository = lookupResult.value;
-      const remoteUrl = getDefaultCloneUrl(repository);
-      const destinationPath = getDefaultCloneDestination(
-        addProjectCloneFlow.environmentId,
-        remoteUrl,
-        repository.nameWithOwner,
-      );
-      setAddProjectCloneFlow({
-        step: "confirm",
-        environmentId: addProjectCloneFlow.environmentId,
-        source: addProjectCloneFlow.source,
-        repositoryInput: rawRepository,
-        repository,
-        remoteUrl,
-      });
-      setHighlightedItemValue(null);
-      setQuery(destinationPath);
-      setBrowseGeneration((generation) => generation + 1);
+      confirmRepositoryClone(addProjectCloneFlow.environmentId, rawRepository, lookupResult.value);
       return;
     }
 
@@ -3112,7 +3183,8 @@ function OpenCommandPaletteDialog(props: {
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
   const handleSubmenuEscape = useStableCallback((): boolean => {
     if (!isSubmenu) return false;
-    popView();
+    if (cloudProjectBackRef.current) cloudProjectBackRef.current();
+    else popView();
     return true;
   });
   useImperativeHandle(props.submenuEscapeRef, () => handleSubmenuEscape, [handleSubmenuEscape]);
@@ -3681,6 +3753,55 @@ function OpenCommandPaletteDialog(props: {
       <T>Searching messages…</T>
     </span>
   ) : null;
+
+  // The intent's view follows the environments, so it can turn out to be the cloud's own.
+  const intentCloudProject = ((): CloudProjectStart | null => {
+    if (currentView?.groups[0]?.value !== ADD_PROJECT_ENTRY_GROUP) return null;
+    const requested = props.openIntent?.kind === "add-project" ? props.openIntent.cloud : undefined;
+    if (requested) return requested;
+    return addProjectEntry.kind === "choose-source" && isCloud(addProjectEntry.environmentId)
+      ? { environmentId: addProjectEntry.environmentId, start: "choose" }
+      : null;
+  })();
+  const cloudProject = cloudProjectFlow ?? intentCloudProject;
+  if (cloudProject !== null) {
+    return (
+      <CloudProjectView
+        key={cloudProject.environmentId}
+        environmentId={cloudProject.environmentId}
+        start={cloudProject.start}
+        projectsRoot={newProjectsRootFor(cloudProject.environmentId) ?? "/"}
+        backRef={cloudProjectBackRef}
+        onBack={popView}
+        onOpenSourceControlSettings={() => openCloudAccounts(cloudProject.environmentId)}
+        openWhenAdded={openWhenAdded}
+      />
+    );
+  }
+  if (
+    addProjectCloneFlow?.step === "repository" &&
+    addProjectCloneFlow.source === GITHUB &&
+    listsRepositories(browseEnvironment?.serverConfig)
+  ) {
+    const { environmentId } = addProjectCloneFlow;
+    return (
+      <ChooseRepository
+        environmentId={environmentId}
+        query={query}
+        onQueryChange={setQuery}
+        onBack={popView}
+        onOpenSourceControlSettings={openSourceControlSettings}
+        onChoose={async (repository) => {
+          confirmRepositoryClone(environmentId, repository.nameWithOwner, repository);
+          return null;
+        }}
+        onChooseTyped={async () => {
+          await submitAddProjectCloneFlow();
+          return null;
+        }}
+      />
+    );
+  }
 
   return (
     <CommandPaletteContent

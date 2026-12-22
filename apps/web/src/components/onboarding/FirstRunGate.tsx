@@ -1,6 +1,7 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
+import { isCloudEnvironment } from "@t3tools/client-runtime/operations/repositories";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react";
@@ -153,6 +154,8 @@ export function FirstRunGate({
   const serverCwd = serverConfig?.cwd ?? null;
   const primaryEnvironmentId = serverConfig?.environment.environmentId ?? null;
   const workspaceFresh =
+    // Setup installs and signs in agents, which a cloud environment already did.
+    !isCloudEnvironment(serverConfig) &&
     threadCount <= 1 &&
     isFreshFirstRunWorkspace({
       primaryEnvironmentId,

@@ -1,3 +1,4 @@
+import { useIsCloudEnvironment } from "../state/cloudEnvironment";
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import {
   scopeProjectRef,
@@ -1178,11 +1179,12 @@ export function ThreadTerminalStatusButton({
 export function ThreadWorktreeIndicator({
   thread,
 }: {
-  thread: Pick<SidebarThreadSummary, "id" | "branch" | "worktreePath">;
+  thread: Pick<SidebarThreadSummary, "id" | "environmentId" | "branch" | "worktreePath">;
 }) {
   const gt = useGT();
+  const isCloud = useIsCloudEnvironment(thread.environmentId);
   const worktreePath = thread.worktreePath?.trim();
-  if (!worktreePath) {
+  if (!worktreePath || isCloud) {
     return null;
   }
 

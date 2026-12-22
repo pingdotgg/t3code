@@ -78,12 +78,16 @@ export function shouldShowEnvironmentIndicator(input: {
 
 /** Whether a new thread here may choose between Current checkout and New worktree. */
 export function offersWorkspaceModes(input: {
+  /** Every cloud thread has a checkout of its own already. */
+  isCloud: boolean;
   isScratchProject: boolean;
   isGitRepo: boolean;
   tracksGitRepositories: boolean;
 }): boolean {
   // No project never has git, even while its status loads and isGitRepo still assumes it does.
-  return !input.isScratchProject && (input.isGitRepo || input.tracksGitRepositories);
+  return (
+    !input.isCloud && !input.isScratchProject && (input.isGitRepo || input.tracksGitRepositories)
+  );
 }
 
 export function shouldShowComposerContextStrip(input: {

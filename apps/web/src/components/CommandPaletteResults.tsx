@@ -74,6 +74,7 @@ export function CommandPaletteResults(props: CommandPaletteResultsProps) {
                   key={item.value}
                   keybindings={props.keybindings}
                   isActive={props.highlightedItemValue === item.value}
+                  isPending={props.pendingItemValue === item.value}
                   onExecuteItem={props.onExecuteItem}
                 />
               )

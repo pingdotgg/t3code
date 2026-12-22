@@ -36,6 +36,7 @@ import {
   type OfferedSourceControlProviders,
   type AddProjectRemoteSource,
 } from "@t3tools/client-runtime/operations/projects";
+import { isCloudEnvironment } from "@t3tools/client-runtime/operations/repositories";
 import {
   connectionStatusText,
   type EnvironmentConnectionPhase,
@@ -126,6 +127,8 @@ interface EnvironmentOption {
   readonly machine: EnvironmentMachineKind;
   readonly baseDirectory: string | null;
   readonly newProjectsRoot: string | null;
+  /** Without a disk to browse. */
+  readonly isCloud: boolean;
   readonly connectionState: EnvironmentConnectionPhase;
   readonly connectionError: string | null;
   readonly i18nConnectionError?: MarkedText;
@@ -492,6 +495,7 @@ function useEnvironmentOptions(
         machine: resolveEnvironmentMachineKind(config ?? null),
         baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
         newProjectsRoot: config?.newProjectsRoot ?? null,
+        isCloud: isCloudEnvironment(config),
         connectionState: runtime?.connectionState ?? "available",
         connectionError: runtime?.connectionError ?? null,
         ...(runtime?.i18nConnectionError === undefined
@@ -714,31 +718,33 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
                 }
               />
             ) : null}
-            <ListRow
-              title={gt`Local folder`}
-              subtitle={
-                canCreateProject
-                  ? gt`Browse a folder on disk`
-                  : gt`This connection cannot add projects.`
-              }
-              icon={
-                <SymbolView
-                  name="folder.badge.plus"
-                  size={Platform.OS === "android" ? 24 : 17}
-                  tintColorClassName="accent-icon"
-                  type="monochrome"
-                />
-              }
-              isFirst={selectedEnvironment.newProjectsRoot === null}
-              disabled={!isConnected || !canCreateProject}
-              onPress={() =>
-                navigation.dispatch(
-                  StackActions.push("AddProjectLocal", {
-                    environmentId: selectedEnvironment.environmentId,
-                  }),
-                )
-              }
-            />
+            {selectedEnvironment.isCloud ? null : (
+              <ListRow
+                title={gt`Local folder`}
+                subtitle={
+                  canCreateProject
+                    ? gt`Browse a folder on disk`
+                    : gt`This connection cannot add projects.`
+                }
+                icon={
+                  <SymbolView
+                    name="folder.badge.plus"
+                    size={Platform.OS === "android" ? 24 : 17}
+                    tintColorClassName="accent-icon"
+                    type="monochrome"
+                  />
+                }
+                isFirst={selectedEnvironment.newProjectsRoot === null}
+                disabled={!isConnected || !canCreateProject}
+                onPress={() =>
+                  navigation.dispatch(
+                    StackActions.push("AddProjectLocal", {
+                      environmentId: selectedEnvironment.environmentId,
+                    }),
+                  )
+                }
+              />
+            )}
             {(
               [
                 "url",
