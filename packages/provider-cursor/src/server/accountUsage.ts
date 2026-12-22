@@ -44,7 +44,7 @@ export interface CursorAccountUsageReadResult {
 
 class CursorAccountUsageInvalidError extends Schema.TaggedError<CursorAccountUsageInvalidError>()(
   "CursorAccountUsageInvalidError",
-  { reason: Schema.String },
+  { reason: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
 const invalid = (reason: string) => Effect.fail(new CursorAccountUsageInvalidError({ reason }));
@@ -67,8 +67,9 @@ const pageRequestBody = (
   JSON.stringify({
     page,
     pageSize,
-    startDate: String(sinceMs),
-    endDate: String(endDate),
+    // Cursor decodes both dates as BigInt and rejects fractional milliseconds.
+    startDate: String(Math.floor(sinceMs)),
+    endDate: String(Math.ceil(endDate)),
     ...(teamId === undefined ? {} : { teamId, userId }),
   });
 
@@ -219,8 +220,11 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
               .pipe(
                 Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT),
                 Effect.mapError(
-                  () =>
-                    new CursorAccountUsageInvalidError({ reason: "Account usage request failed" }),
+                  (cause) =>
+                    new CursorAccountUsageInvalidError({
+                      reason: "Account usage request failed",
+                      cause,
+                    }),
                 ),
               );
             if (response.status === 401 || response.status === 403) {
@@ -236,7 +240,11 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
               return yield* invalid("Account usage request failed");
             const parsed: unknown = yield* response.json.pipe(
               Effect.mapError(
-                () => new CursorAccountUsageInvalidError({ reason: "Invalid account usage page" }),
+                (cause) =>
+                  new CursorAccountUsageInvalidError({
+                    reason: "Invalid account usage page",
+                    cause,
+                  }),
               ),
             );
             if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {

@@ -12,6 +12,7 @@ import { isElectron } from "~/env";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import { cn } from "../../lib/utils";
 import { ISSUES_PANEL_REF, useRightPanelStore } from "../../rightPanelStore";
+import { textDirection } from "../../textDirection";
 import { IssueDetailPanel } from "../issue/IssueDetailPanel";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
@@ -47,7 +48,7 @@ function referenceGlyph(reference: Shown) {
   return { Icon: LinkIcon, toneClassName: "text-muted-foreground" };
 }
 
-export function WorkflowReferenceMark({ reference }: { readonly reference: Shown }) {
+function WorkflowReferenceMark({ reference }: { readonly reference: Shown }) {
   const glyph = referenceGlyph(reference);
   return <glyph.Icon aria-hidden className={cn("size-3 shrink-0", glyph.toneClassName)} />;
 }
@@ -64,7 +65,7 @@ export function WorkflowReferenceChip({
   readonly open: boolean;
   /** On a step, where the label is enough. */
   readonly small?: boolean;
-  readonly onOpen: () => void;
+  readonly onOpen: (opener: HTMLButtonElement) => void;
 }) {
   const label = workflowReferenceLabel(reference);
   const title = reference.title === label ? "" : reference.title;
@@ -79,11 +80,15 @@ export function WorkflowReferenceChip({
         small ? "py-px ps-1.5 pe-2 text-2xs" : "py-0.5 ps-2 pe-2.5 text-xs",
         open ? "border-primary ring-1 ring-primary" : "border-border",
       )}
-      onClick={onOpen}
+      onClick={(event) => onOpen(event.currentTarget)}
     >
       <WorkflowReferenceMark reference={reference} />
       <span className="shrink-0 text-muted-foreground">{label}</span>
-      {small || title === "" ? null : <span className="min-w-0 truncate">{title}</span>}
+      {small || title === "" ? null : (
+        <span dir={textDirection(title)} className="min-w-0 truncate">
+          {title}
+        </span>
+      )}
     </button>
   );
 }
@@ -160,7 +165,13 @@ export function WorkflowReferencePanel({
 }) {
   const issue = workflowReferenceIssue(reference);
   if (issue !== null) {
-    return <IssueDetailPanel environmentId={environmentId} reference={issue} />;
+    return (
+      <IssueDetailPanel
+        environmentId={environmentId}
+        reference={issue}
+        url={reference.url ?? undefined}
+      />
+    );
   }
   const pullRequest = workflowReferencePullRequest(reference);
   if (pullRequest !== null) {
