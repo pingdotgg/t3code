@@ -9,8 +9,11 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   applyPendingPullRequestReactions,
   canReactPullRequestComment,
+  EMPTY_PENDING_REACTIONS,
   retainPendingPullRequestReactions,
+  togglePullRequestReaction,
 } from "./pullRequestReactions.ts";
+import { reuseUnchanged } from "./state/serverConfigProjection.ts";
 
 function reaction(overrides: Partial<PullRequestReaction> = {}): PullRequestReaction {
   return {
@@ -111,5 +114,27 @@ describe("pending reactions", () => {
       ["eyes", { reacted: true, saved: true }],
       ["laugh", { reacted: false }],
     ]);
+  });
+
+  it("shows a later host change after a saved undo whose refetch changed nothing", async () => {
+    const shown = [reaction()];
+    let entries = EMPTY_PENDING_REACTIONS;
+    const toggle = (reacted: boolean) =>
+      togglePullRequestReaction(
+        "heart",
+        reacted,
+        () => Promise.resolve(true),
+        (update) => {
+          entries = update(entries);
+        },
+      );
+    await Promise.all([toggle(true), toggle(false)]);
+
+    const refetched = reuseUnchanged(shown, [reaction()]);
+    entries = retainPendingPullRequestReactions(refetched, entries);
+
+    const reported = [reaction({ count: 2, viewerHasReacted: true })];
+    entries = retainPendingPullRequestReactions(reported, entries);
+    expect(applyPendingPullRequestReactions(reported, entries)).toEqual(reported);
   });
 });

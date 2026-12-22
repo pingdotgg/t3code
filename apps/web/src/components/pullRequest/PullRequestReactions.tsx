@@ -52,7 +52,7 @@ export function ReactionBar({
   const shown = applyPendingPullRequestReactions(reactions, values);
 
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
-    const saved = await togglePullRequestReaction(content, reacted, reactions, onReact, setPending);
+    const saved = await togglePullRequestReaction(content, reacted, onReact, setPending);
     if (saved) return;
     toastManager.add({ type: "error", title: m(msg("The reaction could not be saved")) });
   };
