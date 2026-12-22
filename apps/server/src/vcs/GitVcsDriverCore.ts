@@ -4746,8 +4746,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return { size, mtimeNs, key: `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}` };
   };
   // Global and system config can name a branch's remote or a remote's URL in every repository. Git
-  // names those files whether or not they exist yet; when it cannot, status's read is never reused.
-  let sharedConfigFiles: Effect.Effect<ReadonlyArray<string> | undefined> | undefined;
+  // names those files whether or not they exist yet; null when it cannot, and status's read is
+  // then never reused. A failed attempt is asked again.
+  let sharedConfigFiles: ReadonlyArray<string> | null | undefined;
   const readSharedConfigFiles = (cwd: string) =>
     Effect.forEach(
       ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"],
@@ -4759,16 +4760,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           Effect.map((result) =>
             result.exitCode === 0 || result.exitCode === 1
               ? result.stdout.split("\n").filter((line) => line.length > 0)
-              : undefined,
+              : null,
           ),
-          Effect.orElseSucceed(() => undefined),
         ),
       { concurrency: "unbounded" },
     ).pipe(
       Effect.map(([global, system]) => {
-        const files = global && system ? [...global, ...system] : undefined;
+        const files = global && system ? [...global, ...system] : null;
         // Git reads a relative path from each repository it runs in; a stat here would not.
-        return files?.every((file) => path.isAbsolute(file)) ? files : undefined;
+        return files?.every((file) => path.isAbsolute(file)) ? files : null;
       }),
     );
   // Identifies every config file Git reads for a checkout, present or not.
@@ -4776,14 +4776,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     files: { readonly gitCommonDir: string; readonly gitDir: string },
   ) {
-    sharedConfigFiles ??= yield* Effect.cached(readSharedConfigFiles(cwd));
-    const shared = yield* sharedConfigFiles;
-    if (shared === undefined) return undefined;
+    if (sharedConfigFiles === undefined) {
+      const read = yield* readSharedConfigFiles(cwd).pipe(Effect.option);
+      if (Option.isNone(read)) return undefined;
+      sharedConfigFiles = read.value;
+    }
+    if (sharedConfigFiles === null) return undefined;
     const stamps = yield* Effect.forEach(
       [
         path.join(files.gitCommonDir, "config"),
         path.join(files.gitDir, "config.worktree"),
-        ...shared,
+        ...sharedConfigFiles,
       ],
       (file) =>
         Effect.promise(() =>
@@ -4796,16 +4799,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     return stamps.includes(undefined) ? undefined : stamps.join("\n");
   });
-  // Git dir to the config stamp taken as its last status ended. Null where status's config read
-  // cannot carry the hosting keys (an include directive, or output past the cap).
-  const hostingConfigStamps = new Map<string, string | null>();
-  const rememberHostingConfigStamp = (gitDir: string, stamp: string | null) => {
-    hostingConfigStamps.delete(gitDir);
+  // Status cwd to its checkout and the config stamp taken as its last status ended. The stamp is
+  // null where status's config read cannot carry the hosting keys (an include directive, or output
+  // past the cap). Kept here, not in the path caches, which Git actions clear during a turn.
+  const hostingConfigStamps = new Map<
+    string,
+    { readonly gitCommonDir: string; readonly gitDir: string; readonly stamp: string | null }
+  >();
+  const rememberHostingConfigStamp = (
+    cwdKey: string,
+    entry: {
+      readonly gitCommonDir: string;
+      readonly gitDir: string;
+      readonly stamp: string | null;
+    },
+  ) => {
+    hostingConfigStamps.delete(cwdKey);
     if (hostingConfigStamps.size >= STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
       const oldest = hostingConfigStamps.keys().next().value;
       if (oldest !== undefined) hostingConfigStamps.delete(oldest);
     }
-    hostingConfigStamps.set(gitDir, stamp);
+    hostingConfigStamps.set(cwdKey, entry);
   };
 
   const INDEX_REFRESH_SLOW_READ_MS = 200;
@@ -5007,28 +5021,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       configEnv[key] = undefined;
       configRedirected = true;
     }
-    // The hosting keys ride along only for a checkout already known to have a remote and whose
-    // config was stamped by an earlier refresh, so every other read stays the short one.
-    const cachedPaths =
+    // The hosting keys ride along only where the last refresh of this cwd found a remote and
+    // stamped its config, so every other read stays the short one.
+    const hostingCwdKey = normalizeRepositoryPathsCacheKey(cwd);
+    const hostingRecord =
       options?.includeHostingConfig === true && !configRedirected
-        ? Option.getOrNull(
-            yield* Cache.getSuccess(repositoryPathsCache, normalizeRepositoryPathsCacheKey(cwd)),
-          )
-        : null;
-    const hostingFiles =
-      cachedPaths?.gitDir != null &&
-      Option.getOrElse(
-        yield* Cache.getSuccess(primaryRemoteExistsCache, cachedPaths.gitCommonDir),
-        () => false,
-      )
-        ? { gitCommonDir: cachedPaths.gitCommonDir, gitDir: cachedPaths.gitDir }
-        : null;
-    const hostingStamp =
-      hostingFiles === null ? undefined : hostingConfigStamps.get(hostingFiles.gitDir);
-    let readsHostingConfig = typeof hostingStamp === "string";
+        ? hostingConfigStamps.get(hostingCwdKey)
+        : undefined;
+    let readsHostingConfig = typeof hostingRecord?.stamp === "string";
     const readHostingConfigSeparately = () => {
       readsHostingConfig = false;
-      if (hostingFiles !== null) rememberHostingConfigStamp(hostingFiles.gitDir, null);
+      if (hostingRecord !== undefined) {
+        rememberHostingConfigStamp(hostingCwdKey, { ...hostingRecord, stamp: null });
+      }
     };
     const readConfig = Effect.suspend(() =>
       executeGit(
@@ -5612,27 +5617,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // The entries stand only if no config file changed since the last status ended, which is
     // before they were read. They are then what Git would answer now.
     let hostingConfig: GitVcsDriver.GitHostingConfigRead | undefined;
-    if (
-      options?.includeHostingConfig === true &&
-      !configRedirected &&
-      hasPrimaryRemote &&
-      repositoryPaths?.gitDir != null &&
-      hostingConfigStamps.get(repositoryPaths.gitDir) !== null
-    ) {
-      const { gitCommonDir, gitDir } = repositoryPaths;
-      const stamp = yield* hostingConfigStamp(cwd, { gitCommonDir, gitDir });
-      if (
-        readsHostingConfig &&
-        configLookupOk &&
-        stamp !== undefined &&
-        stamp === hostingStamp &&
-        gitCommonDir === hostingFiles?.gitCommonDir &&
-        gitDir === hostingFiles.gitDir
-      ) {
-        hostingConfig = { readAtMs: yield* Clock.currentTimeMillis, entries: hostingEntries };
+    if (options?.includeHostingConfig === true && !configRedirected) {
+      const current = hostingConfigStamps.get(hostingCwdKey);
+      if (!hasPrimaryRemote || repositoryPaths?.gitDir == null) {
+        hostingConfigStamps.delete(hostingCwdKey);
+      } else {
+        const { gitCommonDir, gitDir } = repositoryPaths;
+        const sameCheckout = (entry: typeof current) =>
+          entry?.gitCommonDir === gitCommonDir && entry.gitDir === gitDir;
+        if (!sameCheckout(current) || current?.stamp !== null) {
+          const stamp = yield* hostingConfigStamp(cwd, { gitCommonDir, gitDir });
+          if (
+            readsHostingConfig &&
+            configLookupOk &&
+            stamp !== undefined &&
+            stamp === hostingRecord?.stamp &&
+            sameCheckout(hostingRecord)
+          ) {
+            hostingConfig = { readAtMs: yield* Clock.currentTimeMillis, entries: hostingEntries };
+          }
+          if (stamp === undefined) hostingConfigStamps.delete(hostingCwdKey);
+          else if (!sameCheckout(current) || stamp !== current?.stamp) {
+            rememberHostingConfigStamp(hostingCwdKey, { gitCommonDir, gitDir, stamp });
+          }
+        }
       }
-      if (stamp === undefined) hostingConfigStamps.delete(gitDir);
-      else if (stamp !== hostingConfigStamps.get(gitDir)) rememberHostingConfigStamp(gitDir, stamp);
     }
 
     return {

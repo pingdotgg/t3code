@@ -529,6 +529,29 @@ afterAll(() => {
   if (repoTemplate) NodeFS.rmSync(repoTemplate, { recursive: true, force: true });
 });
 
+it.effect.each(["root", "worktree"] as const)(
+  "status keeps reading the hosting config itself after the %s checkout's refs are invalidated",
+  (location) =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const repository = yield* makeTmpDir();
+      yield* initRepoWithCommit(repository);
+      yield* git(repository, ["remote", "add", "origin", "https://github.com/acme/app.git"]);
+      const cwd = location === "worktree" ? yield* makeTmpDir() : repository;
+      if (location === "worktree") yield* git(repository, ["worktree", "add", "-b", "linked", cwd]);
+      const hostingKeys = Effect.map(
+        driver.statusDetailsLocal(cwd, { includeHostingConfig: true }),
+        (status) => status.hostingConfig?.entries.map(([key]) => key),
+      );
+
+      assert.isUndefined(yield* hostingKeys);
+      assert.deepStrictEqual(yield* hostingKeys, ["remote.origin.url"]);
+      // Commits, fetches and branch changes during a turn end with this invalidation.
+      yield* driver.invalidateRefs(cwd);
+      assert.deepStrictEqual(yield* hostingKeys, ["remote.origin.url"]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each(["root", "nested", "worktree"] as const)(
   "skips clean filters while the %s index is locked and resumes after unlock",
   (location) =>
