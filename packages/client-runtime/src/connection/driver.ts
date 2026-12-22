@@ -132,7 +132,8 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
 ) {
   const allRoutes = usableRoutes(entry).filter(
     (route) =>
-      (options?.onlyRouteId === undefined || connectionRouteId(route.target) === options.onlyRouteId) &&
+      (options?.onlyRouteId === undefined ||
+        connectionRouteId(route.target) === options.onlyRouteId) &&
       options?.skipRouteIds?.has(connectionRouteId(route.target)) !== true,
   );
   // Once a route answered, a later miss on it in this attempt says nothing about the peer.
