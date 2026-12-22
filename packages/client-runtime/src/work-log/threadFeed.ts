@@ -1477,10 +1477,10 @@ export function threadFeedEntryMatchesSource(
 }
 
 /**
- * The key a run fold uses for the source `entryId`: its run, or for an
- * imported message with no run, the runless key of the user message before
- * it, or the segment after its run's last steer when `presented` shows that
- * fold. Null for user messages, which never fold.
+ * The key a run fold uses for the source `entryId`, or for the activity with
+ * that item id: its run, or for an imported message with no run, the runless
+ * key of the user message before it, or the segment after its run's last steer
+ * when `presented` shows that fold. Null for user messages, which never fold.
  */
 export function messageFoldRunId(
   feed: ReadonlyArray<ThreadFeedEntry>,
@@ -1503,7 +1503,11 @@ export function messageFoldRunId(
         lastSteerIdByRunId.set(foldKey(entry.message.runId), entry.id);
       }
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
-    } else if (threadFeedEntryMatchesSource(entry, entryId)) {
+    } else if (
+      threadFeedEntryMatchesSource(entry, entryId) ||
+      (entry.type === "activity-group" &&
+        entry.activities.some(({ projectedItem }) => projectedItem.item.id === entryId))
+    ) {
       const ownRunId = feedEntryFoldRunId(entry, runlessKey);
       const runId = ownRunId === null ? null : foldKey(ownRunId);
       const steerId = runId === null ? undefined : lastSteerIdByRunId.get(runId);

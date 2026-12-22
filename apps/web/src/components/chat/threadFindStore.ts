@@ -28,6 +28,13 @@ export interface ThreadFindLocalSelection {
   readonly navigationId: number;
 }
 
+/** Where a thread opens for a command a search found, as find itself does not read commands. */
+interface ThreadLanding {
+  readonly threadKey: string;
+  readonly entryId: string;
+  readonly unfoldEntryId: string | undefined;
+}
+
 /** Find is open in at most one thread of a window: the one its chat view shows. */
 export interface ThreadFindState {
   readonly threadKey: string | null;
@@ -39,6 +46,8 @@ export interface ThreadFindState {
   readonly navigationId: number;
   readonly requestId: number;
   readonly localSelection: ThreadFindLocalSelection | null;
+  /** Set only while find is closed, until the timeline shows the spot. */
+  readonly landing: ThreadLanding | null;
 }
 
 export const CLOSED_THREAD_FIND: ThreadFindState = {
@@ -51,6 +60,7 @@ export const CLOSED_THREAD_FIND: ThreadFindState = {
   navigationId: 0,
   requestId: 0,
   localSelection: null,
+  landing: null,
 };
 
 /** The main window's find. */
@@ -171,6 +181,37 @@ export function openThreadFindOnQuery(threadKey: string, find: PendingThreadFind
   });
 }
 
+/** Opens a search result where it matched: find on a message's word, or the spot of a command. */
+export function openThreadSearchMatch(
+  threadKey: string,
+  match: Pick<
+    OrchestrationThreadSearchMatch,
+    "source" | "snippet" | "messageId" | "quality" | "turnItemId"
+  >,
+  query: string,
+): void {
+  if (match.source !== "command") {
+    openThreadFindOnQuery(threadKey, findForMessageMatch(match, query));
+    return;
+  }
+  const entryId = match.messageId ?? match.turnItemId;
+  if (entryId === undefined) return;
+  const store = findStoreFor(threadKey);
+  const previous = store.getState();
+  timelineFor(threadKey)?.navigate();
+  store.setState({
+    ...CLOSED_THREAD_FIND,
+    navigationId: previous.navigationId + 1,
+    landing: { threadKey, entryId, unfoldEntryId: match.turnItemId },
+  });
+}
+
+/** Lets go of a landing once the timeline shows it, or cannot. */
+export function finishThreadLanding(threadKey: string): void {
+  const store = findStoreFor(threadKey);
+  if (store.getState().landing?.threadKey === threadKey) store.setState({ landing: null });
+}
+
 /** Cmd+E changes the query without opening or focusing Find. */
 export function setThreadFindSelection(threadKey: string, query: string): void {
   const store = findStoreFor(threadKey);
@@ -215,7 +256,7 @@ export function retainThreadFindForRoute(route: {
 }): void {
   if (route.modalPage) return;
   const state = useThreadFindStore.getState();
-  if (!state.threadKey && !state.seed) return;
+  if (!state.threadKey && !state.seed && !state.landing) return;
   const shownKey = route.threadRef ? scopedThreadKey(route.threadRef) : null;
   const isShown = (threadKey: string) => {
     if (threadKey === shownKey) return true;
@@ -223,10 +264,11 @@ export function retainThreadFindForRoute(route: {
     return ref !== null && scopedThreadKey(rightPanelHostRef(ref)) === shownKey;
   };
   const seed = state.seed && isShown(state.seed.threadKey) ? state.seed : null;
+  const landing = state.landing && isShown(state.landing.threadKey) ? state.landing : null;
   if (state.threadKey && !isShown(state.threadKey)) {
     useThreadFindStore.setState({ ...CLOSED_THREAD_FIND, seed });
-  } else if (seed !== state.seed) {
-    useThreadFindStore.setState({ seed });
+  } else if (seed !== state.seed || landing !== state.landing) {
+    useThreadFindStore.setState({ seed, landing });
   }
 }
 

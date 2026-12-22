@@ -142,12 +142,17 @@ it("asks environments that omit older settled threads for their rows, with the c
   ]);
   inputs.length = 0;
   registry.get(search.results(makeThreadSearchKey([envB], "needle")));
-  expect(inputs).toEqual([[envB, { query: "needle", includeSubagents: true }]]);
+  expect(inputs).toEqual([
+    [envB, { query: "needle", includeSubagents: true, includeCommands: true }],
+  ]);
   inputs.length = 0;
   // Message hits stay in the caller's projects without an older settled cut too.
   registry.get(search.results(makeThreadSearchKey([envB], "needle", scope)));
   expect(inputs).toEqual([
-    [envB, { query: "needle", projectIds: [projectB], includeSubagents: true }],
+    [
+      envB,
+      { query: "needle", projectIds: [projectB], includeSubagents: true, includeCommands: true },
+    ],
   ]);
 
   registry.dispose();
@@ -200,7 +205,12 @@ it("asks only environments that cut their results for the rest, showing the cut 
   ]);
   const wider = inputs.filter(([, input]) => input.expanded === true);
   expect(new Set(wider.map(([environmentId]) => environmentId))).toEqual(new Set([envA]));
-  expect(wider[0]?.[1]).toEqual({ query: "needle", includeSubagents: true, expanded: true });
+  expect(wider[0]?.[1]).toEqual({
+    query: "needle",
+    includeSubagents: true,
+    includeCommands: true,
+    expanded: true,
+  });
 
   release();
   registry.dispose();
@@ -348,7 +358,15 @@ it("skips environments outside projectIdsByEnvironment", () => {
       ),
     );
     expect(inputs).toEqual([
-      [envA, { query: "compaction", projectIds: [projA, projB], includeSubagents: true }],
+      [
+        envA,
+        {
+          query: "compaction",
+          projectIds: [projA, projB],
+          includeSubagents: true,
+          includeCommands: true,
+        },
+      ],
     ]);
   } finally {
     registry.dispose();
@@ -485,10 +503,11 @@ it("gates archived search on server capability and keeps archived threads out of
           query: "release-notes",
           includeArchived: true,
           includeSubagents: true,
+          includeCommands: true,
           environmentLabel: "Home",
         },
       ],
-      [envB, { query: "release-notes", includeSubagents: true }],
+      [envB, { query: "release-notes", includeSubagents: true, includeCommands: true }],
     ]);
     expect(combined.rows).toEqual([]);
     expect(combined.archivedMatches).toEqual([{ ...archivedMatch, environmentId: envA }]);
@@ -522,7 +541,15 @@ it("gates archived search on server capability and keeps archived threads out of
       search.results(makeThreadSearchKey([envA, envB], "release-notes", { archivedOnly: true })),
     );
     expect(inputs).toEqual([
-      [envA, { query: "release-notes", archivedOnly: true, includeSubagents: true }],
+      [
+        envA,
+        {
+          query: "release-notes",
+          archivedOnly: true,
+          includeSubagents: true,
+          includeCommands: true,
+        },
+      ],
     ]);
     expect(onlyArchived.matches).toEqual([{ ...archivedMatch, environmentId: envA }]);
     expect(onlyArchived.rows).toEqual([]);

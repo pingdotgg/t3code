@@ -68,7 +68,7 @@ import {
 } from "../../native/native-layout-metrics";
 import { useWorkspaceListEmptyTopInset } from "../layout/workspace/workspace-list-insets";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
-import { requestThreadMessageJump } from "../threads/threadMessageJump";
+import { requestThreadSearchMatchJump } from "../threads/threadMessageJump";
 import { useThreadListSearchMatches } from "../threads/useThreadListSearchMatches";
 import {
   useThreadListProjectFolders,
@@ -579,12 +579,7 @@ export function HomeScreen(props: HomeScreenProps) {
     const target = match
       ? threadSearchMatchThread(match)
       : { environmentId: thread.environmentId, threadId: thread.id };
-    if (match?.messageId) {
-      requestThreadMessageJump(
-        scopedThreadKey(target.environmentId, target.threadId),
-        match.messageId,
-      );
-    }
+    if (match) requestThreadSearchMatchJump(match);
     onOpenThread(target);
   };
   const visibleThreads = threadListItems.flatMap((item) =>

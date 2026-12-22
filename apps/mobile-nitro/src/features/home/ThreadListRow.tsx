@@ -41,6 +41,7 @@ import {
   type ThreadRowProviderInstance,
 } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
+  threadSearchMatchAuthor,
   threadSearchMatchThread,
   type EnvironmentThreadSearchMatch,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -650,8 +651,7 @@ function SearchMatchExcerpt(props: {
   const theme = useTheme();
   const m = useMessages();
   const { tone } = props;
-  const isSubagent = props.match.subagentThreadId !== undefined;
-  const isUser = props.match.source === "user" && !isSubagent;
+  const author = threadSearchMatchAuthor(props.match);
   const parts = splitSearchText(
     props.match.snippet,
     findSearchTokenRanges(props.match.snippet, props.query),
@@ -661,18 +661,24 @@ function SearchMatchExcerpt(props: {
       <Text
         fontSize={props.fontSize}
         fontWeight="medium"
-        color={isUser ? tone.secondary : (tone.status ?? theme.online)}
+        color={author === "user" ? tone.secondary : (tone.status ?? theme.online)}
         numberOfLines={1}
         // The segments of a snippet meet at spaces, and core-text gives a trailing space no width.
         iosRenderer="label"
         layout={{ flexShrink: 0 }}
         style={props.style}
       >
-        {isSubagent
-          ? m(msg({ context: "label before a search snippet a subagent wrote" })`Subagent:`)
-          : isUser
-            ? m(msg({ context: "label before a search snippet the user wrote" })`You:`)
-            : m(msg({ context: "label before a search snippet the agent wrote" })`Agent:`)}{" "}
+        {author === "command"
+          ? m(
+              msg({
+                context: "label before a search snippet of a command an agent ran",
+              })`Command:`,
+            )
+          : author === "subagent"
+            ? m(msg({ context: "label before a search snippet a subagent wrote" })`Subagent:`)
+            : author === "user"
+              ? m(msg({ context: "label before a search snippet the user wrote" })`You:`)
+              : m(msg({ context: "label before a search snippet the agent wrote" })`Agent:`)}{" "}
       </Text>
       {parts.map((part) => (
         <Text

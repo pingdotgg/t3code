@@ -305,8 +305,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .pipe(Effect.mapError(unavailable));
       return {
         currentThreadId: scope.thread?.threadId ?? null,
-        matches: matches.map((match) => ({
+        matches: matches.map(({ turnItemId, ...match }) => ({
           ...match,
+          ...(turnItemId === undefined ? {} : { itemId: turnItemId }),
           link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
         })),
         ...(hasMore ? { hasMore } : {}),

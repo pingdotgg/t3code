@@ -1119,9 +1119,10 @@ function ThreadDetailBody(
   );
   // A palette message result opens the thread at that message: earlier
   // history loads until the message is in the feed, which then scrolls to it.
-  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
+  const messageJump = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(selectedThreadKey),
   );
+  const jumpMessageId = messageJump?.messageId ?? null;
   const jumpMessageLoaded =
     jumpMessageId !== null &&
     (selectedThreadFeed !== undefined
@@ -1857,6 +1858,7 @@ function ThreadDetailBody(
     anchorMessageId,
     openAtLastUserMessage,
     jumpToMessageId: jumpMessageLoaded ? jumpMessageId : null,
+    jumpToCommandId: messageJump?.commandId ?? null,
     onJumpedToMessage: () => finishThreadMessageJump(selectedThreadKey),
     contentInsetEndAdjustment: combinedContentInsetEndAdjustment,
     keyboardOffset: composerKeyboardOffset,

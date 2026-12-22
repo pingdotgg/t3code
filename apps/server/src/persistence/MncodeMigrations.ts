@@ -15,6 +15,7 @@ import Mncode010HotQueryIndexes from "./Migrations/Mncode010_HotQueryIndexes.ts"
 import Mncode011ThreadContinuity from "./Migrations/Mncode011_ThreadContinuity.ts";
 import Mncode012ArchivedMessageSearch from "./Migrations/Mncode012_ArchivedMessageSearch.ts";
 import Mncode013SubagentMessageSearch from "./Migrations/Mncode013_SubagentMessageSearch.ts";
+import Mncode015CommandSearch from "./Migrations/Mncode015_CommandSearch.ts";
 
 // One id sequence and one table schema for every fork branch.
 const mncodeMigrationEntries = [
@@ -31,6 +32,8 @@ const mncodeMigrationEntries = [
   [11, "ThreadContinuity", Mncode011ThreadContinuity],
   [12, "ArchivedMessageSearch", Mncode012ArchivedMessageSearch],
   [13, "SubagentMessageSearch", Mncode013SubagentMessageSearch],
+  // 14 is taken by a branch that has not landed. Ids may have gaps: any missing one is applied.
+  [15, "CommandSearch", Mncode015CommandSearch],
 ] as const;
 
 export const mncodeMigrationManifest = mncodeMigrationEntries.map(

@@ -103,6 +103,7 @@ import {
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -511,6 +512,8 @@ export interface ThreadFeedProps {
   readonly anchorMessageId: MessageId | null;
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
   readonly jumpToMessageId?: MessageId | null;
+  /** A command after `jumpToMessageId` to unfold its run for. */
+  readonly jumpToCommandId?: TurnItemId | null;
   readonly onJumpedToMessage?: () => void;
   /** Open at the last user message instead of the end. */
   readonly openAtLastUserMessage?: boolean;
@@ -4624,11 +4627,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
-  const jumpRunId =
-    jumpReady &&
-    !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
-      ? messageFoldRunId(props.feed, jumpToMessageId, presentedFeed, props.latestRun)
-      : null;
+  const jumpFoldedId = !jumpReady
+    ? null
+    : presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
+      ? props.jumpToCommandId
+      : jumpToMessageId;
+  const jumpRunId = jumpFoldedId
+    ? messageFoldRunId(props.feed, jumpFoldedId, presentedFeed, props.latestRun)
+    : null;
   if (jumpRunId && !expandedTurnIds.has(jumpRunId)) {
     setInteractionState((current) => ({
       ...current,

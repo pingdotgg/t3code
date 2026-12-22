@@ -41,9 +41,10 @@ function revealThreadFindMatch(
     readonly state: RevealState;
     readonly listRef: RefObject<LegendListRef | null>;
     readonly readInputs: () => RevealInputs;
+    readonly onPositioned: () => void;
   },
 ): void {
-  const { state, listRef, readInputs } = context;
+  const { state, listRef, readInputs, onPositioned } = context;
   const {
     matchKey,
     rowIndex,
@@ -119,6 +120,7 @@ function revealThreadFindMatch(
         state.positionedEntries = entries;
         state.settledMatch = matchKey;
         revealAgain();
+        onPositioned();
       });
   };
   if (!range) {
@@ -199,6 +201,7 @@ export function useThreadFindNavigation({
   listReady,
   historyControls,
   deferredTurnKey = null,
+  onPositioned,
 }: {
   container: HTMLElement | null;
   query: string;
@@ -219,6 +222,8 @@ export function useThreadFindNavigation({
       }
     | undefined;
   deferredTurnKey?: string | null;
+  /** The list scrolled to the match's row, or no more history can bring that row. */
+  onPositioned: () => void;
 }) {
   const matchKey = match ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}` : null;
   const historyLoading = historyControls?.loading ?? false;
@@ -266,6 +271,7 @@ export function useThreadFindNavigation({
     container.addEventListener("scroll", onScroll, { passive: true });
     return () => container.removeEventListener("scroll", onScroll);
   }, [container]);
+  const finishPositioning = useEffectEvent(onPositioned);
   const requestedPagesRef = useRef<{ key: string | null; pages: Set<string> }>({
     key: null,
     pages: new Set(),
@@ -274,28 +280,35 @@ export function useThreadFindNavigation({
   useEffect(() => {
     if (requestedPagesRef.current.key !== matchKey)
       requestedPagesRef.current = { key: matchKey, pages: new Set() };
-    if (
-      !match ||
-      !listReady ||
-      rowIndex >= 0 ||
-      entries.some((entry) => entry.id === match.entryId)
-    )
-      return;
+    if (!match || !listReady || rowIndex >= 0) return;
     // An entry the timeline lacks is above its top, in a gap a jump left, or inside a deferred turn.
     const unloaded =
-      historyControls?.hasMoreHistory ||
-      (historyControls?.gaps?.length ?? 0) > 0 ||
-      deferredTurnKey !== null;
-    if (!historyControls || !unloaded || historyControls.loading) return;
+      !entries.some((entry) => entry.id === match.entryId) &&
+      (historyControls?.hasMoreHistory ||
+        (historyControls?.gaps?.length ?? 0) > 0 ||
+        deferredTurnKey !== null);
+    if (!historyControls || !unloaded) {
+      finishPositioning();
+      return;
+    }
+    if (historyControls.loading) return;
     // A failed request is not retried for the same match and page; a new match retries.
     const cursor = `${entries[0]?.id ?? "first"}:${deferredTurnKey ?? ""}`;
-    if (requestedPagesRef.current.pages.has(cursor)) return;
+    if (requestedPagesRef.current.pages.has(cursor)) {
+      if (historyControls.error !== null) finishPositioning();
+      return;
+    }
     requestedPagesRef.current.pages.add(cursor);
 
     historyControls.onLoadEarlier(match.entryId, match.runId);
   }, [deferredTurnKey, entries, historyControls, listReady, match, matchKey, rowIndex]);
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
-    revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs }),
+    revealThreadFindMatch(range, inputs, {
+      state: stateRef.current,
+      listRef,
+      readInputs,
+      onPositioned,
+    }),
   );
 
   useThreadFindHighlights({

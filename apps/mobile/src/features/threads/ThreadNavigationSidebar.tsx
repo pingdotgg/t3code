@@ -67,7 +67,7 @@ import {
 } from "./useThreadList";
 import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
-import { requestThreadMessageJump } from "./threadMessageJump";
+import { requestThreadSearchMatchJump } from "./threadMessageJump";
 import { useThreadListSearchMatches } from "./useThreadListSearchMatches";
 import { useHomeListOptions } from "../home/home-list-options";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
@@ -500,12 +500,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     const target = match
       ? threadSearchMatchThread(match)
       : { environmentId: thread.environmentId, threadId: thread.id };
-    if (match?.messageId) {
-      requestThreadMessageJump(
-        scopedThreadKey(target.environmentId, target.threadId),
-        match.messageId,
-      );
-    }
+    if (match) requestThreadSearchMatchJump(match);
     rememberSearch(searchQuery);
     onOpenThread(target);
     openSwipeableRef.current?.close();

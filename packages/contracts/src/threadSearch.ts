@@ -7,9 +7,11 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
+  TurnItemId,
 } from "./baseSchemas.ts";
 
-export const OrchestrationThreadSearchSource = Schema.Literals(["user", "assistant"]);
+/** `command`: one an agent ran. Sent only to a search with `includeCommands`. */
+export const OrchestrationThreadSearchSource = Schema.Literals(["user", "assistant", "command"]);
 export type OrchestrationThreadSearchSource = typeof OrchestrationThreadSearchSource.Type;
 
 /** Longer queries are cut to this before they are sent. */
@@ -38,15 +40,17 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
   /**
    * 1 for whole words, 0.8 when a word only starts one, 0.3 when one is only inside words;
    * +0.25 for words together as typed, else +0.1 when near. 0.2 for words in different
-   * messages. Older servers omit it.
+   * messages, 0.1 for a command. Older servers omit it.
    */
   quality: Schema.optionalKey(Schema.Finite),
   /** How many of the thread's newest messages match. Older servers omit it. */
   hits: Schema.optionalKey(Schema.Int),
-  /** The message the snippet is from. Older servers omit it. */
+  /** The message the snippet is from, or the last one before a command. Older servers omit it. */
   messageId: Schema.optionalKey(MessageId),
+  /** The matching command's own item. */
+  turnItemId: Schema.optionalKey(TurnItemId),
   /**
-   * The subagent under `threadId` that holds the message, when none of the thread's own messages
+   * The subagent under `threadId` that holds the message or command, when none of the thread's own
    * match. Sent only to a search with `includeSubagents`.
    */
   subagentThreadId: Schema.optionalKey(ThreadId),

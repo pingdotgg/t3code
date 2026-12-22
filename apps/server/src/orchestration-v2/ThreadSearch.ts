@@ -17,6 +17,7 @@ import {
   ProjectId,
   THREAD_SEARCH_EXPANDED_LIMIT,
   ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
@@ -52,6 +53,7 @@ import {
   searchableSubagentThreadCondition,
   searchableThreadCondition,
 } from "./messageSearchIndex.ts";
+import { type CommandHit, makeCommandSearch } from "./commandSearch.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 
@@ -89,6 +91,7 @@ export class ThreadSearchError extends Schema.TaggedError<ThreadSearchError>()(
 
 // Token lists bind as JSON arrays, so any number of them is one parameter.
 const TokenList = Schema.fromJsonString(Schema.Array(Schema.String));
+const encodeTokenList = Schema.encodeSync(TokenList);
 const SearchRequest = Schema.Struct({
   /** The trigram index's FTS5 query, or null when it cannot serve the query. */
   match: Schema.NullOr(Schema.String),
@@ -797,11 +800,13 @@ interface MessageHit {
 
 export interface ThreadSearchHit {
   readonly threadId: ThreadId;
-  /** The subagent of `threadId` that wrote the matching message. */
+  /** The subagent of `threadId` that wrote the matching message or ran the matching command. */
   readonly subagentThreadId?: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly source: "title" | OrchestrationThreadSearchSource;
+  /** The matching command's own item. */
+  readonly turnItemId?: TurnItemId;
   readonly snippet?: string;
   readonly messageCreatedAt?: string | null;
   readonly archived?: boolean;
@@ -819,7 +824,10 @@ export class ThreadSearch extends Context.Service<
     /** Message text matches, for clients that rank their own thread list. */
     readonly search: (
       input: OrchestrationSearchThreadsInput &
-        Pick<OrchestrationV2SearchThreadsInput, "projectIds" | "expanded" | "includeSubagents"> & {
+        Pick<
+          OrchestrationV2SearchThreadsInput,
+          "projectIds" | "expanded" | "includeSubagents" | "includeCommands"
+        > & {
           readonly archived?: boolean | undefined;
         },
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
@@ -1155,6 +1163,8 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const collectCommands = makeCommandSearch(sql, read);
+
   const indexNames = (tables: ReturnType<typeof messageIndexTables>) =>
     sql<{ readonly name: string }>`
       SELECT name FROM sqlite_master
@@ -1342,6 +1352,7 @@ export const make = Effect.gen(function* () {
       readonly archived?: boolean | undefined;
       readonly expanded?: boolean | undefined;
       readonly includeSubagents?: boolean | undefined;
+      readonly includeCommands?: boolean | undefined;
     },
   ) {
     const expanded = input.expanded === true;
@@ -1355,7 +1366,7 @@ export const make = Effect.gen(function* () {
     };
     const excludedThreadIds = [...(input.excludedThreadIds ?? [])];
     const own = yield* collectHits({ ...scope, excludedThreadIds, subagents: false });
-    const { best } = own;
+    const best = new Map<ThreadId, MessageHit | CommandHit>(own.best);
     let { hasMore } = own;
     // Opening a thread shows its own messages, so subagents only add the threads those miss.
     if (input.includeSubagents === true && best.size <= limit) {
@@ -1374,6 +1385,19 @@ export const make = Effect.gen(function* () {
       });
       for (const [threadId, hit] of apart.best) best.set(threadId, hit);
       hasMore ||= apart.hasMore;
+    }
+    if (input.includeCommands === true && best.size <= limit) {
+      const commands = yield* collectCommands({
+        query: input.query,
+        limit,
+        listedThreads: visibleThreadsQuery(sql, {
+          archived: scope.archived,
+          projectIds: input.projectIds === null ? null : encodeTokenList(input.projectIds),
+          excludedThreadIds: encodeTokenList([...excludedThreadIds, ...best.keys()]),
+        }),
+      });
+      for (const [threadId, hit] of commands.best) best.set(threadId, hit);
+      hasMore ||= commands.hasMore;
     }
     // Ranked as clients rank them, with picks and use, before the limit cuts:
     // a thread picked for this query must come back even when it only
@@ -1418,7 +1442,8 @@ export const make = Effect.gen(function* () {
         hits,
         threadId: row.threadId,
         ...(row.subagentThreadId === null ? {} : { subagentThreadId: row.subagentThreadId }),
-        messageId: row.messageId,
+        ...(row.messageId === null ? {} : { messageId: row.messageId }),
+        ...("turnItemId" in row ? { turnItemId: row.turnItemId } : {}),
         projectId: row.projectId,
         source: row.source,
         snippet: buildSearchSnippet(text, offset),
@@ -1584,6 +1609,7 @@ export const make = Effect.gen(function* () {
       excludedThreadIds: shown,
       picks: false,
       includeSubagents: true,
+      includeCommands: true,
     });
     const messageHits = matches
       .filter((match) => titleById.has(match.threadId))
@@ -1625,6 +1651,7 @@ export const make = Effect.gen(function* () {
         picks: false,
         archived: true,
         includeSubagents: true,
+        includeCommands: true,
       });
     const archivedMessageHits: ThreadSearchHit[] = archivedMessageMatches
       .filter((match) => archivedTitleById.has(match.threadId))

@@ -110,6 +110,7 @@
   "5ed58f4bd714f5b2": "The task could not be saved to the outbox.",
   "67f3bf55b1e3c2b9": "Could not restore review drafts. Reopen this screen to retry.",
   "adfbaeb670de7c00": "Drafts are kept in this session, but could not be saved on this device.",
+  "cb81e800114893ea": "Command:",
   "170a65c89426fe11": "Could not start thread",
   "fc1c573f44c6329b": "The thread could not be started.",
   "09c44e6aaef78c23": "The pull request could not be checked out.",

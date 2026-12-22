@@ -35,6 +35,7 @@ import {
   type EnvironmentMachineKind,
   type FilesystemBrowseEntry,
   type KeybindingCommand,
+  type OrchestrationThreadSearchSource,
   type SourceControlDiscoveryResult,
   type SourceControlRepositoryInfo,
   type ThreadId,
@@ -215,7 +216,7 @@ export function resolveAddProjectEntry(
 }
 
 export interface CommandPaletteThreadContentMatch {
-  readonly source: "user" | "assistant";
+  readonly source: OrchestrationThreadSearchSource;
   readonly snippet: string;
   readonly query: string;
   readonly quality?: number | undefined;

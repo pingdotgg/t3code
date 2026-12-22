@@ -1,5 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
+import { openThreadSearchMatch } from "./chat/threadFindStore";
 import {
   nextShownOrder,
   threadSearchMatchThread,
@@ -319,14 +319,11 @@ export function useCommandPaletteThreadItems(input: {
           quality: match.quality,
           subagentThreadId: match.subagentThreadId,
         },
-        // Opens the thread with find on the word at the matched message, so it is in view.
+        // Opens the thread with the match in view.
         run: async () => {
           const listed = readThreadShell(scopeThreadRef(match.environmentId, match.threadId));
           await (listed === null ? item.run() : runThread(listed, target));
-          openThreadFindOnQuery(
-            scopedThreadKey(target),
-            findForMessageMatch(match, messageSearch.query),
-          );
+          openThreadSearchMatch(scopedThreadKey(target), match, messageSearch.query);
         },
       },
     ];
@@ -433,10 +430,7 @@ export function useCommandPaletteThreadItems(input: {
             params: buildThreadRouteParams(target),
           });
           if (match) {
-            openThreadFindOnQuery(
-              scopedThreadKey(target),
-              findForMessageMatch(match, messageSearch.query),
-            );
+            openThreadSearchMatch(scopedThreadKey(target), match, messageSearch.query);
           }
         },
       };

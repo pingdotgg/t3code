@@ -145,6 +145,7 @@ describe("MncodeMigrations", () => {
           [11, "ThreadContinuity"],
           [12, "ArchivedMessageSearch"],
           [13, "SubagentMessageSearch"],
+          [15, "CommandSearch"],
         ],
       );
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -166,6 +167,7 @@ describe("MncodeMigrations", () => {
           [11, "ThreadContinuity"],
           [12, "ArchivedMessageSearch"],
           [13, "SubagentMessageSearch"],
+          [15, "CommandSearch"],
         ],
       );
       const continuityTables = yield* sql<{ readonly name: string }>`
