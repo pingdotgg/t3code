@@ -748,7 +748,11 @@ export const make = Effect.gen(function* () {
           registration,
           persistedRoutes(entry),
           options?.sshTunnelClaim,
-          options?.linkedFrom !== undefined,
+          options?.linkedFrom !== undefined
+            ? "linked"
+            : options?.adopt !== undefined
+              ? "account"
+              : undefined,
         );
         if (!saved) return false;
         yield* Ref.update(persistedEnvironmentIds, (current) =>

@@ -834,11 +834,11 @@ export const layer = Layer.effectContext(
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
-        function (registration, routes, sshTunnelClaim, unlessKnown) {
+        function (registration, routes, sshTunnelClaim, adoption) {
           let saved = true;
           return catalog
             .update((document) => {
-              const next = registerConnectionInCatalog(document, registration, routes, unlessKnown);
+              const next = registerConnectionInCatalog(document, registration, routes, adoption);
               saved = next !== document;
               return next;
             }, sshTunnelClaim)

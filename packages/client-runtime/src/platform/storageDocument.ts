@@ -160,15 +160,21 @@ export const knownEnvironmentIds = (
   ...dismissedEnvironmentIds(document),
 ];
 
-/** Returns `document` itself when `unlessKnown` keeps the registration out. */
+/**
+ * Who saved an environment nobody asked for. A `linked` one is left out when it is known, which
+ * returns `document` itself; one from the `account` keeps the record that the user removed it.
+ */
+export type CatalogAdoption = "linked" | "account";
+
 export function registerConnectionInCatalog(
   document: ConnectionCatalogDocument,
   registration: ConnectionRegistration,
   routes: ReadonlyArray<PersistedConnectionTarget> = [registration.target],
-  unlessKnown = false,
+  adoption?: CatalogAdoption,
 ): ConnectionCatalogDocument {
   const environmentId = registration.target.environmentId;
-  if (unlessKnown && knownEnvironmentIds(document).includes(environmentId)) return document;
+  if (adoption === "linked" && knownEnvironmentIds(document).includes(environmentId))
+    return document;
   const routed = setRoutesInCatalog(document, environmentId, routes);
   const without = (ids: ReadonlyArray<EnvironmentId>) => ids.filter((id) => id !== environmentId);
   const next =
@@ -177,7 +183,10 @@ export function registerConnectionInCatalog(
       ? {
           ...routed,
           removedEnvironmentIds: without(routed.removedEnvironmentIds ?? []),
-          dismissedEnvironmentIds: without(dismissedEnvironmentIds(routed)),
+          dismissedEnvironmentIds:
+            adoption === "account"
+              ? dismissedEnvironmentIds(routed)
+              : without(dismissedEnvironmentIds(routed)),
         }
       : routed;
 

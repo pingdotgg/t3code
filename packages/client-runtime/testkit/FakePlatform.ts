@@ -228,13 +228,13 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
         Persistence.ConnectionRegistrationStore,
         Persistence.ConnectionRegistrationStore.of({
           register: Effect.fn("InMemoryRegistrationStore.register")(
-            function* (registration, routes, _sshTunnelClaim, unlessKnown) {
+            function* (registration, routes, _sshTunnelClaim, adoption) {
               if (storage.beforeRegister !== undefined) {
                 yield* storage.beforeRegister(registration, routes);
               }
               const environmentId = registration.target.environmentId;
               if (
-                unlessKnown === true &&
+                adoption === "linked" &&
                 (targetsByEnv.has(environmentId) || dismissedEnvs.has(environmentId))
               ) {
                 return false;
@@ -258,7 +258,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               }
               targetsByEnv.set(environmentId, [...routes]);
               removedEnvs.delete(environmentId);
-              dismissedEnvs.delete(environmentId);
+              if (adoption !== "account") dismissedEnvs.delete(environmentId);
               if ("profile" in registration && registration.profile !== undefined) {
                 profiles.set(registration.profile.connectionId, registration.profile);
               }
