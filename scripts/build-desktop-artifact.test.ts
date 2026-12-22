@@ -68,6 +68,7 @@ import {
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
+  pruneCursorSdkBuilds,
 } from "./build-desktop-artifact.ts";
 import {
   ReleasePackageManifestError,
@@ -777,6 +778,26 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         }
       }),
     ),
+  );
+
+  it.effect("keeps only the Cursor SDK build the server loads", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stage = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-sdk-builds-" });
+      const dist = path.join(stage, "node_modules/@cursor/sdk/dist");
+      for (const build of ["esm", "bundled"]) {
+        yield* fs.makeDirectory(path.join(dist, build), { recursive: true });
+      }
+
+      yield* pruneCursorSdkBuilds(stage);
+      assert.deepEqual((yield* fs.readDirectory(dist)).toSorted(), ["bundled", "esm"]);
+
+      yield* fs.makeDirectory(path.join(dist, "cjs"));
+      yield* fs.writeFileString(path.join(dist, "cjs/index.js"), "");
+      yield* pruneCursorSdkBuilds(stage);
+      assert.deepEqual(yield* fs.readDirectory(dist), ["cjs"]);
+    }),
   );
 
   it("drops the other architecture's Darwin prebuilds from single-architecture Mac builds", () => {
