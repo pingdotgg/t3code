@@ -33,6 +33,23 @@ describe("adf", () => {
     ]);
   });
 
+  it("keeps plain web addresses intact when a description is read and saved", () => {
+    const typed =
+      "See https://ci.test/run?job=7&step=2, (https://wiki.test/Foo_(bar)). <https://a.test> https://b.test/c";
+    const markdown = adfToMarkdown({
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: typed }] }],
+    });
+    const saved = markdownToAdf(markdown).content?.[0]?.content ?? [];
+    expect(saved.map((node) => node.text).join("")).toBe(typed);
+    expect(saved.flatMap((node) => node.marks ?? []).map((mark) => mark.attrs?.["href"])).toEqual([
+      "https://ci.test/run?job=7&step=2",
+      "https://wiki.test/Foo_(bar)",
+      "https://a.test",
+      "https://b.test/c",
+    ]);
+  });
+
   it("reads what markdown cannot say as text and reports it as unwritable", () => {
     const text = (value: string) => ({ type: "text", text: value });
     const paragraph = (value: string) => ({ type: "paragraph", content: [text(value)] });

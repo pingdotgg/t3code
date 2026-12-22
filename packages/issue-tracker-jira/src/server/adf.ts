@@ -52,13 +52,13 @@ function addressEnd(run: string): number {
   return end;
 }
 
-/** Markdown links a bare address with any backslashes in it, so one that needs them gets `<>`. */
+/** A bare link swallows a backslash or `>` in or right after it, so such an address gets `<>`. */
 const escapeText = (text: string) =>
   text
     .split(/((?<![a-z])https?:\/\/[^\s<>]+)/iu)
-    .map((part, index) => {
+    .map((part, index, parts) => {
       if (index % 2 === 0) return escape(part);
-      if (escape(part) === part) return part;
+      if (escape(part) === part && !/^[<>]/.test(parts[index + 1]!)) return part;
       const end = addressEnd(part);
       return `<${part.slice(0, end)}>${escape(part.slice(end))}`;
     })
