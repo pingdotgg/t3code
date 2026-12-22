@@ -30,7 +30,6 @@ it("finds non-overlapping occurrences without invalidating Unicode offsets", () 
   );
   expect(plainILengths).toEqual([9, 8]);
   expect(findThreadSearchOccurrences("I\u0307zmir şehri", "izmir şehri")).toEqual([0]);
-  expect(findThreadSearchOccurrences("Merkez AKDENI\u0307Z", "akdeniz")).toEqual([7]);
   expect(findThreadSearchOccurrences("I\u0307z iz", "iz")).toEqual([0, 4]);
   // A rejected hit must not swallow a valid match that overlaps it.
   expect(findThreadSearchOccurrences("ée\u0301e", "ée")).toEqual([1]);

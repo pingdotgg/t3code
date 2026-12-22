@@ -60,7 +60,7 @@ interface CompiledThreadSearchQuery {
   readonly query: string;
   readonly folded: string;
   readonly pattern: RegExp | null;
-  /** Replaces a missing pattern in text that holds a combining dot. */
+  /** Used when `pattern` is null and the text holds a combining dot; otherwise indexOf is faster. */
   readonly dotted: RegExp | null;
   readonly unfolded: boolean;
 }
@@ -109,9 +109,11 @@ function scanThreadSearchOccurrences(
 ): number {
   if (text.length === 0 || query.length === 0) return 0;
 
-  const { folded: foldedQuery, unfolded, ...compiled } = compileThreadSearchQuery(query);
+  const compiled = compileThreadSearchQuery(query);
+  const { folded: foldedQuery, dotted, unfolded } = compiled;
   const foldedText = unfolded ? text : foldThreadSearchCase(text);
-  const pattern = compiled.pattern ?? (foldedText.includes("\u0307") ? compiled.dotted : null);
+  const pattern =
+    compiled.pattern ?? (dotted !== null && foldedText.includes("\u0307") ? dotted : null);
   if (pattern !== null) {
     let count = 0;
     pattern.lastIndex = 0;
