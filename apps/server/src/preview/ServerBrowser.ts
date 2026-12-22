@@ -2804,7 +2804,11 @@ const make = Effect.gen(function* () {
 
       if (!hasActiveViewer && !encoder && !tab.desktop) return;
       // A desktop tab off screen still gets the cursor's position, but nobody sees it glide there.
-      const watched = hasActiveViewer || encoder || desktopChannel.isShown(tab);
+      const watched =
+        hasActiveViewer ||
+        encoder ||
+        desktopChannel.isShown(tab) ||
+        desktopChannel.isRecording(tab);
       const show = (next: "move" | "click") => {
         const sequence = ++pointerSequence;
         for (const viewer of tab.viewers) {
