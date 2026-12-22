@@ -577,6 +577,22 @@ describe("VoiceInputController", () => {
     expect(harness.controller.currentState.error).toContain("draft changed");
   });
 
+  it("keeps the audio recorded before the app is interrupted", async () => {
+    const transcribe = vi.fn(async () => "words before the call");
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getTranscriber: () => ({ prepare: async () => preparedTranscription(transcribe) }),
+    });
+    await harness.controller.start();
+    await harness.controller.appMovedToBackground();
+    expect(harness.recorder.stop).toHaveBeenCalled();
+
+    // The take may be transcribed at once or kept for a retry, but not lost.
+    if (harness.controller.currentState.phase === "error") await harness.controller.start();
+    expect(transcribe).toHaveBeenCalledWith("file:///voice.m4a", expect.anything());
+    expect(harness.commits[0]?.text).toBe("hello words before the call");
+  });
+
   it("discards recorder errors and audio interruptions without transcribing", async () => {
     const transcribe = vi.fn(async () => "ignored");
     const preparationEntered = deferred<AbortSignal>();
