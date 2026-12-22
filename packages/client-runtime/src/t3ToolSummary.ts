@@ -162,6 +162,15 @@ export function summarizeT3ToolCalls(
       ? undefined
       : `${id(call.input?.environmentId) ?? ""}\n${id(call.input?.projectId) ?? ""}\n${name}`;
   });
+  // Results drop the PR or issue they name, so calls are told apart by their input.
+  const targetIds = (...keys: ReadonlyArray<string>) =>
+    selected.map(({ input }) =>
+      input === undefined
+        ? undefined
+        : (id(input.url) ?? JSON.stringify(keys.map((key) => input[key]))),
+    );
+  const pullRequestIds = targetIds("environmentId", "host", "repository", "number");
+  const issueIds = targetIds("projectId", "key");
   let label: string;
   switch (action) {
     case "delegate": {
@@ -832,7 +841,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "watch-pr": {
-      const count = selected.length;
+      const count = countEntities(pullRequestIds);
       label = done
         ? resolve(
             msg`${plural(
@@ -855,7 +864,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "unwatch-pr": {
-      const count = selected.length;
+      const count = countEntities(pullRequestIds);
       label = done
         ? resolve(
             msg`${plural(
@@ -878,7 +887,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-pr-guide": {
-      const count = selected.length;
+      const count = countEntities(pullRequestIds);
       label = done
         ? resolve(
             msg`${plural(
@@ -924,7 +933,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-issue": {
-      const count = selected.length;
+      const count = countEntities(issueIds);
       label = done
         ? resolve(
             msg`${plural(
@@ -970,7 +979,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "comment-issue": {
-      const count = selected.length;
+      const count = countEntities(issueIds);
       label = done
         ? resolve(
             msg`${plural(
@@ -993,7 +1002,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "set-issue-state": {
-      const count = selected.length;
+      const count = countEntities(issueIds);
       label = done
         ? resolve(
             msg`${plural(
@@ -2396,7 +2405,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-pr": {
-      const count = selected.length;
+      const count = countEntities(pullRequestIds);
       label = done
         ? resolve(
             msg`${plural(
@@ -2510,7 +2519,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "update-pr": {
-      const count = selected.length;
+      const count = countEntities(pullRequestIds);
       label = done
         ? resolve(
             msg`${plural(
@@ -2694,7 +2703,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "review-pr": {
-      const count = selected.length;
+      const count = countEntities(pullRequestIds);
       label = done
         ? resolve(
             msg`${plural(

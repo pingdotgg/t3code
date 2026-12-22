@@ -29,6 +29,23 @@ describe("summarizeT3ToolCalls", () => {
     });
   });
 
+  it("counts a pull request or issue once however many calls name it", () => {
+    const label = (action: Parameters<typeof summarizeT3ToolCalls>[0], inputs: unknown[]) =>
+      summarizeT3ToolCalls(
+        action,
+        inputs.map((input) => completed(input)),
+      ).label;
+    expect(
+      label("read-pr", [{ number: 42 }, { number: 42, include: ["diff"] }, { number: 7 }]),
+    ).toBe("Read 2 pull requests");
+    expect(
+      label("comment-issue", [
+        { key: "7", body: "a" },
+        { key: "7", body: "b" },
+      ]),
+    ).toBe("Commented on 1 issue");
+  });
+
   it("does not confuse a child's failure or wait timeout with failure of the orchestration call", () => {
     const failedChild = { taskId: "task-1", status: "failed", summary: "command not found" };
     expect(
