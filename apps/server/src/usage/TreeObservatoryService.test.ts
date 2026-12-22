@@ -273,7 +273,7 @@ it.effect(
         parentThreadId: null,
         relationshipToParent: null,
         providerInstanceId: "claude-main",
-        model: "claude-sonnet-4-6",
+        model: "claude-opus-5-6",
       });
       yield* insertThread(sql, {
         threadId: sub1Id,
@@ -304,7 +304,7 @@ it.effect(
         providerThreadId: `pt-${rootId}`,
         threadId: rootId,
         providerInstanceId: "claude-main",
-        model: "claude-sonnet-4-6",
+        model: "claude-opus-5-6",
       });
       yield* insertProviderThread(sql, {
         providerThreadId: `pt-${sub1Id}`,
@@ -333,7 +333,7 @@ it.effect(
         ordinal: 1,
         payload: {
           id: "turn-root-1",
-          model: "claude-sonnet-4-6",
+          model: "claude-opus-5-6",
           reportedCostUsd: 0,
           turnTokenUsage: {
             usageScope: "main_agent",
@@ -355,7 +355,7 @@ it.effect(
         ordinal: 2,
         payload: {
           id: "turn-root-2",
-          model: "claude-sonnet-4-6",
+          model: "claude-opus-5-6",
           reportedCostUsd: 0.12,
           turnTokenUsage: {
             usageScope: "main_agent",
@@ -550,7 +550,7 @@ it.effect(
       assert.equal(decoded.totals.totalTokens, 4_500 + 194_000 + 1_500 + 4_300);
       assert.equal(decoded.totals.subscriptionZeroCostTurns, 2);
       assert.closeTo(decoded.totals.reportedCostUsd, 0.17, 1e-9);
-      assert.closeTo(decoded.totals.estimatedCostUsd, 0.246214, 1e-9);
+      assert.closeTo(decoded.totals.estimatedCostUsd, 0.251605, 1e-9);
       assert.isAbove(decoded.totals.estimatedCostUsd, decoded.totals.reportedCostUsd);
 
       // Subagent rollup excludes root
@@ -562,7 +562,7 @@ it.effect(
       assert.equal(decoded.subagentTotals.totalTokens, 1_000 + 48_500 + 500 + 1_300);
       assert.equal(decoded.subagentTotals.subscriptionZeroCostTurns, 1);
       assert.closeTo(decoded.subagentTotals.reportedCostUsd, 0.05, 1e-9);
-      assert.closeTo(decoded.subagentTotals.estimatedCostUsd, 0.057364, 1e-9);
+      assert.closeTo(decoded.subagentTotals.estimatedCostUsd, 0.059205, 1e-9);
 
       // Unlisted model falls back to reportedCostUsd when > 0
       const sub2 = decoded.children.find((child) => child.threadId === sub2Id);
