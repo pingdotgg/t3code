@@ -43,6 +43,7 @@ import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import java.io.File
+import java.io.IOException
 import java.math.BigInteger
 import java.net.URI
 import java.nio.ByteBuffer
@@ -694,12 +695,16 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       return parts.fold(base) { acc, segment -> File(acc, segment) }
     }
 
-    private fun readText(file: File): String {
+    private fun readText(file: File): String? {
       val bytes = file.readBytes()
-      // Gzip data starts with 1f 8b, which is not valid UTF-8.
+      // Gzip data starts with 1f 8b, which is not valid UTF-8. A damaged copy counts as missing.
       val packed = bytes.size > 1 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()
-      val text = if (packed) GZIPInputStream(bytes.inputStream()).use { it.readBytes() } else bytes
-      return text.toString(Charsets.UTF_8)
+      if (!packed) return bytes.toString(Charsets.UTF_8)
+      return try {
+        GZIPInputStream(bytes.inputStream()).bufferedReader().use { it.readText() }
+      } catch (_: IOException) {
+        null
+      }
     }
 
     private fun totalSize(file: File): Long {

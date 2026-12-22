@@ -6,5 +6,8 @@ interface NativeTextCompression {
 const nativeTextCompression = async () =>
   (await import("expo")).requireNativeModule<NativeTextCompression>("T3NativeControls");
 
-export const decompressText = async (data: Uint8Array) =>
-  (await nativeTextCompression()).decompressText(data);
+/** Null when the data is damaged. */
+export const decompressText = async (data: Uint8Array) => {
+  const native = await nativeTextCompression();
+  return native.decompressText(data).catch(() => null);
+};

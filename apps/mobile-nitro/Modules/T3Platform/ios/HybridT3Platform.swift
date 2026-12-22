@@ -133,9 +133,12 @@ final class HybridT3Platform: HybridT3PlatformSpec {
       let url = try Self.cacheURL(path)
       guard FileManager.default.fileExists(atPath: url.path) else { return nil }
       let data = try Data(contentsOf: url)
-      // LZFSE data starts with "bvx", which no JSON does.
-      let bytes = try data.starts(with: "bvx".utf8) ? (data as NSData).decompressed(using: .lzfse) as Data : data
-      guard let text = String(bytes: bytes, encoding: .utf8) else { throw RuntimeError("Invalid text in \(path)") }
+      // LZFSE data starts with "bvx". A damaged compressed copy counts as missing; damaged plain
+      // text is an error, because it can hold drafts.
+      let packed = data.starts(with: "bvx".utf8)
+      let unpacked = packed ? try? (data as NSData).decompressed(using: .lzfse) as Data : nil
+      let text = String(bytes: unpacked ?? data, encoding: .utf8)
+      if text == nil, !packed { throw RuntimeError("Invalid text in \(path)") }
       return text
     }
   }
