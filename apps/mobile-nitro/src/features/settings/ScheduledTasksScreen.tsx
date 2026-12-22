@@ -7,6 +7,7 @@ import {
   parseWebhookFilterDrafts,
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
+  webhookFilterDraftsChanged,
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
@@ -682,15 +683,16 @@ function ScheduledTaskEditor(props: {
       automaticBaseRefLoading
     )
       return;
+    const sendWebhookSettings = cannotInheritWebhookSettings(
+      (currentSession?.key === sessionKey ? currentSession.base : currentDraft).schedule.mode,
+      task?.schedule.type,
+    );
     // Preserve signatures edited on other clients by sending the task's current value.
     const planned = scheduleFromDraft(
       currentDraft.schedule.mode === "webhook" && task?.schedule.type === "webhook"
         ? { ...currentDraft.schedule, signature: task.schedule.signature }
         : currentDraft.schedule,
-      cannotInheritWebhookSettings(
-        (currentSession?.key === sessionKey ? currentSession.base : currentDraft).schedule.mode,
-        task?.schedule.type,
-      ),
+      sendWebhookSettings,
     );
     if (
       currentDraft.schedule.mode === "webhook" &&
@@ -713,10 +715,19 @@ function ScheduledTaskEditor(props: {
       );
       return;
     }
-    const parsedFilters = parseWebhookFilterDrafts(currentDraft.schedule.filters, m);
-    if (currentDraft.schedule.mode === "webhook" && "error" in parsedFilters) {
-      void showAlert(m(msg("Invalid filter")), parsedFilters.error);
-      return;
+    if (
+      currentDraft.schedule.mode === "webhook" &&
+      (sendWebhookSettings ||
+        webhookFilterDraftsChanged(
+          currentDraft.schedule.savedFilters,
+          currentDraft.schedule.filters,
+        ))
+    ) {
+      const parsedFilters = parseWebhookFilterDrafts(currentDraft.schedule.filters, m);
+      if ("error" in parsedFilters) {
+        void showAlert(m(msg("Invalid filter")), parsedFilters.error);
+        return;
+      }
     }
     if (currentDraft.schedule.mode === "webhook" && planned === null) {
       void showAlert(
