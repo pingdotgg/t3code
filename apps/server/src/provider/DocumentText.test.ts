@@ -380,6 +380,27 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("applies a link's own text style in ODT attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "link-style.odt");
+      const link = (style: string, text: string) =>
+        `<text:a xlink:href="https://example.com" text:style-name="${style}">${text}</text:a>`;
+      const { local, central, end } = buildZip({
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:automatic-styles>' +
+          '<style:style style:name="Symbol" style:family="text"><style:text-properties fo:font-family="Symbol"/></style:style>' +
+          '<style:style style:name="Hidden" style:family="text"><style:text-properties text:display="none"/></style:style>' +
+          '<style:style style:name="Raised" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>' +
+          `</office:automatic-styles><office:body><office:text><text:p>Angle ${link("Symbol", "\uf061")}</text:p><text:p>Shown${link("Hidden", " secret")}</text:p><text:p>x${link("Raised", "2")}</text:p></office:text></office:body></office:document-content>`,
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
+        "Angle \u03b1\nShown\nx\u00b2",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("preserves ODT Symbol font characters in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
