@@ -275,21 +275,15 @@ ipcRenderer.on(ASSISTIVE_FOCUS_WATCH_CHANNEL, (_event, enabled: unknown) => {
     window.addEventListener(type, listener as EventListener, true);
   lastFocused = document.activeElement;
   let wasActivated = navigator.userActivation.isActive;
-  let activatedByInput = false;
   assistiveFocusTimer = setInterval(() => {
     const focused = document.activeElement;
     const activated = navigator.userActivation.isActive;
-    const hadInput = inputSinceCheck;
-    // A script can move focus while the activation of the person's own click or key lasts. Input
-    // inside a frame activates this document too, but its events stay in the frame.
-    if (!activated) activatedByInput = false;
-    else if (document.hasFocus() && (hadInput || focused instanceof HTMLIFrameElement))
-      activatedByInput = true;
-    const moved = !wasActivated || (focused !== lastFocused && !activatedByInput);
+    // Only a new activation counts: scripts can move focus while an earlier one lasts.
+    const entered = activated && !wasActivated && !inputSinceCheck;
     lastFocused = focused;
     wasActivated = activated;
     inputSinceCheck = false;
-    if (!activated || !moved || hadInput || performance.now() < ASSISTIVE_FOCUS_LOAD_MS) return;
+    if (!entered || performance.now() < ASSISTIVE_FOCUS_LOAD_MS) return;
     if (focused === null || focused === document.body) return;
     ipcRenderer.send(ASSISTIVE_FOCUS_CHANNEL, false);
   }, ASSISTIVE_FOCUS_POLL_MS);
