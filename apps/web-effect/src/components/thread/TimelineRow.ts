@@ -1,6 +1,6 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { imageMimeType } from "@t3tools/shared/image";
-import { textDirection } from "@t3tools/shared/textDirection";
+import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
 import {
   mediaFileReference,
@@ -267,6 +267,7 @@ import { ReadAloudButton, ReadAloudRoot, readAloudId, readAloudJumpFailed } from
 import {
   escapeAsterisksOutsideMath,
   MountThoughtPreview,
+  thoughtPreviewDirection,
   thoughtPreviewSource,
 } from "../../lib/markdown/thoughtPreview.ts";
 
@@ -2721,6 +2722,12 @@ function renderEntry(
           : "text-secondary-label",
     )
     .attr("title", name)
+    .attr(
+      "dir",
+      entry.itemType === "reasoning" && !open
+        ? thoughtPreviewDirection(thoughtPreviewSource(entry.output))
+        : undefined,
+    )
     .children(
       entry.itemType === "reasoning" && !open
         ? thoughtPreview(h, thoughtPreviewSource(entry.output), thoughtHeading, name)
@@ -3081,6 +3088,8 @@ function liveActivityRow(
     readonly label: string;
     /** Drawn in place of `label`, such as a thought's inline Markdown preview. */
     readonly labelContent?: () => ReturnType<typeof thoughtPreview>;
+    /** The direction of a label the agent wrote. */
+    readonly dir?: TextDirection | undefined;
     readonly active: boolean;
     readonly shimmer: boolean;
     /** apps/web LiveActivityContent's `failed`: the icon takes the failure's tint. */
@@ -3109,6 +3118,7 @@ function liveActivityRow(
             highlighted ? "text-foreground" : "text-secondary-label",
             options.active && !options.shimmer ? "live-tool-shine" : "",
           )
+          .attr("dir", options.dir)
           .children(options.labelContent?.() ?? options.label),
         options.failureMark === true &&
           h.span
@@ -3131,6 +3141,12 @@ function liveActivityRow(
 /** apps/web ThinkingTimelineRow; while the provider starts, its logo and the step it reports. */
 function renderThinking(h: H, m: M, row: Extract<ThreadRow, { _tag: "Thinking" }>) {
   const starting = row.starting;
+  const label =
+    starting !== undefined
+      ? m(starting.label)
+      : row.waitingOn !== undefined
+        ? waitingOnSubagentsLabel(row.waitingOn, m)
+        : (row.preview ?? m(msg("Thinking")));
   return h.div.attr("data-timeline-row", "thinking").children(
     liveActivityRow(h, {
       icon: () =>
@@ -3145,12 +3161,8 @@ function renderThinking(h: H, m: M, row: Extract<ThreadRow, { _tag: "Thinking" }
           : row.waitingOn !== undefined
             ? ThreadIcons.bot(h, 16)
             : ThreadIcons.brain(h, 16),
-      label:
-        starting !== undefined
-          ? m(starting.label)
-          : row.waitingOn !== undefined
-            ? waitingOnSubagentsLabel(row.waitingOn, m)
-            : (row.preview ?? m(msg("Thinking"))),
+      label,
+      dir: textDirection(label),
       active: true,
       shimmer: true,
     }),
@@ -3227,7 +3239,8 @@ function renderLiveWorkGroup(
               .children(
                 workIcon(h, ThreadIcons.brain(h, 16)),
                 h.span
-                  .class("line-clamp-4 min-w-0 text-secondary-label")
+                  .class("line-clamp-4 w-fit min-w-0 text-start text-secondary-label")
+                  .attr("dir", textDirection(thoughtLine))
                   .children(
                     thoughtPreview(
                       h,
@@ -3242,7 +3255,12 @@ function renderLiveWorkGroup(
             // apps/web LiveWorkEntryTimelineRow: the step's own icon, even a destructive one's.
             icon: () => entryIcon(h, latest, props, model, { muted: true, own: false }),
             label,
-            ...(thoughtLabel ? { labelContent: thoughtLabel } : {}),
+            ...(thoughtLabel
+              ? {
+                  labelContent: thoughtLabel,
+                  dir: thoughtPreviewDirection(thoughtPreviewSource(latest.output)),
+                }
+              : {}),
             active,
             shimmer: false,
             failed: latest.failed,

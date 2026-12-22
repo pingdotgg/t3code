@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { thoughtPreviewNodes } from "./thoughtPreview.ts";
+import { thoughtPreviewDirection, thoughtPreviewNodes } from "./thoughtPreview.ts";
 
 const textOf = (nodes: ReadonlyArray<Node>) =>
   nodes.map((node) => (node instanceof Text ? node.data : "[math]")).join("");
@@ -38,4 +38,13 @@ it("shows the fallback for a thought with no text, and cuts a long one", () => {
 it("keeps code in angle brackets in an already-flattened live thought, as apps/web", () => {
   const line = "verify bold/path, <Button>, Promise<void> and (a+b)**2 = 4.";
   expect(textOf(thoughtPreviewNodes(line, "Thought", "text"))).toBe(line);
+});
+
+it.each([
+  ["هذا نص عربي يشرح الخطة", "rtl"],
+  // A link's target is not shown, so it cannot turn a right-to-left label around.
+  ["[هذا نص عربي](https://example.com/a/long/english/path/to/somewhere)", "rtl"],
+  ["Read [the docs](https://example.com/عربي/عربي/عربي)", "ltr"],
+])("a collapsed thought %j reads %s, as apps/web (#61743)", (source, direction) => {
+  expect(thoughtPreviewDirection(source)).toBe(direction);
 });
