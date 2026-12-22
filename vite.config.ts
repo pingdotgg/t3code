@@ -740,6 +740,26 @@ export default defineConfig({
         },
       },
       {
+        // The Worker evaluates everything it imports at startup, under Cloudflare's CPU limit.
+        files: ["infra/relay/src/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                ...RESTRICTED_IMPORT_PATHS,
+                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
+                {
+                  name: "@t3tools/contracts",
+                  message:
+                    "The full contracts package slows Worker startup; import a subpath such as @t3tools/contracts/relay.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
         files: ["apps/server/src/**", "packages/source-control-*/src/server/**"],
         rules: {
           "eslint/no-restricted-imports": [
