@@ -57,6 +57,7 @@ import {
   createEnvironmentQueryAtomFamily,
   queryPersistenceKey,
   type QueryAnswerHandler,
+  revalidateOnMount,
 } from "./runtime.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
 import { resendAfterSocketLoss } from "../operations/commands.ts";
@@ -250,6 +251,29 @@ function loadedValue<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unk
   return Option.flatMap(registry.getNodes().get(atom)?.valueOption() ?? Option.none(), (result) =>
     AsyncResult.value(result as AsyncResult.AsyncResult<A, unknown>),
   );
+}
+
+const rereadsQueued = new WeakMap<AtomRegistry.AtomRegistry, WeakSet<object>>();
+
+/** Reads a loaded query again, after any read in flight: that one may predate the change. */
+function refreshLoaded<A, E>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+) {
+  const node = registry.getNodes().get(atom);
+  // A stale node runs on its next read anyway, and looking at its value would run it now.
+  if (node?.currentState() !== "valid") return;
+  if (!registry.get(atom).waiting) return registry.refresh(atom);
+  const queued = rereadsQueued.get(registry) ?? new WeakSet();
+  rereadsQueued.set(registry, queued);
+  if (queued.has(atom)) return;
+  queued.add(atom);
+  const stop = registry.subscribe(atom, (result) => {
+    if (result.waiting) return;
+    stop();
+    queued.delete(atom);
+    registry.refresh(atom);
+  });
 }
 
 function clearDisabledAutoMerge<
@@ -1567,7 +1591,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     mode: "serial",
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
   } as const;
-  const activity = writableQueryFamily(
+  const activityReader = writableQueryFamily(
     createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:activity",
       persistence: persistQuery(PullRequestActivity),
@@ -1577,6 +1601,33 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       refreshTrigger: refRefreshTrigger,
     }),
   );
+  // The reader's idle TTL keeps the layers under it built, so the check on mount sits above it.
+  const activityOnMount = Atom.family(
+    (reader: ReturnType<typeof activityReader>) =>
+      revalidateOnMount(PULL_REQUEST_ACTIVITY_STALE_TIME_MS, true)(reader) as typeof reader,
+  );
+  const activity = (target: Parameters<typeof activityReader>[0]) =>
+    activityOnMount(activityReader(target));
+  const seenRevisions = Atom.family((_key: string) =>
+    Atom.make<string | null>(null).pipe(Atom.setIdleTTL(5 * 60_000)),
+  );
+  /**
+   * Reads loaded comments again when the pull request turns out to have moved on. Comments nobody
+   * shows only turn stale, so a closed view reads them once when it returns.
+   */
+  const observeRevision = (
+    registry: AtomRegistry.AtomRegistry,
+    target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef },
+    updatedAt: string,
+  ) => {
+    const input = pullRequestReference(target.input);
+    const seen = seenRevisions(JSON.stringify([target.environmentId, input]));
+    const previous = registry.get(seen);
+    if (previous !== null && Date.parse(updatedAt) <= Date.parse(previous)) return;
+    registry.set(seen, updatedAt);
+    if (previous !== null)
+      refreshLoaded(registry, activityReader({ environmentId: target.environmentId, input }));
+  };
   const detailAnswerAtoms = Atom.family((_key: string) =>
     Atom.make<{ readonly value: PullRequestDetail; readonly version: number } | null>(null).pipe(
       Atom.setIdleTTL(5 * 60_000),
@@ -1611,6 +1662,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               if (typeof node !== "string")
                 detailObservers.get(node)?.(registry, target.environmentId, target.input, value);
             }
+            observeRevision(registry, target, value.updatedAt);
           }).pipe(Effect.andThen(() => onAnswer.detail?.(target, value, registry) ?? Effect.void)),
       }),
       {
@@ -2007,6 +2059,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     previewCard,
     checks,
     activity,
+    observeRevision,
     artifacts: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:artifacts",
       tag: WS_METHODS.pullRequestsArtifacts,

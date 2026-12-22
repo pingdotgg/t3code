@@ -627,29 +627,50 @@ const refreshOnSignalWhileRead =
     );
   };
 
+/** How long a request may stay unanswered before a poll sends it again. */
+const UNANSWERED_POLL_MS = 60_000;
+
 /**
  * Runs a query again `intervalMs` after each answer, until `isFinal` holds. The timer belongs to
  * the cached answer, so one that lands after its last reader left expires too. An answer that
  * nobody reads only turns stale, and the next read runs the query.
  */
-const refreshEveryUntilFinal =
-  (get: Atom.AtomContext, intervalMs: number, isFinal: () => boolean) =>
-  <A, E, R>(run: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const restart = Effect.sync(() => {
+const refreshEveryUntilFinal = (
+  get: Atom.AtomContext,
+  intervalMs: number,
+  isFinal: () => boolean,
+) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+  get.addFinalizer(() => {
+    disposed = true;
+    clearTimeout(timer);
+  });
+  const schedule = (delayMs: number) =>
+    Effect.sync(() => {
       clearTimeout(timer);
+      // An interrupted run settles after its atom was disposed.
+      if (disposed) return;
       // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- It outlives this run.
       timer = setTimeout(() => {
         if (!isFinal()) get.refreshSelf();
-      }, intervalMs);
-      get.addFinalizer(() => clearTimeout(timer));
+      }, delayMs);
     });
-    // Started with the run too, so a request that never answers is sent again.
-    return restart.pipe(Effect.andThen(run), Effect.ensuring(restart));
-  };
+  // An answer slower than the interval must not be interrupted by its own poll.
+  return <A, E, R>(run: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    schedule(Math.max(intervalMs, UNANSWERED_POLL_MS)).pipe(
+      Effect.andThen(run),
+      Effect.ensuring(schedule(intervalMs)),
+    );
+};
 
-const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
+const isStale = (
+  result: AsyncResult.AsyncResult<unknown, unknown>,
+  staleTimeMs: number,
+  retryFailure: boolean,
+) => {
   if (result.waiting) return false;
+  if (retryFailure && result._tag === "Failure") return true;
   const success =
     result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
   if (success?._tag !== "Success") return result._tag === "Failure";
@@ -661,9 +682,10 @@ const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs:
  * Stale-while-revalidate on every mount. `Atom.swr` checks only when its node builds, which an idle
  * TTL skips on a remount; this layer has no TTL (a transform drops it) while `self` keeps the cache.
  * It reads `self` as a dependency, not a subscription, so `self` goes idle with its last reader.
+ * `retryFailure` also refetches after a failed refresh whose previous answer is still fresh.
  */
 export const revalidateOnMount =
-  (staleTimeMs: number) =>
+  (staleTimeMs: number, retryFailure = false) =>
   <A, E>(
     self: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
   ): Atom.Atom<AsyncResult.AsyncResult<A, E>> =>
@@ -671,7 +693,7 @@ export const revalidateOnMount =
       self,
       (get) => {
         const current = get(self);
-        if (Option.isNone(get.self()) && isStale(current, staleTimeMs)) {
+        if (Option.isNone(get.self()) && isStale(current, staleTimeMs, retryFailure)) {
           let active = true;
           get.addFinalizer(() => {
             active = false;
@@ -679,7 +701,7 @@ export const revalidateOnMount =
           // Deferred out of the build, which runs while React renders. A plain read drops this
           // node before the task runs, so only a mount refetches.
           get.registry.schedulerAsync.makeDispatcher().scheduleTask(() => {
-            if (active && isStale(get.once(self), staleTimeMs)) get.refresh(self);
+            if (active && isStale(get.once(self), staleTimeMs, retryFailure)) get.refresh(self);
           }, 0);
         }
         return current;

@@ -6,8 +6,6 @@ import {
   type PullRequestDetail,
   type PullRequestRef,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import { RegistryContext } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -213,10 +211,6 @@ const renderPanel = (number: number, background: boolean) => (
   </BackgroundThreadContext>
 );
 
-const renderPanelInAppRegistry = (number: number, background: boolean) => (
-  <RegistryContext value={appAtomRegistry}>{renderPanel(number, background)}</RegistryContext>
-);
-
 it("requires a preview click to run an HTML report in an isolated frame with connections blocked", async () => {
   harness.detailAtoms.set(
     7,
@@ -243,152 +237,6 @@ it("requires a preview click to run an HTML report in an isolated frame with con
   } finally {
     window.removeEventListener("message", receive);
   }
-});
-
-it("keeps the read marker across closing the panel and only advances it after comments are rendered", async () => {
-  harness.activityCalls = [];
-  harness.detailAtoms.clear();
-  harness.activityAtoms.clear();
-  harness.command.mockReset();
-
-  let activityRefreshes = 0;
-  const now = Date.parse("2026-09-02T00:00:00Z");
-  using _now = vi.spyOn(Date, "now").mockReturnValue(now);
-  const detailV1 = { ...makeDetail(41), updatedAt: "2026-09-02T00:00:00Z" };
-  const detailV2 = { ...detailV1, updatedAt: "2026-09-02T01:00:00Z" };
-  const detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
-    AsyncResult.success(detailV1, { timestamp: now }),
-  ).pipe(Atom.keepAlive);
-  const activitySource = Atom.make<AsyncResult.AsyncResult<PullRequestActivity, unknown>>(
-    AsyncResult.success(makeActivity("Old comment"), { timestamp: now }),
-  ).pipe(Atom.keepAlive);
-  const activityAtom = Atom.writable(
-    (get) => get(activitySource),
-    () => {},
-    (refresh) => {
-      activityRefreshes += 1;
-      refresh(activitySource);
-    },
-  );
-  harness.detailAtoms.set(41, detailAtom);
-  harness.activityAtoms.set(41, activityAtom);
-
-  const first = await render(renderPanelInAppRegistry(41, false));
-  await expect.element(first.getByText("Old comment")).toBeVisible();
-  expect(activityRefreshes).toBe(0);
-  await first.unmount();
-
-  // A newer detail revision is already cached while the old activity remains cached too.
-  await act(() => {
-    appAtomRegistry.set(detailAtom, AsyncResult.success(detailV2, { timestamp: now + 100 }));
-  });
-  const second = await render(renderPanelInAppRegistry(41, false));
-  // Cached comments paint immediately, and the newer revision refreshes activity once.
-  await expect.element(second.getByText("Old comment")).toBeVisible();
-  expect(activityRefreshes).toBe(1);
-
-  // The refresh fails: the old comments remain rendered, and the read marker does not advance.
-  await act(() => {
-    appAtomRegistry.set(activitySource, AsyncResult.initial(true));
-  });
-  await act(() => {
-    appAtomRegistry.set(activitySource, AsyncResult.failure(Cause.fail(new Error("offline"))));
-  });
-  await expect.element(second.getByText("Old comment")).toBeVisible();
-  expect(activityRefreshes).toBe(1);
-  await second.unmount();
-
-  // Returning retries the failed refresh once, and only rendered success advances the marker.
-  const third = await render(renderPanelInAppRegistry(41, false));
-  expect(activityRefreshes).toBe(2);
-  await act(() => {
-    appAtomRegistry.set(activitySource, AsyncResult.initial(true));
-  });
-  await act(() => {
-    appAtomRegistry.set(
-      activitySource,
-      AsyncResult.success(makeActivity("New comment"), { timestamp: now + 200 }),
-    );
-  });
-  await expect.element(third.getByText("New comment")).toBeVisible();
-  await third.unmount();
-
-  const fourth = await render(renderPanelInAppRegistry(41, false));
-  await expect.element(fourth.getByText("New comment")).toBeVisible();
-  expect(activityRefreshes).toBe(2);
-});
-
-it("keeps an in-flight activity read attempt across remount so a newer detail revision refreshes after it settles", async () => {
-  harness.activityCalls = [];
-  harness.detailAtoms.clear();
-  harness.activityAtoms.clear();
-  harness.command.mockReset();
-
-  let activityRefreshes = 0;
-  const now = Date.parse("2026-09-03T00:00:00Z");
-  using _now = vi.spyOn(Date, "now").mockReturnValue(now);
-  const detailA = { ...makeDetail(42), updatedAt: "2026-09-03T00:00:00Z" };
-  const detailB = { ...detailA, updatedAt: "2026-09-03T01:00:00Z" };
-  const detailC = { ...detailA, updatedAt: "2026-09-03T02:00:00Z" };
-  const detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
-    AsyncResult.success(detailA, { timestamp: now }),
-  ).pipe(Atom.keepAlive);
-  const activitySource = Atom.make<AsyncResult.AsyncResult<PullRequestActivity, unknown>>(
-    AsyncResult.success(makeActivity("Comment A"), { timestamp: now }),
-  ).pipe(Atom.keepAlive);
-  const activityAtom = Atom.writable(
-    (get) => get(activitySource),
-    () => {},
-    () => {
-      activityRefreshes += 1;
-    },
-  );
-  harness.detailAtoms.set(42, detailAtom);
-  harness.activityAtoms.set(42, activityAtom);
-
-  const first = await render(renderPanelInAppRegistry(42, false));
-  await expect.element(first.getByText("Comment A")).toBeVisible();
-  expect(activityRefreshes).toBe(0);
-
-  // Revision B starts refreshing and remains pending across unmount.
-  await act(() => {
-    appAtomRegistry.set(detailAtom, AsyncResult.success(detailB, { timestamp: now + 100 }));
-  });
-  expect(activityRefreshes).toBe(1);
-  await act(() => {
-    appAtomRegistry.set(
-      activitySource,
-      AsyncResult.success(makeActivity("Comment A"), { timestamp: now, waiting: true }),
-    );
-  });
-  await first.unmount();
-
-  // Revision C arrives before B settles; remounting must still follow up with a refresh for C.
-  await act(() => {
-    appAtomRegistry.set(detailAtom, AsyncResult.success(detailC, { timestamp: now + 200 }));
-  });
-  const second = await render(renderPanelInAppRegistry(42, false));
-  await expect.element(second.getByText("Comment A")).toBeVisible();
-  expect(activityRefreshes).toBe(1);
-
-  await act(() => {
-    appAtomRegistry.set(
-      activitySource,
-      AsyncResult.success(makeActivity("Comment B"), { timestamp: now + 300 }),
-    );
-  });
-  await expect.element(second.getByText("Comment B")).toBeVisible();
-  expect(activityRefreshes).toBe(2);
-
-  await act(() => {
-    appAtomRegistry.set(
-      activitySource,
-      AsyncResult.success(makeActivity("Comment C"), { timestamp: now + 400 }),
-    );
-  });
-  await expect.element(second.getByText("Comment C")).toBeVisible();
-  expect(activityRefreshes).toBe(2);
-  await second.unmount();
 });
 
 it("keeps an open comment editor mounted with its unsaved draft when backgrounding and returning, and clears retained activity on PR change", async () => {

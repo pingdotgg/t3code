@@ -58,15 +58,7 @@ vi.mock(import("./usePullRequestDetail"), async (original) => ({
   usePullRequestDetail: (() => ({
     canWriteSourceControl: permissions.checkout,
     detailQuery: { isPending: false, refresh: vi.fn() },
-    activityQuery: {
-      isPending: false,
-      isSuccess: true,
-      refresh: vi.fn(),
-      error: null,
-      data: null,
-      dataUpdatedAt: 100,
-    },
-    refreshActivityIfIdle: () => true,
+    activityQuery: { isPending: false, refresh: vi.fn(), error: null, dataUpdatedAt: 100 },
     activity: null,
     sharedSummary: shown.detail,
     coreDetail: shown.detail,

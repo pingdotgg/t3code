@@ -1347,6 +1347,52 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
     });
   });
 
+  it.effect("[#62978] re-reads comments once when a closed pull request returns changed", () => {
+    const revision = (updatedAt: string) => ({ detail: makeDetail({ number: 7, updatedAt }) });
+    const page = [
+      { kind: "detail", as: "detail", input: ROUTING_REF },
+      { kind: "activity", as: "activity", input: ROUTING_REF },
+    ] as const;
+    // A hover loads the new detail while the page is closed.
+    const hover = [
+      PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "hover", input: ROUTING_REF }], {
+        load: "none",
+      }),
+      PullRequests.refreshAtom("hover", { execute: true }),
+      PullRequests.unmount(["hover"]),
+    ];
+    return Story.make({ name: "pr-closed-comments", hosts: [ORIGIN_HOST] })(
+      ...connectOrigin({ refreshStream: "silent", ...revision("2026-12-01T00:00:00Z") }),
+      PullRequests.openClient(),
+      PullRequests.mount(ORIGIN_HOST, page),
+      PullRequests.unmount(["detail", "activity"]),
+
+      PullRequests.configureHost(ORIGIN_HOST, revision("2026-12-01T01:00:00Z")),
+      ...hover,
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 1 }),
+      PullRequests.mount(ORIGIN_HOST, page, { load: "getResultSuspend" }),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 2 }),
+
+      // A failed read keeps the old comments, and the next visit tries again.
+      PullRequests.configureHost(ORIGIN_HOST, {
+        ...revision("2026-12-01T02:00:00Z"),
+        failActivity: RUN_ACTION_LOST,
+      }),
+      PullRequests.refreshAtom("detail", { execute: true }),
+      PullRequests.awaitAtom("activity", "settled"),
+      PullRequests.expectAtom("activity", { _tag: "Failure" }, { raw: true }),
+      PullRequests.expectAtom("activity", { commentCount: 0 }),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 3 }),
+      PullRequests.unmount(["detail", "activity"]),
+      PullRequests.configureHost(ORIGIN_HOST, { failActivity: null }),
+      PullRequests.mount(ORIGIN_HOST, page, { load: "none" }),
+      PullRequests.awaitAtom("activity", (value) => value !== null),
+      Story.settle(8),
+      PullRequests.expectAtom("activity", { _tag: "Success", waiting: false }, { raw: true }),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 4 }),
+    );
+  });
+
   describe("shared refresh streams, multi-client sync, scoped filtering, and linked-thread refreshes", () => {
     const p1 = ProjectId.make("project-1");
     const p2 = ProjectId.make("project-2");

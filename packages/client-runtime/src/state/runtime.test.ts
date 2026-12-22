@@ -2396,46 +2396,35 @@ describe("environment query lifecycle", () => {
     }),
   );
 
-  it.effect("keeps interval polling while another mounted view still reads the query", () =>
+  it.effect("polls after an answer settles, so one slower than the interval still lands", () =>
     Effect.gen(function* () {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
       let executions = 0;
+      const landed = Latch.makeUnsafe();
       const harness = yield* makeEnvironmentQueryHarness(
-        Effect.sync(() => (executions += 1)),
-        { refreshIntervalMs: 1_000, idleTtlMs: 60_000 },
+        Effect.suspend(() => Effect.as(landed.await, (executions += 1))),
+        { refreshIntervalMs: 5_000 },
       );
-      const firstView = Atom.make((get) => get(harness.atom)).pipe(Atom.setIdleTTL(60_000));
-      const secondView = Atom.make((get) => get(harness.atom)).pipe(Atom.setIdleTTL(60_000));
-      const registry = AtomRegistry.make({
-        scheduleTask: (task) => {
-          let cancelled = false;
-          queueMicrotask(() => {
-            if (!cancelled) task();
-          });
-          return () => {
-            cancelled = true;
-          };
-        },
-      });
-      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-      const readSecond = readEnvironmentQuery(registry, secondView);
+      const registry = yield* mountEnvironmentQuery(harness.atom);
+      yield* Effect.yieldNow;
 
-      const unmountFirst = registry.mount(firstView);
-      const unmountSecond = registry.mount(secondView);
-      expect(yield* readSecond).toBe(1);
-      vi.advanceTimersByTime(1_000);
-      expect(yield* readSecond).toBe(2);
+      vi.advanceTimersByTime(8_000);
+      expect(executions).toBe(1);
+      landed.openUnsafe();
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
 
-      unmountFirst();
-      yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
-      vi.advanceTimersByTime(1_000);
-      expect(yield* readSecond).toBe(3);
+      vi.advanceTimersByTime(5_000);
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(2);
 
-      unmountSecond();
-      yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
+      // A request that never answers is sent again, only later.
+      landed.closeUnsafe();
       vi.advanceTimersByTime(5_000);
       expect(executions).toBe(3);
+      vi.advanceTimersByTime(59_000);
+      expect(executions).toBe(3);
+      vi.advanceTimersByTime(1_000);
+      expect(executions).toBe(4);
     }),
   );
 

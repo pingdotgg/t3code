@@ -323,6 +323,7 @@ const defaultHostConfig = (traceLabel: string) => {
     unsupportedRouting: false,
     providerUnsupportedRouting: false,
     failSummary: null as PullRequestOperationError | null,
+    failActivity: null as PullRequestOperationError | null,
     failMutation: null as PullRequestOperationError | null,
     failRunActionOnExpectedAccountId: null as {
       readonly expectedAccountId: string;
@@ -433,6 +434,7 @@ interface MountedAtomEntry {
   readonly atom: Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>;
   readonly awaitResult: (suspendOnWaiting?: boolean) => Effect.Effect<void, ClientStoryStepError>;
   readonly answeredAtom?: Atom.Atom<boolean>;
+  readonly unmount?: () => void;
 }
 
 const makeMountedEntry = <A, E>(
@@ -774,17 +776,21 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
     sim.counts.listStats += 1;
     return enc.listStats({ stats: [] });
   });
-  onSync(WS_METHODS.pullRequestsActivity, () => {
-    sim.counts.activity += 1;
-    return enc.activity({
-      comments: [],
-      commentCount: 0,
-      commentsTruncated: false,
-      reviewThreads: [],
-      commits: [],
-      reactions: [],
-    });
-  });
+  host.setRpcHandler(WS_METHODS.pullRequestsActivity, ({ socket, request }) =>
+    Effect.sync(() => {
+      sim.counts.activity += 1;
+      if (cfg.failActivity !== null) return failPr(socket, request.id, cfg.failActivity);
+      const activity = enc.activity({
+        comments: [],
+        commentCount: 0,
+        commentsTruncated: false,
+        reviewThreads: [],
+        commits: [],
+        reactions: [],
+      });
+      replyOk(socket, request.id, activity);
+    }),
+  );
   onSync(WS_METHODS.pullRequestsLabelCandidates, () => enc.labelCandidates(cfg.labelCandidates));
   onSync(WS_METHODS.pullRequestsReportState, (payload) => {
     Queue.offerUnsafe(sim.reportedStates, payload);
@@ -1295,11 +1301,9 @@ export const PullRequests = {
           const session = requireClient(state, options.client);
           for (const spec of specs) {
             const entry = mountSpecEntry(session, hostRef.environmentId, spec);
-            session.mounted.set(spec.as, entry);
-            yield* Scope.addFinalizer(
-              session.scope,
-              Effect.sync(session.registry.mount(entry.atom)),
-            );
+            const unmount = session.registry.mount(entry.atom);
+            session.mounted.set(spec.as, { ...entry, unmount });
+            yield* Scope.addFinalizer(session.scope, Effect.sync(unmount));
             if (spec.kind === "retainedList" || loadMode === "none") continue;
             if (loadMode === "execute") {
               yield* Effect.promise(() => executeAtomQuery(session.registry, entry.atom));
@@ -1309,6 +1313,14 @@ export const PullRequests = {
           }
         }),
     );
+  },
+
+  unmount(names: ReadonlyArray<string>, options?: { readonly client?: string }): StoryStep {
+    return doStep(`unmount ${names.join(", ")}`, (state) => {
+      const session = requireClient(state, options?.client);
+      for (const name of names) requireMounted(session, name).unmount?.();
+      return flushRegistry(session.registry);
+    });
   },
 
   refreshAtom(

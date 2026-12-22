@@ -171,10 +171,6 @@ import {
   pullRequestTabUsesActivity,
   type PullRequestChatSubject,
   type PullRequestFinding,
-  type PullRequestActivityReadAttempt,
-  type PullRequestActivityReadMarker,
-  isPullRequestActivityTimestampStale,
-  planPullRequestActivityRead,
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
 } from "./pullRequestDetail.logic";
@@ -404,50 +400,6 @@ function linkedTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | nul
 // restored position and its scroll compensation would move the view.
 const condensedByScopeKey = new Map<string, Partial<Record<PullRequestDetailTab, boolean>>>();
 
-// A closed panel's read marker (and any in-flight attempt) survives with the cached result, so
-// returning does not take unseen comments as read.
-const ACTIVITY_READ_MARKER_TTL_MS = 5 * 60_000;
-const MAX_ACTIVITY_READ_MARKERS = 500;
-const activityReadMarkers = new Map<
-  string,
-  { readonly value: PullRequestActivityReadMarker; readonly storedAt: number }
->();
-const activityReadAttempts = new Map<
-  string,
-  { readonly value: PullRequestActivityReadAttempt; readonly storedAt: number }
->();
-
-function readActivityReadEntry<T>(
-  map: Map<string, { readonly value: T; readonly storedAt: number }>,
-  key: string,
-): T | null {
-  const entry = map.get(key);
-  if (entry === undefined) return null;
-  if (Date.now() - entry.storedAt >= ACTIVITY_READ_MARKER_TTL_MS) {
-    map.delete(key);
-    return null;
-  }
-  return entry.value;
-}
-
-function rememberActivityReadEntry<T extends { readonly key: string }>(
-  map: Map<string, { readonly value: T; readonly storedAt: number }>,
-  value: T,
-) {
-  const now = Date.now();
-  map.delete(value.key);
-  if (map.size >= MAX_ACTIVITY_READ_MARKERS) {
-    for (const [key, entry] of map) {
-      if (now - entry.storedAt >= ACTIVITY_READ_MARKER_TTL_MS) map.delete(key);
-    }
-    if (map.size >= MAX_ACTIVITY_READ_MARKERS) {
-      const oldest = map.keys().next().value;
-      if (oldest !== undefined) map.delete(oldest);
-    }
-  }
-  map.set(value.key, { value, storedAt: now });
-}
-
 export function PullRequestDetailPanel({
   environmentId,
   shortcutsEnabled,
@@ -579,7 +531,6 @@ export function PullRequestDetailPanel({
     canWriteSourceControl,
     detailQuery,
     activityQuery,
-    refreshActivityIfIdle,
     activity,
     sharedSummary,
     coreDetail,
@@ -896,94 +847,33 @@ export function PullRequestDetailPanel({
   const shownHeadSha = seenHead.sha ?? detail?.headSha;
   const unseenHeadSha =
     detail?.state === "open" && detail.headSha !== shownHeadSha ? detail.headSha : undefined;
-  const [activityReadMarker, setActivityReadMarker] =
-    useState<PullRequestActivityReadMarker | null>(() =>
-      readActivityReadEntry(activityReadMarkers, tabScopeKey),
-    );
-  const [activityAttempt, setActivityAttempt] = useState<PullRequestActivityReadAttempt | null>(
-    () => readActivityReadEntry(activityReadAttempts, tabScopeKey),
-  );
-  const [activityRevalidations, setActivityRevalidations] = useState(0);
-  const storedActivityReadMarker =
-    activityReadMarker?.key === tabScopeKey
-      ? activityReadMarker
-      : readActivityReadEntry(activityReadMarkers, tabScopeKey);
-  const storedActivityAttempt =
-    activityAttempt?.key === tabScopeKey
-      ? activityAttempt
-      : readActivityReadEntry(activityReadAttempts, tabScopeKey);
+  const [shownRevision, setShownRevision] = useState<{
+    readonly key: string;
+    readonly updatedAt: string;
+  } | null>(null);
   const coreUpdatedAt = coreDetail?.updatedAt ?? null;
-  const activityReadPlan = planPullRequestActivityRead({
-    loadActivity,
-    key: tabScopeKey,
-    updatedAt: coreUpdatedAt,
-    marker: storedActivityReadMarker,
-    attempt: storedActivityAttempt,
-    activity: {
-      isPending: activityQuery.isPending,
-      isSuccess: activityQuery.isSuccess,
-      hasData: activityQuery.data != null,
-      updatedAt: activityQuery.dataUpdatedAt,
-      isStale:
-        activityQuery.isSuccess &&
-        activityQuery.data != null &&
-        isPullRequestActivityTimestampStale(
-          activityQuery.dataUpdatedAt,
-          PULL_REQUEST_ACTIVITY_STALE_TIME_MS,
-        ),
-    },
-  });
   if (
-    (activityReadPlan.marker?.key ?? null) !== (activityReadMarker?.key ?? null) ||
-    (activityReadPlan.marker?.updatedAt ?? null) !== (activityReadMarker?.updatedAt ?? null)
+    loadActivity &&
+    coreUpdatedAt !== null &&
+    (shownRevision?.key !== tabScopeKey || shownRevision.updatedAt !== coreUpdatedAt)
   ) {
-    setActivityReadMarker(activityReadPlan.marker);
+    setShownRevision({ key: tabScopeKey, updatedAt: coreUpdatedAt });
+    if (shownRevision?.key === tabScopeKey) setRefreshToken((token) => token + 1);
   }
-  if (
-    activityReadPlan.attempt?.key !== activityAttempt?.key ||
-    activityReadPlan.attempt?.updatedAt !== activityAttempt?.updatedAt ||
-    activityReadPlan.attempt?.baselineUpdatedAt !== activityAttempt?.baselineUpdatedAt ||
-    activityReadPlan.attempt?.pendingObserved !== activityAttempt?.pendingObserved
-  ) {
-    setActivityAttempt(activityReadPlan.attempt);
-  }
-  if (activityReadPlan.refresh) {
-    setActivityRevalidations((count) => count + 1);
-    setRefreshToken((token) => token + 1);
-  }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the closed panel's read marker with its cached query until the cache expires
+  const observeShownRevision = useEffectEvent((updatedAt: string) =>
+    pullRequestEnvironment.observeRevision(
+      appAtomRegistry,
+      { environmentId, input: reference },
+      updatedAt,
+    ),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a list row or summary can show a newer revision before the detail query answers
   useEffect(() => {
-    if (activityReadMarker !== null)
-      rememberActivityReadEntry(activityReadMarkers, activityReadMarker);
-    return () => {
-      if (activityReadMarker !== null) {
-        rememberActivityReadEntry(activityReadMarkers, activityReadMarker);
-      }
-    };
-  }, [activityReadMarker]);
-  const persistPendingAttempt = activityAttempt !== null && activityQuery.isPending;
-  // Only in-flight attempts survive unmount so a settled failure still retries on the next visit.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps an in-flight activity read attempt with the cached query across unmounts
-  useEffect(() => {
-    const syncAttempt = () => {
-      if (persistPendingAttempt && activityAttempt !== null) {
-        rememberActivityReadEntry(activityReadAttempts, activityAttempt);
-      } else {
-        activityReadAttempts.delete(tabScopeKey);
-      }
-    };
-    syncAttempt();
-    return syncAttempt;
-  }, [activityAttempt, persistPendingAttempt, tabScopeKey]);
-  const revalidateActivity = useEffectEvent(() => {
-    if (loadActivity) refreshActivityIfIdle();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the activity query after commit when render plans one for a new detail revision
-  useEffect(() => {
-    if (activityRevalidations > 0) revalidateActivity();
-  }, [activityRevalidations]);
+    if (shownRevision?.key === tabScopeKey) observeShownRevision(shownRevision.updatedAt);
+  }, [shownRevision, tabScopeKey]);
   useLiveRefresh(
     () => {
+      // Returning to a stale detail already reads it again; a second read would cancel that one.
       if (detailQuery.isPending) return false;
       detailQuery.refresh();
     },
