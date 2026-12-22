@@ -505,9 +505,9 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(ttl(env, null));
     assert.isUndefined(ttl(env, "fork"));
     assert.equal(ttl({ ...env, CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }, "subagent"), "1h");
-    assert.strictEqual(
-      ClaudeAdapterV2.claudeQueryEnvironment(env, lineage("subagent"), undefined),
-      env,
+    assert.isUndefined(
+      ClaudeAdapterV2.claudeQueryEnvironment(env, lineage("subagent"), undefined)
+        .CLAUDE_CODE_PROMPT_CACHE_TTL,
     );
   });
 
@@ -525,6 +525,29 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.equal(nonblocking({}, true), "0");
     assert.isUndefined(nonblocking({}, false));
     assert.equal(nonblocking({ MCP_CONNECTION_NONBLOCKING: "1" }, true), "1");
+  });
+
+  it("starts only delegated Claude threads without Artifact tools, unless the environment sets them", () => {
+    const rootThreadId = ThreadId.make("parent");
+    const main = {
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId },
+    };
+    const child = {
+      lineage: {
+        parentThreadId: rootThreadId,
+        relationshipToParent: "subagent" as const,
+        rootThreadId,
+      },
+    };
+    const environmentFor = (
+      environment: NodeJS.ProcessEnv,
+      appThread: Parameters<typeof ClaudeAdapterV2.claudeQueryEnvironment>[1],
+    ) => ClaudeAdapterV2.claudeQueryEnvironment(environment, appThread, undefined);
+    assert.deepEqual(environmentFor({}, main), {});
+    assert.deepEqual(environmentFor({}, child), { CLAUDE_CODE_ARTIFACT: "0" });
+    assert.deepEqual(environmentFor({ CLAUDE_CODE_ARTIFACT: "1" }, child), {
+      CLAUDE_CODE_ARTIFACT: "1",
+    });
   });
 
   it("pins Claude's auto tool search on through flag settings", () => {
