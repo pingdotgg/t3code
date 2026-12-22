@@ -295,9 +295,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
           {prompt.questions.length > 1 ? (
             <>
               <Button
-                size="icon-xs"
+                size="xs"
                 variant="ghost"
-                aria-label={gt`Previous question`}
                 title={gt`Previous question`}
                 aria-disabled={questionIndex === 0 || isResponding}
                 data-pending-user-input-previous
@@ -310,6 +309,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 }}
               >
                 <ChevronLeftIcon className="size-3.5" />
+                <span className="@max-[400px]:sr-only">
+                  {gt({ context: "button that goes to the previous question" })`Previous`}
+                </span>
               </Button>
               <ComposerBanner.Count>
                 {questionIndex + 1}/{prompt.questions.length}
