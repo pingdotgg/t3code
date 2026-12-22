@@ -5,7 +5,6 @@ import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
-  htmlRenderOriginalImageIndex,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   isHtmlRenderPhoneWidth,
@@ -19,11 +18,7 @@ import { Platform, Pressable, View, type ColorValue } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
-import {
-  FilePreviewModal,
-  type FilePreviewItem,
-  type FilePreviewSource,
-} from "../../components/ui/FilePreviewModal";
+import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -86,30 +81,14 @@ function parseMessage(data: string): unknown {
   }
 }
 
-interface PublishedPage {
-  readonly environmentId: EnvironmentId;
-  readonly attachmentId: string;
-}
-
-/** A frame showing a page's phone copy opens each compressed image as the published one. */
-function imagePreviewSource(
-  message: unknown,
-  page: PublishedPage | undefined,
-): FilePreviewSource | null {
+function imagePreviewSource(message: unknown): FilePreviewSource | null {
   const request = readHtmlRenderImageRequest(message);
   if (request === undefined) return null;
-  const gallery = request.images.map((image): FilePreviewItem => {
-    const embeddedImage = page === undefined ? undefined : htmlRenderOriginalImageIndex(image.src);
-    return page === undefined || embeddedImage === undefined
-      ? { kind: "image", uri: image.src, name: image.name }
-      : {
-          kind: "image",
-          name: image.name,
-          environmentId: page.environmentId,
-          resource: { _tag: "attachment", attachmentId: page.attachmentId, embeddedImage },
-          fallbackUri: image.src,
-        };
-  });
+  const gallery = request.images.map((image) => ({
+    kind: "image" as const,
+    uri: image.src,
+    name: image.name,
+  }));
   const selected = gallery[request.index];
   return selected ? { ...selected, gallery } : null;
 }
@@ -121,8 +100,6 @@ export function HtmlRenderWebView(props: {
   readonly title: string;
   readonly nested: boolean;
   readonly onLoadError?: () => void;
-  /** The published page, for a frame that may show its phone copy with compressed images. */
-  readonly publishedPage?: PublishedPage;
 }) {
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
@@ -206,7 +183,7 @@ export function HtmlRenderWebView(props: {
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
-          const image = imagePreviewSource(message, props.publishedPage);
+          const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);
             return;
@@ -237,16 +214,15 @@ export function ThreadHtmlRender(props: {
   const { attachmentId, title } = props.render;
   const height = htmlRenderFrameHeight(props.render, props.frameWidth);
   const fileName = htmlRenderFileName(title);
-  const pageResource = {
+  // Full screen mints the page's own URL, so only this inline frame shows the phone copy.
+  const resource = {
     _tag: "attachment" as const,
     attachmentId,
     fileName,
     mimeType: "text/html",
     disposition: "inline" as const,
+    ...(isHtmlRenderPhoneWidth(props.frameWidth) ? { phoneCopy: true as const } : {}),
   };
-  const resource = isHtmlRenderPhoneWidth(props.frameWidth)
-    ? { ...pageResource, phoneCopy: true as const }
-    : pageResource;
   const asset = useAssetUrlState(props.environmentId, resource);
   const refresh = useRefreshAssetUrl(props.environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
@@ -306,7 +282,6 @@ export function ThreadHtmlRender(props: {
             title={title}
             nested
             onLoadError={handleLoadError}
-            publishedPage={{ environmentId: props.environmentId, attachmentId }}
           />
         ) : failed || asset._tag === "Failure" ? (
           <Pressable

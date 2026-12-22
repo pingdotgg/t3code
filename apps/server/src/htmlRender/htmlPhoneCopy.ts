@@ -34,6 +34,18 @@ const isStill = (image: string) => {
   return false;
 };
 
+/** A published page's phone copy, where one was made. Every way to serve a page chooses with this. */
+export const existingHtmlPhoneCopy = Effect.fn("HtmlPhoneCopy.existing")(function* (
+  pagePath: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const copyPath = htmlPhoneCopyPath(pagePath);
+  if (copyPath === null) return null;
+  return (yield* fileSystem.exists(copyPath).pipe(Effect.orElseSucceed(() => false)))
+    ? copyPath
+    : null;
+});
+
 /**
  * Stores a copy of a published page whose large images are compressed for a slow line.
  * A page never changes under its attachment id, so neither does its copy, and both are

@@ -11,7 +11,11 @@ import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { type AssetUrlState, reusablePageUrl } from "@t3tools/client-runtime/state/assets";
+import {
+  type AssetUrlState,
+  liveAssetUrl,
+  reusablePageUrl,
+} from "@t3tools/client-runtime/state/assets";
 
 import { useAssetUrlMint } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
@@ -24,6 +28,7 @@ import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
+const PAGE_URL_WAIT_MS = 3_000;
 const MAX_MEASURED_CONTENT_HEIGHTS = 200;
 
 // The height each render's page last reported, so a remounted frame opens at it before its page loads.
@@ -129,9 +134,17 @@ export function HtmlRenderFrame(props: {
                   size="icon-xs"
                   variant="glass"
                   onClick={async () => {
+                    // A frame showing a phone copy asks for the page. Without an answer, as while
+                    // the environment reconnects, it opens on the copy it can still load.
                     const url =
                       reusablePageUrl(loaded, Date.now(), MIN_URL_LIFE_MS) ??
-                      (await refresh().catch(() => null));
+                      (await Promise.race([
+                        refresh().catch(() => null),
+                        new Promise<null>((resolve) => {
+                          setTimeout(resolve, PAGE_URL_WAIT_MS, null);
+                        }),
+                      ])) ??
+                      liveAssetUrl(loaded, Date.now(), MIN_URL_LIFE_MS);
                     if (url !== null) {
                       const fullscreenUrl = new URL(url, window.location.href);
                       fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");

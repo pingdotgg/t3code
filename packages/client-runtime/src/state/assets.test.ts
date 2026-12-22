@@ -35,6 +35,7 @@ import {
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
+  liveAssetUrl,
   retainShownAssetUrl,
   reusablePageUrl,
 } from "./assets.ts";
@@ -257,6 +258,11 @@ describe("reusablePageUrl", () => {
       "http://localhost:3773/api/assets/token/Chart.html",
     );
     expect(reusablePageUrl(minted(true), 0, 300_000)).toBeNull();
+    // A frame showing a copy asks for the page, and opens on its copy when that fails.
+    expect(liveAssetUrl(minted(true), 0, 300_000)).toBe(
+      "http://localhost:3773/api/assets/token/Chart.html",
+    );
+    expect(liveAssetUrl(minted(true), 3_400_000, 300_000)).toBeNull();
     expect(reusablePageUrl(minted(false), 3_400_000, 300_000)).toBeNull();
   });
 });

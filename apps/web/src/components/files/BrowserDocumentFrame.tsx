@@ -503,30 +503,38 @@ export function HtmlRenderDocument(props: {
       const viewing = ++imageViewing.current;
       const { originalImage } = props;
       if (originalImage === undefined) return;
-      // The viewer opens on what the frame shows. Each published image replaces its compressed
-      // one once it has loaded, unless the viewer has closed or opened on something else.
-      imageRequest.images.forEach((image, at) => {
-        const embeddedImage = htmlRenderOriginalImageIndex(image.src);
-        if (embeddedImage === undefined) return;
-        void originalImage(embeddedImage)
-          .then(async (src) => {
-            if (src === null || imageViewing.current !== viewing) return;
-            const original = new Image();
-            original.src = src;
-            await original.decode();
-            setExpandedImage((current) =>
-              current === null || imageViewing.current !== viewing
-                ? current
-                : {
-                    ...current,
-                    images: current.images.map((shown, index) =>
-                      index === at ? { ...shown, src } : shown,
-                    ),
-                  },
-            );
-          })
-          .catch(() => undefined);
-      });
+      // The viewer opens on what the frame shows. A published image replaces its compressed one
+      // once it has loaded, the tapped one first, while that viewer is still open.
+      const upgrade = async (at: number) => {
+        const shown = imageRequest.images[at];
+        const embeddedImage = shown && htmlRenderOriginalImageIndex(shown.src);
+        if (shown === undefined || embeddedImage === undefined) return;
+        const src = await originalImage(embeddedImage);
+        if (src === null || imageViewing.current !== viewing) return;
+        const original = new Image();
+        original.src = src;
+        await original.decode();
+        setExpandedImage((current) =>
+          current === null || imageViewing.current !== viewing
+            ? current
+            : {
+                ...current,
+                images: current.images.map((image, index) =>
+                  index === at ? { ...image, src, openedSrc: shown.src } : image,
+                ),
+              },
+        );
+      };
+      void (async () => {
+        const order = [
+          imageRequest.index,
+          ...imageRequest.images.map((_, at) => at).filter((at) => at !== imageRequest.index),
+        ];
+        for (const at of order) {
+          if (imageViewing.current !== viewing) return;
+          await upgrade(at).catch(() => undefined);
+        }
+      })();
     }
   });
   // Attach at commit because a fast page may post its initial height before passive effects run.
@@ -572,7 +580,13 @@ export function HtmlRenderDocument(props: {
         style={loaded ? { colorScheme: theme.appearance } : undefined}
       />
       {expandedImage !== null ? (
-        <ExpandedImageDialog preview={expandedImage} onClose={() => setExpandedImage(null)} />
+        <ExpandedImageDialog
+          preview={expandedImage}
+          onClose={() => {
+            imageViewing.current += 1;
+            setExpandedImage(null);
+          }}
+        />
       ) : null}
     </>
   );

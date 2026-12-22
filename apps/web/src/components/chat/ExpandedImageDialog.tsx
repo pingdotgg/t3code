@@ -432,7 +432,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             ) : (
               <ZoomableImage
                 ref={zoomableImageRef}
-                key={`${index}:${item.src}`}
+                // A better version of the same picture keeps the reader's zoom and position.
+                key={`${index}:${item.openedSrc ?? item.src}`}
                 src={item.src}
                 name={item.name}
                 mimeType={itemMimeType(item)}

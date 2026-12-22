@@ -22,7 +22,6 @@ import {
 import * as ByteSize from "effect/ByteSize";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, Multipart } from "effect/http";
@@ -30,7 +29,6 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import { HTML_RENDER_PHONE_PARAM, htmlRenderFileName } from "@t3tools/shared/htmlRender";
 
-import { htmlPhoneCopyPath } from "../attachmentPaths.ts";
 import { eventStreamResponse } from "../eventStreamResponse.ts";
 import { assetFileResponse, downloadContentDisposition } from "../http.ts";
 import type { GuestUpload } from "./guestAttachments.ts";
@@ -257,25 +255,16 @@ const renderRoute = HttpRouter.add(
     const itemId = params.get("item");
     if (!itemId) return yield* badRequest;
     const guestShares = yield* GuestShareService;
-    const fileSystem = yield* FileSystem.FileSystem;
-    return yield* guestShares.render(yield* sessionToken, itemId).pipe(
-      Effect.flatMap(
-        Effect.fnUntraced(function* ({ path, title }) {
-          const copy = params.has(HTML_RENDER_PHONE_PARAM) ? htmlPhoneCopyPath(path) : null;
-          const hasCopy =
-            copy !== null &&
-            (yield* fileSystem.exists(copy).pipe(Effect.orElseSucceed(() => false)));
-          return yield* assetFileResponse({
-            path: hasCopy ? copy : path,
-            mimeType: "text/html",
-            fileName: htmlRenderFileName(title),
-          });
-        }),
-      ),
-      // Each load re-checks the share, so a closed, replaced, or expired link stops it at once.
-      Effect.map((response) => HttpServerResponse.setHeaders(response, NO_STORE)),
-      Effect.catchTags({ GuestShareAccessError: errorResponse }),
-    );
+    return yield* guestShares
+      .render(yield* sessionToken, itemId, params.has(HTML_RENDER_PHONE_PARAM))
+      .pipe(
+        Effect.flatMap(({ path, title }) =>
+          assetFileResponse({ path, mimeType: "text/html", fileName: htmlRenderFileName(title) }),
+        ),
+        // Each load re-checks the share, so a closed, replaced, or expired link stops it at once.
+        Effect.map((response) => HttpServerResponse.setHeaders(response, NO_STORE)),
+        Effect.catchTags({ GuestShareAccessError: errorResponse }),
+      );
   }),
 );
 

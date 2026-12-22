@@ -22,6 +22,8 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+
+import { existingHtmlPhoneCopy } from "../htmlRender/htmlPhoneCopy.ts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -185,10 +187,11 @@ export class GuestShareService extends Context.Service<
         readonly pruneOffWindowMessages?: boolean;
       },
     ) => Effect.Effect<Stream.Stream<GuestStreamEvent>, GuestShareAccessError>;
-    /** The file of an HTML render in the shared thread, and its title. */
+    /** The file of an HTML render in the shared thread, or its phone copy where one exists, and its title. */
     readonly render: (
       session: string,
       itemId: string,
+      phoneCopy: boolean,
     ) => Effect.Effect<{ readonly path: string; readonly title: string }, GuestShareAccessError>;
     /** One item of the shared thread, as the owner's expanded row loads it, without file diffs. */
     readonly item: (
@@ -771,7 +774,11 @@ const make = Effect.gen(function* () {
     return item === null ? yield* unavailable : { thread, share, item };
   });
 
-  const render = Effect.fn("GuestShareService.render")(function* (session: string, itemId: string) {
+  const render = Effect.fn("GuestShareService.render")(function* (
+    session: string,
+    itemId: string,
+    phoneCopy: boolean,
+  ) {
     const { item } = yield* threadItem(session, itemId);
     if (item.type !== "dynamic_tool") return yield* unavailable;
     const reference = htmlRenderFromToolItem(item);
@@ -781,7 +788,12 @@ const make = Effect.gen(function* () {
         ? null
         : resolveAttachmentPathById({ attachmentsDir, attachmentId });
     if (reference === undefined || path === null) return yield* unavailable;
-    return { path, title: reference.title };
+    const copy = phoneCopy
+      ? yield* existingHtmlPhoneCopy(path).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        )
+      : null;
+    return { path: copy ?? path, title: reference.title };
   });
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {

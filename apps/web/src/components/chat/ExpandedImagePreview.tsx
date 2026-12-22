@@ -39,6 +39,8 @@ export interface ExpandedImageItem {
   originalUrl?: string;
   srcFragment?: string;
   actionsSource?: MediaActionSource;
+  /** The `src` this image opened with, when a better version of the same picture has replaced it. */
+  openedSrc?: string;
 }
 
 export interface ExpandedImagePreview {

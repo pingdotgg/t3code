@@ -109,18 +109,27 @@ export function assetUrlStateFromResult(
 
 type ResolvedAssetUrl = Extract<AssetUrlState, { readonly _tag: "Success" }>;
 
+type LoadedAssetUrl = Pick<ResolvedAssetUrl, "url" | "expiresAt" | "phoneCopy">;
+
 /**
  * The page URL a frame already holds, when full screen can open on it: it has life left and
  * is for the published page. A phone copy's URL never is, so that frame mints the page's own.
  */
 export function reusablePageUrl(
-  loaded: Pick<ResolvedAssetUrl, "url" | "expiresAt" | "phoneCopy"> | null,
+  loaded: LoadedAssetUrl | null,
   now: number,
   minLifeMs: number,
 ): string | null {
-  return loaded !== null && !loaded.phoneCopy && loaded.expiresAt - now > minLifeMs
-    ? loaded.url
-    : null;
+  return loaded !== null && !loaded.phoneCopy ? liveAssetUrl(loaded, now, minLifeMs) : null;
+}
+
+/** The URL a frame holds, while it has life left: full screen falls back to it when no page URL can be minted. */
+export function liveAssetUrl(
+  loaded: LoadedAssetUrl | null,
+  now: number,
+  minLifeMs: number,
+): string | null {
+  return loaded !== null && loaded.expiresAt - now > minLifeMs ? loaded.url : null;
 }
 
 export interface ShownAssetUrl {

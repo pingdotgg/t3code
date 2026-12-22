@@ -87,7 +87,6 @@ async function resolvePreviewUri(
       return value;
     })
     .catch((error: unknown) => {
-      if (item.fallbackUri !== undefined) return item.fallbackUri;
       // The server cannot fetch this host (an older release, or the host turned off), so the
       // inline image loaded it directly; the preview does the same.
       if (item.resource._tag === SOURCE_CONTROL_MEDIA_ASSET && isUnproxiedMediaError(error)) {

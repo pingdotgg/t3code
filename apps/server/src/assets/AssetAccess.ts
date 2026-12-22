@@ -51,6 +51,7 @@ import { htmlRenderEmbeddedImages } from "@t3tools/shared/htmlRender";
 import { htmlPhoneCopyPath } from "../attachmentPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import { existingHtmlPhoneCopy } from "../htmlRender/htmlPhoneCopy.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -807,13 +808,10 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         inlinePreviewMimeType ??
         (isVideo ? videoMimeType : download ? input.resource.mimeType : undefined);
       // Decided here so a URL names one file. A copy lives as long as its page.
-      const phoneCopyPath =
-        input.resource.phoneCopy && inlinePreviewMimeType === "text/html"
-          ? htmlPhoneCopyPath(attachmentPath)
-          : null;
       phoneCopy =
-        phoneCopyPath !== null &&
-        (yield* fileSystem.exists(phoneCopyPath).pipe(Effect.orElseSucceed(() => false)));
+        input.resource.phoneCopy === true &&
+        inlinePreviewMimeType === "text/html" &&
+        (yield* existingHtmlPhoneCopy(attachmentPath)) !== null;
       claims = {
         version: 1,
         kind: "attachment",

@@ -16,12 +16,7 @@ export type FilePreviewItem = FilePreviewMetadata &
   (
     | { readonly uri: string }
     | { readonly attachment: FileBackedComposerAttachment }
-    | {
-        readonly environmentId: EnvironmentId;
-        readonly resource: AssetResource;
-        /** Shown when no URL can be signed, for an image the caller already holds a version of. */
-        readonly fallbackUri?: string;
-      }
+    | { readonly environmentId: EnvironmentId; readonly resource: AssetResource }
   );
 
 export type FilePreviewSource = FilePreviewItem & {
