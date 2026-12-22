@@ -651,7 +651,7 @@ export function extractKeybindingOverrides(
 
 // Settings sends replace/remove targets in its own normalized spelling, which can differ from a
 // hand-edited file ("cmd+k" vs "meta+k", "a&&b" vs "a && b"), so compare parsed forms.
-export function keybindingRuleIdentity(rule: KeybindingRule): string {
+function keybindingRuleIdentity(rule: KeybindingRule): string {
   const shortcut = parseKeybindingShortcut(rule.key);
   const key = (shortcut && encodeShortcut(shortcut)) ?? rule.key;
   if (rule.when === undefined) return JSON.stringify([rule.command, key, null]);
@@ -669,9 +669,7 @@ export function keybindingRuleFromInput(input: ServerRemoveKeybindingInput): Key
     : { key: input.key, command: input.command, when: input.when };
 }
 
-export function replaceTargetFromUpsertInput(
-  input: ServerUpsertKeybindingInput,
-): KeybindingRule | null {
+function replaceTargetFromUpsertInput(input: ServerUpsertKeybindingInput): KeybindingRule | null {
   if (!input.replace) return null;
   return input.replace.when === undefined
     ? { key: input.replace.key, command: input.replace.command }
