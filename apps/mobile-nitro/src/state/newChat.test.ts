@@ -261,7 +261,7 @@ it("reopens only the unsent draft and moves its content when switching environme
       } as unknown as ServerConfig["providers"][number],
     ],
   });
-  expect(updateNewChat({ environmentId: other, projectId: null })).toBe(true);
+  updateNewChat({ environmentId: other, projectId: null });
   expect(drafts.readComposerDraft("env:unsent")).toEqual({ text: "", records: [] });
   expect(drafts.readComposerDraft("other:unsent")).toMatchObject({
     text: `Check the build ${formatComposerContextReference(mention)}`,
@@ -300,7 +300,7 @@ it("reopens only the unsent draft and moves its content when switching environme
   );
   const restricted = EnvironmentId.make("restricted");
   configByEnv.set("restricted", configByEnv.get("other")!);
-  expect(updateNewChat({ environmentId: restricted, projectId: null })).toBe(true);
+  updateNewChat({ environmentId: restricted, projectId: null });
   expect(
     appAtomRegistry.get(
       composerSettingsAtom({ environmentId: restricted, threadId: ThreadId.make("unsent") }),
@@ -311,12 +311,7 @@ it("reopens only the unsent draft and moves its content when switching environme
     composerSettingsAtom({ environmentId: restricted, threadId: ThreadId.make("unsent") }),
     { runtimeMode: "approval-required" },
   );
-  expect(updateNewChat({ environmentId: other, projectId: null })).toBe(true);
-  expect(
-    appAtomRegistry.get(
-      composerSettingsAtom({ environmentId: other, threadId: ThreadId.make("unsent") }),
-    ),
-  ).toEqual({ runtimeMode: "approval-required" });
+  updateNewChat({ environmentId: other, projectId: null });
 
   selectNewChatProject(other, ProjectId.make("next"));
   expect(pending()).toMatchObject([
@@ -329,7 +324,7 @@ it("reopens only the unsent draft and moves its content when switching environme
 
   // Unloaded destination config drops runtimeMode as well.
   const unloaded = EnvironmentId.make("unloaded");
-  expect(updateNewChat({ environmentId: unloaded, projectId: null })).toBe(true);
+  updateNewChat({ environmentId: unloaded, projectId: null });
   expect(
     appAtomRegistry.get(
       composerSettingsAtom({ environmentId: unloaded, threadId: ThreadId.make("unsent") }),
@@ -360,28 +355,24 @@ it("prefers content typed on the shown environment over a disabled saved environ
   drafts.setComposerDraftText(`${shown}:${threadId}`, "Typed on shown");
 
   // Non-environment edits (like toggling worktree) never move typed text onto the disabled host.
-  expect(updateNewChat({ workspaceMode: "worktree" })).toBe(false);
+  updateNewChat({ workspaceMode: "worktree" });
   expect(drafts.readComposerDraft(`${shown}:${threadId}`).text).toBe("Typed on shown");
   expect(drafts.readComposerDraft(`${disabled}:${threadId}`).text).toBe("Old text on disabled");
 
   // Picking a project on `shown` keeps what was typed there and leaves `disabled` untouched.
-  expect(
-    updateNewChat(
-      { environmentId: shown, projectId: ProjectId.make("shown-project") },
-      { fromEnvironmentId: shown },
-    ),
-  ).toBe(false);
+  updateNewChat(
+    { environmentId: shown, projectId: ProjectId.make("shown-project") },
+    { fromEnvironmentId: shown },
+  );
   expect(drafts.readComposerDraft(`${shown}:${threadId}`).text).toBe("Typed on shown");
   expect(drafts.readComposerDraft(`${disabled}:${threadId}`).text).toBe("Old text on disabled");
 
   // Switching from `shown` (when `draft.environmentId` was disabled) moves what was typed on `shown`.
   appAtomRegistry.set(newChatDraftAtom, draft);
-  expect(
-    updateNewChat(
-      { environmentId: target, projectId: ProjectId.make("target-project") },
-      { fromEnvironmentId: shown },
-    ),
-  ).toBe(true);
+  updateNewChat(
+    { environmentId: target, projectId: ProjectId.make("target-project") },
+    { fromEnvironmentId: shown },
+  );
   expect(drafts.readComposerDraft(`${shown}:${threadId}`).text).toBe("");
   expect(drafts.readComposerDraft(`${target}:${threadId}`).text).toBe("Typed on shown");
   expect(drafts.readComposerDraft(`${disabled}:${threadId}`).text).toBe("Old text on disabled");

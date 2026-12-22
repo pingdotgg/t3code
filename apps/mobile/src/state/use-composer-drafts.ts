@@ -47,6 +47,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { imageMimeType } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import { videoMimeType } from "@t3tools/shared/video";
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import {
@@ -2236,6 +2237,15 @@ export function retargetNewTaskDraft(
 }
 
 /** Retargets a saved draft after loading. Returns false if absent or cancelled before the write. */
+/**
+ * Whether a move to `environmentId` takes a triage draft off the machine that holds the playbook it
+ * links.
+ */
+export function newTaskDraftMovesTriage(draftKey: string, environmentId: EnvironmentId): boolean {
+  const { project, text } = getComposerDraftSnapshot(draftKey);
+  return project !== undefined && project.environmentId !== environmentId && isTriagePrompt(text);
+}
+
 export async function retargetSavedNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },

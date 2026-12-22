@@ -20,7 +20,6 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { graphemeCutIndex } from "@t3tools/shared/String";
-import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -28,17 +27,15 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { readComposerDraft, setComposerDraftText } from "../../state/composerDrafts.ts";
 import {
   type NewChatDraft,
   newChatDraftAtom,
-  newChatSourceEnvironmentId,
+  newChatMovesTriage,
   updateNewChat,
 } from "../../state/newChat.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -50,7 +47,7 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
-import { nitroClientMetadata } from "../triage/useStartTriage.ts";
+import { prepareTriage } from "../triage/useStartTriage.ts";
 import { useNewChatContext } from "./newChatContext.ts";
 
 /**
@@ -210,24 +207,11 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
     dismissKeyboard();
-    const sourceEnvironmentId = newChatSourceEnvironmentId(props.draft, environmentId);
-    const sourceKey =
-      sourceEnvironmentId === null ? null : `${sourceEnvironmentId}:${props.draft.threadId}`;
-    let preparedTriagePrompt: string | null = null;
-    if (
-      sourceEnvironmentId !== null &&
-      project.environmentId !== sourceEnvironmentId &&
-      sourceKey !== null &&
-      isTriagePrompt(readComposerDraft(sourceKey).text)
-    ) {
+    let triagePrompt: string | null = null;
+    if (newChatMovesTriage(props.draft, environmentId, project.environmentId)) {
       const request = new AbortController();
       pendingScratchRef.current = request;
-      const triage = await runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.prepareTriage,
-        { environmentId: project.environmentId, input: { client: nitroClientMetadata() } },
-        { reportFailure: false, signal: request.signal },
-      );
+      const triage = await prepareTriage(project.environmentId, request.signal);
       if (request.signal.aborted || pendingScratchRef.current !== request) return;
       pendingScratchRef.current = null;
       if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== props.draft) return;
@@ -241,23 +225,17 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
         }
         return;
       }
-      preparedTriagePrompt = triage.value.prompt;
+      triagePrompt = triage.value.prompt;
     }
-    const moved = updateNewChat(
+    updateNewChat(
       {
         environmentId: project.environmentId,
         projectId: project.id,
         baseBranch: null,
         repositories: null,
       },
-      { fromEnvironmentId: environmentId },
+      { fromEnvironmentId: environmentId, triagePrompt },
     );
-    if (moved && preparedTriagePrompt !== null) {
-      const destKey = `${project.environmentId}:${props.draft.threadId}`;
-      const text = readComposerDraft(destKey).text;
-      const nextText = replaceTriagePlaybookLink(text, preparedTriagePrompt);
-      if (nextText !== text) setComposerDraftText(destKey, nextText);
-    }
     navigation.goBack();
   };
   const startScratch = async () => {
@@ -270,24 +248,10 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     ) {
       return;
     }
-    const sourceEnvironmentId = newChatSourceEnvironmentId(props.draft, environmentId);
-    const sourceKey =
-      sourceEnvironmentId === null ? null : `${sourceEnvironmentId}:${props.draft.threadId}`;
-    const triageDraft =
-      sourceEnvironmentId !== null &&
-      environmentId !== sourceEnvironmentId &&
-      sourceKey !== null &&
-      isTriagePrompt(readComposerDraft(sourceKey).text);
-
     const request = new AbortController();
     pendingScratchRef.current = request;
-    const triage = triageDraft
-      ? await runAtomCommand(
-          appAtomRegistry,
-          serverEnvironment.prepareTriage,
-          { environmentId, input: { client: nitroClientMetadata() } },
-          { reportFailure: false, signal: request.signal },
-        )
+    const triage = newChatMovesTriage(props.draft, environmentId, environmentId)
+      ? await prepareTriage(environmentId, request.signal)
       : null;
     const result =
       triage?._tag === "Failure"
@@ -321,7 +285,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
       }
       return;
     }
-    const moved = updateNewChat(
+    updateNewChat(
       {
         environmentId: result.value.environmentId,
         projectId: result.value.id,
@@ -329,14 +293,8 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
         baseBranch: null,
         repositories: null,
       },
-      { fromEnvironmentId: environmentId },
+      { fromEnvironmentId: environmentId, triagePrompt: triage?.value.prompt ?? null },
     );
-    if (moved && triage?._tag === "Success") {
-      const destKey = `${result.value.environmentId}:${props.draft.threadId}`;
-      const text = readComposerDraft(destKey).text;
-      const nextText = replaceTriagePlaybookLink(text, triage.value.prompt);
-      if (nextText !== text) setComposerDraftText(destKey, nextText);
-    }
     navigation.goBack();
   };
 

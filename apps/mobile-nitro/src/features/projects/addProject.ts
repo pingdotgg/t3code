@@ -31,6 +31,7 @@ import {
   beginNewChat,
   newChatDraftAtom,
   newChatHasContent,
+  newChatMovesTriage,
   selectNewChatProject,
 } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -152,8 +153,13 @@ export function openNewChatOnProject(
   const routes = navigation.getState().routes;
   if (routes.some((route) => route.name === "NewChat")) {
     const current = appAtomRegistry.get(newChatDraftAtom);
-    if (ref.prompt && current !== null && newChatHasContent(current, ref.environmentId)) {
-      // Keep the user's in-progress draft in Unsent and start the linked prompt in a fresh one.
+    // The draft in progress stays in Unsent when a linked prompt would replace it, or when it is a
+    // triage draft whose playbook exists only on its own machine.
+    if (
+      current !== null &&
+      ((ref.prompt && newChatHasContent(current, ref.environmentId)) ||
+        newChatMovesTriage(current, null, ref.environmentId))
+    ) {
       beginNewChat();
     }
     selectNewChatProject(ref.environmentId, ref.projectId);

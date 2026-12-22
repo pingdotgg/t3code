@@ -19,6 +19,7 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
+import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import { msg } from "gt-i18n";
 
 import { buildModelOptions, findModelOption } from "../features/modelPicker/modelOptions.ts";
@@ -39,6 +40,7 @@ import {
   forgetNewChatTarget,
   isEmptyComposerDraft,
   readComposerDraft,
+  setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
@@ -347,13 +349,34 @@ export function newChatHasContent(
   );
 }
 
-/** Updates the active new-chat draft; returns true when draft content moved to a new environment. */
+/**
+ * Whether a move to `environmentId` takes a triage prompt off the machine that holds the playbook it
+ * links, so the destination has to prepare its own.
+ */
+export function newChatMovesTriage(
+  draft: NewChatDraft,
+  shownEnvironmentId: EnvironmentId | null,
+  environmentId: EnvironmentId,
+): boolean {
+  const source = newChatSourceEnvironmentId(draft, shownEnvironmentId);
+  return (
+    source !== null &&
+    source !== environmentId &&
+    isTriagePrompt(readComposerDraft(`${source}:${draft.threadId}`).text)
+  );
+}
+
+/** Updates the active new-chat draft; its unsent content follows it to another environment. */
 export function updateNewChat(
   patch: Partial<Omit<NewChatDraft, "threadId">>,
-  options?: { readonly fromEnvironmentId?: EnvironmentId | null },
-): boolean {
+  options?: {
+    readonly fromEnvironmentId?: EnvironmentId | null;
+    /** The prompt the destination prepared for a triage draft, see {@linkcode newChatMovesTriage}. */
+    readonly triagePrompt?: string | null;
+  },
+): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
-  if (current === null) return false;
+  if (current === null) return;
   const { pullRequestReference, ...rest } = current;
   // A pull request belongs to the project it was opened on.
   const sameProject =
@@ -375,14 +398,12 @@ export function updateNewChat(
     nextEnvironmentId !== null &&
     fromEnvironmentId !== nextEnvironmentId;
 
-  let movedContent = false;
   Atom.batch(() => {
     const toKey = nextEnvironmentId === null ? null : `${nextEnvironmentId}:${next.threadId}`;
     // Never overwrite text or attachments already present on the destination key; leave the old
     // source draft untouched in Unsent instead.
     const shouldMoveContent = movedEnvironment && toKey !== null && !draftKeyHasContent(toKey);
     if (shouldMoveContent) {
-      movedContent = true;
       const fromRef: ScopedThreadRef = {
         environmentId: fromEnvironmentId,
         threadId: current.threadId,
@@ -396,6 +417,10 @@ export function updateNewChat(
       // Drop the old target before moving attachments so clearing `fromKey` does not re-persist it.
       forgetNewChatTarget(fromKey);
       moveThreadDraftContent(fromRef, toRef, { keepPendingImports: true });
+      if (options?.triagePrompt) {
+        const { text } = readComposerDraft(toKey);
+        setComposerDraftText(toKey, replaceTriagePlaybookLink(text, options.triagePrompt));
+      }
       const fromSettings = appAtomRegistry.get(composerSettingsAtom(fromRef));
       if (Object.keys(fromSettings).length > 0) {
         const nextConfig = appAtomRegistry.get(
@@ -442,7 +467,6 @@ export function updateNewChat(
       }
     }
   });
-  return movedContent;
 }
 
 export function projectSettingsOf(config: ServerConfig | null, project: EnvironmentProject | null) {

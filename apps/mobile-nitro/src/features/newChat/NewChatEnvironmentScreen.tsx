@@ -12,24 +12,21 @@ import {
   type ProjectId,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
-import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { readComposerDraft, setComposerDraftText } from "../../state/composerDrafts.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import {
   type NewChatDraft,
   newChatDraftAtom,
-  newChatSourceEnvironmentId,
+  newChatMovesTriage,
   updateNewChat,
 } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -40,7 +37,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
-import { nitroClientMetadata } from "../triage/useStartTriage.ts";
+import { prepareTriage } from "../triage/useStartTriage.ts";
 import {
   ConnectionDiagnosisDetails,
   reconnectEnvironment,
@@ -199,33 +196,19 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
       navigation.goBack();
       return;
     }
-    const sourceEnvironmentId = newChatSourceEnvironmentId(props.draft, environmentId);
-    const sourceKey =
-      sourceEnvironmentId === null ? null : `${sourceEnvironmentId}:${props.draft.threadId}`;
-    const triageDraft =
-      sourceEnvironmentId !== null &&
-      sourceEnvironmentId !== chosen &&
-      sourceKey !== null &&
-      isTriagePrompt(readComposerDraft(sourceKey).text);
+    const triageDraft = newChatMovesTriage(props.draft, environmentId, chosen);
 
     pendingSwitchRef.current?.abort();
     pendingSwitchRef.current = null;
     setSwitchingToEnvironmentId(null);
 
-    let preparedTriagePrompt: string | null = null;
+    let triagePrompt: string | null = null;
     let scratchProjectId: ProjectId | null = null;
     if (isScratchDraft || triageDraft) {
       const request = new AbortController();
       pendingSwitchRef.current = request;
       setSwitchingToEnvironmentId(chosen);
-      const triage = triageDraft
-        ? await runAtomCommand(
-            appAtomRegistry,
-            serverEnvironment.prepareTriage,
-            { environmentId: chosen, input: { client: nitroClientMetadata() } },
-            { reportFailure: false, signal: request.signal },
-          )
-        : null;
+      const triage = triageDraft ? await prepareTriage(chosen, request.signal) : null;
       const scratch =
         isScratchDraft && triage?._tag !== "Failure"
           ? await runAtomCommand(
@@ -259,13 +242,13 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         }
         return;
       }
-      if (triage?._tag === "Success") preparedTriagePrompt = triage.value.prompt;
+      if (triage?._tag === "Success") triagePrompt = triage.value.prompt;
       if (scratch?._tag === "Success") scratchProjectId = scratch.value.id;
     }
 
     if (isScratchDraft) {
       if (scratchProjectId === null) return;
-      const moved = updateNewChat(
+      updateNewChat(
         {
           environmentId: chosen,
           projectId: scratchProjectId,
@@ -273,14 +256,8 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
           baseBranch: null,
           repositories: null,
         },
-        { fromEnvironmentId: environmentId },
+        { fromEnvironmentId: environmentId, triagePrompt },
       );
-      if (moved && preparedTriagePrompt !== null) {
-        const destKey = `${chosen}:${props.draft.threadId}`;
-        const text = readComposerDraft(destKey).text;
-        const nextText = replaceTriagePlaybookLink(text, preparedTriagePrompt);
-        if (nextText !== text) setComposerDraftText(destKey, nextText);
-      }
       navigation.goBack();
       return;
     }
@@ -294,21 +271,15 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
       match !== null && match.workspaceRoot !== "" && workspaceMode === "worktree"
         ? props.draft.baseBranch
         : null;
-    const moved = updateNewChat(
+    updateNewChat(
       {
         environmentId: chosen,
         projectId: match?.id ?? null,
         baseBranch: base,
         repositories: null,
       },
-      { fromEnvironmentId: environmentId },
+      { fromEnvironmentId: environmentId, triagePrompt },
     );
-    if (moved && preparedTriagePrompt !== null) {
-      const destKey = `${chosen}:${props.draft.threadId}`;
-      const text = readComposerDraft(destKey).text;
-      const nextText = replaceTriagePlaybookLink(text, preparedTriagePrompt);
-      if (nextText !== text) setComposerDraftText(destKey, nextText);
-    }
     if (match !== null && base !== null) {
       void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
         environmentId: chosen,

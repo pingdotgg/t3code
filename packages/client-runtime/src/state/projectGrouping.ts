@@ -648,6 +648,7 @@ export function resolveProjectDisplayTitle(
   return singleGroupRenameTitle(target.logicalKey, groupMembers) ?? project.title;
 }
 
+/** A workspace root's folder name on any host OS. Empty placeholder roots and drive roots have none. */
 export function workspaceFolderName(workspaceRoot: string): string | null {
   return /^(?:[a-zA-Z]:)?[/\\]*$/.test(workspaceRoot) ? null : fileBasename(workspaceRoot);
 }

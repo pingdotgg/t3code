@@ -140,6 +140,16 @@ type ImportTarget = {
   readonly environmentId: EnvironmentId;
 };
 
+/** What the machine an import lands on takes; one whose config has not loaded rejects nothing yet. */
+function importLimits(environmentId: EnvironmentId) {
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  return {
+    supportsFiles: config === null || maxUploadBytes !== undefined,
+    fileLimit: clampFileAttachmentUploadBytes(maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+  };
+}
+
 // A picker can dismiss before its files have been copied into the draft.
 function trackImport<
   Input extends { readonly key: string; readonly environmentId: EnvironmentId },
@@ -980,9 +990,7 @@ async function importPickedAttachments(
   if (target === null) return discardAttachmentFiles(result.attachments);
   const current = readDraftAttachments(target.key);
   const available = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - current.length - input.readExistingCount();
-  const fileLimit = clampFileAttachmentUploadBytes(
-    maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  );
+  const { supportsFiles, fileLimit } = importLimits(target.environmentId);
   const problems = result.failedNames.map((name) => mNow(msg`Could not read '${{ name }}'.`));
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
@@ -991,8 +999,10 @@ async function importPickedAttachments(
     const problem =
       accepted.length >= available
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
-        : kind === "video" && !options.includeVideos
-          ? mNow(msg("Video attachments are unavailable here."))
+        : kind !== "image" && !supportsFiles
+          ? kind === "video"
+            ? mNow(msg("Video attachments are unavailable here."))
+            : mNow(msg("This server does not support file attachments."))
           : kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
             ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
             : kind !== "image" && picked.sizeBytes > fileLimit
@@ -1031,11 +1041,6 @@ async function importSharedAttachments(
   if (remaining <= 0) {
     return { addedCount: 0, warnings: [mNow(ATTACHMENT_LIMIT_MESSAGE)] };
   }
-  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
-  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  const fileLimit = clampFileAttachmentUploadBytes(
-    maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  );
   const warnings: string[] = [];
   if (input.fileURLs.length > remaining) {
     warnings.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
@@ -1045,7 +1050,8 @@ async function importSharedAttachments(
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, fileLimit),
+      // The draft can move to a machine with other limits meanwhile, so those apply after the copy.
+      pickerOptions(remaining, PROVIDER_SEND_TURN_MAX_FILE_BYTES),
     );
   } catch {
     if (resolveTarget() === null) return { addedCount: 0, warnings: [] };
@@ -1062,18 +1068,21 @@ async function importSharedAttachments(
   for (const failed of result.failedNames) {
     warnings.push(mNow(msg`Could not read '${{ name: failed }}'.`));
   }
+  const current = readDraftAttachments(target.key);
+  const available = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - current.length;
+  const { supportsFiles, fileLimit } = importLimits(target.environmentId);
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
     const problem =
-      accepted.length >= remaining
+      accepted.length >= available
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
         : picked.sizeBytes <= 0
           ? mNow(msg`'${{ name: picked.name }}' is empty or could not be read.`)
           : kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
             ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
-            : kind !== "image" && config !== null && maxUploadBytes === undefined
+            : kind !== "image" && !supportsFiles
               ? mNow(
                   msg`'${{ name: picked.name }}' was skipped because this server does not support files.`,
                 )
@@ -1089,7 +1098,7 @@ async function importSharedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(target.key, target.environmentId, [...readDraftAttachments(target.key), ...accepted]);
+    setDraft(target.key, target.environmentId, [...current, ...accepted]);
   }
   return { addedCount: accepted.length, warnings };
 }

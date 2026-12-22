@@ -84,6 +84,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { workspaceFolderName } from "@t3tools/client-runtime/state/project-grouping";
 import { readRefExists, type VcsRef } from "@t3tools/client-runtime/state/vcs";
 import {
   buildHomeProjectScopes,
@@ -96,11 +97,7 @@ import {
   resolveNewTaskBranchWorktreePath,
   resolveNewTaskLocalWorkspaceSelection,
 } from "./new-task-context-presentation";
-import {
-  isSameRepository,
-  resolveEnvironmentProjectMatch,
-  workspaceFolderName,
-} from "./new-task-project-selection";
+import { isSameRepository, resolveEnvironmentProjectMatch } from "./new-task-project-selection";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import { resolveNewThreadRuntimeMode } from "./thread-settings-options";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
@@ -688,7 +685,12 @@ export function NewTaskFlowProvider(
       setSwitchingToEnvironmentId(null);
       return true;
     }
-    if (!isScratchDraft) {
+    const { draftKey, projectKey } = readFlow();
+    const followsTriage =
+      draftKey !== null && isTriagePrompt(getComposerDraftSnapshot(draftKey).text);
+    if (!isScratchDraft && !followsTriage) {
+      latestSwitchRef.current = null;
+      setSwitchingToEnvironmentId(null);
       selectEnvironment(environmentId);
       return true;
     }
@@ -697,26 +699,27 @@ export function NewTaskFlowProvider(
     setSwitchingToEnvironmentId(environmentId);
     // A triage draft takes its session along: the playbook and context files
     // exist only on the machine that prepared them.
-    const { draftKey, projectKey } = readFlow();
-    const triage =
-      draftKey !== null && isTriagePrompt(getComposerDraftSnapshot(draftKey).text)
-        ? await prepareTriage(environmentId)
-        : null;
+    const triage = followsTriage ? await prepareTriage(environmentId) : null;
     const result =
-      triage?._tag === "Failure" ? triage : await openScratch({ environmentId, input: {} });
+      triage?._tag === "Failure"
+        ? triage
+        : isScratchDraft
+          ? await openScratch({ environmentId, input: {} })
+          : null;
     if (latestSwitchRef.current !== request) return false;
     latestSwitchRef.current = null;
     setSwitchingToEnvironmentId(null);
     // A project picked while this waited stands.
     if (readFlow().projectKey !== projectKey) return false;
-    if (result._tag === "Success") {
+    if (result === null || result._tag === "Success") {
       if (triage?._tag === "Success" && draftKey !== null && readFlow().draftKey === draftKey) {
         // Read now, so text typed while the machine prepared the session is kept.
         const text = getComposerDraftSnapshot(draftKey).text;
         const nextText = replaceTriagePlaybookLink(text, triage.value.prompt);
         if (nextText !== text) setComposerDraftText(draftKey, nextText);
       }
-      setProject(result.value);
+      if (result === null) selectEnvironment(environmentId);
+      else setProject(result.value);
       return true;
     }
     if (!isAtomCommandInterrupted(result)) {

@@ -4,7 +4,6 @@ import {
   isPickableProjectMember,
   isRepositoryRootProject,
   matchEnvironmentProject,
-  workspaceFolderName,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@t3tools/contracts";
@@ -107,9 +106,6 @@ export function resolveNewTaskScratchOption(input: {
     candidates[0];
   return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
 }
-
-/** A workspace root's folder name on any host OS. Empty placeholder roots and drive roots have none. */
-export { workspaceFolderName };
 
 export function resolveEnvironmentProjectMatch(
   projectsOnTarget: ReadonlyArray<EnvironmentProject>,

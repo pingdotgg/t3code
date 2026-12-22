@@ -18,6 +18,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   addPastedTextAttachment,
+  addSharedAttachmentFiles,
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
@@ -40,6 +41,7 @@ const {
   runAttachmentUploadCycle,
   uploadCacheFile,
   writeCacheFile,
+  importAttachmentFiles,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -47,9 +49,14 @@ const {
   runAttachmentUploadCycle: vi.fn(),
   uploadCacheFile: vi.fn(),
   writeCacheFile: vi.fn(async () => {}),
+  importAttachmentFiles: vi.fn(),
 }));
 
-vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
+vi.mock("app-t3uikit", () => ({
+  T3UIKit: class {
+    importAttachmentFiles = importAttachmentFiles;
+  },
+}));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
@@ -312,6 +319,28 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
   expect(draftImportsPending(toKey)).toBe(false);
   expect(readDraftAttachments(fromKey)).toHaveLength(0);
   expect(readDraftAttachments(toKey)).toHaveLength(1);
+
+  // A share still copying during the switch is held to the destination's limits, not the source's.
+  const { environmentId: noFiles } = environment("no-files", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  const shareDuringMove = async (from: EnvironmentId, to: EnvironmentId) => {
+    const copied = Promise.withResolvers<object>();
+    importAttachmentFiles.mockReturnValueOnce(copied.promise);
+    const sharing = addSharedAttachmentFiles({
+      key: `${from}:share`,
+      environmentId: from,
+      fileURLs: ["file:///notes.txt"],
+    });
+    moveDraftAttachments(`${from}:share`, `${to}:share`, to, { keepPendingImports: true });
+    copied.resolve({
+      attachments: [{ kind: "file", name: "notes.txt", path: "notes.txt", sizeBytes: 10 }],
+      failedNames: [],
+    });
+    return sharing;
+  };
+  expect(await shareDuringMove(noFiles, otherEnv)).toEqual({ addedCount: 1, warnings: [] });
+  expect(await shareDuringMove(otherEnv, noFiles)).toMatchObject({ addedCount: 0 });
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));

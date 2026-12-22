@@ -20,7 +20,7 @@ import { copyText, showAlert } from "../../ui/uikit.ts";
 
 const CLI_COMMAND = "npx t3 triage";
 
-export function nitroClientMetadata(): AuthClientPresentationMetadata {
+function nitroClientMetadata(): AuthClientPresentationMetadata {
   const build = t3Platform().getAppBuild();
   const osMajorVersion = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
   const deviceModel = build.deviceName.trim();
@@ -59,6 +59,15 @@ function showTriageFailure(message: string): void {
   });
 }
 
+export function prepareTriage(environmentId: EnvironmentId, signal?: AbortSignal) {
+  return runAtomCommand(
+    appAtomRegistry,
+    serverEnvironment.prepareTriage,
+    { environmentId, input: { client: nitroClientMetadata() } },
+    { reportFailure: false, ...(signal ? { signal } : {}) },
+  );
+}
+
 /**
  * In-app `t3 triage`, matching apps/mobile's `useStartTriage`:
  * asks the server to prepare the triage session files and source checkout, opens the scratch
@@ -83,12 +92,7 @@ export async function startTriage(environmentId: EnvironmentId): Promise<void> {
     return;
   }
 
-  const prepared = await runAtomCommand(
-    appAtomRegistry,
-    serverEnvironment.prepareTriage,
-    { environmentId, input: { client: nitroClientMetadata() } },
-    { reportFailure: false },
-  );
+  const prepared = await prepareTriage(environmentId);
   if (prepared._tag === "Failure") {
     if (!isAtomCommandInterrupted(prepared)) {
       showTriageFailure(
