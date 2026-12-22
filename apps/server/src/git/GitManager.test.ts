@@ -4519,9 +4519,22 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["push", "-u", "origin", "topic"]);
       yield* commit("late.txt");
 
-      // An explicit base equal to the current branch is refused before the push.
+      // An explicit base equal to the current branch is refused before the push, even when the
+      // branch already has an open PR into another base.
       const originTopic = yield* readOrigin("topic");
-      const toTopic = yield* makeManager({ providerScenario: { prListSequence: [[]] } });
+      const toTopic = yield* makeManager({
+        providerScenario: {
+          prListOtherwise: [
+            {
+              number: 12,
+              title: "Topic",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/12",
+              baseRefName: "main",
+              headRefName: "topic",
+            },
+          ],
+        },
+      });
       const sameBase = yield* Effect.flip(createPr(toTopic.manager, "topic"));
       expect(sameBase.message).toContain("topic is the base branch");
       expect(yield* readOrigin("topic")).toBe(originTopic);

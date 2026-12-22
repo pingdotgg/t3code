@@ -3133,7 +3133,7 @@ export const make = Effect.gen(function* () {
       requestedBase ??
       (yield* resolvePrBase(cwd, status.branch, status.upstreamRef, headContext)).baseBranch;
     if (baseBranch !== target.branchName) return;
-    if (yield* findOpenPr(cwd, headContext)) return;
+    if (yield* findOpenPr(cwd, headContext, undefined, requestedBase)) return;
     return yield* new GitManagerError({
       operation: "runStackedAction",
       cwd,
