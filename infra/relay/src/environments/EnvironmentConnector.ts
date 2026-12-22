@@ -553,6 +553,12 @@ const make = Effect.gen(function* () {
           operation: "status",
         });
       }
+      // Counts hosts that follow mint key rotations, which bounds when a rotation may switch keys.
+      yield* Effect.annotateCurrentSpan({
+        "relay.environment.server_version": decoded.descriptor.serverVersion,
+        "relay.environment.cloud_mint_key_manifests":
+          decoded.descriptor.capabilities.cloudMintKeyManifests === true,
+      });
       return {
         environmentId: link.environmentId,
         endpoint,
