@@ -17,6 +17,7 @@ import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { fileBasename } from "./path.ts";
+import { parseThreadLinkHref } from "./threadLinks.ts";
 
 // Codex citations and follow-ups are read as the chip or label the reply shows, not as syntax.
 // Drive paths keep their backslashes as the reply's renderers do, so the same paths are files.
@@ -94,6 +95,8 @@ export interface ReadAloudSpeech {
     readonly end: number;
     readonly text: string;
   }>;
+  /** Markdown ranges of bare addresses, each with the label renderers show in full. */
+  readonly addresses: ReadAloudSpeech["escapes"];
 }
 
 type Run = { text: string; sources: number[] };
@@ -203,6 +206,8 @@ export interface ReadAloudWords {
    * text, not as a file's chip, and is read as written.
    */
   readonly windowsDrivePaths?: boolean | undefined;
+  /** Origins whose thread routes the reply shows as the thread's title; see `parseThreadLinkHref`. */
+  readonly appOrigins?: ReadonlyArray<string> | undefined;
 }
 
 const EMOJI =
@@ -414,13 +419,14 @@ function speechOf(
   words: ReadAloudWords,
   prosePaths: boolean,
 ): ReadAloudSpeech {
-  const speakMath = words.math;
+  const { math: speakMath, appOrigins } = words;
   let text = "";
   const sources: number[] = [];
   const blocks: ReadAloudBlock[] = [];
   const formulas: Array<{ start: number; end: number }> = [];
   const named: Array<{ start: number; end: number }> = [];
   const escapes: Array<{ start: number; end: number; text: string }> = [];
+  const addresses: typeof escapes = [];
   // The formula's words, noting where it is when they replace what the reply shows.
   const formula = (tex: string, node: Positioned) => {
     const spoken = speakMath?.(tex);
@@ -539,10 +545,13 @@ function speechOf(
     return concat(parts);
   };
   // A file's escaped name is said decoded; each of its words is cued by the whole name as shown.
-  const sayUrl = (href: string, node: Positioned): Run => {
+  const sayUrl = (href: string, node: RootContent): Run => {
     const { file, words } = spokenUrl(href);
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
+    // A thread link shows the thread's title, not its address.
+    if (start !== undefined && end !== undefined && !parseThreadLinkHref(href, appOrigins))
+      addresses.push({ start, end, text: nodeText(node) });
     if (!file) return spread(words, node);
     const shown = start === undefined || end === undefined ? "" : markdown.slice(start, end);
     const at = shown.lastIndexOf(file, shown.search(/[?#>]|$/));
@@ -626,7 +635,7 @@ function speechOf(
       ? scanRawHtmlAnchors("html")(tree).insideAnchor
       : undefined;
   block(tree);
-  return { text, sources, blocks, formulas, named, escapes };
+  return { text, sources, blocks, formulas, named, escapes, addresses };
 }
 
 export function readAloudText(markdown: string, skipCodeBlocks: boolean, words?: ReadAloudWords) {
@@ -746,10 +755,12 @@ export function readAloudPosition(
     const source = speech.sources[index] ?? ADDED;
     return source !== ADDED && !hidden.some((range) => source >= range.start && source < range.end);
   };
-  const escapeAt = (index: number) => {
+  const rangeAt = (ranges: ReadAloudSpeech["escapes"], index: number) => {
     const source = speech.sources[index] ?? ADDED;
-    return speech.escapes.find((range) => source >= range.start && source < range.end);
+    return ranges.find((range) => source >= range.start && source < range.end);
   };
+  const escapeAt = (index: number) => rangeAt(speech.escapes, index);
+  const addressAt = (index: number) => rangeAt(speech.addresses, index);
   // An escaped name shows once, at its first spoken character.
   const shownText = (index: number) => {
     const escape = escapeAt(index);
@@ -769,7 +780,14 @@ export function readAloudPosition(
     const before: number[] = [];
     for (let index = block.spokenStart; index < block.spokenEnd; index++) {
       before.push(blockShown.length);
+      // A shortened address shows in full: its own words count what is said, later ones its label.
+      const address = addressAt(index);
+      if (address && addressAt(index - 1) !== address) blockShown += address.text;
+      if (address) continue;
       if (shownAt(index)) blockShown += shownText(index);
+      // Renderers break their text between cells and lines, said as an added comma or newline.
+      else if (speech.sources[index] === ADDED && /[,\n]/.test(speech.text.charAt(index)))
+        blockShown += "\n";
     }
     shownBefore = before;
   }
@@ -779,7 +797,9 @@ export function readAloudPosition(
     const escape = escapeAt(start);
     while (escape && start > block.spokenStart && escapeAt(start - 1) === escape) start--;
     const text = shown(start, end);
-    const before = blockShown.slice(0, shownBefore[start - block.spokenStart]);
+    let said = start;
+    while (addressAt(said) && addressAt(said - 1) === addressAt(said)) said--;
+    const before = blockShown.slice(0, shownBefore[said - block.spokenStart]) + shown(said, start);
     return text ? { text, occurrence: occurrences(before, text) } : undefined;
   };
   // The block's outermost words with shown text, past any formula at either end. A mark the reply
