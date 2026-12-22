@@ -46,6 +46,7 @@ export class AgentsMcpToolsRequestError extends Schema.TaggedError<AgentsMcpTool
       "mcpSignOut",
       "removeMcpServer",
       "setAgentMcpServerOff",
+      "setMcpServerEager",
       "revokeToolApprovals",
     ]),
     server: Schema.optional(Schema.String),
@@ -126,6 +127,8 @@ export interface AgentsMcpToolsApi {
   ) => Effect.Effect<void, McpToolsError>;
   /** Turns an agent's own server off for agents in T3 Code. */
   readonly setAgentMcpServerOff: (name: string, off: boolean) => Effect.Effect<void, McpToolsError>;
+  /** Starts a command server with every Claude session instead of on its first use. */
+  readonly setMcpServerEager: (name: string, eager: boolean) => Effect.Effect<void, McpToolsError>;
   /** Turns an agent's own server back on, on servers with or without per-server updates. */
   readonly turnAgentMcpServerOn: (name: string) => Effect.Effect<void, McpToolsError>;
   /** Forgets "Always allow in this project" answers for T3 Code's own tools. */
@@ -240,6 +243,14 @@ export const make = Effect.gen(function* () {
         );
       },
     ),
+    setMcpServerEager: Effect.fn("SettingsAgentsApi.setMcpServerEager")(function* (name, eager) {
+      const client = yield* getClient;
+      yield* serverConfig.saved(
+        client[WS_METHODS.serverUpdateSettings]({
+          patch: { setMcpServerEager: { name, eager } },
+        }).pipe(Effect.mapError(fail("setMcpServerEager", name))),
+      );
+    }),
     turnAgentMcpServerOn: Effect.fn("SettingsAgentsApi.turnAgentMcpServerOn")(function* (name) {
       const client = yield* getClient;
       const patch = agentMcpServerOnPatch(yield* Effect.option(serverConfig.current), name);
