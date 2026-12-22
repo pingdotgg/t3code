@@ -66,6 +66,32 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
 const JSDOC_DECLARATION = /^[ \t]*\*[ \t]+(?:import|export)\b[ \t]*[{*"'\w]/gm;
 const MODULE_CANDIDATE = /\b(?:(?:import|from)\s*(?=["'/])|(?:import|require)\s*(?=[(/]))/g;
 
+function isTrivia(type: string) {
+  return type === "WhiteSpace" || type === "LineTerminatorSequence" || type.endsWith("Comment");
+}
+
+// A JS tokenizer sees TSX generic arrows as unclosed tags. Look only up to the next
+// angle bracket and mask one character so offsets still refer to the original paths.
+function maskTypeParameter(head: string) {
+  let sawName = false;
+  let constraint = false;
+  for (const { type, value } of jsTokens(head.slice(1))) {
+    if (isTrivia(type)) continue;
+    if (!sawName) {
+      if (type !== "IdentifierName") break;
+      sawName = value !== "const";
+      continue;
+    }
+    if (value === "extends") {
+      constraint = true;
+      continue;
+    }
+    const generic = constraint ? value !== "=" && value !== "/" : value === "," || value === "=";
+    return generic ? " " + head.slice(1) : head;
+  }
+  return head;
+}
+
 function* moduleSpecifiers(hunk: string, path: string) {
   // Most hunks have no imports, and in large ones they usually end near the top.
   if (!hunk.includes("from") && !hunk.includes("import") && !hunk.includes("require")) return;
@@ -75,9 +101,10 @@ function* moduleSpecifiers(hunk: string, path: string) {
   if (lastCandidate < 0) return;
 
   const jsx = /\.[jt]sx$/.test(path);
-  // A JS tokenizer reads TSX generic arrows like <T,>(x: T) => x as unclosed tags.
-  // Mask only the opening angle so string offsets still refer to the original paths.
-  const code = jsx ? source.replace(/<(?=[\w$]+(?:,|\s+extends\s))/g, " ") : source;
+  const code = path.endsWith(".tsx")
+    ? source.slice(0, lastCandidate).replace(/<[^<>]+/g, maskTypeParameter) +
+      source.slice(lastCandidate)
+    : source;
   let offset = 0;
   let member = false;
   let keyword = "";
@@ -85,15 +112,7 @@ function* moduleSpecifiers(hunk: string, path: string) {
   for (const token of jsTokens(code, { jsx })) {
     if (offset > lastCandidate && !keyword) break;
     offset += token.value.length;
-    if (
-      token.type === "WhiteSpace" ||
-      token.type === "LineTerminatorSequence" ||
-      token.type === "SingleLineComment" ||
-      token.type === "MultiLineComment" ||
-      token.type === "HashbangComment"
-    ) {
-      continue;
-    }
+    if (isTrivia(token.type)) continue;
 
     const { value } = token;
     if (!inCall && value === "(" && (keyword === "require" || keyword === "import")) {
