@@ -623,59 +623,45 @@ export function isDroppableRoutineOtlpRecord(record: OtlpTraceRecord): boolean {
   );
 }
 
-class LocalFileSpan implements Tracer.Span {
-  readonly _tag = "Span";
-  readonly name: string;
-  readonly spanId: string;
-  readonly traceId: string;
-  readonly parent: Option.Option<Tracer.AnySpan>;
-  readonly annotations: Tracer.Span["annotations"];
-  readonly links: Array<Tracer.SpanLink>;
-  readonly sampled: boolean;
-  readonly kind: Tracer.SpanKind;
-
-  status: Tracer.SpanStatus;
-  attributes: Map<string, unknown>;
-  events: Array<[name: string, startTime: bigint, attributes: Record<string, unknown>]>;
-  private readonly delegate: Tracer.Span;
+class LocalFileSpan extends Tracer.NativeSpan {
+  private readonly delegate: Tracer.Span | undefined;
   private readonly sampleRoutineSpans: boolean;
   private readonly push: (record: EffectTraceRecord) => void;
 
   constructor(
     options: Parameters<Tracer.Tracer["span"]>[0],
-    delegate: Tracer.Span,
+    delegate: Tracer.Span | undefined,
     push: (record: EffectTraceRecord) => void,
     sampleRoutineSpans: boolean,
   ) {
+    super({
+      name: delegate?.name ?? options.name,
+      parent: options.parent,
+      annotations: options.annotations,
+      links: [...options.links],
+      startTime: options.startTime,
+      kind: delegate?.kind ?? options.kind,
+      sampled: delegate?.sampled ?? options.sampled,
+    });
     this.delegate = delegate;
     this.sampleRoutineSpans = sampleRoutineSpans;
     this.push = push;
-    this.name = delegate.name;
-    this.spanId = delegate.spanId;
-    this.traceId = delegate.traceId;
-    this.parent = options.parent;
-    this.annotations = options.annotations;
-    this.links = [...options.links];
-    this.sampled = delegate.sampled;
-    this.kind = delegate.kind;
-    this.status = {
-      _tag: "Started",
-      startTime: options.startTime,
-    };
-    this.attributes = new Map();
-    this.events = [];
   }
 
-  end(endTime: bigint, exit: Exit.Exit<unknown, unknown>): void {
+  override get spanId() {
+    return this.delegate?.spanId ?? super.spanId;
+  }
+
+  override get traceId() {
+    return this.delegate?.traceId ?? super.traceId;
+  }
+
+  override end(endTime: bigint, exit: Exit.Exit<unknown, unknown>): void {
+    if (this.status._tag === "Ended") return;
     // Cached lookup fibers retain parent spans. Traces need success status, not result payloads.
     const traceExit = ExitRuntime.isSuccess(exit) ? ExitRuntime.void : exit;
-    this.status = {
-      _tag: "Ended",
-      startTime: this.status.startTime,
-      endTime,
-      exit: traceExit,
-    };
-    this.delegate.end(endTime, redactExitCredentials(traceExit));
+    super.end(endTime, traceExit);
+    this.delegate?.end(endTime, redactExitCredentials(traceExit));
 
     if (this.sampled && !(this.sampleRoutineSpans && this.isDroppableRoutine(endTime, traceExit))) {
       this.push(spanToTraceRecord(this));
@@ -694,28 +680,28 @@ class LocalFileSpan implements Tracer.Span {
     );
   }
 
-  attribute(key: string, value: unknown): void {
+  override attribute(key: string, value: unknown): void {
     const recorded =
       (key === "url.full" || key === "url.query") && typeof value === "string"
         ? redactUrlCredentials(value)
         : value;
-    this.attributes.set(key, recorded);
-    this.delegate.attribute(key, recorded);
+    super.attribute(key, recorded);
+    this.delegate?.attribute(key, recorded);
   }
 
-  event(name: string, startTime: bigint, attributes?: Record<string, unknown>): void {
+  override event(name: string, startTime: bigint, attributes?: Record<string, unknown>): void {
     const cause = attributes?.["effect.cause"];
     const nextAttributes =
       typeof cause === "string"
         ? { ...attributes, "effect.cause": redactUrlCredentials(cause) }
         : (attributes ?? {});
-    this.events.push([name, startTime, nextAttributes]);
-    this.delegate.event(name, startTime, nextAttributes);
+    super.event(name, startTime, nextAttributes);
+    this.delegate?.event(name, startTime, nextAttributes);
   }
 
-  addLinks(links: ReadonlyArray<Tracer.SpanLink>): void {
-    this.links.push(...links);
-    this.delegate.addLinks(links);
+  override addLinks(links: ReadonlyArray<Tracer.SpanLink>): void {
+    super.addLinks(links);
+    this.delegate?.addLinks(links);
   }
 }
 
@@ -732,22 +718,17 @@ export const makeLocalFileTracer = Effect.fn("makeLocalFileTracer")(function* (
       ...(options.onFlush ? { onFlush: options.onFlush } : {}),
     }));
 
-  const delegate =
-    options.delegate ??
-    Tracer.make({
-      span: (spanOptions) => new Tracer.NativeSpan(spanOptions),
-    });
-
+  const delegate = options.delegate;
   return Tracer.make({
     span(spanOptions) {
       return new LocalFileSpan(
         spanOptions,
-        delegate.span(spanOptions),
+        delegate?.span(spanOptions),
         sink.push,
         options.sampleRoutineSpans === true,
       );
     },
-    ...(delegate.context ? { context: delegate.context } : {}),
+    ...(delegate?.context ? { context: delegate.context } : {}),
   });
 });
 
