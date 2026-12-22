@@ -50,7 +50,7 @@ import {
   trimMessageText,
 } from "@t3tools/shared/model";
 import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
-import { isSubstantiveReply, isThinReply } from "@t3tools/shared/turnFoldReplies";
+import { isPendingWorkNote, isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
 import { type SelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
@@ -4356,8 +4356,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           } else if (action === "finalize_substantive_reply") {
             const reply = lastAssistantReply(context);
             if (reply === null || !isSubstantiveReply(reply)) return;
-            if (isThinReply(reply.text.trim())) {
-              // Likely a progress note: end its message without marking it an answer.
+            if (isPendingWorkNote(reply.text)) {
+              // End its message without marking it an answer.
               yield* closeTextStreams(context);
             } else {
               yield* finalizePreSteerReply(context, reply);

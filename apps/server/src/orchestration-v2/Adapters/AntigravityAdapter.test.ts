@@ -2459,7 +2459,22 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
-    it.effect("keeps a long reply final when a background wakeup runs tools before replying", () =>
+    it.effect.each([
+      {
+        label: "long reply",
+        analysis: `## Codec tradeoffs\n\n${"AV1 keeps screen text sharp at the lowest bitrate. ".repeat(12)}`,
+      },
+      {
+        label: "concise answer",
+        analysis:
+          "Use AV1 for this recording. It keeps small text sharp at a lower bitrate than H.264, and every target device supports hardware decoding.",
+      },
+      {
+        label: "concise answer that mentions the running command",
+        analysis:
+          "Use AV1 for this recording. It keeps small text sharp at a lower bitrate than H.264. The encode is still running in the background.",
+      },
+    ])("keeps a $label final when a background wakeup runs tools before replying", ({ analysis }) =>
       Effect.gen(function* () {
         const encode = {
           toolCallId: "call_encode",
@@ -2477,7 +2492,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             { output: "ok", exit_code: 0 },
           );
         const narration = `The log has the encode's result. ${"Reading it and its size tells whether every frame was written. ".repeat(3)}`;
-        const analysis = `## Codec tradeoffs\n\n${"AV1 keeps screen text sharp at the lowest bitrate. ".repeat(12)}`;
         const agy = yield* openRunningCommand(
           {},
           {

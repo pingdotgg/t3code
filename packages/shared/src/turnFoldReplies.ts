@@ -71,11 +71,29 @@ function isShortInterimNarration(text: string): boolean {
 }
 
 /** A short sign-off with no headings, code, tables, or real list. */
-export function isThinReply(text: string): boolean {
+function isThinReply(text: string): boolean {
   return (
     text.length <= 260 &&
     !RICH_STRUCTURE_RE.test(text) &&
     (text.match(LIST_ITEM_RE)?.length ?? 0) < 2
+  );
+}
+
+const EDIT_REPORT_START_RE =
+  /^(?:i(?:['’]ve| have)? )?(?:now )?(?:added|adjusted|applied|bumped|changed|configured|converted|corrected|created|deleted|disabled|dropped|edited|enabled|enforced|extracted|fixed|implemented|made|migrated|moved|patched|refactored|removed|renamed|replaced|restricted|reverted|simplified|swapped|switched|tightened|updated|wired|wrote)\b/i;
+// The pending work must close the note; a dot inside a file name does not end the sentence.
+const PENDING_WORK_END_RE =
+  /\b(?:waiting (?:for|on)|still (?:running|in progress)|(?:in|to) the background)\b(?:[^.!?\n]|\.(?=\S))*[.!]?$/i;
+
+/**
+ * A short note that reports an edit and ends on work still pending, such as "Updated both files.
+ * Waiting for the tests." Both are required: a concise answer may also mention a running job.
+ * English only.
+ */
+export function isPendingWorkNote(text: string): boolean {
+  const trimmed = text.trim();
+  return (
+    isThinReply(trimmed) && EDIT_REPORT_START_RE.test(trimmed) && PENDING_WORK_END_RE.test(trimmed)
   );
 }
 
