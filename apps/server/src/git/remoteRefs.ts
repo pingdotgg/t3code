@@ -55,15 +55,11 @@ export function extractBranchNameFromRemoteRef(
     return "";
   }
 
-  const remoteNames = options?.remoteName ? [options.remoteName] : (options?.remoteNames ?? []);
-  // A remote's own name can start with "refs/remotes/"; that is not a prefix to strip.
-  const startsWithRemoteName = remoteNames.some(
-    (name) => name.startsWith("refs/remotes/") && normalized.startsWith(`${name}/`),
-  );
-  if (normalized.startsWith("refs/remotes/") && !startsWithRemoteName) {
+  if (normalized.startsWith("refs/remotes/")) {
     return extractBranchNameFromRemoteRef(normalized.slice("refs/remotes/".length), options);
   }
 
+  const remoteNames = options?.remoteName ? [options.remoteName] : (options?.remoteNames ?? []);
   const parsedRemoteRef = parseRemoteRefWithRemoteNames(normalized, remoteNames);
   if (parsedRemoteRef) {
     return parsedRemoteRef.branchName;
