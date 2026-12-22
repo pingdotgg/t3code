@@ -131,8 +131,9 @@ export interface GitLocalStatusOptions {
   /** Guards that act on a clean tree must not use the relaxed drive-mount check. */
   readonly fullStatCheck?: boolean;
   /**
-   * Receives config entries holding every `HOSTING_CONFIG_KEYS` match, in order, read before status.
-   * Not called when that read fails or `GIT_CONFIG` redirects plain `git config`.
+   * Receives config entries holding every `HOSTING_CONFIG_KEYS` match, in order, as status ends.
+   * Called only when they came with status's own config read and the repository's config files
+   * have not changed since.
    */
   readonly onHostingConfig?: (entries: ReadonlyArray<GitConfigEntry>) => void;
 }

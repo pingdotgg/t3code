@@ -379,13 +379,6 @@ interface SharedPrLookupGitReads {
   readonly remoteUrls: Map<string, RememberedPrLookupValue>;
 }
 
-/** Config that a local status read together with its own settings. */
-interface HostingConfigRead {
-  readonly epoch: number;
-  readonly readAtMs: number;
-  readonly entries: ReadonlyArray<GitVcsDriver.GitConfigEntry>;
-}
-
 const prLookupGitReads = Context.Reference<SharedPrLookupGitReads | null>(
   "t3/GitManager/prLookupGitReads",
   { defaultValue: () => null },
@@ -1635,22 +1628,20 @@ export const make = Effect.gen(function* () {
     cwd: string,
     includeBranchChanges: boolean,
   ) {
-    const epoch = prLookupEpoch(cwd);
-    const readAtMs = yield* Clock.currentTimeMillis;
-    let hostingConfig: HostingConfigRead | undefined;
+    let hostingConfig: ReadonlyArray<GitVcsDriver.GitConfigEntry> | undefined;
     const details = yield* gitCore
       .statusDetailsLocal(cwd, {
         includeDivergence: false,
         includeBranchChanges,
         onHostingConfig: (entries) => {
-          hostingConfig = { epoch, readAtMs, entries };
+          hostingConfig = entries;
         },
       })
       .pipe(
         Effect.catchIf(isNotGitRepositoryError, () => Effect.succeed(nonRepositoryStatusDetails)),
       );
     const hostingProvider = details.hasOriginRemote
-      ? yield* resolveHostingProviderForLocalStatus(cwd, details, hostingConfig)
+      ? yield* resolveHostingProviderForLocalStatus(cwd, details.branch, hostingConfig)
       : null;
 
     return {
@@ -2173,8 +2164,8 @@ export const make = Effect.gen(function* () {
   });
   const resolveHostingProviderForLocalStatus = (
     cwd: string,
-    { branch, upstreamRef }: Pick<GitVcsDriver.GitStatusDetails, "branch" | "upstreamRef">,
-    statusRead: HostingConfigRead | undefined,
+    branch: string | null,
+    statusEntries: ReadonlyArray<GitVcsDriver.GitConfigEntry> | undefined,
   ) =>
     Effect.suspend(() => {
       const reads: SharedPrLookupGitReads = {
@@ -2186,27 +2177,9 @@ export const make = Effect.gen(function* () {
         configValues: new Map(),
         remoteUrls: new Map(),
       };
-      const branchRemoteIn = (entries: HostingConfigRead["entries"]) =>
-        trimAsciiWhitespace(
-          entries.findLast(([key]) => key === `branch.${branch}.remote`)?.[1] ?? "",
-        );
-      // The checkout can move to a branch configured after the config was read. The upstream that
-      // status saw then belongs to a remote this read does not name.
-      const matchesUpstream = ({ entries }: HostingConfigRead) => {
-        if (branch === null || upstreamRef === null) return true;
-        const remote = branchRemoteIn(entries);
-        return remote !== "" && upstreamRef.startsWith(`${remote}/`);
-      };
       const readHostingConfig = Effect.gen(function* () {
         const readAtMs = yield* Clock.currentTimeMillis;
-        if (
-          statusRead !== undefined &&
-          statusRead.epoch === reads.epoch &&
-          readAtMs - statusRead.readAtMs < Duration.toMillis(LOCAL_STATUS_GIT_READS_HANDOFF_TTL) &&
-          matchesUpstream(statusRead)
-        ) {
-          return statusRead;
-        }
+        if (statusEntries !== undefined) return { readAtMs, entries: statusEntries };
         if (branch === null) return null;
         const result = yield* gitCore
           .execute({
@@ -2225,9 +2198,11 @@ export const make = Effect.gen(function* () {
         const read = yield* readHostingConfig;
         if (read === null) return;
         const { readAtMs, entries } = read;
-        const remote = branch === null ? "" : branchRemoteIn(entries);
+        let remote = "";
         if (branch !== null) {
-          reads.configValues.set(`branch.${branch}.remote`, { readAtMs, value: remote || null });
+          const branchKey = `branch.${branch}.remote`;
+          remote = trimAsciiWhitespace(entries.findLast(([key]) => key === branchKey)?.[1] ?? "");
+          reads.configValues.set(branchKey, { readAtMs, value: remote || null });
         }
         for (const name of new Set([remote || "origin", "origin"])) {
           const urlKey = `remote.${name}.url`;

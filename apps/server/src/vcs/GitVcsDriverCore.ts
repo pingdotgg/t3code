@@ -4945,7 +4945,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       configEnv[key] = undefined;
       configRedirected = true;
     }
-    let readsHostingConfig = !configRedirected && options?.onHostingConfig !== undefined;
+    // Only a checkout known to have a remote reads the hosting keys, so others keep the short read.
+    const hostingPaths =
+      configRedirected || options?.onHostingConfig === undefined
+        ? null
+        : Option.getOrNull(
+            yield* Cache.getSuccess(repositoryPathsCache, normalizeRepositoryPathsCacheKey(cwd)),
+          );
+    const hostingConfigStamp = () => {
+      if (hostingPaths === null || hostingPaths.gitDir === null) return null;
+      const worktreeConfig = path.join(hostingPaths.gitDir, "config.worktree");
+      try {
+        return [
+          indexFileStamp(path.join(hostingPaths.gitCommonDir, "config")).key,
+          NodeFS.existsSync(worktreeConfig) ? indexFileStamp(worktreeConfig).key : "",
+        ].join("\n");
+      } catch {
+        return null;
+      }
+    };
+    const hostingStamp =
+      hostingPaths !== null &&
+      Option.getOrElse(
+        yield* Cache.getSuccess(primaryRemoteExistsCache, hostingPaths.gitCommonDir),
+        () => false,
+      )
+        ? hostingConfigStamp()
+        : null;
+    let readsHostingConfig = hostingStamp !== null;
     const readConfig = Effect.suspend(() =>
       executeGit(
         "GitVcsDriver.statusDetails.config",
@@ -4995,7 +5022,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       configResult !== null && (configResult.exitCode === 0 || configResult.exitCode === 1);
     const config = configResult?.exitCode === 0 ? configResult.stdout : "";
     const configEntries = GitVcsDriver.parseConfigEntries(config);
-    if (configLookupOk && readsHostingConfig) options?.onHostingConfig?.(configEntries);
     // The last value of a key wins, as with `git config --get`. A valueless key reads as null and
     // an explicitly empty one as "", which Git treats as false.
     const configValues = new Map(
@@ -5523,6 +5549,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       files.push({ path: filePath, insertions: 0, deletions: 0 });
     }
     files.sort((a, b) => a.path.localeCompare(b.path));
+
+    // The config was read before the checkout, so an edit since then makes it unusable here.
+    if (
+      configLookupOk &&
+      readsHostingConfig &&
+      repositoryPaths?.gitCommonDir === hostingPaths?.gitCommonDir &&
+      repositoryPaths?.gitDir === hostingPaths?.gitDir &&
+      hostingConfigStamp() === hostingStamp
+    ) {
+      options?.onHostingConfig?.(configEntries);
+    }
 
     return {
       isRepo: true,

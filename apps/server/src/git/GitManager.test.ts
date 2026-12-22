@@ -1031,34 +1031,29 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(yield* host).toBe("github");
       yield* runGit(repoDir, ["checkout", "feature/Host"]);
 
-      // Runs `edit` after status read the config and before it reads the checkout.
-      const hostAfter = Effect.fnUntraced(function* <E, R>(
-        edit: (current: typeof manager) => Effect.Effect<unknown, E, R>,
-      ) {
+      // Runs git after status read the config and before it reads the checkout, as a terminal can.
+      const hostAfter = Effect.fnUntraced(function* (...args: string[]) {
+        let gated = false;
         const gate = {
-          matches: (args: ReadonlyArray<string>) =>
-            args[0] === "config" && args.some((arg) => arg.includes("showuntrackedfiles")),
+          matches: (spawned: ReadonlyArray<string>) =>
+            gated && spawned.some((arg) => arg.includes("showuntrackedfiles")),
           reached: yield* Deferred.make<void>(),
           release: yield* Deferred.make<void>(),
         };
-        const { manager: gated } = yield* makeManager({ gitSpawnGate: gate });
-        const inFlight = yield* Effect.forkChild(gated.localStatus({ cwd: repoDir }));
+        const { manager: current } = yield* makeManager({ gitSpawnGate: gate });
+        yield* current.localStatus({ cwd: repoDir });
+        yield* current.invalidateLocalStatus(repoDir);
+        gated = true;
+        const inFlight = yield* Effect.forkChild(current.localStatus({ cwd: repoDir }));
         yield* Deferred.await(gate.reached);
-        yield* edit(gated);
+        yield* runGit(repoDir, args);
         yield* Deferred.succeed(gate.release, undefined);
         return (yield* Fiber.join(inFlight)).sourceControlProvider?.kind;
       });
       yield* runGit(repoDir, ["update-ref", "refs/remotes/Fork.One/topic", "HEAD"]);
-      expect(yield* hostAfter(() => runGit(repoDir, ["switch", "--track", "Fork.One/topic"]))).toBe(
-        "gitlab",
-      );
+      expect(yield* hostAfter("switch", "--track", "Fork.One/topic")).toBe("gitlab");
       expect(
-        yield* hostAfter((current) =>
-          Effect.andThen(
-            runGit(repoDir, ["remote", "set-url", "Fork.One", "https://bitbucket.org/acme/app"]),
-            current.invalidateStatus(repoDir),
-          ),
-        ),
+        yield* hostAfter("remote", "set-url", "Fork.One", "https://bitbucket.org/acme/app"),
       ).toBe("bitbucket");
     }),
   );
