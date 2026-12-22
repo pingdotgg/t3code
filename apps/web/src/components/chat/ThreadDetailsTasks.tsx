@@ -6,6 +6,7 @@ import { useState } from "react";
 import { cn } from "../../lib/utils";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { type TaskListPlan } from "../../session-logic";
+import { textDirection } from "~/textDirection";
 import { Button } from "../ui/button";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 
@@ -88,6 +89,7 @@ export function ThreadDetailsTasks({ plan }: { readonly plan: TaskListPlan }) {
               )}
             </span>
             <span
+              dir={textDirection(step.text)}
               className={cn(
                 "min-w-0 flex-1 wrap-anywhere",
                 step.status === "completed"
