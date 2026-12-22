@@ -1,9 +1,14 @@
 import {
   isCompactionCommandMessage,
+  type RunId,
   type ThreadGuestMessage,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
-import { LIVE_ACTIVITY_ROW_ID, type ThreadFeedEntry } from "../../lib/threadActivity";
+import {
+  isAsyncFeedMessage,
+  LIVE_ACTIVITY_ROW_ID,
+  type ThreadFeedEntry,
+} from "../../lib/threadActivity";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { threadHasCaughtUpTo } from "@t3tools/client-runtime/state/threads";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
@@ -110,6 +115,24 @@ export function createThreadFeedGrouping() {
       return row;
     });
   };
+}
+
+/** Each run's last answer, which carries the reply actions. */
+export function terminalAssistantMessageIds(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+): ReadonlySet<string> {
+  const lastAnswers = new Map<RunId, string>();
+  for (const entry of feed) {
+    if (
+      entry.type === "message" &&
+      entry.message.role === "assistant" &&
+      entry.message.runId &&
+      !isAsyncFeedMessage(entry.message)
+    ) {
+      lastAnswers.set(entry.message.runId, entry.message.id);
+    }
+  }
+  return new Set(lastAnswers.values());
 }
 
 /** Waiting guest messages go after the transcript, oldest first. */
