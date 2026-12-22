@@ -40,7 +40,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -85,15 +84,11 @@ import {
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 
-const layer = EventSink.layer.pipe(
-  Layer.provideMerge(
-    Layer.merge(
-      EventStore.layer,
-      ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
-    ),
-  ),
-  Layer.provide(SqlitePersistence.layerMemory),
+const sinkWithStores = EventSink.layer.pipe(
+  Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
+  Layer.provide(NodeCrypto.layerDigest),
 );
+const layer = sinkWithStores.pipe(Layer.provide(SqlitePersistence.layerMemory));
 
 it.effect("rejects a planned fork whose source was deleted before it committed", () =>
   Effect.gen(function* () {
@@ -635,90 +630,64 @@ describe("EventSinkV2 batching and isolation", () => {
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
-  it.effect(
-    "commits each tool transition once and preserves its ordered live and replay events",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
+  const fileSink = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const db = yield* fs.makeTempFileScoped({ suffix: ".sqlite" });
+    return {
+      fileLayer: sinkWithStores.pipe(Layer.provideMerge(SqlitePersistence.layerFromPath(db))),
+      readWal: fs.readFile(`${db}-wal`),
+    };
+  });
+
+  it.effect("commits each tool transition once in live and replay order", () =>
+    Effect.gen(function* () {
+      const { fileLayer, readWal } = yield* fileSink;
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
         const now = yield* DateTime.now;
-        const thread = makeThread(ThreadId.make("thread:paired"), now);
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "tool-commits-" });
-        const measure = (paired: boolean) => {
-          const db = path.join(dir, paired ? "paired.sqlite" : "separate.sqlite");
-          const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
-            Layer.provide(NodeCrypto.layerDigest),
-            Layer.provideMerge(SqlitePersistence.layerFromPath(db)),
-          );
-          return Effect.gen(function* () {
-            const sink = yield* EventSink.EventSinkV2;
-            const projections = yield* ProjectionStore.ProjectionStoreV2;
-            const sql = yield* SqlClient.SqlClient;
-            const [created] = yield* sink.write({
-              events: [threadCreatedEvent("created", thread)],
-            });
-            yield* sql`PRAGMA wal_autocheckpoint = 0`;
-            yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
-            const afterSequence = created!.sequence;
-            const count = 8;
-            const read = sink
-              .stream({ threadId: thread.id, afterSequence })
-              .pipe(Stream.take(count * 4), Stream.runCollect);
-            const live = yield* read.pipe(Effect.forkScoped({ startImmediately: true }));
-            const stored = [];
-            for (let i = 0; i < count; i++) {
-              const nodeId = NodeId.make(`node:${i}`);
-              for (const status of ["running", "completed"] as const) {
-                const node = nodeUpdatedEvent(
-                  `node:${i}:${status}`,
-                  makeNode(thread.id, nodeId, now, { kind: "tool_call", status }),
-                );
-                const item = turnItemUpdatedEvent(
-                  `item:${i}:${status}`,
-                  makeDynamicToolItem(thread.id, TurnItemId.make(`tool:${i}`), now, {
-                    nodeId,
-                    status,
-                  }),
-                );
-                if (paired) {
-                  stored.push(
-                    ...(yield* sink.write({ events: [node, item], skipUnchangedNode: true })),
-                  );
-                } else {
-                  stored.push(...(yield* sink.write({ events: [node], skipUnchangedNode: true })));
-                  stored.push(...(yield* sink.write({ events: [item] })));
-                }
-              }
-            }
-            const bytes = yield* fs.readFile(`${db}-wal`);
-            const wal = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-            // SQLite records the new database size only on a transaction's last frame.
-            const headerBytes = 32;
-            const frameHeaderBytes = 24;
-            const pageBytes = wal.getUint32(8);
-            const frameSize = frameHeaderBytes + pageBytes;
-            const frames = (wal.byteLength - headerBytes) / frameSize;
-            assert.isTrue(Number.isInteger(frames));
-            let commits = 0;
-            for (let offset = headerBytes; offset < wal.byteLength; offset += frameSize) {
-              if (wal.getUint32(offset + 4) !== 0) commits++;
-            }
-            assert.equal(commits, count * (paired ? 2 : 4));
-            assert.deepEqual(yield* Fiber.join(live), stored);
-            assert.deepEqual(yield* read, stored);
-            const projection = yield* projections.getThreadRecords(thread.id, [
-              "nodes",
-              "turnItems",
-            ]);
-            return { frames, stored, projection };
-          }).pipe(Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))));
-        };
-        const separate = yield* measure(false);
-        const paired = yield* measure(true);
-        assert.isBelow(paired.frames, separate.frames);
-        assert.deepEqual(paired.stored, separate.stored);
-        assert.deepEqual(paired.projection, separate.projection);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        const threadId = ThreadId.make("paired");
+        const nodeId = NodeId.make("node");
+        const itemId = TurnItemId.make("tool");
+        const created = threadCreatedEvent("created", makeThread(threadId, now));
+        const [start] = yield* sink.write({ events: [created] });
+        yield* sql`PRAGMA wal_autocheckpoint = 0`;
+        yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+        const stream = sink.stream({ threadId, afterSequence: start!.sequence });
+        const read = stream.pipe(Stream.take(4), Stream.runCollect);
+        const live = yield* read.pipe(Effect.forkScoped({ startImmediately: true }));
+        const expected = [];
+        let sequence = start!.sequence;
+        for (const status of ["running", "completed"] as const) {
+          const node = makeNode(threadId, nodeId, now, { kind: "tool_call", status });
+          const item = makeDynamicToolItem(threadId, itemId, now, { nodeId, status });
+          const events = [
+            nodeUpdatedEvent(`node:${status}`, node),
+            turnItemUpdatedEvent(`item:${status}`, item),
+          ];
+          const pair = events.map((event) => ({ sequence: ++sequence, commandId: null, event }));
+          assert.deepEqual(yield* sink.write({ events, skipUnchangedNode: true }), pair);
+          expected.push(...pair);
+          const records = yield* projections.getThreadRecords(threadId, ["nodes", "turnItems"]);
+          assert.deepEqual(records.nodes, [node]);
+          assert.deepEqual(records.turnItems, [item]);
+        }
+        const bytes = yield* readWal;
+        const wal = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        // SQLite records the new database size only on a transaction's last frame.
+        const headerBytes = 32;
+        const frameSize = 24 + wal.getUint32(8);
+        assert.equal((wal.byteLength - headerBytes) % frameSize, 0);
+        let commits = 0;
+        for (let offset = headerBytes; offset < wal.byteLength; offset += frameSize) {
+          if (wal.getUint32(offset + 4) !== 0) commits++;
+        }
+        assert.equal(commits, 2);
+        assert.deepEqual(yield* Fiber.join(live), expected);
+        assert.deepEqual(yield* read, expected);
+      }).pipe(Effect.provide(fileLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
@@ -747,14 +716,7 @@ describe("EventSinkV2 batching and isolation", () => {
           (spy) => Effect.sync(() => spy.mockRestore()),
         );
 
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "progress-retry-" });
-        const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
-          Layer.provide(NodeCrypto.layerDigest),
-          Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(dir, "statev2.sqlite"))),
-        );
-
+        const { fileLayer } = yield* fileSink;
         yield* Effect.gen(function* () {
           const sink = yield* EventSink.EventSinkV2;
           const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -845,7 +807,7 @@ describe("EventSinkV2 batching and isolation", () => {
               WHERE projection_name = 'thread-projections'`,
             [{ last_sequence: before + 1 }],
           );
-        }).pipe(Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))));
+        }).pipe(Effect.provide(fileLayer));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
