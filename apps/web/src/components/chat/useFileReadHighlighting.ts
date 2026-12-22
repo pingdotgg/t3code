@@ -104,7 +104,7 @@ export function useFileReadHighlighting(excerpt: FileReadExcerpt) {
     for (const chunk of root.querySelectorAll("[data-file-read-chunk-end]")) {
       observer.observe(chunk);
     }
-    void getSyntaxHighlighterPromise(language)
+    void getSyntaxHighlighterPromise()
       .then((highlighter) => {
         if (stopped) return;
         tokenizer = highlighter.createStreamTokenizer({
