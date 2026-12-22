@@ -50,6 +50,7 @@ const PATH_PATTERN = new RegExp(
   String.raw`${TOKEN_START}(?:(?:[A-Za-z]:|${FIRST_SEGMENT})?(?:[/\\]${PATH_CHAR}+)+(?:(?<!\.)|(?<=[/\\]\.{1,2}))|${FIRST_SEGMENT}\.\p{L}[${WORD}]*(?=:\d|\(\d+[,:)]|[,:]?(?: on)? line \d))${LINE_AND_COLUMN}`,
   "gu",
 );
+const LEADING_ROUTE_PART = new RegExp(String.raw`^${ROUTE_PART}`, "u");
 const QUOTED_PATTERN = new RegExp(
   String.raw`(?<![${WORD}])(["'\x60])((?:(?!\1).)*?(?:[/\\](?:(?!\1).)*|\.\p{L}[${WORD}]*${LINE_AND_COLUMN}))\1(?![${WORD}])`,
   "gu",
@@ -89,7 +90,12 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     if (/[ ,']/u.test(path) || !/[/\\]/u.test(path)) addPath(path, index + 1);
   for (const { 0: path, index } of line.matchAll(SPACED_PATTERN))
     if (path.includes(" ")) addPath(path, index);
-  for (const { 0: path, index } of line.matchAll(PATH_PATTERN)) addPath(path, index);
+  for (const { 0: path, index } of line.matchAll(PATH_PATTERN)) {
+    addPath(path, index);
+    // The brackets may be a tag before the path, as in `[ERROR]src/a.ts`, so offer both.
+    const tag = LEADING_ROUTE_PART.exec(path)?.[0].length ?? 0;
+    if (tag > 0) addPath(path.slice(tag), index + tag);
+  }
   return links;
 }
 
