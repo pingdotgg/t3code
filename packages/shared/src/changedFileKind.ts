@@ -70,9 +70,11 @@ const MOCK_DIRS = new Set([
 ]);
 
 const TEST_NAME =
-  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.cy\.[cm]?[jt]sx?$|_(tests?|spec)\.[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$)/i;
-// Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not.
-const CLASS_TEST_NAME = /(Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|php|swift|m)$/;
+  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.cy\.[cm]?[jt]sx?$|_((unit)?tests?|spec)\.[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$)/i;
+// Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not. In C++, `FileSpec.cpp`
+// usually names a specifier, so only `Test` counts there.
+const CLASS_TEST_NAME =
+  /((Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|php|swift|m)|Tests?\.(cc|cpp|cxx|mm))$/;
 const STANDALONE_JS_TEST = /^(test|spec)\.([cm]?[jt]s|[jt]sx)$/i;
 const TEST_DIRS = new Set([
   "__tests__",
@@ -84,6 +86,7 @@ const TEST_DIRS = new Set([
   "specs",
   "test",
   "tests",
+  "unittests",
 ]);
 
 const DOCS_NAME =
