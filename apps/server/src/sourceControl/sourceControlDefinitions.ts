@@ -55,6 +55,8 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
         // The tail of a word such as `"Fix for "19` is not a whole word.
         const continues = index === end;
         end = index + fragment.length;
+        // A wrapper's closing quote opens no word, as in `-lc "gh pr merge" && gh pr view 19`.
+        if (continues && /^["']\s*[;&|\n]/u.test(fragment)) break;
         if (continues) continue;
         // A comment ends the command.
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
