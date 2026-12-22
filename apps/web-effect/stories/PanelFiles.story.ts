@@ -1,9 +1,10 @@
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { Router } from "effect/ui";
-import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, TestFiles, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
@@ -102,4 +103,71 @@ it.effect(
       yield* play.click(HtmlLocator.role("treeitem", { name: "logo.png" }));
       yield* play.expect(HtmlLocator.role("img", { name: "assets/logo.png" })).toExist();
     }).pipe(Effect.provide(panelApp)),
+);
+
+const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
+const readmeRead = Deferred.makeUnsafe<void>();
+
+it.effect(
+  "a file download shows its progress toast only once it takes longer than 300 ms (#61876)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openPanel;
+      const preparing = Locator.text("Preparing file download…");
+      yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+      yield* play.click(HtmlLocator.role("treeitem", { name: "src" }));
+      // A quick download finishes without the toast.
+      yield* play.fire(HtmlLocator.role("treeitem", { name: "math.ts" }), "contextmenu", pointer);
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Download" }));
+      yield* play.expect(preparing).toBeAbsent();
+      yield* TestClock.adjust("300 millis");
+      yield* play.expect(preparing).toBeAbsent();
+      assert.deepStrictEqual(
+        (yield* TestFiles.downloads).map((file) => file.name),
+        ["math.ts"],
+      );
+      // A slow one shows it after the wait, until the file is read.
+      yield* play.fire(HtmlLocator.role("treeitem", { name: "README.md" }), "contextmenu", pointer);
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Download" }));
+      yield* TestClock.adjust("299 millis");
+      yield* play.expect(preparing).toBeAbsent();
+      yield* TestClock.adjust("1 millis");
+      yield* play.expect(preparing).toExist();
+      yield* Deferred.succeed(readmeRead, undefined);
+      // The read done, the toast closes: it leaves through its exit transition.
+      yield* play.expect(Locator.inside(Locator.attr("data-ending-style"), preparing)).toExist();
+      assert.deepStrictEqual(
+        (yield* TestFiles.downloads).map((file) => file.name),
+        ["math.ts", "README.md"],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            primary: {
+              shell: {
+                threads: [
+                  thread({
+                    id: "thread-1",
+                    projectId: "proj-1",
+                    title: "Try Effect UI",
+                    updatedAt: at("2026-01-01T03:00:00.000Z"),
+                  }),
+                ],
+              },
+              workspace: { files: FILES },
+              attachments: {
+                held: {
+                  "src/math.ts": FILES["src/math.ts"],
+                  "README.md": Effect.as(Deferred.await(readmeRead), FILES["README.md"]),
+                },
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+          TestFiles.layer,
+        ),
+      ),
+    ),
 );

@@ -5023,6 +5023,8 @@ const writeDraft = (
   const { commands, fields } = triggerSearches($, text, cursor);
   const review = key === null ? null : syncReviewComments($, key, text, options?.reviewComments);
   const typed = options?.typed === true;
+  // Only an edit in the prompt deletes a chip; a rewrite (a machine move) renames chips itself.
+  const chipFiles = typed ? syncChipFiles($.model, text) : {};
   if (key !== null && !typed && options?.persist !== false) {
     const stored = options?.stored ?? $.model;
     const files = options?.stored?.files ?? draftFiles($.model, text);
@@ -5054,7 +5056,50 @@ const writeDraft = (
     historyLoading: null,
     ...fields,
     ...review?.fields,
+    ...chipFiles,
   }).run(...commands, ...(review?.commands ?? []));
+};
+
+// As many as review comments keep, for the same undo depth.
+const RETAINED_FILES = 20;
+
+/**
+ * apps/web's reconcileAttachmentContextReferences: a file whose chip text this edit deleted leaves
+ * the draft, kept aside, and comes back with its chip (an undo). Images outlive their chips.
+ */
+const syncChipFiles = (
+  model: Pick<ComposerModel, "draft" | "attachments" | "retainedFiles">,
+  text: string,
+) => {
+  if (model.attachments.length === 0 && model.retainedFiles.length === 0) return {};
+  const linked = new Set<string>(
+    collectComposerContextReferences(text).map((ref) => ref.contextId),
+  );
+  const wasLinked = new Set<string>(
+    collectComposerContextReferences(model.draft).map((ref) => ref.contextId),
+  );
+  const dropped = model.attachments.filter((attachment) => {
+    const id = attachmentContextId(attachment);
+    return attachment.type !== "image" && wasLinked.has(id) && !linked.has(id);
+  });
+  const restored = model.retainedFiles.filter(
+    (attachment) =>
+      linked.has(attachmentContextId(attachment)) &&
+      !model.attachments.some((held) => held.id === attachment.id),
+  );
+  if (dropped.length === 0 && restored.length === 0) return {};
+  const droppedIds = new Set(dropped.map((attachment) => attachment.id));
+  const restoredIds = new Set(restored.map((attachment) => attachment.id));
+  return {
+    attachments: [
+      ...model.attachments.filter((attachment) => !droppedIds.has(attachment.id)),
+      ...restored,
+    ],
+    retainedFiles: [
+      ...model.retainedFiles.filter((attachment) => !restoredIds.has(attachment.id)),
+      ...dropped,
+    ].slice(-RETAINED_FILES),
+  };
 };
 
 // Enough to undo a few removals; older ones are gone, as their references usually are.
@@ -8968,6 +9013,7 @@ export const ComposerNoDeps = ComposerDef.make({
       threadMentions: savedContext?.threadMentions ?? [],
       annotations: savedContext?.annotations ?? [],
       retainedReviewComments: [],
+      retainedFiles: [],
       sendAfterUpload: false,
       previewFilesPending: false,
       skillTextRead: null,

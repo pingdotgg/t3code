@@ -257,3 +257,102 @@ it.effect(
       ),
     ),
 );
+
+const nth = (locator: Locator.Locator, index: number) =>
+  Locator.make(`switch ${index}`, (root) => Locator.all(root, locator).slice(index, index + 1));
+
+const stdio = (command: string) => ({
+  enabled: true,
+  transport: { type: "stdio" as const, command, args: [], env: [] },
+});
+
+it.effect(
+  "a Claude command server is set to start with every session, on T3's servers and an agent's not yet added (#59040)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      const eager = HtmlLocator.role("switch", { name: "Start with every Claude session" });
+      // Only the stdio servers: T3's `files`, and Claude's `notes`; Codex's `shell` starts as Codex does.
+      yield* play.expect(Locator.text("Start with every Claude session")).toHaveCount(2);
+      yield* play.expect(eager).toHaveCount(2);
+      yield* play.click(nth(eager, 0));
+      yield* play.expect(nth(eager, 0)).toHaveAttribute("aria-checked", "true");
+      assert.deepStrictEqual(host.serverConfig.settings.eagerMcpServers, ["files"]);
+      yield* play.click(nth(eager, 1));
+      yield* play.expect(nth(eager, 1)).toHaveAttribute("aria-checked", "true");
+      assert.deepStrictEqual(host.serverConfig.settings.eagerMcpServers.toSorted(), [
+        "files",
+        "notes",
+      ]);
+    }).pipe(
+      Effect.provide(
+        toolsApp({
+          serverConfig: {
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              mcpGatewayEnabled: true,
+              mcpServers: { [McpServerName.make("files")]: stdio("files-mcp") },
+            },
+          },
+          tools: {
+            agentServers: [
+              {
+                name: "notes",
+                transport: { type: "stdio", command: "notes-mcp", args: [], env: [] },
+                valuesToEnter: [],
+                dropped: [],
+                sources: [
+                  {
+                    agent: "Claude",
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    file: "~/.claude.json",
+                  },
+                ],
+              },
+              {
+                name: "shell",
+                transport: { type: "stdio", command: "shell-mcp", args: [], env: [] },
+                valuesToEnter: [],
+                dropped: [],
+                sources: [
+                  {
+                    agent: "Codex",
+                    driver: ProviderDriverKind.make("codex"),
+                    file: "~/.codex/config.toml",
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a server whose certificate T3 couldn't verify says so, and one that didn't answer stays Unreachable (#62200)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      // Each row carries its note twice, for the narrow and the wide table.
+      yield* play.expect(Locator.text("Untrusted certificate")).toHaveCount(2);
+      yield* play.expect(Locator.text("Unreachable")).toHaveCount(2);
+    }).pipe(
+      Effect.provide(
+        toolsApp({
+          serverConfig: {
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              mcpGatewayEnabled: true,
+              mcpServers: {
+                [McpServerName.make("intranet")]: http("https://intranet.corp/mcp"),
+                [McpServerName.make("offline")]: http("https://offline.example/mcp"),
+              },
+            },
+          },
+          tools: { unreachable: { intranet: "untrusted-certificate", offline: "no-answer" } },
+        }),
+      ),
+    ),
+);

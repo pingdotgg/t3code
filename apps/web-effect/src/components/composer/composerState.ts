@@ -632,6 +632,8 @@ export const ComposerModel = Schema.Struct({
    * a reference back brings its comment back too, as apps/web's retained comments.
    */
   retainedReviewComments: Schema.Array(ReviewCommentContext),
+  /** Files whose chip text left the draft, kept so the chip coming back brings the file back. */
+  retainedFiles: Schema.Array(UploadedAttachment),
   /** A preview annotation asked to send once its files finish uploading. */
   sendAfterUpload: Schema.Boolean,
   /** apps/web's pendingDraftWork: a previewed file is on its way into this draft. */
