@@ -355,12 +355,48 @@ const make = Effect.gen(function* () {
         .removeWorktree({ cwd: workspaceRoot, path, force: true })
         .pipe(Effect.ignore({ log: true })),
     );
-    const mergeBase = yield* git.execute({
-      operation: "PullRequestReviewGuideService.mergeBase",
-      cwd: path,
-      args: ["merge-base", baseTip.commitSha, "HEAD"],
-    });
-    return { path, baseCommit: mergeBase.stdout.trim(), stack: layers };
+    const mergeBaseWith = (revision: string) =>
+      git
+        .execute({
+          operation: "PullRequestReviewGuideService.mergeBase",
+          cwd: path,
+          args: ["merge-base", revision, "HEAD"],
+        })
+        .pipe(Effect.map((result) => result.stdout.trim()));
+    const mergeBase = yield* mergeBaseWith(baseTip.commitSha);
+    const mergeCommit = detail.mergeCommitSha?.toLowerCase() ?? "";
+    const isAncestor = (ancestor: string, descendant: string) =>
+      git.execute({
+        operation: "PullRequestReviewGuideService.isAncestor",
+        cwd: path,
+        args: ["merge-base", "--is-ancestor", ancestor, descendant],
+      });
+    // A PR landed with a merge commit is an ancestor of the base branch, so its merge base is HEAD.
+    const baseCommit =
+      mergeBase === resolvedHead.commitSha &&
+      detail.state === "merged" &&
+      COMMIT_HASH_PATTERN.test(mergeCommit) &&
+      !mergeBase.startsWith(mergeCommit)
+        ? yield* git
+            .execute({
+              operation: "PullRequestReviewGuideService.isShallowRepository",
+              cwd: path,
+              args: ["rev-parse", "--is-shallow-repository"],
+            })
+            .pipe(
+              Effect.filterOrFail((result) => result.stdout.trim() === "false"),
+              Effect.andThen(git.resolveCommit({ cwd: path, revision: mergeCommit })),
+              Effect.filterOrFail(({ commitSha }) => commitSha.startsWith(mergeCommit)),
+              Effect.flatMap(({ commitSha }) =>
+                isAncestor("HEAD", commitSha).pipe(
+                  Effect.andThen(isAncestor(commitSha, baseTip.commitSha)),
+                  Effect.andThen(mergeBaseWith(`${commitSha}^1`)),
+                ),
+              ),
+              Effect.orElseSucceed(() => mergeBase),
+            )
+        : mergeBase;
+    return { path, baseCommit, stack: layers };
   });
 
   const readChange = Effect.fn("PullRequestReviewGuideService.readChange")(function* (
