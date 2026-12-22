@@ -703,4 +703,39 @@ describe("chunked Markdown footnotes", () => {
     const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: other\n`;
     expect(splitMarkdown(text, 100, { math: false }).footnotes?.chunkRefs.flat()).toEqual(refs);
   });
+
+  it("ignores footnote syntax inside valid image alt text while keeping literal cases", () => {
+    const filler = "filler paragraph text.\n\n".repeat(10);
+    const notes = "[^1]: note one\n[^2]: note two\n";
+    const cases: ReadonlyArray<readonly [body: string, expected: readonly string[]]> = [
+      ["![diagram [^1]](img.png)", []],
+      ["![^1](img.png)", []],
+      ["![^foo [^1]](img.png)", []],
+      ["![a [^x y] [^1]](img.png)", []],
+      ["![alt [^1]][img]\n\n[img]: img.png", []],
+      ["![alt [^1]][missing]", ["1"]],
+      ["\\![not image [^1]](img.png)", ["1"]],
+      ["![a [^1] ![b [^2]](x.png)", ["1"]],
+      ["[![alt [^1]](a.png) [^2]](https://example.com)", ["2"]],
+    ];
+    for (const [body, expected] of cases) {
+      const text = `${filler}${body}\n\n${filler}${notes}`;
+      expect(splitMarkdown(text, 100).footnotes?.chunkRefs.flat() ?? [], body).toEqual(expected);
+    }
+
+    const doc = `![diagram [^1]](img.png)\n\n${filler}Second cites[^2].\n\n${notes}`;
+    const { chunks, definitions, footnotes } = splitMarkdown(doc, 100);
+    expect(footnotes?.chunkRefs.flat()).toEqual(["2"]);
+    const later = chunks.findIndex((chunk) => chunk.text.includes("Second cites"));
+    const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkRehype);
+    const render = (md: string) => toHtml(parser.runSync(parser.parse(md)));
+    const chunkHtml = render(
+      prepareMarkdownChunk(chunks[later]!.text, later, definitions, footnotes).text,
+    );
+    expect(chunkHtml).toContain(
+      'id="user-content-fnref-2" data-footnote-ref aria-describedby="footnote-label">1</a>',
+    );
+    const section = buildMarkdownFootnotesSection(definitions, footnotes);
+    expect(section && render(section.text)).not.toContain('id="user-content-fn-1"');
+  });
 });

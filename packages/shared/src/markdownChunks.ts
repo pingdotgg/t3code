@@ -880,12 +880,15 @@ function indexDollarMathClosers(text: string, singleLine: boolean): ReadonlyMap<
   return closers;
 }
 
-/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, raw HTML (tags, comments, processing instructions, CDATA, declarations), link destinations, and URI autolinks. */
+const IMAGE_REF_LABEL = /\[((?:[^\\[\]]|\\[^\r\n]|\\(?=[\r\n])){1,999})\]/y;
+
+/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, raw HTML (tags, comments, processing instructions, CDATA, declarations), link destinations, image alt text, and URI autolinks. */
 function extractFootnoteRefs(
   text: string,
   definedKeys: ReadonlySet<string>,
   math: boolean,
   tableCell = false,
+  definedLinkIds?: ReadonlySet<string>,
 ): string[] {
   if (!text.includes("[^")) return [];
   const refs: string[] = [];
@@ -893,9 +896,27 @@ function extractFootnoteRefs(
   let texMathState: Pick<TableMathScanState, "parenFailedUntil" | "bracketFailedUntil"> | undefined;
   const unclosedHtmlOpeners = new Set<string>();
   let lastCloseAngle: number | undefined;
-  // Unmatched `[`; a `](` without one is literal text, not the start of a destination.
-  let openBrackets = 0;
+  // -1 for `[`, or starting `refs.length` for `![` so valid images drop alt-text footnotes.
+  const openBrackets: number[] = [];
+  let imageBracket = -1;
   let scanLink: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
+  const linkEnd = (at: number) => {
+    const dst = text[at] === "(" && (scanLink ??= markdownLinkDestinationScanner(text))(at);
+    return dst && (text[dst.hrefStart] !== "<" || text.slice(dst.hrefStart, dst.hrefEnd) === "<>")
+      ? dst.end - 1
+      : -1;
+  };
+  const imageEnd = (at: number) => {
+    const end = linkEnd(at);
+    if (end !== -1 || !definedLinkIds?.size || text[at] !== "[") return end;
+    IMAGE_REF_LABEL.lastIndex = at;
+    const label = IMAGE_REF_LABEL.exec(text)?.[1];
+    return label &&
+      label.length <= LINK_LABEL_MAX_CHARS &&
+      definedLinkIds.has(footnoteLabelKey(label).toLowerCase())
+      ? IMAGE_REF_LABEL.lastIndex - 1
+      : -1;
+  };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === "\\") {
@@ -975,12 +996,22 @@ function extractFootnoteRefs(
         }
       }
     }
-    if (ch === "[" && text[i + 1] !== "^") openBrackets++;
-    if (ch === "]" && openBrackets > 0) {
-      openBrackets--;
-      const dst = text[i + 1] === "(" && (scanLink ??= markdownLinkDestinationScanner(text))(i + 1);
-      if (dst && (text[dst.hrefStart] !== "<" || text.slice(dst.hrefStart, dst.hrefEnd) === "<>")) {
-        i = dst.end - 1;
+    if (ch === "!" && text[i + 1] === "[") {
+      if (text[i + 2] === "^") {
+        imageBracket = i + 1;
+      } else {
+        openBrackets.push(refs.length);
+        i++;
+        continue;
+      }
+    }
+    if (ch === "[" && text[i + 1] !== "^") openBrackets.push(-1);
+    if (ch === "]" && openBrackets.length > 0) {
+      const refStart = openBrackets.pop()!;
+      const end = refStart >= 0 ? imageEnd(i + 1) : linkEnd(i + 1);
+      if (end !== -1) {
+        if (refStart >= 0) refs.length = refStart;
+        i = end;
         continue;
       }
     }
@@ -998,11 +1029,18 @@ function extractFootnoteRefs(
         j++;
       }
       if (j > i + 2 && text[j] === "]") {
+        const end = i === imageBracket ? imageEnd(j + 1) : -1;
+        if (end !== -1) {
+          i = end;
+          continue;
+        }
         const label = text.slice(i + 2, j);
         if (definedKeys.has(footnoteLabelKey(label))) {
           refs.push(label);
         }
         i = j;
+      } else {
+        openBrackets.push(i === imageBracket ? refs.length : -1);
       }
     }
   }
@@ -1909,7 +1947,15 @@ function splitMarkdownBlocks(
       let block: string[] = [];
       const flushBlock = () => {
         if (block.length === 0) return;
-        refs.push(...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys, math));
+        refs.push(
+          ...extractFootnoteRefs(
+            block.join("\n"),
+            capturedFootnoteKeys,
+            math,
+            false,
+            sharedIdentifiers,
+          ),
+        );
         block = [];
       };
       let tableColumns = 0;
@@ -1919,7 +1965,9 @@ function splitMarkdownBlocks(
           const cells = splitTableCells(sourceLines[i]!, math);
           if (i === start || isBodyLine[i - 1] !== 4) tableColumns = cells.length;
           for (const cell of cells.slice(0, tableColumns))
-            refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, math, true));
+            refs.push(
+              ...extractFootnoteRefs(cell, capturedFootnoteKeys, math, true, sharedIdentifiers),
+            );
           continue;
         }
         // Headings and breaks stand alone; a list item or quote ends the paragraph before it
