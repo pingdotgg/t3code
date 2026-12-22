@@ -2,8 +2,6 @@ import { useEffect, useRef } from "react";
 import { Platform } from "react-native";
 import type { WebViewProgressEvent } from "react-native-webview/lib/WebViewTypes";
 
-const FINISH_DELAY_MS = 1_000;
-
 /**
  * Calls `onCut` when a page's download is cut after the page began to show, which
  * react-native-webview does not report on iOS. Progress then ends without the load end that
@@ -28,7 +26,7 @@ export function useCutWebViewLoad(onCut: (url: string) => void) {
       const { progress, url } = event.nativeEvent;
       if (Platform.OS !== "ios" || finished.current || progress < 1) return;
       stop();
-      timer.current = setTimeout(() => onCut(url), FINISH_DELAY_MS);
+      timer.current = setTimeout(() => onCut(url), 1_000);
     },
     /** A page that changes its own address ends a load as well, before its progress has ended. */
     handleLoadEnd: () => {

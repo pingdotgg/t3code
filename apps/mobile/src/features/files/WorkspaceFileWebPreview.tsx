@@ -118,6 +118,7 @@ function DocumentWebPreview(props: LoadHandlers & { readonly uri: string }) {
             setLoadProgress(0);
           }}
           onError={(event) => handleLoadError(event.nativeEvent.url, event.nativeEvent.description)}
+          onHttpError={(event) => handleLoadError(event.nativeEvent.url)}
           renderLoading={() => (
             <View className="absolute inset-0 items-center justify-center bg-card">
               <AppActivityIndicator />

@@ -204,13 +204,14 @@ export function useAttachmentDocument(input: {
   const [loadFailed, setLoadFailed] = useState(false);
   const loadError = loadFailed && !needsText ? resolve(msg("Could not read this file.")) : null;
   const retriedLoad = useRef(false);
-  const loadedRevision = useRef(-1);
+  const [loadedRevision, setLoadedRevision] = useState(-1);
+  if (needsText && loadedRevision !== -1) setLoadedRevision(-1);
   const reload = () => {
     setLoadFailed(false);
     setRevision((value) => value + 1);
     if (attachment) refreshLocalPreview();
   };
-  const handleLoad = () => void (loadedRevision.current = revision);
+  const handleLoad = () => setLoadedRevision(revision);
   const handleLoadError = () => {
     if (retriedLoad.current) return setLoadFailed(true);
     retriedLoad.current = true;
@@ -221,8 +222,7 @@ export function useAttachmentDocument(input: {
     // Android sets no time limit, so a load over a connection that went silent never fails.
     const loaded = needsText
       ? content !== null || openNative
-      : loadError === null &&
-        (loadedRevision.current === revision || !["html", "epub"].includes(kind));
+      : loadError === null && (loadedRevision === revision || !["html", "epub"].includes(kind));
     if (!loaded) reload();
   });
   const share = async () => {
