@@ -1152,7 +1152,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                   ListHeaderComponent={
                     <>
                       <PullRequestReadStatus
-                        pending={result.isPending && !identity}
+                        pending={result.isPending && !identity && !result.error}
                         error={result.error}
                         terminology={terminology}
                         {...(settingsProvider === undefined

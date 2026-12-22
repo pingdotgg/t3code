@@ -521,12 +521,13 @@ export function IssueDetailPanel({
 
   if (detail === null) {
     const hostUrl = url ?? listEntry?.url;
-    if (detailQuery.error !== null && !detailQuery.isPending) {
+    if (detailQuery.error !== null) {
       return (
         <PullRequestsUnavailableState
           icon={<IssueGlyph.issue />}
           title={gt`Could not load this issue`}
           error={detailQuery.error}
+          refreshing={detailQuery.isPending}
           onRetry={detailQuery.refresh}
           {...(hostUrl
             ? {

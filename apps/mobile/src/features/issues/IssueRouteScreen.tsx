@@ -698,7 +698,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
             }}
           >
             {!issue ? (
-              detailQuery.error && !detailQuery.isPending ? (
+              detailQuery.error ? (
                 <EmptyState
                   title={gt`Couldn't load this issue`}
                   detail={detailQuery.error}
@@ -723,7 +723,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   </Text>
                 ) : null}
                 {!detail ? (
-                  detailQuery.error && !detailQuery.isPending ? (
+                  detailQuery.error ? (
                     <EmptyState
                       title={gt`Couldn't load this issue`}
                       detail={detailQuery.error}

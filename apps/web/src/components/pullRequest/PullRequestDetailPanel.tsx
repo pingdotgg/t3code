@@ -1747,7 +1747,8 @@ export function PullRequestDetailPanel({
   const addCommentToChatStable = useStableCallback(addCommentToChat);
   const refreshFromHostStable = useStableCallback(refreshFromHost);
 
-  if (detailQuery.isPending && !detail) {
+  // A failed read keeps its error through a refetch; only a read with nothing to show gets the ghost.
+  if (detailQuery.isPending && !detail && detailQuery.error === null) {
     return (
       <PullRequestDetailGhost
         seed={matchingListEntry}
