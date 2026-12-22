@@ -3477,6 +3477,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           threadId: id,
           group: sleepers,
         });
+        if (day === "25") {
+          yield* orchestrator.dispatch({
+            type: "thread.pin",
+            commandId: CommandId.make("pin-sleeper"),
+            threadId: id,
+          });
+        }
         yield* orchestrator.dispatch({
           type: "thread.snooze",
           commandId: CommandId.make(`${id}-s`),
@@ -3484,6 +3491,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           snoozedUntil: `2099-07-${day}T09:00:00.000Z`,
         });
       }
+      const pinnedSleeper = ThreadId.make("lifecycle-sleeper-25");
+      yield* orchestrator.dispatch({
+        type: "thread.active.reorder",
+        commandId: CommandId.make("reorder-sleeper"),
+        threadId: pinnedSleeper,
+        orderKey: "b",
+      });
+      const reordered = (yield* orchestrator.getThreadProjection(pinnedSleeper)).thread;
+      assert.equal(reordered.activeOrderKey, "b");
+      assert.isNotNull(reordered.pinnedAt);
+      assert.deepEqual(reordered.snoozedUntil, DateTime.makeUnsafe("2099-07-25T09:00:00.000Z"));
       // A subagent saved while subagents still inherited their parent's group never wakes it.
       const sleeperParent = (yield* orchestrator.getThreadProjection(
         ThreadId.make("lifecycle-sleeper-20"),

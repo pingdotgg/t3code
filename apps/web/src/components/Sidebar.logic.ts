@@ -205,7 +205,7 @@ export function useRetainedValue<T>(key: string | null, value: T | null): T | nu
 export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
   args.isSorting ? defaultAnimateLayoutChanges(args) : false;
 
-// Snoozed rows cannot accept drops without a wake time. Working rows only drag out as chat context.
+// Working rows only drag out as chat context.
 
 export type SidebarSection = ThreadListSection;
 
@@ -262,9 +262,10 @@ function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number):
 }
 
 type SidebarDropTarget = {
-  readonly section: "pinned" | "active" | "settled";
+  readonly section: "pinned" | "active" | "snoozed" | "settled";
   readonly pinnedOrder: readonly string[];
   readonly activeOrder: readonly string[];
+  readonly snoozedGroupOrder?: readonly string[];
   /** The headings and threads of the target section, in the order the drop gives them. */
   readonly rows: readonly string[];
   /** The group the dropped thread ends in. */
@@ -329,7 +330,35 @@ export function resolveSidebarDropTarget(
   }
   const moved = [...rest.slice(0, at), ...block, ...rest.slice(at)];
   const section = sectionAtSidebarSlot(moved, at);
-  if (section === "working" || section === "snoozed") return null;
+  if (section === "working") return null;
+  if (section === "snoozed") {
+    // Only siblings can trade places without choosing a new wake time or group.
+    if (
+      active.kind !== "thread" ||
+      active.section !== section ||
+      active.group === undefined ||
+      over.kind !== "thread" ||
+      over.section !== section ||
+      over.group !== active.group ||
+      activeIndex === overIndex
+    )
+      return null;
+    return {
+      section,
+      group: active.group,
+      pinnedOrder: [],
+      activeOrder: [],
+      rows: moved
+        .filter((item) => item.kind !== "marker" && item.section === section)
+        .map(sidebarListItemId),
+      snoozedGroupOrder: moved
+        .filter(
+          (item) =>
+            item.kind === "thread" && item.section === section && item.group === active.group,
+        )
+        .map(sidebarListItemId),
+    };
+  }
   if (active.kind === "group" && (section !== active.section || section === "settled")) return null;
   const pinnedOrder: string[] = [];
   const activeOrder: string[] = [];
@@ -577,7 +606,14 @@ export function planSidebarThreadDrop(input: {
   readonly supportsSettlement?: boolean;
   readonly target: Pick<
     SidebarDropTarget,
-    "section" | "pinnedOrder" | "activeOrder" | "bounds" | "heir" | "above" | "stays"
+    | "section"
+    | "pinnedOrder"
+    | "activeOrder"
+    | "snoozedGroupOrder"
+    | "bounds"
+    | "heir"
+    | "above"
+    | "stays"
   >;
   readonly pinnedOrder: readonly string[];
   readonly pinnedKeysById: ReadonlyMap<string, string | null | undefined>;
@@ -685,7 +721,7 @@ export function planSidebarThreadDrop(input: {
     });
     if (assignments.some(({ id }) => !writable.has(id))) return null;
 
-    // Keyless Active rows sort before keyed rows; keyless Pinned rows sort after them.
+    // Keyless Active rows sort before keyed rows; keyless Pinned and Snoozed rows sort after them.
     // Materializing any row across a frozen keyless boundary cannot persist that position.
     const assignedIds = new Set(assignments.map(({ id }) => id));
     let hasFrozenKeylessBefore = false;
@@ -695,7 +731,7 @@ export function planSidebarThreadDrop(input: {
       const isAssigned = assignedIds.has(id);
       if (
         (target.section === "active" && isFrozenKeyless && hasAssignedBefore) ||
-        (target.section === "pinned" && isAssigned && hasFrozenKeylessBefore)
+        (target.section !== "active" && isAssigned && hasFrozenKeylessBefore)
       ) {
         return null;
       }
@@ -707,6 +743,20 @@ export function planSidebarThreadDrop(input: {
     return assignments;
   };
   switch (target.section) {
+    case "snoozed": {
+      const order = target.snoozedGroupOrder;
+      if (activeSection !== "snoozed" || !order) return { kind: "none" };
+      const assignments = arrange(order, activeKeysById);
+      if (!assignments?.length) return { kind: "none" };
+      return {
+        kind: "move-active",
+        order,
+        assignments,
+        unpin: false,
+        unsettle: false,
+        unsnooze: false,
+      };
+    }
     case "active": {
       const order = target.activeOrder;
       if (

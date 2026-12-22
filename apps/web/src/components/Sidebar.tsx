@@ -422,7 +422,7 @@ const sortSettled = createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
 type SidebarOptimisticDrop = {
   readonly key: string;
   readonly sourceSection: SidebarSection;
-  readonly section: "pinned" | "active" | "settled";
+  readonly section: "pinned" | "active" | "snoozed" | "settled";
   readonly occurredAt: string;
   readonly clearsSnooze: boolean;
   readonly order: readonly string[] | null;
@@ -768,6 +768,18 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       optimisticDrop === null
         ? undefined
         : (thread, threadKey) => {
+            if (optimisticDrop.section === "snoozed") {
+              const orderKey = optimisticDrop.assignedKeys.get(threadKey);
+              return orderKey === undefined
+                ? null
+                : {
+                    section: "snoozed",
+                    thread: {
+                      ...thread,
+                      activeOrderKey: orderKey,
+                    },
+                  };
+            }
             if (optimisticDrop.key !== threadKey) {
               // A drop can pin a member of the thread's group. Hold it in Pinned until that lands.
               const orderKey = optimisticDrop.assignedKeys.get(threadKey);
@@ -881,6 +893,15 @@ function isOptimisticDropReleased(input: {
     readEnvironmentThreadGroupsEnabled(thread.environmentId)
   )
     return false;
+  if (optimisticDrop.section === "snoozed") {
+    for (const [key, orderKey] of optimisticDrop.assignedKeys) {
+      const member = canonicalByKey.get(key);
+      if (!member || !effectiveSnoozed(member, { now })) return true;
+      if (member.activeOrderKey === orderKey) continue;
+      if ((member.activeOrderKey ?? null) === optimisticDrop.keysAtDrop.get(key)) return false;
+    }
+    return true;
+  }
   if (optimisticDrop.order === null) {
     // Settle emits unpin/unsnooze too; hold projected fields and sort times until the whole move completes.
     if (
@@ -2782,7 +2803,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               : target.activeOrder,
       // Stored keys, not sort keys: an unpinned row gaining its implied key is not a foreign write.
       keysAtDrop:
-        target.section === "active"
+        target.section === "active" || target.section === "snoozed"
           ? new Map([...threadByKey].map(([key, thread]) => [key, thread.activeOrderKey ?? null]))
           : pinnedKeysById,
       assignedKeys: new Map(assignments.map(({ id, orderKey }) => [id, orderKey])),

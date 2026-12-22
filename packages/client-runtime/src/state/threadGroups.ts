@@ -36,9 +36,11 @@ export function threadGroups<T extends Grouped>(threads: readonly T[]) {
 export function adjacentGroupMembers<T extends Grouped>(
   threads: readonly T[],
   groupsFirst = false,
+  compareMembers?: (left: T, right: T) => number,
 ): readonly T[] {
   const groups = threadGroups(threads);
   if (groups.size === 0) return threads;
+  if (compareMembers) for (const members of groups.values()) members.sort(compareMembers);
   if (groupsFirst)
     return [...groups.values()].flat().concat(threads.filter((thread) => !thread.group));
   const result: T[] = [];

@@ -19,6 +19,21 @@ function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell 
 }
 
 describe("partitionThreadList", () => {
+  it("keeps a snoozed group at its earliest wake while restoring manual member order", () => {
+    const group = { id: "g", name: "Group" };
+    const early = "2026-04-10T13:00:00.000Z";
+    const partition = partitionThreadList({
+      threads: [
+        { ...shell("early", early), group, activeOrderKey: "z" },
+        { ...shell("other", "2026-04-11T13:00:00.000Z"), group: { id: "other", name: "Other" } },
+        { ...shell("late", "2026-04-12T13:00:00.000Z"), group, activeOrderKey: "b" },
+      ],
+      now: "2026-04-10T12:00:00.000Z",
+    });
+    expect(partition.snoozedThreads.map((thread) => thread.id)).toEqual(["late", "early", "other"]);
+    expect(partition.nextSnoozeWakeAt).toBe(early);
+  });
+
   it("orders snoozed threads by wake time, missing or invalid wakes first, ties in input order", () => {
     const partition = partitionThreadList({
       threads: [

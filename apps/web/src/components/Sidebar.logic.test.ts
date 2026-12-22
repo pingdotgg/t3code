@@ -617,6 +617,47 @@ describe("Working shelf (beta)", () => {
         group,
         ...(collapsed ? { collapsed: true } : {}),
       });
+      it("reorders only siblings in Snoozed without waking or unpinning them", () => {
+        const rows: SidebarListItem[] = [
+          row("active", "active"),
+          marker("snoozed-header"),
+          { kind: "group", section: "snoozed", group: "G", key: "heading:G" },
+          ...["one", "two", "three"].map(
+            (key) => ({ kind: "thread", section: "snoozed", group: "G", key }) as const,
+          ),
+          { kind: "thread", section: "snoozed", group: "H", key: "other" },
+          row("loose", "snoozed"),
+        ];
+        expect(resolveSidebarDropTarget(rows, "active", "two")).toBeNull();
+        expect(resolveSidebarDropTarget(rows, "one", "other")).toBeNull();
+        expect(resolveSidebarDropTarget(rows, "one", "loose")).toBeNull();
+        const target = resolveSidebarDropTarget(rows, "three", "two")!;
+        expect(target.rows).toEqual(["heading:G", "one", "three", "two", "other", "loose"]);
+        expect(
+          planSidebarThreadDrop({
+            activeKey: "three",
+            activeSection: "snoozed",
+            activePinned: true,
+            target,
+            pinnedOrder: [],
+            activeOrder: [],
+            pinnedKeysById: new Map(),
+            activeKeysById: new Map([
+              ["one", "b"],
+              ["two", "d"],
+              ["three", "f"],
+            ]),
+            reorderableKeys: new Set(["three"]),
+          }),
+        ).toMatchObject({
+          kind: "move-active",
+          assignments: [{ id: "three", orderKey: "c" }],
+          unsnooze: false,
+          unpin: false,
+          unsettle: false,
+        });
+      });
+
       // G is open. H is collapsed, so its member draws no row.
       const grouped: readonly SidebarListItem[] = [
         marker("pinned-header"),
