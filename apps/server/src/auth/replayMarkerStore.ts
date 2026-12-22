@@ -24,8 +24,10 @@ export interface ReplayMarkerStore {
  */
 export function openReplayMarkerStore(databasePath: string, nowMs: number): ReplayMarkerStore {
   const database = new NodeSqlite.DatabaseSync(databasePath);
+  // These statements run on the server's thread. Only another server process on this directory
+  // could hold the lock, so a proof fails soon instead of stalling every request behind it.
   database.exec(
-    "PRAGMA busy_timeout = 5000; PRAGMA page_size = 1024; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;",
+    "PRAGMA busy_timeout = 250; PRAGMA page_size = 1024; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;",
   );
   database.exec("BEGIN IMMEDIATE");
   database.exec(
