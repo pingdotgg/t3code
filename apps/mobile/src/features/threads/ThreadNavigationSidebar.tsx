@@ -13,7 +13,10 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
+import {
+  threadSearchMatchKey,
+  threadSearchMatchThread,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   exitThreadSelection,
   IDLE_THREAD_SELECTION,
@@ -91,6 +94,7 @@ import {
   ThreadListPendingRow,
   ThreadListRow,
   ThreadListSettledShelfHeader,
+  ThreadListSearchRemainderRow,
   ThreadListShowMoreRow,
   ThreadListSnoozedShelfHeader,
   ThreadListWorkingShelfHeader,
@@ -140,7 +144,6 @@ interface ThreadNavigationSidebarProps {
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
   readonly onOpenPendingTask: (pendingTask: PendingNewTask) => void;
   readonly onSearchQueryChange: (query: string) => void;
-  readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   /** Opens a thread by id, such as one named in a warning whose shell is not loaded. */
   readonly onOpenThread: OpenThread;
   readonly onOpenThreadPullRequests: (
@@ -288,6 +291,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const {
     search: threadSearch,
     searchMatches: threadSearchMatchByKey,
+    remainder: searchRemainder,
+    archivedThreads: archivedSearchThreads,
+    archivedMatchedThreadKeys,
     projectTitleByKey: searchProjectTitleByKey,
     environmentLabelById: searchEnvironmentLabelById,
   } = useThreadListSearchMatches({
@@ -386,6 +392,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
+    archivedThreads: archivedSearchThreads,
+    archivedMatchedThreadKeys,
     projectTitleByKey: searchProjectTitleByKey,
     ...(searchEnvironmentLabelById === undefined
       ? {}
@@ -483,19 +491,23 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     }
   };
   // Destructure callback props; capturing all props would invalidate these row-closing handlers on unrelated changes.
-  const { onSelectThread, onOpenThreadPullRequests, onNewThreadInProject, searchQuery } = props;
+  const { onOpenThread, onOpenThreadPullRequests, onNewThreadInProject, searchQuery } = props;
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const handleSelectThread = (thread: EnvironmentThreadShell) => {
     const key = threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id });
-    const messageId = contentOnlyThreadKeys.has(key)
-      ? threadSearchMatchByKey.get(key)?.messageId
-      : undefined;
-    if (messageId) {
-      requestThreadMessageJump(scopedThreadKey(thread.environmentId, thread.id), messageId);
+    const match = contentOnlyThreadKeys.has(key) ? threadSearchMatchByKey.get(key) : undefined;
+    const target = match
+      ? threadSearchMatchThread(match)
+      : { environmentId: thread.environmentId, threadId: thread.id };
+    if (match?.messageId) {
+      requestThreadMessageJump(
+        scopedThreadKey(target.environmentId, target.threadId),
+        match.messageId,
+      );
     }
     rememberSearch(searchQuery);
-    onSelectThread(thread);
+    onOpenThread(target);
     openSwipeableRef.current?.close();
   };
   const handleOpenThreadPullRequests = (
@@ -848,6 +860,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     </View>
   );
 
+  const searchFooter =
+    searching && searchRemainder !== null && threadListItems.length > 0 ? (
+      <ThreadListSearchRemainderRow
+        pane="sidebar"
+        remainder={searchRemainder}
+        onShowMore={threadSearch.showMore}
+      />
+    ) : null;
+
   const recentSearchesOverlay = (
     <RecentSearchList
       active={searchActive && !searching}
@@ -903,6 +924,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
                 ListEmptyComponent={listEmpty}
+                ListFooterComponent={searchFooter}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
@@ -967,6 +989,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
                 ListEmptyComponent={listEmpty}
+                ListFooterComponent={searchFooter}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>

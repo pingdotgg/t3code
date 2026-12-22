@@ -11,6 +11,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   groupProjectIdsByEnvironment,
+  threadSearchMatchThread,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -134,6 +135,7 @@ export function ArchivedThreadsPanel() {
       : null;
   const archivedMessageSearch = useThreadSearch(scope.environmentIds, searchQuery, {
     archivedOnly: true,
+    expanded: true,
     ...(selectedProjectRefs === null
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(selectedProjectRefs) }),
@@ -341,7 +343,9 @@ export function ArchivedThreadsPanel() {
     thread: ArchivedThread,
     match?: EnvironmentThreadSearchMatch | undefined,
   ) => {
-    const target = scopeThreadRef(thread.environmentId, thread.id);
+    const target = match
+      ? threadSearchMatchThread(match)
+      : scopeThreadRef(thread.environmentId, thread.id);
     if (match) {
       openThreadFindOnQuery(
         scopedThreadKey(target),
@@ -416,6 +420,7 @@ export function ArchivedThreadsPanel() {
                   source: messageMatch.source,
                   snippet: messageMatch.snippet,
                   query: archivedMessageSearch.query,
+                  subagentThreadId: messageMatch.subagentThreadId,
                 }}
               />
             ) : null}
@@ -600,6 +605,11 @@ export function ArchivedThreadsPanel() {
               </SettingsSection>
             ))
           )}
+          {archivedMessageSearch.hasMore && filteredGroups.length > 0 ? (
+            <p role="status" className="px-1 text-sm text-muted-foreground">
+              <T>Too many results to show them all. Add a word to narrow the search.</T>
+            </p>
+          ) : null}
         </>
       )}
     </SettingsPageContainer>

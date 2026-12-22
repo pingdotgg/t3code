@@ -2,6 +2,13 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.79] - 2026-12-22
+
+- Restored searches that include archived threads, added **Show more results** pagination when results are truncated, indexed subagent messages (`Mncode013_SubagentMessageSearch`), matched query words spread across different messages of a thread, and exposed subagent hits and truncation metadata in `mn_thread_search`.
+- Normalized pasted `http(s)://` web URLs (and trailing slashes) across message, title, archived, subagent, words-apart, and MCP search so full URLs match bare domains/paths without a scheme.
+- Matched HTTP(S) Markdown link destinations (`[label](https://...)`) with partial index `Mncode014_SearchTextLinkIndex` (keeping webhook URL tokens redacted) and jumped in-thread Find to the link's visible label (`findQuery`).
+- Labeled subagent matches in web, mobile, and mobile-nitro archive search rows, fixed the mobile **Show more results** screen-reader label, and kept command palette thread rows compiled by React.
+
 ## [0.1.17-pr.16076.78] - 2026-12-22
 
 - Restarting mncode no longer resumes every interrupted thread at once: they resume four at a time every 30 seconds, and a new message on a waiting thread starts right away.

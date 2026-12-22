@@ -15,6 +15,9 @@ export type OrchestrationThreadSearchSource = typeof OrchestrationThreadSearchSo
 /** Longer queries are cut to this before they are sent. */
 export const THREAD_SEARCH_QUERY_MAX_LENGTH = 200;
 
+/** The most threads an expanded search returns from each of the active and archived lists. */
+export const THREAD_SEARCH_EXPANDED_LIMIT = 200;
+
 // The server's SQLite client is synchronous and single-connection. Bound both
 // scan input and response size so a search cannot monopolize that connection.
 export const OrchestrationSearchThreadsInput = Schema.Struct({
@@ -33,21 +36,32 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
   snippet: Schema.String.check(Schema.isMaxLength(240)),
   messageCreatedAt: Schema.NullOr(IsoDateTime),
   /**
-   * How well the message matches: 1 for whole words, 0.8 when a word only
-   * starts one, 0.3 when one only appears inside words, 0.25 more when the
-   * words are written together as typed, else 0.1 more when they are near.
-   * Older servers omit it.
+   * 1 for whole words, 0.8 when a word only starts one, 0.3 when one is only inside words;
+   * +0.25 for words together as typed, else +0.1 when near. 0.2 for words in different
+   * messages. Older servers omit it.
    */
   quality: Schema.optionalKey(Schema.Finite),
   /** How many of the thread's newest messages match. Older servers omit it. */
   hits: Schema.optionalKey(Schema.Int),
   /** The message the snippet is from. Older servers omit it. */
   messageId: Schema.optionalKey(MessageId),
+  /**
+   * The subagent under `threadId` that holds the message, when none of the thread's own messages
+   * match. Sent only to a search with `includeSubagents`.
+   */
+  subagentThreadId: Schema.optionalKey(ThreadId),
+  /**
+   * Visible text to highlight inside `messageId` when the match came from a Markdown link
+   * destination rather than the rendered text (e.g. the link label). Omitted for normal hits.
+   */
+  findQuery: Schema.optionalKey(Schema.String),
 });
 export type OrchestrationThreadSearchMatch = typeof OrchestrationThreadSearchMatch.Type;
 
 export const OrchestrationSearchThreadsResult = Schema.Struct({
   matches: Schema.Array(OrchestrationThreadSearchMatch),
+  /** Threads past these also match, or may: the search stopped before reading every message. */
+  hasMore: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationSearchThreadsResult = typeof OrchestrationSearchThreadsResult.Type;
 

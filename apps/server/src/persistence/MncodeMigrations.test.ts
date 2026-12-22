@@ -98,6 +98,7 @@ describe("MncodeMigrations", () => {
             "mncode_bot_thread_links_bot_idx",
             "mncode_bots_active_updated_idx",
             "mncode_mcp_audit_occurred_id_idx",
+            "mncode_projection_messages_search_text_idx",
             "mncode_scheduled_tasks_thread_idx",
             "mncode_stretch_budgets_live_delegates_idx",
             "mncode_stretch_budgets_paused_idx",
@@ -144,6 +145,8 @@ describe("MncodeMigrations", () => {
           [10, "HotQueryIndexes"],
           [11, "ThreadContinuity"],
           [12, "ArchivedMessageSearch"],
+          [13, "SubagentMessageSearch"],
+          [14, "SearchTextLinkIndex"],
         ],
       );
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -164,6 +167,8 @@ describe("MncodeMigrations", () => {
           [10, "HotQueryIndexes"],
           [11, "ThreadContinuity"],
           [12, "ArchivedMessageSearch"],
+          [13, "SubagentMessageSearch"],
+          [14, "SearchTextLinkIndex"],
         ],
       );
       const continuityTables = yield* sql<{ readonly name: string }>`

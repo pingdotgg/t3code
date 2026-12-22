@@ -26,7 +26,10 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import type {
+  EnvironmentThreadSearchMatch,
+  ThreadSearchRemainder,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
@@ -1161,6 +1164,51 @@ export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: 
     </Pressable>
   );
 });
+
+/** Ends search results that were cut: offers the rest, or says how to reach them. */
+export function ThreadListSearchRemainderRow(props: {
+  readonly pane?: "screen" | "sidebar";
+  readonly remainder: Exclude<ThreadSearchRemainder, null>;
+  readonly onShowMore: () => void;
+}) {
+  const gt = useGT();
+  const sidebarPane = props.pane === "sidebar";
+  const textClassName = cn(
+    "min-w-0 flex-1 text-sm",
+    sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
+  );
+  const rowClassName = cn("min-h-9 flex-row items-center gap-2.5", sidebarPane ? "px-3" : "px-5");
+  if (props.remainder === "narrow") {
+    return (
+      <View className={rowClassName}>
+        <Text className={textClassName}>
+          <T>Too many results to show them all. Add a word to narrow the search.</T>
+        </Text>
+      </View>
+    );
+  }
+  const label = props.remainder === "loading" ? gt`Searching messages…` : gt`Show more results`;
+  return (
+    <Pressable
+      accessibilityLabel={label}
+      accessibilityRole="button"
+      disabled={props.remainder === "loading"}
+      onPress={props.onShowMore}
+      className={rowClassName}
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      <SymbolView
+        name="chevron.down"
+        size={14}
+        tintColorClassName={
+          sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
+        }
+        type="monochrome"
+      />
+      <Text className={textClassName}>{label}</Text>
+    </Pressable>
+  );
+}
 
 const PENDING_TASK_MENU_ACTIONS: UnresolvedMenuAction[] = [
   {

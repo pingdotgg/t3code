@@ -403,6 +403,46 @@ describe("buildThreadActionItems", () => {
       ["threads-archived", "Archived"],
     ]);
   });
+
+  it("offers more results only when matching threads were left out", () => {
+    const threadSearchItems = buildThreadActionItems({
+      threads: Array.from({ length: 21 }, (_, index) =>
+        makeThread({ id: ThreadId.make(`deploy-${index}`), title: `Deploy ${index}` }),
+      ),
+      projectByKey: new Map(),
+      icon: null,
+      runThread: async () => undefined,
+    });
+    const item = {
+      kind: "action" as const,
+      value: "more",
+      searchTerms: [],
+      title: "Show more results",
+      icon: null,
+      run: async () => undefined,
+    };
+    const shown = (count: number, options: { threadLimit?: number; threadsCut?: boolean } = {}) =>
+      filterCommandPaletteGroups({
+        activeGroups: [],
+        query: "deploy",
+        isInSubmenu: false,
+        projectSearchItems: [],
+        threadSearchItems: threadSearchItems.slice(0, count),
+        ...(options.threadLimit === undefined ? {} : { threadLimit: options.threadLimit }),
+        remainder: { item, threadsCut: options.threadsCut ?? false },
+      }).map((group) => [group.value, group.items.length]);
+
+    expect(shown(20)).toEqual([["threads-search", 20]]);
+    expect(shown(21)).toEqual([
+      ["threads-search", 20],
+      ["threads-remainder", 1],
+    ]);
+    expect(shown(21, { threadLimit: 200 })).toEqual([["threads-search", 21]]);
+    expect(shown(2, { threadsCut: true })).toEqual([
+      ["threads-search", 2],
+      ["threads-remainder", 1],
+    ]);
+  });
 });
 
 it.each(["#10839", "https://github.com/pingdotgg/t3code/pull/10839"])(

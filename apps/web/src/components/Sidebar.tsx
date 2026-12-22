@@ -57,6 +57,8 @@ import {
   groupProjectIdsByEnvironment,
   nextShownOrder,
   threadSearchMatchKey,
+  threadSearchMatchThread,
+  threadSearchRemainder,
   threadSearchSubject,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -74,6 +76,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  THREAD_SEARCH_EXPANDED_LIMIT,
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadGroup,
@@ -1697,15 +1700,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     { locked: searchHighlightKey !== null || threadSearch.isSettled },
   );
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
-  const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
-    searchThreadList(searchCandidates, threadSearchQuery, new Set(messageOrder.keys), undefined, {
-      projectTitleOf: searchProjectTitleOf,
-      ...(searchEnvironmentLabelOf === undefined
-        ? {}
-        : { environmentLabelOf: searchEnvironmentLabelOf }),
-      // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
-      titleLimit: 50,
-    });
+  const {
+    titleMatches: threadTitleResults,
+    contentMatches: threadContentResults,
+    titlesCut: threadTitlesCut,
+  } = searchThreadList(searchCandidates, threadSearchQuery, new Set(messageOrder.keys), undefined, {
+    projectTitleOf: searchProjectTitleOf,
+    ...(searchEnvironmentLabelOf === undefined
+      ? {}
+      : { environmentLabelOf: searchEnvironmentLabelOf }),
+    // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
+    titleLimit: threadSearch.isExpanded ? THREAD_SEARCH_EXPANDED_LIMIT : 50,
+  });
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
@@ -1770,20 +1776,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const archivedServerMatchByKey = new Map(
     rankedArchivedMatches.map((match) => [threadSearchMatchKey(match), match] as const),
   );
-  const { titleMatches: archivedTitleResults, contentMatches: archivedContentResults } =
-    searchThreadList(
-      archivedCandidates,
-      threadSearchQuery,
-      new Set(archivedServerMatchByKey.keys()),
-      undefined,
-      {
-        projectTitleOf: searchProjectTitleOf,
-        ...(searchEnvironmentLabelOf === undefined
-          ? {}
-          : { environmentLabelOf: searchEnvironmentLabelOf }),
-        titleLimit: 25,
-      },
-    );
+  const {
+    titleMatches: archivedTitleResults,
+    contentMatches: archivedContentResults,
+    titlesCut: archivedTitlesCut,
+  } = searchThreadList(
+    archivedCandidates,
+    threadSearchQuery,
+    new Set(archivedServerMatchByKey.keys()),
+    undefined,
+    {
+      projectTitleOf: searchProjectTitleOf,
+      ...(searchEnvironmentLabelOf === undefined
+        ? {}
+        : { environmentLabelOf: searchEnvironmentLabelOf }),
+      titleLimit: threadSearch.isExpanded ? THREAD_SEARCH_EXPANDED_LIMIT : 25,
+    },
+  );
   const archivedSearchResults = [...archivedTitleResults, ...archivedContentResults];
   const archivedSearchMatchByKey = new Map(
     archivedContentResults.flatMap((thread) => {
@@ -1796,6 +1805,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }),
   );
   const allSearchResults = [...threadSearchResults, ...archivedSearchResults];
+  const searchRemainder = isSearchingThreads
+    ? threadSearchRemainder(threadSearch, threadTitlesCut || archivedTitlesCut)
+    : null;
   const searchResultKeys = showRecentSearches
     ? recentSearches
     : allSearchResults.map((thread) =>
@@ -1925,11 +1937,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const selectThreadSearchResult = (thread: EnvironmentThreadShell, isArchived = false) => {
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
-    const ref = scopeThreadRef(thread.environmentId, thread.id);
     // A row listed for a message match opens find on it, as the palette does.
     const match = (isArchived ? archivedSearchMatchByKey : threadSearchMatchByKey).get(
       threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
     );
+    const ref = match
+      ? threadSearchMatchThread(match)
+      : scopeThreadRef(thread.environmentId, thread.id);
     const query = threadSearch.query;
     navigateToThread(ref);
     if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
@@ -4528,6 +4542,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : gt`No threads found`}
                 </p>
               )
+            ) : null}
+            {searchRemainder === "narrow" ? (
+              <p role="status" className="px-2.5 py-2 text-xs text-sidebar-muted-foreground">
+                <T>Too many results to show them all. Add a word to narrow the search.</T>
+              </p>
+            ) : searchRemainder !== null ? (
+              <button
+                type="button"
+                aria-disabled={searchRemainder === "loading"}
+                onClick={() => {
+                  if (searchRemainder === "more") threadSearch.showMore();
+                }}
+                className={REVEAL_ROW_CLASS_NAME}
+              >
+                <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
+                {searchRemainder === "loading"
+                  ? gt`Searching thread messages…`
+                  : gt`Show more results`}
+              </button>
             ) : null}
             {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
             {showEmptyState ? (

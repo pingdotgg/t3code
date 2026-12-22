@@ -8,6 +8,7 @@ import {
   type ThreadListGroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
 import { threadGroupPinnable } from "@t3tools/client-runtime/state/thread-groups";
+import type { ThreadSearchRemainder } from "@t3tools/client-runtime/state/thread-search";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
@@ -527,6 +528,50 @@ export function ShowMoreRow(props: {
             : m(
                 msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
               )}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** apps/mobile's ThreadListSearchRemainderRow, ending search results that were cut. */
+export function SearchRemainderRow(props: {
+  readonly remainder: Exclude<ThreadSearchRemainder, null>;
+  readonly onShowMore: () => void;
+  readonly sidebarPane?: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const color = props.sidebarPane === true ? theme.drawerForegroundMuted : theme.muted;
+  const inset = props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20;
+  const layout = {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minHeight: 36,
+    paddingLeft: inset,
+    paddingRight: inset,
+  } as const;
+  if (props.remainder === "narrow") {
+    return (
+      <View layout={layout}>
+        <Text fontSize={14} color={color} numberOfLines={0} layout={{ flex: 1 }}>
+          {m(msg("Too many results to show them all. Add a word to narrow the search."))}
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      onPress={() => {
+        if (props.remainder === "more") props.onShowMore();
+      }}
+      layout={layout}
+    >
+      <Icon name="chevron.down" size={14} color={color} />
+      <Text fontSize={14} color={color} layout={{ flex: 1 }}>
+        {props.remainder === "loading"
+          ? m(msg("Searching messages…"))
+          : m(msg("Show more results"))}
       </Text>
     </Pressable>
   );

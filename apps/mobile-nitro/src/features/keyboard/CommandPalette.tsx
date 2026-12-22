@@ -13,6 +13,8 @@ import {
   claimThreadOpen,
   filterSearchableThreads,
   nextShownOrder,
+  threadSearchMatchThread,
+  threadSearchRemainder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
@@ -21,10 +23,12 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
   THREAD_JUMP_KEYBINDING_COMMANDS,
+  THREAD_SEARCH_EXPANDED_LIMIT,
 } from "@t3tools/contracts";
 import {
   foldSearchQuery,
   PALETTE_MESSAGE_LIMIT,
+  PALETTE_THREAD_LIMIT,
   pickedQuery,
   projectSearchPathTerm,
   rankMessageMatches,
@@ -70,7 +74,7 @@ import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../stat
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { useThreadSearch } from "../../state/threadList.ts";
+import { threadSearchMatchDetail, useThreadSearch } from "../../state/threadList.ts";
 import {
   environmentProjects,
   environmentThreadShells,
@@ -113,7 +117,10 @@ const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 const openedAtAtom = Atom.make(0).pipe(Atom.keepAlive);
 const selectionAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
 
+const SHOW_MORE_KEY = "showMoreResults";
+
 const ACTION_ICONS: Readonly<Record<string, string>> = {
+  [SHOW_MORE_KEY]: "chevron.down",
   newTask: "square.and.pencil",
   newThread: "square.and.pencil",
   addProject: "folder.badge.plus",
@@ -690,13 +697,10 @@ function OpenCommandPaletteContent() {
   }, [items, now, query, search.matches]);
 
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
-  const messageOrder = nextShownOrder(
-    shownOrder,
-    search.query,
-    rankedMessageKeys,
-    PALETTE_MESSAGE_LIMIT,
-    { locked: selection !== null || search.isSettled },
-  );
+  const messageLimit = search.isExpanded ? THREAD_SEARCH_EXPANDED_LIMIT : PALETTE_MESSAGE_LIMIT;
+  const messageOrder = nextShownOrder(shownOrder, search.query, rankedMessageKeys, messageLimit, {
+    locked: selection !== null || search.isSettled,
+  });
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);
 
   const messageMatchKeys = useMemo(
@@ -719,39 +723,38 @@ function OpenCommandPaletteContent() {
       projects.map((project) => [scopedKey(project.environmentId, project.id), project]),
     );
     const seen = new Set<string>();
-    return search.archivedThreads
-      .flatMap((thread): CommandPaletteResult[] => {
-        const key = scopedKey(thread.environmentId, thread.id);
-        if (thread.archivedAt === null || activeKeys.has(key) || seen.has(key)) return [];
-        seen.add(key);
-        const project = archivedProjectByKey.get(scopedKey(thread.environmentId, thread.projectId));
-        const environment =
-          labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
-        const match = archivedMatchByKey.get(key);
-        return [
-          {
-            key,
-            kind: "thread",
-            title: thread.title || m(msg("Untitled thread")),
-            detail: match
-              ? match.snippet
-              : [m(msg("Archived")), project?.title, environment]
-                  .filter(Boolean)
-                  .map((label) => `\u2068${label}\u2069`)
-                  .join(" · "),
-            searchTerms: [],
-            archived: true,
-            ...(match ? { fromMessages: true } : {}),
-            run: () =>
-              openAppLink({
-                kind: "thread",
-                environmentId: thread.environmentId,
-                threadId: thread.id,
-              }),
-          },
-        ];
-      })
-      .slice(0, PALETTE_MESSAGE_LIMIT);
+    return search.archivedThreads.flatMap((thread): CommandPaletteResult[] => {
+      const key = scopedKey(thread.environmentId, thread.id);
+      if (thread.archivedAt === null || activeKeys.has(key) || seen.has(key)) return [];
+      seen.add(key);
+      const project = archivedProjectByKey.get(scopedKey(thread.environmentId, thread.projectId));
+      const environment =
+        labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
+      const match = archivedMatchByKey.get(key);
+      return [
+        {
+          key,
+          kind: "thread",
+          title: thread.title || m(msg("Untitled thread")),
+          detail: match
+            ? threadSearchMatchDetail(match, m)
+            : [m(msg("Archived")), project?.title, environment]
+                .filter(Boolean)
+                .map((label) => `\u2068${label}\u2069`)
+                .join(" · "),
+          searchTerms: [],
+          archived: true,
+          ...(match ? { fromMessages: true } : {}),
+          run: () =>
+            openAppLink({
+              kind: "thread",
+              ...(match
+                ? threadSearchMatchThread(match)
+                : { environmentId: thread.environmentId, threadId: thread.id }),
+            }),
+        },
+      ];
+    });
   }, [
     items,
     labelByEnvironmentId,
@@ -761,6 +764,11 @@ function OpenCommandPaletteContent() {
     search.archivedMatches,
     search.archivedThreads,
   ]);
+  const remainder = threadSearchRemainder(
+    search,
+    messageOrder.keys.length > messageOrder.shown || archivedItems.length > messageLimit,
+  );
+  const { isExpanded, showMore } = search;
   const results = useMemo(() => {
     const ranked = filterCommandPaletteItems(
       items,
@@ -768,7 +776,21 @@ function OpenCommandPaletteContent() {
       messageMatchKeys,
       now,
       search.query === query.trim() ? contentMatchByKey : undefined,
-      archivedItems,
+      archivedItems.slice(0, messageLimit),
+      isExpanded ? THREAD_SEARCH_EXPANDED_LIMIT : PALETTE_THREAD_LIMIT,
+      isExpanded
+        ? undefined
+        : {
+            item: {
+              key: SHOW_MORE_KEY,
+              kind: "action",
+              title: m(msg("Show more results")),
+              searchTerms: [],
+              keepOpen: true,
+              run: showMore,
+            },
+            threadsCut: remainder === "more",
+          },
     );
     const activeKey = activeThread ? scopedKey(activeThread.environmentId, activeThread.id) : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
@@ -776,11 +798,16 @@ function OpenCommandPaletteContent() {
     activeThread,
     archivedItems,
     contentMatchByKey,
+    isExpanded,
     items,
+    m,
+    messageLimit,
     messageMatchKeys,
     now,
     query,
+    remainder,
     search.query,
+    showMore,
   ]);
 
   const selectedIndex = Math.max(
@@ -819,14 +846,23 @@ function OpenCommandPaletteContent() {
         { reportFailure: false },
       );
     }
-    item.run();
+    const match = item.fromMessages ? contentMatchByKey.get(item.key) : undefined;
+    if (match?.subagentThreadId) openAppLink({ kind: "thread", ...threadSearchMatchThread(match) });
+    else item.run();
   };
 
   const handlersRef = useRef<PaletteHandlers>({ select: () => {} });
   useLayoutEffect(() => {
-    handlersRef.current = {
-      select: (item) => closeWithAction(() => runResult(item)),
+    const choose = (item: CommandPaletteResult) => {
+      if (!item.keepOpen) {
+        closeWithAction(() => runResult(item));
+        return;
+      }
+      // The rows that arrive go below the last message row, so a keyboard selection waits there.
+      if (selection !== null) appAtomRegistry.set(selectionAtom, messageMatchKeys.at(-1) ?? null);
+      item.run();
     };
+    handlersRef.current = { select: choose };
     paletteKeyDispatcher = (command) => {
       if (command === "commandPalette" || command === "paletteDismiss") {
         closeWithAction();
@@ -834,7 +870,7 @@ function OpenCommandPaletteContent() {
       }
       if (command === "paletteSubmit") {
         const chosen = results[selectedIndex];
-        if (chosen) closeWithAction(() => runResult(chosen));
+        if (chosen) choose(chosen);
         return;
       }
       if (command === "paletteNext" || command === "palettePrevious") {
@@ -849,7 +885,7 @@ function OpenCommandPaletteContent() {
       const jump = threadJumpIndex(command);
       if (jump >= 0) {
         const picked = results[jump];
-        if (picked) closeWithAction(() => runResult(picked));
+        if (picked) choose(picked);
       }
     };
   });
@@ -909,7 +945,7 @@ function OpenCommandPaletteContent() {
         }
         const match = item.fromMessages ? contentMatchByKey.get(item.key) : undefined;
         const detail = match
-          ? match.snippet
+          ? threadSearchMatchDetail(match, m)
           : item.matchHint
             ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${textDirectionIsolate(item.matchHint.text)}${item.matchHint.text}${POP_DIRECTIONAL_ISOLATE}`
             : (item.detail ?? null);
@@ -924,16 +960,28 @@ function OpenCommandPaletteContent() {
           },
         });
       });
-      if (search.isPending && !query.startsWith(">")) {
-        rows.push({
-          type: "status",
-          key: "searching-messages",
-          data: { text: m(msg("Searching messages…")), footer: true },
-        });
+      const footer = query.startsWith(">")
+        ? null
+        : search.isPending
+          ? m(msg("Searching messages…"))
+          : remainder === "narrow"
+            ? m(msg("Too many results to show them all. Add a word to narrow the search."))
+            : null;
+      if (footer !== null) {
+        rows.push({ type: "status", key: "footer", data: { text: footer, footer: true } });
       }
     }
     return rows;
-  }, [contentMatchByKey, m, query, results, search.failed, search.isPending, selectedIndex]);
+  }, [
+    contentMatchByKey,
+    m,
+    query,
+    remainder,
+    results,
+    search.failed,
+    search.isPending,
+    selectedIndex,
+  ]);
 
   useEffect(() => {
     dataSource.replaceData(listItems);
