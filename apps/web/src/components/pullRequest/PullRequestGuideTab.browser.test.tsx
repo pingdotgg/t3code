@@ -49,6 +49,16 @@ const threeStopGuide: PullRequestReviewGuide = {
   })),
 };
 
+const getShortcutContext = () => ({
+  terminalFocus: false,
+  terminalOpen: false,
+  previewFocus: false,
+  previewOpen: false,
+  isWeb: true,
+  isDesktop: false,
+  modelPickerOpen: false,
+});
+
 function ChatBeside({
   composerKeys,
   maximizedAway,
@@ -60,15 +70,7 @@ function ChatBeside({
     enabled: true,
     keybindings: [],
     scriptKeybindings: [],
-    getShortcutContext: () => ({
-      terminalFocus: false,
-      terminalOpen: false,
-      previewFocus: false,
-      previewOpen: false,
-      isWeb: true,
-      isDesktop: false,
-      modelPickerOpen: false,
-    }),
+    getShortcutContext,
     threadFindActive: false,
     composerRef: {
       current: {
@@ -105,6 +107,7 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
         title="Test pull request"
         workspaceRoot="/workspace"
         active
+        getShortcutContext={getShortcutContext}
         canComment={false}
         rangeComments={false}
         completionScope={null}
@@ -155,7 +158,9 @@ it("leaves a non-Latin key to a shortcut configured on it", async () => {
     canWrite: false,
     write: async () => {},
   });
-  const keybindings = compileResolvedKeybindingsConfig([{ key: "j", command: "thread.jump.1" }]);
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "j", command: "thread.jump.1", when: "rightPanelOpen" },
+  ]);
   const get = appAtomRegistry.get.bind(appAtomRegistry);
   using _keybindings = vi
     .spyOn(appAtomRegistry, "get")
@@ -168,6 +173,7 @@ it("leaves a non-Latin key to a shortcut configured on it", async () => {
       title="Test pull request"
       workspaceRoot="/workspace"
       active
+      getShortcutContext={() => ({ ...getShortcutContext(), rightPanelOpen: true })}
       canComment={false}
       rangeComments={false}
       completionScope={null}
@@ -179,14 +185,16 @@ it("leaves a non-Latin key to a shortcut configured on it", async () => {
   );
   await expect.element(screen.getByText("Prose for the first stop.")).toBeVisible();
 
-  // The J key on a Russian layout reaches the configured thread jump instead.
+  // The thread's own panel state decides the binding, and a focused button skips the composer.
   const russianJ = new KeyboardEvent("keydown", {
     key: "о",
     code: "KeyJ",
     bubbles: true,
     cancelable: true,
   });
-  document.body.dispatchEvent(russianJ);
+  const nextStop = screen.getByRole("button", { name: "Next stop" }).element();
+  (nextStop as HTMLElement).focus();
+  nextStop.dispatchEvent(russianJ);
   expect(russianJ.defaultPrevented).toBe(false);
   await expect.element(screen.getByText("Prose for the first stop.")).toBeVisible();
 });

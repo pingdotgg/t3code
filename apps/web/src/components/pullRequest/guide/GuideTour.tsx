@@ -2,8 +2,7 @@ import type { EnvironmentId, PullRequestRef, PullRequestReviewGuide } from "@t3t
 import { T, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
-import { threadShortcutContext } from "~/components/Sidebar.logic";
-import { resolveShortcutCommand } from "~/keybindings";
+import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import { createPullRequestDiffFileContentsLoader } from "~/lib/diffFileContents";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
@@ -35,6 +34,7 @@ export function GuideTour({
   guide,
   banner,
   active,
+  getShortcutContext,
   commenting,
   onAsk,
   onFinish,
@@ -45,6 +45,7 @@ export function GuideTour({
   guide: PullRequestReviewGuide;
   banner: ReactNode;
   active: boolean;
+  getShortcutContext: () => ShortcutMatchContext;
   commenting: ExcerptCommenting | null;
   onAsk: ((stop: number, question: string) => void) | null;
   onFinish: (() => void) | null;
@@ -100,7 +101,7 @@ export function GuideTour({
     // A configured shortcut on this key keeps it: only the typed letter counts then.
     const bound =
       resolveShortcutCommand(event, appAtomRegistry.get(primaryServerKeybindingsAtom), {
-        readContext: () => threadShortcutContext(null),
+        readContext: getShortcutContext,
       }) !== null;
     const key = bound ? event.key.toLowerCase() : surfaceShortcutKey(event);
     if (key !== "j" && key !== "k") return;
