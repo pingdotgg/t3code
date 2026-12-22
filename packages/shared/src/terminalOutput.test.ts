@@ -297,6 +297,8 @@ describe("appendTerminalOutput under adversarial output", () => {
   it("coalesces consecutive CSI P deletes so repeated single deletes keep later erases", () => {
     const line = "FAILED: uploading build artifacts to the staging environment\r";
     const expected = "uploading build artifacts to the staging environment";
+    expect(feed([line, "\u001b[", "8P"]).text).toBe(expected);
+    expect(feed([line, "\u001b[P".repeat(8)]).text).toBe(expected);
     expect(terminalOutputReplayLineEdits(`${line}\u001b[8P`)).toBe(expected);
     expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}`)).toBe(expected);
     expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}\u001b[KOK`)).toBe("OK");

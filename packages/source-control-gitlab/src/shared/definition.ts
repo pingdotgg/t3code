@@ -12,6 +12,7 @@ import {
   projectChangeRequestHost,
   remoteWebOrigin,
 } from "@t3tools/source-control-core/shared/definition";
+import { gitLabMediaUrl, isGitLabProjectRelativePath } from "./gitLabMedia.ts";
 import { icon } from "./icon.ts";
 import { gitLabReferenceAutolinks } from "./referenceAutolinks.ts";
 
@@ -105,6 +106,7 @@ export const definition = defineSourceControl({
   authorProfileUrl: ({ login }, repositoryUrl) =>
     new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
   referenceAutolinks: gitLabReferenceAutolinks,
+  githubEmoji: true,
   reviewSummaryRequired: () => false,
   // Approvals arrive as system notes, which activity leaves out.
   omitsReviewVerdicts: true,
@@ -136,4 +138,6 @@ export const definition = defineSourceControl({
     const identity = withCanonicalKey(saved);
     return isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link);
   },
+  isRepositoryRelativePath: isGitLabProjectRelativePath,
+  mediaUrl: gitLabMediaUrl,
 });
