@@ -34,7 +34,7 @@ function overlapArea(left: DisplayBounds, right: DisplayBounds): number {
   return width > 0 && height > 0 ? width * height : 0;
 }
 
-function displayMatching(
+export function displayMatching(
   bounds: DisplayBounds,
   displays: readonly DisplayBounds[],
 ): DisplayBounds | undefined {

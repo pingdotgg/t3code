@@ -142,7 +142,11 @@ function makeFakeBrowserWindow() {
     loadURL: vi.fn<(url: string) => Promise<void>>(() => Promise.resolve()),
     maximize: vi.fn(),
     on: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
-      windowListeners.set(eventName, listener);
+      const earlier = windowListeners.get(eventName);
+      windowListeners.set(eventName, (...args) => {
+        earlier?.(...args);
+        listener(...args);
+      });
     }),
     once: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
       windowListeners.set(eventName, listener);
@@ -150,12 +154,14 @@ function makeFakeBrowserWindow() {
     restore: vi.fn(),
     setBackgroundColor: vi.fn(),
     setAutoHideCursor: vi.fn(),
+    setBounds: vi.fn(),
     setFullScreen: vi.fn(),
     setOpacity: vi.fn(),
     setTitle: vi.fn(),
     setTitleBarOverlay: vi.fn(),
     setWindowButtonPosition: vi.fn(),
     show: vi.fn(),
+    unmaximize: vi.fn(),
     webContents,
   };
 
@@ -169,6 +175,8 @@ function makeFakeBrowserWindow() {
     isMinimized: window.isMinimized,
     loadURL: window.loadURL,
     maximize: window.maximize,
+    setBounds: window.setBounds,
+    unmaximize: window.unmaximize,
     openDevTools: webContents.openDevTools,
     reload: webContents.reload,
     reloadIgnoringCache: webContents.reloadIgnoringCache,
@@ -1956,5 +1964,90 @@ describe("DesktopWindow", () => {
         ]);
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect(
+    "returns a restored Windows window to its previous display only while it is connected",
+    () =>
+      Effect.gen(function* () {
+        const displayOne = { x: 0, y: 0, width: 1920, height: 1080 };
+        const displayTwo = { x: 1920, y: 0, width: 1920, height: 1080 };
+        const getAllDisplays = vi.mocked(Electron.screen.getAllDisplays);
+        const mainWindow = makeFakeBrowserWindow();
+        const displayTwoNormalBounds = { x: 2330, y: 126, width: 1100, height: 780 };
+
+        const layer = layerTest({
+          window: mainWindow.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          platform: "win32",
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          const afterRestoreEvent = Effect.callback<void>((resume) => {
+            setImmediate(() => resume(Effect.void));
+          });
+
+          getAllDisplays.mockReturnValue([
+            { bounds: displayOne, workArea: displayOne },
+            { bounds: displayTwo, workArea: displayTwo },
+          ] as unknown as Electron.Display[]);
+          mainWindow.isMaximized.mockReturnValue(true);
+          mainWindow.getBounds.mockReturnValue(displayTwo);
+          mainWindow.getNormalBounds.mockReturnValue(displayTwoNormalBounds);
+
+          const move = mainWindow.windowListeners.get("move");
+          const minimize = mainWindow.windowListeners.get("minimize");
+          const restore = mainWindow.windowListeners.get("restore");
+          if (!move || !minimize || !restore) {
+            return yield* Effect.die("expected move, minimize, and restore listeners");
+          }
+
+          move();
+          mainWindow.isMinimized.mockReturnValue(true);
+          mainWindow.getBounds.mockReturnValue({ x: -32000, y: -32000, width: 160, height: 28 });
+          minimize();
+
+          // Electron can emit move on the primary display before emitting restore.
+          mainWindow.isMinimized.mockReturnValue(false);
+          mainWindow.getBounds.mockReturnValue(displayOne);
+          move();
+          restore();
+          assert.equal(mainWindow.setBounds.mock.calls.length, 0);
+          yield* afterRestoreEvent;
+
+          assert.equal(mainWindow.unmaximize.mock.calls.length, 1);
+          assert.deepEqual(mainWindow.setBounds.mock.calls, [[displayTwoNormalBounds]]);
+          assert.equal(mainWindow.maximize.mock.calls.length, 1);
+          assert.isBelow(
+            mainWindow.unmaximize.mock.invocationCallOrder[0]!,
+            mainWindow.setBounds.mock.invocationCallOrder[0]!,
+          );
+          assert.isBelow(
+            mainWindow.setBounds.mock.invocationCallOrder[0]!,
+            mainWindow.maximize.mock.invocationCallOrder[0]!,
+          );
+
+          mainWindow.getBounds.mockReturnValue(displayTwo);
+          move();
+          mainWindow.isMinimized.mockReturnValue(true);
+          minimize();
+          getAllDisplays.mockReturnValue([
+            { bounds: displayOne, workArea: displayOne },
+          ] as unknown as Electron.Display[]);
+          mainWindow.isMinimized.mockReturnValue(false);
+          mainWindow.getBounds.mockReturnValue(displayOne);
+          restore();
+          yield* afterRestoreEvent;
+
+          assert.equal(mainWindow.setBounds.mock.calls.length, 1);
+        }).pipe(
+          Effect.provide(layer),
+          Effect.ensuring(Effect.sync(() => getAllDisplays.mockReset())),
+        );
+      }),
   );
 });
