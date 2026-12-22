@@ -114,6 +114,11 @@ export class McpProviderSessions extends Context.Service<
     readonly clearStartupFailures: (
       matches: (failure: StartupFailure) => boolean,
     ) => Effect.Effect<void>;
+    /** The thread unloaded, but its credential may be reused by the shared process. */
+    readonly clearThreadStartupFailures: (
+      threadId: ThreadId,
+      credentialId: string,
+    ) => Effect.Effect<void>;
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
     readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
@@ -390,6 +395,13 @@ const make = Effect.gen(function* () {
     clearStartupFailures: Effect.fn("McpProviderSessions.clearStartupFailures")(function (matches) {
       return clearFailures(({ failure }) => matches(failure));
     }),
+    clearThreadStartupFailures: Effect.fn("McpProviderSessions.clearThreadStartupFailures")(
+      function* (threadId, credentialId) {
+        if ((yield* Ref.get(store)).sessions.get(threadId)?.providerSessionId === credentialId) {
+          yield* clearThreadFailures(threadId);
+        }
+      },
+    ),
     set: Effect.fn("McpProviderSessions.set")(function* (config) {
       const changed = yield* Ref.modify(store, (current) => {
         const previous = current.sessions.get(config.threadId);

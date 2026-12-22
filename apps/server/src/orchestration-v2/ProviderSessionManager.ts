@@ -2789,9 +2789,15 @@ export const layerWithOptions = (
                 ),
                 Effect.flatMap((detached) =>
                   detached
-                    ? writeIdleDetachEvent({
-                        runtime: entry.runtime,
-                        threadId: input.threadId,
+                    ? Effect.gen(function* () {
+                        const credential = entry.mcpCredentialIdByThread.get(input.threadId);
+                        if (credential !== undefined) {
+                          yield* mcpSessions.clearThreadStartupFailures(input.threadId, credential);
+                        }
+                        yield* writeIdleDetachEvent({
+                          runtime: entry.runtime,
+                          threadId: input.threadId,
+                        });
                       })
                     : Effect.void,
                 ),
@@ -4205,9 +4211,16 @@ export const layerWithOptions = (
               result: Option.Option<{ readonly mcpCredentialId: string | undefined }>,
             ) => {
               const credential = Option.getOrUndefined(result)?.mcpCredentialId;
-              return Option.isSome(mcpGateway) && credential !== undefined
-                ? mcpGateway.value.revokeCredential(credential)
-                : Effect.void;
+              if (credential === undefined) return Effect.void;
+              return mcpSessions
+                .clearThreadStartupFailures(input.threadId, credential)
+                .pipe(
+                  Effect.andThen(
+                    Option.isSome(mcpGateway)
+                      ? mcpGateway.value.revokeCredential(credential)
+                      : Effect.void,
+                  ),
+                );
             };
             const detachResult = yield* Ref.modify(sessions, (current) => {
               const entry = current.get(key);

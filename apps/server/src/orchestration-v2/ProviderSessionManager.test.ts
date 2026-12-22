@@ -3005,6 +3005,81 @@ it.effect(
 );
 
 it.effect(
+  "idle unload drops only that thread's MCP failures and keeps its reusable credential",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unloads = yield* Queue.unbounded<string>();
+      yield* Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("idle-mcp");
+        const sibling = ThreadId.make("active-mcp");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        for (const id of [sibling, threadId]) {
+          yield* eventSink.write({
+            events: [yield* makeThreadCreatedEvent({ idAllocator, threadId: id, now })],
+          });
+          const runtime = yield* manager.open({
+            threadId: id,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+          });
+          if (id === threadId) yield* runtime.resumeThread({ providerThread });
+          yield* sessions.reportStartup(id, modelSelection.instanceId, "docs", {
+            canDisable: true,
+          });
+        }
+        yield* sessions.reportStartup(threadId, modelSelection.instanceId, "logs", {
+          canDisable: false,
+          signIn: { threadId, providerThreadId: providerThread.id },
+        });
+        const before = yield* sessions.read(threadId);
+        assert.isDefined(before);
+        yield* manager.holdForTurnStart(
+          { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+          Effect.void,
+        );
+        yield* TestClock.adjust("1 second");
+        assert.equal(yield* Queue.take(unloads), "unload:native-thread");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.equal(
+          (yield* sessions.read(threadId))?.providerSessionId,
+          before?.providerSessionId,
+        );
+        assert.deepStrictEqual(
+          (yield* sessions.startupFailures).map((row) => row.name),
+          ["docs"],
+        );
+        yield* manager.detach({ providerSessionId, threadId: sibling });
+        assert.deepStrictEqual(yield* sessions.startupFailures, []);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            unloads,
+            hasPendingBackgroundWork: Effect.succeed(true),
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 marks a shared session stopped after its last thread idle-unloads",
   () =>
     Effect.gen(function* () {

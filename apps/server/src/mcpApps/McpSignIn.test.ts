@@ -42,6 +42,7 @@ import * as McpSignIn from "./McpSignIn.ts";
 
 const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 const projectId = ProjectId.make("project-sign-in");
+const otherProjectId = ProjectId.make("project-sign-in-other");
 const threadId = ThreadId.make("thread-a");
 const otherThreadId = ThreadId.make("thread-b");
 const providerThreadId = ProviderThreadId.make("provider-thread-a");
@@ -111,7 +112,7 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
     occurredAt: now,
     payload: {
       id: options.id,
-      projectId,
+      projectId: options.id === otherThreadId ? otherProjectId : projectId,
       title: options.id,
       providerInstanceId: claude,
       modelSelection,
@@ -271,6 +272,18 @@ const withHarness = <A, E>(
   const layerSettings = ServerSettings.ServerSettingsService.layerTest({
     providerInstances: { [claude]: { driver, enabled: true } },
     mcpGatewayEnabled: options.enabled,
+    projectSettingsOverrides: options.secondServerUrl
+      ? {
+          [otherProjectId]: {
+            mcpServers: {
+              logs: {
+                enabled: true,
+                transport: { type: "http", url: options.secondServerUrl, headers: [] },
+              },
+            },
+          },
+        }
+      : {},
     mcpServers: options.removed
       ? {}
       : {
@@ -518,10 +531,14 @@ it.effect("checks the server against current settings, and spares a session alre
 
 it.effect("one gateway sign-in reconnects other waiting threads only at the same address", () =>
   Effect.gen(function* () {
-    for (const same of [true, false]) {
+    for (const [same, routed] of [
+      [true, true],
+      [false, true],
+      [true, false],
+    ] as const) {
       const secondServerUrl = same ? "https://logs.example/mcp" : "https://other.example/mcp";
       yield* withHarness(
-        { enabled: true, routed: true, secondServerUrl },
+        { enabled: true, routed, secondServerUrl },
         ({ service, calls, sessions }) =>
           Effect.gen(function* () {
             const other = {
@@ -537,14 +554,17 @@ it.effect("one gateway sign-in reconnects other waiting threads only at the same
             yield* service.start(input);
             yield* service.complete({ ...input, callbackUrl });
             assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+            assert.equal(calls.released(), routed ? 0 : 1);
             assert.deepStrictEqual(
               calls.reconnected,
-              same
-                ? [
-                    [providerThreadId, "logs"],
-                    [other.providerThreadId, "logs"],
-                  ]
-                : [[providerThreadId, "logs"]],
+              !routed
+                ? []
+                : same
+                  ? [
+                      [providerThreadId, "logs"],
+                      [other.providerThreadId, "logs"],
+                    ]
+                  : [[providerThreadId, "logs"]],
             );
             assert.deepStrictEqual(
               (yield* sessions.startupFailures).map((f) => f.signIn),
