@@ -480,6 +480,7 @@ const REBALANCE_CHECK_MS = 60_000;
 export function startAutoPlacementRebalance(): () => void {
   let watch: OverloadWatch | null = null;
   const lastTryFrom = new Map<EnvironmentId, number>();
+  const lastTryOf = new Map<string, number>();
   let checking = false;
   /** The agent works on while its project is cloned; the check after that decides anew. */
   let cloning = false;
@@ -511,6 +512,7 @@ export function startAutoPlacementRebalance(): () => void {
       weights,
       overloadedSince: watch.since,
       lastTryFrom,
+      lastTryOf,
       now,
     });
     if (move === null || cloning) return;
@@ -518,6 +520,7 @@ export function startAutoPlacementRebalance(): () => void {
     lastTryFrom.set(move.threads[0]!.environmentId, now);
     for (const thread of move.threads) {
       const ref = scopeThreadRef(thread.environmentId, thread.id);
+      lastTryOf.set(scopedThreadKey(ref), now);
       const listed = await listMoveTargets(ref);
       if (!listed.ok) continue;
       const eligible = eligibleMigrationTargets(listed.value, {
@@ -533,13 +536,13 @@ export function startAutoPlacementRebalance(): () => void {
       if (target === undefined) continue;
       // The lookup took a while: the user may have pinned the thread or changed Auto since.
       const latest = readThreadShell(ref);
-      const now = getClientSettings();
+      const settingsNow = getClientSettings();
       if (
         latest === null ||
         !threadIsWorthMoving(latest, Date.now()) ||
-        !now.loadBalancingEnabled ||
-        !isAvailableForAuto(now.loadBalancingWeights, ref.environmentId) ||
-        !isAvailableForAuto(now.loadBalancingWeights, target.environmentId)
+        !settingsNow.loadBalancingEnabled ||
+        !isAvailableForAuto(settingsNow.loadBalancingWeights, ref.environmentId) ||
+        !isAvailableForAuto(settingsNow.loadBalancingWeights, target.environmentId)
       ) {
         return;
       }
@@ -547,7 +550,10 @@ export function startAutoPlacementRebalance(): () => void {
         cloning = true;
         void cloneThreadProject(thread, target)
           .then(
-            () => lastTryFrom.delete(ref.environmentId),
+            () => {
+              lastTryFrom.delete(ref.environmentId);
+              lastTryOf.delete(scopedThreadKey(ref));
+            },
             (error: unknown) =>
               reportStays(ref, { kind: "failed", message: failureMessage(error) }),
           )
@@ -570,7 +576,16 @@ export function startAutoPlacementRebalance(): () => void {
         },
         { reportFailure: false },
       );
-      if (started._tag === "Success") await reportMoving(ref, target);
+      if (started._tag === "Success") {
+        await reportMoving(ref, target);
+        return;
+      }
+      // Its turn could not be stopped, as with commands in the background. The answer can take
+      // minutes, so the next check decides afresh whether another thread moves.
+      if (startRefusal(squashAtomCommandFailure(started)) === "busy") {
+        lastTryOf.set(scopedThreadKey(ref), Date.now());
+        lastTryFrom.delete(ref.environmentId);
+      }
       return;
     }
   };
