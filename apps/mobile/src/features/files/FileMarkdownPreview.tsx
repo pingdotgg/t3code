@@ -278,7 +278,7 @@ export function FileMarkdownPreview(props: {
   const markdown = maskMarkdownFrontmatter(props.markdown);
 
   // Only chunks near the viewport mount, so only they pay for the JS rewrites and native parse.
-  const { chunks, definitions } = splitMarkdown(markdown);
+  const { chunks } = splitMarkdown(markdown);
   if (chunks.some((chunk) => chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS)) {
     return (
       <SourceFileSurface
@@ -306,7 +306,7 @@ export function FileMarkdownPreview(props: {
         ItemSeparatorComponent={ChunkSeparator}
         renderItem={({ item }) => (
           <View className="mx-auto w-full max-w-[760px]">
-            {renderMarkdown(withMarkdownDefinitions(item.text, definitions))}
+            {renderMarkdown(withMarkdownDefinitions(item.text, item.definitions))}
           </View>
         )}
       />

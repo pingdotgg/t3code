@@ -441,7 +441,7 @@ function useSelectedRowIndices(container: HTMLElement | null) {
 /** Renders Markdown pieces in a virtualized list; task offsets are file offsets. */
 export function ChunkedMarkdown(props: {
   readonly chunks: readonly MarkdownChunk[];
-  /** Link definitions from the whole file, so references resolve across pieces. */
+  /** Link definitions for the footnotes section; each chunk carries its own. */
   readonly definitions: string;
   /** Document-wide footnote metadata so references and definitions resolve across pieces. */
   readonly footnotes?: MarkdownFootnotes | undefined;
@@ -517,7 +517,7 @@ export function ChunkedMarkdown(props: {
       const prepared = prepareMarkdownChunk(
         item.chunk.text,
         item.index,
-        props.definitions,
+        item.chunk.definitions,
         props.footnotes,
       );
       text = renderedMarkdownText(
@@ -537,7 +537,7 @@ export function ChunkedMarkdown(props: {
     const { text, footnotesMode } = prepareMarkdownChunk(
       item.chunk.text,
       item.index,
-      props.definitions,
+      item.chunk.definitions,
       props.footnotes,
     );
     fragments = collectChunkFragments(
@@ -720,7 +720,7 @@ export function ChunkedMarkdown(props: {
           const prepared = prepareMarkdownChunk(
             item.chunk.text,
             item.index,
-            props.definitions,
+            item.chunk.definitions,
             props.footnotes,
           );
           return (

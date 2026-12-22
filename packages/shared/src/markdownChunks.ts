@@ -239,6 +239,8 @@ export interface MarkdownChunk {
   readonly text: string;
   readonly lines: number;
   readonly separator?: "\n" | "\r";
+  /** The document's link definitions this piece needs, so its references resolve. */
+  readonly definitions: string;
 }
 
 const FRONTMATTER_OPEN = /^\uFEFF?---[ \t]*\r?$/;
@@ -262,7 +264,7 @@ const hasFrontmatterClose = (lines: readonly string[]) =>
 const LINK_DEFINITION_START = /^ {0,3}\[(?!\^)/;
 const LINK_LABEL_MAX_CHARS = 999;
 const LINK_TITLE_START = /^[ \t]*(["'(])/;
-// Definitions past this are not repeated into every piece; their parse cost would outweigh links.
+// Definitions past this only go to the pieces that name them; parsing them in every piece is slow.
 const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
 // Like micromark, labels end only at ASCII space, tab or line endings; other whitespace is part of them.
@@ -882,12 +884,14 @@ function indexDollarMathClosers(text: string, singleLine: boolean): ReadonlyMap<
 
 const QUOTE_BOUNDARY = /\n {0,3}>/;
 const IMAGE_REF_LABEL = /\[((?:[^\\[\]]|\\[^\r\n]|\\(?=[\r\n])){1,999})\]/y;
+// Consumes escapes first, so `\[` never starts a label scan.
+const REFERENCE_LABEL = new RegExp(`\\\\[^\\r\\n]|${IMAGE_REF_LABEL.source}`, "g");
 
 /** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, raw HTML (tags, comments, processing instructions, CDATA, declarations), link destinations, image alt text, and URI autolinks. */
 function extractFootnoteRefs(
   text: string,
   definedKeys: ReadonlySet<string>,
-  definedLinkIds: ReadonlySet<string>,
+  definedLinkIds: Pick<ReadonlySet<string>, "has">,
   math: boolean,
   tableCell = false,
 ): string[] {
@@ -1069,6 +1073,7 @@ export interface MarkdownFootnotes {
 
 export interface SplitMarkdown {
   readonly chunks: readonly MarkdownChunk[];
+  /** The link definitions the footnotes section needs. */
   readonly definitions: string;
   readonly footnotes?: MarkdownFootnotes | undefined;
 }
@@ -1100,9 +1105,9 @@ function splitMarkdownBlocks(
   mathHtmlBlocks = false,
 ): SplitMarkdown {
   const mayHaveFootnotes = text.includes("[^") && text.includes("]:");
-  const chunks: MarkdownChunk[] = [];
+  const chunks: Omit<MarkdownChunk, "definitions">[] = [];
   const chunkLineRanges: Array<readonly [start: number, end: number]> = [];
-  const definitions: string[] = [];
+  const definitions = new Map<string, string>();
   const omittedDefinitions = new Set<string>();
   const capturedFootnoteKeys = new Set<string>();
   const seenFootnoteKeys = new Set<string>();
@@ -1145,7 +1150,6 @@ function splitMarkdownBlocks(
   let quotedFence: { marker: string; depth: number } | undefined;
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
   let quotedMath = false;
-  let definitionChars = 0;
   let footnoteChars = 0;
   let footnoteCapExceeded = false;
   let openWrappers = 0;
@@ -1186,21 +1190,12 @@ function splitMarkdownBlocks(
     pendingFootnoteBlanks = [];
   };
 
-  const sharedIdentifiers = new Set<string>();
   // Later copies of a label cannot change where its references go, so only the first is shared.
   const shareDefinition = (definition: { text?: string; identifier: string }) => {
-    if (sharedIdentifiers.has(definition.identifier)) return;
+    if (definitions.has(definition.identifier)) return;
     if (omittedDefinitions.has(definition.identifier)) return;
-    if (
-      definition.text !== undefined &&
-      definitionChars + definition.text.length < SHARED_DEFINITIONS_MAX_CHARS
-    ) {
-      sharedIdentifiers.add(definition.identifier);
-      definitions.push(definition.text);
-      definitionChars += definition.text.length + 1;
-    } else {
-      omittedDefinitions.add(definition.identifier);
-    }
+    if (definition.text !== undefined) definitions.set(definition.identifier, definition.text);
+    else omittedDefinitions.add(definition.identifier);
   };
 
   const sourceLines: string[] = [];
@@ -1275,7 +1270,6 @@ function splitMarkdownBlocks(
     if (
       mayParse &&
       lineIndex > containedLinksParsedThrough &&
-      definitionChars < SHARED_DEFINITIONS_MAX_CHARS &&
       line.includes("[") &&
       !LINK_DEFINITION_START.test(line) &&
       CONTAINED_PREFIX.exec(line)![0].length > 0
@@ -1784,11 +1778,7 @@ function splitMarkdownBlocks(
               interruptedFootnote)
           ) {
             let definition = pendingDefinitions?.get(lineIndex);
-            if (
-              !definition &&
-              definitionChars < SHARED_DEFINITIONS_MAX_CHARS &&
-              hasDefinitionLabel(sourceLines, lineIndex)
-            ) {
+            if (!definition && hasDefinitionLabel(sourceLines, lineIndex)) {
               pendingDefinitions = readLinkDefinitions(
                 sourceLines,
                 lineIndex,
@@ -1958,7 +1948,7 @@ function splitMarkdownBlocks(
       const flushBlock = () => {
         if (block.length === 0) return;
         refs.push(
-          ...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys, sharedIdentifiers, math),
+          ...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys, definitions, math),
         );
         block = [];
       };
@@ -1969,9 +1959,7 @@ function splitMarkdownBlocks(
           const cells = splitTableCells(sourceLines[i]!, math);
           if (i === start || isBodyLine[i - 1] !== 4) tableColumns = cells.length;
           for (const cell of cells.slice(0, tableColumns))
-            refs.push(
-              ...extractFootnoteRefs(cell, capturedFootnoteKeys, sharedIdentifiers, math, true),
-            );
+            refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, definitions, math, true));
           continue;
         }
         // Headings and breaks stand alone; a list item or quote ends the paragraph before it
@@ -2012,9 +2000,43 @@ function splitMarkdownBlocks(
     }
   }
 
-  return footnotes
-    ? { chunks, definitions: definitions.join("\n"), footnotes }
-    : { chunks, definitions: definitions.join("\n") };
+  const definitionsFor = chunkDefinitions(definitions);
+  return {
+    chunks: chunks.map((chunk) => ({ ...chunk, definitions: definitionsFor(chunk.text) })),
+    definitions: definitionsFor(footnotes?.definitions ?? ""),
+    ...(footnotes && { footnotes }),
+  };
+}
+
+// Loose, as renderers match escapes and spaces their own way, and a label that wraps inside a quote
+// has a `>` in it. An extra definition renders nothing.
+const looseLabel = (label: string) => footnoteLabelKey(label.replace(/[\s\\>]+/g, ""));
+
+/** Gives each piece the first definitions, plus any later ones its text names. */
+function chunkDefinitions(definitions: ReadonlyMap<string, string>) {
+  const shared: string[] = [];
+  let sharedChars = 0;
+  const later = new Map<string, string>();
+  for (const [identifier, definition] of definitions) {
+    if (sharedChars + definition.length < SHARED_DEFINITIONS_MAX_CHARS) {
+      shared.push(definition);
+      sharedChars += definition.length + 1;
+    } else {
+      const label = looseLabel(identifier);
+      const same = later.get(label);
+      later.set(label, same === undefined ? definition : `${same}\n${definition}`);
+    }
+  }
+  const prefix = shared.join("\n");
+  return (text: string) => {
+    if (later.size === 0) return prefix;
+    const named = new Set<string>();
+    for (const [, label] of text.matchAll(REFERENCE_LABEL)) {
+      const definition = label && later.get(looseLabel(label));
+      if (definition) named.add(definition);
+    }
+    return named.size === 0 ? prefix : `${prefix}\n${[...named].join("\n")}`;
+  };
 }
 
 export function joinMarkdownChunks(chunks: readonly MarkdownChunk[]): string {
@@ -2025,7 +2047,7 @@ export function joinMarkdownChunks(chunks: readonly MarkdownChunk[]): string {
     .join("");
 }
 
-/** Prepends shared definitions in document order; source offsets shift by the prefix length. */
+/** Prepends link definitions; source offsets shift by the prefix length. */
 export function withMarkdownDefinitions(text: string, definitions: string): string {
   if (!definitions) return text;
   const masked = maskMarkdownFrontmatter(text);

@@ -398,11 +398,30 @@ describe("withMarkdownDefinitions", () => {
 
   it("keeps the first document definition ahead of later chunk definitions", () => {
     const text = "[id]: /first\n\n" + "x".repeat(4100) + "\n\n# Next\n[id]: /later\n\n[id]";
-    const { chunks, definitions } = splitMarkdown(text);
+    const { chunks } = splitMarkdown(text);
     expect(html(text)).toContain('href="/first"');
     expect(chunks).toHaveLength(2);
-    expect(html(withMarkdownDefinitions(chunks[1]!.text, definitions))).toContain('href="/first"');
+    expect(html(withMarkdownDefinitions(chunks[1]!.text, chunks[1]!.definitions))).toContain(
+      'href="/first"',
+    );
     expect(chunks.map((chunk) => chunk.text).join("\n")).toBe(text);
+  });
+
+  it("resolves every reference in a changelog with a long list of link definitions", () => {
+    const ids = Array.from({ length: 400 }, (_, i) => i + 1);
+    const text = [
+      // The label wraps inside the quote, so its source has a `>` in it.
+      "> Thanks to the [release\n> team]\n",
+      ...ids.map((id) => `## v${id}\n\n- Fix a crash on startup ([#${id}])\n`),
+      ...ids.map((id) => `[#${id}]: https://github.com/example/project/pull/${id}`),
+      "[release team]: https://example.com/team",
+    ].join("\n");
+    const { chunks } = splitMarkdown(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    const rendered = chunks
+      .map((chunk) => html(withMarkdownDefinitions(chunk.text, chunk.definitions)))
+      .join("");
+    expect(rendered.match(/href="[^"]*"/g)).toEqual(html(text).match(/href="[^"]*"/g));
   });
 
   it("keeps frontmatter hidden and task offsets shifted by exactly the prefix", () => {
