@@ -699,7 +699,7 @@ index ac64704d592b58ccd93892d6ad761c7319eec60f..55d4c5fdfd33196cd4882199507c7b10
    let height: CGFloat
    let contain: Bool
 diff --git a/Sources/NitroUIRenderer/Components/List/HybridListView.swift b/Sources/NitroUIRenderer/Components/List/HybridListView.swift
-index cc7d74d95406bdfcf3ea792f859fa3802947307c..57a10de3a248733e2944966218eae7092baa17c9 100644
+index cc7d74d95406bdfcf3ea792f859fa3802947307c..a4d3061c56efda66fb5eee5d57ac03eb4adf146b 100644
 --- a/Sources/NitroUIRenderer/Components/List/HybridListView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/HybridListView.swift
 @@ -131,9 +131,10 @@ final class HybridListView: HybridListViewSpec {
@@ -715,6 +715,36 @@ index cc7d74d95406bdfcf3ea792f859fa3802947307c..57a10de3a248733e2944966218eae709
    }
  
    func setFrame(frame: Frame) throws {
+@@ -160,14 +161,22 @@ final class HybridListView: HybridListViewSpec {
+   private func applyPendingUpdates() {
+     isApplyScheduled = false
+     let collectionView = view.collectionView
+-    let crossAxisChanged = collectionView.updateFrame(
+-      view.bounds, estimatedItemSize: estimatedItemSize, contentPadding: contentPadding
+-    )
+-    if let update = pendingUpdate {
+-      pendingUpdate = nil
+-      collectionView.apply(update, crossAxisChanged: crossAxisChanged)
++    let update = pendingUpdate
++    pendingUpdate = nil
++    let apply = { [self] in
++      let crossAxisChanged = collectionView.updateFrame(
++        view.bounds, estimatedItemSize: estimatedItemSize, contentPadding: contentPadding
++      )
++      if let update {
++        collectionView.apply(update, crossAxisChanged: crossAxisChanged)
++      } else {
++        collectionView.updateContentLayout(crossAxisChanged: crossAxisChanged)
++      }
++    }
++    if update != nil || collectionView.frame.size != view.bounds.size {
++      collectionView.holdingPosition(apply)
+     } else {
+-      collectionView.updateContentLayout(crossAxisChanged: crossAxisChanged)
++      apply()
+     }
+   }
+ }
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift b/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
 index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1deee4415 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
@@ -764,10 +794,10 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf26689808daf095f 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..62eed812b7d84ae7a462747ca28ec3185694c7e0 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-@@ -1,9 +1,88 @@
+@@ -1,9 +1,69 @@
  internal import Dispatch
  internal import NitroModules
 +internal import QuartzCore
@@ -820,27 +850,8 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
 +      return context
 +    }
 +
-+    // Use the visible top below the navigation bar (not raw bounds.minY), and anchor against the
-+    // item index the user was reading so fast upward flings compensate every newly-sized cell above
-+    // it without flickering or fighting kinetic deceleration.
-+    let visibleTop = cv.bounds.minY + cv.adjustedContentInset.top
-+    let strictlyAbove = originalAttributes.frame.maxY <= visibleTop + 1
-+    let isScrolling = cv.isDragging || cv.isDecelerating
-+    let aboveVisibleAnchor: Bool
-+    if cv.anchorsToEnd, let anchorIndex = cv.visibleAnchorItemIndex,
-+      originalAttributes.indexPath.item < anchorIndex
-+    {
-+      aboveVisibleAnchor = isScrolling || originalAttributes.frame.minY < visibleTop - 1
-+    } else if cv.visibleAnchorItemIndex == nil {
-+      aboveVisibleAnchor =
-+        isScrolling
-+        && originalAttributes.frame.minY < visibleTop + 1
-+        && originalAttributes.frame.midY < cv.bounds.midY
-+    } else {
-+      aboveVisibleAnchor = false
-+    }
-+
-+    if strictlyAbove || aboveVisibleAnchor {
++    // Moving the offset here, unlike setting it, does not fight a fling's deceleration.
++    if cv.isAboveHeldRow(originalAttributes.indexPath) {
 +      let clampedDelta = max(minOffset - cv.contentOffset.y, deltaH)
 +      context.contentOffsetAdjustment = CGPoint(
 +        x: context.contentOffsetAdjustment.x,
@@ -858,7 +869,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
    private var diffableDataSource: UICollectionViewDiffableDataSource<Int, String>!
    private var anchorId: String?
    private var anchorAlignment: CGFloat = 0
-@@ -11,6 +90,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -11,6 +71,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // UIKit can request outgoing identifiers until an animated snapshot finishes.
    private var itemsById: [String: ListItemDescriptor] = [:]
    private var indices: [String: Int] = [:]
@@ -866,7 +877,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
    private var renderableIds: Set<String> = []
    private var registeredTypes: Set<String> = []
    private var nextCellId = 0.0
-@@ -18,24 +98,38 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -18,24 +79,38 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    private var onApplied: (any Callback<(), Void>)?
    private var applyGeneration = 0
    private weak var bindingCell: NativeListCell?
@@ -909,16 +920,17 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
    required init?(coder: NSCoder) {
      fatalError("init(coder:) has not been implemented")
    }
-@@ -71,14 +165,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -71,14 +146,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // A cell can resize after its snapshot has finished applying. If it precedes the anchor,
    // the anchor's frame can move without another snapshot. Read the frame after UIKit lays out
    // the cells so the anchor stays aligned through those later size changes.
 -  override func layoutSubviews() {
 -    super.layoutSubviews()
-+  private func alignAnchorItemIfNeeded() {
++  private func anchoredPosition() -> CGFloat? {
      guard let anchorId, bounds.width > 0, bounds.height > 0,
            let indexPath = diffableDataSource.indexPath(for: anchorId),
-           let attributes = flowLayout.layoutAttributesForItem(at: indexPath) else { return }
+-          let attributes = flowLayout.layoutAttributesForItem(at: indexPath) else { return }
++          let attributes = flowLayout.layoutAttributesForItem(at: indexPath) else { return nil }
      let insets = flowLayout.sectionInset
      let extent: CGFloat
      let desired: CGFloat
@@ -926,7 +938,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
      if isHorizontal {
        extent = contentSize.width - bounds.width
        let viewport = bounds.width - insets.left - insets.right
-@@ -89,14 +183,17 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -89,22 +164,17 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
          desired = attributes.frame.minX - insets.left - shift
        }
      } else {
@@ -940,17 +952,25 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
 +      let viewport = bounds.height - top - bottom - insets.top - insets.bottom
        let shift = (viewport - attributes.frame.height) * anchorAlignment
 -      desired = attributes.frame.minY - insets.top - shift
-+      desired = attributes.frame.minY - insets.top - top - shift
-     }
+-    }
 -    let maximum = max(0, extent)
 -    let nonnegative = max(0, desired)
 -    let offset = min(maximum, nonnegative)
+-    let previous = isHorizontal ? contentOffset.x : contentOffset.y
+-    let difference = abs(offset - previous)
+-    guard difference >= 1 / traitCollection.displayScale else { return }
+-    if isHorizontal {
+-      contentOffset.x = offset
+-    } else {
+-      contentOffset.y = offset
++      desired = attributes.frame.minY - insets.top - top - shift
+     }
 +    let maximum = max(minimum, extent)
-+    let offset = min(maximum, max(minimum, desired))
-     let previous = isHorizontal ? contentOffset.x : contentOffset.y
-     let difference = abs(offset - previous)
-     guard difference >= 1 / traitCollection.displayScale else { return }
-@@ -114,6 +211,8 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
++    return min(maximum, max(minimum, desired))
+   }
+ 
+   func disconnectRenderer() {
+@@ -114,6 +184,8 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      onApplied = nil
      snapshot = nil
      renderableIds.removeAll()
@@ -959,7 +979,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
    }
  
    func updateFrame(_ frame: CGRect, estimatedItemSize: Double, contentPadding: UIEdgeInsets) -> Bool {
-@@ -140,6 +239,12 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -140,6 +212,12 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    }
  
    func apply(_ update: NativeListUpdate, crossAxisChanged: Bool) {
@@ -972,7 +992,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -174,22 +279,293 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -174,22 +252,253 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -987,37 +1007,21 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
 +      measuredSizes.removeAll()
        flowLayout.invalidateLayout()
      }
-+    let anchor = captureAnchor()
-+    // Its frame belongs to the outgoing layout; `restore` holds a row of the new one.
-+    heldRow = nil
      diffableDataSource.apply(nativeSnapshot, animatingDifferences: animated) { [weak self] in
        self?.snapshotApplied(generation: generation)
      }
-+    if anchor == nil {
-+      layoutIfNeeded()
-+    } else {
-+      restore(anchor)
-+    }
-+  }
-+
-+  /// The first visible item and where it sits in the viewport, so updates above it (a streaming
-+  /// message, rows changing size or moving in) keep the content still, like
-+  /// maintainVisibleContentPosition. A list resting at its start edge has no anchor: new content
-+  /// there should show.
-+  private enum Anchor {
-+    case item(itemId: String, offsetFromViewport: CGFloat)
-+    /// Resting at the end of an end-anchored list (a chat): stay there as content grows.
-+    case end
-+  }
-+
++    setNeedsLayout()
+     layoutIfNeeded()
+   }
+ 
 +  /// A chat-style list: it opens at its end, follows new content while resting there, and keeps
 +  /// the first visible row still otherwise, including when history is prepended above it.
 +  public var anchorsToEnd = false {
 +    didSet {
 +      guard anchorsToEnd, !oldValue else { return }
 +      pinnedToEnd = true
++      setNeedsLayout()
 +      layoutIfNeeded()
-+      followEnd()
 +    }
 +  }
 +  /// Whether an end-anchored list rests at its end. Only the user's scrolling changes it, so rows
@@ -1036,7 +1040,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
 +  // The header, composer and keyboard all arrive as insets; a pinned list keeps its end in view.
 +  override func adjustedContentInsetDidChange() {
 +    super.adjustedContentInsetDidChange()
-+    followEnd()
++    if isPinnedToEnd { settle(from: nil) }
 +  }
 +
 +  private var scrollUpdateLink: AnyObject?
@@ -1062,8 +1066,6 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
 +  }
 +
 +  override func layoutSubviews() {
-+    let held = heldRow.map { (itemId: $0.itemId, minY: $0.minY - contentOffset.y) }
-+    let heightBefore = contentSize.height
 +    if isDragging || isDecelerating {
 +      ListScrollActivity.activeList = self
 +      if #available(iOS 18.0, *), let link = scrollUpdateLink as? UIUpdateLink, !link.isEnabled {
@@ -1071,95 +1073,122 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
 +      }
 +    }
 +    updatePinnedFromScroll()
-+    if anchorsToEnd, !pinnedToEnd, !isHorizontal, visibleAnchorItemIndex == nil {
-+      let visibleTop = bounds.minY + adjustedContentInset.top
-+      let visibleBottom = bounds.maxY - adjustedContentInset.bottom
-+      visibleAnchorItemIndex =
-+        middleRow()?.index
-+        ?? currentVisibleAnchorIndex(visibleTop: visibleTop, visibleBottom: visibleBottom)
-+    }
++    if heldRow == nil { heldRow = rowToHold() }
++    let start = isUpdating ? positionBeforeUpdate : heldPosition()
 +    super.layoutSubviews()
-+    if anchorId != nil {
-+      alignAnchorItemIfNeeded()
-+    }
-+    let heightChanged = contentSize.height != heightBefore
-+    if heightChanged, let held, anchorsToEnd, !pinnedToEnd, !isTracking, !isDecelerating {
-+      if keepStill(held) {
-+        super.layoutSubviews()
-+      }
-+    }
 +    updatePinnedFromScroll()
-+    // Rows measure themselves as they appear and UIKit keeps its first visible row in place while
-+    // they do, both of which move a pinned list off its end; settle it back after every pass.
-+    if followEnd() {
++    // Moving can bring in rows that measure themselves, which moves the held row again.
++    var passes = 0
++    while passes < 3, settle(from: start) {
 +      super.layoutSubviews()
++      passes += 1
 +    }
-+    if anchorsToEnd, !pinnedToEnd, !isHorizontal {
-+      let visibleTop = bounds.minY + adjustedContentInset.top
-+      let visibleBottom = bounds.maxY - adjustedContentInset.bottom
-+      let midY = visibleBottom > visibleTop ? (visibleTop + visibleBottom) / 2 : contentOffset.y + bounds.height / 2
-+      if heightChanged || heldRow == nil || midY < heldRow!.minY || midY > heldRow!.maxY {
-+        heldRow = middleRow()
++    heldRow = refreshedHeldRow() ?? rowToHold()
++  }
++
++  // MARK: Position
++  //
++  // One thing stays put while content changes around it: the row `anchorId` names, else the end of
++  // a pinned chat, else `heldRow`. `settle` puts it back after every layout pass. It aims for an
++  // absolute offset, so UIKit or the flow layout having already moved part of the way is harmless.
++
++  /// The row being read, by id since a snapshot moves indices, with its edges as of the last layout
++  /// pass. A chat holds the row in the middle of the viewport, because its first row can be a "load
++  /// earlier" control that stays put as history arrives. Other lists hold their first visible row.
++  private var heldRow: (itemId: String, start: CGFloat, end: CGFloat)?
++  /// Where the held row was before the snapshot or resize being applied, whose layout passes all aim for it.
++  private var positionBeforeUpdate: HeldPosition?
++  private var isUpdating = false
++
++  /// Runs a snapshot or resize. UIKit moves the offset during both, before the layout passes that
++  /// follow, and rendering a row can start another update inside this one, so only the outermost
++  /// notes where the held row was.
++  func holdingPosition(_ update: () -> Void) {
++    guard !isUpdating else { return update() }
++    isUpdating = true
++    positionBeforeUpdate = heldPosition()
++    update()
++    isUpdating = false
++    positionBeforeUpdate = nil
++  }
++
++  private struct HeldPosition {
++    let itemId: String
++    let offsetFromViewport: CGFloat
++  }
++
++  private var position: CGFloat { isHorizontal ? contentOffset.x : contentOffset.y }
++  private var restPosition: CGFloat { isHorizontal ? -adjustedContentInset.left : -adjustedContentInset.top }
++
++  /// The line a held row crosses or follows, in content coordinates.
++  private var holdLine: CGFloat {
++    let start = position - restPosition
++    guard anchorsToEnd, !isHorizontal else { return start }
++    return max(start, (start + position + bounds.height - adjustedContentInset.bottom) / 2)
++  }
++
++  /// The held row with its current edges, or nil once it has left the hold line.
++  private func refreshedHeldRow() -> (itemId: String, start: CGFloat, end: CGFloat)? {
++    guard let itemId = heldRow?.itemId, let indexPath = diffableDataSource.indexPath(for: itemId),
++      let frame = collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
++    let (start, end, line) = (startEdge(frame), endEdge(frame), holdLine)
++    return start <= line && line < end ? (itemId, start, end) : nil
++  }
++
++  private func rowToHold() -> (itemId: String, start: CGFloat, end: CGFloat)? {
++    let line = holdLine
++    let rows = (collectionViewLayout.layoutAttributesForElements(in: bounds) ?? [])
++      .filter { $0.representedElementCategory == .cell }
++      .map { (indexPath: $0.indexPath, start: startEdge($0.frame), end: endEdge($0.frame)) }
++      .sorted { $0.start < $1.start }
++    guard let row = rows.first(where: { $0.end > line }) ?? rows.last,
++      let itemId = diffableDataSource.itemIdentifier(for: row.indexPath) else { return nil }
++    return (itemId, row.start, row.end)
++  }
++
++  private func startEdge(_ frame: CGRect) -> CGFloat { isHorizontal ? frame.minX : frame.minY }
++  private func endEdge(_ frame: CGRect) -> CGFloat { isHorizontal ? frame.maxX : frame.maxY }
++
++  /// Nil when the list rests at its start, where new content should show, or jumped away from the row.
++  private func heldPosition() -> HeldPosition? {
++    let extent = isHorizontal ? bounds.width : bounds.height
++    guard let heldRow, anchorsToEnd || position > restPosition + 1,
++      heldRow.end > position, heldRow.start < position + extent else { return nil }
++    return HeldPosition(itemId: heldRow.itemId, offsetFromViewport: heldRow.start - position)
++  }
++
++  fileprivate func isAboveHeldRow(_ indexPath: IndexPath) -> Bool {
++    guard let heldRow, let held = diffableDataSource.indexPath(for: heldRow.itemId) else { return false }
++    return indexPath < held
++  }
++
++  /// Returns whether the list moved.
++  @discardableResult
++  private func settle(from start: HeldPosition?) -> Bool {
++    let isScrolling = isTracking || isDecelerating
++    let target: CGFloat
++    if let anchored = anchoredPosition() {
++      target = anchored
++    } else if isPinnedToEnd {
++      guard !isScrolling, contentSize.height > 0 else { return false }
++      target = endOffset
++    } else if let start, isUpdating || !isScrolling {
++      var held = position
++      if let indexPath = diffableDataSource.indexPath(for: start.itemId),
++        let attributes = collectionViewLayout.layoutAttributesForItem(at: indexPath)
++      {
++        held = startEdge(attributes.frame) - start.offsetFromViewport
 +      }
-+      visibleAnchorItemIndex = heldRow?.index ?? currentVisibleAnchorIndex(visibleTop: visibleTop, visibleBottom: visibleBottom)
++      // Collapsing a section can remove the row or leave its old offset past the new end.
++      if isUpdating, !anchorsToEnd, !isHorizontal, !isScrolling {
++        held = min(endOffset, max(restPosition, held))
++      }
++      target = held
 +    } else {
-+      if heldRow != nil { heldRow = nil }
-+      if visibleAnchorItemIndex != nil { visibleAnchorItemIndex = nil }
++      return false
 +    }
-+  }
-+
-+  /// The row in the middle of a chat scrolled away from its end, in content coordinates, as of the
-+  /// last layout pass. UIKit keeps the first visible row still while rows above self-size, but a
-+  /// chat's first row can be its own "load earlier" control, which stays put as history arrives
-+  /// above what is being read. Prepending also re-estimates every row, so the row is held by id.
-+  private var heldRow: (itemId: String, index: Int, minY: CGFloat, maxY: CGFloat)?
-+  private(set) var visibleAnchorItemIndex: Int?
-+
-+  private func middleRow() -> (itemId: String, index: Int, minY: CGFloat, maxY: CGFloat)? {
-+    guard anchorsToEnd, !pinnedToEnd, !isHorizontal else { return nil }
-+    let visibleTop = bounds.minY + adjustedContentInset.top
-+    let visibleBottom = bounds.maxY - adjustedContentInset.bottom
-+    let midY = visibleBottom > visibleTop ? (visibleTop + visibleBottom) / 2 : contentOffset.y + bounds.height / 2
-+    let line = CGRect(x: 0, y: midY, width: max(bounds.width, 1), height: 1)
-+    guard let attributes = collectionViewLayout.layoutAttributesForElements(in: line)?
-+      .first(where: { $0.representedElementCategory == .cell }),
-+      let itemId = diffableDataSource.itemIdentifier(for: attributes.indexPath) else { return nil }
-+    return (itemId, attributes.indexPath.item, attributes.frame.minY, attributes.frame.maxY)
-+  }
-+
-+  private func currentVisibleAnchorIndex(visibleTop: CGFloat, visibleBottom: CGFloat) -> Int? {
-+    let rect = CGRect(
-+      x: 0,
-+      y: visibleTop,
-+      width: max(bounds.width, 1),
-+      height: max(1, visibleBottom - visibleTop)
-+    )
-+    return (collectionViewLayout.layoutAttributesForElements(in: rect) ?? [])
-+      .filter { $0.representedElementCategory == .cell && $0.frame.maxY > visibleTop }
-+      .max(by: { $0.indexPath.item < $1.indexPath.item })?
-+      .indexPath.item
-+  }
-+
-+  @discardableResult
-+  private func keepStill(_ held: (itemId: String, minY: CGFloat)) -> Bool {
-+    guard let indexPath = diffableDataSource.indexPath(for: held.itemId),
-+      let attributes = collectionViewLayout.layoutAttributesForItem(at: indexPath) else { return false }
-+    let target = attributes.frame.minY - held.minY
-+    guard abs(target - contentOffset.y) > 0.5 else { return false }
-+    contentOffset.y = target
-+    return true
-+  }
-+
-+  @discardableResult
-+  private func followEnd() -> Bool {
-+    // An anchored row holds the viewport until the user drags or scrolls to the end, or the
-+    // row leaves the list.
-+    let anchorHeld = anchorId.map { diffableDataSource.indexPath(for: $0) != nil } ?? false
-+    guard anchorsToEnd, pinnedToEnd, !anchorHeld, !isTracking, !isDecelerating,
-+      contentSize.height > 0 else { return false }
-+    let target = endOffset
-+    guard abs(target - contentOffset.y) > 0.5 else { return false }
-+    contentOffset.y = target
++    guard abs(target - position) > 0.5 else { return false }
++    if isHorizontal { contentOffset.x = target } else { contentOffset.y = target }
 +    return true
 +  }
 +
@@ -1184,55 +1213,6 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
 +    setContentOffset(CGPoint(x: contentOffset.x, y: endOffset), animated: animated)
 +  }
 +
-+  private func captureAnchor() -> Anchor? {
-+    if anchorsToEnd, !isHorizontal, pinnedToEnd { return .end }
-+    let start = isHorizontal ? -adjustedContentInset.left : -adjustedContentInset.top
-+    let position = isHorizontal ? contentOffset.x : contentOffset.y
-+    guard anchorsToEnd || position > start + 1 else { return nil }
-+    let visible = CGRect(origin: contentOffset, size: bounds.size)
-+    let cells = (collectionViewLayout.layoutAttributesForElements(in: visible) ?? [])
-+      .filter { $0.representedElementCategory == .cell }
-+    // A chat keeps its own first row (a "load earlier" control) at index 0 while history arrives
-+    // above what is being read, so it anchors on the row in the middle of the viewport instead.
-+    let middle = CGPoint(x: visible.midX, y: visible.midY)
-+    let first =
-+      (anchorsToEnd && !isHorizontal ? cells.first { $0.frame.contains(CGPoint(x: $0.frame.midX, y: middle.y)) } : nil)
-+      ?? cells.min { isHorizontal ? $0.frame.minX < $1.frame.minX : $0.frame.minY < $1.frame.minY }
-+    guard let first, let itemId = diffableDataSource.itemIdentifier(for: first.indexPath) else { return nil }
-+    let edge = isHorizontal ? first.frame.minX : first.frame.minY
-+    return .item(itemId: itemId, offsetFromViewport: edge - position)
-+  }
-+
-+  private func restore(_ anchor: Anchor?) {
-+    guard let anchor else { return }
-+    layoutIfNeeded()
-+    if case .end = anchor {
-+      followEnd()
-+      return
-+    }
-+    let current = isHorizontal ? contentOffset.x : contentOffset.y
-+    var target = current
-+    if case let .item(itemId, offsetFromViewport) = anchor,
-+      let indexPath = diffableDataSource.indexPath(for: itemId),
-+      let attributes = collectionViewLayout.layoutAttributesForItem(at: indexPath)
-+    {
-+      let edge = isHorizontal ? attributes.frame.minX : attributes.frame.minY
-+      target = edge - offsetFromViewport
-+    }
-+    // Collapsing a section can remove the anchor or leave its old offset past the new end.
-+    if !anchorsToEnd, !isHorizontal, !isTracking, !isDragging, !isDecelerating {
-+      target = min(endOffset, max(-adjustedContentInset.top, target))
-+    }
-+    guard abs(target - current) > 0.5 else { return }
-+    var offset = contentOffset
-+    if isHorizontal { offset.x = target } else { offset.y = target }
-+    contentOffset = offset
-+    // Rows above resize in the next pass. Holding a row from before this jump would repeat the jump.
-+    heldRow = middleRow()
-+    visibleAnchorItemIndex = heldRow?.index
-     layoutIfNeeded()
-   }
- 
 +  func recordMeasuredSize(_ size: CGSize, forItemId itemId: String) {
 +    guard crossAxisSize > 0, size.width.isFinite, size.height.isFinite else { return }
 +    measuredSizes[itemId] = size
@@ -1272,7 +1252,15 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
    func updateContentLayout(crossAxisChanged: Bool) {
      if crossAxisChanged {
        for visibleCell in visibleCells {
-@@ -205,20 +581,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -198,6 +507,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+       }
+       flowLayout.invalidateLayout()
+     }
++    if isUpdating { setNeedsLayout() }
+     layoutIfNeeded()
+   }
+ 
+@@ -205,20 +515,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1299,7 +1287,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
    }
  
    private func snapshotApplied(generation: Int) {
-@@ -227,9 +596,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +530,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1313,7 +1301,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf2668980
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +640,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +574,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
