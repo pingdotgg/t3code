@@ -1014,23 +1014,35 @@ export const make = Effect.gen(function* () {
       const loaded =
         snapshot.id === undefined ? undefined : scanCacheBase(snapshot.id, decoded, snapshot.paths);
       let complete = loaded !== undefined && snapshot.complete;
+      let salvagedChanges: Record<string, unknown> | undefined;
       const changes = yield* readCurrent(changesPath);
       if (changes.status === "corrupt") {
         complete = false;
       } else if (changes.status === "ok") {
-        if (loaded !== undefined && typeof changes.document.baseId !== "string") {
+        if (loaded === undefined || typeof changes.document.baseId !== "string") {
           mergeMissing(decodeSnapshot(changes.document).files);
+          if (document) salvagedChanges = changes.document;
+          document ??= changes.document;
           complete = false;
-        } else if (loaded === undefined || changes.document.baseId === loaded.id) {
+        } else if (changes.document.baseId === loaded.id) {
           const patch = decodeSnapshot(changes.document);
-          // The patch may be the only copy of deleted history even when its base or order is corrupt.
+          // The patch may be the only copy of deleted history even when its order is corrupt.
           for (const [path, entry] of patch.files) decoded.set(path, entry);
-          const restored = loaded?.restoreOrder(decoded, patch);
+          const restored = loaded.restoreOrder(decoded, patch);
           complete = complete && patch.complete && restored !== undefined;
           decoded = restored ?? decoded;
           document = changes.document;
         }
       }
+      const mergeMissingSources = (doc: Record<string, unknown> | undefined) => {
+        const sources = decodeCachedSources(doc);
+        if (Option.isNone(sources)) return;
+        for (const [key, source] of Object.entries(sources.value.sources))
+          if (!sourceCache.has(key)) sourceCache.set(key, source);
+        return sources.value.coveredSince;
+      };
+      const currentCoverage = mergeMissingSources(document);
+      if (salvagedChanges) mergeMissingSources(salvagedChanges);
       const current = savedSnapshot.status !== "missing" || changes.status !== "missing";
       const names = yield* fileSystem.readDirectory(config.stateDir).pipe(Effect.option);
       const mayExist = (name: string) => Option.isNone(names) || names.value.includes(name);
@@ -1047,26 +1059,26 @@ export const make = Effect.gen(function* () {
         }
         let legacyDocument = saved?.status === "ok" ? saved.document : undefined;
         const legacy = legacyDocument && decodeSnapshot(legacyDocument);
+        if (legacy) mergeMissing(legacy.files);
         if (hasChanges) {
           const sidecar = yield* readDocument(`${legacyPath}.changes`);
-          if (sidecar.status === "ok" && legacy?.id === undefined) {
-            mergeMissing(decodeSnapshot(sidecar.document).files);
-            legacyDocument = sidecar.document;
-          } else if (sidecar.status === "ok" && typeof sidecar.document.baseId === "string") {
-            if (sidecar.document.baseId === legacy?.id) {
+          if (sidecar.status === "ok") {
+            if (legacy?.id === undefined || typeof sidecar.document.baseId !== "string") {
+              mergeMissing(decodeSnapshot(sidecar.document).files);
+              if (legacyDocument) mergeMissingSources(legacyDocument);
+              legacyDocument = sidecar.document;
+            } else if (sidecar.document.baseId === legacy.id) {
               for (const [path, entry] of decodeSnapshot(sidecar.document).files) {
                 // A previous start may have saved the snapshot while its changes were unreadable.
                 const existing = decoded.get(path);
                 const original = legacy.files.get(path);
                 if (
-                  existing !== undefined &&
-                  existing.mtimeMs === original?.mtimeMs &&
-                  existing.size === original.size
+                  existing === undefined ||
+                  (existing.mtimeMs === original?.mtimeMs && existing.size === original.size)
                 ) {
                   decoded.set(path, entry);
                   historyChanged = true;
                 }
-                legacy.files.set(path, entry);
               }
               legacyDocument = sidecar.document;
             }
@@ -1075,21 +1087,14 @@ export const make = Effect.gen(function* () {
             unmergedLegacyPaths.add(legacyPath);
           }
         }
-        if (legacy) mergeMissing(legacy.files);
-        document ??= legacyDocument;
+        if (legacyDocument) mergeMissingSources(legacyDocument);
         if ((legacyDocument || saved?.status === "corrupt") && !unmergedLegacyPaths.has(legacyPath))
           hasAnyMergedLegacyToClean = true;
       }
-      const sources = decodeCachedSources(document);
       for (const [path, entry] of decoded) setFileCache(path, entry);
-      if (Option.isSome(sources)) {
-        for (const [key, source] of Object.entries(sources.value.sources))
-          sourceCache.set(key, source);
-        // Coverage describes the saved files, so it needs every one, in this version's format.
-        if (complete && fileCache.size > 0) {
-          for (const [key, since] of Object.entries(sources.value.coveredSince ?? {}))
-            coveredSince.set(key, since);
-        }
+      // Coverage describes the saved files, so it needs every one, in this version's format.
+      if (complete && fileCache.size > 0 && currentCoverage) {
+        for (const [key, since] of Object.entries(currentCoverage)) coveredSince.set(key, since);
       }
       base = complete ? loaded : undefined;
       scanCacheChangedSinceBoot = historyChanged;
