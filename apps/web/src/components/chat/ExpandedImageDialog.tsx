@@ -136,6 +136,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const gt = useGT();
   const [imageOffset, setImageOffset] = useState(0);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
+  // By index. A file that was replaced meanwhile has a new URL, and the chat may have loaded only
+  // its thumbnail.
+  const [renewedSrcs, setRenewedSrcs] = useState<Readonly<Record<number, string>>>({});
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
   const zoomableImageRef = useRef<ZoomableImageHandle>(null);
   // Drawing happens in place over the current image, so the preview around it never moves.
@@ -165,7 +168,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const imageCount = preview.images.length;
   const index =
     imageCount > 0 ? (((preview.index + imageOffset) % imageCount) + imageCount) % imageCount : 0;
-  const previewItem = preview.images[index];
+  const openedItem = preview.images[index];
+  const renewedSrc = renewedSrcs[index];
+  const previewItem = openedItem && renewedSrc ? { ...openedItem, src: renewedSrc } : openedItem;
+  const asset = previewItem?.actionsSource?.asset;
+  const renewSrc = useAssetUrlRefresh(asset?.environmentId ?? null, asset?.resource ?? null);
   const editedImage = editedImages[index];
   const item =
     previewItem && editedImage
@@ -437,9 +444,16 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 name={item.name}
                 mimeType={itemMimeType(item)}
                 onError={() => {
-                  setFailedImageSrc(item.src);
-                  setEditing(false);
-                  setEditStatus({ dirty: false, saving: false });
+                  const fail = () => {
+                    setFailedImageSrc(item.src);
+                    setEditing(false);
+                    setEditStatus({ dirty: false, saving: false });
+                  };
+                  if (renewedSrc || asset?.resource._tag !== "media-file") return fail();
+                  void renewSrc().then((src) => {
+                    if (src) setRenewedSrcs((current) => ({ ...current, [index]: src }));
+                    else fail();
+                  }, fail);
                 }}
                 overlay={
                   editTarget ? (
