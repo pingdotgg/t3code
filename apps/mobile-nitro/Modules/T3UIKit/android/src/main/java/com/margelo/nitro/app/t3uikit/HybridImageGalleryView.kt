@@ -12,6 +12,7 @@ import android.util.LruCache
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -27,6 +28,7 @@ import java.net.URL
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 class HybridImageGalleryView
@@ -155,7 +157,8 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
   private var lastY = 0f
   private var doubleTapX = 0f
   private var doubleTapY = 0f
-  private var doubleTapPending = false
+  private var doubleTapHeld = false
+  private val doubleTapSlop = ViewConfiguration.get(context).scaledTouchSlop * 2f
   private var loadGeneration = 0L
   private var currentUrl: String? = null
 
@@ -164,11 +167,6 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
   private val scaleDetector = ScaleGestureDetector(
     context,
     object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-      override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-        doubleTapPending = false
-        return true
-      }
-
       override fun onScale(detector: ScaleGestureDetector): Boolean {
         zoomScale = (zoomScale * detector.scaleFactor).coerceIn(1f, 5f)
         if (zoomScale <= 1.02f) {
@@ -186,11 +184,14 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
     context,
     object : GestureDetector.SimpleOnGestureListener() {
       override fun onDoubleTap(e: MotionEvent): Boolean {
-        doubleTapX = e.x
-        doubleTapY = e.y
-        doubleTapPending = true
-        // The pager would otherwise take a sideways slide of this tap as a page swipe and cancel it.
-        parent?.requestDisallowInterceptTouchEvent(true)
+        if (isZoomed) {
+          resetZoom()
+        } else {
+          doubleTapX = e.x
+          doubleTapY = e.y
+          doubleTapHeld = true
+          zoomToDoubleTap(2.5f)
+        }
         return true
       }
     },
@@ -198,7 +199,8 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
 
   init {
     scaleType = ScaleType.FIT_CENTER
-    // Quick scale reads a small vertical slide of the second tap as a scale and loses the zoom target.
+    // Quick scale measures in this view's coordinates, which the double-tap zoom moves under the
+    // finger. dragDoubleTapZoom replaces it.
     scaleDetector.isQuickScaleEnabled = false
   }
 
@@ -209,15 +211,20 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
     applyTransform()
   }
 
-  private fun toggleZoom() {
-    if (isZoomed) {
-      resetZoom()
-      return
-    }
-    zoomScale = 2.5f
-    panX = (width / 2f - doubleTapX) * zoomScale
-    panY = (height / 2f - doubleTapY) * zoomScale
+  private fun zoomToDoubleTap(scale: Float) {
+    zoomScale = scale
+    panX = (width / 2f - doubleTapX) * scale
+    panY = (height / 2f - doubleTapY) * scale
     applyTransform()
+  }
+
+  /** Dragging the held second tap down zooms in and up zooms out; a small slide keeps the zoom. */
+  private fun dragDoubleTapZoom(event: MotionEvent) {
+    val point = floatArrayOf(event.x, event.y)
+    matrix.mapPoints(point)
+    val dragged = point[1] - lastY
+    val distance = dragged - dragged.coerceIn(-doubleTapSlop, doubleTapSlop)
+    zoomToDoubleTap((2.5f * 2f.pow(4f * distance / height)).coerceIn(1f, 5f))
   }
 
   private fun applyTransform() {
@@ -247,7 +254,18 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
         lastX = event.x
         lastY = event.y
       }
+      MotionEvent.ACTION_POINTER_DOWN -> {
+        if (doubleTapHeld) {
+          doubleTapHeld = false
+          lastX = event.x
+          lastY = event.y
+        }
+      }
       MotionEvent.ACTION_MOVE -> {
+        if (doubleTapHeld) {
+          dragDoubleTapZoom(event)
+          return true
+        }
         if (isZoomed && !scaleDetector.isInProgress) {
           panX += event.x - lastX
           panY += event.y - lastY
@@ -256,13 +274,10 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
         lastX = event.x
         lastY = event.y
       }
-      // Zooming on the second tap's down would change this view's touch coordinates mid-gesture,
-      // so the next move would read as a drag away from the target.
-      MotionEvent.ACTION_UP -> {
-        if (doubleTapPending) toggleZoom()
-        doubleTapPending = false
+      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+        if (doubleTapHeld && !isZoomed) resetZoom()
+        doubleTapHeld = false
       }
-      MotionEvent.ACTION_CANCEL -> doubleTapPending = false
     }
     return true
   }
