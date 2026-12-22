@@ -1,22 +1,24 @@
 import { ProviderInstanceId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { Component } from "effect/ui";
 import { BrowserHost, Html } from "effect/ui/html";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import { appHostLayer } from "../components/App.ts";
 import { BackgroundWorkLine } from "../components/thread/ThreadNow.ts";
 import type { BackgroundWork } from "../domain/thread/backgroundWork.ts";
 import type { SubagentMember } from "../domain/thread/timeline.ts";
 import { I18n } from "../i18n/I18n.ts";
-import * as LayersFixtures from "../services/layers.test-fixtures.ts";
-import * as ThreadApiFixtures from "../services/ThreadApi.test-fixtures.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
+import { makeBrowserApp } from "../../testkit/PlayApp.ts";
+import * as ThreadApi from "../services/ThreadApi.ts";
 import { Toast } from "../ui/index.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 
 // Development only (`?fixture=background-work`): Replay can't leave subagent tasks pending, so
-// this shows the Background work line and its Details over the tests' in-memory host.
+// this shows the Background work line and its Details over the tests' fake server.
 
 const startedAtMs = Date.now() - 95_000;
 const mixedThreadId = ThreadId.make("fixture-background-work");
@@ -148,9 +150,16 @@ const Page = Html.component({
 export const mountBackgroundWorkFixture = (root: HTMLElement) =>
   BrowserHost.mount(Page, {}, root).pipe(
     Layer.provide(
-      ThreadApiFixtures.makeMemory({ backgroundWork: work }).pipe(
-        Layer.provideMerge(LayersFixtures.makeBrowser()),
-      ),
+      Layer.effect(
+        ThreadApi.ThreadApi,
+        Effect.map(Effect.service(ThreadApi.ThreadApi), (api) =>
+          ThreadApi.ThreadApi.of({
+            ...api,
+            backgroundWork: (threadId) =>
+              Stream.make(work[threadId] ?? []).pipe(Stream.concat(Stream.never)),
+          }),
+        ),
+      ).pipe(Layer.provideMerge(makeBrowserApp())),
     ),
     Layer.provide(appHostLayer),
   );

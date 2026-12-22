@@ -86,7 +86,7 @@ const launch = (): void => {
     Effect.runFork,
   );
 };
-// Development only: `?fixture=pull-requests` shows the pull request page over in-memory data,
+// Development only: `?fixture=pull-requests` shows the pull request page over the tests' fake server,
 // `?fixture=background-work` the Background work line and its Details with subagent rows.
 const fixture = import.meta.env.DEV ? new URLSearchParams(location.search).get("fixture") : null;
 if (import.meta.env.DEV && fixture === "pull-requests") {

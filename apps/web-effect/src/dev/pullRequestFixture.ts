@@ -15,13 +15,12 @@ import {
 } from "../components/pullRequest/pullRequestListQueries.ts";
 import { PullRequestsView } from "../components/PullRequestsView.ts";
 import { I18n } from "../i18n/I18n.ts";
-import * as LayersFixtures from "../services/layers.test-fixtures.ts";
-import * as SourceControlApiFixtures from "../services/SourceControlApi.test-fixtures.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
+import { sourceControlBrowserApp } from "../../testkit/PlayApp.ts";
 import { Toast } from "../ui/index.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 
-// Development only (`?fixture=pull-requests`): the pull request page over the tests' in-memory
+// Development only (`?fixture=pull-requests`): the pull request page over the tests' fake
 // host, and the checks popover's variants, so they can be looked at without a forge.
 
 const check = (
@@ -135,10 +134,7 @@ export const mountPullRequestFixture = (root: HTMLElement) =>
         ListPullRequestPartitions.layer,
         RestoredPullRequestList.layer,
         Router.PatchSearch.toLayer(() => Effect.succeed("stale" as const)),
-      ).pipe(
-        Layer.provideMerge(SourceControlApiFixtures.layerMemory),
-        Layer.provideMerge(LayersFixtures.makeBrowser()),
-      ),
+      ).pipe(Layer.provideMerge(sourceControlBrowserApp())),
     ),
     Layer.provide(appHostLayer),
   );
