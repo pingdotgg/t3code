@@ -1205,6 +1205,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const check = (fork: boolean, complete = true) =>
         scopeJobsSince({
           fileSystem,
+          unit: "t3code-claude-test.scope",
           cliPid: cli.pid,
           sinceSeconds: 1,
           readProcessTable: Effect.sync(() => {
@@ -1215,6 +1216,60 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       assert.isFalse(yield* check(false));
       assert.isTrue(yield* check(true));
       assert.isTrue(yield* check(false, false));
+    }),
+  );
+
+  // T3 starts the holder with the CLI, so on the turn that launched the CLI it is as new as a job.
+  it.effect.each([
+    { scope: "only its holder", environs: { 200: "own" }, jobs: false },
+    { scope: "a job beside its holder", environs: { 200: "own", 300: "none" }, jobs: true },
+    { scope: "a sleep the user started", environs: { 200: "none" }, jobs: true },
+    { scope: "another scope's holder", environs: { 200: "other" }, jobs: true },
+    { scope: "a process it cannot read", environs: { 200: "unreadable" }, jobs: true },
+  ] as const)("counts jobs on the launching turn of a scope with $scope", ({ environs, jobs }) =>
+    Effect.gen(function* () {
+      const unit = "t3code-claude-test.scope";
+      const environ = {
+        own: `PATH=/bin\0T3CODE_SCOPE_HOLDER=${unit}\0`,
+        other: "PATH=/bin\0T3CODE_SCOPE_HOLDER=t3code-claude-other.scope\0",
+        none: "PATH=/bin\0",
+      };
+      const files = new Map<string, string>([
+        ["/proc/100/cgroup", "0::/test"],
+        ["/sys/fs/cgroup/test/cgroup.procs", ["100", ...Object.keys(environs)].join("\n")],
+      ]);
+      for (const [pid, kind] of Object.entries(environs)) {
+        if (kind !== "unreadable") files.set(`/proc/${pid}/environ`, environ[kind]);
+      }
+      const found = yield* scopeJobsSince({
+        fileSystem: FileSystem.makeNoop({
+          readDirectory: () => Effect.succeed([]),
+          readFileString: (path) => {
+            const text = files.get(path);
+            return text === undefined
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "readFileString",
+                    pathOrDescriptor: path,
+                  }),
+                )
+              : Effect.succeed(text);
+          },
+        }),
+        unit,
+        cliPid: 100,
+        sinceSeconds: 49,
+        readProcessTable: Effect.succeed({
+          rows: [
+            processRow(100, 1, 50),
+            ...Object.keys(environs).map((pid) => processRow(Number(pid), 100, 50)),
+          ],
+          complete: true,
+        }),
+      });
+      assert.equal(found, jobs);
     }),
   );
 

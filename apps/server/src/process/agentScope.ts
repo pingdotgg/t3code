@@ -103,11 +103,26 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
 // An emptied OOMPolicy=continue scope unloads as a success and takes memory.events with it.
 // This sleeper keeps it loaded until stop() has read the count. System directories come
-// first so a hung mount in the inherited PATH cannot stall the launch.
+// first so a hung mount in the inherited PATH cannot stall the launch. Only the sleeper gets the
+// variable, so nothing the agent starts can be taken for it.
+const SCOPE_HOLDER_ENV = "T3CODE_SCOPE_HOLDER";
 const HOLD_SCRIPT = [
-  "PATH=/usr/bin:/bin${PATH:+:$PATH} setsid sleep 2147483647 </dev/null >/dev/null 2>&1 &",
+  `${SCOPE_HOLDER_ENV}="$1" PATH=/usr/bin:/bin\${PATH:+:$PATH} setsid sleep 2147483647 </dev/null >/dev/null 2>&1 &`,
+  "shift",
   'exec "$@"',
 ].join("\n");
+
+/** Whether `pid` is the sleeper that holds `unit`. False when its environment cannot be read. */
+export const isScopeHolder = (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly unit: string;
+  readonly pid: number;
+}) =>
+  input.fileSystem.readFileString(`/proc/${input.pid}/environ`).pipe(
+    Effect.map((environ) => environ.split("\0").includes(`${SCOPE_HOLDER_ENV}=${input.unit}`)),
+    Effect.orElseSucceed(() => false),
+  );
+
 // SD_MESSAGE_UNIT_OOMD_KILL, which the user manager logs for a unit systemd-oomd killed.
 const OOMD_KILL_MESSAGE_ID = "d989611b15e44c9dbf31e3c81256e4ed";
 const STOP_RETRY_INTERVAL = "5 seconds";
@@ -694,7 +709,10 @@ export const make = Effect.gen(function* () {
       return {
         ...agentScopeCommand({
           ...(owned && continuing
-            ? { command: shell, args: ["-c", HOLD_SCRIPT, "t3-agent", anchor(resolved), ...args] }
+            ? {
+                command: shell,
+                args: ["-c", HOLD_SCRIPT, "t3-agent", unit, anchor(resolved), ...args],
+              }
             : { command: anchor(resolved), args }),
           scope: systemdScope,
           shell,

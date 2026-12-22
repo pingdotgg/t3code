@@ -111,6 +111,7 @@ import {
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
 import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
+import { isScopeHolder } from "../../process/agentScope.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import { readMacOsProcessEnvironments } from "../../process/macOsProcessEnvironment.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
@@ -1732,16 +1733,19 @@ export const readCgroupTreeMembers = Effect.fnUntraced(function* (input: {
   );
 });
 
-// A scope holds every process its CLI started, whatever group or session it moved to.
+// A scope holds every process its CLI started, whatever group or session it moved to, and the
+// holder T3 started, which is no job.
 export const scopeJobsSince = Effect.fn("ClaudeAgentSdkQueryRunner.scopeJobsSince")(
   function* ({
     fileSystem,
     readProcessTable,
+    unit,
     cliPid,
     sinceSeconds,
   }: {
     readonly fileSystem: FileSystem.FileSystem;
     readonly readProcessTable: Effect.Effect<ClaudeProcessTableSnapshot>;
+    readonly unit: string;
     readonly cliPid: number;
     readonly sinceSeconds: number;
   }) {
@@ -1760,9 +1764,9 @@ export const scopeJobsSince = Effect.fn("ClaudeAgentSdkQueryRunner.scopeJobsSinc
     });
     for (const pid of members) {
       const row = byPid.get(pid);
-      if (row === undefined || (row.pgid !== cli.pgid && row.startTimeSeconds >= sinceSeconds)) {
-        return true;
-      }
+      if (row === undefined) return true;
+      if (row.pgid === cli.pgid || row.startTimeSeconds < sinceSeconds) continue;
+      if (!(yield* isScopeHolder({ fileSystem, unit, pid }))) return true;
     }
     return false;
   },
@@ -2750,11 +2754,12 @@ export const makeClaudeQueryRunner = (
             // second early. The bound moves back by that second, toward closing the CLI.
             const sinceSeconds = Math.floor(DateTime.toEpochMillis(since) / 1_000) - 1;
             const scoped =
-              scopedCliPid === undefined
+              unit === undefined || scopedCliPid === undefined
                 ? Effect.succeed(false)
                 : scopeJobsSince({
                     fileSystem,
                     readProcessTable,
+                    unit,
                     cliPid: scopedCliPid,
                     sinceSeconds,
                   });

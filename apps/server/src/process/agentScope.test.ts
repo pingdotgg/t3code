@@ -1,10 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- fake systemd binaries live in a temp dir.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it, vi } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -18,7 +19,7 @@ import * as ServerConfig from "../config.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { make, ownedAgentSlice } from "./agentScope.ts";
+import { isScopeHolder, make, ownedAgentSlice } from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
 
@@ -406,6 +407,67 @@ describe("AgentScope service", () => {
         expect(stopsOf(calls)).toHaveLength(2);
       }),
     ),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "tells the holder it started from the agent's own identical sleep",
+    () =>
+      withFakeSystemd(({ scope }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const launch = yield* scope.wrap({
+            command: "agent",
+            args: [],
+            name: "t",
+            threadId: "a",
+          });
+          NodeFS.writeFileSync(
+            String(launch.args.at(-1)),
+            "#!/bin/sh\nsleep 2147483647 & echo $!\nwait\n",
+          );
+          // What systemd-run would run in the scope, in its own group so all of it can be stopped.
+          const [command = "", ...args] = launch.args.slice(launch.args.indexOf("--") + 1);
+          const agent = NodeChildProcess.spawn(command, args, {
+            detached: true,
+            stdio: ["ignore", "pipe", "ignore"],
+          });
+          const childPids = () =>
+            NodeFS.readFileSync(`/proc/${agent.pid}/task/${agent.pid}/children`, "utf8")
+              .split(" ")
+              .filter((pid) => pid !== "")
+              .map(Number);
+          const started: number[] = [];
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              for (const pid of [...started, -agent.pid!]) {
+                try {
+                  process.kill(pid, "SIGKILL");
+                } catch {}
+              }
+            }),
+          );
+          const own = yield* Effect.promise(
+            () =>
+              new Promise<number>((resolve) => agent.stdout.once("data", (pid) => resolve(+pid))),
+          );
+          started.push(...childPids());
+          const holders = (unit: string) =>
+            Effect.filter(started, (pid) => isScopeHolder({ fileSystem, unit, pid }));
+          const commandLine = (pid: number) =>
+            NodeFS.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ").trim();
+          yield* Effect.promise(() =>
+            vi.waitFor(() => {
+              expect(started.map(commandLine)).toEqual(Array(2).fill("sleep 2147483647"));
+            }),
+          );
+
+          expect(yield* holders(unitOf(launch))).toEqual(started.filter((pid) => pid !== own));
+          expect(yield* holders("t3code-t-00000000.scope")).toEqual([]);
+          expect(yield* isScopeHolder({ fileSystem, unit: unitOf(launch), pid: agent.pid! })).toBe(
+            false,
+          );
+        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      ),
   );
 
   it.effect.each([{ oomPolicy: true }, { oomPolicy: false }])(
