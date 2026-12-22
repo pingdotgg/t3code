@@ -2012,7 +2012,7 @@ function splitMarkdownBlocks(
 // has a `>` in it. An extra definition renders nothing.
 const looseLabel = (label: string) => footnoteLabelKey(label.replace(/[\s\\>]+/g, ""));
 
-/** Gives each piece the first definitions, plus any later ones its text names. */
+/** Gives each piece the first definitions, plus later ones its text names, up to the size limit. */
 function chunkDefinitions(definitions: ReadonlyMap<string, string>) {
   const shared: string[] = [];
   let sharedChars = 0;
@@ -2031,9 +2031,12 @@ function chunkDefinitions(definitions: ReadonlyMap<string, string>) {
   return (text: string) => {
     if (later.size === 0) return prefix;
     const named = new Set<string>();
+    let room = LARGE_MARKDOWN_CHUNK_MAX_CHARS - text.length;
     for (const [, label] of text.matchAll(REFERENCE_LABEL)) {
       const definition = label && later.get(looseLabel(label));
-      if (definition) named.add(definition);
+      if (!definition || named.has(definition) || definition.length >= room) continue;
+      named.add(definition);
+      room -= definition.length + 1;
     }
     return named.size === 0 ? prefix : `${prefix}\n${[...named].join("\n")}`;
   };

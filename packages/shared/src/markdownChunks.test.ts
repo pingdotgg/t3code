@@ -424,6 +424,20 @@ describe("withMarkdownDefinitions", () => {
     expect(rendered.match(/href="[^"]*"/g)).toEqual(html(text).match(/href="[^"]*"/g));
   });
 
+  it("keeps a piece that names thousands of links within the size limit", () => {
+    const ids = Array.from({ length: 3000 }, (_, i) => i);
+    const text = [
+      `${ids.map((id) => `[${id}]`).join(" ")}\n\n# Links\n`,
+      ...ids.map((id) => `[${id}]: https://example.com/${"x".repeat(100)}/${id}`),
+    ].join("\n");
+    const [first] = splitMarkdown(text).chunks;
+    const shared = 16 * 1024;
+    expect(first!.definitions.length).toBeGreaterThan(shared);
+    expect(first!.text.length + first!.definitions.length).toBeLessThanOrEqual(
+      LARGE_MARKDOWN_CHUNK_MAX_CHARS + shared,
+    );
+  });
+
   it("keeps frontmatter hidden and task offsets shifted by exactly the prefix", () => {
     const text = "\uFEFF---\r\ntitle: hidden\r\n---\r\n\r\n[ref]: /x\r\n\r\n- [ ] task";
     const { definitions } = splitMarkdown(text);
