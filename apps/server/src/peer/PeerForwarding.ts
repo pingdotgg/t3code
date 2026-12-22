@@ -154,7 +154,14 @@ const make = Effect.gen(function* () {
     requested: unknown,
   ) {
     if (!isRuntimeMode(requested)) return;
-    const link = yield* links.get(environmentId).pipe(Effect.mapError(linkStorageFailure));
+    const link = yield* links
+      .get(environmentId)
+      .pipe(
+        Effect.mapError(
+          ({ message }) =>
+            new PeerMcpClient.PeerCallNotSent({ code: "orchestration_error", message }),
+        ),
+      );
     if (Option.isNone(link)) return;
     if (DateTime.isLessThanOrEqualTo(link.value.expiresAt, yield* DateTime.now)) return;
     const { label, access } = link.value;

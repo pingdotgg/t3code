@@ -123,6 +123,8 @@ interface PlacedRun {
     | { readonly modelSelection: ModelSelection };
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  /** The checkout here its task was written for, when it does not ask for one of its own. */
+  readonly copyOf?: { readonly cwd: string; readonly branch: string | null } | undefined;
 }
 
 type RemoteTarget = NonNullable<OrchestratorMcpDelegateTaskInput["target"]> & {
@@ -148,8 +150,9 @@ export class RemoteDelegation extends Context.Service<
       input: OrchestratorMcpDelegateTaskInput & { readonly target: RemoteTarget },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
-     * Runs a task with its own worktree on the least busy linked machine when Auto is on, or
-     * returns null, with nothing started, when it should run here.
+     * Runs a task on the least busy linked machine when Auto is on, or returns null, with nothing
+     * started, when it should run here. One without its own worktree gets a copy of this thread's
+     * checkout there, and stays when a copy would lack something.
      */
     readonly delegateToLeastBusy: (
       scope: ThreadScope,
@@ -622,6 +625,7 @@ const make = Effect.gen(function* () {
       runtimeMode,
       interactionMode,
       checkout,
+      copyOf: placed?.copyOf,
     };
   });
 
@@ -646,6 +650,7 @@ const make = Effect.gen(function* () {
       runtimeMode,
       interactionMode,
       checkout,
+      copyOf,
     }: Effect.Success<ReturnType<typeof prepareLaunch>>,
   ) {
     const { target } = input;
@@ -671,7 +676,12 @@ const make = Effect.gen(function* () {
             : input.isolation === "worktree"
               ? { type: "worktree" as const, startFromOrigin: true }
               : { type: "root" as const },
-        message: task,
+        message:
+          copyOf === undefined || checkout === undefined
+            ? task
+            : `${DelegatedWork.withCheckoutPath(task, copyOf.cwd, checkout.worktreePath)}\n\n(You work on another machine than the agent that wrote this, in a copy of its checkout: HEAD is ${
+                copyOf.branch === null ? "its commit" : `its branch ${copyOf.branch}`
+              }, and its other local branches are not here. Name files relative to the repository root.)`,
         // Not the key itself, which with a prefix could be longer than one may be.
         clientRequestId: `delegate:${workIdFor(scope, key)}`,
         // The thread there shows it is this thread's subagent, with a way back.
@@ -889,9 +899,10 @@ const make = Effect.gen(function* () {
               new OrchestratorMcpFailure({ code: "thread_not_found", message: error.message }),
           ),
         );
+      const task = taskPrompt(input);
       const chosen = yield* chooseLeastBusy(
         scope,
-        taskPrompt(input),
+        run.copyOf === undefined ? task : DelegatedWork.withCheckoutPath(task, run.copyOf.cwd, "."),
         Effect.fnUntraced(function* (environmentId) {
           const failed = failedThere.get(environmentId);
           if (
@@ -917,7 +928,12 @@ const make = Effect.gen(function* () {
           });
         }),
       );
-      return chosen === undefined ? null : { ...chosen, launching: false };
+      if (chosen === undefined) return null;
+      if (run.copyOf !== undefined && !(yield* delegatedWork.copySuffices(run.copyOf.cwd, task))) {
+        yield* chosen.release;
+        return null;
+      }
+      return { ...chosen, launching: false };
     });
     return yield* starting.withLock(
       commandId,
@@ -929,7 +945,7 @@ const make = Effect.gen(function* () {
         remember(placed);
         if (placed === null) return null;
         const { environmentId, projectId } = placed;
-        const request = { ...input, target: { environmentId } };
+        const request = { ...input, isolation: "worktree" as const, target: { environmentId } };
         const runHere = Effect.fnUntraced(function* (reason: string) {
           yield* Effect.logWarning("A subagent runs here: the least busy machine did not take it", {
             environmentId,
