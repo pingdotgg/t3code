@@ -850,21 +850,27 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
       yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
 
-      yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
-      yield* secrets.set(
-        RELAY_ISSUER_SECRET,
-        stringToBytes(payload.relayIssuer ?? payload.relayUrl),
-      );
-      yield* secrets.set(
-        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
-        stringToBytes(payload.environmentCredential),
-      );
-      yield* secrets.remove(CLOUD_LINK_REVOKED);
-      // Pin first: the followed manifest is bound to the old pin, so a failed write keeps it in force.
+      // Written together, so mint key requests never send one relay the other's credential.
       yield* mintKeys.replaceLink(
-        secrets
-          .set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey))
-          .pipe(Effect.andThen(secrets.remove(CLOUD_MINT_KEY_MANIFEST))),
+        Effect.gen(function* () {
+          // The old link goes first, so a failed or interrupted relink leaves the machine unlinked
+          // rather than linked with the new URL and the old credential.
+          yield* secrets.remove(CLOUD_LINKED_USER_ID);
+          yield* secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+          yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
+          yield* secrets.set(
+            RELAY_ISSUER_SECRET,
+            stringToBytes(payload.relayIssuer ?? payload.relayUrl),
+          );
+          yield* secrets.set(
+            RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+            stringToBytes(payload.environmentCredential),
+          );
+          yield* secrets.remove(CLOUD_LINK_REVOKED);
+          // Pin first: the followed manifest is bound to the old pin, so a failed write keeps it in force.
+          yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
+          yield* secrets.remove(CLOUD_MINT_KEY_MANIFEST);
+        }),
       );
       if (endpointRuntimeJson !== null) {
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
