@@ -265,6 +265,15 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
       const remainingProblem = validationError(generated);
       if (remainingProblem) return yield* fail(remainingProblem);
     }
+    generated = {
+      commits: generated.commits.map((commit) => {
+        const target = branchHistory?.find(
+          (candidate) => commit.subject === `fixup! ${candidate.sha}`,
+        );
+        // Match git commit --fixup so IDEs can pair the message with its target.
+        return target ? { ...commit, subject: `fixup! ${target.subject}`, body: "" } : commit;
+      }),
+    };
     yield* progress(`Creating ${generated.commits.length} logical commits...`, (steps) => [
       ...steps,
       ...generated.commits.map((commit, index) => ({

@@ -4732,6 +4732,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   it.effect("uses current-layer history to create autosquash fixups alongside new concerns", () =>
     Effect.gen(function* () {
       const cwd = yield* createStackedBranches();
+      const targetSubject = "fix: Preserve request validation.";
+      yield* runGit(cwd, ["commit", "--amend", "-m", targetSubject]);
       const target = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
       const parent = (yield* runGit(cwd, ["rev-parse", "stack/second"])).stdout.trim();
       NodeFS.writeFileSync(NodePath.join(cwd, "followup.txt"), "follow-up change\n");
@@ -4764,7 +4766,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runStackedAction(manager, { cwd, action: "commit", splitCommits: true });
       expect((yield* runGit(cwd, ["log", "-2", "--format=%s"])).stdout.trim().split("\n")).toEqual([
         "Add independent concern",
-        `fixup! ${target}`,
+        `fixup! ${targetSubject}`,
       ]);
       expect((yield* runGit(cwd, ["rev-parse", "HEAD~2"])).stdout.trim()).toBe(target);
       yield* runGit(cwd, ["-c", "sequence.editor=true", "rebase", "-i", "--autosquash", parent]);
