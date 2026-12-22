@@ -48,7 +48,8 @@ const buildThreadFirstLook = Effect.fn("ThreadFirstLook.build")(function* (threa
       nodes: [],
       providerSessions: [],
       providerThreads: [],
-      providerTurns: [],
+      // Without its open turn, a run that waits on the user reads as one whose provider still starts.
+      providerTurns: window.projection.providerTurns.filter((turn) => turn.completedAt === null),
       checkpointScopes: [],
       contextHandoffs: [],
       contextTransfers: [],
