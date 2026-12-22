@@ -20,6 +20,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isRouteWithoutTunnel } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -41,6 +42,7 @@ import { environmentCatalog } from "../../connection/catalog";
 import { pairRouteDirectly } from "../../connection/onboarding";
 import { cn } from "../../lib/cn";
 import { environmentPresentations } from "../../state/presentation";
+import { relayEnvironmentDiscovery } from "../../state/relay";
 import { environmentSession } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { connectionTone } from "../connection/connectionTone";
@@ -293,7 +295,12 @@ function RouteRow(props: {
   const { route, lifted, offset } = props;
   const pairing = props.pairingRouteId === connectionRouteId(route.target);
   const label = connectionRouteLabelText(route, messages);
-  const address = connectionRouteAddress(route);
+  const withoutTunnel = isRouteWithoutTunnel(
+    useAtomValue(relayEnvironmentDiscovery.stateValueAtom),
+    route,
+  );
+  // The T3 Connect route has no address of its own to show.
+  const address = withoutTunnel ? gt`No tunnel` : connectionRouteAddress(route);
   const refusedHint =
     props.refused && address !== null
       ? gt`The host refused this device's sign-in. Pair this address again with Add route.`

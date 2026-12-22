@@ -154,7 +154,7 @@ function T3ConnectEnvironmentRow(props: {
   return (
     <ClerkUserProfileRow icon={<ServerIcon className="size-4" />}>
       <Collapsible open={props.confirmationOpen} onOpenChange={props.onConfirmationChange}>
-        <div className="flex items-start gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-4">
           <div className="min-w-0 flex-1">
             <h3 dir="auto" className="truncate text-sm leading-4.5 font-medium text-foreground">
               {environment.label}
@@ -163,18 +163,20 @@ function T3ConnectEnvironmentRow(props: {
               {machineDetails(environment, locale, m)}
             </p>
           </div>
-          <TunnelToggle
-            environment={environment}
-            tunnel={tunnel}
-            onTurnOff={() => setConfirmingTunnelOff(true)}
-          />
-          <CollapsibleTrigger
-            render={
-              <Button size="sm" variant="destructive-outline" disabled={props.mutationPending}>
-                <T>Deregister</T>
-              </Button>
-            }
-          />
+          <div className="flex shrink-0 items-center justify-between gap-4">
+            <TunnelToggle
+              environment={environment}
+              tunnel={tunnel}
+              onTurnOff={() => setConfirmingTunnelOff(true)}
+            />
+            <CollapsibleTrigger
+              render={
+                <Button size="sm" variant="destructive-outline" disabled={props.mutationPending}>
+                  <T>Deregister</T>
+                </Button>
+              }
+            />
+          </div>
         </div>
 
         <CollapsiblePanel>

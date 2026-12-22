@@ -4,7 +4,7 @@ Drive T3 Code from your phone, browser (`app.t3.codes`), or another desktop app 
 
 ## T3 Connect (recommended)
 
-T3 Connect links your host to your other devices without router port-forwarding. When a device can reach the host over your LAN or Tailscale, the desktop and mobile apps connect directly instead, which is faster and allows attachments up to 2 GB. This needs no setup. On Windows, allow T3 Code when Windows Firewall asks.
+T3 Connect puts all your machines on one account. Sign in on a device and every machine shows up, with no pairing and no router port-forwarding. When a device can reach a machine over your LAN or Tailscale, the desktop and mobile apps connect directly, which is faster and allows attachments up to 2 GB. From anywhere else, they use the machine's [tunnel](#choose-which-machines-get-a-tunnel). This needs no setup. On Windows, allow T3 Code when Windows Firewall asks.
 
 - **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **T3 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
 - **CLI / headless host**: Run `t3 up` (or `t3 connect` / `t3 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t3 status [--json]`.
@@ -26,6 +26,22 @@ To review pending requests on any signed-in device, open your account menu → *
 
 Run `t3 connect request status` to check progress or `t3 connect request cancel` to withdraw the request. If setup fails after the machine uses your approval, run the command again and approve the new code.
 
+### Choose which machines get a tunnel
+
+An account can have up to 100 machines and 3 tunnels. A machine without a tunnel works like any other while your device is on the same network or Tailscale. A tunnel lets you reach it from anywhere.
+
+A new machine gets a tunnel while your account has one left. After that, machines join without one. To choose which machines have a tunnel, open your account menu → **T3 Connect** and use the **Tunnel** switches. If all your tunnels are in use, T3 Code asks which machine should give its tunnel up.
+
+- To turn a tunnel on, your device has to be connected to that machine, because only the machine can start it. If you are away, sign in to the machine another way (such as SSH) and run `t3 connect tunnel on`.
+- You can turn a tunnel off from any device. The machine keeps the same address if you turn it on again.
+- Webhooks, guest links and cloud MCP apps need a tunnel. They stop working while it is off.
+- `app.t3.codes` can only reach a machine through its tunnel or [Tailscale HTTPS](#tailscale-https).
+- A tunnel is freed a few minutes after its machine goes offline, and taken again when it comes back.
+
+To link a machine without a tunnel from the start, run `t3 connect link --no-tunnel`.
+
+T3 Connect stores each machine's LAN and Tailscale addresses so a newly signed-in device can find it. Only your account can see them. To stop sharing them, turn off **Settings → Sharing & access → Share this machine's addresses** on that machine. New devices then need its tunnel, or a route you add yourself.
+
 ### Name your environments
 
 Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `t3 environment name "Big Box"` on the host, or set `"environmentName"` in its `userdata/settings.json`. Connected devices show the new name right away.
@@ -34,9 +50,9 @@ Environments use their machine's name. To rename one on every device, choose **R
 
 By default, any device signed into your T3 Connect account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `t3 auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `t3 auth connect-device revoke <code>`.
 
-### More machines with T3 Chat
+### More tunnels with T3 Chat
 
-Free T3 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
+Free T3 Connect accounts have **3 tunnels**. Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
 
 ## Pair over a LAN or private network
 

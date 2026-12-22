@@ -2355,6 +2355,7 @@
   ],
   "cecfa113874fcc15": "Verfügbar · Relay online",
   "f2435b5aff67d882": "Relay ist offline.",
+  "09033884b2bfd311": "Verfügbar · nur LAN oder Tailscale",
   "8c90379238e33099": "Verfügbar · Relay-Status wird geprüft...",
   "55d3e5896e6959d2": "Verfügbar · Relay-Status unbekannt",
   "a41805151a6b0023": "Verbindung fehlgeschlagen",
@@ -3092,19 +3093,45 @@
   ],
   "e6c774f715d65012": "Verknüpfungsdatum nicht verfügbar",
   "94faa9bf76c95da8": ["Verknüpft ", ["date"]],
-  "d72c13c30407b66f": "Verwalteter Tunnel",
   "e05efae41456075d": "Nur Aktivitätsveröffentlichung",
   "899d14ca4313cbfc": "Der Server konnte nicht abgemeldet werden.",
   "c99e8d1021a90ea8": "Server konnte nicht abgemeldet werden",
   "6f56ff5d7cff7b06": [["message"], "\n\nTrace-ID: ", ["traceId"]],
+  "3c0e7ea2fe98b3d8": ["Alle ", ["limit"], " Tunnel sind in Benutzung"],
+  "d4fde6339e8a78ed": [
+    "Die Rechner, die sie nutzen, brauchen ein ",
+    ["product"],
+    "-Update, bevor sie ohne Tunnel funktionieren."
+  ],
+  "98f51743ff5cf6ad": [
+    "Alle ",
+    ["limit"],
+    " Tunnel sind in Benutzung. Einen für ",
+    ["machine"],
+    " deaktivieren?"
+  ],
+  "89eba006b10ed0ee": ["Für ", ["machine"], " deaktivieren"],
+  "d8d5193d3d9e9570": "Der Tunnel konnte nicht aktiviert werden",
+  "1a3854416ed2379f": "Der Tunnel konnte nicht deaktiviert werden",
+  "ae91902ff147e6a4": ["Aktualisiere zuerst ", ["product"]],
+  "589c6c2db26daa0f": [
+    "Die Version auf ",
+    ["machine"],
+    " akzeptiert Geräte nur über einen Tunnel."
+  ],
+  "c418b21d714c9d1e": ["Verbinde dich zuerst mit ", ["machine"]],
+  "4dc82c10ab83a0dc": "Nur der Rechner selbst kann seinen Tunnel starten, daher muss dieses Gerät ihn über LAN oder Tailscale erreichen.",
+  "a56f8846b4148b0d": ["Tunnel für ", ["machine"], " deaktivieren?"],
+  "3ff995144c880997": "Deine Geräte erreichen ihn nur über LAN oder Tailscale. Seine Webhooks, Gastlinks und Cloud-MCP-Apps funktionieren erst wieder, wenn du den Tunnel erneut aktivierst.",
+  "bd5f34a1e6774b4d": "Tunnel deaktivieren",
   "69ab232e17f6e4b2": "Abmelden",
   "9c8411f7f834de25": "Server abmelden?",
-  "b6156f7ff674672f": [
+  "a02300020dbc2c57": [
     "„",
     ["environment"],
     "“ wird aus diesem Konto entfernt. Der ",
     ["product"],
-    "-Zugriff wird widerrufen, ein verwalteter Tunnel wird entfernt und ein Host-Platz wird frei. Lokale Verbindungen auf deinen Geräten bleiben unverändert."
+    "-Zugriff wird widerrufen und ein vorhandener Tunnel wird entfernt. Lokale Verbindungen auf deinen Geräten bleiben unverändert."
   ],
   "5bd53cc3c8ecec50": "Umgebungen werden geladen",
   "4c233923f48b1abf": "Keine Server registriert",
@@ -3112,6 +3139,14 @@
     "Verknüpfe einen Server über seine lokalen Einstellungen, um ihn über ",
     ["product"],
     " zu erreichen."
+  ],
+  "7a0dd1d96093cace": "Aktiviere den Tunnel eines Servers, um ihn von überall zu erreichen.",
+  "3835293ce553207d": [
+    "Aktiviere den Tunnel eines Servers, um ihn von überall zu erreichen. ",
+    ["used"],
+    " von ",
+    ["limit"],
+    " Tunneln in Benutzung."
   ],
   "531e92cd18322177": "Wird abgemeldet…",
   "ccea560ea29dcb76": "Registrierte Server",
@@ -7320,7 +7355,10 @@
   "7f1fbbeca06af652": [["host"], " ist nicht mit deinem T3-Connect-Konto verknüpft"],
   "a74cb03733de05dd": "T3 Connect hat einen Fehler zurückgegeben",
   "9cb566bb725d2984": ["Der Tunnel von ", ["host"], " wird noch eingerichtet"],
-  "57dea97fc7fb406f": ["T3 Connect ist für ", ["host"], " nicht aktiviert"],
+  "6d4df67550a43d6b": [
+    ["host"],
+    " hat keinen Tunnel, und dieses Gerät kann ihn nicht direkt erreichen"
+  ],
   "ec84381209552a7a": ["Der Tunnel von ", ["host"], " ist offline"],
   "ff7dd3aab2eb7853": [
     "Der Tunnel funktioniert, aber T3 Code auf ",
@@ -7381,6 +7419,16 @@
   "5aa542d96a0586e4": "Warte eine Minute. T3 Code versucht es von selbst erneut.",
   "da20a85d67fc4a71": "Warte ein paar Minuten. T3 Code versucht es von selbst erneut.",
   "e3f82d69d5f4af68": "Wenn es weiter fehlschlägt, kopiere die Diagnosedaten und melde den Fehler.",
+  "ae5ca7d9f1d440cb": [
+    "Verbinde dieses Gerät mit demselben Netzwerk oder Tailscale wie ",
+    ["host"],
+    "."
+  ],
+  "41d31c6b975e3855": [
+    "Um ",
+    ["host"],
+    " von überall zu erreichen, aktiviere den Tunnel auf einem Gerät, das ihn erreichen kann."
+  ],
   "22c061bbf746d551": ["Stelle sicher, dass ", ["host"], " wach ist und T3 Code darauf läuft."],
   "39eb7a38b5f05efa": [
     "Ein VPN oder Tailscale-Exit-Node auf ",
@@ -7575,7 +7623,7 @@
   ],
   "f1d9007e232392b0": "Das Relay hat keine aktive Verknüpfung für diese Umgebung. Falls sie bei T3 Connect abgemeldet wurde, verknüpfe sie auf diesem Rechner erneut.",
   "8589743dd6d95593": "Der T3-Connect-Tunnel der Umgebung wird noch eingerichtet.",
-  "7ce2293d65777d54": "Diese Umgebung ist nur zum Veröffentlichen von Agentenaktivität verknüpft und kann daher keine Verbindungen annehmen. Öffne auf diesem Computer Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect.",
+  "9d9e38587cc7bbcc": "Dieser Rechner hat keinen Tunnel, und dieses Gerät kann ihn nicht über LAN oder Tailscale erreichen. Verbinde dich mit demselben Netzwerk oder aktiviere den Tunnel auf einem Gerät, das ihn erreichen kann.",
   "0185144978496216": [
     "Das Relay hat die Verbindungsanfrage der Umgebung abgelehnt (",
     ["reason"],
@@ -7601,19 +7649,19 @@
     ["reason"],
     ")."
   ],
-  "9d908d3bc33e3492": [
+  "e01fb4f8f17594e4": [
     "Das Relay hat die Verknüpfung abgelehnt: Dieses Konto hat bereits das Maximum von ",
     ["maxTunnels"],
-    " verwalteten Tunneln. Löse eine Umgebung oder verknüpfe ein kostenpflichtiges T3-Chat-Konto in deinen T3-Connect-Kontoeinstellungen im Web oder auf dem Desktop. Pro hebt das Standardlimit auf ",
+    " verwalteten Tunneln. Deaktiviere den Tunnel eines anderen Rechners oder verknüpfe ein kostenpflichtiges T3-Chat-Konto in deinen T3-Connect-Kontoeinstellungen im Web oder auf dem Desktop. Pro hebt das Standardlimit auf ",
     ["pro"],
     " an, Premier auf ",
     ["premier"],
     "."
   ],
-  "393dd3ea657c1ffd": [
+  "0ea2f9f1db6d4919": [
     "Das Relay hat die Verknüpfung abgelehnt: Dieses Konto hat bereits das Maximum von ",
     ["maxTunnels"],
-    " verwalteten Tunneln. Löse eine Umgebung, um einen freizugeben."
+    " verwalteten Tunneln. Deaktiviere den Tunnel eines anderen Rechners, um einen freizugeben."
   ],
   "0711643f9d3fb731": "Das Relay hat einen abgelaufenen Nachweis zum Veröffentlichen von Agentenaktivität abgelehnt.",
   "57a2b2f0a8bbe64e": [
@@ -7632,6 +7680,7 @@
   "0337e93cb6c39f61": "Zeitüberschreitung bei der Verknüpfungsanfrage der Relay-Umgebung.",
   "3632768b95354f46": "Zeitüberschreitung beim Verknüpfen der Relay-Umgebung.",
   "7237ac10d727f112": "Zeitüberschreitung beim Trennen der Relay-Umgebung.",
+  "6b121ec9464c96fa": "Zeitüberschreitung beim Deaktivieren des Tunnels.",
   "6b66574410eb43ef": "Zeitüberschreitung bei der Statusabfrage der Relay-Umgebung.",
   "35ff303c3f0d69f5": "Zeitüberschreitung bei der Verbindung zur Relay-Umgebung.",
   "8d57196a7854d2e7": "Zeitüberschreitung bei der Registrierung des Mobilgeräts beim Relay.",
@@ -7654,6 +7703,8 @@
   "3dc555b1b7265a6b": "Die Relay-Umgebung konnte nicht verknüpft werden:",
   "dea79845757b440c": "Die Verknüpfung der Relay-Umgebung konnte nicht aufgehoben werden.",
   "cf8e529baceed0b9": "Die Verknüpfung der Relay-Umgebung konnte nicht aufgehoben werden:",
+  "617ec8879df0fe6a": "Der Tunnel konnte nicht deaktiviert werden.",
+  "21e4c9820d1543f7": "Der Tunnel konnte nicht deaktiviert werden:",
   "d11f4f2cd0f13fc3": "Der Status der Relay-Umgebung konnte nicht abgerufen werden.",
   "43a4f3d9d06615c9": "Der Status der Relay-Umgebung konnte nicht abgerufen werden:",
   "80b2d0995e0674a7": "Die Relay-Umgebung konnte nicht verbunden werden.",
@@ -7679,10 +7730,14 @@
   "33a1468c910c1c59": "Zeitüberschreitung beim Abrufen des Sitzungstokens für T3 Connect.",
   "8d8c6560ae7c6983": "Das Sitzungstoken für T3 Connect ist nicht verfügbar.",
   "5dcd1920bf4390e5": "Melde dich bei T3 Connect an, bevor du eine Umgebung abmeldest.",
+  "4d8f2d306b1a0b40": "Melde dich bei T3 Connect an, bevor du einen Tunnel änderst.",
   "90eecee7de5a621f": "Melde dich bei T3 Connect an, bevor du T3 Chat verknüpfst.",
   "165d0f587b040a74": "Melde dich bei T3 Connect an, bevor du T3 Chat trennst.",
   "4ab74e5b04bcbbdb": "Melde dich bei T3 Connect an, bevor du Relay-Daten lädst.",
   "f50c2c167df8c59e": "T3-Connect-Daten konnten nicht geladen werden.",
+  "c0dd465510b59f84": "Der Tunnel konnte nicht aktiviert werden.",
+  "363968f2e1b9ad2f": ["Der Tunnel konnte nicht aktiviert werden: ", ["detail"]],
+  "182095eae2c0b258": "Aktualisiere zuerst T3 Code auf diesem Rechner. Die dortige Version akzeptiert Geräte nur über einen Tunnel.",
   "3d04fa76db44a4c8": ["Diese Verbindung erfordert ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " ist nicht verbunden."],
   "0521142bfed308ba": [
@@ -11419,6 +11474,7 @@
   },
   "bb42e5259b4a0da4": "Hilft dem T3 Code-Team, Verbindungsprobleme zu beheben. Traces enthalten Zeiten, Fehlertypen, eine ID für diese App-Sitzung und die App-Version, nie deine Threads, Prompts oder deinen Code. Du kannst das unter Einstellungen > Über T3 Code > Diagnose ändern.",
   "303f9e0e53a6ce33": ["Aktionen für ", ["environment"]],
+  "e1d7fbe073604806": ["Tunnel für ", ["machine"]],
   "380ac33a4ff9f22e": "Umgebungen werden geladen",
   "5db99c0d6e154509": "Verbindungen auf diesem Gerät werden in den Einstellungen verwaltet.",
   "b5875c7ea9458719": [
@@ -14427,6 +14483,7 @@
   "4d46008614db6682": "Verbinde dich über T3 Connect mit dieser Umgebung, bevor du direkt koppelst.",
   "392aee0f679754d8": "Du hast dich während der Kopplung von T3 Connect abgemeldet.",
   "7277ba8fdbec9bf4": "direkt gekoppelt",
+  "62481ad9f2acb00e": "Kein Tunnel",
   "e5b172ccc7d67441": "Direkt gekoppelt",
   "58e50732a57c3e94": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
   "5a6ecd53c23f1ef1": [["address"], " · direkt gekoppelt"],

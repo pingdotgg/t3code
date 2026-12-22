@@ -2504,6 +2504,7 @@
   ],
   "cecfa113874fcc15": "Dostępne · Relay online",
   "f2435b5aff67d882": "Relay jest offline.",
+  "09033884b2bfd311": "Dostępne · tylko LAN lub Tailscale",
   "8c90379238e33099": "Dostępne · Sprawdzanie stanu Relay...",
   "55d3e5896e6959d2": "Dostępne · Stan Relay nieznany",
   "a41805151a6b0023": "Could not connect",
@@ -3223,25 +3224,55 @@
   ],
   "e6c774f715d65012": "Data połączenia niedostępna",
   "94faa9bf76c95da8": ["Połączono ", ["date"]],
-  "d72c13c30407b66f": "Zarządzany tunel",
   "e05efae41456075d": "Tylko publikowanie aktywności",
   "899d14ca4313cbfc": "Nie udało się wyrejestrować serwera.",
   "c99e8d1021a90ea8": "Nie udało się wyrejestrować serwera",
   "6f56ff5d7cff7b06": [["message"], "\n\nIdentyfikator trace'a: ", ["traceId"]],
+  "3c0e7ea2fe98b3d8": ["Wszystkie tunele są w użyciu (limit: ", ["limit"], ")"],
+  "d4fde6339e8a78ed": [
+    "Komputery, które ich używają, wymagają aktualizacji ",
+    ["product"],
+    ", aby działać bez tunelu."
+  ],
+  "98f51743ff5cf6ad": [
+    "Wszystkie tunele są w użyciu (limit: ",
+    ["limit"],
+    "). Wyłączyć jeden dla ",
+    ["machine"],
+    "?"
+  ],
+  "89eba006b10ed0ee": ["Wyłącz dla ", ["machine"]],
+  "d8d5193d3d9e9570": "Nie udało się włączyć tunelu",
+  "1a3854416ed2379f": "Nie udało się wyłączyć tunelu",
+  "ae91902ff147e6a4": ["Najpierw zaktualizuj ", ["product"]],
+  "589c6c2db26daa0f": ["Wersja na ", ["machine"], " przyjmuje urządzenia tylko przez tunel."],
+  "c418b21d714c9d1e": ["Najpierw połącz się z ", ["machine"]],
+  "4dc82c10ab83a0dc": "Tylko sam komputer może uruchomić swój tunel, więc to urządzenie musi połączyć się z nim przez LAN lub Tailscale.",
+  "a56f8846b4148b0d": ["Wyłączyć tunel dla ", ["machine"], "?"],
+  "3ff995144c880997": "Twoje urządzenia połączą się z nim tylko przez LAN lub Tailscale. Jego webhooki, linki dla gości i chmurowe aplikacje MCP przestaną działać, dopóki nie włączysz tunelu ponownie.",
+  "bd5f34a1e6774b4d": "Wyłącz tunel",
   "69ab232e17f6e4b2": "Wyrejestruj",
   "9c8411f7f834de25": "Wyrejestrować serwer?",
-  "b6156f7ff674672f": [
-    "“",
+  "a02300020dbc2c57": [
+    "„",
     ["environment"],
     "” zostanie usunięte z tego konta. Dostęp ",
     ["product"],
-    " zostanie cofnięty, wszelki zarządzany tunel zostanie usunięty, a miejsce hosta stanie się dostępne. Połączenia lokalne na Twoich urządzeniach nie są zmieniane."
+    " zostanie cofnięty, a ewentualny tunel zostanie usunięty. Połączenia lokalne na Twoich urządzeniach nie są zmieniane."
   ],
   "5bd53cc3c8ecec50": "Wczytywanie środowisk",
   "4c233923f48b1abf": "Brak zarejestrowanych serwerów",
   "a82f6e5f21e1a8d8": [
     "Podłącz serwer z jego lokalnych Ustawień, aby mieć do niego dostęp przez ",
     ["product"],
+    "."
+  ],
+  "7a0dd1d96093cace": "Włącz tunel serwera, aby łączyć się z nim z dowolnego miejsca.",
+  "3835293ce553207d": [
+    "Włącz tunel serwera, aby łączyć się z nim z dowolnego miejsca. Tunele w użyciu: ",
+    ["used"],
+    " z ",
+    ["limit"],
     "."
   ],
   "531e92cd18322177": "Wyrejestrowywanie…",
@@ -8055,7 +8086,10 @@
   "7f1fbbeca06af652": [["host"], " nie jest połączony z Twoim kontem T3 Connect"],
   "a74cb03733de05dd": "T3 Connect zwrócił błąd",
   "9cb566bb725d2984": ["Tunel ", ["host"], " jest nadal konfigurowany"],
-  "57dea97fc7fb406f": ["T3 Connect nie jest włączony dla ", ["host"]],
+  "6d4df67550a43d6b": [
+    ["host"],
+    " nie ma tunelu, a to urządzenie nie może połączyć się z nim bezpośrednio"
+  ],
   "ec84381209552a7a": ["Tunel ", ["host"], " jest offline"],
   "ff7dd3aab2eb7853": ["Tunel działa, ale T3 Code na ", ["host"], " nie odpowiedział"],
   "d5e292bd317ce0f5": ["T3 Code na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
@@ -8112,6 +8146,16 @@
   "5aa542d96a0586e4": "Odczekaj minutę. T3 Code ponowi próbę sam.",
   "da20a85d67fc4a71": "Odczekaj kilka minut. T3 Code ponowi próbę sam.",
   "e3f82d69d5f4af68": "Jeśli problem się powtarza, skopiuj diagnostykę i zgłoś to.",
+  "ae5ca7d9f1d440cb": [
+    "Połącz to urządzenie z tą samą siecią lub tym samym Tailscale co ",
+    ["host"],
+    "."
+  ],
+  "41d31c6b975e3855": [
+    "Aby łączyć się z ",
+    ["host"],
+    " z dowolnego miejsca, włącz jego tunel na urządzeniu, które może się z nim połączyć."
+  ],
   "22c061bbf746d551": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim T3 Code."],
   "39eb7a38b5f05efa": [
     "VPN lub węzeł wyjściowy Tailscale na ",
@@ -8305,7 +8349,7 @@
   "ef1c3cc4ca798ef0": ["Relay odrzucił dowód linku środowiska (", ["reason"], ")."],
   "f1d9007e232392b0": "Relay nie ma aktywnego linku dla tego środowiska. Jeśli został wyrejestrowany z T3 Connect, połącz go ponownie na tej maszynie.",
   "8589743dd6d95593": "Tunel T3 Connect tego środowiska jest nadal konfigurowany.",
-  "7ce2293d65777d54": "To środowisko jest połączone tylko do publikowania aktywności agentów, więc nie może przyjmować połączeń. Na tym komputerze otwórz Ustawienia > Udostępnianie i dostęp i włącz T3 Connect.",
+  "9d9e38587cc7bbcc": "Ten komputer nie ma tunelu, a to urządzenie nie może połączyć się z nim przez LAN ani Tailscale. Dołącz do tej samej sieci albo włącz jego tunel na urządzeniu, które może się z nim połączyć.",
   "0185144978496216": ["Relay odrzucił żądanie połączenia środowiska (", ["reason"], ")."],
   "7862e9408c2e2094": "Relay odrzucił żądanie połączenia środowiska.",
   "a7ae4d73f8f95762": ["Relay nie mógł dotrzeć do punktu końcowego środowiska (", ["reason"], ")."],
@@ -8323,19 +8367,19 @@
     ["reason"],
     ")."
   ],
-  "9d908d3bc33e3492": [
-    "Relay odmówił połączenia: to konto ma już swoje maksimum ",
+  "e01fb4f8f17594e4": [
+    "Relay odmówiło powiązania: to konto ma już maksimum ",
     ["maxTunnels"],
-    " zarządzanych tuneli. Odłącz środowisko albo podepnij płatne konto T3 Chat w ustawieniach konta T3 Connect na webie lub desktopie. Pro podnosi domyślny limit do ",
+    " zarządzanych tuneli. Wyłącz tunel innego komputera albo powiąż płatne konto T3 Chat w ustawieniach konta T3 Connect w wersji webowej lub desktopowej. Pro podnosi domyślny limit do ",
     ["pro"],
     ", a Premier do ",
     ["premier"],
     "."
   ],
-  "393dd3ea657c1ffd": [
-    "Relay odmówił połączenia: to konto ma już swoje maksimum ",
+  "0ea2f9f1db6d4919": [
+    "Relay odmówiło powiązania: to konto ma już maksimum ",
     ["maxTunnels"],
-    " zarządzanych tuneli. Odłącz środowisko, aby zwolnić miejsce."
+    " zarządzanych tuneli. Wyłącz tunel innego komputera, aby zwolnić miejsce."
   ],
   "0711643f9d3fb731": "Relay odrzucił wygasły dowód publikacji aktywności agenta.",
   "57a2b2f0a8bbe64e": ["Relay odrzucił dowód publikacji aktywności agenta (", ["reason"], ")."],
@@ -8350,6 +8394,7 @@
   "0337e93cb6c39f61": "Przekroczono limit czasu wyzwania linku środowiska relaya.",
   "3632768b95354f46": "Przekroczono limit czasu łączenia środowisk relaya.",
   "7237ac10d727f112": "Przekroczono limit czasu odłączania środowisk relaya.",
+  "6b121ec9464c96fa": "Przekroczono limit czasu wyłączania tunelu.",
   "6b66574410eb43ef": "Przekroczono limit czasu żądania statusu środowiska relaya.",
   "35ff303c3f0d69f5": "Przekroczono limit czasu połączenia środowiska relaya.",
   "8d57196a7854d2e7": "Przekroczono limit czasu rejestracji urządzenia mobilnego w relayu.",
@@ -8372,6 +8417,8 @@
   "3dc555b1b7265a6b": "Nie udało się połączyć środowiska relaya:",
   "dea79845757b440c": "Nie udało się odłączyć środowiska relaya.",
   "cf8e529baceed0b9": "Nie udało się odłączyć środowiska relaya:",
+  "617ec8879df0fe6a": "Nie udało się wyłączyć tunelu.",
+  "21e4c9820d1543f7": "Nie udało się wyłączyć tunelu:",
   "d11f4f2cd0f13fc3": "Nie udało się uzyskać statusu środowiska relaya.",
   "43a4f3d9d06615c9": "Nie udało się uzyskać statusu środowiska relaya:",
   "80b2d0995e0674a7": "Nie udało się połączyć ze środowiskiem relaya.",
@@ -8397,10 +8444,14 @@
   "33a1468c910c1c59": "Przekroczono limit czasu uzyskiwania tokena sesji T3 Connect.",
   "8d8c6560ae7c6983": "Token sesji T3 Connect jest niedostępny.",
   "5dcd1920bf4390e5": "Zaloguj się do T3 Connect przed wyrejestrowaniem środowiska.",
+  "4d8f2d306b1a0b40": "Zaloguj się do T3 Connect, zanim zmienisz tunel.",
   "90eecee7de5a621f": "Zaloguj się do T3 Connect przed połączeniem T3 Chat.",
   "165d0f587b040a74": "Zaloguj się do T3 Connect przed odłączeniem T3 Chat.",
   "4ab74e5b04bcbbdb": "Zaloguj się do T3 Connect przed wczytaniem danych relaya.",
   "f50c2c167df8c59e": "Nie udało się wczytać danych T3 Connect.",
+  "c0dd465510b59f84": "Nie udało się włączyć tunelu.",
+  "363968f2e1b9ad2f": ["Nie udało się włączyć tunelu: ", ["detail"]],
+  "182095eae2c0b258": "Najpierw zaktualizuj T3 Code na tamtym komputerze. Jego wersja przyjmuje urządzenia tylko przez tunel.",
   "3d04fa76db44a4c8": ["To połączenie wymaga ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " nie jest połączony."],
   "0521142bfed308ba": [
@@ -12375,6 +12426,7 @@
   },
   "bb42e5259b4a0da4": "Pomaga zespołowi T3 Code naprawiać problemy z połączeniami. Ślady zawierają czasy, typy błędów, identyfikator tej sesji aplikacji i wersję aplikacji, nigdy Twoje wątki, prompty ani kod. Możesz to zmienić w Ustawienia > O T3 Code > Diagnostyka.",
   "303f9e0e53a6ce33": ["Akcje dla ", ["environment"]],
+  "e1d7fbe073604806": ["Tunel dla ", ["machine"]],
   "380ac33a4ff9f22e": "Wczytywanie środowisk",
   "5db99c0d6e154509": "Połączenia na tym urządzeniu są zarządzane w Ustawieniach.",
   "b5875c7ea9458719": [
@@ -15488,6 +15540,7 @@
   "4d46008614db6682": "Połącz się z tym środowiskiem przez T3 Connect przed bezpośrednim parowaniem.",
   "392aee0f679754d8": "Wylogowano z T3 Connect podczas parowania.",
   "7277ba8fdbec9bf4": "sparowano bezpośrednio",
+  "62481ad9f2acb00e": "Brak tunelu",
   "e5b172ccc7d67441": "Sparowano bezpośrednio",
   "58e50732a57c3e94": "Usuwane po wylogowaniu z T3 Connect lub zmianie konta.",
   "5a6ecd53c23f1ef1": [["address"], " · sparowano bezpośrednio"],

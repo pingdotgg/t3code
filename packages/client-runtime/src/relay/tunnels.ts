@@ -5,6 +5,9 @@ import {
   T3CHAT_PLAN_TUNNEL_LIMITS,
 } from "@t3tools/contracts/relay";
 
+import type { ConnectionRoute } from "../connection/catalog.ts";
+import type { RelayEnvironmentDiscoveryState } from "./discovery.ts";
+
 /**
  * How signed-in devices reach a machine on the account: through its tunnel or directly, only
  * directly over LAN or Tailscale, or not at all because it only publishes agent activity.
@@ -16,6 +19,16 @@ export function connectMachineAccess(
 ): ConnectMachineAccess {
   if (machine.endpoint.providerKind === "cloudflare_tunnel") return "tunnel";
   return machine.directAccess ? "direct" : "none";
+}
+
+/** Whether `route` is a T3 Connect route to a machine without a tunnel, so nothing connects over it. */
+export function isRouteWithoutTunnel(
+  discovery: RelayEnvironmentDiscoveryState,
+  route: ConnectionRoute,
+): boolean {
+  if (route.target._tag !== "RelayConnectionTarget") return false;
+  const machine = discovery.environments.get(route.target.environmentId)?.environment;
+  return machine !== undefined && connectMachineAccess(machine) === "direct";
 }
 
 /** "LAN" and "Tailscale", each once, for the addresses the machine reported. */

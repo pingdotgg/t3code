@@ -2371,6 +2371,7 @@
   "67e439ff3d0be9b6": ["Hanteras av ", ["product"], ". Tunneldetaljer uppdateras automatiskt."],
   "cecfa113874fcc15": "Tillgänglig · Reläet online",
   "f2435b5aff67d882": "Reläet är offline.",
+  "09033884b2bfd311": "Tillgänglig · bara LAN eller Tailscale",
   "8c90379238e33099": "Tillgänglig · Kontrollerar reläets status...",
   "55d3e5896e6959d2": "Tillgänglig · Reläets status okänd",
   "a41805151a6b0023": "Kunde inte ansluta",
@@ -3096,19 +3097,35 @@
   ],
   "e6c774f715d65012": "Länkdatumet är inte tillgängligt",
   "94faa9bf76c95da8": ["Länkad ", ["date"]],
-  "d72c13c30407b66f": "Hanterad tunnel",
   "e05efae41456075d": "Endast aktivitetspublicering",
   "899d14ca4313cbfc": "Kunde inte avregistrera servern.",
   "c99e8d1021a90ea8": "Kunde inte avregistrera servern",
   "6f56ff5d7cff7b06": [["message"], "\n\nSpårnings-id: ", ["traceId"]],
+  "3c0e7ea2fe98b3d8": ["Alla ", ["limit"], " tunnlar används"],
+  "d4fde6339e8a78ed": [
+    "Datorerna som använder dem behöver en uppdatering av ",
+    ["product"],
+    " för att fungera utan tunnel."
+  ],
+  "98f51743ff5cf6ad": ["Alla ", ["limit"], " tunnlar används. Stänga av en för ", ["machine"], "?"],
+  "89eba006b10ed0ee": ["Stäng av för ", ["machine"]],
+  "d8d5193d3d9e9570": "Kunde inte slå på tunneln",
+  "1a3854416ed2379f": "Kunde inte stänga av tunneln",
+  "ae91902ff147e6a4": ["Uppdatera ", ["product"], " först"],
+  "589c6c2db26daa0f": ["Versionen på ", ["machine"], " godtar bara enheter via en tunnel."],
+  "c418b21d714c9d1e": ["Anslut till ", ["machine"], " först"],
+  "4dc82c10ab83a0dc": "Bara datorn själv kan starta sin tunnel, så den här enheten måste nå den via LAN eller Tailscale.",
+  "a56f8846b4148b0d": ["Stänga av tunneln för ", ["machine"], "?"],
+  "3ff995144c880997": "Dina enheter når den bara via LAN eller Tailscale. Dess webhookar, gästlänkar och MCP-appar i molnet slutar fungera tills du slår på tunneln igen.",
+  "bd5f34a1e6774b4d": "Stäng av tunneln",
   "69ab232e17f6e4b2": "Avregistrera",
   "9c8411f7f834de25": "Avregistrera servern?",
-  "b6156f7ff674672f": [
+  "a02300020dbc2c57": [
     "”",
     ["environment"],
     "” tas bort från det här kontot. Åtkomsten till ",
     ["product"],
-    " återkallas, en eventuell hanterad tunnel tas bort och en värdplats blir ledig. Lokala anslutningar på dina enheter ändras inte."
+    " återkallas och en eventuell tunnel tas bort. Lokala anslutningar på dina enheter ändras inte."
   ],
   "5bd53cc3c8ecec50": "Läser in miljöer",
   "4c233923f48b1abf": "Inga servrar registrerade",
@@ -3116,6 +3133,14 @@
     "Länka en server från dess lokala inställningar för att nå den via ",
     ["product"],
     "."
+  ],
+  "7a0dd1d96093cace": "Slå på en servers tunnel för att nå den var du än är.",
+  "3835293ce553207d": [
+    "Slå på en servers tunnel för att nå den var du än är. ",
+    ["used"],
+    " av ",
+    ["limit"],
+    " tunnlar används."
   ],
   "531e92cd18322177": "Avregistrerar…",
   "ccea560ea29dcb76": "Registrerade servrar",
@@ -7287,7 +7312,7 @@
   "7f1fbbeca06af652": [["host"], " är inte länkad till ditt T3 Connect-konto"],
   "a74cb03733de05dd": "T3 Connect returnerade ett fel",
   "9cb566bb725d2984": ["Tunneln för ", ["host"], " håller fortfarande på att konfigureras"],
-  "57dea97fc7fb406f": ["T3 Connect är inte aktiverat för ", ["host"]],
+  "6d4df67550a43d6b": [["host"], " har ingen tunnel och den här enheten når den inte direkt"],
   "ec84381209552a7a": ["Tunneln för ", ["host"], " är offline"],
   "ff7dd3aab2eb7853": ["Tunneln fungerar, men T3 Code på ", ["host"], " svarade inte"],
   "d5e292bd317ce0f5": ["T3 Code på ", ["host"], " skickade ett oväntat svar"],
@@ -7344,6 +7369,16 @@
   "5aa542d96a0586e4": "Vänta en minut. T3 Code försöker igen av sig själv.",
   "da20a85d67fc4a71": "Vänta några minuter. T3 Code försöker igen av sig själv.",
   "e3f82d69d5f4af68": "Om det fortsätter att misslyckas, kopiera diagnostiken och rapportera det.",
+  "ae5ca7d9f1d440cb": [
+    "Anslut den här enheten till samma nätverk eller Tailscale som ",
+    ["host"],
+    "."
+  ],
+  "41d31c6b975e3855": [
+    "Om du vill nå ",
+    ["host"],
+    " var du än är slår du på dess tunnel från en enhet som når den."
+  ],
   "22c061bbf746d551": ["Se till att ", ["host"], " är vaken och att T3 Code körs på den."],
   "39eb7a38b5f05efa": [
     "Ett VPN eller en Tailscale-exitnod på ",
@@ -7527,7 +7562,7 @@
   "ef1c3cc4ca798ef0": ["Reläet avvisade beviset för miljölänken (", ["reason"], ")."],
   "f1d9007e232392b0": "Reläet har ingen aktiv länk för den här miljön. Om den avregistrerades från T3 Connect, länka den igen på den datorn.",
   "8589743dd6d95593": "Miljöns T3 Connect-tunnel håller fortfarande på att konfigureras.",
-  "7ce2293d65777d54": "Den här miljön är bara länkad för att publicera agentaktivitet, så den kan inte ta emot anslutningar. Öppna Inställningar > Delning och åtkomst på den datorn och aktivera T3 Connect.",
+  "9d9e38587cc7bbcc": "Den här datorn har ingen tunnel och den här enheten når den inte via LAN eller Tailscale. Anslut till samma nätverk eller slå på dess tunnel från en enhet som når den.",
   "0185144978496216": ["Reläet avvisade miljöns anslutningsbegäran (", ["reason"], ")."],
   "7862e9408c2e2094": "Reläet avvisade miljöns anslutningsbegäran.",
   "a7ae4d73f8f95762": ["Reläet kunde inte nå miljöns slutpunkt (", ["reason"], ")."],
@@ -7541,19 +7576,19 @@
     "."
   ],
   "0eb6b4d6d8d550e8": ["Reläet kan inte etablera den hanterade slutpunkten (", ["reason"], ")."],
-  "9d908d3bc33e3492": [
+  "e01fb4f8f17594e4": [
     "Reläet nekade länken: kontot har redan sitt maximala antal på ",
     ["maxTunnels"],
-    " hanterade tunnlar. Ta bort länken till en miljö, eller länka ett betalt T3 Chat-konto i kontoinställningarna för T3 Connect på webben eller i skrivbordsappen. Pro höjer standardgränsen till ",
+    " hanterade tunnlar. Stäng av en annan dators tunnel, eller länka ett betalt T3 Chat-konto i kontoinställningarna för T3 Connect på webben eller i skrivbordsappen. Pro höjer standardgränsen till ",
     ["pro"],
     " och Premier till ",
     ["premier"],
     "."
   ],
-  "393dd3ea657c1ffd": [
+  "0ea2f9f1db6d4919": [
     "Reläet nekade länken: kontot har redan sitt maximala antal på ",
     ["maxTunnels"],
-    " hanterade tunnlar. Ta bort länken till en miljö för att frigöra en."
+    " hanterade tunnlar. Stäng av en annan dators tunnel för att frigöra en."
   ],
   "0711643f9d3fb731": "Reläet avvisade ett utgånget bevis för publicering av agentaktivitet.",
   "57a2b2f0a8bbe64e": [
@@ -7572,6 +7607,7 @@
   "0337e93cb6c39f61": "Tidsgränsen nåddes för reläets länkutmaning för miljön.",
   "3632768b95354f46": "Tidsgränsen nåddes vid länkning av relämiljö.",
   "7237ac10d727f112": "Tidsgränsen nåddes vid borttagning av länk till relämiljö.",
+  "6b121ec9464c96fa": "Det tog för lång tid att stänga av tunneln.",
   "6b66574410eb43ef": "Tidsgränsen nåddes för statusbegäran för relämiljö.",
   "35ff303c3f0d69f5": "Tidsgränsen nåddes vid anslutning till relämiljö.",
   "8d57196a7854d2e7": "Tidsgränsen nåddes vid registrering av mobil enhet hos reläet.",
@@ -7594,6 +7630,8 @@
   "3dc555b1b7265a6b": "Kunde inte länka relämiljön:",
   "dea79845757b440c": "Kunde inte ta bort länken till relämiljön.",
   "cf8e529baceed0b9": "Kunde inte ta bort länken till relämiljön:",
+  "617ec8879df0fe6a": "Kunde inte stänga av tunneln.",
+  "21e4c9820d1543f7": "Kunde inte stänga av tunneln:",
   "d11f4f2cd0f13fc3": "Kunde inte hämta relämiljöns status.",
   "43a4f3d9d06615c9": "Kunde inte hämta relämiljöns status:",
   "80b2d0995e0674a7": "Kunde inte ansluta relämiljön.",
@@ -7619,10 +7657,14 @@
   "33a1468c910c1c59": "Tidsgränsen nåddes när sessionstoken för T3 Connect skulle hämtas.",
   "8d8c6560ae7c6983": "Sessionstoken för T3 Connect är inte tillgänglig.",
   "5dcd1920bf4390e5": "Logga in på T3 Connect innan du avregistrerar en miljö.",
+  "4d8f2d306b1a0b40": "Logga in på T3 Connect innan du ändrar en tunnel.",
   "90eecee7de5a621f": "Logga in på T3 Connect innan du länkar T3 Chat.",
   "165d0f587b040a74": "Logga in på T3 Connect innan du tar bort länken till T3 Chat.",
   "4ab74e5b04bcbbdb": "Logga in på T3 Connect innan du läser in reläets data.",
   "f50c2c167df8c59e": "Kunde inte läsa in data från T3 Connect.",
+  "c0dd465510b59f84": "Kunde inte slå på tunneln.",
+  "363968f2e1b9ad2f": ["Kunde inte slå på tunneln: ", ["detail"]],
+  "182095eae2c0b258": "Uppdatera T3 Code på den datorn först. Dess version godtar bara enheter via en tunnel.",
   "3d04fa76db44a4c8": ["Den här anslutningen kräver ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " är inte ansluten."],
   "0521142bfed308ba": [
@@ -11298,6 +11340,7 @@
   },
   "bb42e5259b4a0da4": "Hjälper T3 Code-teamet att åtgärda anslutningsproblem. Spårningar innehåller tider, feltyper, ett ID för den här appsessionen och appversionen, aldrig dina trådar, prompter eller din kod. Du kan ändra det under Inställningar > Om T3 Code > Diagnostik.",
   "303f9e0e53a6ce33": ["Åtgärder för ", ["environment"]],
+  "e1d7fbe073604806": ["Tunnel för ", ["machine"]],
   "380ac33a4ff9f22e": "Läser in miljöer",
   "5db99c0d6e154509": "Anslutningar på den här enheten hanteras i Inställningar.",
   "b5875c7ea9458719": [
@@ -14245,6 +14288,7 @@
   "4d46008614db6682": "Anslut till den här miljön via T3 Connect innan du parkopplar direkt.",
   "392aee0f679754d8": "Du loggade ut från T3 Connect under parkopplingen.",
   "7277ba8fdbec9bf4": "parkopplad direkt",
+  "62481ad9f2acb00e": "Ingen tunnel",
   "e5b172ccc7d67441": "Parkopplad direkt",
   "58e50732a57c3e94": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
   "5a6ecd53c23f1ef1": [["address"], " · parkopplad direkt"],

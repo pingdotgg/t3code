@@ -1,6 +1,6 @@
 # T3 Connect troubleshooting
 
-A T3 Connect connection passes through four stages:
+When a device can reach the host over LAN or Tailscale, it connects there. Otherwise a T3 Connect connection passes through four stages:
 
 1. **This device** reaches T3 Connect over the internet.
 2. **T3 Connect** verifies your sign-in and host link.
@@ -8,6 +8,14 @@ A T3 Connect connection passes through four stages:
 4. **T3 Code on the host** answers.
 
 When a connection fails, open **Settings → Environments**, select the environment, and choose **Details**—the first failed stage identifies the cause below. On the host itself, run `t3 connect status` or check **Settings → Sharing & access**.
+
+## The machine has no tunnel
+
+This device cannot reach the machine over LAN or Tailscale, and the machine has no tunnel to fall back on.
+
+1. Connect this device to the same network or Tailscale as the machine, and check that the machine is awake and running T3 Code.
+2. To reach it from anywhere, turn on its tunnel: open your account menu → **T3 Connect** on a device that is connected to the machine, or run `t3 connect tunnel on` on the machine. See [Choose which machines get a tunnel](./remote-access.md#choose-which-machines-get-a-tunnel).
+3. If the machine is on your network but still does not connect, check that its firewall allows T3 Code, and that **Share this machine's addresses** is on in **Settings → Sharing & access** there.
 
 ## The host's tunnel is offline
 
@@ -53,7 +61,7 @@ The issue is on the client device's network:
 - **Link not yet applied**: Restart T3 Code on the host (`t3 service restart` or restart desktop app).
 - **Expired session**: Sign out of T3 Connect and sign back in.
 - **Waiting for device approval**: Approve the displayed code from an existing device or run `t3 auth connect-device approve <code>` on the host ([Approve new devices](./remote-access.md#approve-new-devices)).
-- **Machine limit reached**: Deregister an unused host or [link a paid T3 Chat account](./remote-access.md#more-machines-with-t3-chat), then restart the host.
+- **Tunnel limit reached**: [Turn off another machine's tunnel](./remote-access.md#choose-which-machines-get-a-tunnel) or [link a paid T3 Chat account](./remote-access.md#more-tunnels-with-t3-chat). A host on an older version cannot link without a tunnel, so update it.
 
 ## The clock is off
 
@@ -67,7 +75,7 @@ Update T3 Code on the host machine ([Updating T3 Code](./updating.md)).
 
 | Error                                            | Fix                                                                                                                           |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `environment_link_limit_exceeded` / tunnel limit | Deregister an unused host or link a paid T3 Chat account, then restart the host.                                              |
+| `environment_link_limit_exceeded` / tunnel limit | Update T3 Code on the host, turn off another machine's tunnel, or link a paid T3 Chat account, then restart the host.         |
 | `auth_invalid` / `invalid_bearer`                | Run `t3 connect login` (or `t3 connect logout && t3 connect`), then restart the server.                                       |
 | Expired or invalid link proof                    | Sync system clock, update T3 Code, and restart.                                                                               |
 | HTTP 403 (unrecognized)                          | If device approval is on, update the client and approve it; otherwise check proxies/firewalls and save any Cloudflare Ray ID. |

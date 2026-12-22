@@ -965,9 +965,14 @@ describe("releaseManagedTunnelOnShutdown", () => {
 
       return Effect.gen(function* () {
         const link = yield* CloudLink.CloudLink;
+        // The relay can know the link is gone before it refuses this machine's credential.
+        respond = () => Response.json({ ok: false });
+        yield* link.publishRoutes([address]);
+        yield* TestClock.adjust("2 minutes");
+        respond = () => Response.json({ ok: true });
         yield* link.publishRoutes([address]);
         yield* link.publishRoutes([address]);
-        expect(sent()).toEqual([{ routes }]);
+        expect(sent()).toEqual([{ routes }, { routes }]);
 
         respond = () =>
           Response.json(
@@ -983,7 +988,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         yield* link.publishRoutes([address]);
         yield* TestClock.adjust("7 hours");
         yield* link.publishRoutes([address]);
-        expect(requests).toHaveLength(2);
+        expect(requests).toHaveLength(3);
         expect(values.has(CLOUD_LINK_REVOKED)).toBe(true);
       }).pipe(
         provideReleaseHarness({

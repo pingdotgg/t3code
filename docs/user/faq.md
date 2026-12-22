@@ -19,7 +19,7 @@ Yes.
 
 ## How much does T3 Code cost?
 
-Nothing. You pay your own model/agent providers. T3 Connect is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
+Nothing. You pay your own model/agent providers. T3 Connect is free for up to 100 machines and 3 [tunnels](./remote-access.md#choose-which-machines-get-a-tunnel) per account. You can also self-host or use LAN/Tailscale.
 
 ## Can I fork or redistribute T3 Code?
 
@@ -27,7 +27,7 @@ Yes, for the source code. The [MIT License](https://github.com/pingdotgg/t3code/
 
 ## Can I connect more than 3 machines with T3 Connect?
 
-Yes. Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat**: T3 Chat Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with T3 Chat](./remote-access.md#more-machines-with-t3-chat).
+Yes, up to 100. Your devices reach them over your LAN or Tailscale, and up to 3 can also have a tunnel for access from anywhere. See [Choose which machines get a tunnel](./remote-access.md#choose-which-machines-get-a-tunnel). For more tunnels, link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat**: T3 Chat Pro raises the limit to 10, and Premier raises it to 100.
 
 ## Why is my Claude 5-hour limit draining so fast?
 

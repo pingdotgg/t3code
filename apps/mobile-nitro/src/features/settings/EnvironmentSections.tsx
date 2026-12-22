@@ -13,6 +13,7 @@ import {
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isRouteWithoutTunnel } from "@t3tools/client-runtime/relay";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
@@ -34,6 +35,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
+import { relayEnvironmentDiscovery } from "../../state/cloud.ts";
 import {
   environmentCatalog,
   environmentPresentations,
@@ -74,6 +76,7 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
     environmentSession.preparedConnectionValueAtom(props.environmentId),
   );
   const presentation = useAtomValue(environmentPresentations.presentationAtom(props.environmentId));
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const [armed, setArmed] = useState<string | null>(null);
   const [pairing, setPairing] = useState<string | null>(null);
   const [pairFailure, setPairFailure] = useState<string | null>(null);
@@ -153,9 +156,10 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
           : isPairedOverConnect(route)
             ? m(msg("paired directly"))
             : undefined;
-        const subtitle = [connectionRouteAddress(route), origin, status]
-          .filter(Boolean)
-          .join(" · ");
+        const address = isRouteWithoutTunnel(discovery, route)
+          ? m(msg("No tunnel"))
+          : connectionRouteAddress(route);
+        const subtitle = [address, origin, status].filter(Boolean).join(" · ");
         return (
           <GroupedRow
             key={id}

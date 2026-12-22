@@ -2363,6 +2363,7 @@
   "67e439ff3d0be9b6": ["Managed by ", ["product"], ". Tunnel details update automatically."],
   "cecfa113874fcc15": "Available · Relay online",
   "f2435b5aff67d882": "Relay is offline.",
+  "09033884b2bfd311": "Available · LAN or Tailscale only",
   "8c90379238e33099": "Available · Checking relay status...",
   "55d3e5896e6959d2": "Available · Relay status unknown",
   "a41805151a6b0023": "Could not connect",
@@ -3076,19 +3077,41 @@
   ],
   "e6c774f715d65012": "Link date unavailable",
   "94faa9bf76c95da8": ["Linked ", ["date"]],
-  "d72c13c30407b66f": "Managed tunnel",
   "e05efae41456075d": "Activity publishing only",
   "899d14ca4313cbfc": "Could not deregister the server.",
   "c99e8d1021a90ea8": "Could not deregister server",
   "6f56ff5d7cff7b06": [["message"], "\n\nTrace ID: ", ["traceId"]],
+  "3c0e7ea2fe98b3d8": ["All ", ["limit"], " tunnels are in use"],
+  "d4fde6339e8a78ed": [
+    "The machines using them need a ",
+    ["product"],
+    " update before they can work without a tunnel."
+  ],
+  "98f51743ff5cf6ad": [
+    "All ",
+    ["limit"],
+    " tunnels are in use. Turn one off for ",
+    ["machine"],
+    "?"
+  ],
+  "89eba006b10ed0ee": ["Turn off ", ["machine"]],
+  "d8d5193d3d9e9570": "Could not turn on the tunnel",
+  "1a3854416ed2379f": "Could not turn off the tunnel",
+  "ae91902ff147e6a4": ["Update ", ["product"], " first"],
+  "589c6c2db26daa0f": ["The version on ", ["machine"], " only accepts devices through a tunnel."],
+  "c418b21d714c9d1e": ["Connect to ", ["machine"], " first"],
+  "4dc82c10ab83a0dc": "Only the machine can start its tunnel, so this device has to reach it over LAN or Tailscale.",
+  "a56f8846b4148b0d": ["Turn off the tunnel for ", ["machine"], "?"],
+  "3ff995144c880997": "Your devices reach it over LAN or Tailscale only. Its webhooks, guest links and cloud MCP apps stop working until you turn the tunnel on again.",
+  "bd5f34a1e6774b4d": "Turn off tunnel",
   "69ab232e17f6e4b2": "Deregister",
   "9c8411f7f834de25": "Deregister server?",
-  "b6156f7ff674672f": [
+  "a02300020dbc2c57": [
     "“",
     ["environment"],
     "” will be removed from this account. ",
     ["product"],
-    " access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed."
+    " access will be revoked and any tunnel will be removed. Local connections on your devices are not changed."
   ],
   "5bd53cc3c8ecec50": "Loading environments",
   "4c233923f48b1abf": "No servers registered",
@@ -3096,6 +3119,14 @@
     "Link a server from its local Settings to reach it through ",
     ["product"],
     "."
+  ],
+  "7a0dd1d96093cace": "Turn on a server's tunnel to reach it from anywhere.",
+  "3835293ce553207d": [
+    "Turn on a server's tunnel to reach it from anywhere. ",
+    ["used"],
+    " of ",
+    ["limit"],
+    " tunnels in use."
   ],
   "531e92cd18322177": "Deregistering…",
   "ccea560ea29dcb76": "Registered servers",
@@ -7222,7 +7253,7 @@
   "7f1fbbeca06af652": [["host"], " is not linked to your T3 Connect account"],
   "a74cb03733de05dd": "T3 Connect returned an error",
   "9cb566bb725d2984": [["host"], "'s tunnel is still being set up"],
-  "57dea97fc7fb406f": ["T3 Connect is not turned on for ", ["host"]],
+  "6d4df67550a43d6b": [["host"], " has no tunnel, and this device cannot reach it directly"],
   "ec84381209552a7a": [["host"], "'s tunnel is offline"],
   "ff7dd3aab2eb7853": ["Tunnel works, but T3 Code on ", ["host"], " did not answer"],
   "d5e292bd317ce0f5": ["T3 Code on ", ["host"], " sent an unexpected answer"],
@@ -7273,6 +7304,12 @@
   "5aa542d96a0586e4": "Wait a minute. T3 Code retries on its own.",
   "da20a85d67fc4a71": "Wait a few minutes. T3 Code retries on its own.",
   "e3f82d69d5f4af68": "If it keeps failing, copy the diagnostics and report it.",
+  "ae5ca7d9f1d440cb": ["Connect this device to the same network or Tailscale as ", ["host"], "."],
+  "41d31c6b975e3855": [
+    "To reach ",
+    ["host"],
+    " from anywhere, turn on its tunnel from a device that can reach it."
+  ],
   "22c061bbf746d551": ["Make sure ", ["host"], " is awake and T3 Code is running on it."],
   "39eb7a38b5f05efa": [
     "A VPN or Tailscale exit node on ",
@@ -7444,7 +7481,7 @@
   "ef1c3cc4ca798ef0": ["Relay rejected the environment link proof (", ["reason"], ")."],
   "f1d9007e232392b0": "Relay has no active link for this environment. If it was deregistered from T3 Connect, link it again on that machine.",
   "8589743dd6d95593": "The environment's T3 Connect tunnel is still being set up.",
-  "7ce2293d65777d54": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn T3 Connect on.",
+  "9d9e38587cc7bbcc": "This machine has no tunnel, and this device cannot reach it over LAN or Tailscale. Join the same network, or turn on its tunnel from a device that can reach it.",
   "0185144978496216": ["Relay rejected the environment connection request (", ["reason"], ")."],
   "7862e9408c2e2094": "Relay rejected the environment connection request.",
   "a7ae4d73f8f95762": ["Relay could not reach the environment endpoint (", ["reason"], ")."],
@@ -7458,19 +7495,19 @@
     "."
   ],
   "0eb6b4d6d8d550e8": ["Relay cannot provision the managed endpoint (", ["reason"], ")."],
-  "9d908d3bc33e3492": [
+  "e01fb4f8f17594e4": [
     "Relay refused the link: this account already has its maximum of ",
     ["maxTunnels"],
-    " managed tunnels. Unlink an environment, or link a paid T3 Chat account in your T3 Connect account settings on web or desktop. Pro raises the default limit to ",
+    " managed tunnels. Turn off another machine's tunnel, or link a paid T3 Chat account in your T3 Connect account settings on web or desktop. Pro raises the default limit to ",
     ["pro"],
     " and Premier to ",
     ["premier"],
     "."
   ],
-  "393dd3ea657c1ffd": [
+  "0ea2f9f1db6d4919": [
     "Relay refused the link: this account already has its maximum of ",
     ["maxTunnels"],
-    " managed tunnels. Unlink an environment to free one up."
+    " managed tunnels. Turn off another machine's tunnel to free one up."
   ],
   "0711643f9d3fb731": "Relay rejected an expired agent activity publish proof.",
   "57a2b2f0a8bbe64e": ["Relay rejected the agent activity publish proof (", ["reason"], ")."],
@@ -7485,6 +7522,7 @@
   "0337e93cb6c39f61": "Relay environment link challenge timed out.",
   "3632768b95354f46": "Relay environment linking timed out.",
   "7237ac10d727f112": "Relay environment unlinking timed out.",
+  "6b121ec9464c96fa": "Turning off the tunnel timed out.",
   "6b66574410eb43ef": "Relay environment status request timed out.",
   "35ff303c3f0d69f5": "Relay environment connection timed out.",
   "8d57196a7854d2e7": "Relay mobile device registration timed out.",
@@ -7507,6 +7545,8 @@
   "3dc555b1b7265a6b": "Could not link relay environment:",
   "dea79845757b440c": "Could not unlink relay environment.",
   "cf8e529baceed0b9": "Could not unlink relay environment:",
+  "617ec8879df0fe6a": "Could not turn off the tunnel.",
+  "21e4c9820d1543f7": "Could not turn off the tunnel:",
   "d11f4f2cd0f13fc3": "Could not get relay environment status.",
   "43a4f3d9d06615c9": "Could not get relay environment status:",
   "80b2d0995e0674a7": "Could not connect relay environment.",
@@ -7532,10 +7572,14 @@
   "33a1468c910c1c59": "Timed out obtaining the T3 Connect session token.",
   "8d8c6560ae7c6983": "The T3 Connect session token is unavailable.",
   "5dcd1920bf4390e5": "Sign in to T3 Connect before deregistering an environment.",
+  "4d8f2d306b1a0b40": "Sign in to T3 Connect before changing a tunnel.",
   "90eecee7de5a621f": "Sign in to T3 Connect before linking T3 Chat.",
   "165d0f587b040a74": "Sign in to T3 Connect before unlinking T3 Chat.",
   "4ab74e5b04bcbbdb": "Sign in to T3 Connect before loading relay data.",
   "f50c2c167df8c59e": "Could not load T3 Connect data.",
+  "c0dd465510b59f84": "Could not turn on the tunnel.",
+  "363968f2e1b9ad2f": ["Could not turn on the tunnel: ", ["detail"]],
+  "182095eae2c0b258": "Update T3 Code on that machine first. Its version only accepts devices through a tunnel.",
   "3d04fa76db44a4c8": ["This connection requires ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " is not connected."],
   "0521142bfed308ba": [
@@ -11187,6 +11231,7 @@
   },
   "bb42e5259b4a0da4": "Helps the T3 Code team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About T3 Code > Diagnostics.",
   "303f9e0e53a6ce33": ["Actions for ", ["environment"]],
+  "e1d7fbe073604806": ["Tunnel for ", ["machine"]],
   "380ac33a4ff9f22e": "Loading environments",
   "5db99c0d6e154509": "Connections on this device are managed in Settings.",
   "b5875c7ea9458719": [
@@ -14155,6 +14200,7 @@
   "4d46008614db6682": "Connect to this environment through T3 Connect before pairing directly.",
   "392aee0f679754d8": "You signed out of T3 Connect while pairing.",
   "7277ba8fdbec9bf4": "paired directly",
+  "62481ad9f2acb00e": "No tunnel",
   "e5b172ccc7d67441": "Paired directly",
   "58e50732a57c3e94": "Removed when you sign out of T3 Connect or switch accounts.",
   "5a6ecd53c23f1ef1": [["address"], " · paired directly"],

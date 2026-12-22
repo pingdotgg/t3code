@@ -2385,6 +2385,7 @@
   ],
   "cecfa113874fcc15": "Disponible · Relay en línea",
   "f2435b5aff67d882": "El relay está sin conexión.",
+  "09033884b2bfd311": "Disponible · solo LAN o Tailscale",
   "8c90379238e33099": "Disponible · Comprobando el estado del relay...",
   "55d3e5896e6959d2": "Disponible · Estado del relay desconocido",
   "a41805151a6b0023": "No se pudo conectar",
@@ -3122,19 +3123,45 @@
   ],
   "e6c774f715d65012": "Fecha de vinculación no disponible",
   "94faa9bf76c95da8": ["Vinculado el ", ["date"]],
-  "d72c13c30407b66f": "Túnel gestionado",
   "e05efae41456075d": "Solo publicación de actividad",
   "899d14ca4313cbfc": "No se pudo dar de baja el servidor.",
   "c99e8d1021a90ea8": "No se pudo dar de baja el servidor",
   "6f56ff5d7cff7b06": [["message"], "\n\nID de traza: ", ["traceId"]],
+  "3c0e7ea2fe98b3d8": ["Los ", ["limit"], " túneles están en uso"],
+  "d4fde6339e8a78ed": [
+    "Las máquinas que los usan necesitan actualizar ",
+    ["product"],
+    " para poder funcionar sin túnel."
+  ],
+  "98f51743ff5cf6ad": [
+    "Los ",
+    ["limit"],
+    " túneles están en uso. ¿Desactivar uno para ",
+    ["machine"],
+    "?"
+  ],
+  "89eba006b10ed0ee": ["Desactivar en ", ["machine"]],
+  "d8d5193d3d9e9570": "No se pudo activar el túnel",
+  "1a3854416ed2379f": "No se pudo desactivar el túnel",
+  "ae91902ff147e6a4": ["Primero actualiza ", ["product"]],
+  "589c6c2db26daa0f": [
+    "La versión en ",
+    ["machine"],
+    " solo acepta dispositivos a través de un túnel."
+  ],
+  "c418b21d714c9d1e": ["Primero conéctate a ", ["machine"]],
+  "4dc82c10ab83a0dc": "Solo la propia máquina puede iniciar su túnel, así que este dispositivo tiene que acceder a ella por LAN o Tailscale.",
+  "a56f8846b4148b0d": ["¿Desactivar el túnel de ", ["machine"], "?"],
+  "3ff995144c880997": "Tus dispositivos solo podrán acceder a ella por LAN o Tailscale. Sus webhooks, enlaces de invitado y apps MCP en la nube dejarán de funcionar hasta que vuelvas a activar el túnel.",
+  "bd5f34a1e6774b4d": "Desactivar túnel",
   "69ab232e17f6e4b2": "Dar de baja",
   "9c8411f7f834de25": "¿Dar de baja el servidor?",
-  "b6156f7ff674672f": [
+  "a02300020dbc2c57": [
     "«",
     ["environment"],
     "» se quitará de esta cuenta. Se revocará el acceso a ",
     ["product"],
-    ", se quitará cualquier túnel gestionado y quedará libre un espacio de host. Las conexiones locales de tus dispositivos no cambian."
+    " y se quitará el túnel, si lo hay. Las conexiones locales de tus dispositivos no cambian."
   ],
   "5bd53cc3c8ecec50": "Cargando entornos",
   "4c233923f48b1abf": "No hay servidores registrados",
@@ -3142,6 +3169,14 @@
     "Vincula un servidor desde sus ajustes locales para acceder a él a través de ",
     ["product"],
     "."
+  ],
+  "7a0dd1d96093cace": "Activa el túnel de un servidor para acceder a él desde cualquier lugar.",
+  "3835293ce553207d": [
+    "Activa el túnel de un servidor para acceder a él desde cualquier lugar. ",
+    ["used"],
+    " de ",
+    ["limit"],
+    " túneles en uso."
   ],
   "531e92cd18322177": "Dando de baja…",
   "ccea560ea29dcb76": "Servidores registrados",
@@ -7328,7 +7363,10 @@
   "7f1fbbeca06af652": [["host"], " no está vinculado a tu cuenta de T3 Connect"],
   "a74cb03733de05dd": "T3 Connect devolvió un error",
   "9cb566bb725d2984": ["El túnel de ", ["host"], " aún se está configurando"],
-  "57dea97fc7fb406f": ["T3 Connect no está activado en ", ["host"]],
+  "6d4df67550a43d6b": [
+    ["host"],
+    " no tiene túnel y este dispositivo no puede acceder a él directamente"
+  ],
   "ec84381209552a7a": ["El túnel de ", ["host"], " no tiene conexión"],
   "ff7dd3aab2eb7853": ["El túnel funciona, pero T3 Code en ", ["host"], " no respondió"],
   "d5e292bd317ce0f5": ["T3 Code en ", ["host"], " envió una respuesta inesperada"],
@@ -7381,6 +7419,16 @@
   "5aa542d96a0586e4": "Espera un minuto. T3 Code lo reintenta solo.",
   "da20a85d67fc4a71": "Espera unos minutos. T3 Code lo reintenta solo.",
   "e3f82d69d5f4af68": "Si sigue fallando, copia el diagnóstico e infórmalo.",
+  "ae5ca7d9f1d440cb": [
+    "Conecta este dispositivo a la misma red o al mismo Tailscale que ",
+    ["host"],
+    "."
+  ],
+  "41d31c6b975e3855": [
+    "Para acceder a ",
+    ["host"],
+    " desde cualquier lugar, activa su túnel desde un dispositivo que pueda acceder a él."
+  ],
   "22c061bbf746d551": [
     "Asegúrate de que ",
     ["host"],
@@ -7576,7 +7624,7 @@
   "ef1c3cc4ca798ef0": ["El relay rechazó la prueba de vinculación del entorno (", ["reason"], ")."],
   "f1d9007e232392b0": "El relay no tiene ningún vínculo activo para este entorno. Si se dio de baja de T3 Connect, vuelve a vincularlo en esa máquina.",
   "8589743dd6d95593": "El túnel de T3 Connect del entorno aún se está configurando.",
-  "7ce2293d65777d54": "Este entorno solo está vinculado para publicar la actividad de los agentes, así que no puede aceptar conexiones. En ese equipo, abre Ajustes > Compartir y acceso y activa T3 Connect.",
+  "9d9e38587cc7bbcc": "Esta máquina no tiene túnel y este dispositivo no puede acceder a ella por LAN ni Tailscale. Conéctate a la misma red o activa su túnel desde un dispositivo que pueda acceder a ella.",
   "0185144978496216": ["El relay rechazó la solicitud de conexión al entorno (", ["reason"], ")."],
   "7862e9408c2e2094": "El relay rechazó la solicitud de conexión al entorno.",
   "a7ae4d73f8f95762": ["El relay no pudo acceder al endpoint del entorno (", ["reason"], ")."],
@@ -7590,19 +7638,19 @@
     "."
   ],
   "0eb6b4d6d8d550e8": ["El relay no puede aprovisionar el endpoint gestionado (", ["reason"], ")."],
-  "9d908d3bc33e3492": [
+  "e01fb4f8f17594e4": [
     "El relay rechazó el vínculo: esta cuenta ya tiene el máximo de ",
     ["maxTunnels"],
-    " túneles gestionados. Desvincula un entorno o vincula una cuenta de pago de T3 Chat en los ajustes de tu cuenta de T3 Connect en la web o en el escritorio. Pro sube el límite predeterminado a ",
+    " túneles gestionados. Desactiva el túnel de otra máquina o vincula una cuenta de pago de T3 Chat en los ajustes de tu cuenta de T3 Connect en la web o en el escritorio. Pro sube el límite predeterminado a ",
     ["pro"],
     " y Premier a ",
     ["premier"],
     "."
   ],
-  "393dd3ea657c1ffd": [
+  "0ea2f9f1db6d4919": [
     "El relay rechazó el vínculo: esta cuenta ya tiene el máximo de ",
     ["maxTunnels"],
-    " túneles gestionados. Desvincula un entorno para liberar uno."
+    " túneles gestionados. Desactiva el túnel de otra máquina para liberar uno."
   ],
   "0711643f9d3fb731": "El relay rechazó una prueba caducada de publicación de actividad de agentes.",
   "57a2b2f0a8bbe64e": [
@@ -7621,6 +7669,7 @@
   "0337e93cb6c39f61": "Se agotó el tiempo del desafío de vinculación de entorno del relay.",
   "3632768b95354f46": "Se agotó el tiempo al vincular el entorno del relay.",
   "7237ac10d727f112": "Se agotó el tiempo al desvincular el entorno del relay.",
+  "6b121ec9464c96fa": "Se agotó el tiempo de espera al desactivar el túnel.",
   "6b66574410eb43ef": "Se agotó el tiempo de la solicitud de estado del entorno del relay.",
   "35ff303c3f0d69f5": "Se agotó el tiempo de la conexión al entorno del relay.",
   "8d57196a7854d2e7": "Se agotó el tiempo del registro del dispositivo móvil en el relay.",
@@ -7643,6 +7692,8 @@
   "3dc555b1b7265a6b": "No se pudo vincular el entorno del relay:",
   "dea79845757b440c": "No se pudo desvincular el entorno del relay.",
   "cf8e529baceed0b9": "No se pudo desvincular el entorno del relay:",
+  "617ec8879df0fe6a": "No se pudo desactivar el túnel.",
+  "21e4c9820d1543f7": "No se pudo desactivar el túnel:",
   "d11f4f2cd0f13fc3": "No se pudo obtener el estado del entorno del relay.",
   "43a4f3d9d06615c9": "No se pudo obtener el estado del entorno del relay:",
   "80b2d0995e0674a7": "No se pudo conectar el entorno del relay.",
@@ -7668,10 +7719,14 @@
   "33a1468c910c1c59": "Se agotó el tiempo al obtener el token de sesión de T3 Connect.",
   "8d8c6560ae7c6983": "El token de sesión de T3 Connect no está disponible.",
   "5dcd1920bf4390e5": "Inicia sesión en T3 Connect antes de dar de baja un entorno.",
+  "4d8f2d306b1a0b40": "Inicia sesión en T3 Connect antes de cambiar un túnel.",
   "90eecee7de5a621f": "Inicia sesión en T3 Connect antes de vincular T3 Chat.",
   "165d0f587b040a74": "Inicia sesión en T3 Connect antes de desvincular T3 Chat.",
   "4ab74e5b04bcbbdb": "Inicia sesión en T3 Connect antes de cargar los datos del relay.",
   "f50c2c167df8c59e": "No se pudieron cargar los datos de T3 Connect.",
+  "c0dd465510b59f84": "No se pudo activar el túnel.",
+  "363968f2e1b9ad2f": ["No se pudo activar el túnel: ", ["detail"]],
+  "182095eae2c0b258": "Primero actualiza T3 Code en esa máquina. Su versión solo acepta dispositivos a través de un túnel.",
   "3d04fa76db44a4c8": ["Esta conexión requiere ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " no está conectado."],
   "0521142bfed308ba": [
@@ -11389,6 +11444,7 @@
   },
   "bb42e5259b4a0da4": "Ayuda al equipo de T3 Code a solucionar problemas de conexión. Las trazas incluyen tiempos, tipos de error, un ID de esta sesión de la app y la versión de la app, nunca tus hilos, prompts ni código. Puedes cambiarlo en Ajustes > Acerca de T3 Code > Diagnóstico.",
   "303f9e0e53a6ce33": ["Acciones de ", ["environment"]],
+  "e1d7fbe073604806": ["Túnel de ", ["machine"]],
   "380ac33a4ff9f22e": "Cargando entornos",
   "5db99c0d6e154509": "Las conexiones de este dispositivo se gestionan en Ajustes.",
   "b5875c7ea9458719": [
@@ -14394,6 +14450,7 @@
   "4d46008614db6682": "Conéctate a este entorno mediante T3 Connect antes de emparejar directamente.",
   "392aee0f679754d8": "Cerraste sesión en T3 Connect durante el emparejamiento.",
   "7277ba8fdbec9bf4": "emparejado directamente",
+  "62481ad9f2acb00e": "Sin túnel",
   "e5b172ccc7d67441": "Emparejado directamente",
   "58e50732a57c3e94": "Se elimina cuando cierras sesión en T3 Connect o cambias de cuenta.",
   "5a6ecd53c23f1ef1": [["address"], " · emparejado directamente"],

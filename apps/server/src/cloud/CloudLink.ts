@@ -1741,19 +1741,23 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       const now = yield* Clock.currentTimeMillis;
       if (publishedRoutes?.key === key && now < publishedRoutes.repeatAtMs) return;
       if (routesRetry.key === key && now < routesRetry.atMs) return;
+      const retryLater = () => {
+        const delayMs = Math.min(
+          routesRetry.key === key ? routesRetry.delayMs * 2 : ROUTES_RETRY_MIN_MS,
+          ROUTES_RETRY_MAX_MS,
+        );
+        routesRetry = { key, atMs: now + delayMs, delayMs };
+      };
       yield* sendRoutes(connection, shared.slice(0, RELAY_ENVIRONMENT_ROUTE_LIMIT)).pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
-            publishedRoutes = { key, repeatAtMs: now + ROUTES_REPEAT_INTERVAL_MS };
-            routesRetry = { key: "", atMs: 0, delayMs: 0 };
-          }),
-        ),
+        Effect.map(({ ok }) => {
+          // The relay found no link to save them on, but can take a while to refuse this
+          // machine's credential, which is what marks the link removed.
+          if (!ok) return retryLater();
+          publishedRoutes = { key, repeatAtMs: now + ROUTES_REPEAT_INTERVAL_MS };
+          routesRetry = { key: "", atMs: 0, delayMs: 0 };
+        }),
         Effect.catch((cause) => {
-          const delayMs = Math.min(
-            routesRetry.key === key ? routesRetry.delayMs * 2 : ROUTES_RETRY_MIN_MS,
-            ROUTES_RETRY_MAX_MS,
-          );
-          routesRetry = { key, atMs: now + delayMs, delayMs };
+          retryLater();
           return "_tag" in cause && cause._tag === "RelayAuthInvalidError"
             ? markLinkRevoked(
                 connection.environmentCredential,

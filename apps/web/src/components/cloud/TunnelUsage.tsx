@@ -174,7 +174,7 @@ export function TunnelSwapPicker({
       title={gt`All ${{ limit }} tunnels are in use`}
       description={
         candidates.length > 0
-          ? gt`Choose a machine to turn its tunnel off, so ${{ machine }} can have one. You can still reach that machine over LAN or Tailscale. Its webhooks, guest links and cloud MCP apps stop working.`
+          ? gt`Choose a machine to give up its tunnel for ${{ machine }}. You can still reach it over LAN or Tailscale, but its webhooks, guest links and cloud MCP apps stop working.`
           : gt`The machines using them need a T3 Code update before they can work without a tunnel.`
       }
     >
