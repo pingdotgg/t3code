@@ -8,6 +8,7 @@ import {
 
 import { sanitizeComposerContextLabel } from "./composerContextReferences.ts";
 import {
+  DIFF_EXCERPT_TRUNCATION_MARKER,
   diffChangeMarker,
   findDiffExcerptInRows,
   formatDiffExcerpt,
@@ -23,7 +24,6 @@ const FILE_EXCERPT_SECTION_TITLE = "File excerpt";
 // Matches ReviewCommentContextRecord schema limits in @t3tools/contracts.
 const REVIEW_COMMENT_SECTION_ID_MAX_CHARS = 255;
 const REVIEW_COMMENT_FENCE_LANGUAGE_MAX_CHARS = 64;
-const REVIEW_COMMENT_TRUNCATION_MARKER = "\n… truncated …";
 const DEFAULT_LEGACY_REVIEW_COMMENT_ID = "legacy_review-comment_1" as ComposerContextId;
 
 function sliceSurrogateSafe(value: string, max: number): string {
@@ -36,8 +36,8 @@ function sliceSurrogateSafe(value: string, max: number): string {
 
 export function clampReviewCommentText(value: string, max: number): string {
   if (value.length <= max) return value;
-  const prefixMax = Math.max(0, max - REVIEW_COMMENT_TRUNCATION_MARKER.length);
-  return `${sliceSurrogateSafe(value, prefixMax)}${REVIEW_COMMENT_TRUNCATION_MARKER}`;
+  const prefixMax = Math.max(0, max - DIFF_EXCERPT_TRUNCATION_MARKER.length);
+  return `${sliceSurrogateSafe(value, prefixMax)}${DIFF_EXCERPT_TRUNCATION_MARKER}`;
 }
 
 export function clampReviewCommentSectionId(sectionId: string): string {
@@ -174,12 +174,26 @@ export function relocateReviewComment<
   comment: Comment,
   rows: ReadonlyArray<(ReviewCommentLine & { readonly kind: "line" }) | { readonly kind: "hunk" }>,
 ): Comment | null {
-  const { lines, found } = findDiffExcerptInRows(rows, comment.diff, comment.startIndex);
+  const { lines, found } = findDiffExcerptInRows(
+    rows,
+    comment.diff,
+    comment.startIndex,
+    comment.endIndex - comment.startIndex + 1,
+  );
   if (!found) return null;
   const target = { sectionId: "", sectionTitle: "", filePath: "", lines, ...found };
-  const diff = formatDiffExcerpt(getSelectedReviewCommentLines(target));
-  if (diff === comment.diff && found.startIndex === comment.startIndex) return null;
-  const rangeLabel = formatReviewSelectedRangeLabel(target);
+  const diff = clampReviewCommentText(
+    formatDiffExcerpt(getSelectedReviewCommentLines(target)),
+    COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
+  );
+  if (
+    diff === comment.diff &&
+    found.startIndex === comment.startIndex &&
+    found.endIndex === comment.endIndex
+  ) {
+    return null;
+  }
+  const rangeLabel = clampReviewCommentShortString(formatReviewSelectedRangeLabel(target));
   const suffix = ` ${comment.rangeLabel}`;
   return {
     ...comment,
@@ -187,7 +201,12 @@ export function relocateReviewComment<
     rangeLabel,
     diff,
     ...(comment.label?.endsWith(suffix)
-      ? { label: `${comment.label.slice(0, -suffix.length)} ${rangeLabel}` }
+      ? {
+          label: sanitizeComposerContextLabel(
+            `${comment.label.slice(0, -suffix.length)} ${rangeLabel}`,
+            "review-comment",
+          ),
+        }
       : {}),
   };
 }

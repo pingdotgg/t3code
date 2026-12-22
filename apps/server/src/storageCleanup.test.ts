@@ -1022,6 +1022,8 @@ describe("checkpoint ref cleanup", () => {
         // A correlated CO-ROUTINE re-runs the recursive CTE once per deleted thread.
         const candidates = yield* planOf((text) => text.includes("retained_checkpoint_threads"));
         expect(candidates).not.toContain("CO-ROUTINE retained_checkpoint_threads");
+        // A bare SCAN reads every live thread to find the few deleted ones.
+        expect(candidates).not.toMatch(/^SCAN t$/m);
         const batchDelete = yield* planOf((text) =>
           text.includes("DELETE FROM orchestration_v2_projection_checkpoint_scopes"),
         );
