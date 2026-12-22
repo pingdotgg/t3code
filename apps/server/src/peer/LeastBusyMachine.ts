@@ -15,8 +15,9 @@ import * as PeerLinks from "./PeerLinks.ts";
 
 /** A machine too slow to answer in this time is no place for more work. */
 const ANSWER_TIMEOUT = Duration.seconds(8);
-/** Until a subagent sent off shows among the threads its machine reports. */
-const UNSEEN_MS = 60_000;
+/** Until a subagent sent off shows among the threads its machine reports. One here shows at once. */
+const UNSEEN_THERE_MS = 60_000;
+const UNSEEN_HERE_MS = 5_000;
 
 /** An absolute or home path, or an address only this machine answers. */
 const LOCAL_REFERENCE =
@@ -35,7 +36,7 @@ export const make = Effect.gen(function* () {
   const hostResources = yield* HostResources.HostResources;
   const threads = yield* ThreadManagement.ThreadManagementService;
   // Several subagents often start together, before any of them shows in a machine's load.
-  let unseen: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly at: number }> = [];
+  let unseen: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly until: number }> = [];
 
   /**
    * Undefined when this machine is the best one, or no other can take the task. `release` takes
@@ -116,7 +117,7 @@ export const make = Effect.gen(function* () {
 
     // No yield from here on, so subagents starting together see each other's choice.
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    unseen = unseen.filter(({ at }) => now - at < UNSEEN_MS);
+    unseen = unseen.filter(({ until }) => now < until);
     const machines = there.flat();
     const chosen = chooseLoadBalancedEnvironment(
       [here, ...machines].map((machine) => ({
@@ -131,7 +132,10 @@ export const make = Effect.gen(function* () {
     );
     if (chosen === null) return undefined;
     const target = machines.find(({ environmentId }) => environmentId === chosen);
-    const placed = { environmentId: target?.environmentId ?? scope.environmentId, at: now };
+    const placed = {
+      environmentId: target?.environmentId ?? scope.environmentId,
+      until: now + (target === undefined ? UNSEEN_HERE_MS : UNSEEN_THERE_MS),
+    };
     unseen = [...unseen, placed];
     return target === undefined
       ? undefined

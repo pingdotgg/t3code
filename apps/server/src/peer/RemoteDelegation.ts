@@ -86,6 +86,7 @@ const COLLECT_MAX_RETRIES = 4;
 const COLLECT_TIMEOUT = Duration.minutes(5);
 /** A launch there answers before it prepares anything, so by then its reply is lost. */
 const LAUNCH_TIMEOUT = Duration.minutes(2);
+const STOP_UNRECORDED_TIMEOUT = Duration.seconds(30);
 /** Auto sends no more tasks to a machine for this long after one failed there. */
 const FAILED_THERE_MS = 30 * 60_000;
 /** A machine Auto picked that is not ready by then leaves the task here. */
@@ -746,6 +747,14 @@ const make = Effect.gen(function* () {
         // until a retry with the same clientRequestId records it.
         Effect.tapError(() =>
           stopThere(followScope(scope.thread, remoteChild), remoteChild, "stop").pipe(
+            Effect.interruptible,
+            Effect.timeout(STOP_UNRECORDED_TIMEOUT),
+            Effect.tapError(() =>
+              Effect.logWarning("remote-delegation.unrecorded-thread-may-run", {
+                environmentId: target.environmentId,
+                threadId: launched.threadId,
+              }),
+            ),
             Effect.ignoreCause({ log: true }),
           ),
         ),
