@@ -113,6 +113,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     return "generated";
   if (MOCK_NAME.test(name) || MOCK_PREFIX.test(name) || inDir(MOCK_DIRS)) return "mocks";
   if (
+    /\.bats$/i.test(name) ||
     TEST_NAME.test(name) ||
     CLASS_TEST_NAME.test(name) ||
     STANDALONE_JS_TEST.test(name) ||
