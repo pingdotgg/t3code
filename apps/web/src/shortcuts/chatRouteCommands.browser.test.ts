@@ -1,11 +1,14 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { subscribePreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import * as chatThreadActions from "../lib/chatThreadActions";
 import { isMacPlatform } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import * as entities from "../state/entities";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import * as session from "../state/session";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -13,6 +16,7 @@ import { installChatRouteCommands } from "./chatRouteCommands";
 
 vi.mock(import("../state/session"), { spy: true });
 vi.mock(import("../lib/chatThreadActions"), { spy: true });
+vi.mock(import("../state/entities"), { spy: true });
 
 type Match = {
   readonly routeId: string;
@@ -48,12 +52,13 @@ function pressEscape(): KeyboardEvent {
   return event;
 }
 
-function pressMod(key: string): KeyboardEvent {
+function pressMod(key: string, shiftKey = false): KeyboardEvent {
   const mac = isMacPlatform(navigator.platform);
   const event = new KeyboardEvent("keydown", {
     key,
     metaKey: mac,
     ctrlKey: !mac,
+    shiftKey,
     cancelable: true,
     bubbles: true,
   });
@@ -149,6 +154,33 @@ describe("chat route commands", () => {
 
     expect(pressMod("f").defaultPrevented).toBe(true);
     expect(actions).toEqual(["find"]);
+  });
+
+  it("toggles the Browser with the default shortcut on an unsent draft", () => {
+    const draftId = DraftId.make("d1");
+    using stack = new DisposableStack();
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(
+        { environmentId: EnvironmentId.make("local"), projectId: ProjectId.make("p1") },
+        draftId,
+      );
+    stack.defer(() => useComposerDraftStore.getState().clearDraftThread(draftId));
+    const { router } = routerAt([
+      ...CHAT,
+      { routeId: "/_chat/draft/$draftId", pathname: "/draft/d1", params: { draftId } },
+    ]);
+    using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
+    using _browser = vi
+      .spyOn(entities, "readEnvironmentSupportsServerBrowser")
+      .mockReturnValue(true);
+    stack.defer(installChatRouteCommands(router));
+    const actions: PreviewAction[] = [];
+    stack.defer(subscribePreviewAction((action) => actions.push(action)));
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    expect(pressMod("j", true).defaultPrevented).toBe(true);
+    expect(actions).toEqual(["toggle-panel"]);
   });
 
   it("runs New Local bindings conditioned on draftThreadRoute only on a draft", () => {
