@@ -226,6 +226,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       dispatch,
     }),
     Layer.mock(PullRequestService.PullRequestService)({
+      withSharedProjectReads: (effect) => effect,
       addressedProject: () => Effect.succeed(project ?? undefined),
       mergeLandsStack: () => Effect.succeed(false),
       linkStack: () => Effect.succeed(null),
