@@ -1064,6 +1064,11 @@ function withPullRequestWatch(
   return ended === undefined ? rest : { ...rest, endedWatch: ended };
 }
 
+function withoutPullRequestWatches(link: ThreadPullRequestLink): ThreadPullRequestLink {
+  const { watch: _watch, endedWatch: _endedWatch, ...rest } = link;
+  return rest;
+}
+
 function syncedPullRequestWatch(
   existing: ThreadPullRequestWatch | undefined,
   command: {
@@ -6417,9 +6422,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               return thread;
             const link = existing
               ? {
-                  ...existing,
+                  // Restoring a dismissed link links it anew, so its old watch is not revived;
+                  // settlement and sync read linkedAt.
+                  ...withoutPullRequestWatches(existing),
                   source: command.source,
-                  // Restoring a dismissed link links it anew; settlement and sync read linkedAt.
                   linkedAt: DateTime.formatIso(now),
                   url,
                   ...(command.repositoryWebUrl !== undefined && {
