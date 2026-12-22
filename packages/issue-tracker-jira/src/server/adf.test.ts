@@ -19,6 +19,7 @@ const MARKDOWN = [
   "\\# heading\n\\> quote\n\\- list\n\\+ list\n1\\. list\n2\\) list\n\\=== setext",
   // Code holding backticks gets a longer fence.
   "Run ``a ` b`` or `` `edge` `` or `  padded  `.",
+  "Delimiter: ` `",
   "````md\n```\nnested\n```\n````",
 ].join("\n\n");
 

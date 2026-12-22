@@ -107,10 +107,11 @@ function inline(node: AdfNode): string {
 /** Markdown has no line break at the end of a block: its backslash would show as text. */
 const withoutTrailingBreaks = (node: AdfNode) => {
   const nodes = children(node);
-  const last = nodes.findLastIndex((child) =>
-    child.type === "text" ? child.text?.trim() : child.type !== "hardBreak",
+  const last = nodes.findLastIndex(
+    (child) => child.type !== "hardBreak" && inline(child).trim() !== "",
   );
-  return nodes.slice(0, last + 1);
+  const end = nodes.findIndex((child, index) => index > last && child.type === "hardBreak");
+  return end === -1 ? nodes : nodes.slice(0, end);
 };
 
 const inlines = (node: AdfNode) => withoutTrailingBreaks(node).map(inline).join("");
