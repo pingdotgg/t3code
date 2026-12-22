@@ -1522,9 +1522,12 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       status: Schema.Literals(["pending", "injected", "inline"]),
       runId: Schema.optional(RunId),
       itemIds: Schema.Array(TurnItemId),
+      /** Items delivery dropped on top of `history.omittedItemIds`; older records repeat those here. */
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
     }),
   ),
+  /** Set only on stored events: `summaryText` and `history` are left out and the projection keeps its own. */
+  bodyOmitted: Schema.optional(Schema.Literal(true)),
   detailInTurnItem: Schema.optional(Schema.Literal(true)),
   createdByProviderInstanceId: Schema.NullOr(ProviderInstanceId),
   createdAt: Schema.DateTimeUtc,
@@ -1646,7 +1649,10 @@ const SubagentNotificationSource = Schema.Struct({
   kind: Schema.Literal("subagent"),
   childThreadId: Schema.optional(ThreadId),
 });
-const CommandNotificationSource = Schema.Struct({ kind: Schema.Literal("command") });
+const CommandNotificationSource = Schema.Struct({
+  kind: Schema.Literal("command"),
+  commandCount: Schema.optional(PositiveInt),
+});
 const OrchestrationV2NotificationOutcome = Schema.Literals([
   "completed",
   "failed",
@@ -1696,7 +1702,10 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
         })),
       }),
     ),
-    Schema.Struct({ kind: Schema.Literal("background_command").transform("command") }),
+    Schema.Struct({
+      ...CommandNotificationSource.fields,
+      kind: Schema.Literal("background_command").transform("command"),
+    }),
     SubagentNotificationSource,
     CommandNotificationSource,
     Schema.Struct({
@@ -2456,6 +2465,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       type: Schema.Literal("dynamic_tool"),
       toolName: Schema.NullOr(TrimmedNonEmptyString),
       viewedImagePath: Schema.optional(TrimmedNonEmptyString),
+      /** Read when the tool finished, so clients reserve the image's space before it loads. */
+      viewedImageDimensions: Schema.optional(AssetImageDimensions),
       input: Schema.Unknown,
       output: Schema.optional(Schema.Unknown),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */
