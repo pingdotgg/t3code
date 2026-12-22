@@ -12,21 +12,35 @@ const file = (path: string): ZipEntry => ({
 
 describe("zipTree", () => {
   it("compacts single-child folders and filters entries by path", () => {
-    const tree = buildZipTree([file("a/b/c/readme.md"), file("a/b/c/data.csv"), file("top.txt")]);
+    const entries = [
+      file("a/b/c/readme.md"),
+      file("a/b/c/data.csv"),
+      file("docs/guide.md"),
+      file("top.txt"),
+    ];
+    const tree = buildZipTree(entries);
+    expect(buildZipTree(entries)).toBe(tree);
     expect(tree[0]?.label).toBe("a/b/c");
     expect(tree[0]?.fileCount).toBe(2);
-    expect(tree[1]?.label).toBe("top.txt");
+    expect(tree[2]?.label).toBe("top.txt");
 
     const all = flattenZipTree(tree, new Set(), "");
     expect(all.map((row) => row.node.path)).toEqual([
       "a/b/c",
       "a/b/c/data.csv",
       "a/b/c/readme.md",
+      "docs",
+      "docs/guide.md",
       "top.txt",
     ]);
 
     const collapsed = flattenZipTree(tree, new Set(["a/b/c"]), "");
-    expect(collapsed.map((row) => row.node.path)).toEqual(["a/b/c", "top.txt"]);
+    expect(collapsed.map((row) => row.node.path)).toEqual([
+      "a/b/c",
+      "docs",
+      "docs/guide.md",
+      "top.txt",
+    ]);
 
     const filtered = flattenZipTree(tree, new Set(["a/b/c"]), "csv");
     expect(filtered.map((row) => row.node.path)).toEqual(["a/b/c", "a/b/c/data.csv"]);

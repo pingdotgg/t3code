@@ -15,6 +15,8 @@ import {
   RTF_CHARACTERS,
   RTF_LIST_BULLETS,
   RTF_TAB,
+  closeRtfParagraph,
+  isRtfTableParagraph,
   rtfCodePageDecoder,
   rtfFontDecoder,
   rtfStyleFlag,
@@ -22,6 +24,7 @@ import {
   symbolText,
   type RtfCharacterStyle,
   type RtfDecoder,
+  type RtfParagraph,
 } from "@t3tools/shared/rtf";
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
@@ -281,7 +284,11 @@ interface XmlNode {
   imageDescription?: string;
   pptxHidden?: boolean;
   pptxScript?: "superscript" | "subscript" | undefined;
-  pptxSymbol?: boolean;
+  pptxSymbol?: boolean | undefined;
+  pptxLevel?: number;
+  /** On a list or master text style, and its text body: whether each level sets the Symbol font. */
+  pptxLevelSymbols?: PptxLevelSymbols | undefined;
+  pptxPlaceholder?: PptxPlaceholder;
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
@@ -323,6 +330,8 @@ interface XmlNode {
   odfSpanHidden?: boolean;
   odfScript?: OdfScript;
   odfSymbol?: boolean;
+  /** A list item's ☐, ☑ or ☒ until its first paragraph takes it. */
+  odfTaskBullet?: string | undefined;
   odfSlideName?: string;
   odfSlideNameField?: boolean;
   odfControl?: boolean;
@@ -1122,10 +1131,74 @@ function formatMathmlFence(node: XmlNode) {
   node.mathmlFenced = Boolean(open && close);
 }
 
+// The Wingdings marks people type or insert in Word: check boxes, ticks, arrows such as "-->" and faces.
+const WINGDINGS_BYTES = "JKLo\xa8\xdf\xe0\xe7\xe8\xf3\xfb\xfc\xfd\xfe";
+const WINGDINGS_GLYPHS = [..."☺😐☹☐☐←→⬅➡⬄✗✓☒☑"];
+
 function wordSymbolText(font: string | undefined, char: string | undefined) {
   // Word stores either the font byte itself or its F000-offset private-use form.
-  if (font?.toLowerCase() !== "symbol" || !char || !/^(?:00|f0)[\da-f]{2}$/i.test(char)) return;
-  return symbolGlyph(0xf000 + Number.parseInt(char.slice(2), 16));
+  if (!char || !/^(?:00|f0)[\da-f]{2}$/i.test(char)) return;
+  const byte = Number.parseInt(char.slice(2), 16);
+  if (font?.toLowerCase() === "wingdings")
+    return WINGDINGS_GLYPHS[WINGDINGS_BYTES.indexOf(String.fromCharCode(byte))];
+  if (font?.toLowerCase() === "symbol") return symbolGlyph(0xf000 + byte);
+}
+
+// Undefined when the DrawingML run properties name no font, so an outer level decides.
+function pptxSymbolFont(properties: XmlNode) {
+  const font = childNamed(properties, "sym") ?? childNamed(properties, "latin");
+  return font && font.attrs.typeface?.trim().toLowerCase() === "symbol";
+}
+
+// Whether each level that sets text defaults, such as lvl1pPr, names the Symbol font.
+type PptxLevelSymbols = Map<string, boolean | undefined>;
+
+interface PptxPlaceholder {
+  type: "title" | "body" | "dt" | "ftr" | "sldNum";
+  idx: string;
+  /** The type was left out, so the layout placeholder with the same idx decides it. */
+  untyped: boolean;
+}
+type PptxTemplateSymbol = (
+  placeholder: PptxPlaceholder | undefined,
+  level: string,
+) => boolean | undefined;
+
+interface PptxTemplateLevels {
+  placeholders: Map<
+    string,
+    { type: PptxPlaceholder["type"]; symbols?: PptxLevelSymbols | undefined }
+  >;
+  styles: Map<string, PptxLevelSymbols>;
+}
+
+const PPTX_TEXT_STYLES = new Set(["lstStyle", "titleStyle", "bodyStyle", "otherStyle"]);
+
+function pptxPlaceholder({ type, idx = "0" }: Record<string, string>): PptxPlaceholder {
+  const untyped = type === undefined;
+  if (type === "title" || type === "ctrTitle") return { type: "title", idx, untyped };
+  if (type === "dt" || type === "ftr" || type === "sldNum") return { type, idx, untyped };
+  return { type: "body", idx, untyped };
+}
+
+// defPPr holds a text style's defaults for the levels it does not set.
+const pptxLevelSymbol = (symbols: PptxLevelSymbols | undefined, level: string) =>
+  symbols?.get(level) ?? symbols?.get("defPPr");
+
+/** A layout's or master's placeholders, by type and idx, idx alone and type alone, and its text styles. */
+function pptxTemplateLevels(template: XmlNode): PptxTemplateLevels {
+  const placeholders: PptxTemplateLevels["placeholders"] = new Map();
+  for (const shape of all(template, "sp")) {
+    if (!shape.pptxPlaceholder) continue;
+    const { type, idx } = shape.pptxPlaceholder;
+    const symbols = childNamed(shape, "txBody")?.pptxLevelSymbols;
+    for (const key of [`${type}:${idx}`, `:${idx}`, type])
+      if (!placeholders.has(key)) placeholders.set(key, { type, symbols });
+  }
+  const styles = new Map<string, PptxLevelSymbols>();
+  for (const style of children(childNamed(children(template)[0], "txStyles")))
+    if (style.pptxLevelSymbols) styles.set(style.name, style.pptxLevelSymbols);
+  return { placeholders, styles };
 }
 
 function isSpreadsheetElement(node: XmlNode) {
@@ -1160,7 +1233,11 @@ interface OdfStyleFamily {
   automatic: Map<string, OdfTextStyle>;
 }
 // fonts maps a style:font-face name such as "Symbol1" to its svg:font-family.
-type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> & { fonts: Map<string, string> };
+// taskBullets maps a list style's name to its ☐, ☑ and ☒ bullets by level.
+type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> & {
+  fonts: Map<string, string>;
+  taskBullets: Map<string, Map<string, string>>;
+};
 
 function odfTextProperty<K extends "hidden" | "script" | "symbol">(
   styles: OdfStyleFamily,
@@ -1296,8 +1373,9 @@ function xml(
   odfTextStyles?: OdfTextStyles,
   odfHiddenLayers?: Set<string>,
   partial = false,
-  odfFormula?: (href: string) => XmlNode | undefined,
+  linkedPart?: (reference: string) => XmlNode | undefined,
   wordComplexScript?: WordComplexScript,
+  pptxTemplateSymbol?: PptxTemplateSymbol,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
   const office = extension === ".docx" || extension === ".pptx";
@@ -1510,6 +1588,16 @@ function xml(
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
       }
+      if (node.name === "list-item" && odfTextStyles.taskBullets.size > 0) {
+        // List levels restart in text boxes, table cells and notes.
+        const start = stack.findLastIndex(({ name }) => !/^list(?:-item|-header)?$/.test(name)) + 1;
+        const lists = stack.slice(start).filter(({ name }) => name === "list");
+        const style =
+          node.attrs["style-override"] ??
+          lists.findLast((list) => list.attrs["style-name"])?.attrs["style-name"];
+        const bullet = odfTextStyles.taskBullets.get(style ?? "")?.get(String(lists.length));
+        if (bullet) node.odfTaskBullet = bullet;
+      }
     }
     if (
       odfHiddenLayers &&
@@ -1669,6 +1757,22 @@ function xml(
         }
       }
     }
+    // Automatic styles in styles.xml serve only headers and footers, never the body.
+    if (
+      odfTextStyles &&
+      extension === ".odt" &&
+      node.name === "list-style" &&
+      node.attrs.name &&
+      (parent.name === "styles" || !rootTagName?.endsWith("document-styles"))
+    ) {
+      // Writer keeps a Word task list's ☐ or ☒ in the list style's bullet, outside the item text.
+      const bullets = new Map<string, string>();
+      for (const { attrs } of children(node)) {
+        const bullet = attrs["bullet-char"];
+        if (attrs.level && bullet && /^[☐☑☒]$/u.test(bullet)) bullets.set(attrs.level, bullet);
+      }
+      odfTextStyles.taskBullets.set(node.attrs.name, bullets);
+    }
     const isOdfHiddenText =
       extension === ".odt" &&
       node.name === "hidden-text" &&
@@ -1708,14 +1812,21 @@ function xml(
     ) {
       scriptRun(node, parent.wordScript);
     }
+    if (extension === ".pptx" && node.name === "defRPr") {
+      const owner = stack.at(-2);
+      if (parent.name === "pPr" && owner?.name === "p") owner.pptxSymbol = pptxSymbolFont(node);
+      else if (owner && PPTX_TEXT_STYLES.has(owner.name))
+        (owner.pptxLevelSymbols ??= new Map()).set(parent.name, pptxSymbolFont(node));
+    }
+    if (extension === ".pptx" && node.name === "lstStyle")
+      parent.pptxLevelSymbols = node.pptxLevelSymbols;
+    if (extension === ".pptx" && node.name === "ph" && stack.at(-2)?.name === "nvSpPr")
+      stack.at(-3)!.pptxPlaceholder = pptxPlaceholder(tag.attributes);
+    if (extension === ".pptx" && node.name === "pPr" && parent.name === "p")
+      parent.pptxLevel = Number(tag.attributes.lvl ?? 0);
     if (extension === ".pptx" && parent.name === "r") {
       // Symbol-font runs store their glyphs as F000-offset private-use characters.
-      if (node.name === "rPr") {
-        const fonts = children(node);
-        const font =
-          fonts.find(({ name }) => name === "sym") ?? fonts.find(({ name }) => name === "latin");
-        parent.pptxSymbol = font?.attrs.typeface?.trim().toLowerCase() === "symbol";
-      }
+      if (node.name === "rPr") parent.pptxSymbol = pptxSymbolFont(node);
       if (node.name === "rPr" && tag.attributes.baseline) {
         const baseline = tag.attributes.baseline.trim();
         // DrawingML stores percentages in thousandths or with an explicit % sign.
@@ -1731,13 +1842,23 @@ function xml(
             : undefined;
       }
       if (
-        parent.pptxSymbol &&
         node.name === "t" &&
+        node.children.some((text) => typeof text === "string" && /[\uf020-\uf0ff]/.test(text)) &&
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
-      )
-        node.children = node.children.map((text) =>
-          typeof text === "string" ? symbolText(text) : text,
-        );
+      ) {
+        const paragraph = stack.at(-2);
+        const level = `lvl${(paragraph?.pptxLevel ?? 0) + 1}pPr`;
+        const placeholder = stack.at(-4)?.pptxPlaceholder;
+        const symbol =
+          parent.pptxSymbol ??
+          paragraph?.pptxSymbol ??
+          pptxLevelSymbol(stack.at(-3)?.pptxLevelSymbols, level) ??
+          pptxTemplateSymbol?.(placeholder, level);
+        if (symbol)
+          node.children = node.children.map((text) =>
+            typeof text === "string" ? symbolText(text) : text,
+          );
+      }
       if (
         parent.pptxScript &&
         node.name === "t" &&
@@ -1849,7 +1970,12 @@ function xml(
       const namespace = namespaceOf(tag.name, [...stack, node]);
       node.odfSlideNameField = namespace === ODF_TEXT_NS || namespace === ODF_LOEXT_NS;
     }
-    if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
+    let taskBullet: string | undefined;
+    if (odf && (node.name === "p" || node.name === "h")) {
+      collapseOdfWhitespace(node);
+      taskBullet = parent.odfTaskBullet;
+      if (taskBullet) parent.odfTaskBullet = undefined;
+    }
     // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
     if (node.docxHidden) parent.officeHiddenContent = true;
     const epubRoot = extension === ".epub" ? (stack[1] ?? node).name : undefined;
@@ -1916,6 +2042,7 @@ function xml(
       }
       return;
     }
+    if (taskBullet && hasVisibleText(node)) node.children.unshift(`${taskBullet} `);
     // Legacy form fields keep their shown value only in ffData. Word also caches a drop-down's choice
     // as result text, which then replaces the added one; a space typed after a check box replaces the
     // mark's own. A run can hold a whole field, so its parts are read in order.
@@ -2220,16 +2347,30 @@ function xml(
       }
     }
     if (
-      odfFormula &&
+      linkedPart &&
       node.name === "object" &&
       node.attrs.href &&
       namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
     ) {
       // Resolved here so notes and paragraphs around the formula see it as text.
-      const math = odfFormula(node.attrs.href);
+      const math = linkedPart(node.attrs.href);
       if (math) {
         // An Impress formula is a shape of its own, not part of a paragraph, so it ends its line.
         node.children = extension === ".odp" ? [math, "\n"] : [math];
+        node.hasText = true;
+      }
+    }
+    if (
+      linkedPart &&
+      office &&
+      node.name === "relIds" &&
+      node.attrs.dm &&
+      !stack.some((ancestor) => ancestor.pptxHidden || ancestor.docxHidden)
+    ) {
+      // Resolved here so a diagram with text replaces its mc:Fallback copy.
+      const diagram = linkedPart(node.attrs.dm);
+      if (diagram) {
+        node.children = [diagram];
         node.hasText = true;
       }
     }
@@ -2254,8 +2395,8 @@ function xml(
     // Keep raised and lowered numbers distinct from adjacent digits without interpreting them as powers.
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
     const script = node.odfScript || node.epubScript;
-    if (script) value = scriptText(value, script);
     if (node.odfSymbol) value = symbolText(value);
+    if (script) value = scriptText(value, script);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
@@ -3133,6 +3274,28 @@ function* table(node: XmlNode): Generator<TextPart, void> {
   }
 }
 
+// SmartArt lists its shapes in one flat list; the parent connections hold the outline's order.
+function* diagramParagraphs(diagram: XmlNode): Generator<XmlNode, void> {
+  const points = new Map([...all(diagram, "pt")].map((point) => [point.attrs.modelId, point]));
+  const nested = Map.groupBy(
+    [...all(diagram, "cxn")]
+      .filter((link) => (link.attrs.type ?? "parOf") === "parOf")
+      .sort((a, b) => Number(a.attrs.srcOrd) - Number(b.attrs.srcOrd)),
+    (link) => link.attrs.srcId,
+  );
+  const pending = [...points.values()].filter((point) => point.attrs.type === "doc");
+  for (let point = pending.pop(); point; point = pending.pop()) {
+    const id = point.attrs.modelId;
+    // Each shape is drawn once, so a damaged file's connection loop ends here.
+    if (!points.delete(id)) continue;
+    yield* [...all(childNamed(point, "t") ?? point, "p")].filter(hasVisibleText);
+    for (const link of nested.get(id)?.toReversed() ?? []) {
+      const next = points.get(link.attrs.destId);
+      if (next) pending.push(next);
+    }
+  }
+}
+
 async function readArchiveParts(zip: Yauzl.ZipFile, extension: string) {
   if (zip.entryCount > 2048) throw new Truncation("Archive limit");
   const files = new Map<string, string>();
@@ -3335,7 +3498,12 @@ const RTF_SCRIPT_TOKEN = /\\([a-z]+)(-?\d+)? ?|\\'([\da-fA-F]{2})|[^\\{}]/y;
 const RTF_SCRIPT_END = /^(?:nosupersub|plain|up0|dn0)$/;
 const RTF_TEXT_CONTROL = /^(?:par|line|sect|page|column|tab|row|cell|nestcell)$/;
 
-function isRtfScriptNumber(run: string, uc: number) {
+function isRtfScriptNumber(
+  run: string,
+  uc: number,
+  font: number,
+  symbolFonts: ReadonlySet<number>,
+) {
   let text = "";
   let fallback = 0;
   let i = 0;
@@ -3349,9 +3517,11 @@ function isRtfScriptNumber(run: string, uc: number) {
     }
     if (control === "u") {
       const code = Number(value);
-      text += String.fromCharCode(code < 0 ? code + 65536 : code);
+      const char = String.fromCharCode(code < 0 ? code + 65536 : code);
+      text += symbolFonts.has(font) ? symbolText(char) : char;
       fallback = uc;
     } else if (control === "uc") uc = Number(value);
+    else if (control === "f") font = Number(value);
     else if (control && RTF_SCRIPT_END.test(control + (value ?? "")))
       return scriptNumber("sup", text) !== null;
     else if (control) {
@@ -3366,7 +3536,7 @@ function* rtf(source: string): Generator<TextPart, void> {
   // \nestcell ends a nested cell without a delimiter; space it only from adjacent text.
   let last = "";
   let afterNestedCell = false;
-  for (const part of rtfParts(source)) {
+  for (const part of rtfParagraphs(source)) {
     if (part === RTF_NESTED_CELL_END) {
       afterNestedCell = true;
       continue;
@@ -3386,12 +3556,52 @@ function* rtf(source: string): Generator<TextPart, void> {
   }
 }
 
+type RtfBreak = { lineBreak: string; paragraph: RtfParagraph; text: string };
+type RtfPart =
+  | string
+  | ColumnGap
+  | typeof RTF_NESTED_CELL_END
+  | typeof RTF_NOTE_START
+  | typeof RTF_NOTE_END;
+const RTF_PARAGRAPH_END = Symbol("rtf-paragraph-end");
+const RTF_ROW_BREAK = Symbol("rtf-row-break");
+
+// \pard and \intbl can follow the text they format. Stream the prefix and
+// defer only the suffix starting at the first encoded break.
+function* rtfParagraphs(source: string): Generator<RtfPart, void> {
+  let pending: RtfBreak[] = [];
+  let pendingLength = 0;
+  function* resolve() {
+    for (const { lineBreak, paragraph, text } of pending)
+      yield (isRtfTableParagraph(paragraph) ? " " : lineBreak) + text;
+    pending = [];
+    pendingLength = 0;
+  }
+  try {
+    for (const part of rtfParts(source)) {
+      if (typeof part === "object" && "lineBreak" in part) {
+        pending.push(part);
+        pendingLength++;
+      } else if (typeof part !== "string") {
+        yield* resolve();
+        if (part === RTF_ROW_BREAK) yield "\n";
+        else if (part !== RTF_PARAGRAPH_END) yield part;
+      } else if (pending.length) {
+        pending.at(-1)!.text += part;
+        pendingLength += part.length;
+      } else yield part;
+      if (pendingLength >= MAX_OUTPUT) yield* resolve();
+    }
+  } catch (error) {
+    if (error instanceof Truncation) yield* resolve();
+    throw error;
+  }
+  yield* resolve();
+}
+
 function* rtfParts(
   source: string,
-): Generator<
-  string | ColumnGap | typeof RTF_NESTED_CELL_END | typeof RTF_NOTE_START | typeof RTF_NOTE_END,
-  void
-> {
+): Generator<RtfPart | RtfBreak | typeof RTF_PARAGRAPH_END | typeof RTF_ROW_BREAK, void> {
   if (!source.startsWith("{\\rtf")) throw new Error("Invalid RTF document");
   const ansiDecoder: RtfDecoder = new TextDecoder("windows-1252");
   let state = {
@@ -3402,7 +3612,9 @@ function* rtfParts(
     styleDeleted: false,
     inheritedHidden: false,
     inheritedDeleted: false,
-    inTable: false,
+    paragraph: { inTable: false } as RtfParagraph,
+    // A note or text box in a cell stays in that cell after its own \pard.
+    storyInTable: false,
     uc: 1,
     font: 0,
     fontTable: false,
@@ -3416,6 +3628,7 @@ function* rtfParts(
   const stack: Array<typeof state> = [];
   const openGroup = () => {
     stack.push({ ...state });
+    state.paragraph = { inTable: state.paragraph.inTable };
     state.definedStyle = undefined;
     state.inheritedHidden = state.styleHidden;
     state.inheritedDeleted = state.styleDeleted;
@@ -3441,13 +3654,18 @@ function* rtfParts(
     encodedLength = 0;
     yield decoder().decode(chunk);
   }
-  // Only \cell and \row split a table, so encoded tabs and line breaks in a cell become spaces.
+  const lineBreak = (code: number): RtfBreak => ({
+    lineBreak: String.fromCharCode(code),
+    paragraph: state.paragraph,
+    text: "",
+  });
+  // Tabs stay local to the cell. rtfParagraphs resolves line breaks at the paragraph boundary.
   const textCharacter = (code: number) => {
-    const char =
-      state.inTable && (code === 9 || code === 10 || code === 13) ? " " : String.fromCharCode(code);
+    if (code === 10 || code === 13) return lineBreak(code);
+    const char = state.paragraph.inTable && code === 9 ? " " : String.fromCharCode(code);
     return state.script ? scriptText(char, state.script) : char;
   };
-  function* emitByte(byte: number): Generator<string, void> {
+  function* emitByte(byte: number): Generator<string | RtfBreak, void> {
     const bullet =
       state.listText &&
       symbolCharsetFonts.has(state.font) &&
@@ -3491,6 +3709,7 @@ function* rtfParts(
         if (hidden() || footnoteDepth !== undefined) state.skip = true;
         else {
           footnoteDepth = stack.length;
+          state.storyInTable = state.paragraph.inTable;
           yield RTF_NOTE_START;
         }
       }
@@ -3499,7 +3718,9 @@ function* rtfParts(
         footnoteDepth = undefined;
         yield RTF_NOTE_END;
       }
-      state = stack.pop() ?? state;
+      const parent = stack.pop();
+      if (parent) closeRtfParagraph(state.paragraph, parent.paragraph);
+      state = parent ?? state;
     } else if (char === "\\") {
       const rest = source.slice(i + 1, i + 80);
       const hex = /^'([0-9a-f]{2})/i.exec(rest);
@@ -3610,12 +3831,17 @@ function* rtfParts(
         }
         if (control === "listtext" || control === "pntext") state.listText = true;
         // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
-        if (control === "intbl") state.inTable = true;
-        else if (control === "pard") state.inTable = false;
+        if (control === "intbl" || control === "pard") {
+          state.paragraph.inTable = control === "intbl" || state.storyInTable;
+        } else if (control === "shptxt") {
+          state.paragraph.textBox = true;
+          state.storyInTable = state.paragraph.inTable;
+        }
         // Like Word and ODF runs, a raised or lowered run keeps its position only when it is a number.
         if (["super", "sub", "up", "dn"].includes(control))
           state.script =
-            value !== 0 && isRtfScriptNumber(source.slice(i + 1, i + 200), state.uc)
+            value !== 0 &&
+            isRtfScriptNumber(source.slice(i + 1, i + 200), state.uc, state.font, symbolFonts)
               ? control === "sub" || control === "dn"
                 ? "subscript"
                 : "superscript"
@@ -3648,17 +3874,19 @@ function* rtfParts(
           state.uc = value;
         } else if (control === "u") {
           const code = value < 0 ? value + 65536 : value;
-          const glyph =
-            (state.listText && RTF_LIST_BULLETS.get(code)) ||
-            (symbolFonts.has(state.font) && symbolGlyph(code));
-          if (!hidden()) yield glyph || textCharacter(code);
+          const bullet = state.listText && RTF_LIST_BULLETS.get(code);
+          const glyph = symbolFonts.has(state.font) ? symbolGlyph(code) : undefined;
+          if (!hidden()) yield bullet || textCharacter(glyph?.charCodeAt(0) ?? code);
           fallback = state.uc;
-        } else if (!hidden() && ["par", "line", "sect", "page", "column"].includes(control))
-          // A cell's paragraphs share its column, as in DOCX and ODT tables.
-          yield state.inTable && (control === "par" || control === "line") ? " " : "\n";
-        else if (!hidden() && RTF_TAB.test(control)) yield textCharacter(9);
+        } else if (!hidden() && control === "line") yield lineBreak(10);
+        else if (!hidden() && ["par", "sect", "page", "column"].includes(control)) {
+          if (state.paragraph.inTable && control === "par") {
+            yield RTF_PARAGRAPH_END;
+            yield " ";
+          } else yield RTF_ROW_BREAK;
+        } else if (!hidden() && RTF_TAB.test(control)) yield textCharacter(9);
         // Table structure survives tracked deletions; only the deleted cell text is dropped.
-        else if (!state.skip && control === "row") yield "\n";
+        else if (!state.skip && control === "row") yield RTF_ROW_BREAK;
         else if (!state.skip && control === "cell") yield { columnGap: 1 };
         else if (!state.skip && control === "nestcell") yield RTF_NESTED_CELL_END;
         else if (!hidden() && RTF_CHARACTERS.has(control)) yield RTF_CHARACTERS.get(control)!;
@@ -3675,9 +3903,10 @@ function* rtfParts(
           if (rest[0] === "*" && !shapeInstructions.test(source) && !characterStyle.test(source))
             state.skip = true;
           // A backslash before a line break is \par; TextEdit ends paragraphs this way.
-          else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r"))
-            yield state.inTable ? " " : "\n";
-          else if (!hidden() && RTF_CHARACTERS.has(rest[0]!)) yield RTF_CHARACTERS.get(rest[0]!)!;
+          else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r")) {
+            yield RTF_PARAGRAPH_END;
+            yield state.paragraph.inTable ? " " : RTF_ROW_BREAK;
+          } else if (!hidden() && RTF_CHARACTERS.has(rest[0]!)) yield RTF_CHARACTERS.get(rest[0]!)!;
         }
       }
     } else if (char !== "\n" && char !== "\r") {
@@ -3729,26 +3958,29 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
     const skip = (name: string) =>
       notes.push(`\n[Skipped document part: ${name} (missing or invalid XML).]\n`);
     let wordComplexScript: WordComplexScript | undefined;
+    let pptxTemplateSymbol: PptxTemplateSymbol | undefined;
     const read = (
       name: string,
       wordStyles?: WordStyleRunHidden | "definitions",
       odfTextStyles?: OdfTextStyles,
       odfHiddenLayers?: Set<string>,
       partial?: boolean,
-      odfFormula?: (href: string) => XmlNode | undefined,
+      linkedPart?: (reference: string) => XmlNode | undefined,
+      markup = extension,
     ): XmlNode => {
       try {
         const data = files.get(part(name));
         if (!data) throw new Error("Missing document part");
         return xml(
           data,
-          extension,
+          markup,
           wordStyles,
           odfTextStyles,
           odfHiddenLayers,
           partial,
-          odfFormula,
+          linkedPart,
           wordComplexScript,
+          pptxTemplateSymbol,
         );
       } catch (error) {
         if (error instanceof Truncation) throw error;
@@ -3763,10 +3995,11 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       wordStyles?: WordStyleRunHidden,
       odfTextStyles?: OdfTextStyles,
       odfHiddenLayers?: Set<string>,
-      odfFormula?: (href: string) => XmlNode | undefined,
-    ) => read(name, wordStyles, odfTextStyles, odfHiddenLayers, true, odfFormula);
+      linkedPart?: (reference: string) => XmlNode | undefined,
+    ) => read(name, wordStyles, odfTextStyles, odfHiddenLayers, true, linkedPart);
+    let diagramsCut = false;
     const endIfCut = (tree: XmlNode) => {
-      if (tree.truncated) throw new Truncation("XML node limit");
+      if (tree.truncated || diagramsCut) throw new Truncation("XML node limit");
     };
     const partRels = (name: string) =>
       NodePath.posix.join(
@@ -3780,6 +4013,36 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           .filter((rel) => rel.attrs.TargetMode !== "External")
           .map((rel) => [rel.attrs.Id, rel.attrs]),
       );
+    // SmartArt text lives in its own part. Office writes one per diagram, so a part named again is
+    // damage, and reading it once keeps such a file from multiplying its text.
+    const diagramReader = (name: string) => {
+      let targets: ReturnType<typeof relations> | undefined;
+      const seen = new Set<string>();
+      return (reference: string): XmlNode | undefined => {
+        targets ??= relations(partRels(name));
+        const target = targets.get(reference)?.Target;
+        if (!target) return;
+        const diagramPath = NodePath.posix
+          .resolve(`/${NodePath.posix.dirname(name)}`, target)
+          .slice(1);
+        if (seen.has(diagramPath)) return;
+        seen.add(diagramPath);
+        // Its runs are written as on a slide, in Word files too.
+        const diagram = read(
+          diagramPath,
+          undefined,
+          undefined,
+          undefined,
+          true,
+          undefined,
+          ".pptx",
+        );
+        if (diagram.truncated) diagramsCut = true;
+        const content = [...diagramParagraphs(diagram)];
+        // Like a text box, it holds its own paragraphs inside the one that anchors it.
+        if (content.length) return { name: "txbxContent", attrs: {}, children: content };
+      };
+    };
     // The package relationship names the main part; Word for the web saves word/document2.xml.
     const mainPart = (fallback: string) => {
       const target = has("_rels/.rels")
@@ -3810,7 +4073,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         .resolve(dir, relationTarget("numbering") || "numbering.xml")
         .slice(1);
       const applyTasks = wordTaskListFormatter(files.get(part(numberingPath)));
-      const doc = readText(main, styleRunHidden);
+      const doc = readText(main, styleRunHidden, undefined, undefined, diagramReader(main));
       if (styles) applyWordStyleScripts(doc, styles);
       omitWordFieldCodes(doc);
       let notesCut = false;
@@ -3873,6 +4136,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         text: odfFamily(),
         paragraph: odfFamily(),
         fonts: new Map(),
+        taskBullets: new Map(),
       };
       // Layers are declared in styles.xml and referenced by draw:layer on each object.
       const odfHiddenLayers = extension === ".odp" ? new Set<string>() : undefined;
@@ -3885,6 +4149,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           odfTextStyles.text = odfFamily();
           odfTextStyles.paragraph = odfFamily();
           odfTextStyles.fonts.clear();
+          odfTextStyles.taskBullets.clear();
           odfHiddenLayers?.clear();
         }
       }
@@ -4034,7 +4299,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           let nextColumn = 0;
           let columnsTruncated = false;
           for (const cell of children(row).filter((node) => node.name === "c")) {
-            const letters = cell.attrs.r?.match(/^[A-Za-z]+/)?.[0]?.toUpperCase();
+            // Even AAA (703) exceeds the 512-column limit. Longer prefixes cannot change that.
+            const letters = cell.attrs.r?.match(/^[A-Za-z]{1,3}/)?.[0]?.toUpperCase();
             const column = letters
               ? [...letters].reduce((n, char) => n * 26 + char.charCodeAt(0) - 64, 0) - 1
               : nextColumn;
@@ -4089,6 +4355,67 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const slideList = children(presentation).find((node) => node.name === "sldIdLst");
       const inheritedAttributes = { ...presentation?.attrs, ...slideList?.attrs };
       const slideNumberOffset = pptxFirstSlideNumber(presentation?.attrs.firstSlideNum) - 1;
+      const relatedPart = (name: string, type: string) => {
+        const source = files.get(part(partRels(name)));
+        if (!source) return;
+        const target = [...all(xml(source, extension), "Relationship")].find(
+          (rel) => rel.attrs.Type?.endsWith(`/${type}`) && rel.attrs.TargetMode !== "External",
+        )?.attrs.Target;
+        return (
+          target && NodePath.posix.resolve(`/${NodePath.posix.dirname(name)}`, target).slice(1)
+        );
+      };
+      // Read only for a private-use character whose slide names no font, and once per template.
+      const templates = new Map<
+        string,
+        { levels?: PptxTemplateLevels; master?: string | undefined }
+      >();
+      const template = (name: string | undefined) => {
+        if (!name) return;
+        let found = templates.get(name);
+        if (!found) {
+          found = {};
+          templates.set(name, found);
+          try {
+            found.levels = pptxTemplateLevels(xml(files.get(part(name)) ?? "", extension));
+            found.master = relatedPart(name, "slideMaster");
+          } catch {
+            // A damaged template only leaves its fonts unknown; the slide's text is still readable.
+          }
+        }
+        return found;
+      };
+      const slideTemplateSymbol = (slideName: string): PptxTemplateSymbol => {
+        let layoutName: string | undefined;
+        let resolved = false;
+        return (placeholder, level) => {
+          if (!resolved) {
+            resolved = true;
+            try {
+              layoutName = relatedPart(slideName, "slideLayout");
+            } catch {
+              // The notes lookup below reports damaged slide relationships.
+            }
+          }
+          const layout = template(layoutName);
+          const master = template(layout?.master)?.levels;
+          // Text outside placeholders, such as a plain text box, has only the master's other style.
+          if (!placeholder) return pptxLevelSymbol(master?.styles.get("otherStyle"), level);
+          const { idx, untyped } = placeholder;
+          const placeholders = layout?.levels?.placeholders;
+          // A layout can hold several body placeholders, so a body never matches by type alone.
+          const inherited =
+            placeholders?.get(untyped ? `:${idx}` : `${placeholder.type}:${idx}`) ??
+            (placeholder.type === "body" ? undefined : placeholders?.get(placeholder.type));
+          const type = inherited?.type ?? placeholder.type;
+          const style = type === "title" || type === "body" ? `${type}Style` : "otherStyle";
+          return (
+            pptxLevelSymbol(inherited?.symbols, level) ??
+            pptxLevelSymbol(master?.placeholders.get(type)?.symbols, level) ??
+            pptxLevelSymbol(master?.styles.get(style), level)
+          );
+        };
+      };
       let index = 0;
       for (const slide of children(slideList).filter((node) => node.name === "sldId")) {
         yield `\n\n## Slide ${++index}\n`;
@@ -4098,7 +4425,10 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           continue;
         }
         const name = NodePath.posix.resolve(`/${presentationDir}`, target).slice(1);
-        const slidePart = readText(name);
+        pptxTemplateSymbol = slideTemplateSymbol(name);
+        const slidePart = readText(name, undefined, undefined, undefined, diagramReader(name));
+        // Notes pages follow the notes master, not the slide's layout.
+        pptxTemplateSymbol = undefined;
         // LibreOffice saves a slide number field with the same placeholder as in ODP.
         for (const field of all(slidePart, "fld"))
           if (field.attrs.type === "slidenum")

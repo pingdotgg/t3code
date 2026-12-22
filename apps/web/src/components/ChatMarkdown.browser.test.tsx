@@ -2039,6 +2039,28 @@ describe("ChatMarkdown copy of a details block", () => {
     expect(serializeTableElementToHtml(table)).toContain(">Logs</td>");
   });
 
+  it.each([false, true])("keeps its summary in the rich text copy (open: %s)", async (open) => {
+    setup();
+    await using screen = await renderText(
+      "Before\n\n<details><summary>Build logs</summary>\n\nHidden body\n\n</details>\n\nAfter",
+    );
+    if (open) {
+      await userEvent.click(screen.getByRole("button", { name: "Build logs" }));
+      await expect.element(screen.getByText("Hidden body")).toBeVisible();
+    }
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    const html = chatMarkdownClipboardPayload(window.getSelection()!)?.html ?? "";
+    const pasted = document.createElement("div");
+    pasted.innerHTML = html;
+    expect(pasted.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      open ? "Before Build logs Hidden body After" : "Before Build logs After",
+    );
+  });
+
   it("keeps the numbers of an ordered list when a table holding it is copied", async () => {
     setup();
     await using screen = await renderText(

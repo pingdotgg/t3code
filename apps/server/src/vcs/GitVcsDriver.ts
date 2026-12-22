@@ -2401,26 +2401,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   "-c",
                   "log.showSignature=false",
                   "log",
-                  // Keep argument order: a shared checkout's turn start takes precedence
-                  // over the last completion, even when both commits have the same timestamp.
-                  "--no-walk=unsorted",
-                  "--ignore-missing",
-                  "--format=%H %T %ct %P%n%B%x00",
-                  ...(input.turnStartRef === undefined ? [] : [`${input.turnStartRef}^{commit}`]),
+                  "--no-walk",
+                  "--format=%H %T %ct %P%n%B",
                   `${previousCheckpointRef}^{commit}`,
-                  "--",
                 ],
                 allowNonZeroExit: true,
               }).pipe(
                 Effect.map((result) => {
                   if (result.exitCode !== 0) return null;
-                  const [message = ""] = result.stdout.split("\0", 1);
-                  const [commit = "", tree = "", capturedAt = "", head = ""] = message
-                    .slice(0, message.indexOf("\n"))
+                  const [commit = "", tree = "", capturedAt = "", head = ""] = result.stdout
+                    .slice(0, result.stdout.indexOf("\n"))
                     .split(" ");
                   return commit === "" || tree === ""
                     ? null
-                    : { commit, tree, capturedAt, head, message };
+                    : { commit, tree, capturedAt, head, message: result.stdout };
                 }),
                 Effect.catch((cause) =>
                   Effect.logWarning("previous checkpoint lookup failed", {
