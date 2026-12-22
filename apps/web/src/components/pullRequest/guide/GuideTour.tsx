@@ -2,12 +2,16 @@ import type { EnvironmentId, PullRequestRef, PullRequestReviewGuide } from "@t3t
 import { T, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
+import { threadShortcutContext } from "~/components/Sidebar.logic";
+import { resolveShortcutCommand } from "~/keybindings";
 import { createPullRequestDiffFileContentsLoader } from "~/lib/diffFileContents";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { pullRequestEnvironment } from "~/state/pullRequests";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
@@ -93,7 +97,12 @@ export function GuideTour({
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (isCommandPaletteOpen(view)) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    const key = surfaceShortcutKey(event);
+    // A configured shortcut on this key keeps it: only the typed letter counts then.
+    const bound =
+      resolveShortcutCommand(event, appAtomRegistry.get(primaryServerKeybindingsAtom), {
+        readContext: () => threadShortcutContext(null),
+      }) !== null;
+    const key = bound ? event.key.toLowerCase() : surfaceShortcutKey(event);
     if (key !== "j" && key !== "k") return;
     if (isEditableFocused(event.target) || isInSideChatPane(event.target)) return;
     const floatingLayer = isElementOfAnyWindow(event.target)

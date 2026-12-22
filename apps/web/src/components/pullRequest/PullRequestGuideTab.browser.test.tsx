@@ -18,7 +18,11 @@ vi.mock(import("./guide/useGuideDiffFiles"), () => ({
     retry: () => {},
   }),
 }));
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+
 import { render } from "../../../test/render";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
 import { useChatShortcuts } from "../chat/useChatShortcuts";
 import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
@@ -141,4 +145,48 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
   await expect.element(screen.getByText("Prose for the second stop.")).toBeVisible();
   await userEvent.keyboard("a");
   expect(composerKeys).toEqual(["a"]);
+});
+
+it("leaves a non-Latin key to a shortcut configured on it", async () => {
+  vi.mocked(useReviewGuideWriter).mockReturnValue({
+    query: { isPending: false, error: null } as never,
+    data: { guide: threeStopGuide, run: null, currentHeadSha: "head" },
+    running: false,
+    canWrite: false,
+    write: async () => {},
+  });
+  const keybindings = compileResolvedKeybindingsConfig([{ key: "j", command: "thread.jump.1" }]);
+  const get = appAtomRegistry.get.bind(appAtomRegistry);
+  using _keybindings = vi
+    .spyOn(appAtomRegistry, "get")
+    .mockImplementation(((atom: Parameters<typeof get>[0]) =>
+      atom === primaryServerKeybindingsAtom ? keybindings : get(atom)) as typeof get);
+  await using screen = await render(
+    <PullRequestGuideTab
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ ...reference, number: 2 }}
+      title="Test pull request"
+      workspaceRoot="/workspace"
+      active
+      canComment={false}
+      rangeComments={false}
+      completionScope={null}
+      onAskAboutLines={null}
+      onAskAboutStop={null}
+      onFinishReview={null}
+      onOpenFile={() => {}}
+    />,
+  );
+  await expect.element(screen.getByText("Prose for the first stop.")).toBeVisible();
+
+  // The J key on a Russian layout reaches the configured thread jump instead.
+  const russianJ = new KeyboardEvent("keydown", {
+    key: "о",
+    code: "KeyJ",
+    bubbles: true,
+    cancelable: true,
+  });
+  document.body.dispatchEvent(russianJ);
+  expect(russianJ.defaultPrevented).toBe(false);
+  await expect.element(screen.getByText("Prose for the first stop.")).toBeVisible();
 });
