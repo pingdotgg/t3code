@@ -140,9 +140,11 @@ const consoleMessageFromEvent = (method: string, params: unknown): ConsoleMessag
   }
   if (method === "Runtime.exceptionThrown") {
     const details = Option.getOrUndefined(decodeExceptionThrown(params))?.exceptionDetails;
-    return details
-      ? { level: "error", text: details.exception?.description ?? details.text }
-      : undefined;
+    if (!details) return undefined;
+    const { exception, text } = details;
+    // A thrown string, boolean, null or undefined has no description.
+    const thrown = exception ? `${text} ${remoteObjectText(exception)}` : text;
+    return { level: "error", text: exception?.description ?? thrown };
   }
   if (method === "Log.entryAdded") {
     const entry = Option.getOrUndefined(decodeLogEntryAdded(params))?.entry;
