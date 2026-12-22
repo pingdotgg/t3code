@@ -88,6 +88,8 @@ import {
 const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
   result._tag === "Success" && result.value === null;
 
+const ROW_CARD_COLLISION_AVOIDANCE = { fallbackAxisSide: "start" } as const;
+
 export function ThreadDetailsPrRow({
   environmentId,
   pr,
@@ -339,11 +341,14 @@ export function ThreadDetailsPrRow({
             )} #${{ number }}`,
         }
       : ({
+          side: "left",
           align: "start",
-          sideOffset: 4,
+          sideOffset: 16,
+          collisionAvoidance: ROW_CARD_COLLISION_AVOIDANCE,
           variant: "glass",
-          // Nothing in the card is clickable, so it must not take the pointer from the rows it covers.
-          className: "pointer-events-none max-w-80 text-left whitespace-normal",
+          // Above or below its row the card covers other rows, so there it lets the pointer through.
+          className:
+            "max-w-80 text-left whitespace-normal data-[side=bottom]:pointer-events-none data-[side=top]:pointer-events-none",
           label: (
             <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
               <div className="flex min-w-0 items-baseline gap-1.5 text-xs leading-none">
