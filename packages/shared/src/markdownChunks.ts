@@ -886,9 +886,9 @@ const IMAGE_REF_LABEL = /\[((?:[^\\[\]]|\\[^\r\n]|\\(?=[\r\n])){1,999})\]/y;
 function extractFootnoteRefs(
   text: string,
   definedKeys: ReadonlySet<string>,
+  definedLinkIds: ReadonlySet<string>,
   math: boolean,
   tableCell = false,
-  definedLinkIds?: ReadonlySet<string>,
 ): string[] {
   if (!text.includes("[^")) return [];
   const refs: string[] = [];
@@ -896,7 +896,7 @@ function extractFootnoteRefs(
   let texMathState: Pick<TableMathScanState, "parenFailedUntil" | "bracketFailedUntil"> | undefined;
   const unclosedHtmlOpeners = new Set<string>();
   let lastCloseAngle: number | undefined;
-  // -1 for `[`, or starting `refs.length` for `![` so valid images drop alt-text footnotes.
+  // Unmatched openers: -1 for `[`, or `refs.length` at `![` so a valid image drops its alt's refs.
   const openBrackets: number[] = [];
   let imageBracket = -1;
   let scanLink: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
@@ -908,7 +908,7 @@ function extractFootnoteRefs(
   };
   const imageEnd = (at: number) => {
     const end = linkEnd(at);
-    if (end !== -1 || !definedLinkIds?.size || text[at] !== "[") return end;
+    if (end !== -1 || text[at] !== "[") return end;
     IMAGE_REF_LABEL.lastIndex = at;
     const label = IMAGE_REF_LABEL.exec(text)?.[1];
     return label &&
@@ -1028,26 +1028,17 @@ function extractFootnoteRefs(
         if (c === "]" || c === "[" || /[ \t\n\r]/.test(c)) break;
         j++;
       }
-      if (j > i + 2 && text[j] === "]") {
-        const isImage = i === imageBracket;
-        const end = isImage ? imageEnd(j + 1) : -1;
-        if (end !== -1) {
-          i = end;
-          continue;
-        }
-        const label = text.slice(i + 2, j);
-        if (definedKeys.has(footnoteLabelKey(label))) {
-          refs.push(label);
-        } else if (!isImage) {
-          const destEnd = linkEnd(j + 1);
-          if (destEnd !== -1) {
-            i = destEnd;
-            continue;
-          }
-        }
+      const label = j > i + 2 && text[j] === "]" ? text.slice(i + 2, j) : undefined;
+      const isImage = i === imageBracket;
+      if (
+        label !== undefined &&
+        definedKeys.has(footnoteLabelKey(label)) &&
+        !(isImage && imageEnd(j + 1) !== -1)
+      ) {
+        refs.push(label);
         i = j;
       } else {
-        openBrackets.push(i === imageBracket ? refs.length : -1);
+        openBrackets.push(isImage ? refs.length : -1);
       }
     }
   }
@@ -1955,13 +1946,7 @@ function splitMarkdownBlocks(
       const flushBlock = () => {
         if (block.length === 0) return;
         refs.push(
-          ...extractFootnoteRefs(
-            block.join("\n"),
-            capturedFootnoteKeys,
-            math,
-            false,
-            sharedIdentifiers,
-          ),
+          ...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys, sharedIdentifiers, math),
         );
         block = [];
       };
@@ -1973,14 +1958,16 @@ function splitMarkdownBlocks(
           if (i === start || isBodyLine[i - 1] !== 4) tableColumns = cells.length;
           for (const cell of cells.slice(0, tableColumns))
             refs.push(
-              ...extractFootnoteRefs(cell, capturedFootnoteKeys, math, true, sharedIdentifiers),
+              ...extractFootnoteRefs(cell, capturedFootnoteKeys, sharedIdentifiers, math, true),
             );
           continue;
         }
         // Headings and breaks stand alone; a list item or quote ends the paragraph before it
         // but its own text can run on, so code spans cannot pair across these boundaries.
         if (isBodyLine[i] === 2 || isBodyLine[i] === 3) flushBlock();
-        if (isBodyLine[i]) block.push(sourceLines[i]!);
+        // Quote markers on later lines are not part of a label or destination that wraps.
+        if (isBodyLine[i])
+          block.push(block.length > 0 ? containedContent(sourceLines[i]!) : sourceLines[i]!);
         if (isBodyLine[i] === 0 || isBodyLine[i] === 2) flushBlock();
       }
       flushBlock();
