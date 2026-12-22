@@ -336,16 +336,19 @@ function SharePairingLink({
       )}
       {canRead && error === null ? null : (
         <Text className="px-2 text-sm text-foreground-muted">
-          <T>
-            This connection cannot see when the link is used or revoked, so it may already have
-            stopped working.
-          </T>
+          {option === null
+            ? gt`This connection cannot see when the code is used or revoked, so it may already have stopped working.`
+            : gt`This connection cannot see when the link is used or revoked, so it may already have stopped working.`}
         </Text>
       )}
       <SettingsSection
         separated
         title={formatExpiresInLabel(created.expiresAt, nowMs, messages)}
-        footer={gt`Anyone with this link can connect. It works once and is not shown again after you leave this page.`}
+        footer={
+          option === null
+            ? gt`Anyone with this code can connect. It works once and is not shown again after you leave this page.`
+            : gt`Anyone with this link can connect. It works once and is not shown again after you leave this page.`
+        }
       >
         {option === null ? null : (
           <ListActionRow

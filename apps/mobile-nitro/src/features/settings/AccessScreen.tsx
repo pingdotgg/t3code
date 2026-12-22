@@ -3,6 +3,7 @@ import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   type AccessClientSession,
   type AccessPairingLink,
+  accessEnvironmentChoices,
   accessScopeCountLabel,
   canRevokeOtherClients,
   clientSessionDetails,
@@ -48,9 +49,10 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert } from "../../ui/uikit.ts";
-import { ChoiceRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
+import { Note, SettingsPage, TextBlock, ValueRow } from "./controls.tsx";
 import { useEnvironmentAccess } from "./environmentAccess.ts";
 
 const CLIENT_ICONS: Record<ReturnType<typeof clientSessionDeviceType>, string> = {
@@ -72,33 +74,41 @@ export function AccessScreen() {
   const requested = (useRoute().params as SettingsRoutes["Access"])?.environmentId ?? null;
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const candidates = [...presentations].flatMap(([environmentId, { entry, connection }]) =>
-    entry.enabled || environmentId === requested
-      ? [{ environmentId, label: entry.target.label, connected: connection.phase === "connected" }]
-      : [],
-  );
-  const picking = requested === null && candidates.length > 1;
+  const choices = accessEnvironmentChoices(presentations);
+  const picking = requested === null && choices.length > 1;
   // Opened for one environment, the page stays on it instead of moving to another.
   const environmentId =
     requested ??
     resolveAccessEnvironmentId({
       primaryEnvironmentId: null,
-      environments: candidates,
+      environments: choices,
       selected: picked,
     });
   return (
     <SettingsPage>
       {picking ? (
-        <GroupedSection title={m(msg("Environment"))}>
-          {candidates.map((candidate) => (
-            <ChoiceRow
-              key={candidate.environmentId}
-              title={candidate.label}
-              {...(candidate.connected ? {} : { description: m(msg("Offline")) })}
-              selected={candidate.environmentId === environmentId}
-              onPress={() => setPicked(candidate.environmentId)}
-            />
-          ))}
+        <GroupedSection>
+          <ValueRow
+            label={m(msg("Environment"))}
+            value={choices.find((choice) => choice.environmentId === environmentId)?.label ?? ""}
+            chevron="down"
+            menu={
+              <MenuOverlay
+                accessibilityTitle={m(msg("Environment"))}
+                items={choices.map((choice) => ({
+                  id: choice.environmentId,
+                  title: choice.label,
+                  group: "env",
+                  on: choice.environmentId === environmentId,
+                  ...(choice.connected ? {} : { subtitle: m(msg("Offline")) }),
+                }))}
+                onSelect={(id) => {
+                  const choice = choices.find((entry) => entry.environmentId === id);
+                  if (choice) setPicked(choice.environmentId);
+                }}
+              />
+            }
+          />
         </GroupedSection>
       ) : null}
       {environmentId === null ? (

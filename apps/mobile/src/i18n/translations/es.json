@@ -14864,6 +14864,7 @@
   "d8b7199edb364a4e": "Estándar",
   "bb6c5b5fc3b847d2": "No se conoce ninguna dirección de este entorno que pueda usar otro dispositivo, así que no hay enlace para compartir. Copia el código e introdúcelo en el otro dispositivo junto con una dirección desde la que llegue a esta máquina.",
   "ac5f298636923221": "Acceder a esta máquina mediante",
+  "4261e6f0511327fe": "Esta conexión no puede ver cuándo se usa o se revoca el código, así que puede que ya haya dejado de funcionar.",
   "458d1e8a11fb57ca": "Cualquiera que tenga este enlace puede conectarse. Funciona una sola vez y no se vuelve a mostrar cuando sales de esta página.",
   "adfa2a45eecb0bbf": "Compartir enlace",
   "760cd2da38226a41": [
@@ -14927,6 +14928,6 @@
   "8cdd7f00d12998d9": "Caduca en un momento",
   "6d29eb163aa86dc7": ["Caduca en ", ["duration"]],
   "414ba0bf9da5e49a": "Esta conexión no puede ver cuándo se usa o se revoca el enlace, así que puede que ya haya dejado de funcionar.",
-  "ba804d5da65a41af": "Se desconecta ahora. Si es otro dispositivo, tiene que aprobarse aquí antes de poder volver a conectarse.",
-  "a9ed221624758acd": "Esta conexión no puede ver cuándo se usa o se revoca el enlace, así que puede que ya haya dejado de funcionar."
+  "248998a27f8071ad": "Cualquiera que tenga este código puede conectarse. Funciona una sola vez y no se vuelve a mostrar cuando sales de esta página.",
+  "ba804d5da65a41af": "Se desconecta ahora. Si es otro dispositivo, tiene que aprobarse aquí antes de poder volver a conectarse."
 }

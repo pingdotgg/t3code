@@ -15980,6 +15980,7 @@
   "d8b7199edb364a4e": "Standardowe",
   "bb6c5b5fc3b847d2": "Nie jest znany żaden adres tego środowiska, którego mogłoby użyć inne urządzenie, więc nie ma linku do udostępnienia. Skopiuj kod i wpisz go na drugim urządzeniu razem z adresem, pod którym dociera ono do tego komputera.",
   "ac5f298636923221": "Można dotrzeć do tego komputera przez",
+  "4261e6f0511327fe": "To połączenie nie widzi, kiedy kod zostanie użyty lub unieważniony, więc kod może już nie działać.",
   "458d1e8a11fb57ca": "Każdy, kto ma ten link, może się połączyć. Działa raz i nie zostanie ponownie pokazany po opuszczeniu tej strony.",
   "adfa2a45eecb0bbf": "Udostępnij link",
   "760cd2da38226a41": [
@@ -16056,6 +16057,6 @@
   "8cdd7f00d12998d9": "Wygasa za chwilę",
   "6d29eb163aa86dc7": ["Wygasa za ", ["duration"]],
   "414ba0bf9da5e49a": "To połączenie nie widzi, kiedy link zostanie użyty lub unieważniony, więc link może już nie działać.",
-  "ba804d5da65a41af": "Zostanie teraz rozłączony. Jeśli to inne urządzenie, musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie.",
-  "a9ed221624758acd": "To połączenie nie widzi, kiedy link zostanie użyty lub unieważniony, więc link może już nie działać."
+  "248998a27f8071ad": "Każdy, kto ma ten kod, może się połączyć. Działa raz i nie zostanie ponownie pokazany po opuszczeniu tej strony.",
+  "ba804d5da65a41af": "Zostanie teraz rozłączony. Jeśli to inne urządzenie, musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie."
 }

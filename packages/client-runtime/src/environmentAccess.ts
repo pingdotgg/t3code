@@ -33,6 +33,7 @@ import * as DateTime from "effect/DateTime";
 import { mSource, msg, part as gtPart, plural, type M, type Msg } from "gt-i18n";
 
 import type { ConnectionCatalogEntry } from "./connection/catalog.ts";
+import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import type { PreparedConnection } from "./connection/model.ts";
 import {
   addressLabelText,
@@ -655,6 +656,31 @@ export function connectedPairingEndpoints(
     );
   }
   return [...endpoints.values()];
+}
+
+export interface AccessEnvironmentChoice {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly connected: boolean;
+}
+
+/** The environments whose access a client can show, connected ones first and otherwise as listed. */
+export function accessEnvironmentChoices(
+  presentations: ReadonlyMap<EnvironmentId, Pick<EnvironmentPresentation, "entry" | "connection">>,
+): ReadonlyArray<AccessEnvironmentChoice> {
+  return [...presentations]
+    .flatMap(([environmentId, { entry, connection }]) =>
+      entry.enabled
+        ? [
+            {
+              environmentId,
+              label: entry.target.label,
+              connected: connection.phase === "connected",
+            },
+          ]
+        : [],
+    )
+    .sort((left, right) => Number(right.connected) - Number(left.connected));
 }
 
 /** An explicit choice while it is listed, else the primary, else a connected environment. */

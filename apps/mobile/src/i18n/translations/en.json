@@ -14621,6 +14621,7 @@
   "d8b7199edb364a4e": "Standard",
   "bb6c5b5fc3b847d2": "No address that another device could use is known for this environment, so there is no link to share. Copy the code and enter it on the other device with an address where it reaches this machine.",
   "ac5f298636923221": "Reach this machine via",
+  "4261e6f0511327fe": "This connection cannot see when the code is used or revoked, so it may already have stopped working.",
   "458d1e8a11fb57ca": "Anyone with this link can connect. It works once and is not shown again after you leave this page.",
   "adfa2a45eecb0bbf": "Share link",
   "760cd2da38226a41": [
@@ -14672,6 +14673,6 @@
   "8cdd7f00d12998d9": "Expires in a moment",
   "6d29eb163aa86dc7": ["Expires in ", ["duration"]],
   "414ba0bf9da5e49a": "This connection cannot see when the link is used or revoked, so it may already have stopped working.",
-  "ba804d5da65a41af": "It disconnects now. If it is another device, it has to be approved here before it can connect again.",
-  "a9ed221624758acd": "This connection cannot see when the link is used or revoked, so it may already have stopped working."
+  "248998a27f8071ad": "Anyone with this code can connect. It works once and is not shown again after you leave this page.",
+  "ba804d5da65a41af": "It disconnects now. If it is another device, it has to be approved here before it can connect again."
 }

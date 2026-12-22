@@ -14909,6 +14909,7 @@
   "d8b7199edb364a4e": "Standard",
   "bb6c5b5fc3b847d2": "Aucune adresse utilisable par un autre appareil n’est connue pour cet environnement, il n’y a donc pas de lien à partager. Copiez le code et saisissez-le sur l’autre appareil avec une adresse lui permettant de joindre cette machine.",
   "ac5f298636923221": "Joindre cette machine via",
+  "4261e6f0511327fe": "Cette connexion ne peut pas voir quand le code est utilisé ou révoqué : il ne fonctionne peut-être déjà plus.",
   "458d1e8a11fb57ca": "Toute personne disposant de ce lien peut se connecter. Il fonctionne une seule fois et n’est plus affiché une fois cette page quittée.",
   "adfa2a45eecb0bbf": "Partager le lien",
   "760cd2da38226a41": [
@@ -14966,6 +14967,6 @@
   "8cdd7f00d12998d9": "Expire dans un instant",
   "6d29eb163aa86dc7": ["Expire dans ", ["duration"]],
   "414ba0bf9da5e49a": "Cette connexion ne peut pas voir quand le lien est utilisé ou révoqué : il ne fonctionne peut-être déjà plus.",
-  "ba804d5da65a41af": "Il est déconnecté immédiatement. S’il s’agit d’un autre appareil, il doit être approuvé ici avant de pouvoir se reconnecter.",
-  "a9ed221624758acd": "Cette connexion ne peut pas voir quand le lien est utilisé ou révoqué : il ne fonctionne peut-être déjà plus."
+  "248998a27f8071ad": "Toute personne disposant de ce code peut se connecter. Il fonctionne une seule fois et n’est plus affiché une fois cette page quittée.",
+  "ba804d5da65a41af": "Il est déconnecté immédiatement. S’il s’agit d’un autre appareil, il doit être approuvé ici avant de pouvoir se reconnecter."
 }

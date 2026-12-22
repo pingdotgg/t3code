@@ -4,6 +4,7 @@ import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   type AccessClientSession,
   type AccessPairingLink,
+  accessEnvironmentChoices,
   accessScopeCountLabel,
   canRevokeOtherClients,
   clientSessionDetails,
@@ -32,7 +33,6 @@ import type { AppSymbolName } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
-import { ListChoiceRow } from "../../../components/ui/ListChoiceRow";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { authEnvironment } from "../../../state/auth";
@@ -41,6 +41,7 @@ import { readEnvironmentScope } from "../../../state/session";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { useVisibleSecondClock } from "../../threads/use-visible-second-clock";
 import { SettingsScreen } from "../components/SettingsScreen";
+import { SettingsSelectRow } from "../components/SettingsSelectRow";
 import { SettingsSection } from "../components/SettingsSection";
 import { AccessRow } from "./AccessRow";
 import { SessionPermissions } from "./SessionPermissions";
@@ -66,18 +67,14 @@ export function SettingsAccessRouteScreen({
   const requested = route.params?.environmentId ?? null;
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const candidates = [...presentations].flatMap(([environmentId, { entry, connection }]) =>
-    entry.enabled || environmentId === requested
-      ? [{ environmentId, label: entry.target.label, connected: connection.phase === "connected" }]
-      : [],
-  );
-  const picking = requested === null && candidates.length > 1;
+  const choices = accessEnvironmentChoices(presentations);
+  const picking = requested === null && choices.length > 1;
   // Opened for one environment, the page stays on it instead of moving to another.
   const environmentId =
     requested ??
     resolveAccessEnvironmentId({
       primaryEnvironmentId: null,
-      environments: candidates,
+      environments: choices,
       selected: picked,
     });
   return (
@@ -90,16 +87,21 @@ export function SettingsAccessRouteScreen({
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {picking ? (
-          <SettingsSection title={gt`Environment`}>
-            {candidates.map((candidate) => (
-              <ListChoiceRow
-                key={candidate.environmentId}
-                label={candidate.label}
-                description={candidate.connected ? undefined : gt`Offline`}
-                selected={candidate.environmentId === environmentId}
-                onPress={() => setPicked(candidate.environmentId)}
-              />
-            ))}
+          <SettingsSection>
+            <SettingsSelectRow
+              label={gt`Environment`}
+              value={choices.find((choice) => choice.environmentId === environmentId)?.label ?? ""}
+              actions={choices.map((choice) => ({
+                id: choice.environmentId,
+                title: choice.label,
+                ...(choice.connected ? {} : { subtitle: gt`Offline` }),
+                state: choice.environmentId === environmentId ? "on" : "off",
+              }))}
+              onSelect={(id) => {
+                const choice = choices.find((entry) => entry.environmentId === id);
+                if (choice) setPicked(choice.environmentId);
+              }}
+            />
           </SettingsSection>
         ) : null}
         {environmentId === null ? (

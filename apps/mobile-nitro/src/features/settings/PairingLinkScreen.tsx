@@ -326,21 +326,35 @@ function SharePairingLink({
       )}
       {canRead && error === null ? null : (
         <Note>
-          {m(
-            msg(
-              "This connection cannot see when the link is used or revoked, so it may already have stopped working.",
-            ),
-          )}
+          {option === null
+            ? m(
+                msg(
+                  "This connection cannot see when the code is used or revoked, so it may already have stopped working.",
+                ),
+              )
+            : m(
+                msg(
+                  "This connection cannot see when the link is used or revoked, so it may already have stopped working.",
+                ),
+              )}
         </Note>
       )}
       <GroupedSection
         separated
         title={formatExpiresInLabel(created.expiresAt, nowMs, m)}
-        footer={m(
-          msg(
-            "Anyone with this link can connect. It works once and is not shown again after you leave this page.",
-          ),
-        )}
+        footer={
+          option === null
+            ? m(
+                msg(
+                  "Anyone with this code can connect. It works once and is not shown again after you leave this page.",
+                ),
+              )
+            : m(
+                msg(
+                  "Anyone with this link can connect. It works once and is not shown again after you leave this page.",
+                ),
+              )
+        }
       >
         {option === null ? null : (
           <ActionRow

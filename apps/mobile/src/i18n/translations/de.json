@@ -14897,6 +14897,7 @@
   "d8b7199edb364a4e": "Standard",
   "bb6c5b5fc3b847d2": "Für diese Umgebung ist keine Adresse bekannt, die ein anderes Gerät nutzen könnte, daher gibt es keinen Link zum Teilen. Kopiere den Code und gib ihn auf dem anderen Gerät zusammen mit einer Adresse ein, unter der es diesen Rechner erreicht.",
   "ac5f298636923221": "Diesen Rechner erreichen über",
+  "4261e6f0511327fe": "Diese Verbindung kann nicht sehen, wann der Code verwendet oder widerrufen wird. Er funktioniert also möglicherweise schon nicht mehr.",
   "458d1e8a11fb57ca": "Jeder mit diesem Link kann sich verbinden. Er funktioniert einmal und wird nach dem Verlassen dieser Seite nicht mehr angezeigt.",
   "adfa2a45eecb0bbf": "Link teilen",
   "760cd2da38226a41": [
@@ -14958,6 +14959,6 @@
   "8cdd7f00d12998d9": "Läuft gleich ab",
   "6d29eb163aa86dc7": ["Läuft in ", ["duration"], " ab"],
   "414ba0bf9da5e49a": "Diese Verbindung kann nicht sehen, wann der Link verwendet oder widerrufen wird. Er funktioniert also möglicherweise schon nicht mehr.",
-  "ba804d5da65a41af": "Er wird jetzt getrennt. Ist es ein anderes Gerät, muss es hier genehmigt werden, bevor es sich erneut verbinden kann.",
-  "a9ed221624758acd": "Diese Verbindung kann nicht sehen, wann der Link verwendet oder widerrufen wird. Er funktioniert also möglicherweise schon nicht mehr."
+  "248998a27f8071ad": "Jeder mit diesem Code kann sich verbinden. Er funktioniert einmal und wird nach dem Verlassen dieser Seite nicht mehr angezeigt.",
+  "ba804d5da65a41af": "Er wird jetzt getrennt. Ist es ein anderes Gerät, muss es hier genehmigt werden, bevor es sich erneut verbinden kann."
 }
