@@ -44,6 +44,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2RuntimeRequest,
   ProjectId,
+  type ProjectTrackedFolder,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -87,6 +88,8 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import { projectFolders } from "../workspace/WorkspaceFolders.ts";
+import { withGitActionLease } from "../workspace/workspaceLease.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { ROLLBACK_FAILED_MESSAGE } from "./CheckpointRollbackService.ts";
@@ -342,6 +345,7 @@ const seedProject = (input: {
   readonly title: string;
   readonly workspaceRoot: string;
   readonly defaultModelSelection: ModelSelection | null;
+  readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly createdAt: string;
 }) =>
   Effect.flatMap(ProjectStore.ProjectStoreV2, (projects) =>
@@ -362,6 +366,7 @@ const seedProject = (input: {
         workspaceRoot: input.workspaceRoot,
         defaultModelSelection: input.defaultModelSelection,
         scripts: [],
+        ...(input.trackedFolders === undefined ? {} : { trackedFolders: input.trackedFolders }),
         createdAt: input.createdAt,
         updatedAt: input.createdAt,
       },
@@ -406,7 +411,7 @@ const layerTest = Layer.mergeAll(
   EffectOutbox.layer,
   ThreadCommandExecutor.layer,
 ).pipe(
-  Layer.provide(layerGitWorkflowTest),
+  Layer.provideMerge(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
@@ -415,7 +420,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(layerServerConfig),
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
-  Layer.provide(layerPlatformTest),
+  Layer.provideMerge(layerPlatformTest),
 );
 
 const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionReplayTest).pipe(
@@ -5064,6 +5069,134 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
       yield* send("fresh", undefined, true);
       yield* refused("fresh");
     }),
+  );
+});
+
+it.layer(layerTest)("local turn checkout planning", (it) => {
+  const setup = Effect.fn(function* (name: string, foldersSynced: boolean) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const root = yield* fileSystem
+      .makeTempDirectoryScoped({ prefix: "t3-turn-folders-" })
+      .pipe(Effect.flatMap(fileSystem.realPath));
+    const nested = path.join(root, "packages", "api");
+    yield* fileSystem.makeDirectory(path.join(nested, ".git"), { recursive: true });
+    const projectId = ProjectId.make(name);
+    const threadId = ThreadId.make(name);
+    yield* seedProject({
+      projectId,
+      title: name,
+      workspaceRoot: root,
+      defaultModelSelection: null,
+      trackedFolders: foldersSynced
+        ? yield* projectFolders({ workspaceRoot: root, trackedFolders: [] })
+        : [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make(`${name}-create`),
+      threadId,
+      projectId,
+      title: name,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make(`${name}-send`),
+      threadId,
+      messageId: MessageId.make(`${name}-send`),
+      text: "Start.",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const open = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        vi.spyOn(sessions, "open").mockReturnValue(Effect.die("provider not under test")),
+      ),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    );
+    return { fileSystem, root, nested, open };
+  });
+  const grantedFolders = (open: Effect.Success<ReturnType<typeof setup>>["open"]) =>
+    open.mock.calls.map(([input]) =>
+      input.runtimePolicy.workspace?.folders.map((folder) => folder.path),
+    );
+
+  it.effect("walks a project with a stored nested repository once before opening a session", () =>
+    Effect.gen(function* () {
+      const { fileSystem, root, nested, open } = yield* setup("turn-folders-stored", true);
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const listings = yield* Effect.acquireRelease(
+        Effect.sync(() => vi.spyOn(fileSystem, "readDirectoryEntries")),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
+
+      yield* worker.drain();
+
+      assert.deepEqual(grantedFolders(open), [[nested]]);
+      const walks = listings.mock.calls.filter(([folder]) => folder === root).length;
+      assert.equal(walks, 1, "redundant project folder walks before the session opens");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["kept", "removed"] as const)(
+    "leases a repository the stored list lacks before opening a session (%s while queued)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const { fileSystem, nested, open } = yield* setup(`turn-folders-${scenario}`, false);
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const git = yield* GitWorkflow.GitWorkflowService;
+        const { repositoryRoot } = git;
+        // Only the retry resolves the nested repository, after its grants were first read.
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            vi
+              .spyOn(git, "repositoryRoot")
+              .mockImplementation((cwd) =>
+                cwd === nested && scenario === "removed"
+                  ? fileSystem
+                      .remove(nested, { recursive: true })
+                      .pipe(Effect.orDie, Effect.andThen(repositoryRoot(cwd)))
+                  : repositoryRoot(cwd),
+              ),
+          ),
+          (spy) => Effect.sync(() => spy.mockRestore()),
+        );
+        const localChangesDuringOpen: Array<boolean> = [];
+        open.mockImplementation(() =>
+          withGitActionLease(nested, (local) =>
+            Effect.gen(function* () {
+              let ran = false;
+              // A free lease is taken synchronously, so `ran` stays false only while it is held.
+              const change = yield* local(Effect.sync(() => (ran = true))).pipe(
+                Effect.forkChild({ startImmediately: true }),
+              );
+              localChangesDuringOpen.push(ran);
+              yield* Fiber.interrupt(change);
+            }),
+          ).pipe(Effect.andThen(Effect.die("provider not under test"))),
+        );
+
+        yield* worker.drain();
+
+        assert.deepEqual(
+          localChangesDuringOpen,
+          [false],
+          "local Git changes ran in the nested repository while its turn was starting",
+        );
+        assert.deepEqual(grantedFolders(open), [scenario === "kept" ? [nested] : undefined]);
+      }).pipe(Effect.scoped),
   );
 });
 

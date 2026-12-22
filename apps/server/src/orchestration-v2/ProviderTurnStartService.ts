@@ -51,7 +51,6 @@ import {
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
 } from "./Adapters/ClaudeAdapterSupport.ts";
 import { withTurnStartLeases, withTurnStartReservation } from "../workspace/workspaceLease.ts";
-import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -3652,13 +3651,11 @@ export const layer: Layer.Layer<
 
     const sharedCheckoutRoots = Effect.fn("ProviderTurnStartService.sharedCheckoutRoots")(
       function* (project: ProjectStore.ProjectRow, policyPaths: ReadonlyArray<string>) {
-        const folders = yield* projectFolders(project).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-        );
+        // Only plans locks, so the stored folders are enough: the policy check under these leases
+        // reads the disk and retries with any folder missing here.
         const paths = new Set([
           project.workspaceRoot,
-          ...folders.map((folder) => folder.path),
+          ...project.trackedFolders.map((folder) => folder.path),
           ...policyPaths,
         ]);
         const roots = yield* Effect.forEach(
