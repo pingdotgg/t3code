@@ -1247,6 +1247,9 @@ const make = Effect.gen(function* () {
         if (listed.entries.length === 0 && failure !== undefined) {
           return yield* new PullRequestForgeError({ detail: failure.message });
         }
+        const unsearchedHosts = listed.providers.flatMap((provider) =>
+          provider.searchesOnHost ? [] : [provider.host],
+        );
         return {
           pullRequests: listed.entries.map((entry) => ({
             number: entry.number,
@@ -1266,6 +1269,11 @@ const make = Effect.gen(function* () {
             Object.keys(listed.nextCursors).length === 0
               ? null
               : listCursors.encode(listed.nextCursors),
+          ...(input.query === undefined || unsearchedHosts.length === 0
+            ? {}
+            : {
+                note: `query was not applied on ${unsearchedHosts.join(", ")}, which cannot search PRs. PRs from there may not match: check each one, and follow nextCursor for more.`,
+              }),
         };
       }),
     ),
