@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect } from "react";
 
 import { restoreFocusOnThreadEnter } from "../../lib/terminalFocus";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 
 /** Restores thread focus as soon as the composer mounts. */
 export function useFocusComposerOnThreadOpen(
@@ -16,10 +17,19 @@ export function useFocusComposerOnThreadOpen(
     if (!threadRef || !enabled || !root) return;
     return restoreFocusOnThreadEnter(threadRef, {
       root,
-      focusComposer: () => {
+      focusComposer: (sideChatId) => {
         // Keep focus on a sidebar rename input or the draft project picker trigger.
         const active = root.ownerDocument.activeElement;
         if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
+        // Thread pop-outs leave conversation tabs in the main window.
+        if (sideChatId && root.ownerDocument === document) {
+          if (window.matchMedia("(pointer: coarse)").matches) return;
+          requestWorkspaceFocus({
+            area: "panel",
+            selector: `[data-side-chat-pane="${CSS.escape(sideChatId)}"] [data-workspace-area="composer"] [contenteditable="true"]`,
+          });
+          return;
+        }
         focusComposer();
       },
     });
