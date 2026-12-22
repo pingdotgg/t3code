@@ -312,9 +312,13 @@ const plainMath = (node: XmlNode): boolean =>
 
 const isAriaHidden = (node: XmlNode) => node.attrs["aria-hidden"]?.trim().toLowerCase() === "true";
 
-// Line breaks and indentation around MathML elements are not part of the number.
+// MathML drops XML whitespace around each token; an authored no-break space still parts digits.
 const plainMathText = (node: XmlNode): string => {
-  if (node.name === "#text") return node.text.trim();
+  if (node.name === "#text")
+    return node.text
+      .split(/[ \t\r\n]+/)
+      .filter(Boolean)
+      .join(" ");
   return isAriaHidden(node) ? "" : node.children.map(plainMathText).join("");
 };
 
@@ -357,7 +361,9 @@ function labelText(node: XmlNode): string {
       tag === "msubsup" ? ["sub", "sup"] : [tag === "msup" ? "sup" : "sub"];
     const numbers = scripts.map((script, index) => {
       const kind = kinds[index];
-      return kind && plainMath(script) ? scriptNumber(kind, plainMathText(script)) : undefined;
+      return kind && plainMath(script)
+        ? scriptNumber(kind, plainMathText(script).trim())
+        : undefined;
     });
     if (base && scripts.length === kinds.length && numbers.every(Boolean))
       return navLabelText(base) + numbers.join("");
@@ -367,7 +373,7 @@ function labelText(node: XmlNode): string {
   // $\sqrt[3]{125}$ reads ³√125, not 1253, when the index is a plain number.
   if (tag === "mroot") {
     const [base, index, extra] = node.children.filter((child) => child.name !== "#text");
-    const value = index && !extra && plainMath(index) ? plainMathText(index) : "";
+    const value = index && !extra && plainMath(index) ? plainMathText(index).trim() : "";
     const number = value ? scriptNumber("sup", value) : undefined;
     if (base && number) return `${number}√${mathGroup([base])}`;
   }
