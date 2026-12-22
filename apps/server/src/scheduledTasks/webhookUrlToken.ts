@@ -7,4 +7,5 @@ export const WEBHOOK_URL_TOKEN =
  * Tool output can contain JSON-escaped slashes and percent-encoded token bytes.
  */
 export const withoutWebhookUrlToken = (text: string) =>
-  text.replace(WEBHOOK_URL_TOKEN, `$1${WITHHELD}`);
+  // Most text has no webhook URL. Every one that matches holds this word, however it is escaped.
+  text.includes("hooks") ? text.replace(WEBHOOK_URL_TOKEN, `$1${WITHHELD}`) : text;

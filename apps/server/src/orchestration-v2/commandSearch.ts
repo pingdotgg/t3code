@@ -197,7 +197,7 @@ export const makeCommandSearch = <E>(
           const row = commands.get(rowid);
           const holder = thread.holders.find(({ holderId }) => holderId === row?.holderId);
           if (row === undefined || holder === undefined) continue;
-          const text = row.text.includes("/hooks/") ? withoutWebhookUrlToken(row.text) : row.text;
+          const text = withoutWebhookUrlToken(row.text);
           const match = matchCommand(text);
           if (match === null) continue;
           best.set(thread.threadId, {
