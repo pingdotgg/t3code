@@ -37,6 +37,7 @@ it.effect("only drags existing absolute paths from the host environment and app 
           Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
             path,
             stateDir,
+            homeDirectory: stateDir,
           } as DesktopEnvironment.DesktopEnvironment["Service"]),
           Effect.provideService(ElectronWindow.ElectronWindow, {
             main: Effect.succeedSome({ webContents: { id: 1, startDrag } }),
@@ -53,12 +54,15 @@ it.effect("only drags existing absolute paths from the host environment and app 
     assert.isTrue(yield* run("host", filePath));
     getFileIcon.mockRejectedValueOnce(new Error("Failed to get file icon."));
     assert.isTrue(yield* run("host", [filePath, secondPath]));
+    assert.isTrue(yield* run("host", "~/second.txt"));
+    assert.isFalse(yield* run("host", "~/missing.txt"));
     assert.deepEqual(startDrag.mock.calls, [
       [{ file: filePath, files: [filePath], icon: "file-icon" }],
       [{ file: filePath, files: [filePath, secondPath], icon: "transparent-icon" }],
+      [{ file: secondPath, files: [secondPath], icon: "file-icon" }],
     ]);
     yield* fs.remove(path.join(stateDir, "environment-id"));
     assert.isFalse(yield* run("host", filePath));
-    assert.strictEqual(startDrag.mock.calls.length, 2);
+    assert.strictEqual(startDrag.mock.calls.length, 3);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

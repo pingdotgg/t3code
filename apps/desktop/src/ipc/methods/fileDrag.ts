@@ -19,15 +19,19 @@ export const startFileDrag = makeIpcMethod({
   result: Schema.Boolean,
   handler: Effect.fn("desktop.ipc.fileDrag.start")(function* (input, event) {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    const [file] = input.paths;
+    // A folder opened from a `~/` link keeps that spelling in the paths of its rows.
+    const paths = input.paths.map((path) =>
+      /^~[\\/]/.test(path) ? environment.path.join(environment.homeDirectory, path.slice(2)) : path,
+    );
+    const [file] = paths;
     if (file === undefined) return false;
-    if (!input.paths.every((path) => environment.path.isAbsolute(path))) return false;
+    if (!paths.every((path) => environment.path.isAbsolute(path))) return false;
     const hostEnvironmentId = yield* getHostEnvironmentId.handler(undefined);
     if (hostEnvironmentId === null || input.environmentId !== hostEnvironmentId) return false;
     const window = yield* (yield* ElectronWindow.ElectronWindow).main;
     if (Option.isNone(window) || event?.sender.id !== window.value.webContents.id) return false;
     const fs = yield* FileSystem.FileSystem;
-    for (const path of input.paths) {
+    for (const path of paths) {
       if (!(yield* fs.exists(path))) return false;
     }
     return yield* Effect.promise(async () => {
@@ -36,7 +40,7 @@ export const startFileDrag = makeIpcMethod({
         const icon = await Electron.app
           .getFileIcon(file, { size: "normal" })
           .catch(() => transparentIcon());
-        window.value.webContents.startDrag({ file, files: [...input.paths], icon });
+        window.value.webContents.startDrag({ file, files: paths, icon });
         return true;
       } catch {
         return false;
