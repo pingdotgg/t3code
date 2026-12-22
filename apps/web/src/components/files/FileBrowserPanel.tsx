@@ -681,7 +681,7 @@ export default function FileBrowserPanel({
         const drag = dragMention.handleDragStart(event.nativeEvent, startNativeDrag !== null);
         if (drag === null || startNativeDrag === null) return;
         const paths = drag.treePaths.map(hostEntryPath);
-        beginNativeMentionDrag(paths, drag.mention);
+        beginNativeMentionDrag(paths, drag.mention, view);
         startNativeDrag(event, () => paths);
       }}
       onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}

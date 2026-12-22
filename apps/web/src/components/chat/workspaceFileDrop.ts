@@ -1,3 +1,5 @@
+import { isNativeMentionDrag } from "./composerMentionDrag";
+
 interface WorkspaceFileDragEvent {
   readonly dataTransfer: {
     readonly types: ReadonlyArray<string>;
@@ -24,8 +26,10 @@ interface WorkspaceFileDropHost {
   onUnreadyImages?: (count: number) => void;
 }
 
+// Rows dragged out of the Files tree arrive as files too, and only the composer takes those.
 function isFileDrag(event: WorkspaceFileDragEvent): boolean {
-  return event.dataTransfer.types.includes("Files");
+  const { types } = event.dataTransfer;
+  return types.includes("Files") && !isNativeMentionDrag(types);
 }
 
 function movedWithinDropTarget(event: WorkspaceFileDragEvent): boolean {

@@ -6,6 +6,7 @@ import {
   type ComposerMentionDropHost,
   makeComposerMentionDragHandlers,
 } from "./composerMentionDrag.ts";
+import { makeWorkspaceFileDropHandlers } from "./workspaceFileDrop.ts";
 
 const makeDragEvent = (options?: {
   mention?: string;
@@ -110,6 +111,51 @@ describe("native file drags from the Files tree", () => {
     expect(log).toHaveLength(2);
   });
 
+  it("is the composer's drag from the first hover, and no other target's file drag", () => {
+    const { host, log } = makeHost();
+    const handlers = makeComposerMentionDragHandlers(host, pathOf);
+    const workspaceLog: Array<string> = [];
+    const workspace = makeWorkspaceFileDropHandlers({
+      setDragActive: (active) => void workspaceLog.push(`active:${active}`),
+      addFiles: () => void workspaceLog.push("files"),
+      addFolders: () => void workspaceLog.push("folders"),
+    });
+    const overWorkspace = () => {
+      const event = {
+        dataTransfer: { types: ["Files"], files: [], dropEffect: "none" },
+        relatedTarget: null,
+        currentTarget: { contains: () => false },
+        preventDefault: () => void workspaceLog.push("preventDefault"),
+      };
+      workspace.onDragEnter(event);
+      workspace.onDragOver(event);
+      workspace.onDragLeave(event);
+    };
+    const target = makeWindow();
+    beginNativeMentionDrag(["/repo/a.pdf"], "[a.pdf](a.pdf)", target);
+
+    // The drag crosses the timeline, leaves the window and comes back before it is dropped.
+    overWorkspace();
+    expect(workspaceLog).toEqual([]);
+    const { event } = makeDragEvent({ types: ["Files"] });
+    handlers.onDragEnter(event);
+    handlers.onDragOver(event);
+    expect(event.dataTransfer.dropEffect).toBe("copy");
+    expect(log).toEqual(["active:true", "active:true"]);
+    dropFiles(handlers, target, ["/repo/a.pdf"]);
+    expect(log.slice(2)).toEqual(["active:false", "insert:[a.pdf](a.pdf) "]);
+
+    overWorkspace();
+    expect(workspaceLog).toEqual([
+      "preventDefault",
+      "active:true",
+      "preventDefault",
+      "active:true",
+      "preventDefault",
+      "active:false",
+    ]);
+  });
+
   it("leaves other files alone, including after the tree drag ended elsewhere", () => {
     const { host, log } = makeHost();
     const handlers = makeComposerMentionDragHandlers(host, pathOf);
@@ -122,13 +168,12 @@ describe("native file drags from the Files tree", () => {
     const endings: ReadonlyArray<() => void> = [
       () => target.dispatch("drop", {}),
       () => target.dispatch("dragend"),
-      () => target.dispatch("dragleave", { relatedTarget: null }),
+      () => target.dispatch("blur"),
       () => target.dispatch("pointerdown"),
       () => target.dispatch("pointermove", { buttons: 0 }),
     ];
     for (const end of endings) {
       beginNativeMentionDrag(["/repo/a.pdf"], "[a.pdf](a.pdf)", target);
-      target.dispatch("dragleave", { relatedTarget: {} });
       target.dispatch("pointermove", { buttons: 1 });
       end();
       expect(dropFiles(handlers, target, ["/repo/a.pdf"])).toEqual([]);

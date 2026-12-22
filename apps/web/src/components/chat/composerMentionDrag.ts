@@ -21,7 +21,16 @@ export function composerMentionFromTreePath(treePath: string): string | null {
 
 export function dataTransferHasComposerMention(types: ReadonlyArray<string>): boolean {
   return (
-    types.includes(COMPOSER_MENTION_DRAG_TYPE) || types.includes(COMPOSER_PULL_REQUEST_DRAG_TYPE)
+    types.includes(COMPOSER_MENTION_DRAG_TYPE) ||
+    types.includes(COMPOSER_PULL_REQUEST_DRAG_TYPE) ||
+    isNativeMentionDrag(types)
+  );
+}
+
+/** A file drag that is the Files tree's own rows: the composer's to take, not a file to attach. */
+export function isNativeMentionDrag(types: ReadonlyArray<string>): boolean {
+  return (
+    nativeMentionDrag !== null && nativeMentionDrag.drop === undefined && types.includes("Files")
   );
 }
 
@@ -39,19 +48,20 @@ const comparablePath = (path: string) => path.replaceAll("\\", "/");
 interface NativeMentionDragWindow {
   addEventListener(
     type: string,
-    listener: (event: { readonly relatedTarget?: unknown; readonly buttons?: number }) => void,
+    listener: (event: { readonly buttons?: number }) => void,
     options: { capture: boolean; signal: AbortSignal },
   ): void;
 }
 
 /**
  * An OS file drag carries only files, so the mention for rows dragged out of the Files tree waits
- * here. It ends at the first drop, when the drag leaves the window, or once the pointer is free.
+ * here. Electron reports no end for that drag: it ends at the first drop in `target`, once the
+ * pointer is free there, or when the window loses focus.
  */
 export function beginNativeMentionDrag(
   paths: ReadonlyArray<string>,
   mention: string,
-  target: NativeMentionDragWindow = window,
+  target: NativeMentionDragWindow,
 ): void {
   const drag: NativeMentionDrag = { paths: new Set(paths.map(comparablePath)), mention };
   nativeMentionDrag = drag;
@@ -65,7 +75,7 @@ export function beginNativeMentionDrag(
   const options = { capture: true, signal: listeners.signal };
   target.addEventListener("drop", (event) => end(event), options);
   target.addEventListener("dragend", () => end(), options);
-  target.addEventListener("dragleave", (event) => event.relatedTarget === null && end(), options);
+  target.addEventListener("blur", () => end(), options);
   target.addEventListener("pointerdown", () => end(), options);
   target.addEventListener("pointermove", (event) => event.buttons === 0 && end(), options);
 }
@@ -146,8 +156,10 @@ export function makeComposerMentionDragHandlers(
       if (!claim(event)) {
         return;
       }
-      // Tree drags allow only "move"; other drop effects cancel delivery.
-      event.dataTransfer.dropEffect = "move";
+      // Tree drags allow only "move", and an OS file drag no "move"; another effect cancels delivery.
+      event.dataTransfer.dropEffect = isNativeMentionDrag(event.dataTransfer.types)
+        ? "copy"
+        : "move";
       host.setDragActive(true);
     },
     onDrop(event) {
