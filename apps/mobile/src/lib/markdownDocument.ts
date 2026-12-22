@@ -43,23 +43,33 @@ export function splitLeadingBom(markdown: string): readonly [bom: string, source
   return markdown.startsWith("\uFEFF") ? ["\uFEFF", markdown.slice(1)] : ["", markdown];
 }
 
+function isLineContinuation(source: string, offset: number): boolean {
+  return (
+    offset > 0 &&
+    (source[offset - 1] === "\n" || (source[offset - 1] === "\r" && source[offset] !== "\n"))
+  );
+}
+
 function sliceWithEdits(
   source: string,
   start: number,
   end: number,
   edits: readonly MarkdownEdit[],
-  transform?: (part: string) => string,
+  transform?: (part: string, atLineStart: boolean) => string,
 ): string {
-  const map = transform ?? ((part: string) => part);
-  if (edits.length === 0) return map(source.slice(start, end));
+  const map = (sliceStart: number, sliceEnd: number) => {
+    const part = source.slice(sliceStart, sliceEnd);
+    return transform ? transform(part, isLineContinuation(source, sliceStart)) : part;
+  };
+  if (edits.length === 0) return map(start, end);
   const parts: string[] = [];
   let offset = start;
   // AST traversal emits disjoint edits in source order.
   for (const edit of edits) {
-    parts.push(map(source.slice(offset, edit.start)), map(edit.content));
+    parts.push(map(offset, edit.start), edit.content);
     offset = edit.end;
   }
-  parts.push(map(source.slice(offset, end)));
+  parts.push(map(offset, end));
   return parts.join("");
 }
 
@@ -520,8 +530,12 @@ function prefixContainerLines(content: string, containerPrefix: string): string 
   return lines.join("");
 }
 
-function stripQuoteContinuationPrefixes(text: string, containerPrefix: string): string {
-  if (!containerPrefix.includes(">") || !/[\r\n]/.test(text)) return text;
+function stripQuoteContinuationPrefixes(
+  text: string,
+  containerPrefix: string,
+  atLineStart = false,
+): string {
+  if (!containerPrefix.includes(">") || (!atLineStart && !/[\r\n]/.test(text))) return text;
   const indents = containerPrefix
     .split(">")
     .slice(0, -1)
@@ -530,7 +544,7 @@ function stripQuoteContinuationPrefixes(text: string, containerPrefix: string): 
         (index > 0 && segment.startsWith(" ") ? segment.slice(1) : segment).length,
     );
   const lines = text.split(/(\r\n|\r|\n)/);
-  for (let lineIndex = 2; lineIndex < lines.length; lineIndex += 2) {
+  for (let lineIndex = atLineStart ? 0 : 2; lineIndex < lines.length; lineIndex += 2) {
     const line = lines[lineIndex]!;
     let i = 0;
     let col = 0;
@@ -575,6 +589,7 @@ export function markdownWithHtml(markdown: string): string {
     inTableCell: boolean,
     inLink: boolean,
     containerPrefix: string,
+    inInlineHeading = false,
   ) => {
     if (!("children" in node)) return;
     inTableCell ||= node.type === "tableCell";
@@ -625,7 +640,8 @@ export function markdownWithHtml(markdown: string): string {
           closeStart,
           bodyEdits,
           quoteCount > 0
-            ? (part) => stripQuoteContinuationPrefixes(part, containerPrefix)
+            ? (part, atLineStart) =>
+                stripQuoteContinuationPrefixes(part, containerPrefix, atLineStart)
             : undefined,
         ),
       );
@@ -663,11 +679,21 @@ export function markdownWithHtml(markdown: string): string {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
       const linkLabel = inLink || (anchors?.open ?? 0) > 0;
+      const inHeading = inInlineHeading || openHeading !== undefined;
       if (child.type === "text") {
         if (linkLabel && start !== undefined && end !== undefined) {
-          const escaped = escapeLinkLabel(source.slice(start, end));
+          const raw = source.slice(start, end);
+          const text =
+            inHeading && quoteCount > 0
+              ? stripQuoteContinuationPrefixes(
+                  raw,
+                  containerPrefix,
+                  isLineContinuation(source, start),
+                )
+              : raw;
+          const escaped = escapeLinkLabel(text);
           const content = anchors?.open ? labelOutput(escaped, anchors) : escaped;
-          if (content !== source.slice(start, end)) edits.push({ start, end, content });
+          if (content !== raw) edits.push({ start, end, content });
         }
         continue;
       }
@@ -685,7 +711,7 @@ export function markdownWithHtml(markdown: string): string {
         } else if (child.type === "footnoteDefinition") {
           childPrefix = `${containerPrefix}    `;
         }
-        visit(child, inTableCell, linkLabel, childPrefix);
+        visit(child, inTableCell, linkLabel, childPrefix, inHeading);
         continue;
       }
       const tags = childTags.get(child);
