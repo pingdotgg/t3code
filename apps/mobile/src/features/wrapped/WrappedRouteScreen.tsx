@@ -2,6 +2,7 @@ import { useNavigation } from "@react-navigation/native";
 import {
   deduplicateWrappedEnvironments,
   wrappedUsageIntro,
+  wrappedWebDocument,
   type WrappedPlayback,
 } from "@t3tools/client-runtime/state/wrapped";
 import { buildWrappedStoryModel, type WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
@@ -31,43 +32,6 @@ const GABRIEL_EASE = Easing.bezier(0.22, 1, 0.36, 1);
 
 function resolveLocalTimeZone(): string {
   return new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-}
-
-function escapeInlineScript(value: string): string {
-  return value.replaceAll("</script", "<\\/script").replaceAll("<!--", "<\\!--");
-}
-
-function buildWrappedHtml(
-  model: WrappedStoryModel,
-  insets: { readonly top: number; readonly bottom: number },
-  appearance: "light" | "dark",
-  locale: string,
-): string {
-  const modelJson = escapeInlineScript(JSON.stringify(model));
-  const insetsJson = escapeInlineScript(JSON.stringify(insets));
-  const appearanceJson = JSON.stringify(appearance);
-  const translations: Readonly<Record<string, string>> = wrappedBundle.translations;
-  const translationsJson = escapeInlineScript(translations[locale] ?? "{}");
-  const bg = appearance === "light" ? "#F3F0E8" : "#0B0D12";
-  const bundleJs = escapeInlineScript(wrappedBundle.js);
-  return `<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
-  <style>
-    html,body,#root{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${bg};-webkit-user-select:none;user-select:none}
-  </style>
-</head>
-<body>
-  <div id="root"></div>
-  <script>
-    window.onerror=function(m,s,l,c,e){document.body.style.cssText='color:#fff;padding:48px 16px;font:12px monospace;white-space:pre-wrap';document.body.textContent='ERR: '+m+'\\n'+(e&&e.stack||'');};
-    window.__WRAPPED_MODEL__=${modelJson};window.__WRAPPED_INSETS__=${insetsJson};window.__WRAPPED_APPEARANCE__=${appearanceJson};window.__WRAPPED_LOCALE__=${JSON.stringify(locale)};window.__WRAPPED_TRANSLATIONS__=${translationsJson};
-  </script>
-  <script>${bundleJs}</script>
-</body>
-</html>`;
 }
 
 async function sharePngDataUrl(dataUrl: string, filename: string): Promise<void> {
@@ -391,12 +355,15 @@ function WrappedWebViewStage({
     const dir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory;
     if (!dir) return;
     const uri = `${dir}t3-wrapped-${model.year}-${appearance}-${locale}-${bundleVersion}.html`;
-    const html = buildWrappedHtml(
+    const html = wrappedWebDocument({
+      bundle: wrappedBundle,
       model,
-      { top: topInset, bottom: bottomInset },
+      view: "story",
       appearance,
       locale,
-    );
+      background: shell.bg,
+      insets: { top: topInset, bottom: bottomInset },
+    });
     void FileSystem.writeAsStringAsync(uri, html, {
       encoding: FileSystem.EncodingType.UTF8,
     }).then(() => {
@@ -405,7 +372,7 @@ function WrappedWebViewStage({
     return () => {
       active = false;
     };
-  }, [model, topInset, bottomInset, appearance, locale, bundleVersion]);
+  }, [model, topInset, bottomInset, appearance, locale, bundleVersion, shell.bg]);
 
   const handleMessage = (event: WebViewMessageEvent) => {
     const payload = parseWrappedWebViewMessage(event.nativeEvent.data);

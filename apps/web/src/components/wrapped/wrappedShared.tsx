@@ -419,7 +419,7 @@ export function resolveConduit(
   };
 }
 
-function SceneSvg({
+export function SceneSvg({
   scene,
   id,
   label,
@@ -571,6 +571,9 @@ export interface FinaleFinish<T extends string> {
   readonly swatch: string;
 }
 
+/** Hands the card to the app around a web view, where a page cannot download a file. */
+export type ShareCardImage = (png: Blob, filename: string) => Promise<void>;
+
 export function FinaleStage<T extends string>({
   model,
   vp,
@@ -583,6 +586,7 @@ export function FinaleStage<T extends string>({
   finishLabel,
   setFinish,
   exportPng,
+  shareImage,
   copy,
   onBack,
   onReplay,
@@ -599,6 +603,7 @@ export function FinaleStage<T extends string>({
   readonly finishLabel: string;
   readonly setFinish: (next: T) => void;
   readonly exportPng: () => Promise<Blob>;
+  readonly shareImage?: ShareCardImage | undefined;
   readonly copy: WrappedCopy;
   readonly onBack?: (() => void) | undefined;
   readonly onReplay?: (() => void) | undefined;
@@ -629,15 +634,19 @@ export function FinaleStage<T extends string>({
     setBusy(true);
     try {
       const blob = await exportPng();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = exportFilename(model.year);
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-      flash("save", true);
+      if (shareImage) {
+        await shareImage(blob, exportFilename(model.year));
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = exportFilename(model.year);
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+        flash("save", true);
+      }
     } catch {
       flash("save", false);
     }
@@ -686,10 +695,12 @@ export function FinaleStage<T extends string>({
   const gridEdge = portrait ? Math.min(edge, (w - MIN_GRID_WIDTH) / 2) : cx;
   const labelWidth = (label: string) => measure(label, 12, 500, false, -0.005);
   const rowRoom = w - 2 * gridEdge;
+  const saveLabel = shareImage ? copy.share : copy.savePng;
+  const saveShortLabel = shareImage ? copy.share : copy.saveShort;
   const fits = (first: string) => {
     const labels = onClose
-      ? [first, copy.copyShort, copy.saveShort]
-      : [copy.copyShort, copy.saveShort];
+      ? [first, copy.copyShort, saveShortLabel]
+      : [copy.copyShort, saveShortLabel];
     const widths = labels.map((label) => 43 + labelWidth(label));
     return onBack && onReplay
       ? Math.max(...widths) * widths.length + 8 * (widths.length - 1) <= rowRoom
@@ -751,10 +762,14 @@ export function FinaleStage<T extends string>({
     </button>
   );
   const saveBtn = (
-    <button type="button" className="hz-ctl" aria-label={copy.savePng} onClick={() => void save()}>
+    <button type="button" className="hz-ctl" aria-label={saveLabel} onClick={() => void save()}>
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path
-          d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"
+          d={
+            shareImage
+              ? "M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 20h14"
+              : "M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"
+          }
           stroke="currentColor"
           strokeWidth="2"
           strokeLinecap="round"
@@ -768,11 +783,11 @@ export function FinaleStage<T extends string>({
           copy.failed
         )
       ) : bar ? (
-        <span>{copy.savePng}</span>
+        <span>{saveLabel}</span>
       ) : compact === 2 ? null : (
         <span>
-          <span className="hz-sm">{copy.saveShort}</span>
-          <span className="hz-lg">{copy.savePng}</span>
+          <span className="hz-sm">{saveShortLabel}</span>
+          <span className="hz-lg">{saveLabel}</span>
         </span>
       )}
     </button>

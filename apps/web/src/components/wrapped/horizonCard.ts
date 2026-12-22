@@ -805,25 +805,24 @@ export function ensureHorizonFonts(): Promise<void> {
   return horizonFontsPromise;
 }
 
-const EXPORT_W = 3200;
-const EXPORT_H = 1800;
+const EXPORT_SCALE = 2;
 
 export function exportFilename(year: number): string {
   return `t3-code-wrapped-${year}.png`;
 }
 
-/* Rasterises a landscape scene at 2x. The scene is built after the fonts load, so its text fits match the screen. */
+/* Rasterises a scene at 2x. The scene is built after the fonts load, so its text fits match the screen. */
 export async function exportScenePng(build: () => Scene, grain: boolean): Promise<Blob> {
   await ensureHorizonFonts();
+  const scene = build();
   const canvas = document.createElement("canvas");
-  canvas.width = EXPORT_W;
-  canvas.height = EXPORT_H;
+  canvas.width = scene.W * EXPORT_SCALE;
+  canvas.height = scene.H * EXPORT_SCALE;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("2D canvas is unavailable");
-  const scene = build();
-  ctx.scale(EXPORT_W / scene.W, EXPORT_H / scene.H);
+  ctx.scale(EXPORT_SCALE, EXPORT_SCALE);
   drawScene(ctx, scene);
-  if (grain) drawGrain(ctx, EXPORT_W, EXPORT_H);
+  if (grain) drawGrain(ctx, canvas.width, canvas.height);
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
       (blob) => (blob ? resolve(blob) : reject(new Error("PNG encoding failed"))),

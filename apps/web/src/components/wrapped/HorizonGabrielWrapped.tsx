@@ -38,7 +38,7 @@ import {
   splitTitle,
 } from "./horizonCard";
 import { useWrappedCopy, type WrappedCopy } from "./wrappedCopy";
-import type { BeatProps, FinaleFinish, Vp } from "./wrappedShared";
+import type { BeatProps, FinaleFinish, ShareCardImage, Vp } from "./wrappedShared";
 import {
   FinaleStage,
   HOURS_24,
@@ -3529,6 +3529,7 @@ function FinaleBeat({
   hideMoney,
   frame,
   setFrame,
+  shareImage,
   copy,
   onBack,
   onReplay,
@@ -3536,6 +3537,7 @@ function FinaleBeat({
 }: BeatProps & {
   readonly frame: GraphicFrame;
   readonly setFrame: (next: GraphicFrame) => void;
+  readonly shareImage: ShareCardImage | undefined;
   readonly onBack: () => void;
   readonly onReplay: () => void;
   readonly onClose: () => void;
@@ -3560,6 +3562,7 @@ function FinaleBeat({
       finishLabel={copy.cardFrame}
       setFinish={setFrame}
       exportPng={() => exportGraphicCardPng(model, layout, frame, hideMoney, copy)}
+      shareImage={shareImage}
       copy={copy}
       onBack={onBack}
       onReplay={onReplay}
@@ -3753,6 +3756,7 @@ export function HorizonGabrielWrapped({
   initialBeatIndex = 0,
   hideMoney,
   setHideMoney: _setHideMoney,
+  shareImage,
   onBeatChange,
   onToneChange,
   onClose,
@@ -3762,6 +3766,7 @@ export function HorizonGabrielWrapped({
   readonly initialBeatIndex?: number | undefined;
   readonly hideMoney: boolean;
   readonly setHideMoney: (next: boolean) => void;
+  readonly shareImage?: ShareCardImage | undefined;
   readonly onBeatChange?: ((beat: number) => void) | undefined;
   readonly onToneChange?: ((dark: boolean) => void) | undefined;
   readonly onClose: () => void;
@@ -3915,6 +3920,7 @@ export function HorizonGabrielWrapped({
             {...props}
             frame={frame}
             setFrame={setFrame}
+            shareImage={shareImage}
             onBack={() => step(-1)}
             onReplay={toggle}
             onClose={handleClose}

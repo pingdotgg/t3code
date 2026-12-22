@@ -4,6 +4,8 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { HorizonGabrielWrapped, type WrappedAppearance } from "./HorizonGabrielWrapped";
+import { MobileWrappedCard } from "./mobileWrappedCard";
+import type { ShareCardImage } from "./wrappedShared";
 
 declare global {
   interface Window {
@@ -12,6 +14,8 @@ declare global {
     __WRAPPED_APPEARANCE__?: WrappedAppearance;
     __WRAPPED_LOCALE__?: string;
     __WRAPPED_TRANSLATIONS__?: Record<string, unknown>;
+    /** Which page this is: the whole story, or the share card alone. */
+    __WRAPPED_VIEW__?: "story" | "card";
     ReactNativeWebView?: { postMessage: (msg: string) => void };
   }
 }
@@ -23,31 +27,23 @@ function sendToNative(payload: Record<string, unknown>) {
   rn.postMessage(JSON.stringify(payload));
 }
 
-function installNativeShareBridge() {
-  if (!window.ReactNativeWebView) return;
-  const origClick = HTMLAnchorElement.prototype.click;
-  HTMLAnchorElement.prototype.click = function bridgedClick() {
-    if (this.download && this.href.startsWith("blob:")) {
-      const filename = this.download;
-      void fetch(this.href)
-        .then((res) => res.blob())
-        .then(
-          (blob) =>
-            new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onloadend = () => resolve(String(reader.result ?? ""));
-              reader.onerror = () => reject(new Error("read failed"));
-              reader.readAsDataURL(blob);
-            }),
-        )
-        .then((dataUrl) => {
-          sendToNative({ type: "share-png", filename, dataUrl });
-        })
-        .catch(() => {});
-      return;
-    }
-    origClick.call(this);
-  };
+function toDataUrl(png: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Could not read the card"));
+    reader.readAsDataURL(png);
+  });
+}
+
+const shareWithNative: ShareCardImage = async (png, filename) => {
+  sendToNative({ type: "share-png", filename, dataUrl: await toDataUrl(png) });
+};
+
+function sendExportedCard(png: Blob | null) {
+  const post = (dataUrl: string | null) => sendToNative({ type: "card-png", dataUrl });
+  if (png === null) post(null);
+  else void toDataUrl(png).then(post, () => post(null));
 }
 
 function MobileWrappedApp({
@@ -65,6 +61,7 @@ function MobileWrappedApp({
       initialBeatIndex={1}
       hideMoney={hideMoney}
       setHideMoney={setHideMoney}
+      shareImage={window.ReactNativeWebView ? shareWithNative : undefined}
       onToneChange={(dark) => sendToNative({ type: "tone", dark })}
       onClose={() => sendToNative({ type: "close" })}
     />
@@ -75,7 +72,6 @@ async function mount() {
   const rootEl = document.getElementById("root");
   const model = window.__WRAPPED_MODEL__;
   if (!rootEl || !model) return;
-  installNativeShareBridge();
 
   const insets = window.__WRAPPED_INSETS__ ?? { top: 0, bottom: 0 };
   const appearance: WrappedAppearance =
@@ -100,7 +96,11 @@ async function mount() {
 
   createRoot(rootEl).render(
     <GTProvider>
-      <MobileWrappedApp model={model} appearance={appearance} />
+      {window.__WRAPPED_VIEW__ === "card" ? (
+        <MobileWrappedCard model={model} initialFrame={appearance} onExport={sendExportedCard} />
+      ) : (
+        <MobileWrappedApp model={model} appearance={appearance} />
+      )}
     </GTProvider>,
   );
 }

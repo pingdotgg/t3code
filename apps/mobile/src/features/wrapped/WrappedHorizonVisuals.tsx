@@ -108,7 +108,12 @@ export function T3HorizonCover({
         </Svg>
 
         <View style={{ paddingHorizontal: 24, opacity: isLight ? 0.24 : 0.32 }}>
-          <Svg width={markW} height={reflH} viewBox="15.5309 37 94.3941 56.96">
+          <Svg
+            width={markW}
+            height={reflH}
+            viewBox="15.5309 37 94.3941 56.96"
+            preserveAspectRatio="none"
+          >
             <Defs>
               <LinearGradient id="t3Refl" x1="0" y1="1" x2="0" y2="0">
                 <Stop

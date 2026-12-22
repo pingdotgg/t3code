@@ -11,6 +11,7 @@ import {
   type EnvironmentWrapped,
   type WrappedMergedSummary,
 } from "@t3tools/shared/wrappedMerge";
+import type { WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import { msg } from "gt-i18n";
 import { Atom } from "effect/reactivity";
 
@@ -51,6 +52,53 @@ export function deduplicateWrappedEnvironments<
 export const wrappedUsageIntro = msg(
   "Allow usage access to see your top models, token counts and estimated costs in Wrapped. Skip to see only the stats already available.",
 );
+
+function escapeInlineScript(value: string): string {
+  return value.replaceAll("</script", "<\\/script").replaceAll("<!--", "<\\!--");
+}
+
+/** The generated Wrapped page as one HTML document, for a mobile app's web view. */
+export function wrappedWebDocument(input: {
+  readonly bundle: {
+    readonly js: string;
+    readonly translations: Readonly<Record<string, string>>;
+  };
+  readonly model: WrappedStoryModel;
+  /** The whole story, or the share card alone. */
+  readonly view: "story" | "card";
+  readonly appearance: "light" | "dark";
+  readonly locale: string;
+  readonly background: string;
+  readonly insets?: { readonly top: number; readonly bottom: number };
+}): string {
+  const globals = {
+    __WRAPPED_VIEW__: input.view,
+    __WRAPPED_MODEL__: input.model,
+    __WRAPPED_INSETS__: input.insets ?? { top: 0, bottom: 0 },
+    __WRAPPED_APPEARANCE__: input.appearance,
+    __WRAPPED_LOCALE__: input.locale,
+  };
+  const translations = input.bundle.translations[input.locale] ?? "{}";
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- page markup, not copy
+  return `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <style>
+    html,body,#root{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${input.background};-webkit-user-select:none;user-select:none}
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    window.onerror=function(m,s,l,c,e){document.body.style.cssText='color:#fff;padding:48px 16px;font:12px monospace;white-space:pre-wrap';document.body.textContent='ERR: '+m+'\\n'+(e&&e.stack||'');};
+    Object.assign(window,${escapeInlineScript(JSON.stringify(globals))},{__WRAPPED_TRANSLATIONS__:${escapeInlineScript(translations)}});
+  </script>
+  <script>${escapeInlineScript(input.bundle.js)}</script>
+</body>
+</html>`;
+}
 
 export interface WrappedPlayback {
   readonly summary: WrappedMergedSummary;

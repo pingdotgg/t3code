@@ -40,6 +40,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { WrappedShareCard } from "./WrappedShareCard.tsx";
 
 const WRAPPED_YEAR = 2026;
 const HOURS_24 = [
@@ -478,11 +479,9 @@ function ModelTimeline({ model }: { readonly model: WrappedStoryModel }) {
 function ChapterContent({
   chapter,
   model,
-  onReplay,
 }: {
   readonly chapter: ChapterSpec;
   readonly model: WrappedStoryModel;
-  readonly onReplay: () => void;
 }) {
   const m = useMessages();
 
@@ -748,140 +747,29 @@ function ChapterContent({
     );
   }
 
-  if (chapter.id === "leverage") {
-    const hasPrs = model.mergedPullRequests > 0;
-    const showActions = !hasPrs && model.toolCalls > 0;
-    const showLines = !hasPrs && !showActions && model.runs === 0;
-    return (
-      <View layout={{ gap: 10, paddingTop: 16, paddingBottom: 16 }}>
-        <Text fontSize={11} fontWeight="semibold" color={chapter.dim}>
-          {m(msg("AGENT LEVERAGE"))}
-        </Text>
-        <Text fontSize={56} fontWeight="bold" color={chapter.ink}>
-          {showLines
-            ? `+${formatCount(model.linesAdded)} / −${formatCount(model.linesDeleted)}`
-            : hasPrs || showActions
-              ? formatCount(model.mergedPullRequests || model.toolCalls)
-              : `${formatCount(model.runs)}×`}
-        </Text>
-        <Text fontSize={18} color={chapter.dim}>
-          {showLines
-            ? m(msg("Lines changed"))
-            : showActions
-              ? m(msg("agent actions executed."))
-              : outputLabel(hasPrs, m)}
-        </Text>
-        <MonthlyChart model={model} />
-      </View>
-    );
-  }
-
-  // Finale Bento Card
-  const topModel = model.horizonModels[0];
-  const heroValue =
-    model.costUsd > 0 ? formatUsdHero(model.costUsd) : formatTokensCompact(model.totalTokens);
-
+  const hasPrs = model.mergedPullRequests > 0;
+  const showActions = !hasPrs && model.toolCalls > 0;
+  const showLines = !hasPrs && !showActions && model.runs === 0;
   return (
-    <View layout={{ gap: 10, paddingTop: 6, paddingBottom: 20 }}>
-      {model.slideIds.includes("value") ? (
-        <View
-          layout={{ padding: 16, gap: 4 }}
-          style={{ background: PALETTE.emerald, cornerRadius: 14 }}
-        >
-          <Text fontSize={10} fontWeight="semibold" color="rgba(246,241,225,0.72)">
-            {model.costUsd > 0 ? m(msg("API-EQUIVALENT VALUE")) : m(msg("TOKENS PROCESSED"))}
-          </Text>
-          <Text fontSize={40} fontWeight="bold" color={PALETTE.paperCream}>
-            {heroValue}
-          </Text>
-          {model.costUsd > 0 && model.cacheSavingsUsd > 0 ? (
-            <Text fontSize={13} fontWeight="semibold" color={PALETTE.mint}>
-              {m(msg`${{ amount: formatUsdCompact(model.cacheSavingsUsd) }} saved`)}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
-
-      <View layout={{ flexDirection: "row", gap: 8 }}>
-        {model.slideIds.includes("fleet") ? (
-          <View
-            layout={{ flex: 1, padding: 14, gap: 4 }}
-            style={{ background: PALETTE.cobalt, cornerRadius: 14 }}
-          >
-            <Text fontSize={32} fontWeight="bold" color="#FFFFFF">
-              {String(Math.max(1, model.peakConcurrentAgents))}
-            </Text>
-            <Text fontSize={12} fontWeight="semibold" color="#FFFFFF">
-              {m(msg("Peak agents"))}
-            </Text>
-          </View>
-        ) : null}
-        {model.slideIds.includes("models") ? (
-          <View
-            layout={{ flex: 1, padding: 14, gap: 4 }}
-            style={{ background: PALETTE.paperCream, cornerRadius: 14 }}
-          >
-            <Text
-              fontSize={20}
-              fontWeight="bold"
-              color={modelColor(topModel?.provider ?? null, 0)}
-              numberOfLines={1}
-            >
-              {topModel?.name ?? model.topModelShort ?? "–"}
-            </Text>
-            <Text fontSize={12} color={PALETTE.paperInk}>
-              {topModel ? m(msg`${{ pct: Math.round(topModel.pct) }}% of prompts`) : ""}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-
-      <View layout={{ flexDirection: "row", gap: 8 }}>
-        {model.slideIds.includes("time") ? (
-          <View
-            layout={{ flex: 1, padding: 14, gap: 4 }}
-            style={{ background: PALETTE.slate, cornerRadius: 14 }}
-          >
-            <Text fontSize={28} fontWeight="bold" color="#FFFFFF">
-              {formatHoursHero(model.activeAgentSeconds)}
-            </Text>
-            <Text fontSize={11} color="rgba(255,255,255,0.72)">
-              {`${formatDurationShort(model.longestTurnSeconds)} solo`}
-            </Text>
-          </View>
-        ) : null}
-        {model.slideIds.includes("rhythm") ? (
-          <View
-            layout={{ flex: 1, padding: 14, gap: 4 }}
-            style={{ background: PALETTE.golden, cornerRadius: 14 }}
-          >
-            <Text fontSize={18} fontWeight="bold" color={PALETTE.espresso} numberOfLines={1}>
-              {timingHeadline(model.timing, m)}
-            </Text>
-            <Text fontSize={12} fontWeight="semibold" color={PALETTE.sunset}>
-              {formatWrappedHour(model.peakHour)}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-
-      <View
-        layout={{ flexDirection: "row", justifyContent: "space-between", padding: 14 }}
-        style={{ background: PALETTE.bone, cornerRadius: 14 }}
-      >
-        {model.prompts > 0 ? (
-          <Text fontSize={22} fontWeight="bold" color={PALETTE.paperInk}>
-            {`${formatCount(model.prompts)} ${m(msg("prompts"))}`}
-          </Text>
-        ) : null}
-        {model.threads > 0 ? (
-          <Text fontSize={22} fontWeight="bold" color={PALETTE.paperInk}>
-            {`${formatCount(model.threads)} ${m(msg("threads"))}`}
-          </Text>
-        ) : null}
-      </View>
-
-      <Button label={m(msg("Replay"))} tone="primary" onPress={onReplay} />
+    <View layout={{ gap: 10, paddingTop: 16, paddingBottom: 16 }}>
+      <Text fontSize={11} fontWeight="semibold" color={chapter.dim}>
+        {m(msg("AGENT LEVERAGE"))}
+      </Text>
+      <Text fontSize={56} fontWeight="bold" color={chapter.ink}>
+        {showLines
+          ? `+${formatCount(model.linesAdded)} / −${formatCount(model.linesDeleted)}`
+          : hasPrs || showActions
+            ? formatCount(model.mergedPullRequests || model.toolCalls)
+            : `${formatCount(model.runs)}×`}
+      </Text>
+      <Text fontSize={18} color={chapter.dim}>
+        {showLines
+          ? m(msg("Lines changed"))
+          : showActions
+            ? m(msg("agent actions executed."))
+            : outputLabel(hasPrs, m)}
+      </Text>
+      <MonthlyChart model={model} />
     </View>
   );
 }
@@ -1144,9 +1032,13 @@ function WrappedLoadedRunner({ live }: { readonly live: ReturnType<typeof useWra
       </View>
 
       <View layout={{ flex: 1 }}>
-        <ScrollPage paddingTop={0} paddingBottom={20}>
-          <ChapterContent chapter={chapter} model={model} onReplay={() => setIndex(0)} />
-        </ScrollPage>
+        {chapter.id === "finale" ? (
+          <WrappedShareCard model={model} appearance={theme.appearance} background={chapter.bg} />
+        ) : (
+          <ScrollPage paddingTop={0} paddingBottom={20}>
+            <ChapterContent chapter={chapter} model={model} />
+          </ScrollPage>
+        )}
       </View>
 
       <View layout={{ flexDirection: "row", justifyContent: "center", gap: 14 }}>

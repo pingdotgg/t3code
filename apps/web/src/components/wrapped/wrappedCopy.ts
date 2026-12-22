@@ -268,6 +268,7 @@ function buildWrappedCopy(gt: GT, locale: string) {
     saveShort: gt({ context: "button, saves the share card" })`Save`,
     savePng: gt`Save PNG`,
     saved: gt`Saved`,
+    share: gt`Share`,
     failed: gt`Failed`,
     cardFrame: gt`Card frame`,
     frameDark: gt({ context: "share card colour" })`Dark`,
