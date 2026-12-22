@@ -1,6 +1,12 @@
 import { Schema } from "effect";
 
-import { EnvironmentId, NonBlankString, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  NonBlankString,
+  PositiveInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import {
   PREVIEW_VIEWPORT_MAX_AREA,
   PreviewRenderedViewportSize,
@@ -826,12 +832,19 @@ export const PreviewAutomationControlReason = Schema.Literals([
 ]);
 export type PreviewAutomationControlReason = typeof PreviewAutomationControlReason.Type;
 
+export const PreviewAutomationTabHolder = Schema.Struct({
+  threadId: ThreadId,
+  count: PositiveInt,
+});
+
 export class PreviewAutomationControlInterruptedError extends Schema.TaggedError<PreviewAutomationControlInterruptedError>()(
   "PreviewAutomationControlInterruptedError",
   {
     ...PreviewAutomationRequestErrorFields,
     ...PreviewAutomationRemoteDiagnosticFields,
     reason: Schema.optional(PreviewAutomationControlReason),
+    tabHolders: Schema.optional(Schema.Array(PreviewAutomationTabHolder)),
+    remainingTabHolderThreads: Schema.optional(PositiveInt),
   },
 ) {
   override get message(): string {
@@ -845,8 +858,19 @@ export class PreviewAutomationControlInterruptedError extends Schema.TaggedError
       return "Multiple browser tabs belong to this session. Pass a tabId from preview_open or from the tabs listed by preview_status.";
     if (this.reason === "dialogPending")
       return "A browser dialog is pending. Read preview_status and resolve it with preview_dialog.";
-    if (this.reason === "tabLimit")
+    if (this.reason === "tabLimit") {
+      if (this.tabHolders !== undefined && this.tabHolders.length > 0) {
+        const holders = this.tabHolders
+          .map(({ threadId, count }) => `${threadId} (${count})`)
+          .join(", ");
+        const more =
+          this.remainingTabHolderThreads === undefined
+            ? ""
+            : `, and ${this.remainingTabHolderThreads} more`;
+        return `Too many server browser tabs are open across threads (${holders}${more}). Close tabs in those threads or archive unused threads, or close one with t3_preview_close.`;
+      }
       return "Too many server browser tabs are open. Close one with t3_preview_close, or reuse a tabId from preview_status tabs.";
+    }
     if (this.reason === "closed") return "This browser tab is closed. Call preview_open.";
     if (this.reason === "interrupted")
       return "Browser control changed. Take a fresh snapshot before trying again.";

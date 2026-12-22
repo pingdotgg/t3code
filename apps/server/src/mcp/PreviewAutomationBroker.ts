@@ -1,8 +1,10 @@
 import {
+  PositiveInt,
   PREVIEW_AUTOMATION_V1_OPERATIONS,
   PreviewAutomationClientDisconnectedError,
   PreviewAutomationControlInterruptedError,
   PreviewAutomationControlReason,
+  PreviewAutomationTabHolder,
   PreviewAutomationExecutionError,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   PreviewAutomationInvalidSelectorError,
@@ -168,7 +170,16 @@ const hostAssignmentKey = (scope: McpInvocationContext.McpThreadInvocationScope)
   `${scope.environmentId}\u0000${scope.thread.providerSessionId}\u0000${scope.thread.threadId}`;
 
 const isPreviewTabId = Schema.is(PreviewTabId);
-const decodeControlReason = Schema.decodeUnknownOption(PreviewAutomationControlReason);
+const decodeControlDetail = Schema.decodeUnknownOption(
+  Schema.Union([
+    PreviewAutomationControlReason,
+    Schema.Struct({
+      reason: PreviewAutomationControlReason,
+      tabHolders: Schema.optional(Schema.Array(PreviewAutomationTabHolder)),
+      remainingTabHolderThreads: Schema.optional(PositiveInt),
+    }),
+  ]),
+);
 
 const readResultTabId = (result: unknown): PreviewTabId | null | undefined => {
   if (typeof result !== "object" || result === null || !("tabId" in result)) return undefined;
@@ -287,11 +298,21 @@ const classifyResponseError = (
       });
     }
     case "PreviewAutomationControlInterruptedError": {
-      const reason = decodeControlReason(error.detail);
+      const detail = Option.getOrUndefined(decodeControlDetail(error.detail));
+      const reason = typeof detail === "string" ? detail : detail?.reason;
+      // Only the server browser counts tabs across threads; ignore holder lists from other clients.
+      const holders =
+        typeof detail === "object" && context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
+          ? detail
+          : undefined;
       return new PreviewAutomationControlInterruptedError({
         ...context,
         ...remoteDiagnostics,
-        ...(Option.isSome(reason) ? { reason: reason.value } : {}),
+        ...(reason === undefined ? {} : { reason }),
+        ...(holders?.tabHolders === undefined ? {} : { tabHolders: holders.tabHolders }),
+        ...(holders?.remainingTabHolderThreads === undefined
+          ? {}
+          : { remainingTabHolderThreads: holders.remainingTabHolderThreads }),
       });
     }
     case "PreviewAutomationInvalidSelectorError": {

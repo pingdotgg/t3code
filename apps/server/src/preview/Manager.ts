@@ -418,38 +418,46 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             (entry): entry is PreviewSessionState => entry !== undefined,
           )
         : sessionsForThread(current, input.threadId);
-      yield* Effect.forEach(
-        [...beforeClose],
-        (handler) => handler(targets.map((target) => target.snapshot)),
-        { discard: true },
-      );
-      const createdAt = yield* currentIsoTimestamp;
-      yield* SynchronizedRef.modifyEffect(stateRef, (state) => {
-        const eventsToEmit: PreviewEvent[] = [];
-        const sessions = new Map(state.sessions);
-        let revision = state.revision;
-        for (const target of targets) {
-          if (!sessions.delete(compositeKey(target.threadId, target.tabId))) continue;
-          revision += 1;
-          eventsToEmit.push({
-            type: "closed",
-            threadId: target.threadId,
-            tabId: target.tabId,
-            createdAt,
-            serverEpoch,
-            revision,
+      if (targets.length === 0) return;
+      // Once beforeClose starts tearing down tab control, finish removing the sessions and
+      // publishing `closed` even if the caller (e.g. archive cleanup cancelled by unarchive)
+      // is interrupted during unload.
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          yield* Effect.forEach(
+            [...beforeClose],
+            (handler) => handler(targets.map((target) => target.snapshot)),
+            { discard: true },
+          );
+          const createdAt = yield* currentIsoTimestamp;
+          yield* SynchronizedRef.modifyEffect(stateRef, (state) => {
+            const eventsToEmit: PreviewEvent[] = [];
+            const sessions = new Map(state.sessions);
+            let revision = state.revision;
+            for (const target of targets) {
+              if (!sessions.delete(compositeKey(target.threadId, target.tabId))) continue;
+              revision += 1;
+              eventsToEmit.push({
+                type: "closed",
+                threadId: target.threadId,
+                tabId: target.tabId,
+                createdAt,
+                serverEpoch,
+                revision,
+              });
+            }
+            if (eventsToEmit.length === 0) {
+              return Effect.succeed([undefined, state] as const);
+            }
+            return Effect.as(
+              Effect.forEach(eventsToEmit, (event) => PubSub.publish(eventsPubSub, event), {
+                discard: true,
+              }),
+              [undefined, { sessions, revision }] as const,
+            );
           });
-        }
-        if (eventsToEmit.length === 0) {
-          return Effect.succeed([undefined, state] as const);
-        }
-        return Effect.as(
-          Effect.forEach(eventsToEmit, (event) => PubSub.publish(eventsPubSub, event), {
-            discard: true,
-          }),
-          [undefined, { sessions, revision }] as const,
-        );
-      });
+        }),
+      );
     },
   );
 

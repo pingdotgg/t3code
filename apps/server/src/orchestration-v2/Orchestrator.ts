@@ -7051,6 +7051,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           request: { type: "terminal.cleanup" },
         } satisfies PendingOrchestrationEffectV2,
+        {
+          id: `effect:${command.commandId}:preview.cleanup`,
+          commandId: command.commandId,
+          threadId: command.threadId,
+          request: { type: "preview.cleanup" },
+        } satisfies PendingOrchestrationEffectV2,
       ]);
     }
   });
@@ -18882,6 +18888,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.unarchive": {
         const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
+        const restoredThreadIds: Array<ThreadId> =
+          command.type === "thread.unarchive" ? [command.threadId] : [];
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
         for (const threadId of cascadeIds) {
           const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
@@ -18893,6 +18901,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 DateTime.toEpochMillis(sideChatArchivedAt) >=
                   DateTime.toEpochMillis(parentArchivedAt);
           if (!follows) continue;
+          if (command.type === "thread.unarchive") restoredThreadIds.push(threadId);
           yield* dispatchThreadMutation(
             {
               ...command,
@@ -18904,6 +18913,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             // A busy side chat stays active without blocking its parent's archive.
             "side-chat",
           );
+        }
+        if (restoredThreadIds.length > 0) {
+          cancelUnsettledEffects = {
+            threadIds: restoredThreadIds,
+            effectTypes: ["preview.cleanup"],
+            reason: "Thread unarchived.",
+          };
         }
         break;
       }

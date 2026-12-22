@@ -2,7 +2,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { type PreviewEvent, ThreadId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import { expect } from "vite-plus/test";
@@ -228,5 +230,40 @@ it.layer(layer)("PreviewManager", (it) => {
       const list = yield* manager.list({ threadId });
       expect(list.sessions.map((s) => s.tabId)).toEqual([b.tabId]);
     }),
+  );
+
+  it.effect("close finishes removing sessions when interrupted during beforeClose", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const threadId = freshThreadId();
+        const manager = yield* PreviewManager.PreviewManager;
+        const opened = yield* manager.open({ threadId, url: "http://localhost:5173" });
+        const collector = yield* collectEvents;
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+
+        yield* manager.registerBeforeClose(() =>
+          Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        );
+
+        const closing = yield* Effect.forkChild(manager.close({ threadId }));
+        yield* Deferred.await(started);
+
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(closing), {
+          startImmediately: true,
+        });
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(interrupting);
+
+        expect((yield* manager.list({ threadId })).sessions).toEqual([]);
+        const events = yield* collector.drain;
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({
+          type: "closed",
+          threadId,
+          tabId: opened.tabId,
+        });
+      }),
+    ),
   );
 });

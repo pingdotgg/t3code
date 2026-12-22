@@ -637,7 +637,7 @@ const make = Effect.gen(function* () {
   const tabs = new Map<string, ServerTab>();
   const pendingTabs = new Map<
     string,
-    { readonly agentId: string | null; promise?: Promise<ServerTab> }
+    { readonly threadId: ThreadId; readonly agentId: string | null; promise?: Promise<ServerTab> }
   >();
 
   const closedPendingTabs = new Set<string>();
@@ -725,7 +725,11 @@ const make = Effect.gen(function* () {
       closedPendingTabs.delete(key);
     });
     // Reserved before the dead page leaves, so a lookup in between waits for its replacement.
-    pendingTabs.set(key, { agentId: tab.control.agentId, promise: reopening });
+    pendingTabs.set(key, {
+      threadId: tab.threadId,
+      agentId: tab.control.agentId,
+      promise: reopening,
+    });
     await reopening.catch(constVoid);
   };
 
@@ -1970,7 +1974,11 @@ const make = Effect.gen(function* () {
         pendingTabs.delete(key);
         closedPendingTabs.delete(key);
       });
-    pendingTabs.set(key, { agentId: snapshot.automationOwner ?? null, promise: opening });
+    pendingTabs.set(key, {
+      threadId: ThreadId.make(snapshot.threadId),
+      agentId: snapshot.automationOwner ?? null,
+      promise: opening,
+    });
     return opening;
   };
 
@@ -1998,12 +2006,38 @@ const make = Effect.gen(function* () {
   const atTabLimit = (agentSessionId: string) =>
     serverAtTabLimit() || agentAtTabLimit(agentSessionId);
 
+  const MAX_TAB_LIMIT_HOLDERS = 8;
+  const serverTabHolders = () => {
+    const counts = new Map<ThreadId, number>();
+    for (const tab of tabs.values()) {
+      counts.set(tab.threadId, (counts.get(tab.threadId) ?? 0) + 1);
+    }
+    for (const pending of openingReservations()) {
+      counts.set(pending.threadId, (counts.get(pending.threadId) ?? 0) + 1);
+    }
+    const sorted = [...counts.entries()].toSorted(
+      (left, right) => right[1] - left[1] || left[0].localeCompare(right[0]),
+    );
+    const tabHolders = sorted
+      .slice(0, MAX_TAB_LIMIT_HOLDERS)
+      .map(([threadId, count]) => ({ threadId, count }));
+    const remainingTabHolderThreads = Math.max(0, sorted.length - MAX_TAB_LIMIT_HOLDERS);
+    return {
+      ...(tabHolders.length === 0 ? {} : { tabHolders }),
+      ...(remainingTabHolderThreads > 0 ? { remainingTabHolderThreads } : {}),
+    };
+  };
+
   const assertTabCapacity = (agentSessionId: string) => {
-    if (atTabLimit(agentSessionId))
+    if (atTabLimit(agentSessionId)) {
+      const holders =
+        serverAtTabLimit() && !agentAtTabLimit(agentSessionId) ? serverTabHolders() : {};
       throw new BrowserControlInterrupted({
         message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). Close one with t3_preview_close or reuse one from preview_status tabs.`,
         reason: "tabLimit",
+        ...holders,
       });
+    }
   };
 
   // The desktop draws its tabs in its own webview, so they never get a streamed viewer.
@@ -2047,7 +2081,7 @@ const make = Effect.gen(function* () {
     options: { readonly reclaimIdleSlot?: boolean } = {},
   ) {
     let key: string = NodeCrypto.randomUUID();
-    const reservation = { agentId: input.automationOwner ?? null };
+    const reservation = { threadId: input.threadId, agentId: input.automationOwner ?? null };
     return yield* Effect.acquireUseRelease(
       Effect.tryPromise({
         try: async () => {
