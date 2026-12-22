@@ -2,6 +2,7 @@ import {
   AuthProvidersManageScope,
   type EnvironmentId,
   isManagedDriverAllowed,
+  isProviderAvailable,
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -285,7 +286,8 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
               {message}
             </SharedTooltipTrigger>
             <div className="flex flex-wrap items-center justify-end gap-3">
-              {onOpenProviderSetup && hasProviderSetup(status) ? (
+              {/* Setup cannot start a provider the server could not load. */}
+              {onOpenProviderSetup && isProviderAvailable(status) && hasProviderSetup(status) ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
                   <T>Open provider setup</T>
                 </InlineButton>

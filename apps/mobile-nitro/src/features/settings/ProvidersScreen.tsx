@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { partitionProviderAccounts } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -55,9 +56,7 @@ export function ProvidersScreen() {
         <EnvironmentProviders
           key={target.environmentId}
           target={target}
-          providers={(providersByEnvironment.get(target.environmentId) ?? []).filter((provider) =>
-            isManagedDriverAllowed(target.serverConfig.managedPolicy, provider.driver),
-          )}
+          providers={providersByEnvironment.get(target.environmentId) ?? []}
         />
       ))}
     </SettingsPage>
@@ -76,9 +75,14 @@ function EnvironmentProviders(props: {
 }) {
   const m = useMessages();
   const canManage = useEnvironmentScope(props.target.environmentId, AuthProvidersManageScope);
-  const accounts = props.providers.filter(canManageProvider);
+  // The managed policy's other providers cannot run or sign in, so only a failed one is listed.
+  const { manageable, failed } = partitionProviderAccounts(
+    props.providers,
+    props.target.serverConfig.managedPolicy,
+  );
+  const accounts = manageable.filter(canManageProvider);
   // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
-  const claudeAccounts = props.providers.filter(
+  const claudeAccounts = manageable.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
   const canAddClaude = isManagedDriverAllowed(
@@ -109,7 +113,7 @@ function EnvironmentProviders(props: {
           provider={provider}
         />
       ))}
-      {accounts.length === 0 && claudeAccounts.length === 0 ? (
+      {accounts.length === 0 && claudeAccounts.length === 0 && failed.length === 0 ? (
         <TextBlock
           lines={[m(msg("Configure a provider with in-app sign-in in web or desktop Settings."))]}
         />
@@ -117,8 +121,33 @@ function EnvironmentProviders(props: {
       {claudeAccounts.map((provider) => (
         <ClaudeAccount key={provider.instanceId} environment={props.target} provider={provider} />
       ))}
+      {failed.map((provider) => (
+        <FailedProviderAccount key={provider.instanceId} provider={provider} />
+      ))}
       {canAddClaude ? <AddClaudeAccount key="add-claude" environment={props.target} /> : null}
     </GroupedSection>
+  );
+}
+
+/** A provider that is on but could not start: the server's reason, and nothing to act on. */
+function FailedProviderAccount(props: { readonly provider: ServerProvider }) {
+  const { provider } = props;
+  const m = useMessages();
+  const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+  const name = provider.displayName ?? providerName;
+  const status = m(msg({ context: "provider status" })`Unavailable`);
+  return (
+    <ProviderAccountSummary
+      provider={provider}
+      name={name}
+      status={[
+        name === providerName ? status : [providerName, status].join(" · "),
+        provider.unavailableReason,
+      ]
+        .filter(Boolean)
+        .join("\n")}
+      email={undefined}
+    />
   );
 }
 

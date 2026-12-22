@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isProviderStartFailed } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useMessages, useGT } from "gt-react-native";
 import type { MenuAction } from "@react-native-menu/menu";
 import {
@@ -80,15 +81,18 @@ export function ClaudeAccount({
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
+  const startFailed = isProviderStartFailed(provider);
   const status = !provider.enabled
     ? gt`Turned off`
-    : provider.auth.status === "authenticated"
-      ? gt`Signed in`
-      : provider.auth.status === "unauthenticated"
-        ? gt`Not signed in`
-        : !provider.installed
-          ? gt`Not installed`
-          : null;
+    : startFailed
+      ? gt({ context: "provider status" })`Unavailable`
+      : provider.auth.status === "authenticated"
+        ? gt`Signed in`
+        : provider.auth.status === "unauthenticated"
+          ? gt`Not signed in`
+          : !provider.installed
+            ? gt`Not installed`
+            : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
@@ -169,6 +173,10 @@ export function ClaudeAccount({
       ) : error ? (
         <Text accessibilityRole="alert" className="px-4 pb-3 text-danger-foreground">
           {error}
+        </Text>
+      ) : startFailed && provider.unavailableReason ? (
+        <Text selectable textRole="footnote" className="px-4 pb-3 text-foreground-muted">
+          {provider.unavailableReason}
         </Text>
       ) : null}
     </View>

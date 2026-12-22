@@ -13,6 +13,8 @@ export interface UnavailableProviderSnapshotInput {
   readonly instanceId: ProviderInstanceId;
   readonly displayName?: string | undefined;
   readonly accentColor?: string | undefined;
+  /** Whether the instance is switched on. Only one that is off reads as disabled. */
+  readonly enabled: boolean;
   readonly reason: string;
   readonly checkedAt?: string;
 }
@@ -28,7 +30,7 @@ export const buildUnavailableProviderSnapshot = Effect.fn(
   // No driver ran, so its setup capabilities are still unknown.
   const { setup: _setup, ...base } = buildServerProvider({
     presentation: { displayName },
-    enabled: false,
+    enabled: input.enabled,
     checkedAt,
     models: [],
     skills: [],

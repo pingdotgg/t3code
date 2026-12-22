@@ -6,6 +6,7 @@ import {
   type ProviderInstanceConfigMap,
   type ProviderInstanceEnvironment,
   type ProviderDriverKind,
+  resolveProviderInstanceEnabled,
   type ResolvedProviderInstanceEnvironment,
   type SecretReference,
   secretReferencesInSettings,
@@ -318,6 +319,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        enabled: resolveProviderInstanceEnabled(entry),
         reason: blocked,
       }),
     };
@@ -331,6 +333,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName ?? PROVIDER_DISPLAY_NAMES[entry.driver],
         accentColor: entry.accentColor,
+        enabled: resolveProviderInstanceEnabled(entry),
         reason:
           entry.driver === "grok"
             ? "The legacy Grok Build ACP integration was retired. You can read existing threads and start new work with Grok Build."
@@ -356,6 +359,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        enabled: resolveProviderInstanceEnabled(entry),
         reason: `Invalid config for instance '${rawInstanceId}': ${detail}`,
       }),
     };
@@ -371,6 +375,8 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        // Still starting, not failed: an error here would flash in every client.
+        enabled: false,
         reason: "Reading secrets…",
       }),
     };
@@ -394,6 +400,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        enabled,
         reason: `Could not read ${unreadable.join(", ")} from its secret provider. Unlock it, then refresh.`,
       }),
     };
@@ -431,6 +438,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        enabled,
         reason: `Driver '${entry.driver}' failed to create instance: ${createResult.failure.detail}`,
       }),
     };

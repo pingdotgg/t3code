@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { partitionProviderAccounts } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useMessages, T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -75,7 +76,7 @@ export function SettingsProviderAccountsRouteScreen() {
               ) : (
                 <EnvironmentProviders
                   environment={environment}
-                  providers={managedProviders(environment, providersByEnvironment)}
+                  providers={providersByEnvironment.get(environment.environmentId) ?? []}
                 />
               )}
             </SettingsSection>
@@ -93,9 +94,14 @@ function EnvironmentProviders({
   readonly environment: SettingsTarget;
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
-  const accounts = providers.filter(canManageProvider);
+  // The managed policy's other providers cannot run or sign in, so only a failed one is listed.
+  const { manageable, failed } = partitionProviderAccounts(
+    providers,
+    environment.serverConfig.managedPolicy,
+  );
+  const accounts = manageable.filter(canManageProvider);
   // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
-  const claudeAccounts = providers.filter(
+  const claudeAccounts = manageable.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
   const canAddClaude = isManagedDriverAllowed(
@@ -112,7 +118,7 @@ function EnvironmentProviders({
           divider={index > 0}
         />
       ))}
-      {accounts.length === 0 && claudeAccounts.length === 0 ? (
+      {accounts.length === 0 && claudeAccounts.length === 0 && failed.length === 0 ? (
         <Text className="p-4 text-foreground-muted">
           <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
         </Text>
@@ -125,18 +131,49 @@ function EnvironmentProviders({
           divider={accounts.length + index > 0}
         />
       ))}
+      {failed.map((provider, index) => (
+        <FailedProviderAccount
+          key={provider.instanceId}
+          provider={provider}
+          divider={accounts.length + claudeAccounts.length + index > 0}
+        />
+      ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
     </>
   );
 }
 
-/** Providers the environment's managed policy allows; the rest cannot run or sign in. */
-function managedProviders(
-  environment: SettingsTarget,
-  providersByEnvironment: ReadonlyMap<string, ReadonlyArray<ServerProvider>>,
-) {
-  return (providersByEnvironment.get(environment.environmentId) ?? []).filter((provider) =>
-    isManagedDriverAllowed(environment.serverConfig.managedPolicy, provider.driver),
+/** A provider that is on but could not start: the server's reason, and nothing to act on. */
+function FailedProviderAccount({
+  provider,
+  divider,
+}: {
+  readonly provider: ServerProvider;
+  readonly divider: boolean;
+}) {
+  const gt = useGT();
+  const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+  const name = provider.displayName ?? providerName;
+  const status = gt({ context: "provider status" })`Unavailable`;
+  return (
+    <View className={divider ? "border-t border-border-subtle" : undefined}>
+      <View className="min-h-16 flex-row items-center gap-3 px-4 py-3">
+        <ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={22} />
+        <View className="min-w-0 shrink grow gap-0.5">
+          <Text textRole="body" className="text-foreground" numberOfLines={1}>
+            {name}
+          </Text>
+          <Text textRole="footnote" className="text-foreground-muted">
+            {name === providerName ? status : [providerName, status].join(" · ")}
+          </Text>
+          {provider.unavailableReason ? (
+            <Text selectable textRole="footnote" className="text-foreground-muted">
+              {provider.unavailableReason}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+    </View>
   );
 }
 

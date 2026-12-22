@@ -137,6 +137,8 @@ function shouldOfferModelPickerSetup(
 ): boolean {
   return (
     entry.enabled &&
+    // Setup cannot start a provider the server could not load.
+    entry.isAvailable &&
     entry.status !== "disabled" &&
     hasProviderSetup(entry.snapshot) &&
     (!isProviderInstancePickerReady(entry) ||

@@ -1,7 +1,9 @@
 import {
   defaultInstanceIdForDriver,
+  isManagedDriverAllowed,
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
+  type ServerConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { graphemeCutIndex } from "@t3tools/shared/String";
@@ -223,4 +225,32 @@ export function isProviderSnapshotPickerReady(snapshot: ProviderReadinessSnapsho
     snapshot.auth.status === "authenticated" &&
     snapshot.models.length > 0
   );
+}
+
+/** Switched on, but the server could not start it. Its `unavailableReason` says why. */
+export const isProviderStartFailed = (
+  provider: Pick<ServerProvider, "enabled" | "availability">,
+): boolean => provider.enabled && provider.availability === "unavailable";
+
+/**
+ * Splits an environment's providers for a Providers screen. `manageable` are the ones the managed
+ * policy allows. `failed` could not start, a blocked driver included, and are listed with their
+ * reason and no actions. An allowed Claude account stays manageable: its own row can change the
+ * config folder or remove it.
+ */
+export function partitionProviderAccounts(
+  providers: ReadonlyArray<ServerProvider>,
+  managedPolicy: ServerConfig["managedPolicy"],
+) {
+  const manageable: Array<ServerProvider> = [];
+  const failed: Array<ServerProvider> = [];
+  for (const provider of providers) {
+    const allowed = isManagedDriverAllowed(managedPolicy, provider.driver);
+    if (isProviderStartFailed(provider) && !(allowed && provider.driver === "claudeAgent")) {
+      failed.push(provider);
+    } else if (allowed) {
+      manageable.push(provider);
+    }
+  }
+  return { manageable, failed };
 }

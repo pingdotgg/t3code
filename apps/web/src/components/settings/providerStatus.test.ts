@@ -31,6 +31,24 @@ describe("getProviderSummary", () => {
     });
   });
 
+  it("gives the reason an enabled provider failed to start, not a missing CLI", () => {
+    expect(
+      getProviderSummary({
+        ...provider,
+        installed: false,
+        version: null,
+        status: "error",
+        auth: { status: "unknown" },
+        availability: "unavailable",
+        unavailableReason: "Driver 'codex' failed to create instance: shadow home conflict.",
+        message: "Driver 'codex' failed to create instance: shadow home conflict.",
+      }),
+    ).toEqual({
+      headline: "Unavailable",
+      detail: "Driver 'codex' failed to create instance: shadow home conflict.",
+    });
+  });
+
   it("keeps authentication failures actionable when their provider status is error", () => {
     expect(
       getProviderSummary({

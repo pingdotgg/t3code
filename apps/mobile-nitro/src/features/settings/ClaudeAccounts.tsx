@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isProviderStartFailed } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -76,15 +77,18 @@ export function ClaudeAccount(props: {
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
+  const startFailed = isProviderStartFailed(provider);
   const status = !provider.enabled
     ? m(msg("Turned off"))
-    : provider.auth.status === "authenticated"
-      ? m(msg("Signed in"))
-      : provider.auth.status === "unauthenticated"
-        ? m(msg("Not signed in"))
-        : !provider.installed
-          ? m(msg("Not installed"))
-          : null;
+    : startFailed
+      ? m(msg({ context: "provider status" })`Unavailable`)
+      : provider.auth.status === "authenticated"
+        ? m(msg("Signed in"))
+        : provider.auth.status === "unauthenticated"
+          ? m(msg("Not signed in"))
+          : !provider.installed
+            ? m(msg("Not installed"))
+            : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
@@ -174,6 +178,16 @@ export function ClaudeAccount(props: {
           layout={{ paddingLeft: 18, paddingRight: 18, paddingBottom: 12 }}
         >
           {error}
+        </Text>
+      ) : startFailed && provider.unavailableReason ? (
+        <Text
+          fontSize={14}
+          color={theme.secondary}
+          numberOfLines={0}
+          lineHeight={19}
+          layout={{ paddingLeft: 18, paddingRight: 18, paddingBottom: 12 }}
+        >
+          {provider.unavailableReason}
         </Text>
       ) : null}
     </View>

@@ -25,6 +25,7 @@ import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   type EnvironmentId,
+  isProviderAvailable,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -453,7 +454,9 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
           const name = provider.displayName ?? provider.driver;
           const installed = provider.installed
             ? (provider.version ?? m(msg("Version unknown")))
-            : m(msg("Not installed"));
+            : isProviderAvailable(provider)
+              ? m(msg("Not installed"))
+              : m(msg({ context: "provider status" })`Unavailable`);
           const latest = provider.versionAdvisory?.latestVersion;
           const update = provider.updateState;
           const providerUpdating = updatingProviders.has(provider.instanceId);
