@@ -261,21 +261,24 @@ function WorkspaceColumns(
   const compose = useWorkspaceCompose();
   // Animating a detail change during prewarm can leave the columns at their pre-rotation size.
   // The page a tab opens with should also appear in place on first selection.
-  const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const tabActivity = use(NativeWorkspaceTabActivityContext);
+  const headerOnly = tabActivity?.headerOnly === true;
   const [shownPages, setShownPages] = useState({ headerOnly, keys: new Set<string>() });
   if (shownPages.headerOnly !== headerOnly)
     setShownPages({
       headerOnly,
       keys: headerOnly ? new Set() : new Set(props.detail.map((route) => route.key)),
     });
-  const activeDetailKey = props.detail.at(-1)?.key;
   const inspector = use(NativeWorkspaceInspectorContext);
-  // Each retained tab has its own split. Updating a hidden tab's inspector can leave that column open.
-  const ownsInspector = activeDetailKey !== undefined && activeDetailKey === inspector.routeKey;
-  const showInspector = ownsInspector && inspector.visible;
+  // Every retained tab has its own split, and a column opened in a hidden one can stay open. Match
+  // any page of this tab, not just the top one: a pushed page registers its inspector only after it
+  // mounts, and the panes under it keep their state.
+  const ownsInspector = props.detail.some((route) => route.key === inspector.routeKey);
+  const showInspector = tabActivity?.active === true && ownsInspector && inspector.visible;
   const hideInspector = () => {
     if (showInspector) toggleAuxiliaryPane();
   };
+  const activeDetailKey = props.detail.at(-1)?.key;
   const compactColumn = activeDetailKey ? "secondary" : "primary";
   const hostRef = useRef<SplitHostCommands>(null);
   const { followAppearance, onCollapse, onExpand } = useCollapsedSplitColumn({
