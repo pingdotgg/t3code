@@ -1120,22 +1120,28 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
-    let closeConfirmed = false;
+    let closeCheck: "none" | "pending" | "passed" = "none";
     window.on("close", (event) => {
       runFork(flushBoundsPersist);
       if (
         environment.platform === "darwin" ||
-        closeConfirmed ||
+        closeCheck === "passed" ||
         Ref.getUnsafe(desktopState.quitting)
       )
         return;
       // Closing the last window quits here. Ask first, while Cancel can still keep the window.
       event.preventDefault();
-      if (Ref.getUnsafe(desktopState.askingToQuit)) return;
+      // A second quit request stops the agents. A double-click must not count as one.
+      if (closeCheck === "pending" || Ref.getUnsafe(desktopState.askingToQuit)) return;
+      closeCheck = "pending";
       void runPromise(
         Effect.gen(function* () {
-          if ((yield* workingAgents) > 0) return yield* electronApp.quit;
-          closeConfirmed = true;
+          if ((yield* workingAgents) > 0) {
+            yield* electronApp.quit;
+            closeCheck = "none";
+            return;
+          }
+          closeCheck = "passed";
           if (!window.isDestroyed()) window.close();
         }),
       );

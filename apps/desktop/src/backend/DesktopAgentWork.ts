@@ -6,8 +6,8 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import type { AgentWork } from "../app/DesktopState.ts";
 import type { DesktopBackendInstance } from "./DesktopBackendManager.ts";
 
-// A quit waits for this answer, so a stuck backend must not hold it for long.
-const ANSWER_TIMEOUT = "2 seconds";
+// A quit waits for this answer. Too short, and a busy backend's agents are stopped without asking.
+const ANSWER_TIMEOUT = "5 seconds";
 
 /** Asks every local backend, WSL included, for the agents a quit would stop. */
 export const readAgentWork = Effect.fn("desktop.readAgentWork")(function* (

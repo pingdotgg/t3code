@@ -124,6 +124,8 @@ interface QuitState {
 const AGENT_WORK_INTERVAL = Duration.seconds(5);
 // A delegated agent's result starts its parent again a moment later, so one idle answer is not the end.
 const IDLE_ANSWERS_BEFORE_QUIT = 2;
+// A backend that restarts resumes its threads. One silent for five minutes is not coming back.
+const MISSED_ANSWERS_BEFORE_IDLE = 60;
 
 // Longer than a backend's stop budget (SIGTERM, 5s grace, SIGKILL, 1s wait),
 // so a double Cmd-Q at the start of a normal quit cannot cut the backend stop
@@ -171,12 +173,17 @@ const waitForAgents = Effect.fn("desktop.lifecycle.waitForAgents")(function* (
 ) {
   const state = yield* DesktopState.DesktopState;
   let idleAnswers = 0;
+  let missedAnswers = 0;
   while (true) {
     yield* Effect.sleep(AGENT_WORK_INTERVAL);
     const { working, needsInput, complete } = yield* readAgentWork;
     if (working > 0) setAgents(working);
-    // A backend that restarts resumes its threads. An update stops the backends and owns the exit.
-    const idle = working === 0 && complete && !(yield* Ref.get(state.quitting));
+    missedAnswers = complete ? 0 : missedAnswers + 1;
+    const idle =
+      working === 0 &&
+      (complete || missedAnswers >= MISSED_ANSWERS_BEFORE_IDLE) &&
+      // An update stops the backends and owns the exit.
+      !(yield* Ref.get(state.quitting));
     idleAnswers = idle ? idleAnswers + 1 : 0;
     if (idleAnswers === IDLE_ANSWERS_BEFORE_QUIT) return needsInput;
   }
