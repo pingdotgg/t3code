@@ -437,6 +437,59 @@ it.effect("send answers the question a thread waits on instead of queuing behind
   ),
 );
 
+it.effect("send --fresh starts a new provider session with the message", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-send-fresh-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const sends: Array<unknown> = [];
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "send",
+      threadId,
+      "Start over",
+      "--fresh",
+      "--base-dir",
+      baseDir,
+    ]).pipe(
+      provideToolSession((tool, args) => {
+        if (tool === "t3_pending_request")
+          return Effect.succeed({ structuredContent: { requestIds: [] } });
+        if (tool !== "t3_thread_send") return Effect.die(`unexpected ${tool} call`);
+        sends.push(args);
+        return Effect.succeed({
+          structuredContent: {
+            threadId,
+            messageId: "message-1",
+            runId,
+            status: "starting",
+            delivery: "started",
+          },
+        });
+      }),
+    );
+    assert.deepStrictEqual(sends, [
+      { threadId, message: "Start over", mode: "queue", freshContext: true },
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect("list resolves external tracked folders without overriding registered projects", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
