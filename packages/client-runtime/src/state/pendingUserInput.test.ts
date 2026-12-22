@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPendingUserInputAnswers,
+  formatUnsentPendingUserInputAnswer,
   isPendingUserInputOptionSelected,
   resolvePendingUserInputAnswer,
   setPendingUserInputCustomAnswer,
@@ -102,6 +103,19 @@ describe("setPendingUserInputCustomAnswer", () => {
         result: { selectedOptionValues: ["second"], customAnswer: "stale draft" },
       }),
     ).toEqual({ result: "second" });
+  });
+
+  it("captures the question text so a rescued answer keeps its question", () => {
+    const draft = setPendingUserInputCustomAnswer(singleSelectQuestion, undefined, "  Node.js  ");
+    expect(draft).toEqual({
+      customAnswer: "  Node.js  ",
+      questionText: "What should the plan target first?",
+    });
+    expect(formatUnsentPendingUserInputAnswer(draft)).toBe(
+      "What should the plan target first?\nNode.js",
+    );
+    expect(formatUnsentPendingUserInputAnswer({ customAnswer: "Node.js" })).toBe("Node.js");
+    expect(formatUnsentPendingUserInputAnswer({ customAnswer: "  " })).toBeNull();
   });
 });
 

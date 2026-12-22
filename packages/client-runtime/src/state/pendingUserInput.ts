@@ -1,6 +1,7 @@
 /** The question fields answer handling reads. Web and mobile question types both fit it. */
 export interface PendingUserInputQuestion {
   readonly id: string;
+  readonly question?: string | undefined;
   readonly options: ReadonlyArray<{ readonly label: string; readonly value?: string | undefined }>;
   readonly multiSelect?: boolean | undefined;
   readonly minSelections?: number | undefined;
@@ -12,6 +13,9 @@ export interface PendingUserInputQuestion {
 export interface PendingUserInputDraftAnswer {
   readonly selectedOptionValues?: ReadonlyArray<string>;
   readonly customAnswer?: string;
+  /** The question this draft answers, kept so an unsent answer rescued into the
+   * thread draft still says which question it belongs to. */
+  readonly questionText?: string;
   readonly attachmentCount?: number;
   readonly attachmentsBlocked?: boolean;
 }
@@ -98,6 +102,20 @@ export function resolvePendingUserInputAnswer(
   return selectedOptionValues[0] ?? fallback;
 }
 
+/**
+ * An unsent draft answer as rescued into the thread draft: under its question when
+ * the question text was captured, so several answers keep their mapping. Null while
+ * the draft holds no text.
+ */
+export function formatUnsentPendingUserInputAnswer(
+  draft: PendingUserInputDraftAnswer | undefined,
+): string | null {
+  const answer = normalizeDraftAnswer(draft?.customAnswer);
+  if (answer === null) return null;
+  const questionText = draft?.questionText?.trim();
+  return questionText ? `${questionText}\n${answer}` : answer;
+}
+
 export function setPendingUserInputCustomAnswer(
   question: PendingUserInputQuestion,
   draft: PendingUserInputDraftAnswer | undefined,
@@ -111,8 +129,10 @@ export function setPendingUserInputCustomAnswer(
     question.initialAnswer !== undefined || customAnswer.trim().length > 0
       ? undefined
       : normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+  const questionText = question.question ?? draft?.questionText;
   return {
     customAnswer,
+    ...(questionText !== undefined ? { questionText } : {}),
     ...(selectedOptionValues && selectedOptionValues.length > 0 ? { selectedOptionValues } : {}),
   };
 }

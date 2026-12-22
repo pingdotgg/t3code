@@ -157,6 +157,22 @@ describe("returning unsent answers", () => {
     expect(unsentCustomAnswers(drafts, "env", "thread", ["stopped"])).toEqual(["Deep teal"]);
   });
 
+  it("puts each rescued answer under its question", () => {
+    const drafts = {
+      [userInputDraftKey("env", "thread", "timed-out")]: {
+        color: { customAnswer: "Deep teal", questionText: "Which color?" },
+        size: { customAnswer: "Large", questionText: "Which size?" },
+      },
+    };
+    expect(unsentCustomAnswers(drafts, "env", "thread", ["timed-out"])).toEqual([
+      "Which color?\nDeep teal",
+      "Which size?\nLarge",
+    ]);
+    expect(
+      appendUnsentAnswers("", unsentCustomAnswers(drafts, "env", "thread", ["timed-out"])),
+    ).toBe("Which color?\nDeep teal\n\nWhich size?\nLarge");
+  });
+
   it("puts them after the composer's own text", () => {
     expect(appendUnsentAnswers("", ["Deep teal"])).toBe("Deep teal");
     expect(appendUnsentAnswers("my draft\n", ["Deep teal", "Large"])).toBe(
