@@ -2,16 +2,37 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  ClaudeSettings,
   CommandId,
   isProviderNativeSubagentThread,
   MessageId,
+  ProjectId,
   ProviderDriverKind,
+  ProviderInstanceId,
   type ProviderReplayEntry,
+  ThreadId,
 } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
+
+import * as ClaudeAdapter from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
+import {
+  ClaudeSdkFrames as F,
+  makeFakeClaudeQueryRunner,
+} from "../src/orchestration-v2/Adapters/ClaudeQueryFake.ts";
+import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 
 import { ClaudeOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../src/orchestration-v2/UserFacingErrors.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
@@ -31,6 +52,8 @@ import {
   type ReplayFixtureCase,
 } from "../testkit/ProviderReplayFixtures.ts";
 import { readProviderReplayTranscript } from "@t3tools/provider-testing/replayTranscript";
+
+const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 
 const readTranscript = Effect.fn("readClaudeReplayFixture")(function* (file: URL) {
   return yield* readProviderReplayTranscript(file);
@@ -125,6 +148,134 @@ describe("Claude Agent SDK replay fixtures", () => {
         Effect.scoped,
       );
     }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
+  );
+
+  it.effect.each([
+    { target: "the same instance", instanceId: "claudeAgent" },
+    { target: "another Claude instance", instanceId: "claude_b" },
+  ])(
+    "[#63133] a steer sent on $target moves the foreground subagent to the background",
+    ({ instanceId }) =>
+      Effect.gen(function* () {
+        const toolUseId = "toolu-foreground-subagent";
+        const threadId = ThreadId.make("thread:steer-foreground-subagent");
+        const moved = yield* Deferred.make<string>();
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const random = yield* SecureRandom.SecureRandom;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped();
+        const running = yield* makeFakeClaudeQueryRunner({
+          onOffer: (_message, controller) =>
+            controller.emitAll([
+              F.assistantToolUse({
+                id: toolUseId,
+                name: "Agent",
+                input: { description: "Slow", prompt: "Work.", run_in_background: false },
+              }),
+              F.taskStarted({
+                taskId: "task-foreground-subagent",
+                toolUseId,
+                taskType: "local_agent",
+                subagentType: "general-purpose",
+                isBackgrounded: false,
+              }),
+            ]),
+          onBackgroundTasks: (id) => Deferred.succeed(moved, id),
+        });
+        const other = yield* makeFakeClaudeQueryRunner();
+        const claude = (id: string, queryRunner: typeof running.runner) =>
+          ClaudeAdapter.makeClaudeAdapter({
+            instanceId: ProviderInstanceId.make(id),
+            settings: DEFAULT_CLAUDE_SETTINGS,
+            environment: {},
+            attachmentsDir,
+            fileSystem,
+            path,
+            random,
+            idAllocator,
+            queryRunner,
+          });
+        const adapters = [
+          yield* claude("claudeAgent", running.runner),
+          yield* claude("claude_b", other.runner),
+        ];
+
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const send = (name: string, selection: string) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make(`command:${name}`),
+              threadId,
+              messageId: MessageId.make(`message:${name}`),
+              text: name,
+              attachments: [],
+              modelSelection: {
+                ...CLAUDE_MODEL_SELECTION,
+                instanceId: ProviderInstanceId.make(selection),
+              },
+              deliveryIntent: "steer",
+              dispatchMode: { type: "start_immediately" },
+            });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:create"),
+            threadId,
+            projectId: ProjectId.make("project:steer-foreground-subagent"),
+            title: "Foreground subagent",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* send("start", "claudeAgent");
+          yield* orchestrator.streamStoredEventsFrom({ threadId }).pipe(
+            Stream.takeUntil(
+              ({ event }) =>
+                event.type === "subagent.updated" && event.payload.status === "running",
+            ),
+            Stream.runDrain,
+          );
+          yield* send("follow-up", instanceId);
+
+          const move = yield* Deferred.await(moved).pipe(
+            Effect.timeoutOption("3 seconds"),
+            TestClock.withLive,
+          );
+          assert.deepEqual(move, Option.some(toolUseId));
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "steer-foreground-subagent" },
+              ProviderAdapterRegistry.layerFromAdapters(adapters),
+              {
+                settings: {
+                  providerInstances: {
+                    [ProviderInstanceId.make("claude_b")]: {
+                      driver: ProviderDriverKind.make("claudeAgent"),
+                      enabled: true,
+                    },
+                  },
+                },
+              },
+            ),
+          ),
+        );
+      }).pipe(
+        Effect.scoped,
+        provideDeterministicTestRuntime,
+        Effect.provide(
+          Layer.merge(IdAllocator.layer, McpProviderSessions.layer).pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom)),
+          ),
+        ),
+      ),
   );
 
   const afterRootFixture = findReplayFixture("claude_background_subagent_after_root");
