@@ -1,6 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  ProviderSessionId,
+  ScheduledTaskId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -452,6 +457,27 @@ describe("Regressions: Provider turn startup", () => {
           "the follow-up must leave the native thread that holds the rejected input",
         );
       }),
+    );
+  });
+
+  it.effect("[#62899] Codex only gets a reference to a scheduled prompt", () => {
+    const thread = Thread.ref("scheduled-receiver");
+    const body = `MARKER_SCHEDULED_BODY ${"recognizable prompt text ".repeat(80)}`;
+    return Story.make({
+      name: "scheduled-receiver",
+      providers: { codex: { prefersMessageReferences: true } },
+    })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, body, {
+          scheduledTaskId: ScheduledTaskId.make("scheduled-task:example"),
+        }),
+      ),
+      Story.turnStarts(
+        thread,
+        /^(?![\s\S]*MARKER_SCHEDULED_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
+      ),
     );
   });
 
