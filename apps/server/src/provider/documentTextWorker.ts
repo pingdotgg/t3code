@@ -281,7 +281,10 @@ interface XmlNode {
   imageDescription?: string;
   pptxHidden?: boolean;
   pptxScript?: "superscript" | "subscript" | undefined;
-  pptxSymbol?: boolean;
+  pptxSymbol?: boolean | undefined;
+  pptxLevel?: number;
+  /** On a text body: whether each list style level, such as lvl1pPr, sets the Symbol font. */
+  pptxLevelSymbols?: Map<string, boolean | undefined>;
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
@@ -1128,6 +1131,12 @@ function wordSymbolText(font: string | undefined, char: string | undefined) {
   return symbolGlyph(0xf000 + Number.parseInt(char.slice(2), 16));
 }
 
+// Undefined when the DrawingML run properties name no font, so an outer level decides.
+function pptxSymbolFont(properties: XmlNode) {
+  const font = childNamed(properties, "sym") ?? childNamed(properties, "latin");
+  return font && font.attrs.typeface?.trim().toLowerCase() === "symbol";
+}
+
 function isSpreadsheetElement(node: XmlNode) {
   return node.xlsxNamespace === null || SPREADSHEETML_NAMESPACES.has(node.xlsxNamespace ?? "");
 }
@@ -1708,14 +1717,17 @@ function xml(
     ) {
       scriptRun(node, parent.wordScript);
     }
+    if (extension === ".pptx" && node.name === "defRPr") {
+      const owner = stack.at(-2);
+      if (parent.name === "pPr" && owner?.name === "p") owner.pptxSymbol = pptxSymbolFont(node);
+      else if (owner?.name === "lstStyle")
+        (stack.at(-3)!.pptxLevelSymbols ??= new Map()).set(parent.name, pptxSymbolFont(node));
+    }
+    if (extension === ".pptx" && node.name === "pPr" && parent.name === "p")
+      parent.pptxLevel = Number(tag.attributes.lvl ?? 0);
     if (extension === ".pptx" && parent.name === "r") {
       // Symbol-font runs store their glyphs as F000-offset private-use characters.
-      if (node.name === "rPr") {
-        const fonts = children(node);
-        const font =
-          fonts.find(({ name }) => name === "sym") ?? fonts.find(({ name }) => name === "latin");
-        parent.pptxSymbol = font?.attrs.typeface?.trim().toLowerCase() === "symbol";
-      }
+      if (node.name === "rPr") parent.pptxSymbol = pptxSymbolFont(node);
       if (node.name === "rPr" && tag.attributes.baseline) {
         const baseline = tag.attributes.baseline.trim();
         // DrawingML stores percentages in thousandths or with an explicit % sign.
@@ -1731,8 +1743,10 @@ function xml(
             : undefined;
       }
       if (
-        parent.pptxSymbol &&
         node.name === "t" &&
+        (parent.pptxSymbol ??
+          stack.at(-2)?.pptxSymbol ??
+          stack.at(-3)?.pptxLevelSymbols?.get(`lvl${(stack.at(-2)?.pptxLevel ?? 0) + 1}pPr`)) &&
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       )
         node.children = node.children.map((text) =>

@@ -265,7 +265,7 @@ describe("DocumentText", () => {
       const expected = "## Slide 1\nAngle α = 5±2 \uf0ae\uf0e0\uf0e0\uf081";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".pptx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v27.txt");
+      expect(sidecar).toBe(path + "-v28.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -1207,7 +1207,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(stale, "([a+b])^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v34.txt" : "-v27.txt");
+        const current = path + (word ? "-v34.txt" : "-v28.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1802,7 +1802,7 @@ describe("DocumentText", () => {
                     : item.ext === "docx"
                       ? path + "-v34.txt"
                       : item.ext === "pptx"
-                        ? path + "-v27.txt"
+                        ? path + "-v28.txt"
                         : item.ext === "epub"
                           ? path + "-v27.txt"
                           : extractedTextPath(path);
