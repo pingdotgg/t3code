@@ -141,14 +141,11 @@ export const Host = {
     );
   },
 
-  setDescriptorDelay(ref: HostRef, delay: Duration.Input | null): StoryStep {
+  setDescriptorDelay(ref: HostRef, delay: Duration.Input): StoryStep {
     return doStep(`host ${ref.environmentId} descriptor delay -> ${String(delay)}`, (state) => {
       const host = state.host(ref);
-      host.setHttpHandler(
-        "/.well-known/t3/environment",
-        delay === null
-          ? undefined
-          : () => Effect.sleep(delay).pipe(Effect.map(() => Response.json(host.descriptor))),
+      host.setHttpHandler("/.well-known/t3/environment", () =>
+        Effect.sleep(delay).pipe(Effect.map(() => Response.json(host.descriptor))),
       );
     });
   },

@@ -412,16 +412,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         Effect.withSpan("environment.authorization.descriptor"),
         Effect.forkChild,
       );
-      const readDescriptor = Effect.fnUntraced(function* () {
-        const descriptor = yield* Fiber.join(reading);
-        if (descriptor.environmentId !== environmentId) {
-          return yield* environmentMismatchError({
-            expected: environmentId,
-            actual: descriptor.environmentId,
-          });
-        }
-        return descriptor;
-      });
       const bootstrapProof = yield* signer
         .createProof({
           method: "POST",
@@ -437,30 +427,33 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           ),
         );
       yield* assertSession(identity);
-      const access = yield* exchangeRemoteDpopAccessToken({
+      const exchanged = yield* exchangeRemoteDpopAccessToken({
         httpBaseUrl: bootstrap.endpoint.httpBaseUrl,
         credential: bootstrap.credential,
         dpopProof: bootstrapProof,
         clientMetadata: presentation.metadata,
       }).pipe(
-        // A descriptor failure still wins, as when the read ran first, so the
-        // attempt keeps the same retry or blocked path.
-        Effect.catch((error) =>
-          readDescriptor().pipe(
-            Effect.flatMap((descriptor) =>
-              Effect.fail(
-                error._tag === "EnvironmentConnectApprovalPendingError"
-                  ? approvalPendingError(descriptor.label, thumbprint, error.traceId)
-                  : mapRemoteDpopEnvironmentError(error),
-              ),
-            ),
-          ),
-        ),
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.withSpan("environment.authorization.accessToken.exchange"),
+        Effect.result,
       );
       const issuedAt = yield* Clock.currentTimeMillis;
-      const descriptor = yield* readDescriptor();
+      // A descriptor failure or mismatch wins over an exchange failure: it decides
+      // whether the attempt retries or blocks.
+      const descriptor = yield* Fiber.join(reading);
+      if (descriptor.environmentId !== environmentId) {
+        return yield* environmentMismatchError({
+          expected: environmentId,
+          actual: descriptor.environmentId,
+        });
+      }
+      if (Result.isFailure(exchanged)) {
+        const error = exchanged.failure;
+        return yield* error._tag === "EnvironmentConnectApprovalPendingError"
+          ? approvalPendingError(descriptor.label, thumbprint, error.traceId)
+          : mapRemoteDpopEnvironmentError(error);
+      }
+      const access = exchanged.success;
       const token = new TokenStore.RemoteDpopAccessToken({
         environmentId: descriptor.environmentId,
         accountId: identity.accountId,

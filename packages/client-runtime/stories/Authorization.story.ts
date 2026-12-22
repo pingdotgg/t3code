@@ -207,7 +207,6 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Auth.expectCounts(relayBox, { descriptorFetchesDelta: 1, tokenExchangesDelta: 1 }),
         Story.advance("1 second"),
         Auth.expectAttempt("overlap", { sharedToken: { count: 1 } }),
-        Story.Host.setDescriptorDelay(relayBox, null),
       );
     },
   );
