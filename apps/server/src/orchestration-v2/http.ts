@@ -274,7 +274,6 @@ export const layer = HttpApiBuilder.group(
             omitIdleSubagents: query.omitIdleSubagents === "1",
             omitOlderSettled: query.omitOlderSettled === "1",
             compactShell: query.compactShell === "1",
-            compactIds: query.compactIds === "1",
           }).pipe(
             traceLocalHandlerWork,
             Effect.catch((cause) =>

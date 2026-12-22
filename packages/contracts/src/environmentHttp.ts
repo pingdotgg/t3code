@@ -791,7 +791,6 @@ export const EnvironmentOrchestrationShellChangesQuery = Schema.Struct({
   omitIdleSubagents: Schema.optionalKey(Schema.String),
   omitOlderSettled: Schema.optionalKey(Schema.String),
   compactShell: Schema.optionalKey(Schema.String),
-  compactIds: Schema.optionalKey(Schema.String),
 });
 
 export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct({
