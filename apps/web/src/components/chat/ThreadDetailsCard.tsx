@@ -13,10 +13,7 @@ import { cn } from "../../lib/utils";
 import { Popover, PopoverPopup, PopoverCreateHandle } from "../ui/popover";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { useChatCanvas } from "./ChatCanvasContext";
-import {
-  THREAD_DETAILS_CARD_GAP,
-  resolveThreadDetailsCardDensity,
-} from "./threadDetailsCardLayout";
+import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
 import { observeResize } from "../../lib/observeResize";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
@@ -25,17 +22,14 @@ export function ThreadDetailsCard({
   threadRef,
   anchor,
   handle,
-  contentKey,
   onContextMenu,
   children,
 }: {
   threadRef: ScopedThreadRef;
   anchor: RefObject<Element | null>;
   handle: ReturnType<typeof PopoverCreateHandle>;
-  /** Changes when the set of rendered items changes, so cached heights are measured again. */
-  contentKey: string;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
-  children: (density: "full" | "compact" | "essential") => ReactNode;
+  children: ReactNode;
 }) {
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
@@ -51,15 +45,7 @@ export function ThreadDetailsCard({
   const popoverOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "popover"),
   );
-  const measurementKey = `${threadRef.environmentId}:${threadRef.threadId}:${preferredPlacement?.width ?? "popup"}:${contentKey}`;
-  const [measurements, setMeasurements] = useState({
-    key: measurementKey,
-    heights: { full: 0, compact: 0 },
-  });
-  const contentHeights =
-    measurements.key === measurementKey ? measurements.heights : { full: 0, compact: 0 };
   const height = placement?.height ?? Math.max(0, (canvas?.container.height ?? 0) - 52);
-  const density = resolveThreadDetailsCardDensity(height, contentHeights);
   const measureDetailsCard = canvas?.measureDetailsCard;
   const cardWidth = preferredPlacement?.width;
   // The mode derives from canvas measurements, the preview frame and the
@@ -76,49 +62,24 @@ export function ThreadDetailsCard({
   }, [mode, popoverOpen, threadRef]);
   const [contentElement, setContentElement] = useState<HTMLDivElement | null>(null);
   const { environmentId, threadId } = threadRef;
-  // Re-measures when the density or measurement key changes, so each density's
-  // height is measured once it renders.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the card's DOM height via ResizeObserver and reports it to the canvas
   useLayoutEffect(() => {
     const element = contentElement;
-    if (!element || density === "essential") return;
+    if (!element || cardWidth === undefined || !measureDetailsCard) return;
+    // Only the laid-out DOM knows the full card height, and the canvas keeps preview
+    // frames clear of it.
     const measure = () => {
       const frame = element.closest<HTMLElement>("[data-thread-details-card]");
-      const next = element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0);
-      // PR and issue lists, servers, repositories, tasks, lineage, side chats and automations scroll as they grow.
-      // Counting them toward density would hide the section and workspace controls when the user asks to see more.
-      const lists = element.querySelectorAll<HTMLElement>(
-        "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list]",
-      );
-      const fittingHeight =
-        next - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);
-      setMeasurements((current) => {
-        const heights = current.key === measurementKey ? current.heights : { full: 0, compact: 0 };
-        return current.key === measurementKey && heights[density] === fittingHeight
-          ? current
-          : { key: measurementKey, heights: { ...heights, [density]: fittingHeight } };
+      measureDetailsCard({
+        threadRef: { environmentId, threadId },
+        width: cardWidth,
+        fullContentHeight:
+          element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0),
       });
-      // Only the laid-out DOM knows the full card height, and the canvas keeps preview
-      // frames clear of it, so it is reported from this measure effect.
-      if (density === "full" && cardWidth !== undefined) {
-        measureDetailsCard?.({
-          threadRef: { environmentId, threadId },
-          width: cardWidth,
-          fullContentHeight: next,
-        });
-      }
     };
     measure();
     return observeResize(element, measure);
-  }, [
-    contentElement,
-    density,
-    measurementKey,
-    cardWidth,
-    measureDetailsCard,
-    environmentId,
-    threadId,
-  ]);
+  }, [contentElement, cardWidth, measureDetailsCard, environmentId, threadId]);
   const card = (
     <div
       className={cn(
@@ -131,7 +92,7 @@ export function ThreadDetailsCard({
       data-thread-details-card
     >
       <ScrollArea scrollFade className="min-h-0">
-        <div ref={setContentElement}>{children(density)}</div>
+        <div ref={setContentElement}>{children}</div>
       </ScrollArea>
     </div>
   );
@@ -179,7 +140,6 @@ export function ThreadDetailsCard({
             width: placement.width,
             maxHeight: height,
           }}
-          data-density={density}
           data-thread-details-panel="inline"
         >
           {card}
@@ -206,11 +166,7 @@ export function ThreadDetailsCard({
         variant="panel"
         padding="none"
       >
-        {mode === "popover" ? (
-          <div data-density={density} data-thread-details-panel="popover">
-            {card}
-          </div>
-        ) : null}
+        {mode === "popover" ? <div data-thread-details-panel="popover">{card}</div> : null}
       </PopoverPopup>
     </Popover>
   );
