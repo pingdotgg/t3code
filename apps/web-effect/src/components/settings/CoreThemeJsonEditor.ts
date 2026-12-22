@@ -81,6 +81,10 @@ export function ThemeJsonEditor<Msg>(
   },
 ) {
   const plain = options.value.length > MAX_HIGHLIGHTED_JSON_LENGTH;
+  // A <pre> draws no line box after one trailing newline, where the <textarea> draws a blank line.
+  // CSS does not break a line at a lone \r, so it needs two.
+  const value = options.value;
+  const trailingNewline = value.endsWith("\r") ? "\n\n" : value.endsWith("\n") ? "\n" : "";
   return h.div
     .class(
       "relative overflow-hidden rounded-xl border border-input bg-background shadow-xs/5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/24 focus-within:ring-inset",
@@ -95,11 +99,12 @@ export function ThemeJsonEditor<Msg>(
             )
             .children(
               h.code.children(
-                highlightJsonSegments(options.value).map((segment, index) =>
+                ...highlightJsonSegments(value).map((segment, index) =>
                   segment.className === null
                     ? segment.text
                     : h.span.key(String(index)).class(segment.className).children(segment.text),
                 ),
+                trailingNewline,
               ),
             ),
       h.textarea
