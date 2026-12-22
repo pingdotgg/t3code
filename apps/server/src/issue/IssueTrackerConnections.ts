@@ -208,26 +208,35 @@ const make = Effect.gen(function* () {
     accountId: IssueTrackerAccountId | null,
   ) {
     const secretName = issueTrackerSecretName(api.kind, accountId);
-    const previous = yield* secrets.get(secretName).pipe(Effect.catch(() => Effect.succeedNone));
-    yield* secrets
+    const previous = yield* secrets.get(secretName).pipe(Effect.orElseSucceed(() => null));
+    const removeSecret = secrets
       .remove(secretName)
       .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be removed.")));
     // Bindings to an account nobody is signed into would only produce errors in every listing.
-    yield* bindings.removeAccount({ tracker: api.kind, accountId }).pipe(
-      Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")),
-      Effect.tapCause((bindingCause) => {
-        if (Option.isNone(previous)) return Effect.void;
-        const restoreFailed = secretFailure(
-          api.kind,
-          "Could not clear project bindings or restore the credential. Reconnect this account.",
-        );
-        return secrets
-          .set(secretName, previous.value)
-          .pipe(
-            Effect.mapError((error) => restoreFailed(new AggregateError([bindingCause, error]))),
+    const clearBindings = bindings
+      .removeAccount({ tracker: api.kind, accountId })
+      .pipe(Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")));
+    if (previous === null) {
+      // An unreadable credential cannot be restored, so clear bindings before removing it.
+      yield* clearBindings;
+      yield* removeSecret;
+    } else {
+      yield* removeSecret;
+      yield* clearBindings.pipe(
+        Effect.tapCause((bindingCause) => {
+          if (Option.isNone(previous)) return Effect.void;
+          const restoreFailed = secretFailure(
+            api.kind,
+            "Could not clear project bindings or restore the credential. Reconnect this account.",
           );
-      }),
-    );
+          return secrets
+            .set(secretName, previous.value)
+            .pipe(
+              Effect.mapError((error) => restoreFailed(new AggregateError([bindingCause, error]))),
+            );
+        }),
+      );
+    }
     if (accountId === null) {
       primaryDisconnectEpochs.set(api.kind, (primaryDisconnectEpochs.get(api.kind) ?? 0) + 1);
     }
