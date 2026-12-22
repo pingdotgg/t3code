@@ -1597,7 +1597,6 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["    t.exs:4: (file)", "t.exs:4"],
     ["    foo.ex:3: Foo.run/1", "foo.ex:3"],
-    ["    (my_app 0.1.0) lib/x.ex:3: MyApp.run/0", "lib/x.ex:3"],
   ])("opens the Elixir script in the stack frame %j at its line", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toContainEqual({
@@ -1606,6 +1605,12 @@ describe("extractTerminalLinks", () => {
       start,
       end: start + text.length,
     });
+  });
+
+  it("offers the spaced path after a leading parenthesised note", () => {
+    const [link] = extractTerminalLinks("    (my_app 0.1.0) lib/my dir/x.ex:3: MyApp.run/0");
+    expect(link?.text).toBe("(my_app 0.1.0) lib/my dir/x.ex:3");
+    expect(link?.inner).toMatchObject([{ text: "lib/my dir/x.ex:3", start: 19, end: 36 }]);
   });
 
   it.each([

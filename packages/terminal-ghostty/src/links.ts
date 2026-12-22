@@ -85,9 +85,8 @@ const ROOT = /^(?:[A-Za-z]:|\.{1,2}|~)?[\\/]/u;
 const LABEL = /^(?:(?![A-Za-z]:[\\/])[\w.-]+:(?!\/\/) ?)+/u;
 // Multiplexed logs prefix each row with `<stream> | `; exclude bare numeric line gutters.
 const PIPE_PREFIX = /^(?:\d+:\d+:\d+ )?(?!\d+ )[\w.-]+ +\| /u;
-// An Elixir frame names its app and version first, as `(my_app 0.1.0) lib/a.ex:3:`.
 const ROW_PREFIX =
-  /^(?:\d+:\d+:\d+ |SUMMARY: \S+: \S+ |\[[\w.-]+\] |(?:ERROR|WARNING|Found \d+ errors?) in |\s*\d+  |> |[\s│]*on |In | *\([a-z]\w* \d[\w.+-]*\) |\s+)/u;
+  /^(?:\d+:\d+:\d+ |SUMMARY: \S+: \S+ |\[[\w.-]+\] |(?:ERROR|WARNING|Found \d+ errors?) in |\s*\d+  |> |[\s│]*on |In |\s+)/u;
 const LOCATION_PREFIX =
   /^(?:In file included from |\s+from | *(?:--+>|[┌└]─+) | *❯ (?:[^\s/]+ (?=\S+\/))?)/u;
 const FIELD = /[,:] file |\) at |\b(?:[Ee]rror|[Ww]arning) at |, starting at: |', | panicked at /gu;
@@ -811,7 +810,7 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
 // spaced folder before falling back to "dir/a.ts:3". Bound the extra metadata
 // lookups even if a process prints a whole sentence before the path.
 function addSpacedAlternatives(match: TerminalLinkMatch, name: string) {
-  if ((match.inner?.length ?? 1) !== 1 || ROOT.test(match.text)) return;
+  if (ROOT.test(match.text)) return;
   const from = (offset: number, inner?: TerminalLinkMatch): TerminalLinkMatch => ({
     kind: match.kind,
     start: match.start + offset,
@@ -822,6 +821,17 @@ function addSpacedAlternatives(match: TerminalLinkMatch, name: string) {
       : {}),
     ...(inner ? { inner: [inner] } : {}),
   });
+  // Leading parentheses hold either a note or part of a folder's name; the filesystem decides.
+  const note = /^\([^()]*\) (?=\S)/u.exec(name)?.[0].length;
+  if (note && name.includes(" ", note)) {
+    const rest = from(note);
+    const inner = match.inner?.filter((path) => path.start >= rest.start);
+    if (inner?.length) rest.inner = inner;
+    addSpacedAlternatives(rest, name.slice(note));
+    match.inner = [...(match.inner ?? []).filter((path) => path.start < rest.start), rest];
+    return;
+  }
+  if ((match.inner?.length ?? 1) !== 1) return;
   // A name no ordinary matcher links, as `file.lua:3`, still stands in for `my file.lua:3`.
   let tail = match.inner?.[0] ?? from(name.lastIndexOf(" ") + 1);
   if (tail.end !== match.end || ROOT.test(tail.text)) return;
