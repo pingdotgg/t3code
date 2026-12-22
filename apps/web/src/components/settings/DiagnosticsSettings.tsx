@@ -283,7 +283,11 @@ function ProcessNameCell({
       )}
       <span className="size-1.5 shrink-0 rounded-full bg-success/80" />
       <SharedTooltipTrigger
-        render={<span className="min-w-0 truncate font-medium text-foreground">{name}</span>}
+        render={
+          <span dir="ltr" className="min-w-0 truncate font-medium text-foreground">
+            {name}
+          </span>
+        }
         label={process.command}
         variant="code"
       />
@@ -412,7 +416,11 @@ function ProcessDiagnosticsTable({
                 </td>
                 <td className="px-3 py-2 align-middle text-muted-foreground">
                   <SharedTooltipTrigger
-                    render={<span className="block truncate">{process.command}</span>}
+                    render={
+                      <span dir="ltr" className="block truncate">
+                        {process.command}
+                      </span>
+                    }
                     label={process.command}
                     variant="code"
                   />
@@ -471,7 +479,11 @@ function ResourceHistoryProcessNameCell({
         )}
       />
       <SharedTooltipTrigger
-        render={<span className="min-w-0 truncate font-medium text-foreground">{name}</span>}
+        render={
+          <span dir="ltr" className="min-w-0 truncate font-medium text-foreground">
+            {name}
+          </span>
+        }
         label={process.command}
         variant="code"
       />
@@ -653,7 +665,11 @@ function ProcessResourceHistoryTable({
                 </td>
                 <td className="px-3 py-2 align-middle text-muted-foreground">
                   <SharedTooltipTrigger
-                    render={<span className="block truncate">{process.command}</span>}
+                    render={
+                      <span dir="ltr" className="block truncate">
+                        {process.command}
+                      </span>
+                    }
                     label={process.command}
                     variant="code"
                   />

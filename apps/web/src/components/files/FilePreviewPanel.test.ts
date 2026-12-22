@@ -146,6 +146,32 @@ describe("document preview contents", () => {
       "<p data-rtf-whitespace>A<br>B<br></p>",
       "<p data-rtf-whitespace>C</p>",
     ]);
+    // \pard and \intbl can follow the lines they format.
+    const lateTableProperties = openRtf(
+      bytes(
+        String.raw`{\rtf1\trowd\cellx2000\pard A\'0aB\line C\intbl\par D\u10?E\cell\row F\'0a{\b G}\line H\pard\par}`,
+      ),
+    );
+    if (lateTableProperties.type !== "document") throw new Error("Expected document");
+    expect(lateTableProperties.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>A B C D E\t<br>F\n<strong>G</strong><br>H<br></p>",
+    );
+    // A nested group's own table state stays out of the lines around it, and a text box keeps its own.
+    const nestedTableState = openRtf(
+      bytes(
+        String.raw`{\rtf1\trowd\pard\intbl A\line B{\pard}\cell\row\pard {\shp{\*\shpinst{\shptxt\pard C\line D}}}{\intbl E\cell\row}\par}`,
+      ),
+    );
+    if (nestedTableState.type !== "document") throw new Error("Expected document");
+    expect(nestedTableState.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>A B\t<br>C<br>DE\t<br><br></p>",
+    );
+    const unfinishedParagraph = openRtf(bytes(String.raw`{\rtf1 First\page Last\line}`));
+    if (unfinishedParagraph.type !== "document") throw new Error("Expected document");
+    expect(unfinishedParagraph.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>First</p>",
+      "<p data-rtf-whitespace>Last<br></p>",
+    ]);
     const underlines = openRtf(
       bytes(
         String.raw`{\rtf1\ansi{\ul single} {\uldb double\uldb0  plain} {\ulw words} {\uld dotted} {\ulwave wave} {\ulc1 color}}`,
@@ -163,6 +189,16 @@ describe("document preview contents", () => {
     if (scripts.type !== "document") throw new Error("Expected document");
     expect(scripts.pages[0]!.html).toBe(
       "<p data-rtf-whitespace><s>old</s> <s>on</s> off <s>dbl</s> plain x<sup>2</sup>+H<sub>2</sub><sup>+</sup>O <sub>scoped</sub> <sup><s>both</s></sup> reset</p>",
+    );
+    // Word starts each paragraph of a text box with \pard, even in a table cell.
+    const cellTextBox = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\intbl Pears {\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt\pard\plain Box one.\par \pard\plain Box two.}}}\cell 5\cell\row}`,
+      ),
+    );
+    if (cellTextBox.type !== "document") throw new Error("Expected document");
+    expect(cellTextBox.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>Pears Box one. Box two.\t5\t<br></p>",
     );
   });
 
@@ -1381,6 +1417,37 @@ describe("document preview contents", () => {
       );
     const book = await openEpub(archive);
     expect(book.contents).toEqual([{ index: 0, title: "Sulfate SO₄²⁻, x₁² and xi2" }]);
+  });
+
+  it("ignores formatting whitespace inside MathML scripts in EPUB chapter titles", async () => {
+    const power = `<math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>10</mn><mrow>
+      <mo>−</mo>
+      <mn>3</mn>
+    </mrow></msup></math>`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">Scale ${power}</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file(
+        "a.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One.</p></body></html>',
+      );
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "Scale 10⁻³" }]);
   });
 
   it("leaves MathML annotations out of EPUB chapter titles", async () => {

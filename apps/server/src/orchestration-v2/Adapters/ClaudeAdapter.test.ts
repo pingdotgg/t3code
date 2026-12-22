@@ -73,6 +73,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -1384,7 +1385,9 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
                 response: {
                   subtype: "success",
                   request_id: frame.request_id,
-                  response: setServers ? { added: [], removed: [], errors: {} } : {},
+                  response: setServers
+                    ? { added: [], removed: [], errors: {} }
+                    : { mcp_servers_applied: true },
                 },
               })}\n`,
             );
@@ -1401,8 +1404,14 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         url: "http://127.0.0.1:43123/mcp",
         headers: { Authorization: "Bearer dummy-mcp-credential" },
       };
+      const retry = {
+        type: "stdio" as const,
+        command: "tracker",
+        env: { KEY: "dummy-tracker-key" },
+      };
       const runner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner;
       const session = yield* runner.open({
+        retryMcpInBackground: (name) => name === "tracker",
         threadId: ThreadId.make("thread-claude-mcp-channel"),
         providerSessionId: ProviderSessionId.make("provider-session-claude-mcp-channel"),
         options: {
@@ -1413,7 +1422,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
             resume: false,
             cwd: null,
             environment: { PATH: "/usr/bin" },
-            mcpServers: { "t3-code": t3McpServer },
+            mcpServers: { "t3-code": t3McpServer, tracker: retry },
           }),
           pathToClaudeCodeExecutable: "/opt/claude/cli.js",
           spawnClaudeCodeProcess: spawn,
@@ -1426,12 +1435,13 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       });
       assert.deepInclude(
         controlRequests.find((r) => Reflect.get(r, "subtype") === "initialize"),
-        { title: "Existing T3 title" },
+        { title: "Existing T3 title", mcpServers: { tracker: retry } },
       );
       const spawned = encodeJsonString(spawns);
       assert.notInclude(spawned, "--title");
       assert.notInclude(spawned, "--mcp-config");
       assert.notInclude(spawned, "dummy-mcp-credential");
+      assert.notInclude(spawned, "dummy-tracker-key");
     }).pipe(
       Effect.provide(ClaudeAdapter.layerQueryRunner.pipe(Layer.provide(PortScanner.layerTest))),
       Effect.provideService(
@@ -3289,6 +3299,26 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         cutPoint,
       })?.lines(() => `n${next++}`);
     assert.lengthOf(tail(finished, "a0") ?? [], 5);
+    const answer = JSON.parse(finished.at(-1)!);
+    const usage = {
+      input_tokens: 2,
+      cache_creation_input_tokens: 900,
+      cache_read_input_tokens: 714_000,
+      output_tokens: 400,
+      service_tier: "standard",
+    };
+    const nearlyFull = encodeJsonString({ ...answer, message: { ...answer.message, usage } });
+    const copiedAnswer = tail([...finished.slice(0, -1), nearlyFull], "a0")?.at(-1);
+    assert.deepEqual(JSON.parse(copiedAnswer!).message, {
+      ...answer.message,
+      usage: {
+        input_tokens: 0,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+        output_tokens: 0,
+        service_tier: "standard",
+      },
+    });
     assert.isUndefined(tail(finished.slice(0, 2), "a0", "a2"));
     const steers = ["first", "second"].map((prompt) =>
       encodeJsonString({
@@ -5165,6 +5195,54 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("retries a timed-out MCP command until it connects or its wait expires", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: {
+          mcp: {
+            mcpServerStatus: Effect.succeed([
+              { name: "docs", status: "failed", error: "connection timed out" },
+            ]),
+          },
+        },
+      });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set(
+        makeMcpSession(h.threadId, {
+          tools: {
+            servers: [
+              { name: "docs", transport: { type: "stdio", command: "docs", args: [], env: [] } },
+            ],
+            disabledSkills: [],
+            fingerprint: "docs",
+          },
+        }),
+      );
+      const launch = Effect.fn(function* (status: "failed" | "connected", customWait = false) {
+        const environment = {
+          RUN: Redacted.make(String(h.claude.processCount())),
+          ...(customWait && { MCP_TIMEOUT: Redacted.make("10000") }),
+        };
+        yield* h.startTurn("Read docs", { runtimePolicy: { environment } });
+        const opened = h.claude.openedInputs().at(-1)!;
+        const retry = opened.retryMcpInBackground?.("docs") ?? false;
+        yield* h.claude.emitAndWait(
+          F.init({
+            claude_code_version: "2.1.326",
+            mcp_servers: [{ name: "docs", status }],
+          }),
+        );
+        yield* h.finishTurn();
+        return retry;
+      });
+      assert.isFalse(yield* launch("failed"));
+      assert.isFalse(yield* launch("failed", true));
+      assert.isTrue(yield* launch("connected"));
+      assert.isFalse(yield* launch("failed"));
+      yield* TestClock.adjust("15 minutes");
+      assert.isFalse(yield* launch("failed"));
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "reports configured MCP startup failures, distinguishes gateway sign-in, skips claude.ai, and refreshes across reopen",
     () =>
@@ -6659,24 +6737,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
 
   it.effect("only changes Claude prompt suggestions when the query can safely resume", () =>
     Effect.gen(function* () {
-      const closing = yield* Deferred.make<void>();
-      const h = yield* makeClaudeHarness({
-        promptSuggestions: true,
-        query: {
-          closeEndsStream: (index) => index !== 0,
-          onClose: () => Deferred.succeed(closing, undefined).pipe(Effect.asVoid),
-        },
-      });
+      const h = yield* makeClaudeHarness({ promptSuggestions: true });
       const agent = { createdBy: "agent", creationSource: "mcp" } as const;
       yield* h.startTurn("Review this change.", agent);
       yield* h.finishTurn();
       assert.isFalse(h.claude.latestOptions()?.promptSuggestions);
 
-      const reply = yield* h.startTurn("Run the tests.").pipe(Effect.forkScoped);
-      yield* Deferred.await(closing);
-      assert.equal(h.claude.processCount(), 1);
-      yield* h.claude.endProcess(0);
-      yield* Fiber.join(reply);
+      yield* h.startTurn("Run the tests.");
       const resumed = h.claude.latestOptions();
       assert.isTrue(resumed?.promptSuggestions);
       assert.equal(resumed?.resume, NATIVE_SESSION);

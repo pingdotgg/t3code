@@ -1679,7 +1679,12 @@ export default function DiffPanel({
               className="max-w-56 min-w-0"
               aria-label={gt`Repository: ${{ name: repositoryLabel }}`}
             >
-              <span className="truncate">{repositoryLabel}</span>
+              <span
+                dir={gitRepository || repositoryUnresolved ? "ltr" : "auto"}
+                className="truncate"
+              >
+                {repositoryLabel}
+              </span>
               <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
             </ComboboxTrigger>
             <ComboboxPopup className="w-80">
@@ -1695,8 +1700,16 @@ export default function DiffPanel({
                   return (
                     <ComboboxItem key={cwd} value={cwd}>
                       <span className="min-w-0">
-                        <span className="block truncate">{repo.name}</span>
-                        <span className="block truncate text-xs text-muted-foreground">
+                        <span
+                          dir={repo.repositoryPath === null ? "auto" : "ltr"}
+                          className="block truncate"
+                        >
+                          {repo.name}
+                        </span>
+                        <span
+                          dir={repo.repositoryPath === null ? "auto" : "ltr"}
+                          className="block truncate text-xs text-muted-foreground"
+                        >
                           {repo.path ||
                             (repo.cwd === activeCwd ? gt`Workspace repository` : repo.cwd)}
                         </span>
@@ -1715,7 +1728,12 @@ export default function DiffPanel({
               className="min-w-14 max-w-48 shrink"
               aria-label={gt`Repository: ${{ name: selectedSection?.name ?? gt`All repositories` }}`}
             >
-              <span className="truncate">{selectedSection?.name ?? gt`All repositories`}</span>
+              <span
+                dir={selectedSection?.repositoryPath === null ? "auto" : "ltr"}
+                className="truncate"
+              >
+                {selectedSection?.name ?? gt`All repositories`}
+              </span>
               <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="max-h-80 max-w-72">
@@ -1731,9 +1749,17 @@ export default function DiffPanel({
                 {repositorySections.map((section) => (
                   <DropdownMenuRadioItem key={section.key} value={section.key} closeOnClick>
                     <span className="flex min-w-0 items-center gap-3">
-                      <span className="min-w-0 truncate">{section.name}</span>
+                      <span
+                        dir={section.repositoryPath === null ? "auto" : "ltr"}
+                        className="min-w-0 truncate"
+                      >
+                        {section.name}
+                      </span>
                       {section.relativePath !== "" && section.relativePath !== section.name ? (
-                        <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground">
+                        <span
+                          dir="ltr"
+                          className="ml-auto min-w-0 truncate text-xs text-muted-foreground"
+                        >
                           {section.relativePath}
                         </span>
                       ) : null}
@@ -1757,10 +1783,12 @@ export default function DiffPanel({
                   <span className="flex min-w-[min(3rem,calc(100%-2.75rem))] items-center gap-2 overflow-hidden @max-[20rem]/diff-refs:hidden" />
                 }
               >
-                <span className="min-w-0 max-w-48 truncate">{comparisonHeadRef}</span>
+                <span dir="ltr" className="min-w-0 max-w-48 truncate">
+                  {comparisonHeadRef}
+                </span>
                 <ArrowRightIcon className="size-3.5 shrink-0 opacity-70" />
               </TooltipTrigger>
-              <TooltipPopup side="top">
+              <TooltipPopup side="top" dir="ltr">
                 {`${comparisonHeadRef} → ${comparisonBaseRef}`}
               </TooltipPopup>
             </Tooltip>
@@ -1771,7 +1799,7 @@ export default function DiffPanel({
                   className="hidden whitespace-nowrap @max-[20rem]/diff-refs:inline"
                 />
               }
-              label={`${comparisonHeadRef} → ${comparisonBaseRef}`}
+              label={<bdi dir="ltr">{`${comparisonHeadRef} → ${comparisonBaseRef}`}</bdi>}
             >
               <T>vs</T>
             </SharedTooltipTrigger>
@@ -1794,7 +1822,9 @@ export default function DiffPanel({
                 className="min-w-9 max-w-48 @max-[20rem]/diff-refs:shrink"
                 aria-label={gt`Change comparison target. Currently ${{ base: comparisonBaseRef }}`}
               >
-                <span className="min-w-0 truncate">{comparisonBaseRef}</span>
+                <span dir="ltr" className="min-w-0 truncate">
+                  {comparisonBaseRef}
+                </span>
                 <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
               </ComboboxTrigger>
               <ComboboxPopup
@@ -1802,6 +1832,7 @@ export default function DiffPanel({
                 className="w-72 min-w-0 max-w-[calc(100vw-1rem)] overflow-hidden"
               >
                 <ComboboxSearchInput
+                  dir="ltr"
                   placeholder={gt`Search refs...`}
                   value={baseRefQuery}
                   onChange={(event) => setBaseRefQuery(event.target.value)}
@@ -1846,7 +1877,9 @@ export default function DiffPanel({
                         value={item}
                       >
                         <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2rem] items-center overflow-hidden">
-                          <span className="block min-w-0 truncate pe-2">{choice.label}</span>
+                          <span dir="ltr" className="block min-w-0 truncate pe-2">
+                            {choice.label}
+                          </span>
                           {hasBoth ? (
                             <div
                               className="flex justify-end"
