@@ -1387,6 +1387,63 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("sends a subagent the commit alone, and its work comes back as a branch", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { root, laptop, box, outDir } = yield* repos;
+        yield* workOnLaptop(laptop);
+        const before = yield* status(laptop);
+        const parentTip = yield* sh(laptop, ["rev-parse", "HEAD"]);
+        const sent = yield* handoff.pack({
+          cwd: laptop,
+          handoffId: "out",
+          outDir,
+          committedOnly: true,
+        });
+        const child = path.join(root, "child");
+        yield* handoff.apply({
+          ...sent,
+          extras: [],
+          repoRoot: box,
+          worktreePath: child,
+          handoffId: "out",
+          branch: "t3code/delegated/child",
+        });
+        assert.strictEqual(yield* sh(child, ["rev-parse", "HEAD"]), parentTip);
+        assert.deepStrictEqual(yield* status(child), []);
+
+        yield* fileSystem.writeFileString(path.join(child, "fix.ts"), "export const fix = 1;\n");
+        yield* sh(child, ["add", "."]);
+        yield* sh(child, ["commit", "--quiet", "-m", "fix"]);
+        yield* fileSystem.writeFileString(path.join(child, "left.ts"), "export const left = 1;\n");
+        const packed = yield* handoff.pack({ cwd: child, handoffId: "back", outDir });
+        const back = {
+          ...packed,
+          repoRoot: laptop,
+          handoffId: "back",
+          branch: "t3code/delegated/child",
+        };
+        const imported = yield* handoff.importBranch(back);
+        assert.deepStrictEqual(imported, { commit: packed.snapshot, uncommitted: true });
+        assert.strictEqual(
+          yield* sh(laptop, ["log", "--format=%s", `${parentTip}..${back.branch}^`]),
+          "fix",
+        );
+        assert.strictEqual(
+          yield* sh(laptop, ["diff", "--name-only", parentTip, back.branch]),
+          "fix.ts\nleft.ts",
+        );
+        // The parent's own checkout is as it was, and a repeat changes nothing.
+        assert.deepStrictEqual(yield* status(laptop), before);
+        assert.strictEqual(yield* sh(laptop, ["rev-parse", "HEAD"]), parentTip);
+        assert.deepStrictEqual(yield* handoff.importBranch(back), imported);
+      }),
+    ),
+  );
+
   it.effect("carries an unpushed commit, edits, deletes and new files exactly", () =>
     Effect.scoped(
       Effect.gen(function* () {
