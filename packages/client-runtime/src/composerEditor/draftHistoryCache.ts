@@ -1,3 +1,4 @@
+import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
 import type { EditorState } from "@tiptap/pm/state";
 
 export type ComposerEditorMode = "rich" | "plain" | "literal";
@@ -13,6 +14,8 @@ export interface CachedComposerDraftEntry {
   editorState: EditorState | null;
   mode: ComposerEditorMode | null;
   retained: CachedDraftPayloads | null;
+  /** By context id: false once it left for good, or the context id of the image it repeats. */
+  readonly undoableImages: Map<string, boolean | string>;
 }
 
 export const draftHistoryByKey = new Map<string, CachedComposerDraftEntry>();
@@ -34,7 +37,7 @@ export function markComposerDraftMounted(draftKey: string): () => void {
   };
 }
 
-export function evictOverflowEntries(): void {
+function evictOverflowEntries(): void {
   for (const [key, entry] of draftHistoryByKey) {
     if (draftHistoryByKey.size <= MAX_CACHED_COMPOSER_DRAFTS) return;
     if (mountedDraftCounts.has(key)) continue;
@@ -43,25 +46,27 @@ export function evictOverflowEntries(): void {
   }
 }
 
+export function getOrCreateEntry(key: string): CachedComposerDraftEntry {
+  const entry = draftHistoryByKey.get(key) ?? {
+    editorState: null,
+    mode: null,
+    retained: null,
+    undoableImages: new Map(),
+  };
+  touchEntry(key, entry);
+  evictOverflowEntries();
+  return entry;
+}
+
 export function getOrCreateComposerDraftPayloads<T>(
   draftKey: string,
   create: () => T,
   clear: (payloads: T) => void,
 ): T {
-  const existing = draftHistoryByKey.get(draftKey);
-  if (existing?.retained) {
-    touchEntry(draftKey, existing);
-    return existing.retained.value as T;
-  }
+  const entry = getOrCreateEntry(draftKey);
+  if (entry.retained) return entry.retained.value as T;
   const payloads = create();
-  const entry: CachedComposerDraftEntry = existing ?? {
-    editorState: null,
-    mode: null,
-    retained: null,
-  };
   entry.retained = { value: payloads, clear: () => clear(payloads) };
-  touchEntry(draftKey, entry);
-  evictOverflowEntries();
   return payloads;
 }
 
@@ -72,19 +77,36 @@ export function deleteEntry(key: string): void {
   draftHistoryByKey.delete(key);
 }
 
+/** Images that left a draft for good stay gone from its undo, unless they are moved back. */
+export function setComposerDraftImagesUndoable(
+  draftKey: string,
+  images: ReadonlyArray<{ readonly id: string }>,
+  undoable: boolean,
+): void {
+  const undoableImages = draftHistoryByKey.get(draftKey)?.undoableImages;
+  for (const { id } of images) {
+    undoableImages?.set(toKindScopedComposerContextId("image", id), undoable);
+  }
+}
+
 export function clearComposerDraftHistory(draftKey: string): void {
   deleteEntry(draftKey);
 }
 
 /**
  * Drops the saved history of a draft whose content was cleared. Its chip payloads stay, since a
- * mounted editor keeps its live history and can still undo the clear.
+ * mounted editor keeps its live history and can still undo the clear, but without the images.
  */
-export function forgetComposerDraftEditorState(draftKey: string): void {
+export function forgetComposerDraftEditorState(
+  draftKey: string,
+  images: ReadonlyArray<{ readonly id: string }> = [],
+): void {
+  setComposerDraftImagesUndoable(draftKey, images, false);
   const entry = draftHistoryByKey.get(draftKey);
   if (!entry) return;
   entry.editorState = null;
   entry.mode = null;
+  for (const contextId of entry.undoableImages.keys()) entry.undoableImages.set(contextId, false);
 }
 
 export function clearComposerDraftHistoryWhere(matches: (draftKey: string) => boolean): void {

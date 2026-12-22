@@ -1,18 +1,39 @@
-import type { ComposerFileAttachment } from "../composerDraftStore";
+import {
+  type ComposerFileAttachment,
+  DraftId,
+  useComposerDraftStore,
+  useComposerThreadDraft,
+} from "../composerDraftStore";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { fileContextReference } from "../lib/composerContextRecords";
+import { fileContextReference, imageContextReference } from "../lib/composerContextRecords";
 import {
   reconcileAttachmentContextReferences,
+  recordDraftImageChange,
   type RetainedContextPayloads,
   useRetainedContextPayloads,
 } from "./chat/composerContextUndo";
+import { pendingDraftWork } from "./chat/pendingDraftWork";
+import { useComposerContextImport } from "./chat/useComposerContextImport";
 import {
   clearAllComposerDraftHistory,
   forgetComposerDraftEditorState,
   getOrCreateComposerDraftPayloads,
 } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 
-import { EnvironmentId, MessageId, type ServerProviderSkill, ThreadId } from "@t3tools/contracts";
+import {
+  type ComposerContextClipboardFragment,
+  ComposerContextId,
+  EnvironmentId,
+  MessageId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  RuntimeRequestId,
+  type ServerProviderSkill,
+  ThreadId,
+} from "@t3tools/contracts";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  encodeComposerContextFragment,
+} from "@t3tools/shared/composerContextClipboard";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import type { Editor } from "@tiptap/core";
@@ -22,13 +43,16 @@ import { createElement, createRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { create } from "zustand";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { act, fakeTimers, render } from "../../test/render";
 
 import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { isMacPlatform } from "~/lib/utils";
+import { moveDraftAttachments, questionAttachmentDraftId } from "~/questionAttachments";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
@@ -976,6 +1000,452 @@ describe("composer context undo lifetime", () => {
     await composer.undo();
     expect(composer.draft()).toEqual({ value: "Externally updated", files: [] });
   });
+});
+
+describe("composer image undo", () => {
+  const png = (name: string) => new File([name], `${name}.png`, { type: "image/png" });
+  const attachment = (id: string, bytes = png(id)) => ({
+    type: "image" as const,
+    id,
+    name: bytes.name,
+    mimeType: bytes.type,
+    sizeBytes: bytes.size,
+    previewUrl: URL.createObjectURL(bytes),
+    file: bytes,
+  });
+
+  const environmentId = EnvironmentId.make("image-undo");
+  const threadId = ThreadId.make("image-undo");
+  const requestId = RuntimeRequestId.make("image-undo");
+  const answerDraft = (questionId: string) =>
+    questionAttachmentDraftId(environmentId, threadId, requestId, questionId);
+
+  async function mountDraft(id: string, target: DraftId = DraftId.make(id)) {
+    const isQuestion = target === answerDraft(id);
+    // The app keeps answers in the pending request, not in the attachment draft.
+    const useAnswers = create<Record<string, string>>(() => ({}));
+    const store = useComposerDraftStore.getState();
+    const editorRef = createRef<ComposerPromptEditorHandle>();
+    const pendingThreadImports = new Map<string, number>();
+    function Draft({ target: shown }: { target: DraftId }) {
+      const threadDraft = isQuestion ? DraftId.make(`${id}-thread`) : shown;
+      const retained = useRetainedContextPayloads(threadDraft);
+      const prompt = useComposerThreadDraft(shown).prompt;
+      const answer = useAnswers((answers) => answers[shown] ?? "");
+      const { countReservedAttachments, importContextFragment } = useComposerContextImport({
+        environmentId,
+        linkedEnvironments: new Map(),
+        activeThread: undefined,
+        activeThreadId: threadId,
+        composerDraftTarget: threadDraft,
+        attachmentDraftTarget: shown,
+        attachmentTargetKey: shown,
+        questionAttachmentTarget: isQuestion ? shown : null,
+        pendingUserInputs: isQuestion
+          ? [
+              {
+                requestId,
+                createdAt: "2026-01-01T00:00:00.000Z",
+                questions: [id, "other"].map((questionId) => ({
+                  id: questionId,
+                  header: "",
+                  question: "",
+                  options: [],
+                  multiSelect: false,
+                })),
+                responseCapability: "live",
+                dismissible: false,
+              },
+            ]
+          : [],
+        composerContextRecords: new Map(),
+        composerImages: [],
+        composerEditorRef: editorRef,
+        pendingThreadImportsRef: { current: pendingThreadImports },
+        addComposerFilesToDraft: (files) => store.addFiles(shown, files),
+      });
+      return (
+        <ComposerPromptEditor
+          draftKey={shown}
+          answeringQuestion={isQuestion}
+          editorRef={editorRef}
+          value={isQuestion ? answer : prompt}
+          cursor={0}
+          contextRecords={new Map()}
+          importContextFragment={importContextFragment}
+          countReservedAttachments={countReservedAttachments}
+          retainedAttachments={retained}
+          skills={[]}
+          disabled={false}
+          placeholder=""
+          onChange={(value, _cursor, _expandedCursor, _adjacent, contextIds) => {
+            if (isQuestion) return useAnswers.setState({ [shown]: value });
+            store.setPrompt(shown, value);
+            const { filesToRemove, filesToRestore } = reconcileAttachmentContextReferences({
+              referencedContextIds: new Set(contextIds),
+              files: store.getComposerDraft(shown)?.files ?? [],
+              images: [],
+              previewAnnotations: [],
+              retained,
+            });
+            for (const fileId of filesToRemove) store.removeFile(shown, fileId);
+            store.addFiles(shown, filesToRestore);
+          }}
+          onPaste={() => {}}
+        />
+      );
+    }
+    await using stack = new AsyncDisposableStack();
+    stack.defer(() => {
+      store.clearComposerContent(target);
+      clearAllComposerDraftHistory();
+    });
+    const screen = stack.use(await render(<Draft target={target} />));
+    const editor = () => editorIn(screen.container);
+    const images = () => store.getComposerDraft(target)?.images ?? [];
+    const environment = stack.move();
+    return Object.assign(screen, {
+      [Symbol.asyncDispose]: () => environment.disposeAsync(),
+      store,
+      target,
+      images,
+      pendingThreadImports,
+      paste: (image: ReturnType<typeof attachment>) => {
+        const contextId = ComposerContextId.make(`image_copied-${image.id}`);
+        const fragment = {
+          version: 1,
+          source: { environmentId },
+          records: [
+            {
+              version: 1,
+              kind: "image",
+              contextId,
+              label: image.name,
+              attachmentId: image.id,
+              name: image.name,
+              mimeType: image.mimeType,
+              sizeBytes: image.sizeBytes,
+            },
+          ],
+        } satisfies ComposerContextClipboardFragment;
+        const encoded = encodeComposerContextFragment(fragment);
+        if (encoded === null) throw new Error("The copied image did not encode");
+        const clipboardData = new DataTransfer();
+        clipboardData.setData(
+          "text/plain",
+          formatInlineContextReference({ kind: "image", contextId, label: image.name }),
+        );
+        clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, encoded);
+        editor().view.dom.dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+        );
+      },
+      settle: () => act(() => vi.waitFor(() => expect(pendingDraftWork.has(target)).toBe(false))),
+      state: () => ({
+        text: serializeEditorDoc(editor().state.doc).value,
+        prompt:
+          (isQuestion ? useAnswers.getState()[target] : store.getComposerDraft(target)?.prompt) ??
+          "",
+        files: [...images(), ...(store.getComposerDraft(target)?.files ?? [])].map(
+          ({ name }) => name,
+        ),
+      }),
+      chips: () =>
+        collectComposerContextReferences(serializeEditorDoc(editor().state.doc).value).map(
+          ({ contextId }) => contextId,
+        ),
+      change: (mutate: () => void) =>
+        act(async () => {
+          const before = store.getComposerDraft(target);
+          mutate();
+          recordDraftImageChange(editorRef, target, before);
+        }),
+      insertChip: (image: ReturnType<typeof attachment>, ...files: ComposerFileAttachment[]) =>
+        editorRef.current
+          ?.captureAttachmentInsertion()
+          ?.insert([imageContextReference(image), ...files.map(fileContextReference)]),
+      type: (text: string) =>
+        act(async () => {
+          editor().commands.insertContentAt(editor().state.doc.content.size - 1, text);
+        }),
+      undo: () => act(async () => void editor().commands.undo()),
+      redo: () => act(async () => void editor().commands.redo()),
+      // A new key remounts the composer, so its history is rebuilt for a new schema.
+      visitOtherDraft: async () => {
+        const other = isQuestion ? answerDraft("other") : DraftId.make(`${id}-other`);
+        await screen.rerender(<Draft key="other" target={other} />);
+        // Undo here must not reach the first draft's images.
+        await act(async () => void editor().commands.undo());
+        await screen.rerender(<Draft key="back" target={target} />);
+      },
+    });
+  }
+
+  it("steps through attaching, drawing on and removing images in order with the text, including after remounting", async () => {
+    await using draft = await mountDraft("image-undo-order");
+    const { store, target } = draft;
+    const chipped = attachment("a");
+    const states = [draft.state()];
+    const step = async (change: Promise<unknown>) => {
+      await change;
+      states.push(draft.state());
+    };
+    await step(draft.type("one"));
+    await step(
+      draft.change(() => {
+        store.addImages(target, [chipped]);
+        draft.insertChip(chipped);
+      }),
+    );
+    await step(draft.type("two"));
+    await step(draft.change(() => store.addImages(target, [attachment("shelf")])));
+    await step(draft.change(() => store.replaceImageFile(target, "a", png("a-drawn"))));
+    await step(draft.change(() => store.replaceImageFile(target, "a", png("a-redrawn"))));
+    await step(draft.change(() => store.removeImage(target, "a")));
+
+    const chip = formatInlineContextReference(imageContextReference(chipped));
+    expect(states.map(({ text, files }) => [text.includes(chip), files])).toEqual([
+      [false, []],
+      [false, []],
+      [true, ["a.png"]],
+      [true, ["a.png"]],
+      [true, ["a.png", "shelf.png"]],
+      [true, ["a-drawn.png", "shelf.png"]],
+      [true, ["a-redrawn.png", "shelf.png"]],
+      [false, ["shelf.png"]],
+    ]);
+
+    const last = states.length - 1;
+    for (let index = last - 1; index >= 0; index -= 1) {
+      await draft.undo();
+      expect(draft.state()).toEqual(states[index]);
+      if (index === 5) {
+        const bytes = draft.images().map(async (image) => (await fetch(image.previewUrl)).text());
+        expect(await Promise.all(bytes)).toEqual(["a-drawn", "shelf"]);
+      }
+      // Leaves steps on both sides, so undo and redo each survive the rebuild.
+      if (index === 4) await draft.visitOtherDraft();
+    }
+    for (let index = 1; index <= last; index += 1) {
+      await draft.redo();
+      expect(draft.state()).toEqual(states[index]);
+    }
+  });
+
+  it.each(["message", "question answer"] as const)(
+    "undoes and redoes an image pasted into a %s with its chip, whenever its bytes arrive",
+    async (kind) => {
+      const id = `image-undo-paste-${kind}`;
+      const isAnswer = kind === "question answer";
+      await using draft = await mountDraft(id, isAnswer ? answerDraft(id) : undefined);
+      const [first, second] = [attachment("first"), attachment("second")];
+      const repeat = attachment("repeat", first.file);
+      rememberCopiedComposerAttachments(
+        environmentId,
+        new Map([first, second, repeat].map((image) => [image.id, image.file])),
+      );
+      using _copy = {
+        [Symbol.dispose]: () => rememberCopiedComposerAttachments(environmentId, new Map()),
+      };
+      const chips = () => draft.images().map((image) => imageContextReference(image).contextId);
+      const empty = draft.state();
+      await act(async () => draft.paste(first));
+      // Typed before the bytes arrive, so the image cannot join the latest step.
+      expect(draft.images()).toEqual([]);
+      await draft.type("typed");
+      await draft.settle();
+      expect(draft.state().files).toEqual(["first.png"]);
+      expect(draft.chips()).toEqual(chips());
+      await draft.undo();
+      const pasted = draft.state();
+      expect(pasted.files).toEqual(["first.png"]);
+      await draft.undo();
+      expect(draft.state()).toEqual(empty);
+      if (!isAnswer) await draft.visitOtherDraft();
+      await draft.redo();
+      expect(draft.state()).toEqual(pasted);
+
+      // Undone before the bytes arrive.
+      await act(async () => draft.paste(second));
+      await draft.undo();
+      await draft.settle();
+      expect(draft.state()).toEqual(pasted);
+      await draft.redo();
+      expect(draft.state().files).toEqual(["first.png", "second.png"]);
+      expect(draft.chips()).toEqual(chips());
+      await draft.undo();
+      expect(draft.state()).toEqual(pasted);
+
+      // The same for a repeat, whose chip points at the held image.
+      const [held] = chips();
+      await act(async () => draft.paste(repeat));
+      await draft.undo();
+      await draft.settle();
+      expect(draft.state()).toEqual(pasted);
+      for (let round = 0; round < 2; round += 1) {
+        await draft.redo();
+        expect(draft.state().files).toEqual(["first.png"]);
+        expect(draft.chips()).toEqual([held, held]);
+        await draft.undo();
+        expect(draft.state()).toEqual(pasted);
+      }
+
+      if (isAnswer) {
+        // Leaving a question keeps its answer and image, but ends its undo history.
+        await draft.visitOtherDraft();
+        expect(draft.state()).toEqual(pasted);
+        await draft.undo();
+        expect(draft.state()).toEqual(pasted);
+        // An answer reports a repeat that arrives in time instead of pointing its chip elsewhere.
+        return;
+      }
+      await act(async () => draft.paste(repeat));
+      await draft.settle();
+      const repeated = draft.state();
+      expect(repeated.files).toEqual(["first.png"]);
+      expect(draft.chips()).toEqual([held, held]);
+      // Pointing the chip at the held image is its own step, which must not bring the old id back.
+      await draft.undo();
+      expect(draft.state()).toEqual(repeated);
+      await draft.undo();
+      expect(draft.state()).toEqual(pasted);
+
+      // A missing source brings no image.
+      await act(async () => draft.paste(attachment("missing")));
+      await draft.settle();
+      expect(draft.state().files).toEqual(["first.png"]);
+      await draft.undo();
+      expect(draft.state()).toEqual(pasted);
+      await draft.undo();
+      expect(draft.state()).toEqual(empty);
+    },
+  );
+
+  it("keeps undo for the images left behind by a move, and never for the moved one", async () => {
+    await using draft = await mountDraft("image-undo-moved");
+    const { store, target } = draft;
+    const destination = DraftId.make("image-undo-moved-to");
+    using _destination = { [Symbol.dispose]: () => store.clearComposerContent(destination) };
+    store.setPrompt(destination, "occupied");
+    await draft.change(() => store.addImages(target, [attachment("a")]));
+    await draft.change(() => store.addImages(target, [attachment("b")]));
+    await draft.change(() => store.replaceImageFile(target, "a", png("a-drawn")));
+    await draft.change(() => store.removeImage(target, "b"));
+
+    store.moveComposerContent(target, destination);
+    await draft.undo();
+    expect(draft.state().files).toEqual(["a-drawn.png", "b.png"]);
+    await draft.redo();
+
+    moveDraftAttachments(target, destination, new Set(["a"]));
+    await draft.undo();
+    expect(draft.state().files).toEqual(["b.png"]);
+    await draft.undo();
+    await draft.undo();
+    await draft.undo();
+    expect(draft.state().files).toEqual([]);
+    await draft.redo();
+    await draft.redo();
+    await draft.redo();
+    expect(draft.state().files).toEqual(["b.png"]);
+    expect(store.getComposerDraft(destination)?.images.map(({ file }) => file.name)).toEqual([
+      "a-drawn.png",
+    ]);
+  });
+
+  it.each([
+    "full",
+    "duplicate",
+    "importing threads",
+    "sharing slots with an answer",
+    "one slot short of an image and a file",
+  ] as const)(
+    "refuses to bring attachments back while the draft is %s, then allows it",
+    async (blocker) => {
+      const id = `image-undo-${blocker}`;
+      const other = answerDraft("other");
+      const sharing = blocker === "sharing slots with an answer";
+      await using draft = await mountDraft(id, sharing ? answerDraft(id) : undefined);
+      const { store, target } = draft;
+      const mixed = blocker === "one slot short of an image and a file";
+      const image = attachment("a");
+      const files = mixed ? [file] : [];
+      await draft.change(() => {
+        store.addImages(target, [image]);
+        store.addFiles(target, files);
+        // Images attached to an answer get no chip.
+        if (!sharing) draft.insertChip(image, ...files);
+      });
+      const attached = draft.state();
+      expect(attached.files).toEqual(["a.png", ...files.map(({ name }) => name)]);
+      if (mixed) await draft.undo();
+      else await draft.change(() => store.removeImage(target, "a"));
+      const bringBack = mixed ? draft.redo : draft.undo;
+      const blockers =
+        blocker === "duplicate"
+          ? [attachment("copy", image.file)]
+          : Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) =>
+              attachment(`other-${index}`),
+            );
+      const blockedDraft = sharing ? other : target;
+      if (blocker === "importing threads" || mixed) {
+        draft.pendingThreadImports.set(
+          target,
+          PROVIDER_SEND_TURN_MAX_ATTACHMENTS - (mixed ? 1 : 0),
+        );
+      } else {
+        store.addImages(blockedDraft, blockers);
+      }
+      const blocked = draft.state();
+
+      await bringBack();
+      expect(draft.state()).toEqual(blocked);
+
+      if (mixed) draft.pendingThreadImports.set(target, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 2);
+      else draft.pendingThreadImports.clear();
+      for (const blocking of blockers) store.removeImage(blockedDraft, blocking.id);
+      await bringBack();
+      expect(draft.state()).toEqual(attached);
+    },
+  );
+
+  it.each(["clearComposerContent", "clearComposerPromptAndImages"] as const)(
+    "does not bring images or their chips back after %s, but does bring the text back",
+    async (clear) => {
+      await using draft = await mountDraft(`image-undo-${clear}`);
+      const { store, target } = draft;
+      const [removed, kept, restored] = [attachment("a"), attachment("b"), attachment("c")];
+      // Not recorded, like an image a reload restored.
+      await act(async () => {
+        store.addImages(target, [restored]);
+        draft.insertChip(restored);
+      });
+      await draft.type("text");
+      for (const image of [removed, kept]) {
+        await draft.change(() => {
+          store.addImages(target, [image]);
+          draft.insertChip(image);
+        });
+      }
+      await draft.change(() => store.removeImage(target, "a"));
+      await act(async () => store[clear](target));
+
+      const step = async (move: () => Promise<unknown>, text: string) => {
+        await move();
+        const { prompt, files, ...editor } = draft.state();
+        expect([prompt.trim(), editor.text.trim(), files]).toEqual([text, text, []]);
+      };
+      const walk = async () => {
+        for (let index = 0; index < 4; index += 1) await step(draft.undo, "text");
+        await step(draft.undo, "");
+        for (let index = 0; index < 4; index += 1) await step(draft.redo, "text");
+        await step(draft.redo, "");
+      };
+      await walk();
+      await draft.visitOtherDraft();
+      await walk();
+    },
+  );
 });
 
 describe("an Arabic line", () => {

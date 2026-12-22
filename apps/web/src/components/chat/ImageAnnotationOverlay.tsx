@@ -30,6 +30,8 @@ type AnnotationTool = (typeof TOOL_SHORTCUTS)[keyof typeof TOOL_SHORTCUTS];
 export interface EditedImage {
   readonly src: string;
   readonly file: File;
+  /** Focuses what can undo the edit when the preview closes, not the control that opened it. */
+  readonly returnFocus?: (() => void) | undefined;
 }
 
 export interface ImageAnnotationTarget {

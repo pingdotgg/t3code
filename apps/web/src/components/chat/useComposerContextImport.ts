@@ -78,7 +78,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { countPreparingComposerImages, invalidatePendingSubmit } from "./preparingComposerImages";
-import type { QueuedAttachmentContextBinding } from "./composerContextUndo";
+import type { DraftImageChange, QueuedAttachmentContextBinding } from "./composerContextUndo";
+import { recordImageChangeStep } from "./composerContextUndo";
+import { getOrCreateEntry } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
+import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { matchRestorableQueuedAttachment } from "./queuedMessageEdit";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
@@ -112,6 +115,7 @@ export function useComposerContextImport(input: {
   readonly pendingUserInputs: ReadonlyArray<PendingUserInput>;
   readonly composerContextRecords: ComposerDraftContextRecords;
   readonly composerImages: ReadonlyArray<ComposerImageAttachment>;
+  readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly pendingThreadImportsRef: RefObject<Map<string, number>>;
   readonly addComposerFilesToDraft: (
     files: ComposerFileAttachment[],
@@ -135,6 +139,7 @@ export function useComposerContextImport(input: {
     pendingUserInputs,
     composerContextRecords,
     composerImages,
+    composerEditorRef,
     pendingThreadImportsRef,
     addComposerFilesToDraft,
     removedQueuedAttachments,
@@ -211,6 +216,7 @@ export function useComposerContextImport(input: {
     sourceEnvironmentId: EnvironmentId,
     questionPreparation: ReturnType<typeof holdQuestionAttachmentPreparation> | null,
     fail: (reason: string) => void,
+    step?: DraftImageChange,
   ) => {
     const copiedFile = copiedComposerAttachmentFile(sourceEnvironmentId, record.attachmentId);
     let file = copiedFile;
@@ -259,6 +265,7 @@ export function useComposerContextImport(input: {
           }
         : null;
     const ownsAttachment = () => {
+      if (step?.undone) return false;
       // Resolving the question or setting its attachments aside ends the slot this holds.
       if (questionPreparation) return questionPreparation.owns();
       // An annotation can own a screenshot without a separate image chip.
@@ -271,11 +278,13 @@ export function useComposerContextImport(input: {
           draft?.previewAnnotations.some((annotation) => annotation.id === localId))
       );
     };
+    // Undo can take the chip before the bytes arrive; redo then brings both back.
+    const leaveForRedo = () => void (stagedImage && step?.added.push(stagedImage));
     // A cached copy resolves before the paste inserts its chip; only a download can outlive it.
-    if (!copiedFile && !ownsAttachment()) return;
+    if (!copiedFile && !ownsAttachment()) return leaveForRedo();
     // Question cleanup can move an accepted image. Prepare its saved record before publishing it.
     const serialized = stagedImage ? await serializeComposerImages([stagedImage], []) : [];
-    if (stagedImage && !ownsAttachment()) return;
+    if (stagedImage && !ownsAttachment()) return leaveForRedo();
     const metadata = { name: record.name, mimeType: file.type, sizeBytes: file.size };
     const allowDuplicates =
       getComposerDraft(composerDraftTarget)?.previewAnnotations.some(
@@ -323,6 +332,8 @@ export function useComposerContextImport(input: {
             : occurrence.source,
         ),
       );
+      // Undoing that rewrite must not bring back a chip without an image.
+      if (stagedImage) getOrCreateEntry(attachmentTargetKey).undoableImages.set(pasted, contextId);
       return;
     }
     const replacesFileMarker =
@@ -344,6 +355,7 @@ export function useComposerContextImport(input: {
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
         return;
       }
+      step?.added.push(image);
       await useComposerDraftStore
         .getState()
         .appendPersistedAttachments(attachmentDraftTarget, [image], serialized);
@@ -360,6 +372,7 @@ export function useComposerContextImport(input: {
     record: Extract<ComposerContextRecord, { kind: "image" | "file" }>,
     localId: string,
     sourceEnvironmentId: EnvironmentId,
+    step?: DraftImageChange,
   ) => {
     // The chip lands in the draft immediately while these bytes are still downloading. Count
     // the transfer against its own draft so a send cannot snapshot a message whose chip has no
@@ -378,7 +391,7 @@ export function useComposerContextImport(input: {
         description: m(msg`${{ reason }} Remove the chip or attach the file again.`),
       });
     };
-    await runAttachmentImport(record, localId, sourceEnvironmentId, questionPreparation, fail)
+    await runAttachmentImport(record, localId, sourceEnvironmentId, questionPreparation, fail, step)
       .catch(() => fail(m(msg("Downloading it from the source failed."))))
       .finally(() => {
         questionPreparation?.release();
@@ -394,6 +407,7 @@ export function useComposerContextImport(input: {
     const rewritten = new Map<string, string>();
     const dependentAttachmentLocalIds = new Map<string, string>();
     const skippedDependentAttachmentIds = new Set<string>();
+    let pasteStep: DraftImageChange | undefined;
     // Resolve annotations before their dependent screenshot records even if a foreign
     // clipboard producer emitted the records in a different order.
     const orderedRecords = records.toSorted((left, right) =>
@@ -568,15 +582,27 @@ export function useComposerContextImport(input: {
             rewritten.set(record.contextId, toKindScopedComposerContextId(record.kind, held.id));
             break;
           }
-          const localId = dependentAttachmentLocalIds.get(record.contextId) ?? randomUUID();
-          rewritten.set(record.contextId, toKindScopedComposerContextId(record.kind, localId));
-          void importAttachmentRecord(record, localId, sourceEnvironmentId);
+          const annotationId = dependentAttachmentLocalIds.get(record.contextId);
+          const localId = annotationId ?? randomUUID();
+          const contextId = toKindScopedComposerContextId(record.kind, localId);
+          rewritten.set(record.contextId, contextId);
+          // An annotation's screenshot comes and goes with the annotation.
+          if (record.kind === "image" && annotationId === undefined) {
+            pasteStep = pasteStep ?? { removed: [], added: [], index: Infinity };
+            getOrCreateEntry(attachmentTargetKey).undoableImages.set(contextId, true);
+            void importAttachmentRecord(record, localId, sourceEnvironmentId, pasteStep);
+          } else void importAttachmentRecord(record, localId, sourceEnvironmentId);
           break;
         }
         default:
           break;
       }
     }
+    // The paste inserts its chips after it asks for this import.
+    if (pasteStep)
+      queueMicrotask(() =>
+        recordImageChangeStep(composerEditorRef, attachmentDraftTarget, pasteStep, true),
+      );
     return rewritten;
   };
   const importContextFragment = (

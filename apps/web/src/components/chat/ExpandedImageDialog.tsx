@@ -151,13 +151,15 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     const target = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     return { target, focusVisible: target?.matches(":focus-visible") ?? false };
   });
+  const focusAfterEdit = Object.values(editedImages)[0]?.returnFocus;
   // The host unmounts the dialog outright, so Base UI never runs finalFocus. Without
   // this, focus stays on the removed dialog, and the composer that owned the opener
   // reads that as a blur and rests. Preserve mouse focus when Escape closes it.
   const close = () => {
     flushSync(onClose);
     const { target, focusVisible } = returnFocus;
-    if (target?.isConnected) target.focus({ preventScroll: true, focusVisible });
+    if (focusAfterEdit) focusAfterEdit();
+    else if (target?.isConnected) target.focus({ preventScroll: true, focusVisible });
   };
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   // Only a press that starts and ends on the empty area closes; a drag across it does not.
@@ -288,7 +290,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         className="row-start-1 h-full max-h-[92vh] w-[92vw] max-w-[92vw] items-center justify-center overflow-visible [--media-width:92vw] [--media-height:min(calc((100vh-var(--native-titlebar-height,0px))*0.86),calc(100vh-var(--native-titlebar-height,0px)-160px))] sm:[--media-width:calc(92vw-96px)]"
         onKeyDown={onKeyDown}
         initialFocus={closeButtonRef}
-        finalFocus={() => returnFocus.target}
+        finalFocus={() => (focusAfterEdit ? false : returnFocus.target)}
         onPointerDown={(event) => {
           emptyAreaPressRef.current = event.target === event.currentTarget;
         }}

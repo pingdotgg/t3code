@@ -7,6 +7,7 @@ import {
   clearComposerDraftHistory,
   clearComposerDraftHistoryWhere,
   forgetComposerDraftEditorState,
+  setComposerDraftImagesUndoable,
 } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 import {
   clearPendingKeysWhere,
@@ -781,6 +782,7 @@ interface ComposerDraftStoreState {
     images: ComposerImageAttachment[],
     options?: {
       allowDuplicates?: boolean;
+      index?: number;
       onCapacityExceeded?: (image: ComposerImageAttachment) => void;
     },
   ) => string[];
@@ -3890,12 +3892,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               return state;
             }
             acceptedIds = dedupedIncoming.map((image) => image.id);
+            const index = options?.index ?? Infinity;
             return {
               draftsByThreadKey: {
                 ...state.draftsByThreadKey,
                 [threadKey]: {
                   ...existing,
-                  images: [...existing.images, ...dedupedIncoming],
+                  images: existing.images.toSpliced(index, 0, ...dedupedIncoming),
                 },
               },
             };
@@ -4094,6 +4097,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (!current) {
               return state;
             }
+            setComposerDraftImagesUndoable(
+              composerTargetKey(threadRef),
+              current.images.filter((image) => ids.has(image.id)),
+              false,
+            );
             const nextDraft: ComposerThreadDraftState = {
               ...current,
               images: current.images.filter((image) => !ids.has(image.id)),
@@ -4783,9 +4791,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           clearPendingKeysWhere(
             (_, owner) => owner === threadKey || owner === composerTargetKey(threadRef),
           );
-          forgetComposerDraftEditorState(threadKey);
-          forgetComposerDraftEditorState(composerTargetKey(threadRef));
           const current = get().draftsByThreadKey[threadKey];
+          forgetComposerDraftEditorState(threadKey, current?.images);
+          forgetComposerDraftEditorState(composerTargetKey(threadRef), current?.images);
           if (!current) {
             return;
           }
@@ -4824,8 +4832,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
-          forgetComposerDraftEditorState(threadKey);
-          forgetComposerDraftEditorState(composerTargetKey(threadRef));
+          const images = get().draftsByThreadKey[threadKey]?.images;
+          forgetComposerDraftEditorState(threadKey, images);
+          forgetComposerDraftEditorState(composerTargetKey(threadRef), images);
           set((state) => {
             const current = state.draftsByThreadKey[threadKey];
             if (!current) {
@@ -4870,6 +4879,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (!source || composerDraftHasUserContent(destination)) {
               return state;
             }
+            forgetComposerDraftEditorState(composerTargetKey(from), source.images);
             const destinationEnvironmentId =
               typeof to === "string"
                 ? (state.draftThreadsByThreadKey[toKey]?.environmentId ??

@@ -1,4 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { setComposerDraftImagesUndoable } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 import {
   setPendingUserInputCustomAnswer,
   type PendingUserInputDraftAnswer,
@@ -313,6 +314,7 @@ export function moveDraftAttachments(
   const attachments = [...images, ...files];
   if (!draft || attachments.length === 0) return [];
   store.addImages(to, images);
+  setComposerDraftImagesUndoable(composerTargetKey(to), images, true);
   store.addFiles(to, files);
   const destination = useComposerDraftStore.getState().getComposerDraft(to);
   const arrived = new Set(
