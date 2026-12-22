@@ -32,9 +32,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
@@ -45,6 +44,7 @@ import {
   type ForgeEnvironment,
   forgeEnvironmentsAtom,
   issues,
+  formatQueryError,
   mergedIssueLists,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -67,6 +67,7 @@ import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { issueStatus } from "./issuePresentation.ts";
 import { issueViewMatches, type IssueSavedViewScope } from "./issueSavedViews.ts";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
@@ -151,6 +152,7 @@ function IssueRow(props: Rows["issue"]) {
           scope: entry.scope,
           issueKey: entry.key,
           title: entry.displayKey,
+          url: entry.url,
         })
       }
     />
@@ -209,9 +211,10 @@ function issueListModel(input: {
   const moreFailure = [...held.values()].find((page) => page.moreFailure)?.moreFailure ?? null;
   const groups = groupIssues(held, query, input.projects, sort);
   const entries = groups.flatMap((group) => group.rows).sort(issueOrder(sort));
+  const error = list.failure === null ? null : formatQueryError(list.failure, m);
   const notices = [
     // An environment that failed while another answered: its issues are missing from the rows.
-    ...(entries.length > 0 && list.error ? [list.error] : []),
+    ...(entries.length > 0 && error ? [error] : []),
     ...groups.flatMap((group) => [
       ...(group.tracker.configured
         ? []
@@ -221,11 +224,11 @@ function issueListModel(input: {
       ...group.errors.map((error) => `${error.projectTitle}: ${error.message}`),
     ]),
   ];
-  const emptyMessage = list.error
+  const emptyMessage = error
     ? {
         icon: "exclamationmark.triangle",
         title: m(msg("Couldn't load issues")),
-        detail: list.error,
+        detail: error,
       }
     : scopedReachable.length > 0
       ? {
@@ -285,7 +288,8 @@ const label = <Value extends string>(
 export function IssuesScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
+  const listBottomPadding = useListBottomPadding(16);
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const [state, setState] = useState<IssueListState>("open");
@@ -577,20 +581,21 @@ export function IssuesScreen() {
     </ChipRow>
   );
 
-  const [rows] = useState(() =>
-    createListDataSource<Rows>({
-      isContentEqualByType: {
-        issue: (left, right) =>
-          left.data.selected === right.data.selected &&
-          left.data.entry.url === right.data.entry.url &&
-          left.data.entry.updatedAt === right.data.entry.updatedAt &&
-          left.data.entry.state.name === right.data.entry.state.name &&
-          left.data.entry.title === right.data.entry.title &&
-          left.data.entry.commentCount === right.data.entry.commentCount &&
-          left.data.entry.labels.length === right.data.entry.labels.length &&
-          Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
-      },
-    }),
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Rows>({
+        isContentEqualByType: {
+          issue: (left, right) =>
+            left.data.selected === right.data.selected &&
+            left.data.entry.url === right.data.entry.url &&
+            left.data.entry.updatedAt === right.data.entry.updatedAt &&
+            left.data.entry.state.name === right.data.entry.state.name &&
+            left.data.entry.title === right.data.entry.title &&
+            left.data.entry.commentCount === right.data.entry.commentCount &&
+            left.data.entry.labels.length === right.data.entry.labels.length &&
+            Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
+        },
+      }),
   );
 
   const splitRole = useSplitRole();
@@ -676,7 +681,7 @@ export function IssuesScreen() {
             left: insets.left,
             right: insets.right,
             top: 0,
-            bottom: Platform.OS === "android" ? insets.bottom + 88 : 16,
+            bottom: listBottomPadding,
           }}
           refreshControl={{ refreshing: pulled, onRefresh: refresh }}
           layout={{ flex: 1 }}

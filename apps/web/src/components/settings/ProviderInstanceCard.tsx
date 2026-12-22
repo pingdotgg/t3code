@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { Spinner } from "~/components/ui/spinner";
 
 import {
@@ -385,6 +386,7 @@ function ProviderEnvironmentFieldRow(props: {
         <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
           {props.field.sensitive === false ? (
             <DraftInput
+              dir="ltr"
               id={inputId}
               size="sm"
               className="min-w-0 flex-1"
@@ -953,7 +955,7 @@ export function ProviderInstanceCard({
         stackedThreadToast({
           type: "error",
           title: gt`Could not copy ${{ provider: providerName }} update command`,
-          description: error.message,
+          description: thrownErrorMessage(error, m) ?? error.message,
         }),
       );
     },
@@ -1079,9 +1081,9 @@ export function ProviderInstanceCard({
           : (readConfigString(instance.config, "registryIconUrl") ?? undefined)
       }
       showBadge={Boolean(accentColor)}
-      className="size-5"
+      className="h-5 min-w-5"
+      size="compact"
       iconClassName="size-4 text-foreground/80"
-      badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
     />
   );
 
@@ -1458,7 +1460,6 @@ export function ProviderInstanceCard({
               <DraftInput
                 id={`provider-instance-${instanceId}-display-name`}
                 aria-label={gt`Display name`}
-                dir="auto"
                 size="sm"
                 className="min-w-0 flex-1 @min-[32rem]/settings-row:w-56"
                 value={instance.displayName ?? ""}

@@ -112,6 +112,37 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("persists and revokes one Codex tool approval without losing another", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const approval = {
+        projectId: ProjectId.make("project-first"),
+        instanceId: ProviderInstanceId.make("codex"),
+        server: "t3-code-direct",
+        tool: "delegate_task",
+      } as const;
+      const other = { ...approval, projectId: ProjectId.make("project-other") };
+      yield* Effect.all(
+        [
+          service.updateSettings({ rememberCodexMcpToolApproval: approval }),
+          service.updateSettings({ rememberCodexMcpToolApproval: other }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
+      assert.sameDeepMembers([...saved.codexMcpToolApprovals], [approval, other]);
+      const secondTool = { ...approval, tool: "t3_thread_wait" };
+      yield* service.updateSettings({ rememberCodexMcpToolApproval: secondTool });
+      yield* service.updateSettings({ revokeCodexMcpToolApprovals: [approval, secondTool] });
+      const revoked = yield* decodeServerSettingsJson(
+        yield* fs.readFileString(config.settingsPath),
+      );
+      assert.deepEqual(revoked.codexMcpToolApprovals, [other]);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("persists and broadcasts model preferences to other connected clients", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -162,6 +193,75 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("removing a custom provider instance drops the preferences that name it", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const removed = ProviderInstanceId.make("pi_work");
+      const kept = ProviderInstanceId.make("codex");
+      const projectId = ProjectId.make("project-a");
+      yield* service.updateProviderInstance({
+        operation: "create",
+        instanceId: removed,
+        instance: { driver: ProviderDriverKind.make("pi"), enabled: true },
+      });
+      yield* service.updateSettings({
+        favorites: [
+          { provider: removed, model: "anthropic/claude-fable-5-2" },
+          { provider: kept, model: "sol" },
+        ],
+        providerModelPreferences: {
+          [removed]: { hiddenModels: ["openai/o3"], modelOrder: ["anthropic/claude-fable-5-2"] },
+          [kept]: { hiddenModels: ["astra"], modelOrder: [] },
+        },
+        projectSettingsOverrides: {
+          [projectId]: {
+            defaultModelSelection: createModelSelection(removed, "anthropic/claude-fable-5-2"),
+          },
+        },
+      });
+
+      const settings = yield* service.updateProviderInstance({
+        operation: "remove",
+        instanceId: removed,
+      });
+
+      assert.isUndefined(settings.providerInstances[removed]);
+      assert.deepEqual(settings.favorites, [{ provider: kept, model: "sol" }]);
+      assert.deepEqual(settings.providerModelPreferences, {
+        [kept]: { hiddenModels: ["astra"], modelOrder: [] },
+      });
+      assert.isUndefined(settings.projectSettingsOverrides[projectId]?.defaultModelSelection);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("reads telemetry as off from a settings file that exists but cannot be read", () =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const savedTier = Effect.map(
+        ServerSettingsModule.readServerSettingsFromDisk,
+        (settings) => settings.telemetryTier,
+      );
+      // No file is a first run.
+      assert.equal(yield* savedTier, "minimal");
+      yield* fs.writeFileString(settingsPath, `{ "telemetryTier": "full" }`);
+      assert.equal(yield* savedTier, "full");
+      yield* fs.writeFileString(settingsPath, `{ "telemetryTier": "off"`);
+      assert.equal(yield* savedTier, "off");
+      // A read error is not a missing file: a directory stands in for a file that cannot be read.
+      yield* fs.remove(settingsPath);
+      yield* fs.makeDirectory(settingsPath);
+      assert.equal(yield* savedTier, "off");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-settings-disk-" }),
+          ManagedPolicy.layerTest(),
+        ),
+      ),
+    ),
+  );
+
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -1572,6 +1672,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               command: "npx",
               args: ["-y", "docs-mcp"],
               env: { DOCS_TOKEN: "${DOCS_TOKEN}" },
+              disabled: true,
             },
           },
           projectSettingsOverrides: {
@@ -1606,7 +1707,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             },
           },
           docs: {
-            enabled: true,
+            enabled: false,
             transport: {
               type: "stdio",
               command: "npx",

@@ -1,3 +1,4 @@
+import { loadProviderModule } from "@t3tools/provider-core/server/lazyAdapter";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   type ModelCapabilities,
@@ -18,11 +19,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 
-import {
-  KIRO_AGENT_CONFIG_ID,
-  KIRO_SUPPORTED_RUNTIME_MODES,
-  makeKiroAcpRuntime,
-} from "./acpSupport.ts";
+import { KIRO_AGENT_CONFIG_ID, KIRO_SUPPORTED_RUNTIME_MODES } from "./constants.ts";
 import {
   AUTH_PROBE_TIMEOUT_MS,
   buildServerProvider,
@@ -100,7 +97,7 @@ export const buildInitialKiroProviderSnapshot = Effect.fn(
 )(function* (settings: KiroSettings): Effect.fn.Return<ServerProviderDraft> {
   const now = yield* DateTime.now;
   return snapshot(settings, DateTime.formatIso(now), {
-    installed: settings.enabled,
+    installed: false,
     version: null,
     status: "warning",
     auth: { status: "unknown" },
@@ -346,6 +343,7 @@ const probeKiroAgents = Effect.fn("KiroProvider.probeKiroAgents")(function* (
   settings: KiroSettings,
   environment: NodeJS.ProcessEnv,
 ) {
+  const { makeKiroAcpRuntime } = yield* loadProviderModule(() => import("./acpSupport.ts"));
   const runtime = yield* makeKiroAcpRuntime({
     settings,
     environment,
@@ -375,7 +373,8 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
     });
   }
 
-  const probeEnvironment = providerProbeEnvironment(environment);
+  // Short-lived probes can interrupt Kiro's updater and leave a partial installer on disk.
+  const probeEnvironment = { ...providerProbeEnvironment(environment), KIRO_NO_AUTO_UPDATE: "1" };
   const versionResult = yield* runKiroCli(settings, ["--version"], probeEnvironment).pipe(
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("kiro", VERSION_PROBE_TIMEOUT_MS, environment),

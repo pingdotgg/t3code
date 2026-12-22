@@ -98,7 +98,9 @@ vi.mock("expo-image-manipulator", () => ({
 vi.mock("./uuid", () => ({ uuidv4: () => "attachment-id" }));
 
 import {
+  convertPastedFilesToAttachments,
   isComposerImageAttachment,
+  isPastedFileUri,
   pickComposerFiles,
   pickComposerImages,
   pickComposerMedia,
@@ -258,7 +260,7 @@ describe("composer file attachments", () => {
     );
   });
 
-  describe("photo library videos", () => {
+  describe("composer videos", () => {
     const image: ImagePickerAsset = {
       uri: "file:///picker/photo.png",
       type: "image",
@@ -282,6 +284,24 @@ describe("composer file attachments", () => {
       width: 1920,
       height: 1080,
     };
+
+    it("passes the upload limit to the camera and keeps the clip before removing the capture", async () => {
+      mocks.pickMedia.mockResolvedValue({ canceled: false, assets: [video] });
+      mocks.size.mockReturnValue(video.fileSize);
+
+      const result = await pickComposerMedia({
+        existingCount: 0,
+        source: { captureMedia: mocks.pickMedia },
+        maxVideoBytes: 25 * 1024 * 1024,
+      });
+
+      expect(mocks.pickMedia).toHaveBeenCalledWith(25 * 1024 * 1024);
+      expect(result.attachments).toMatchObject([
+        { type: "file", fileUri: `${STORED}-clip.mov`, sizeBytes: video.fileSize },
+      ]);
+      expect(mocks.copy).toHaveBeenCalledBefore(mocks.delete);
+      expect(mocks.delete).toHaveBeenCalledWith(video.uri);
+    });
 
     it("retains mixed photos and videos, keeping video bytes in durable file storage", async () => {
       mocks.pickMedia.mockResolvedValue({ canceled: false, assets: [image, video] });
@@ -710,5 +730,23 @@ describe("composer file attachments", () => {
     expect(mocks.delete.mock.calls).toEqual([
       [`${mocks.documentUri}/t3-composer-attachments/${fileName}`],
     ]);
+  });
+});
+
+describe("pasted files", () => {
+  it("attaches a file staged by the iOS composer under its original name", async () => {
+    sizeOtherFilesAs(5);
+    const directory = "file:///tmp/t3-composer-paste";
+    const id = "0F4C2A52-9A31-4F0E-8C55-1B2D3E4F5A6B";
+    const uri = `${directory}/${id}-Q3%20report%20100%25.pdf`;
+    expect([uri, `${directory}/${id}.png`].map(isPastedFileUri)).toEqual([true, false]);
+
+    const result = await convertPastedFilesToAttachments({ uris: [uri], maxBytes: 10 });
+
+    expect(result).toMatchObject({
+      attachments: [{ type: "file", name: "Q3 report 100%.pdf", sizeBytes: 5 }],
+      error: null,
+    });
+    expect(mocks.delete).toHaveBeenCalledWith(uri);
   });
 });

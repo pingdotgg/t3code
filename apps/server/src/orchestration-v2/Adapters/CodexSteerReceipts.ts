@@ -2,17 +2,24 @@ import { ProviderDriverKind } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 export type CodexSteerUpdate = Extract<
-  ProviderAdapter.ProviderAdapterV2Event,
+  ProviderAdapter.ProviderAdapterEvent,
   { readonly type: "steer.updated" }
 >;
 
 export interface CodexSteerState {
   // Stop can drop a steer after acknowledgement. Only its recorded user message proves delivery.
-  pendingSteers?: Map<string, CodexSteerUpdate>;
+  pendingSteers?: Map<
+    string,
+    {
+      readonly update: CodexSteerUpdate;
+      readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
+    }
+  >;
+  lastRecordedSteer?: ProviderAdapter.ProviderAdapterTurnMessage;
   carriedSteersRecorded?: true;
 }
 
-type Turn = Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "threadId" | "runId" | "message">;
+type Turn = Pick<ProviderAdapter.ProviderAdapterTurnInput, "threadId" | "runId" | "message">;
 
 export function recordCodexSteers(
   context: CodexSteerState & { readonly input: Turn; readonly subagent: unknown },
@@ -22,7 +29,8 @@ export function recordCodexSteers(
   const steer = context.pendingSteers?.get(clientId);
   if (steer !== undefined) {
     context.pendingSteers?.delete(clientId);
-    return [{ ...steer, status: "completed", atPromptStart: true }];
+    context.lastRecordedSteer = steer.message;
+    return [{ ...steer.update, status: "completed", atPromptStart: true }];
   }
   // Both item/started and item/completed can report this prompt. A subagent shares its parent's input.
   const { message, threadId, runId } = context.input;

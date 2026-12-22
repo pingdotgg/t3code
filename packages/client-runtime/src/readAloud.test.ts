@@ -1,9 +1,12 @@
 import { expect, it, vi } from "vite-plus/test";
 import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import { readAloudTapAtShown } from "@t3tools/shared/read-aloud";
 import {
+  appleSystemSpeechRate,
   createReadAloudController,
   createReadAloudWarmup,
   createTimedWords,
+  isAppleWebKit,
   readAloudButtonAction,
   type SpeechPlayback,
   type SpokenWord,
@@ -492,6 +495,22 @@ it("seeks to a picked word in the audio when its time is known, else reads from 
   expect(speeds).toEqual([1.25]);
   controller.stop();
   expect(controller.setSpeed(1.5)).toBeNull();
+
+  // A tap in unspaced Chinese or Japanese reads from the tapped word's sentence, not the paragraph.
+  seekable = false;
+  for (const [cjk, tapped, sentence] of [
+    ["测试通过了。现在可以合并。", "合并", "现在可以合并。"],
+    ["「成功！」次に進みます。", "進み", "次に進みます。"],
+    ["「『成功！』」次に進みます。", "進み", "次に進みます。"],
+    ['"成功！""次に進みます。"', "進み", '"次に進みます。"'],
+  ] as const) {
+    void controller.start(cjk, cjk, settings);
+    await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+    const from = readAloudTapAtShown(cjk, cjk, cjk.indexOf(tapped))?.from;
+    void controller.seek(cjk, from ?? -1);
+    await vi.waitFor(() => expect(texts.at(-1)).toBe(sentence));
+    controller.stop();
+  }
 });
 
 it("reads a speed change made while speech is prepared from where that speech starts", async () => {
@@ -588,6 +607,22 @@ it("follows the environment's word timings on the audio clock and estimates them
     expect(provider.secondsAt(5)).toBe(1);
     provider.stop();
 
+    // One timing spans unspaced Chinese sentences; seeking into the second reads again instead.
+    const cjk = "测试通过了。现在可以合并。";
+    const unspaced = createTimedWords({
+      text: cjk,
+      load: async () => ({
+        words: [{ start: 0, end: cjk.length, startSeconds: 0, endSeconds: 3 }],
+        done: true,
+      }),
+      clock,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(unspaced.secondsAt(0)).toBe(0);
+    const tapped = readAloudTapAtShown(cjk, cjk, cjk.indexOf("合并"))?.from ?? -1;
+    expect(unspaced.secondsAt(tapped)).toBeUndefined();
+    unspaced.stop();
+
     seconds = 2.5;
     const estimated = createTimedWords({
       text: "one two three.",
@@ -650,4 +685,57 @@ it("toggles a reply's reading: read, cancel while speech is made, stop, and resu
   expect(controller.getSnapshot().status).toBe("playing");
   await controller.toggle("1", "reply", settings);
   expect(controller.getSnapshot().status).toBe("idle");
+});
+
+it("keeps reading for the reply's host when a reading jumps to another place", async () => {
+  const spoken: string[] = [];
+  const controller = createReadAloudController(async (text) => {
+    spoken.push(text);
+    return {
+      play: async () => {},
+      pause: () => {},
+      stop: () => {},
+      finished: new Promise(() => {}),
+    };
+  });
+  const playing = () =>
+    new Promise<void>((resolve) => {
+      const unsubscribe = controller.subscribe(() => {
+        if (controller.getSnapshot().status !== "playing") return;
+        unsubscribe();
+        resolve();
+      });
+    });
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const markdown = "Intro.\n\nOpen C:\\work\\a.ts:3 now.";
+  void controller.toggle("1", markdown, settings, { windowsDrivePaths: false });
+  await playing();
+  void controller.jump("1", markdown.indexOf("Open"));
+  await playing();
+  expect(spoken).toEqual(["Intro.\nOpen C:\\work\\a.ts:3 now.", "Open C:\\work\\a.ts:3 now."]);
+  controller.stop();
+});
+
+it("scales Apple system speech rates above 1x and detects Apple WebKit user agents", () => {
+  expect(appleSystemSpeechRate(0.75)).toBe(0.75);
+  expect(appleSystemSpeechRate(1)).toBe(1);
+  expect(appleSystemSpeechRate(1.5)).toBeCloseTo(1.1667, 4);
+  expect(appleSystemSpeechRate(4)).toBe(2);
+
+  for (const ua of [
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
+  ]) {
+    expect(isAppleWebKit(ua)).toBe(true);
+  }
+
+  for (const ua of [
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) T3Code/0.1.16 Chrome/134.0.6998.179 Electron/35.1.3 Safari/537.36",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+    "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36",
+  ]) {
+    expect(isAppleWebKit(ua)).toBe(false);
+  }
 });

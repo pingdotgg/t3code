@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import * as PosixProcessTree from "@t3tools/provider-acp/server/posixProcessTree";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -18,12 +18,17 @@ const ProcessIdentity = Schema.Struct({
   pid: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: Number.MAX_SAFE_INTEGER })),
   startTime: Schema.String,
 });
+// Servers in containers may run as PID 1; child entries stay >= 2 so signals never target PID 1.
+const OwnerIdentity = Schema.Struct({
+  pid: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+  startTime: Schema.String,
+});
 const OwnershipRecord = Schema.Struct({
   version: Schema.Literal(1),
   instanceId: Schema.String,
   hostname: Schema.String,
   stateDir: Schema.String,
-  owner: ProcessIdentity,
+  owner: OwnerIdentity,
   processes: Schema.Array(Schema.Struct({ ...ProcessIdentity.fields, pgid: Schema.Int })),
 });
 const decodeRecord = Schema.decodeUnknownSync(Schema.fromJsonString(OwnershipRecord));
@@ -51,14 +56,13 @@ const make = Effect.gen(function* () {
   const directory = NodePath.join(stateDir, "provider-processes");
   const hostname = NodeOS.hostname();
   const boot = NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-  const controller = AcpSessionRuntime.makePosixProcessTreeController(platform);
+  const controller = PosixProcessTree.makePosixProcessTreeController(platform);
   const identity = (pid: number) => {
     const observed = controller.identity(pid);
-    if (observed === undefined || AcpSessionRuntime.posixProcessIsZombie(observed))
-      return undefined;
+    if (observed === undefined || PosixProcessTree.posixProcessIsZombie(observed)) return undefined;
     return { ...observed, startTime: `${boot}:${observed.startTime}` };
   };
-  const matches = (expected: typeof ProcessIdentity.Type) =>
+  const matches = (expected: typeof OwnerIdentity.Type) =>
     identity(expected.pid)?.startTime === expected.startTime;
   const kill = (survivor: typeof ProcessIdentity.Type) => {
     try {
