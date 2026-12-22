@@ -114,6 +114,7 @@ vi.mock(import("~/state/issues"), async (original) => {
         answers: useAtomValue(answers),
         readAnswers: () => state.registry.get(answers),
         isPending: false,
+        awaitingFirstAnswer: false,
         error: state.listError,
         refresh: () => {},
         reload: state.reload,
