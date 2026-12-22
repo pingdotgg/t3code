@@ -194,7 +194,15 @@ export function managedCapabilityDenial(
     : undefined;
 }
 
-export const backgroundCompactionDescription = msg`Prepare context while the agent works with ${{ providers: "Codex, Claude, Pi, OpenCode 1.x" }}. For ${{ openCode: "OpenCode 2.3.1+" }}, changes apply the next time T3 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn.`;
+export const backgroundCompactionDescription = msg`Prepare context while the agent works with ${{ providers: "Codex, Claude, Pi, OpenCode 1.x" }}. In Codex tests, pauses fell from 7–8 s to about 20 ms. Codex needs CLI 0.163+. ${{ openCode: "OpenCode 2.3.1+" }} applies changes on restart.`;
+
+export const mcpGatewayDescription = msg(
+  "T3 Code handles HTTP MCP sign-in; if you signed in elsewhere, sign in again here. Claude starts command servers on first use, or every session via Settings → Tools. Applies when the agent restarts.",
+);
+
+export const promptSuggestionsDescription = msg(
+  "Suggest a next message in the empty composer after a turn, where the provider supports it. Tab accepts it on web and desktop, Space on mobile. Each is an extra cached request on your plan.",
+);
 
 const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode | "default", string | Msg> = {
   default: msg("Use default"),

@@ -1,3 +1,4 @@
+import { promptSuggestionsDescription } from "@t3tools/client-runtime/contract-labels";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
@@ -731,11 +732,7 @@ export function ServerSettingsScreen() {
                 {toggle(
                   "promptSuggestionsEnabled",
                   m(msg("Suggest next prompt")),
-                  m(
-                    msg(
-                      "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
-                    ),
-                  ),
+                  m(promptSuggestionsDescription),
                 )}
               </GroupedSection>
             )}
