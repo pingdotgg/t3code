@@ -1598,7 +1598,10 @@ export default function DiffPanel({
               className="min-w-14 max-w-48 shrink"
               aria-label={gt`Repository: ${{ name: selectedSection?.name ?? gt`All repositories` }}`}
             >
-              <span dir="ltr" className="truncate">
+              <span
+                dir={selectedSection?.repositoryPath === null ? "auto" : "ltr"}
+                className="truncate"
+              >
                 {selectedSection?.name ?? gt`All repositories`}
               </span>
               <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
@@ -1616,7 +1619,10 @@ export default function DiffPanel({
                 {repositorySections.map((section) => (
                   <DropdownMenuRadioItem key={section.key} value={section.key} closeOnClick>
                     <span className="flex min-w-0 items-center gap-3">
-                      <span dir="ltr" className="min-w-0 truncate">
+                      <span
+                        dir={section.repositoryPath === null ? "auto" : "ltr"}
+                        className="min-w-0 truncate"
+                      >
                         {section.name}
                       </span>
                       {section.relativePath !== "" && section.relativePath !== section.name ? (
@@ -1741,7 +1747,9 @@ export default function DiffPanel({
                         value={item}
                       >
                         <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2rem] items-center overflow-hidden">
-                          <span className="block min-w-0 truncate pe-2">{choice.label}</span>
+                          <span dir="ltr" className="block min-w-0 truncate pe-2">
+                            {choice.label}
+                          </span>
                           {hasBoth ? (
                             <div
                               className="flex justify-end"

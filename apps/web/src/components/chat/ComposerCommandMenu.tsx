@@ -419,7 +419,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           >
             {props.item.description}
           </TooltipTrigger>
-          <TooltipPopup>{props.item.description}</TooltipPopup>
+          <TooltipPopup dir={props.item.type === "path" ? "ltr" : undefined}>
+            {props.item.description}
+          </TooltipPopup>
         </Tooltip>
         {skillSourceKind ? (
           <SkillSourceBadge
