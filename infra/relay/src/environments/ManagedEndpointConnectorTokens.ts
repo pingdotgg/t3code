@@ -13,18 +13,13 @@ import * as Result from "effect/Result";
 const algorithm = Aead.xchacha20Poly1305;
 
 export interface ConnectorTokenCache {
-  /** None when caching is off or sealing failed. */
+  /** None when sealing failed. */
   readonly seal: (tunnelId: string, connectorToken: string) => Effect.Effect<Option.Option<string>>;
   /** None when nothing is cached, or the value is malformed or sealed under another key. */
   readonly open: (tunnelId: string, sealed: string | null) => Effect.Effect<Option.Option<string>>;
 }
 
-const disabled: ConnectorTokenCache = {
-  seal: () => Effect.succeedNone,
-  open: () => Effect.succeedNone,
-};
-
-const makeEnabled = Effect.fnUntraced(function* (secret: Redacted.Redacted<string>) {
+const makeWithKey = Effect.fnUntraced(function* (secret: Redacted.Redacted<string>) {
   const aead = yield* Aead.Aead;
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
@@ -76,12 +71,16 @@ const makeEnabled = Effect.fnUntraced(function* (secret: Redacted.Redacted<strin
   } satisfies ConnectorTokenCache;
 });
 
-export const make = (secret: Redacted.Redacted<string> | undefined) =>
-  secret === undefined
-    ? Effect.succeed(disabled)
-    : makeEnabled(secret).pipe(
-        Effect.catchTags({
-          CryptoError: (error) =>
-            Effect.as(Effect.logWarning("Connector token caching disabled", error), disabled),
-        }),
-      );
+// A cache that never hits, for a key that does not load; it cannot fail for a 32-byte key.
+const disabled: ConnectorTokenCache = {
+  seal: () => Effect.succeedNone,
+  open: () => Effect.succeedNone,
+};
+
+export const make = (secret: Redacted.Redacted<string>) =>
+  makeWithKey(secret).pipe(
+    Effect.catchTags({
+      CryptoError: (error) =>
+        Effect.as(Effect.logWarning("Connector token caching disabled", error), disabled),
+    }),
+  );
