@@ -97,10 +97,10 @@ describe("delimited file previews", () => {
       ["Tea", "1,5"],
       ["Coffee", "2,50", "hot"],
     ]);
-    expect(parseDelimitedPreview("Contacts; Europe; 2026\nAlice,red;blue,12", ",").rows).toEqual([
-      ["Contacts; Europe; 2026"],
-      ["Alice", "red;blue", "12"],
-    ]);
+    expect(
+      parseDelimitedPreview("Shipments; Europe; 2026\nSKU123,5 boxes; fragile\nSKU124,6 boxes", ",")
+        .rows,
+    ).toEqual([["Shipments; Europe; 2026"], ["SKU123", "5 boxes; fragile"], ["SKU124", "6 boxes"]]);
   });
   it("respects a standalone sep=; first line without dropping it from the preview", () => {
     expect(parseDelimitedPreview('"sep=;"\nItem;Qty;Price\nTea;2;2,50', ",").rows).toEqual([
