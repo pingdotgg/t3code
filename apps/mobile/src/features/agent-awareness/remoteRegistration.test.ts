@@ -598,6 +598,10 @@ describe("makeRelayDeviceRegistrationRequest", () => {
   const stubAndroidDeviceRelay = () => {
     vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
     vi.spyOn(Platform, "Version", "get").mockReturnValue(36);
+    vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
+      type: "android",
+      data: "fcm-token",
+    });
     const registrations: Array<{
       readonly preferences: { readonly notificationsEnabled: boolean };
     }> = [];
@@ -621,12 +625,53 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     return registrations;
   };
 
+  it.effect("refreshes permission on return from Settings during registration", () => {
+    const registrations = stubAndroidDeviceRelay();
+    vi.mocked(Notifications.getPermissionsAsync).mockImplementationOnce(async () => {
+      // The first read saw notifications off. The user enables them while it is in flight.
+      for (const listener of appStateMock.listeners) listener("active");
+      return { granted: false } as Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>;
+    });
+    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk"), "user-a");
+
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      expect(registrations.map((body) => body.preferences.notificationsEnabled)).toEqual([
+        false,
+        true,
+      ]);
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
+      Effect.provide(layerRelayTest),
+    );
+  });
+
+  it.effect("a slow sign-in lookup cannot undo a newer notification refresh", () => {
+    const registrations = stubAndroidDeviceRelay();
+    type Permission = Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>;
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<Permission>();
+    vi.mocked(Notifications.getPermissionsAsync).mockImplementationOnce(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk"), "user-a");
+
+    return Effect.gen(function* () {
+      const signIn = yield* Effect.forkChild(runBackgroundOperations());
+      yield* Effect.promise(() => started.promise);
+      yield* refreshAgentAwarenessRegistration();
+      pending.resolve({ granted: false } as Permission);
+      yield* Fiber.join(signIn);
+      expect(registrations.map((body) => body.preferences.notificationsEnabled)).toEqual([true]);
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
+      Effect.provide(layerRelayTest),
+    );
+  });
+
   it.effect("keeps notifications enabled when a refresh cannot read the push token", () => {
     const registrations = stubAndroidDeviceRelay();
-    vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
-      type: "android",
-      data: "fcm-token",
-    });
     setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
 
     return Effect.gen(function* () {
