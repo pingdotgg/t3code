@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -12,6 +13,11 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import {
+  openReplayMarkerStore,
+  REPLAY_MARKER_DATABASE_NAME,
+  type ReplayMarkerStore,
+} from "./replayMarkerStore.ts";
 
 const secretStoreErrorContext = {
   resource: Schema.String,
@@ -155,25 +161,23 @@ export class ServerSecretStore extends Context.Service<
     readonly directory?: string;
     readonly get: (name: string) => Effect.Effect<Option.Option<Uint8Array>, SecretStoreError>;
     readonly set: (name: string, value: Uint8Array) => Effect.Effect<void, SecretStoreError>;
-    /**
-     * Fails with AlreadyExists when the name is taken. `sync: false` skips the forced flush, for
-     * one-use markers whose value is never read back.
-     */
-    readonly create: (
-      name: string,
-      value: Uint8Array,
-      options?: { readonly sync?: boolean },
-    ) => Effect.Effect<void, SecretStoreError>;
+    readonly create: (name: string, value: Uint8Array) => Effect.Effect<void, SecretStoreError>;
     readonly getOrCreateRandom: (
       name: string,
       bytes: number,
     ) => Effect.Effect<Uint8Array, SecretStoreError>;
     readonly remove: (name: string) => Effect.Effect<void, SecretStoreError>;
+    /**
+     * Records one-use proof markers together. False when any of them was recorded before; the
+     * others are still recorded.
+     */
+    readonly consumeMarkers: (
+      names: ReadonlyArray<string>,
+    ) => Effect.Effect<boolean, SecretStoreError>;
   }
 >()("t3/auth/ServerSecretStore") {}
 
-/** @public */
-export const make = Effect.gen(function* () {
+const build = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -256,27 +260,8 @@ export const make = Effect.gen(function* () {
 
   // `link` publishes the fully written temp file under the final name, or fails with
   // AlreadyExists, so a concurrent reader never observes a partially written secret.
-  const create: ServerSecretStore["Service"]["create"] = (name, value, options) =>
-    resolveSecretPath(name).pipe(
-      Effect.flatMap((secretPath) =>
-        options?.sync === false
-          ? createUnsyncedAt(name, secretPath, value)
-          : createAt(name, secretPath, value),
-      ),
-    );
-
-  // Exclusive creation alone decides who owns the name. Neither path flushes the directory, so
-  // the name survives a restart but not a power cut, with or without the temp file's flush.
-  const createUnsyncedAt = (name: string, secretPath: string, value: Uint8Array) =>
-    Effect.scoped(
-      fileSystem
-        .open(secretPath, { flag: "wx", mode: 0o600 })
-        .pipe(Effect.flatMap((file) => file.writeAll(value))),
-    ).pipe(
-      Effect.mapError(
-        (cause) => new SecretStorePersistError({ resource: `secret ${name}`, cause }),
-      ),
-    );
+  const create: ServerSecretStore["Service"]["create"] = (name, value) =>
+    resolveSecretPath(name).pipe(Effect.flatMap((secretPath) => createAt(name, secretPath, value)));
 
   const createAt = (name: string, secretPath: string, value: Uint8Array) =>
     crypto.uuidV4().pipe(
@@ -386,14 +371,50 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("ServerSecretStore.remove"),
     );
 
-  return ServerSecretStore.of({
-    directory: serverConfig.secretsDir,
-    get,
-    set,
-    create,
-    getOrCreateRandom,
-    remove,
+  let markers: ReplayMarkerStore | undefined;
+  const consumeMarkers: ServerSecretStore["Service"]["consumeMarkers"] = Effect.fn(
+    "ServerSecretStore.consumeMarkers",
+    { attributes: routineSpan },
+  )(function* (names) {
+    const paths = yield* Effect.forEach(names, resolveSecretPath);
+    const now = yield* Clock.currentTimeMillis;
+    const persistError = (cause: unknown) =>
+      new SecretStorePersistError({ resource: "replay markers", cause });
+    const store = yield* Effect.try({
+      try: () =>
+        (markers ??= openReplayMarkerStore(
+          path.join(serverConfig.secretsDir, REPLAY_MARKER_DATABASE_NAME),
+          now,
+        )),
+      catch: persistError,
+    });
+    const unused = yield* Effect.try({ try: () => store.consume(names, now), catch: persistError });
+    if (!unused || now >= store.legacyFilesMatterUntilMs) return unused;
+    // Right after the upgrade a proof may still be marked by a file an older server wrote.
+    const legacy = yield* Effect.forEach(paths, (secretPath) => fileSystem.exists(secretPath), {
+      concurrency: "unbounded",
+    }).pipe(Effect.mapError(persistError));
+    return !legacy.some(Boolean);
   });
+
+  return {
+    service: ServerSecretStore.of({
+      directory: serverConfig.secretsDir,
+      get,
+      set,
+      create,
+      getOrCreateRandom,
+      remove,
+      consumeMarkers,
+    }),
+    close: Effect.sync(() => markers?.close()),
+  };
 });
 
-export const layer = Layer.effect(ServerSecretStore, make);
+/** @public */
+export const make = build.pipe(Effect.map(({ service }) => service));
+
+export const layer = Layer.effect(
+  ServerSecretStore,
+  Effect.acquireRelease(build, ({ close }) => close).pipe(Effect.map(({ service }) => service)),
+);

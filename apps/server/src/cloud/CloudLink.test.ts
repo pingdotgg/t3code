@@ -332,10 +332,13 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
       assert.deepEqual(connectCredentialRequests, [
         { proofKeyThumbprint: "client-jkt", requireApproval: false },
       ]);
-      const markers = (yield* listSecretNames()).filter((name) => !before.has(name)).toSorted();
-      assert.lengthOf(markers, 2);
-      assert.match(markers[0]!, /^cloud-mint-jti-[0-9a-f]{64}$/);
-      assert.match(markers[1]!, /^cloud-mint-nonce-[0-9a-f]{64}$/);
+      // The proof is used up in the shared marker store, not in a file of its own.
+      const added = (yield* listSecretNames()).filter((name) => !before.has(name));
+      assert.isNotEmpty(added);
+      for (const name of added) assert.match(name, /^replay-markers\.sqlite(-wal|-shm)?$/);
+      const replayed = yield* mintCredential({ proof }).pipe(Effect.flip);
+      assert.equal(replayed._tag, "CloudLinkProofReplayedError");
+      assert.lengthOf(connectCredentialRequests, 1);
     }),
   ),
 );

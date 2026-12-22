@@ -205,13 +205,20 @@ export function scanCacheBase(id: string, files: ScanCache) {
       const changes: ScanCache = new Map();
       const order: number[] = [];
       let expected = 0;
+      // Once every saved path was met in place, whatever follows is new: no lookup.
+      let inPlaceSoFar = true;
       let totalRows = 0;
       let changedRows = 0;
       for (const [path, entry] of current) {
         let at = expected;
         if (paths[expected] !== path) {
-          indexes ??= new Map(paths.map((saved, index) => [saved, index]));
-          at = indexes.get(path) ?? -1;
+          if (inPlaceSoFar && expected === paths.length) {
+            at = -1;
+          } else {
+            inPlaceSoFar = false;
+            indexes ??= new Map(paths.map((saved, index) => [saved, index]));
+            at = indexes.get(path) ?? -1;
+          }
         }
         if (at !== -1) expected = at + 1;
         const start = order.at(-2);
@@ -241,12 +248,15 @@ export function scanCacheBase(id: string, files: ScanCache) {
   };
 }
 
-/** Overlays a changes document on its base, in the order it saved; without one, new paths go last. */
+/**
+ * Overlays a changes document on its base, in the order it saved; without one, new paths go last.
+ * Writes into `base.files`.
+ */
 export function applyScanCacheChanges(
   base: { readonly document: unknown; readonly files: ScanCache },
   changes: { readonly document: unknown; readonly files: ScanCache },
 ): ScanCache {
-  const merged: ScanCache = new Map(base.files);
+  const merged = base.files;
   for (const [path, entry] of changes.files) merged.set(path, entry);
   const saved = (document: unknown): Readonly<Record<string, unknown>> =>
     (document as { readonly files?: Readonly<Record<string, unknown>> } | null)?.files ?? {};

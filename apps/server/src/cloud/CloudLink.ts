@@ -325,26 +325,6 @@ function stringToBytes(value: string): Uint8Array {
   return new TextEncoder().encode(value);
 }
 
-export function consumeCloudReplayGuards(input: {
-  readonly secrets: ServerSecretStore.ServerSecretStore["Service"];
-  readonly names: ReadonlyArray<string>;
-  readonly value: Uint8Array;
-}) {
-  return Effect.forEach(
-    input.names,
-    (name) =>
-      input.secrets.create(name, input.value, { sync: false }).pipe(
-        Effect.as(true),
-        Effect.catchIf(ServerSecretStore.isSecretStoreError, (error) =>
-          ServerSecretStore.isSecretAlreadyExistsError(error)
-            ? Effect.succeed(false)
-            : Effect.fail(error),
-        ),
-      ),
-    { concurrency: input.names.length },
-  ).pipe(Effect.map((created) => created.every(Boolean)));
-}
-
 function validateCloudMintPublicKey(
   publicKey: string,
 ): Effect.Effect<void, CloudLinkRelayConfigInvalidError> {
@@ -1715,11 +1695,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
 
       const jtiSecretName = yield* replayMarkerName(CLOUD_HEALTH_JTI_PREFIX, proof.jti);
       const nonceSecretName = yield* replayMarkerName(CLOUD_HEALTH_NONCE_PREFIX, proof.nonce);
-      const consumedReplayGuards = yield* consumeCloudReplayGuards({
-        secrets,
-        names: [jtiSecretName, nonceSecretName],
-        value: stringToBytes(DateTime.formatIso(now)),
-      });
+      const consumedReplayGuards = yield* secrets.consumeMarkers([jtiSecretName, nonceSecretName]);
       if (!consumedReplayGuards) {
         return yield* new CloudLinkProofReplayedError({ request: "health" });
       }
@@ -1812,11 +1788,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
 
       const jtiSecretName = yield* replayMarkerName(CLOUD_MINT_JTI_PREFIX, proof.jti);
       const nonceSecretName = yield* replayMarkerName(CLOUD_MINT_NONCE_PREFIX, proof.nonce);
-      const consumedReplayGuards = yield* consumeCloudReplayGuards({
-        secrets,
-        names: [jtiSecretName, nonceSecretName],
-        value: stringToBytes(DateTime.formatIso(now)),
-      });
+      const consumedReplayGuards = yield* secrets.consumeMarkers([jtiSecretName, nonceSecretName]);
       if (!consumedReplayGuards) {
         return yield* new CloudLinkProofReplayedError({ request: "mint" });
       }

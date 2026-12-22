@@ -36,6 +36,9 @@ export function subscribeChatGptHandoff(
         getOrCreateRandom: Effect.fn("ServerSecretStore.getOrCreateRandom")(function () {
           return Effect.die("Handoff uses the destination environment identity.");
         }),
+        consumeMarkers: Effect.fn("ServerSecretStore.consumeMarkers")(function () {
+          return Effect.die("Handoff does not verify proofs.");
+        }),
       });
       const auth = yield* makeCodexChatGptAuth({
         ...endpoints,

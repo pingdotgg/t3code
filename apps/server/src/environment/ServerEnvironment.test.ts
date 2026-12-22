@@ -37,6 +37,7 @@ const layerEmptySecretStore = Layer.succeed(
     create: () => Effect.void,
     getOrCreateRandom: () => Effect.succeed(new Uint8Array()),
     remove: () => Effect.void,
+    consumeMarkers: () => Effect.succeed(true),
   }),
 );
 

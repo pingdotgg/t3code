@@ -40,19 +40,6 @@ const mapDpopFailureReason = (code: DpopVerificationFailureCodeType): DpopFailur
   }
 };
 
-const mapDpopReplayStoreError = (
-  error: ServerSecretStore.SecretStoreError,
-): ServerAuthInvalidCredentialError | ServerAuthInternalError =>
-  ServerSecretStore.isSecretAlreadyExistsError(error)
-    ? new ServerAuthInvalidCredentialError({
-        diagnostic: "DPoP proof replayed.",
-        dpopFailureReason: "replay",
-        cause: error,
-      })
-    : new ServerAuthDpopReplayStateRecordError({
-        cause: error,
-      });
-
 /** Checks a proof without recording it; `consume` records its jti so it cannot be replayed. */
 export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(function* (input: {
   readonly request: HttpServerRequest.HttpServerRequest;
@@ -101,32 +88,16 @@ export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(fun
               }),
           ),
         );
-      yield* secretStore
-        .create(
-          `${DPOP_REPLAY_MARKER_PREFIX}${replayKey}`,
-          new TextEncoder().encode(
-            [
-              `thumbprint=${result.thumbprint}`,
-              `jti=${result.jti}`,
-              `iat=${result.iat}`,
-              `consumedAt=${DateTime.formatIso(now)}`,
-            ].join("\n"),
-          ),
-          { sync: false },
-        )
-        .pipe(
-          Effect.catchIf(ServerSecretStore.isSecretStoreError, (error) =>
-            Effect.gen(function* () {
-              const mapped = mapDpopReplayStoreError(error);
-              if (mapped._tag === "ServerAuthInvalidCredentialError") {
-                yield* Effect.annotateCurrentSpan({
-                  "environment.dpop.failure_code": mapped.dpopFailureReason,
-                });
-              }
-              return yield* mapped;
-            }),
-          ),
-        );
+      const unused = yield* secretStore
+        .consumeMarkers([`${DPOP_REPLAY_MARKER_PREFIX}${replayKey}`])
+        .pipe(Effect.mapError((cause) => new ServerAuthDpopReplayStateRecordError({ cause })));
+      if (!unused) {
+        yield* Effect.annotateCurrentSpan({ "environment.dpop.failure_code": "replay" });
+        return yield* new ServerAuthInvalidCredentialError({
+          diagnostic: "DPoP proof replayed.",
+          dpopFailureReason: "replay",
+        });
+      }
     });
   return { thumbprint: result.thumbprint, consume };
 });

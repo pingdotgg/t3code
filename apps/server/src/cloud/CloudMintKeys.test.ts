@@ -122,6 +122,7 @@ const makeHost = () => {
     create: (name, value) => Effect.sync(() => void stored.set(name, value)),
     getOrCreateRandom: () => Effect.die("unused"),
     remove: (name) => Effect.sync(() => void stored.delete(name)),
+    consumeMarkers: () => Effect.succeed(true),
   });
   const http = HttpClient.make((request) =>
     Effect.gen(function* () {

@@ -44,7 +44,6 @@ import {
 } from "./config.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
-import { consumeCloudReplayGuards } from "./CloudLink.ts";
 import { managedTunnelStartupAction } from "./managedTunnelStartup.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -58,31 +57,6 @@ const idleHttpServer = HttpServer.HttpServer.of({
 const decodeManagedTunnelRecoveryRegistration = Schema.decodeUnknownEffect(
   Schema.fromJsonString(RelayManagedEndpointRecoveryRegistrationRequest),
 );
-
-describe("consumeCloudReplayGuards", () => {
-  it.effect("reports already-created guards as replay conflicts", () =>
-    Effect.gen(function* () {
-      const secrets = yield* ServerSecretStore.ServerSecretStore;
-      yield* secrets.create("cloud-jti", new Uint8Array());
-      const consumed = yield* consumeCloudReplayGuards({
-        secrets,
-        names: ["cloud-jti", "cloud-nonce"],
-        value: new Uint8Array(),
-      });
-
-      expect(consumed).toBe(false);
-    }).pipe(
-      Effect.provide(
-        ServerSecretStore.layer.pipe(
-          Layer.provide(
-            ServerConfigModule.layerTest("/", { prefix: "t3-cloud-replay-guard-test-" }),
-          ),
-          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-        ),
-      ),
-    ),
-  );
-});
 
 describe("releaseManagedTunnelOnShutdown", () => {
   const cliToken: CliTokenManager.PersistedToken = {
@@ -118,6 +92,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         Effect.sync(() => {
           values.delete(name);
         }),
+      consumeMarkers: () => Effect.succeed(true),
     };
     return { store, values };
   }

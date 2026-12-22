@@ -49,6 +49,7 @@ const makeTestSecretStore = Effect.fnUntraced(function* () {
   const service = ServerSecretStore.ServerSecretStore.of({
     ...base,
     getOrCreateRandom: () => Effect.die("Host identity must come from the environment."),
+    consumeMarkers: () => Effect.succeed(true),
   });
   const listFiles = fs
     .readDirectory(secretsDir)

@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as PlatformError from "effect/PlatformError";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
@@ -89,23 +90,42 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
     }).pipe(Effect.provide(layerServerSecretStore())),
   );
 
-  it.effect("keeps an unsynced marker taken for a store rebuilt over the same directory", () =>
+  it.effect("records proof markers once across stores, in one file, until they expire", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const secretStore = yield* ServerSecretStore.ServerSecretStore;
-      const value = new TextEncoder().encode("consumed");
-      yield* secretStore.create("dpop-proof-once", value, { sync: false });
-
+      assert.isTrue(
+        yield* secretStore.consumeMarkers(["cloud-health-jti-a", "cloud-health-nonce-a"]),
+      );
+      // A server rebuilt over the same directory, as after an update, still refuses the proof.
       const rebuilt = yield* ServerSecretStore.make;
-      const replay = yield* rebuilt
-        .create("dpop-proof-once", value, { sync: false })
-        .pipe(Effect.flip);
+      assert.isFalse(yield* rebuilt.consumeMarkers(["cloud-health-jti-a", "cloud-health-nonce-a"]));
+      // A fresh jti does not rescue a reused nonce, and is itself used up by the attempt.
+      assert.isFalse(yield* rebuilt.consumeMarkers(["cloud-health-jti-b", "cloud-health-nonce-a"]));
+      assert.isFalse(yield* secretStore.consumeMarkers(["cloud-health-jti-b"]));
+      assert.isTrue(yield* rebuilt.consumeMarkers(["dpop-proof-a"]));
+      assert.isEmpty(
+        (yield* fileSystem.readDirectory(secretStore.directory!)).filter((name) =>
+          name.endsWith(".bin"),
+        ),
+      );
+      assert.equal(
+        (yield* secretStore.consumeMarkers(["dpop-proof-x/../y"]).pipe(Effect.flip))._tag,
+        "SecretStoreNameError",
+      );
 
-      assert.isTrue(ServerSecretStore.isSecretAlreadyExistsError(replay));
-      assert.deepEqual(yield* fileSystem.readDirectory(secretStore.directory!), [
-        "dpop-proof-once.bin",
-      ]);
+      yield* TestClock.adjust("25 hours");
+      assert.isTrue(yield* secretStore.consumeMarkers(["dpop-proof-a"]));
     }).pipe(Effect.provide(Layer.provideMerge(ServerSecretStore.layer, layerServerConfig()))),
+  );
+
+  it.effect("refuses a proof an older server marked with a file", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      yield* secretStore.create("dpop-proof-legacy", new Uint8Array([1]));
+      assert.isFalse(yield* secretStore.consumeMarkers(["dpop-proof-legacy"]));
+      assert.isTrue(yield* secretStore.consumeMarkers(["dpop-proof-new"]));
+    }).pipe(Effect.provide(layerServerSecretStore())),
   );
 
   it.effect("replaces an empty persisted secret with a fresh random one", () =>
