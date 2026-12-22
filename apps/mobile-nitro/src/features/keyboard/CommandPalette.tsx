@@ -433,7 +433,8 @@ function OpenCommandPaletteContent() {
         kind: "action",
         title: m(msg("Thread rows")),
         searchTerms: [
-          m(msg({ context: "settings search keyword" })`thread list`),
+          // The former Simplified Chinese title, which people still search for.
+          "线程行",
           "customize",
           "layout",
           "sidebar",

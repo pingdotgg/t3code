@@ -367,7 +367,8 @@ export function CommandPalette(props: {
         kind: "action",
         title: gt`Thread rows`,
         searchTerms: [
-          gt({ context: "settings search keyword" })`thread list`,
+          // The former Simplified Chinese title, which people still search for.
+          "线程行",
           "customize",
           "layout",
           "sidebar",
