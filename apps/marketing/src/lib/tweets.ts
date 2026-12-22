@@ -7,7 +7,7 @@ export type Tweet = {
 
 /** Who the quoted people are, from their own bios and sites. Someone without an entry shows as their handle. */
 export const people: Record<string, { name: string; role: string }> = {
-  mvanhorn: { name: "Matt Van Horn", role: "Co-founded June and Zimride (now Lyft)" },
+  mvanhorn: { name: "Matt Van Horn", role: "Co-founder of Lyft and June" },
   greenzeta: { name: "Matthew Wilber", role: "Software engineer, S&P Global" },
   kneath: { name: "Kyle Aster", role: "Helped design GitHub pull requests" },
   VicVijayakumar: { name: "Vic Vijayakumar", role: "Principal engineer" },
@@ -27,6 +27,7 @@ export const people: Record<string, { name: string; role: string }> = {
   jarrodwatts: { name: "Jarrod Watts", role: "Lead AI Engineer, Monad" },
   EvanOtero: { name: "Evan Otero", role: "Google DeepMind" },
   nutlope: { name: "Hassan", role: "Director of DevEx, Together AI" },
+  bigboxSWE: { name: "bigboxSWE", role: "Dev YouTuber" },
   daniel_mac8: { name: "Dan McAteer", role: "Columnist, Latent Space" },
 };
 
