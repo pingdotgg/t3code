@@ -341,6 +341,7 @@ function setup(
   );
   return {
     layer: DeliverySync.layer.pipe(
+      Layer.tap(() => TestClock.adjust("0 seconds")),
       Layer.provideMerge(deps),
       Layer.provideMerge(Sqlite.layerMemory),
     ),
@@ -466,6 +467,7 @@ function backlog(read: (id: string) => Effect.Effect<void, RequirementIssueError
   );
   return {
     layer: DeliverySync.layer.pipe(
+      Layer.tap(() => TestClock.adjust("0 seconds")),
       Layer.provideMerge(deps),
       Layer.provideMerge(Sqlite.layerMemory),
     ),
