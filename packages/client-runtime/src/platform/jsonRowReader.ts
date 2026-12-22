@@ -6,7 +6,6 @@ import {
   isProviderDriverKind,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 
@@ -28,10 +27,11 @@ const readInt =
     Number.isSafeInteger(value) && Number(value) >= minimum ? value : undefined;
 
 const EncodedUtc = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
-const readUtc: Read = (value) =>
-  typeof value === "string" && EncodedUtc.test(value)
-    ? Option.getOrUndefined(DateTime.make(Date.parse(value)))
-    : undefined;
+const readUtc: Read = (value) => {
+  if (typeof value !== "string" || !EncodedUtc.test(value)) return undefined;
+  const epochMillis = Date.parse(value);
+  return Number.isNaN(epochMillis) ? undefined : DateTime.makeUnsafe(epochMillis);
+};
 
 // Rows of a thread mostly repeat one driver, so only a change of driver needs the schema's check.
 let lastDriver: unknown;
@@ -66,7 +66,8 @@ function structReader(ast: SchemaAST.Objects): Read | undefined {
   const readFields = () =>
     ast.propertySignatures.map(({ name, type }) => ({
       name: String(name),
-      optional: type.context?.isOptional === true,
+      // A key with an encoding can have a decoding default, which only the codec fills in.
+      optional: type.context?.isOptional === true && type.encoding === undefined,
       read: readerFor(type),
     }));
   // Built on first use, so startup does not pay for item types no cached thread holds.
@@ -74,7 +75,8 @@ function structReader(ast: SchemaAST.Objects): Read | undefined {
   return (value) => {
     if (!isRecord(value)) return undefined;
     fields ??= readFields();
-    const decoded: Record<string, unknown> = {};
+    // Cloning keeps the row's shape; adding each key to an empty object costs more than reading it.
+    const decoded: Record<string, unknown> = { ...value };
     let count = 0;
     for (const { name, optional, read } of fields) {
       const encoded = value[name];
@@ -84,7 +86,7 @@ function structReader(ast: SchemaAST.Objects): Read | undefined {
       }
       const field = read?.(encoded);
       if (field === undefined) return undefined;
-      decoded[name] = field;
+      if (field !== encoded) decoded[name] = field;
       count++;
     }
     // The codec decides what to do with keys the schema does not name.

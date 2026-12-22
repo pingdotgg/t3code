@@ -91,6 +91,11 @@ const hasReadableRows = Schema.is(
       projection: Schema.Struct({
         turnItems: Schema.Array(Schema.Unknown),
         visibleTurnItems: Schema.Array(Schema.Unknown),
+        attempts: Schema.Unknown,
+        nodes: Schema.Unknown,
+        providerTurns: Schema.Unknown,
+        messages: Schema.Unknown,
+        checkpoints: Schema.Unknown,
       }),
     }),
   }),
@@ -101,6 +106,19 @@ const decodeTurnItems = Schema.decodeUnknownOption(KnownItemsFirstProjection.fie
 const decodeVisibleRows = Schema.decodeUnknownOption(
   KnownItemsFirstProjection.fields.visibleTurnItems,
 );
+// The other tables that grow with a thread's turns. A run's model selection needs the codec.
+const { attempts, nodes, providerTurns, messages, checkpoints } =
+  OrchestrationV2ThreadProjectionJson.fields;
+const readTurnTables = makeJsonRowReader(
+  Schema.Struct({ attempts, nodes, providerTurns, messages, checkpoints }),
+);
+const NO_TURN_TABLES = {
+  attempts: [],
+  nodes: [],
+  providerTurns: [],
+  messages: [],
+  checkpoints: [],
+};
 
 function decodeRows<Row>(
   rows: ReadonlyArray<unknown>,
@@ -121,8 +139,8 @@ function decodeRows<Row>(
   return decoded;
 }
 
-// Item rows are most of a record, and the codec visits every field of each. Rows this app
-// encoded skip it; the rest of the record, and any row not in that form, still go through it.
+// Rows are most of a record, and the codec visits every field of each. Rows this app encoded
+// skip it; the rest of the record, and any row not in that form, still go through it.
 const decodeRecord = Effect.fnUntraced(function* (record: unknown) {
   if (!hasReadableRows(record)) return yield* decodeCompatible(record);
   const { snapshot } = record;
@@ -137,15 +155,25 @@ const decodeRecord = Effect.fnUntraced(function* (record: unknown) {
   if (turnItems === undefined || visibleTurnItems === undefined) {
     return yield* decodeCompatible(record);
   }
+  const { attempts, nodes, providerTurns, messages, checkpoints } = projection;
+  const tables = readTurnTables({ attempts, nodes, providerTurns, messages, checkpoints });
   const stored = yield* decodeCompatible({
     ...record,
-    snapshot: { ...snapshot, projection: { ...projection, turnItems: [], visibleTurnItems: [] } },
+    snapshot: {
+      ...snapshot,
+      projection: {
+        ...projection,
+        ...(tables && NO_TURN_TABLES),
+        turnItems: [],
+        visibleTurnItems: [],
+      },
+    },
   });
   return {
     ...stored,
     snapshot: {
       ...stored.snapshot,
-      projection: { ...stored.snapshot.projection, turnItems, visibleTurnItems },
+      projection: { ...stored.snapshot.projection, ...tables, turnItems, visibleTurnItems },
     },
   };
 });

@@ -104,6 +104,22 @@ const everydayItems = (count: number): OrchestrationV2TurnItem[] =>
     }
   });
 
+const everydayMessages = (count: number): OrchestrationV2ThreadProjection["messages"] =>
+  Array.from({ length: count }, (_, index) => ({
+    createdBy: "user",
+    creationSource: "web",
+    id: MessageId.make(`message-${index}`),
+    threadId: v2ThreadId,
+    runId: null,
+    nodeId: null,
+    role: index % 2 === 0 ? "user" : "assistant",
+    text: "Hello",
+    attachments: [],
+    streaming: false,
+    createdAt: v2Now,
+    updatedAt: v2Now,
+  }));
+
 // Inherited rows come first, as in a fork, then local rows whose items alias turnItems.
 function projectionWith(
   noticeCount: number,
@@ -339,7 +355,10 @@ describe("cooperative thread cache encoding", () => {
         for (const count of [6, 60]) {
           const raw = Option.getOrThrow(
             yield* makeStoredThreadSnapshotEncoder({ format })(
-              stored(projectionWith(0, ...everydayItems(count))),
+              stored({
+                ...projectionWith(0, ...everydayItems(count)),
+                messages: everydayMessages(count),
+              }),
             ),
           );
           using trim = vi.spyOn(String.prototype, "trim");
@@ -358,7 +377,10 @@ describe("cooperative thread cache encoding", () => {
     Effect.gen(function* () {
       const raw = Option.getOrThrow(
         yield* makeStoredThreadSnapshotEncoder({ format: "full" })(
-          stored(projectionWith(1, ...everydayItems(6))),
+          stored({
+            ...projectionWith(1, ...everydayItems(6)),
+            messages: everydayMessages(2),
+          }),
         ),
       );
       const deferredWork = { cursor: "c", itemCount: 1, lastOrdinal: 0, deferredTurn: true };
@@ -386,6 +408,8 @@ describe("cooperative thread cache encoding", () => {
         ["turnItems", rejected, "None"],
         ["visibleTurnItems", [{ sourceItemId: " padded " }], "Some"],
         ["visibleTurnItems", [{ position: -1 }], "None"],
+        ["messages", [{}, { id: " padded " }, { extra: 1 }, { workflowScript: true }], "Some"],
+        ["messages", [{ role: "future_role" }, { createdAt: null }], "None"],
       ] as const) {
         for (const edit of edits) {
           const record = JSON.parse(raw);
