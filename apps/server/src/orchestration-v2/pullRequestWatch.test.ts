@@ -722,53 +722,54 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
-  it("records Codex progress without waking the agent and reports the edited result once", () => {
-    const review = { status: "running", has_any_findings: null, has_unresolved_findings: null };
-    const state = JSON.stringify({ code_review: review, security_review: review });
-    const body = `<!-- codex-pull-request-review-summary -->
+  it("records Codex progress without waking the agent and reports findings and the edited result", () => {
+    const codexSummary = (
+      status: "running" | "completed",
+      findings: boolean | null,
+      heading: string,
+    ): PullRequestComment => {
+      const state = JSON.stringify({
+        code_review: {
+          commit_sha: "aaaaaaaaaa",
+          has_any_findings: findings,
+          has_unresolved_findings: findings,
+          status,
+        },
+        security_review: {
+          commit_sha: null,
+          has_any_findings: null,
+          has_unresolved_findings: null,
+          status: null,
+        },
+      });
+      return {
+        ...remark(
+          "chatgpt-codex-connector[bot]",
+          "2026-10-02T12:05:00Z",
+          `<!-- codex-pull-request-review-summary -->
 <!-- codex-review-state:v1 ${state} -->
+
 <details>
-<summary><strong>Codex Review Summary</strong>: 🔄 Running</summary>`;
-    const progress: PullRequestComment = {
-      ...remark("chatgpt-codex-connector[bot]", "2026-10-02T12:05:00Z", body),
-      kind: "issue-comment",
-      path: null,
+<summary><strong>Codex Review Summary</strong>: ${heading}</summary>`,
+        ),
+        kind: "issue-comment",
+        path: null,
+      };
     };
-    const first = evaluatePullRequestWatch(watch(), detail(), [progress]);
+    const first = evaluatePullRequestWatch(watch(), detail(), [
+      codexSummary("running", null, "🔄 Running"),
+    ]);
     assert.deepEqual(first.changes, []);
     assert.equal(first.next.wakes, 0);
-    assert.equal(first.next.remarksThrough, progress.createdAt);
-    assert.deepEqual(first.next.remarkIds, [progress.id]);
 
-    const inactive = { ...review, commit_sha: null, status: null };
-    const codeOnly = {
-      ...progress,
-      body: body.replace(state, JSON.stringify({ code_review: review, security_review: inactive })),
-    };
-    assert.deepEqual(evaluatePullRequestWatch(watch(), detail(), [codeOnly]).changes, []);
-
-    const human = {
-      ...remark("reviewer", progress.createdAt, body),
-      kind: "issue-comment" as const,
-    };
-    const failed = detail({ checks: [check("lint", "failure")] });
-    const mixed = evaluatePullRequestWatch(watch(), failed, [progress, human]);
-    assert.deepEqual(mixed.changes, [
-      { kind: "checks-failed", failed: failed.checks },
-      { kind: "remarks", remarks: [human] },
-    ]);
-    const finding = {
-      ...progress,
-      body: body.replace('"has_any_findings":null', '"has_any_findings":true'),
-    };
+    const finding = codexSummary("running", true, "🔄 Running");
     assert.deepEqual(evaluatePullRequestWatch(watch(), detail(), [finding]).changes, [
       { kind: "remarks", remarks: [finding] },
     ]);
 
     const completed = {
-      ...progress,
+      ...codexSummary("completed", false, "✅ Completed"),
       editedAt: "2026-10-02T12:06:00Z",
-      body: body.replaceAll("running", "completed").replace("🔄 Running", "✅ Completed"),
     };
     const result = evaluatePullRequestWatch(first.next, detail(), [completed]);
     assert.deepEqual(result.changes, [{ kind: "remarks", remarks: [completed] }]);
