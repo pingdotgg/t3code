@@ -146,10 +146,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   );
   const initialSettings = yield* input.getSettings;
   const initialSnapshot = yield* input.initialSnapshot(initialSettings);
-  // Checks, installer lookups, and version requests run only for a provider the user turned on.
-  // The registry rebuilds the instance when that changes, so this holds for its lifetime.
-  const { enabled } = initialSnapshot;
-  const checkProvider = enabled
+  // A driver's check runs only for a provider the user turned on. The registry rebuilds the
+  // instance when that changes, so this holds for its lifetime.
+  const checkProvider = initialSnapshot.enabled
     ? input.checkProvider
     : input.getSettings.pipe(Effect.flatMap(input.initialSnapshot));
   const snapshotStateRef = yield* Ref.make<ProviderSnapshotState>({
@@ -767,7 +766,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     resolveMaintenance: input.resolveMaintenance,
     getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
     isAwaitingFirstCheck: Ref.get(snapshotStateRef).pipe(Effect.map((state) => !state.checked)),
-    refresh: (enabled ? input.resolveMaintenance({ fresh: true }) : Effect.void).pipe(
+    refresh: Ref.get(snapshotStateRef).pipe(
+      // Resolving can contact the vendor or spawn its CLI, which a disabled instance must not do.
+      Effect.flatMap(({ snapshot }) =>
+        snapshot.enabled ? input.resolveMaintenance({ fresh: true }) : Effect.void,
+      ),
       Effect.andThen(refreshSnapshot),
       Effect.tapError(Effect.logError),
       Effect.orDie,

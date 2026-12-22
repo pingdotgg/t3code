@@ -310,7 +310,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     Effect.provideService(Path.Path, path),
   );
   const snapshot = yield* makeManagedServerProvider({
-    resolveMaintenance: () => installation.state.pipe(Effect.map(managedMaintenance)),
+    // A user can update a disabled Codex, which has not read its installation yet.
+    resolveMaintenance: () =>
+      installation.prepare.pipe(Effect.andThen(installation.state), Effect.map(managedMaintenance)),
     getSettings: host.settings.get,
     streamSettings: host.settings.changes,
     haveSettingsChanged: () => false,

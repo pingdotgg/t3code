@@ -910,6 +910,8 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
 
   const remove = Effect.fn("CodexInstallation.remove")(
     function* (protectedBinaryPaths: ReadonlyArray<string> = []) {
+      // Finish reading first, so a slow read cannot publish the runtime this deletes.
+      yield* prepare;
       yield* gate.withPermit(
         Effect.gen(function* () {
           if (isRunning(yield* SubscriptionRef.get(state)) || leases.size > 0) {
@@ -1021,8 +1023,9 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     Effect.andThen(SubscriptionRef.get(state)),
     // A startup install prunes when it activates; pruning now could delete the release it is verifying.
     Effect.flatMap((current) => (isRunning(current) ? Effect.void : pruneInactiveReleases)),
-    Effect.uninterruptible,
     Effect.cached,
+    // `cached` drops a run whose only caller is interrupted, and the next one would probe again.
+    Effect.map(Effect.uninterruptible),
   );
 
   return CodexInstallation.of({
