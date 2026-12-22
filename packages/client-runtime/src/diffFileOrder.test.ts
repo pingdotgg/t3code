@@ -201,6 +201,28 @@ describe("orderDiffFilesForReview", () => {
     expect(order([importer, file("src/worker.mjs")])).toEqual(["src/worker.mjs", "src/a.mjs"]);
   });
 
+  it("orders the folder index before files that import it as a directory", () => {
+    // `src/parser.ts` was split into the `src/parser/` folder.
+    const split = (specifier: string) => [
+      file("src/parser.ts"),
+      file("src/parser/ast.ts", [`import type { Options } from "${specifier}";`]),
+      file("src/parser/index.ts", ["export interface Options {}"]),
+    ];
+    for (const specifier of [".", "./", "../parser/"]) {
+      expect(order(split(specifier)), specifier).toEqual([
+        "src/parser.ts",
+        "src/parser/index.ts",
+        "src/parser/ast.ts",
+      ]);
+    }
+    // Without the slash the specifier names the file beside the folder.
+    expect(order(split("../parser"))).toEqual([
+      "src/parser.ts",
+      "src/parser/ast.ts",
+      "src/parser/index.ts",
+    ]);
+  });
+
   it("orders an imported declaration file first unless its real module also changed", () => {
     const importer = file("src/a.ts", ['import type { Z } from "./z";']);
     for (const declaration of ["src/z.d.ts", "src/z.d.mts", "src/z.d.cts"]) {
