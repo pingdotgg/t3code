@@ -231,7 +231,7 @@ export function ServerBrowserSurface(props: {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
-  const compositionRef = useRef<ReadonlyArray<string> | null>(null);
+  const compositionRef = useRef<string | null>(null);
   const clientRef = useRef<PreviewStreamClient | null>(null);
   const viewportRef = useRef<PreviewStreamViewport | null>(null);
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
@@ -337,6 +337,8 @@ export function ServerBrowserSurface(props: {
     keySentRef.current = false;
     if (inputRef.current) inputRef.current.value = INPUT_SENTINEL;
     inputRef.current?.blur();
+    // Chromium fires no compositionend once the value was replaced.
+    compositionRef.current = null;
   };
 
   const flushInput = () => {
@@ -442,7 +444,7 @@ export function ServerBrowserSurface(props: {
   const focusInput = () => inputRef.current?.focus({ preventScroll: true });
   // A press can move the page's focus or caret, so the word must end before it.
   const endComposition = () => {
-    if (!compositionRef.current) return;
+    if (compositionRef.current === null) return;
     inputRef.current?.blur();
     focusInput();
   };
@@ -1040,17 +1042,18 @@ export function ServerBrowserSurface(props: {
           onKeyUp={(event) => handleKey("up", event)}
           onInput={handleInput}
           onCompositionStart={() => {
-            compositionRef.current = [];
+            compositionRef.current = "";
           }}
           onCompositionUpdate={(event) => {
             compositionRef.current = sendPreviewStreamComposition(
               send,
-              compositionRef.current ?? [],
+              compositionRef.current ?? "",
               event.data,
             );
           }}
           onCompositionEnd={(event) => {
-            sendPreviewStreamComposition(send, compositionRef.current ?? [], event.data);
+            if (compositionRef.current !== null)
+              sendPreviewStreamComposition(send, compositionRef.current, event.data);
             compositionRef.current = null;
             resetInput(event.currentTarget);
           }}

@@ -142,10 +142,10 @@ export function start(configuration: PreviewStreamConfiguration) {
     sendPictureInPictureFrame();
   });
   const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
-  let composition: ReadonlyArray<string> | null = null;
+  let composition: string | null = null;
   // A press can move the page's focus or caret, so the word must end before it.
   const endComposition = () => {
-    if (!composition) return;
+    if (composition === null) return;
     input.blur();
     input.focus({ preventScroll: true });
   };
@@ -161,6 +161,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     input.value = SENTINEL;
     input.disabled = true;
     input.blur();
+    // Chromium fires no compositionend once the value was replaced.
+    composition = null;
   };
 
   const connect = () => {
@@ -588,7 +590,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     resetInput();
   };
   const onCompositionEnd = (event: CompositionEvent) => {
-    sendPreviewStreamComposition(send, composition ?? [], event.data);
+    if (composition !== null) sendPreviewStreamComposition(send, composition, event.data);
     composition = null;
     resetInput();
   };
@@ -609,10 +611,10 @@ export function start(configuration: PreviewStreamConfiguration) {
     input.addEventListener("keyup", (event) => onKey("up", event));
     input.addEventListener("input", onInput);
     input.addEventListener("compositionstart", () => {
-      composition = [];
+      composition = "";
     });
     input.addEventListener("compositionupdate", (event) => {
-      composition = sendPreviewStreamComposition(send, composition ?? [], event.data);
+      composition = sendPreviewStreamComposition(send, composition ?? "", event.data);
     });
     input.addEventListener("compositionend", onCompositionEnd);
     input.addEventListener("focus", resetInput);

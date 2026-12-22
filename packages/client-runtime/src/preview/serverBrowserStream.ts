@@ -211,6 +211,11 @@ export const previewStreamModifiers = (event: {
   (event.metaKey ? 4 : 0) |
   (event.shiftKey ? 8 : 0);
 
+// What one Backspace deletes in Chromium: a whole emoji, flag or keycap, otherwise one code point.
+// Grapheme clusters differ: Chromium deletes accents and Indic vowel signs one at a time.
+const BACKSPACE_UNITS =
+  /\p{RI}{2}|[#*\d]\ufe0f?\u20e3|\p{ExtPict}(?:\ufe0f?\p{EMod}|\ufe0f)?(?:[\u{e0020}-\u{e007f}]+|(?:\u200d\p{ExtPict}(?:\ufe0f?\p{EMod}|\ufe0f)?)*)|.[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]?/gsu;
+
 /**
  * Types a word into the page while the keyboard still composes it, and returns what is typed so
  * far. Android keyboards compose every word, so waiting for the commit hides what the user types.
@@ -219,18 +224,20 @@ export const previewStreamModifiers = (event: {
  */
 export const sendPreviewStreamComposition = (
   send: (input: PreviewStreamInput) => unknown,
-  typed: ReadonlyArray<string>,
+  typed: string,
   data: string,
-): ReadonlyArray<string> => {
-  const next = [...data.replace(/^\u200b/, "")];
+): string => {
+  const next = data.replace(/^\u200b/, "");
+  const typedUnits = typed.match(BACKSPACE_UNITS) ?? [];
+  const nextUnits = next.match(BACKSPACE_UNITS) ?? [];
   let kept = 0;
-  while (kept < next.length && next[kept] === typed[kept]) kept += 1;
+  while (kept < nextUnits.length && nextUnits[kept] === typedUnits[kept]) kept += 1;
   const backspace = { type: "key", key: "Backspace", code: "Backspace", keyCode: 8 } as const;
-  for (let index = typed.length; index > kept; index -= 1) {
+  for (let index = typedUnits.length; index > kept; index -= 1) {
     send({ ...backspace, action: "down", modifiers: 0 });
     send({ ...backspace, action: "up", modifiers: 0 });
   }
-  const text = next.slice(kept).join("");
+  const text = nextUnits.slice(kept).join("");
   if (text) send({ type: "text", text });
   return next;
 };
