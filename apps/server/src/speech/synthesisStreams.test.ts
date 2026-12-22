@@ -53,12 +53,13 @@ const withSource = (
         CloudSpeech.CloudSpeech.of({
           synthesisModels: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
           stream: () => source,
-          configured: Effect.succeed({
-            openai: false,
-            xai: false,
-            openrouter: false,
-            elevenlabs: false,
-          }),
+          configured: () =>
+            Effect.succeed({
+              openai: false,
+              xai: false,
+              openrouter: false,
+              elevenlabs: false,
+            }),
           models: Effect.succeed([]),
           setKey: () => Effect.void,
           transcribe: () => Effect.succeed(""),
@@ -340,6 +341,24 @@ it.effect.each([
     const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
     expect(yield* Effect.flip(streams.start("xai", request))).toMatchObject({ reason });
   }).pipe(Effect.provide(withSource(source))),
+);
+
+it.effect("fails to start when mid-sentence synthesis fails before the word is timed", () =>
+  Effect.gen(function* () {
+    const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
+    expect(yield* Effect.flip(streams.start("elevenlabs", { ...request, from: 5 }))).toMatchObject({
+      reason: "rate-limit",
+    });
+  }).pipe(
+    Effect.provide(
+      withSource(
+        Stream.concat(
+          Stream.make(Uint8Array.of(1)),
+          Stream.fail(new SpeechSynthesisError({ provider: "elevenlabs", reason: "rate-limit" })),
+        ),
+      ),
+    ),
+  ),
 );
 
 it.effect("fails readers when synthesis breaks off after the first audio", () =>
