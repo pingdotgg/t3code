@@ -1786,6 +1786,7 @@ it.live(
       const activeProfileReporters = new Set<number>();
       const cleanupOrder: Array<string> = [];
       const lifecycleSubscribedA = yield* Deferred.make<void>();
+      const rpcStreamClosedA = yield* Deferred.make<void>();
       const activityRemovedA = yield* Deferred.make<AuthSessionId>();
       const profileReleasedA = yield* Deferred.make<number>();
       const updatedSecretReference = {
@@ -1897,7 +1898,7 @@ it.live(
                       Stream.ensuring(
                         Effect.sync(() => {
                           cleanupOrder.push("rpcStreamClosed");
-                        }),
+                        }).pipe(Effect.andThen(Deferred.succeed(rpcStreamClosedA, undefined))),
                       ),
                     ),
                   ),
@@ -2175,13 +2176,13 @@ it.live(
         new Set([sessionA.sessionId, sessionB.sessionId]),
       );
 
-      yield* Effect.forkIn(
+      yield* Effect.forkScoped(
         Stream.runDrain(clientA[WS_METHODS.subscribeServerLifecycle]({})).pipe(Effect.ignore),
-        clientAScope,
       );
       yield* Deferred.await(lifecycleSubscribedA);
       yield* Scope.close(clientAScope, Exit.void);
-      const [removedSessionId] = yield* Effect.all([
+      const [, removedSessionId] = yield* Effect.all([
+        Deferred.await(rpcStreamClosedA),
         Deferred.await(activityRemovedA),
         Deferred.await(profileReleasedA),
       ]);
