@@ -465,21 +465,23 @@ jobs:
             node_modules/.vitest-cache
             apps/web/node_modules/.vite
             apps/web/node_modules/.vitest-cache
-          key: vitest-web-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/web/vite.config.ts') }}-${{ github.sha }}
-          restore-keys: vitest-web-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/web/vite.config.ts') }}-
+          key: vitest-web-probe-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/web/vite.config.ts') }}-${{ github.sha }}
+          restore-keys: vitest-web-probe-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/web/vite.config.ts') }}-
 
       - name: Test
         run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
+      - name: Inspect cache dirs
+        run: du -sh node_modules/.vitest-cache apps/web/node_modules/.vite apps/web/node_modules/.vitest-cache 2>&1 || true
+
       - name: Save Vitest and Vite caches
-        if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             node_modules/.vitest-cache
             apps/web/node_modules/.vite
             apps/web/node_modules/.vitest-cache
-          key: vitest-web-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/web/vite.config.ts') }}-${{ github.sha }}
+          key: vitest-web-probe-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/web/vite.config.ts') }}-${{ github.sha }}
 
   # apps/server sets `fileParallelism: false`, so its test files run strictly
   # one at a time. Sharding spreads them over separate runners instead of
