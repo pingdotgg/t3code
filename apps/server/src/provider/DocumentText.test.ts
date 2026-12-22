@@ -109,7 +109,7 @@ describe("DocumentText", () => {
         "α = 5±2®\nα a±≤\uf0ae\uf0e0\uf061\uf0e0\uf061\uf061\uf061αβ\uf061\uf061β\uf061\uf061αβ2⁻²";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v33.txt");
+      expect(sidecar).toBe(path + "-v34.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       const rtlPath = NodePath.join(config.attachmentsDir, "symbols-rtl.docx");
@@ -229,7 +229,7 @@ describe("DocumentText", () => {
         "☒ Paid\n☐ Shipped\n☒ Signed\n☐ Filed\nSize: Large Red\nSecret\n☐ Open\nWord: Large\nSplit: Large\n☒ Seen\n☒ Late\nHid: Large\nRange: x\nEmpty: x\nKept\nShown\n☒ Inner\nOne:Large";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v33.txt");
+      expect(sidecar).toBe(path + "-v34.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -380,6 +380,60 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps task list checkboxes in ODT attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "tasks.odt");
+      const ns =
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
+      const bullets = (name: string, ...chars: string[]) =>
+        `<text:list-style style:name="${name}">` +
+        chars
+          .map(
+            (char, index) =>
+              `<text:list-level-style-bullet text:level="${index + 1}" text:bullet-char="${char}"/>`,
+          )
+          .join("") +
+        "</text:list-style>";
+      // LibreOffice saves a Pandoc Word task list with the ☐ or ☒ as the list style's bullet.
+      const { local, central, end } = buildZip({
+        "styles.xml":
+          `<office:document-styles ${ns}><office:styles>` +
+          bullets("WWNum1001", "☐", "☐") +
+          bullets("WWNum1002", "☒", "☒") +
+          bullets("WWNum1003", "•", "☒") +
+          bullets("WWNum1004", "☐", "☒") +
+          bullets("L1", "☐", "☒") +
+          "</office:styles><office:automatic-styles>" +
+          bullets("L2", "☒") +
+          bullets("WWNum1001", "☒") +
+          "</office:automatic-styles></office:document-styles>",
+        "content.xml":
+          `<office:document-content ${ns}><office:automatic-styles>` +
+          bullets("L1", "•") +
+          "</office:automatic-styles><office:body><office:text>" +
+          '<text:list text:style-name="WWNum1001"><text:list-item><text:p>todo item</text:p><text:p>more detail</text:p></text:list-item></text:list>' +
+          '<text:list text:style-name="WWNum1002"><text:list-item><text:p>done item</text:p></text:list-item></text:list>' +
+          '<text:list text:style-name="WWNum1003"><text:list-item><text:p>plain bullet</text:p><text:list><text:list-item><text:p>nested done</text:p></text:list-item></text:list></text:list-item></text:list>' +
+          '<text:list text:style-name="WWNum1001"><text:list-item text:style-override="WWNum1002"><text:p>overridden done</text:p></text:list-item></text:list>' +
+          // List levels restart inside a text box.
+          '<text:list text:style-name="WWNum1003"><text:list-item><text:p>box: <draw:frame><draw:text-box><text:list text:style-name="WWNum1004"><text:list-item><text:p>boxed todo</text:p></text:list-item></text:list></draw:text-box></draw:frame></text:p></text:list-item></text:list>' +
+          // The body's own L1 replaces every level of the L1 in styles.xml, whose automatic L2 never reaches the body.
+          '<text:list text:style-name="L1"><text:list-item><text:p>parent</text:p><text:list><text:list-item><text:p>child</text:p></text:list-item></text:list></text:list-item></text:list>' +
+          '<text:list text:style-name="L2"><text:list-item><text:p>unstyled</text:p></text:list-item></text:list>' +
+          "</office:text></office:body></office:document-content>",
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const expected =
+        "☐ todo item\nmore detail\n☒ done item\nplain bullet\n☒ nested done\n☒ overridden done\nbox: ☐ boxed todo\nparent\nchild\nunstyled";
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
+      const sidecar = yield* documents.ensure(path);
+      expect(sidecar).toBe(path + "-v24.txt");
+      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("preserves ODT Symbol font characters in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -406,7 +460,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v23.txt");
+      expect(sidecar).toBe(path + "-v24.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -694,13 +748,26 @@ describe("DocumentText", () => {
           "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
         ],
         [
+          "encoded-cell-breaks",
+          String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\intbl A\u10?B\cell C\'0dD\cell\row\pard E\u10?F}`,
+          "A B\tC D\t\nE\nF",
+        ],
+        [
+          "cell-note-and-text-box",
+          // LibreOffice and Word start each paragraph of a note or text box with \pard, even in a cell.
+          String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\intbl Apples{\super \chftn{\*\footnote \chftn\pard\plain {Imported from Spain.}\par \pard\plain {Price set in June.}}}\cell 3\cell\row` +
+            String.raw`\trowd\cellx2000\cellx4000\pard\intbl Pears {\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt\pard\plain Box one.\par \pard\plain Box two.}}}\cell 5\cell\row` +
+            String.raw`\pard After{\footnote\pard\plain Line one.\par\pard\plain Line two.}\par}`,
+          "Apples[Note: Imported from Spain. Price set in June.]\t3\t\nPears Box one. Box two.\t5\t\nAfter[Note: Line one.\nLine two.]",
+        ],
+        [
           "leading-empty-cell",
           String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\cellx6000\pard\intbl\cell Q1\cell Q2\cell\row\trowd\cellx2000\cellx4000\cellx6000\pard\intbl Revenue\cell 100\cell 200\cell\row}`,
           "\tQ1\tQ2\t\nRevenue\t100\t200",
         ],
         [
           "nested-table",
-          String.raw`{\rtf1\ansi\trowd\cellx4000\cellx8000\pard\intbl\itap2 A\nestcell B\nestcell{\*\nesttableprops\trowd\cellx2000\cellx4000\nestrow}\cell Outer\cell\row\pard Done\par}`,
+          String.raw`{\rtf1\ansi\trowd\cellx4000\cellx8000\pard\intbl\itap2 A\nestcell{\nonesttables A\par}B\nestcell{\nonesttables B\par}{\*\nesttableprops\trowd\cellx2000\cellx4000\nestrow}\cell Outer\cell\row\pard Done\par}`,
           "A B\tOuter\t\nDone",
         ],
         [
@@ -773,6 +840,16 @@ describe("DocumentText", () => {
         }
         if (name === "position-tabs")
           NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG, H₂₄O, H₂₄O, H₂₄O");
+        if (name === "nested-table") {
+          const stale = path + "-v17.txt";
+          NodeFS.writeFileSync(stale, "A A B B \tOuter\t\nDone");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
+        if (name === "encoded-cell-breaks") {
+          const stale = path + "-v16.txt";
+          NodeFS.writeFileSync(stale, "A\nB\tC\rD\t\nE\nF");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
         if (name === "dos-us") NodeFS.writeFileSync(path + "-v9.txt", "R‚sum‚ 10›");
         if (name === "libreoffice-symbol-font") {
           const stale = path + "-v11.txt";
@@ -937,7 +1014,7 @@ describe("DocumentText", () => {
           ],
         }),
       );
-      const previous = path + "-v10.txt";
+      const previous = path + "-v11.txt";
       const current = extractedTextPath(path);
       NodeFS.writeFileSync(previous, "Build passed\nLatency: .3 ms\nReport ready\n");
       const expected =
@@ -1159,7 +1236,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(stale, "([a+b])^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v33.txt" : "-v27.txt");
+        const current = path + (word ? "-v34.txt" : "-v27.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1347,13 +1424,15 @@ describe("DocumentText", () => {
               '<row><c t="s"><v>3</v></c><c t="inlineStr"><is><r><rPr><rFont val="Symbol"/></rPr><t>\uf0b3</t></r><r><t> 1</t></r></is></c></row></worksheet>',
             "xl/worksheets/b.xml":
               '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row>' +
-              '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
+              '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row>' +
+              '<row><c r="A3"><v>41</v></c><c r="c3"><v>73</v></c><c><v>86</v></c></row></worksheet>',
           },
           expected: [
             "## Sheet: Inventory West 9\nLantern\t33\nCells (×10⁶) vs 106\tH₂O, 1st, Fe³ ⁺, SO₄² ⁻\nAngle \u03b1 = 5\u00b12 \uf061\uf0e0\t\u2265 1",
             "## Sheet: Flags",
             "true\tfalse",
             "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
+            "41\t\t73\t86",
           ],
         },
         {
@@ -1684,6 +1763,7 @@ describe("DocumentText", () => {
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "xlsx") {
+            NodeFS.writeFileSync(path + "-v7.txt", "41\t73\t86");
             NodeFS.writeFileSync(path + "-v2.txt", "## Sheet: Inventory\nWest\t9");
             NodeFS.writeFileSync(path + "-v3.txt", "Cells (×106) vs 106\tH2O, 1st");
             NodeFS.writeFileSync(path + "-v5.txt", "Angle \uf061 = 5\uf0b12");
@@ -1741,15 +1821,15 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v23.txt"
+              ? path + "-v24.txt"
               : item.ext === "odp"
                 ? path + "-v12.txt"
                 : item.ext === "ods"
                   ? path + "-v7.txt"
                   : item.ext === "xlsx"
-                    ? path + "-v7.txt"
+                    ? path + "-v8.txt"
                     : item.ext === "docx"
-                      ? path + "-v33.txt"
+                      ? path + "-v34.txt"
                       : item.ext === "pptx"
                         ? path + "-v27.txt"
                         : item.ext === "epub"
@@ -1760,9 +1840,9 @@ describe("DocumentText", () => {
           if (item.ext === "odt") expect(attachmentStoragePaths(path)).toContain(path + "-v19.txt");
           if (item.ext === "odp") expect(attachmentStoragePaths(path)).toContain(path + "-v10.txt");
           if (item.ext === "ods") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
-          if (item.ext === "xlsx") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
+          if (item.ext === "xlsx") expect(attachmentStoragePaths(path)).toContain(path + "-v7.txt");
           if (item.ext === "docx")
-            expect(attachmentStoragePaths(path)).toContain(path + "-v32.txt");
+            expect(attachmentStoragePaths(path)).toContain(path + "-v33.txt");
           if (item.ext === "pptx")
             expect(attachmentStoragePaths(path)).toContain(path + "-v26.txt");
         }
@@ -1818,7 +1898,8 @@ describe("DocumentText", () => {
   it.effect("keeps numbers raised or lowered by a Word character style", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      const w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+      const w =
+        'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:foreign"';
       const run = (style: string, value: string, direct = "") =>
         `<w:r><w:rPr><w:rStyle w:val="${style}"/>${direct}</w:rPr><w:t>${value}</w:t></w:r>`;
       const plain = (value: string) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`;
@@ -1827,19 +1908,29 @@ describe("DocumentText", () => {
         "word/styles.xml":
           `<w:styles ${w}>` +
           '<w:style w:type="character" w:styleId="Superscript"><w:name w:val="Superscript"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="IonCharge"><w:name w:val="IonCharge"/><w:basedOn w:val="Superscript" x:val="Emphasis"/><w:rPr><w:b/><x:vertAlign x:val="baseline"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="DeepCharge"><w:name w:val="DeepCharge"/><w:basedOn w:val="IonCharge"/><w:rPr><w:i/></w:rPr></w:style>' +
           '<w:style w:type="character" w:styleId="Subscript"><w:name w:val="Subscript"/><w:rPr><w:vertAlign w:val="subscript"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="SubOverSuper"><w:name w:val="SubOverSuper"/><w:basedOn w:val="Superscript"/><w:rPr><w:vertAlign w:val="subscript"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="ResetPlain"><w:name w:val="ResetPlain"/><w:basedOn w:val="Superscript"/><w:rPr><w:vertAlign w:val="baseline"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="CycleA"><w:name w:val="CycleA"/><w:basedOn w:val="CycleB"/></w:style>' +
+          '<w:style w:type="character" w:styleId="CycleB"><w:name w:val="CycleB"/><w:basedOn w:val="CycleA"/></w:style>' +
           // A style without an ID cannot be referenced, so it raises nothing.
           '<w:style w:type="character"><w:name w:val="Raised"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
           '<w:style w:type="character" w:styleId="Emphasis"><w:name w:val="Emphasis"/><w:rPr><w:i/></w:rPr></w:style>' +
           "</w:styles>",
         "word/document.xml":
-          `<w:document ${w}><w:body><w:p>` +
+          `<w:document ${w} mc:Ignorable="x"><w:body><w:p>` +
           `${plain("H")}${run("Subscript", "2")}${plain("O and x")}${run("Superscript", "2")}` +
           // A direct value wins over the style, and is not raised twice.
           `${plain(", 10")}${run("Superscript", "4", '<w:vertAlign w:val="baseline"/>')}` +
           `${plain(" and 10")}${run("Subscript", "5", '<w:vertAlign w:val="superscript"/>')}` +
           // Letters and styles that do not raise stay as written.
-          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}${plain(" and ")}${plain("123")}${plain(" and Na")}${run("Superscript", "1 +")}</w:p>` +
+          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}${plain(" and ")}${plain("123")}${plain(" and Na")}${run("Superscript", "1 +")}` +
+          // Derived character styles follow basedOn chains until a style overrides or resets vertAlign.
+          `${plain(", Ca")}${run("IonCharge", "2+")}${plain(", Fe")}${run("DeepCharge", "3+")}${plain(", O")}${run("SubOverSuper", "2")}` +
+          `${plain(", plain ")}${run("ResetPlain", "7")}${plain(" ")}${run("CycleA", "9")}` +
+          `${plain(" ")}<w:r><w:rPr><w:rStyle w:val="ResetPlain" x:val="IonCharge"/></w:rPr><w:t>3</w:t></w:r></w:p>` +
           // Runs in a text box sit inside the drawing run that holds the box.
           '<w:p><w:r><w:drawing><wps:wsp xmlns:wps="urn:wps"><wps:txbx><w:txbxContent>' +
           `<w:p>${plain("CO")}${run("Subscript", "2")}</w:p>` +
@@ -1849,7 +1940,9 @@ describe("DocumentText", () => {
       const path = NodePath.join(config.attachmentsDir, "character-style-scripts.docx");
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
-      expect(extracted).toBe("H₂O and x², 104 and 10⁵ and th 6 and 123 and Na¹ ⁺\nCO₂");
+      expect(extracted).toBe(
+        "H₂O and x², 104 and 10⁵ and th 6 and 123 and Na¹ ⁺, Ca²⁺, Fe³⁺, O₂, plain 7 9 3\nCO₂",
+      );
     }).pipe(Effect.provide(layer)),
   );
 
@@ -2020,7 +2113,7 @@ describe("DocumentText", () => {
           expectedDocx,
         );
         const docxSidecar = yield* documents.ensure(docxPath);
-        expect(docxSidecar).toBe(docxPath + "-v33.txt");
+        expect(docxSidecar).toBe(docxPath + "-v34.txt");
         expect(NodeFS.readFileSync(docxSidecar!, "utf8")).toBe(expectedDocx);
         expect(attachmentStoragePaths(docxPath)).toContain(staleDocx);
 
@@ -2030,6 +2123,7 @@ describe("DocumentText", () => {
             '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
             "<office:body><office:text>" +
             '<text:h text:outline-level="1"/>' +
+            '<text:h text:outline-level="-1">Report</text:h>' +
             '<text:h text:outline-level="2">Revenue</text:h>' +
             "<text:p>Q4 summary.</text:p>" +
             "</office:text></office:body></office:document-content>",
@@ -2037,10 +2131,10 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(odtPath, Buffer.concat([...odt.local, ...odt.central, odt.end]));
         const staleOdt = odtPath + "-v12.txt";
         NodeFS.writeFileSync(staleOdt, "# \n## Revenue\nQ4 summary.");
-        const expectedOdt = "## Revenue\nQ4 summary.";
+        const expectedOdt = "# Report\n## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v23.txt");
+        expect(odtSidecar).toBe(odtPath + "-v24.txt");
         expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
         expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
       }).pipe(Effect.provide(layer)),

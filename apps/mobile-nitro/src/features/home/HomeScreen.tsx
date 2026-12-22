@@ -59,7 +59,10 @@ import {
   toProjectFolderGroups,
   type HomeProjectScope,
 } from "@t3tools/client-runtime/state/home-project-scopes";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  pickableProjectGroups,
+  sameProjects,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { createThreadRowProviderInstanceResolver } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
@@ -187,7 +190,6 @@ import {
 } from "./threadSearchHistory.ts";
 import {
   ENVIRONMENT_MACHINE_SYMBOLS,
-  sameProjects,
   ThreadListRow,
   threadRowsEqual,
   type ThreadRowContext,
@@ -299,6 +301,10 @@ const chatRenderers: ListRenderers<Rows> = {
   ),
   empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
 };
+
+// Android's list holds its first visible row in place, also at rest at its top, where a new thread
+// would then go in out of sight. A row that never moves, first in the list, is held there instead.
+const ANDROID_TOP_ROW_HEIGHT = 1;
 
 // Keep every thread in its own native cell so inserts above the viewport preserve the
 // visible thread. Only lists that could fit need to measure their remaining space.
@@ -1002,7 +1008,6 @@ function ChatsContent() {
         settledShelfExpanded,
         settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
         snoozeLabelNow,
-        snoozeEnvironmentIds,
         moveAvailability,
         groupHeadings: layout.groupHeadings,
         resolve: m,
@@ -1014,7 +1019,6 @@ function ChatsContent() {
       snoozedShelfExpanded,
       settledShelfExpanded,
       snoozeLabelNow,
-      snoozeEnvironmentIds,
       moveAvailability,
       m,
     ],
@@ -1336,7 +1340,9 @@ function ChatsContent() {
   const bottomInset = useBottomInset();
   const listBottomPadding = useListBottomPadding(16, noticeClearance);
   const listHeight =
-    height - listBottomPadding - (Platform.OS === "ios" ? topInset + bottomInset : 0);
+    height -
+    listBottomPadding -
+    (Platform.OS === "ios" ? topInset + bottomInset : ANDROID_TOP_ROW_HEIGHT);
   const [shelfGap, setShelfGap] = useState(0);
   const canFit = mightFitShelves && items.length * SHELF_MIN_HEIGHT < listHeight;
   if (!canFit && shelfGap > 0) setShelfGap(0);
@@ -1530,6 +1536,9 @@ function ChatsContent() {
       if (firstShelf >= 0) {
         next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
       }
+    }
+    if (Platform.OS === "android") {
+      next.unshift({ type: "shelfGap", key: "top", height: ANDROID_TOP_ROW_HEIGHT, data: null });
     }
     // Retained row versions still incur a native snapshot apply when the source publishes.
     const changed =

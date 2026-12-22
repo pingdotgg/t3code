@@ -381,6 +381,19 @@ describe("extractTerminalLinks", () => {
     });
   });
 
+  it.each([
+    "failure at my dir/a.pl line 3. at /My Scripts/b.pl line 4.",
+    "failure at lib/a.pl line 3. at /My Scripts/b.pl line 4.",
+  ])("links the spaced script after the first location of the Perl message %j", (line) => {
+    const start = line.indexOf("/My Scripts/b.pl");
+    expect(extractTerminalLinks(line)[1]).toMatchObject({
+      kind: "path",
+      text: "/My Scripts/b.pl:4",
+      start,
+      end: start + 16,
+    });
+  });
+
   it("keeps the path a Perl message names as a fallback for a spaced script", () => {
     const line = "look at /etc/hosts then open app.pl line 3.";
     expect(extractTerminalLinks(line)[0]).toMatchObject({
@@ -446,6 +459,16 @@ describe("extractTerminalLinks", () => {
       "PHP Warning:  Undefined variable $x in C:\\xampp\\htdocs\\my site\\index.php on line 4",
       "C:\\xampp\\htdocs\\my site\\index.php",
       "C:\\xampp\\htdocs\\my site\\index.php:4",
+    ],
+    [
+      "#0 /Users/dev/My Sites/shop/index.php(3): A->f()",
+      "/Users/dev/My Sites/shop/index.php(3)",
+      "/Users/dev/My Sites/shop/index.php(3)",
+    ],
+    [
+      "#12 C:\\xampp\\htdocs\\my site\\index.php(4): include()",
+      "C:\\xampp\\htdocs\\my site\\index.php(4)",
+      "C:\\xampp\\htdocs\\my site\\index.php(4)",
     ],
     ["Errors parsing bad.php", "bad.php", null],
   ])("opens the file of the PHP error %j at its line", (line, path, text) => {
@@ -540,6 +563,7 @@ describe("extractTerminalLinks", () => {
     [" --> my dir/lib.zig:11:2", "my dir/lib.zig:11:2", 5],
     ["  ┌─ my dir/doc.typ:3:5", "my dir/doc.typ:3:5", 5],
     ["  ┌─ /my dir/src/app.gleam:3:5", "/my dir/src/app.gleam:3:5", 5],
+    ["    └─ lib/my dir/x.ex:3:5", "lib/my dir/x.ex:3:5", 7],
   ])("opens a spaced path after a diagnostic arrow in %j", (line, text, start) => {
     expect(extractTerminalLinks(line, "/w")).toMatchObject([
       { kind: "path", text, start, end: start + text.length },
@@ -1643,12 +1667,11 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it("opens the Java file in a javac diagnostic at its line", () => {
-    expect(
-      extractTerminalLinks(
-        "Main.java:3: error: incompatible types: String cannot be converted to int",
-      ),
-    ).toEqual([{ kind: "path", text: "Main.java:3", start: 0, end: 11 }]);
+  it.each(["", "web-1  | "])("opens the javac diagnostic with prefix %j", (prefix) => {
+    const line = `${prefix}Main.java:3: error: incompatible types: String cannot be converted to int`;
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "Main.java:3", start: prefix.length, end: prefix.length + 11 },
+    ]);
   });
 
   it("opens the Scala file in a scalac error at its line", () => {
@@ -2473,6 +2496,16 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + path.length },
     ]);
+  });
+
+  it.each([
+    [
+      "~/.config/fish/my dir/build.fish (line 3): Missing end",
+      "~/.config/fish/my dir/build.fish:3",
+    ],
+    ["my dir/build.fish (line 3): Missing end", "my dir/build.fish:3"],
+  ])("links a spaced fish script path whole at its line in %j", (line, text) => {
+    expect(extractTerminalLinks(line)[0]).toMatchObject({ kind: "path", text, start: 0 });
   });
 
   it.each([
