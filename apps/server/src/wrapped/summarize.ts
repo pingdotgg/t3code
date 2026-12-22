@@ -221,7 +221,8 @@ function settledTrend(
     start,
     value: byStart.get(start)?.length ?? 0,
   }));
-  if (bars.length < 3) return undefined;
+  // Settling old threads long after the last prompt can span more bars than fit.
+  if (bars.length < 3 || bars.length > 15) return undefined;
   const peak = bars.reduce((top, bar, index) => (bar.value > bars[top]!.value ? index : top), 0);
   return { bars, peak, latest: bars.length - 1, changedFrom: null };
 }

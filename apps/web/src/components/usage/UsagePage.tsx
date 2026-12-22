@@ -554,7 +554,9 @@ export function UsagePage() {
           {wrappedAvailable ? (
             <Button render={<Link to="/wrapped" />} size="compact" variant="outline">
               <GiftIcon />
-              <T>2026 Wrapped</T>
+              <span className="sr-only @lg/usage-header:not-sr-only">
+                <T>2026 Wrapped</T>
+              </span>
             </Button>
           ) : null}
           <AppRouteModalClose />

@@ -557,10 +557,11 @@ export function LaunchesChart({
 }) {
   const wide = width > 500;
   const head = 34;
-  const row = Math.min(44, (height - head) / launches.length);
+  const shown = launches.slice(-Math.floor((height - head) / 18));
+  const row = Math.min(44, (height - head) / shown.length);
   const left = wide ? 182 : 156;
   const right = wide ? 146 : 118;
-  const days = launches.map((launch) => launch.daysAfter);
+  const days = shown.map((launch) => launch.daysAfter);
   const earliest = Math.min(-1, ...days);
   const latest = Math.max(1, ...days);
   const x = (day: number) =>
@@ -570,12 +571,8 @@ export function LaunchesChart({
       <ChartText x={x(0)} y={16} tone="strong">
         <T context="the day an AI model was released">Launch day</T>
       </ChartText>
-      <path
-        d={`M${x(0)} ${head - 8}V${head + launches.length * row}`}
-        stroke={LINE}
-        strokeWidth={2}
-      />
-      {launches.map(({ model, daysAfter }, index) => {
+      <path d={`M${x(0)} ${head - 8}V${head + shown.length * row}`} stroke={LINE} strokeWidth={2} />
+      {shown.map(({ model, daysAfter }, index) => {
         const y = head + (index + 0.5) * row;
         const onTime = daysAfter <= 0;
         return (

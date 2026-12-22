@@ -114,10 +114,12 @@ export async function drawShareImage(
   const bars = (summary.families ?? []).flatMap(({ shares }, index) =>
     shares ? [{ shares, label: text.periodLabels[index] ?? "" }] : [],
   );
-  if (bars.length > 0) {
+  const legend = NAMED_FAMILIES.filter((family) =>
+    bars.some(({ shares }) => shares[family] >= 0.02),
+  );
+  if (legend.length > 0) {
     let legendX = MARGIN;
-    for (const family of NAMED_FAMILIES) {
-      if (!bars.some(({ shares }) => shares[family] >= 0.02)) continue;
+    for (const family of legend) {
       drawLogo(family, legendX, y + 2, 28);
       legendX += 40 + write(FAMILY_NAMES[family], legendX + 40, y + 27, { size: 30 }) + 34;
     }
@@ -155,7 +157,7 @@ export async function drawShareImage(
       color: HIGHLIGHT,
       weight: 500,
       display: true,
-      maxWidth: 300,
+      maxWidth: rank ? 250 : 400,
     });
     if (rank) write(rank, x + width + 22, top + 72, { size: 30, color: INK, weight: 600 });
     write(label, x, top + 122, { size: 32, maxWidth: INNER / 2 - 20 });
