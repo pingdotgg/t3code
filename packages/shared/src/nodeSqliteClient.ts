@@ -352,6 +352,7 @@ export const withAtomicBatches = Effect.fn("SqliteClient.withAtomicBatches")(fun
   sql: Client.SqlClient,
   use: (batch: Client.SqlClient["batch"]) => Effect.Effect<A, E, R>,
 ) {
+  yield* Effect.annotateCurrentSpan(ATTR_DB_SYSTEM_NAME, "sqlite");
   if (
     !workerClients.has(sql) ||
     (yield* ReadOnly) ||

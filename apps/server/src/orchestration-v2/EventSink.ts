@@ -22,6 +22,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import type * as Statement from "effect/sql/Statement";
 import * as Layer from "effect/Layer";
@@ -758,7 +759,17 @@ const layerBase: Layer.Layer<
           "moveTurnItemToEnd" | "skipUnchangedNode" | "decoded"
         >,
     ) {
+      const event = input.events[0];
+      const progress =
+        input.commandId === undefined &&
+        input.effects.length === 0 &&
+        input.events.length === 1 &&
+        (event?.type === "turn-item.updated" ||
+          event?.type === "node.updated" ||
+          event?.type === "message.updated" ||
+          event?.type === "plan.updated");
       yield* Effect.annotateCurrentSpan({
+        ...(progress ? routineSpan : undefined),
         "orchestration_v2.command_id": input.commandId ?? null,
         "orchestration_v2.event_count": input.events.length,
         "orchestration_v2.thread_id": input.events[0]?.threadId ?? null,
@@ -766,7 +777,6 @@ const layerBase: Layer.Layer<
 
       const batch = yield* CurrentProviderBatch;
       if (batch !== undefined) batch.eventCount += input.events.length;
-      const event = input.events[0];
       const prepareInsert = eventStore.prepareProgressInsert;
       if (
         batch === undefined &&
@@ -1563,6 +1573,7 @@ const layerBase: Layer.Layer<
         ),
       );
       yield* Effect.annotateCurrentSpan({
+        ...routineSpan,
         "orchestration_v2.event_count": batch.eventCount,
         "orchestration_v2.batch_writes": batch.publish.length,
       });

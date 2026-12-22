@@ -1,3 +1,4 @@
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -365,6 +366,9 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         const committed = taken === 0 ? units : units.slice(0, taken);
         const jobs = committed.flatMap((unit) => [unit.job, ...unit.superseded]);
         yield* Effect.annotateCurrentSpan({
+          ...(Exit.isSuccess(exit) && reason === "ready" && committed.length === 1
+            ? routineSpan
+            : undefined),
           "orchestration_v2.work_item_count": committed.length,
           "orchestration_v2.coalesced_work_item_count": jobs.length - committed.length,
           "orchestration_v2.deferred_work_item_count": units.length - committed.length,
