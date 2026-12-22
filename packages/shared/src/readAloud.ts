@@ -254,16 +254,21 @@ const KEY_NAMES: Record<string, string> = {
   "⎋": "Escape",
   "⏎": "Return",
   "↵": "Return",
+  "↩": "Return",
+  "⌤": "Enter",
   "⌫": "Delete",
   "⌦": "Forward Delete",
   "⇥": "Tab",
+  "⇪": "Caps Lock",
+  "⇞": "Page Up",
+  "⇟": "Page Down",
   "↑": "Up",
   "↓": "Down",
   "←": "Left",
   "→": "Right",
 };
 // An arrow is a key only after a modifier; elsewhere, as in "a → b", the voice reads it.
-const KEYS = /[⌘⌥⇧⌃]+[↑↓←→]?|[⎋⏎↵⌫⌦⇥]/gu;
+const KEYS = /[⌘⌥⇧⌃]+[↑↓←→]?|[⎋⏎↵⌤⌫⌦⇥⇪⇞⇟]|↩(?!\uFE0F)/gu;
 const sayKeys = (keys: string) => Array.from(keys, (key) => KEY_NAMES[key]).join(" ");
 
 /** A file as it is said: its name, then the lines a chip shows after it. */
@@ -952,7 +957,7 @@ export interface ReadAloudShownOptions {
 
 /**
  * The reply's spoken words, the words `shown` holds, and the shown word each spoken one matched.
- * Formulas drawn as math show no words, so their TeX is left out of the match.
+ * Formulas drawn as math and symbols read as names show no words, so both are left out of the match.
  */
 function alignShown(markdown: string, shown: string, options: ReadAloudShownOptions) {
   // A bare path is matched as written: a renderer shows it whole or as a chip with no words, and
@@ -971,15 +976,24 @@ function alignShown(markdown: string, shown: string, options: ReadAloudShownOpti
     const range = formulas[low];
     return range !== undefined && range.start < end;
   };
+  const named = new Set<number>();
+  for (const range of speech.named) for (let at = range.start; at < range.end; at++) named.add(at);
+  // Punctuation can sit in the same word as a name, as in "(↩)", so only what is compared counts.
+  const isNamed = (word: ComparedWord) => {
+    for (let at = word.start; at < word.end; at++)
+      if (/[\p{L}\p{N}]/u.test(speech.text.charAt(at)))
+        return named.has(speech.sources[at] ?? ADDED);
+    return false;
+  };
   const spoken = comparedWords(speech.text).map((word) => {
     const { start: sourceStart, end: sourceEnd } = sourceRange(
       speech.sources.slice(word.start, word.end),
     );
-    const drawn = overlapsFormula(sourceStart, sourceEnd);
-    return { ...word, sourceStart, sourceEnd, drawn };
+    const unshown = overlapsFormula(sourceStart, sourceEnd) || (named.size > 0 && isNamed(word));
+    return { ...word, sourceStart, sourceEnd, unshown };
   });
   const shownWords = comparedWords(shown);
-  const matchable = spoken.flatMap((word, index) => (word.drawn ? [] : [index]));
+  const matchable = spoken.flatMap((word, index) => (word.unshown ? [] : [index]));
   const matched = alignWords(
     matchable.map((index) => spoken[index]!),
     shownWords,
