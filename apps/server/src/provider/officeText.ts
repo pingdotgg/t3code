@@ -19,12 +19,20 @@ const engines = {
     });
   },
   ".xlsx": async (bytes: Uint8Array) => {
-    const { exportXlsxMarkdown } = await import("@betteroffice/xlsx");
-    return exportXlsxMarkdown(
-      bytes,
-      {},
-      { maxRows: 10_000, maxColumns: 512, maxCells: 200_000, maxBytes: MAX_OUTPUT_BYTES },
-    );
+    const { exportXlsxStructured, renderXlsxMarkdown } = await import("@betteroffice/xlsx");
+    const workbook = await exportXlsxStructured(bytes);
+    for (const sheet of workbook.sheets) {
+      for (const cell of sheet.cells) {
+        // openpyxl writes <v/> for an uncalculated formula. A format can also hide a real value.
+        if (cell.formula && cell.value.kind === "empty") cell.displayText = `=${cell.formula}`;
+      }
+    }
+    return renderXlsxMarkdown(workbook, {
+      maxRows: 10_000,
+      maxColumns: 512,
+      maxCells: 200_000,
+      maxBytes: MAX_OUTPUT_BYTES,
+    });
   },
   ".pptx": async (bytes: Uint8Array) => {
     const { exportPptxMarkdown } = await import("@betteroffice/pptx");
@@ -64,7 +72,7 @@ export async function extractOfficeText(path: string, extension: string) {
   if (!text.trim()) throw new Error("No text extracted");
   const notes = [
     diagnostics.some(({ code }) => code === "formula-result-missing") &&
-      "[Some formulas have no saved result and appear as empty cells.]",
+      "[Some formulas have no saved result.]",
     truncated && "[Extracted text truncated.]",
   ].filter(Boolean);
   return [text.trimEnd(), ...notes].join("\n\n");

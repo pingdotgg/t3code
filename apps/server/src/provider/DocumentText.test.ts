@@ -12,7 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 
-import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
+import { docxFixture, docxParagraph, officeFixture } from "../../testkit/docxFixture.ts";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
@@ -36,6 +36,23 @@ describe("DocumentText", () => {
       );
       expect(NodeFS.readFileSync((yield* documents.ensure(path))!, "utf8").trim()).toBe(
         "| Item | Total |\n| --- | --- |\n| North | 12 |",
+      );
+
+      const sheet = NodePath.join(config.attachmentsDir, "totals.xlsx");
+      const ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+      const rels = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+      NodeFS.writeFileSync(
+        sheet,
+        officeFixture({
+          "xl/workbook.xml": `<workbook xmlns="${ns}" xmlns:r="${rels}"><sheets><sheet name="Totals" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+          "xl/_rels/workbook.xml.rels": `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rels}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+          "xl/worksheets/sheet1.xml": `<worksheet xmlns="${ns}"><sheetData><row r="1">
+            <c r="A1"><f>1+2</f><v/></c><c r="B1"><f>A1+1</f></c><c r="C1"><f>1-1</f><v>0</v></c>
+          </row></sheetData></worksheet>`,
+        }),
+      );
+      expect(NodeFS.readFileSync((yield* documents.ensure(sheet))!, "utf8")).toContain(
+        "| 1 | =1+2 | =A1+1 | 0 |",
       );
     }).pipe(Effect.provide(layer)),
   );

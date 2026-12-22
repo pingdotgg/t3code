@@ -12,13 +12,17 @@ export const docxParagraph = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:
 
 /** A Word file with the given body XML, stored uncompressed. */
 export function docxFixture(body: string): Uint8Array<ArrayBuffer> {
+  return officeFixture({
+    ...PARTS,
+    "word/document.xml": `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`,
+  });
+}
+
+export function officeFixture(parts: Readonly<Record<string, string>>): Uint8Array<ArrayBuffer> {
   const local: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
-  for (const [name, content] of Object.entries({
-    ...PARTS,
-    "word/document.xml": `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`,
-  })) {
+  for (const [name, content] of Object.entries(parts)) {
     const data = Buffer.from(content);
     const filename = Buffer.from(name);
     const header = Buffer.alloc(30);
