@@ -300,8 +300,11 @@ const switchBranch = (node: XmlNode) =>
     );
   }) ?? node.children.find((child) => child.name === "epub:default");
 
-const mathGroup = (part: XmlNode[]) => {
-  const value = part.map(navLabelText).join("").trim();
+const mathGroup = (part: XmlNode[], includeHidden = false) => {
+  const value = part
+    .map((child) => navLabelText(child, includeHidden))
+    .join("")
+    .trim();
   return /^[\p{L}\p{N}.,]*$/u.test(value) ? value : `(${value})`;
 };
 
@@ -313,25 +316,24 @@ const plainMath = (node: XmlNode): boolean =>
 const isAriaHidden = (node: XmlNode) => node.attrs["aria-hidden"]?.trim().toLowerCase() === "true";
 
 // MathML drops XML whitespace around each token; an authored no-break space still parts digits.
-const plainMathText = (node: XmlNode): string => {
+const plainMathText = (node: XmlNode, includeHidden = false): string => {
   if (node.name === "#text")
     return node.text
       .split(/[ \t\r\n]+/)
       .filter(Boolean)
       .join(" ");
-  return isAriaHidden(node) ? "" : node.children.map(plainMathText).join("");
+  if (!includeHidden && isAriaHidden(node)) return "";
+  return node.children.map((child) => plainMathText(child, includeHidden)).join("");
 };
 
-function navLabelText(node: XmlNode): string {
-  return isAriaHidden(node) ? "" : labelText(node);
-}
-
-// An element that aria-labelledby references directly names the link even when it is aria-hidden.
-function labelText(node: XmlNode): string {
+// An aria-labelledby reference to a hidden element includes its hidden descendants too.
+function navLabelText(node: XmlNode, includeHidden = false): string {
+  if (!includeHidden && isAriaHidden(node)) return "";
+  const childText = (child: XmlNode) => navLabelText(child, includeHidden);
   if (node.name === "br") return " ";
   if (node.name === "epub:switch")
-    return switchBranch(node)?.children.map(navLabelText).join("") ?? "";
-  if (node.name === "ruby") return rubyText(node, navLabelText);
+    return switchBranch(node)?.children.map(childText).join("") ?? "";
+  if (node.name === "ruby") return rubyText(node, childText);
   // Leave out what the page never shows, such as a MathML annotation (the formula's TeX source), a
   // script, or an SVG's metadata and description.
   const tag = tagName(node);
@@ -362,32 +364,33 @@ function labelText(node: XmlNode): string {
     const numbers = scripts.map((script, index) => {
       const kind = kinds[index];
       return kind && plainMath(script)
-        ? scriptNumber(kind, plainMathText(script).trim())
+        ? scriptNumber(kind, plainMathText(script, includeHidden).trim())
         : undefined;
     });
     if (base && scripts.length === kinds.length && numbers.every(Boolean))
-      return navLabelText(base) + numbers.join("");
+      return childText(base) + numbers.join("");
   }
   // Pandoc's $\frac{1}{2}$ and $\sqrt{2}$ read 1/2 and √2, not as digits run together.
-  if (tag === "msqrt") return `√${mathGroup(node.children)}`;
+  if (tag === "msqrt") return `√${mathGroup(node.children, includeHidden)}`;
   // $\sqrt[3]{125}$ reads ³√125, not 1253, when the index is a plain number.
   if (tag === "mroot") {
     const [base, index, extra] = node.children.filter((child) => child.name !== "#text");
-    const value = index && !extra && plainMath(index) ? plainMathText(index).trim() : "";
+    const value =
+      index && !extra && plainMath(index) ? plainMathText(index, includeHidden).trim() : "";
     const number = value ? scriptNumber("sup", value) : undefined;
-    if (base && number) return `${number}√${mathGroup([base])}`;
+    if (base && number) return `${number}√${mathGroup([base], includeHidden)}`;
   }
   if (tag === "mfrac") {
     const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
     if (top && bottom && !extra) {
       // Without a bar it is no division: Pandoc's $\binom{6}{3}$ reads (6 3).
       if (parseFloat(node.attrs.linethickness ?? "1") === 0)
-        return `${navLabelText(top)} ${navLabelText(bottom)}`.trim();
-      return `${mathGroup([top])}/${mathGroup([bottom])}`;
+        return `${childText(top)} ${childText(bottom)}`.trim();
+      return `${mathGroup([top], includeHidden)}/${mathGroup([bottom], includeHidden)}`;
     }
   }
   if (node.name === "#text") return node.text;
-  const parts = node.children.map(navLabelText);
+  const parts = node.children.map(childText);
   // As in the document text, a MathML space only parts a word or number from the next one; beside
   // an operator it is left out, so $a \, + b$ reads a+b.
   const after: string[] = [];
@@ -417,18 +420,20 @@ function navLinkTitles(root: XmlNode, links: XmlNode[]) {
   );
   requested.delete("");
   const titles = new Map<string, string>();
-  function visit(node: XmlNode) {
+  function visit(node: XmlNode, hidden: boolean) {
     if (omitted.has(tagName(node))) return;
+    const isHidden = hidden || isAriaHidden(node);
     const id = node.attrs.id;
     if (id && requested.delete(id)) {
       // A referenced element names itself by its own aria-label before its contents.
       const title =
-        normalizeTitleSpace(node.attrs["aria-label"] ?? "") || normalizeTitleSpace(labelText(node));
+        normalizeTitleSpace(node.attrs["aria-label"] ?? "") ||
+        normalizeTitleSpace(navLabelText(node, isHidden));
       if (title) titles.set(id, title.slice(0, 122));
     }
-    if (requested.size) for (const child of node.children) visit(child);
+    if (requested.size) for (const child of node.children) visit(child, isHidden);
   }
-  if (requested.size) visit(root);
+  if (requested.size) visit(root, false);
   return (link: XmlNode) => {
     const refs = link.attrs["aria-labelledby"]?.split(/\s+/) ?? [];
     return shortTitle(

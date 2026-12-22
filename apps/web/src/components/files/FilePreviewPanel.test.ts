@@ -1708,8 +1708,14 @@ describe("document preview contents", () => {
           <li><a href="a.xhtml" aria-labelledby="route north" aria-label="Map"><img alt="Map"/></a></li>
           <li><a href="b.xhtml" aria-labelledby="missing" aria-label="South">Map</a></li>
           <li><a href="a.xhtml#more" aria-labelledby="named">More</a></li>
+          <li><a href="a.xhtml#hidden" aria-labelledby="hidden-label">Map</a></li>
+          <li><a href="a.xhtml#inherited" aria-labelledby="inherited-label">Map</a></li>
+          <li><a href="a.xhtml#visible" aria-labelledby="visible-label">Map</a></li>
         </ol></nav><span id="north">North</span><img id="route" aria-hidden="true" alt="Route"/>
-        <span id="named" aria-label="Appendix">Ignored</span></body></html>`,
+        <span id="named" aria-label="Appendix">Ignored</span>
+        <span id="hidden-label" aria-hidden="true">Route <b aria-hidden="true">North</b></span>
+        <div aria-hidden="true"><span id="inherited-label">East <b aria-hidden="true">Ridge</b></span></div>
+        <span id="visible-label">West <b aria-hidden="true">Hidden</b></span></body></html>`,
       )
       .file("a.xhtml", '<html><body><p id="more">First</p></body></html>')
       .file("b.xhtml", "<html><body>Second</body></html>");
@@ -1718,6 +1724,9 @@ describe("document preview contents", () => {
       { index: 0, title: "Route North" },
       { index: 1, title: "South" },
       { index: 0, anchor: "more", title: "Appendix" },
+      { index: 0, anchor: "hidden", title: "Route North" },
+      { index: 0, anchor: "inherited", title: "East Ridge" },
+      { index: 0, anchor: "visible", title: "West" },
     ]);
     expect(book.chapters[0]?.title).toBe("Route North");
   });
