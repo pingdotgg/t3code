@@ -317,6 +317,8 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
             return afterScan('{"location":{"directory":"/work"},"data":[]}');
           case "/api/model/default":
             return afterScan('{"location":{"directory":"/work"}}');
+          case "/api/agent":
+            return json('{"location":{"directory":"/work"},"data":[]}');
           case "/api/command":
             return json(OPENCODE_2_WORKSPACE_RESPONSES["/api/command"].body);
           case "/api/skill":
@@ -361,6 +363,11 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         const replies = {
           ...OPENCODE_2_RESPONSES,
           "/api/provider": {
+            status: 200,
+            contentType: "application/json",
+            body: '{"location":{"directory":"/work"},"data":[]}',
+          },
+          "/api/agent": {
             status: 200,
             contentType: "application/json",
             body: '{"location":{"directory":"/work"},"data":[]}',

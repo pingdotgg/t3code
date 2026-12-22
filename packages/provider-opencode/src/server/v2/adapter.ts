@@ -89,7 +89,11 @@ import {
 } from "@t3tools/shared/toolOutput";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
+import {
+  getModelSelectionStringOptionValue,
+  modelSelectionsEqual,
+  trimMessageText,
+} from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
 
 import {
@@ -874,8 +878,11 @@ const sameModel = (left: ModelRef, right: ModelRef | undefined) =>
   left.id === right?.id &&
   (left.variant ?? "default") === (right?.variant ?? "default");
 
-const agentFor = (input: ProviderAdapter.ProviderAdapterTurnInput) =>
-  input.runtimePolicy.interactionMode === "plan" ? "plan" : "build";
+const agentFor = (input: ProviderAdapter.ProviderAdapterTurnInput) => {
+  const selected = getModelSelectionStringOptionValue(input.modelSelection, "agent");
+  if (selected) return selected;
+  return input.runtimePolicy.interactionMode === "plan" ? "plan" : "build";
+};
 
 const commandOf = (text: string) => {
   const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
@@ -6368,14 +6375,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           const directory = threadInput.runtimePolicy.cwd ?? host.paths.cwd;
           const policy = threadInput.runtimePolicy;
+          const agent =
+            getModelSelectionStringOptionValue(threadInput.modelSelection, "agent") ?? "build";
           const permissions = yield* rulesFor(
-            { directory, agent: "build", grants: [] },
+            { directory, agent, grants: [] },
             policy,
             threadInput.threadId,
           );
           // A session created with a title is never titled by OpenCode's own model, so leave it unset.
           const created = yield* client.session.create({
             location: Location.PublicRef.make({ directory: AbsolutePath.make(directory) }),
+            agent: Agent.ID.make(agent),
             model,
             permissions,
           });
