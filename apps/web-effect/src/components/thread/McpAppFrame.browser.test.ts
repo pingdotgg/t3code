@@ -9,6 +9,8 @@ import { expect as expectElement, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
+import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
+import * as SettingsCoreApiFixtures from "../../services/SettingsCoreApi.test-fixtures.ts";
 import * as ThreadApiFixtures from "../../services/ThreadApi.test-fixtures.ts";
 import { Confirmations } from "../../ui/Confirmations.ts";
 import { McpAppEvent, MountMcpApp } from "./frames.ts";
@@ -89,7 +91,7 @@ const answeredBy = (frame: HTMLIFrameElement) =>
     return yield* answered;
   });
 
-const appLayer = (target: string) =>
+const appLayer = <A = never>(target: string, overrides?: Layer.Layer<A>) =>
   Layer.mergeAll(
     LayersFixtures.layerMemory,
     Confirmations.layer,
@@ -97,9 +99,20 @@ const appLayer = (target: string) =>
       assetUrls: { attachment: `data:text/html,${encodeURIComponent(linkingApp(target))}` },
       mcpAppDocumentProof: DOCUMENT_PROOF,
     }),
+    overrides ?? Layer.empty,
   );
 
-const openApp = (target: string) =>
+// This device opens links in the thread's browser, and the server hosts browser tabs.
+const inAppLinks = Layer.mergeAll(
+  SettingsCoreApiFixtures.makeMemory({ client: { browserLinkTarget: "app" } }),
+  ServerConfigFixtures.makeMemory(
+    ServerConfigFixtures.serverConfig({
+      environment: { capabilities: { repositoryIdentity: true, serverBrowser: true } },
+    }),
+  ),
+);
+
+const openApp = <A = never>(target: string, overrides?: Layer.Layer<A>) =>
   Effect.gen(function* () {
     const open = yield* Effect.acquireRelease(
       Effect.sync(() => vi.spyOn(window, "open").mockReturnValue(null)),
@@ -112,7 +125,7 @@ const openApp = (target: string) =>
       (container) => Effect.sync(() => container.remove()),
     );
     yield* Layer.build(BrowserHost.mount(Host, {}, container)).pipe(
-      Effect.provide(appLayer(target)),
+      Effect.provide(appLayer(target, overrides)),
     );
     const frame = page.getByTitle("Demo app");
     // The app's reported height proves the bridge is up.
@@ -154,6 +167,15 @@ it.live("refuses a loopback link it cannot reach, naming the port, as apps/web (
     const open = yield* openApp("http://127.0.0.1:4978/#/f/123");
     expect(open).not.toHaveBeenCalled();
     expect(open.answer.error?.message).toContain("localhost:4978");
+  }),
+);
+
+it.live("opens a loopback link in the thread's in-app browser when this device prefers it", () =>
+  Effect.gen(function* () {
+    // The loopback link the case above refuses opens in the thread's browser here instead.
+    const open = yield* openApp("http://127.0.0.1:4978/#/f/123", inAppLinks);
+    expect(open).not.toHaveBeenCalled();
+    expect(open.answer.error).toBeUndefined();
   }),
 );
 

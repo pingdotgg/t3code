@@ -26,7 +26,10 @@ import {
   formatAttachmentSize,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
-import { getSpeechModelDownloadOutcome } from "@t3tools/client-runtime/voice-input";
+import {
+  getSpeechModelDownloadOutcome,
+  resolveTranscriptCommit,
+} from "@t3tools/client-runtime/voice-input";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   type ComposerContextRecord,
@@ -190,6 +193,7 @@ import {
   composerVoiceAvailable,
   localVoiceEnvironment,
   finishDictation,
+  interruptedVoiceError,
   PrewarmDictation,
   preferredSpeechLanguages,
   retryDictation,
@@ -8384,6 +8388,8 @@ const startVoice = ($: ComposerStep) => {
   return $.evolve({
     voice: "starting",
     voiceDraftHadText: draft.trim().length > 0,
+    voiceCaptured:
+      target === null ? { text: $.model.draft, ...promptSelection($.model) } : undefined,
     voiceError: null,
     uploadError: null,
     voiceTranscript: null,
@@ -8626,6 +8632,7 @@ const voiceShown = (model: Pick<ComposerModel, "voice">) =>
 
 const VOICE_IDLE = {
   voice: "idle",
+  voiceCaptured: undefined,
   voiceRaw: false,
   voiceError: null,
   voiceTarget: "prompt",
@@ -8695,14 +8702,31 @@ const insertTranscript = ($: ComposerStep, text: string) => {
   if ($.model.voiceQuestion !== null) {
     return insertAnswerTranscript($, $.model.voiceQuestion, text).evolve(VOICE_IDLE);
   }
-  const { draft, selection } = $.model;
-  // A select-all is usually left over from copying the draft, so the transcript follows it.
-  const coversDraft = draft.length > 0 && selection?.start === 0 && selection.end === draft.length;
-  const cursor = coversDraft ? draft.length : ($.model.cursor ?? draft.length);
-  const before = draft.slice(0, cursor);
-  const spacer = before.length > 0 && !/\s$/.test(before) ? " " : "";
-  const next = replaceRange(draft, cursor, cursor, `${spacer}${text}`);
-  return editPrompt($, next.text, next.cursor).evolve({ ...VOICE_IDLE, selection: undefined });
+  // apps/web's resolveTranscriptCommit: the selection the dictation began over is replaced,
+  // unless it covers the whole draft or the draft changed meanwhile.
+  const current = { ownerKey: "prompt", text: $.model.draft, selection: promptSelection($.model) };
+  const captured = $.model.voiceCaptured;
+  const result = resolveTranscriptCommit(
+    captured === undefined
+      ? current
+      : { ownerKey: "prompt", text: captured.text, selection: captured },
+    current,
+    text,
+    "auto",
+  );
+  if (result.kind !== "commit") return $.evolve(VOICE_IDLE);
+  const { start, end } = result.selection;
+  return editPrompt($, result.text, end).evolve({
+    ...VOICE_IDLE,
+    selection: start === end ? undefined : result.selection,
+  });
+};
+
+/** The prompt's selection, or its caret as an empty one. */
+const promptSelection = (model: ComposerModel) => {
+  const caret = Math.min(model.cursor ?? model.draft.length, model.draft.length);
+  const { start, end } = model.selection ?? { start: caret, end: caret };
+  return { start: Math.min(start, end), end: Math.max(start, end) };
 };
 
 /**
@@ -10824,14 +10848,7 @@ export const ComposerNoDeps = ComposerDef.make({
             voice: "failed",
             voiceTarget: $.model.voiceTarget,
             voiceQuestion: $.model.voiceQuestion,
-            voiceError: {
-              message:
-                code === "microphone-disconnected"
-                  ? msg("The microphone disconnected.")
-                  : msg("Microphone processing failed."),
-              code,
-              recording: null,
-            },
+            voiceError: interruptedVoiceError(code),
           }),
     // A failure after Cancel has nothing to report.
     FailedVoice: ($, { error }) =>

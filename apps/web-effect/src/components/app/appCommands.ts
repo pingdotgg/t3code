@@ -349,6 +349,32 @@ export const makeWorktreeCleanup = Effect.gen(function* () {
   return { find, offered, remove, withSidebar };
 });
 
+/** apps/web's requestThreadUnpinConfirmation: unpins once the viewer confirms. */
+export class ConfirmUnpinThread extends Command.Service<ConfirmUnpinThread>()(
+  "t3/ConfirmUnpinThread",
+  {
+    args: { thread: ScopedThreadRef, title: Schema.String, locale: Schema.String },
+    success: Schema.Union([AppMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const confirmations = yield* Confirmations;
+      return Effect.fn("ConfirmUnpinThread")(function* ({ thread, title, locale }) {
+        const m = messagesFor(locale);
+        const confirmed = yield* confirmations.ask({
+          title: m(msg`Unpin thread "${{ title }}"?`),
+          description: m(msg("This will move the thread out of your pinned section.")),
+          confirmLabel: m(msg({ context: "verb, unpin the thread" })`Unpin`),
+        });
+        return confirmed
+          ? AppMessage.RequestedTogglePinThread({ thread, pinned: false })
+          : Component.noop;
+      });
+    }),
+  );
+}
+
 /** apps/web's worktree question before a delete. */
 export const worktreeQuestion = (
   worktree: { readonly path: string },

@@ -47,7 +47,7 @@ import {
   errorMessage,
   NotificationPermission,
 } from "../../domain/settings/CoreSettingsDomain.ts";
-import { parseThemeFiles } from "./CoreThemeImport.ts";
+import { parseThemeBatch, parseThemeFiles } from "./CoreThemeImport.ts";
 import { editableThemeRoleFor, isThemeColorRole } from "./themeEditorFamilies.ts";
 import { formatBytes } from "./DataFormat.ts";
 import {
@@ -243,6 +243,8 @@ export const CoreFormMessage = UiSchema.TaggedEnum({
   PressedImportTheme: {},
   UpdatedThemeImportText: { value: Schema.String },
   ChoseThemeFile: { file: Schema.instanceOf(File) },
+  /** Several files, which install at once as apps/web's batch import does. */
+  ChoseThemeFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   /** The desktop app's native picker, which reads the file in its main process. */
   PressedChooseThemeFiles: {},
   PickedThemeFile: { name: Schema.String, text: Schema.String },
@@ -253,6 +255,11 @@ export const CoreFormMessage = UiSchema.TaggedEnum({
     themes: Schema.Array(CoreThemeDefinition),
   },
   SucceededReadThemeFile: { text: Schema.String },
+  /** `failures` are files that could not be read, already worded for the viewer. */
+  ReadThemeBatch: {
+    files: Schema.Array(Schema.Struct({ name: Schema.String, text: Schema.String })),
+    failures: Schema.Array(Schema.String),
+  },
   FailedReadThemeFile: { message: Schema.String },
   PressedInstallThemes: {},
   PressedCreateTheme: { seedId: Schema.NullOr(Schema.String) },
@@ -426,6 +433,44 @@ class ReadThemeFile extends Command.Service<ReadThemeFile>()("t3/settingsCore/Re
 // The main process leaves an oversized file's text empty (apps/web's limit is 256 KB).
 const MAX_THEME_FILE_BYTES = 256 * 1024;
 
+const oversizedThemeFile = (locale: string, size: number) =>
+  messagesFor(locale)(
+    msg`That file is ${{ size: formatBytes(size) }}. Theme files are only a few KB, so this one was not read (limit ${{ limit: formatBytes(MAX_THEME_FILE_BYTES) }}).`,
+  );
+
+type ThemeBatch = {
+  readonly files: Array<{ readonly name: string; readonly text: string }>;
+  readonly failures: Array<string>;
+};
+
+class ReadThemeFiles extends Command.Service<ReadThemeFiles>()("t3/settingsCore/ReadThemeFiles", {
+  args: { files: Schema.Array(Schema.instanceOf(File)), locale: Schema.String },
+  success: CoreFormMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ files, locale }) =>
+        Effect.gen(function* () {
+          const batch: ThemeBatch = { files: [], failures: [] };
+          for (const file of files) {
+            if (file.size > MAX_THEME_FILE_BYTES) {
+              batch.failures.push(`${file.name}: ${oversizedThemeFile(locale, file.size)}`);
+              continue;
+            }
+            const text = yield* Effect.result(api.readTextFile(file));
+            if (text._tag === "Success") batch.files.push({ name: file.name, text: text.success });
+            else
+              batch.failures.push(
+                `${file.name}: ${messagesFor(locale)(SettingsCoreApi.coreErrorText(text.failure))}`,
+              );
+          }
+          return CoreFormMessage.ReadThemeBatch(batch);
+        });
+    }),
+  );
+}
+
 class PickThemeFiles extends Command.Service<PickThemeFiles>()("t3/settingsCore/PickThemeFiles", {
   args: { locale: Schema.String },
   success: CoreFormMessage,
@@ -436,13 +481,20 @@ class PickThemeFiles extends Command.Service<PickThemeFiles>()("t3/settingsCore/
       return ({ locale }) =>
         host.pickThemeFiles.pipe(
           Effect.map((picked) => {
+            if (picked && picked.length > 1) {
+              const batch: ThemeBatch = { files: [], failures: [] };
+              for (const file of picked) {
+                if (file.size > MAX_THEME_FILE_BYTES)
+                  batch.failures.push(`${file.name}: ${oversizedThemeFile(locale, file.size)}`);
+                else batch.files.push({ name: file.name, text: file.text });
+              }
+              return CoreFormMessage.ReadThemeBatch(batch);
+            }
             const file = picked?.[0];
             if (file === undefined) return CoreFormMessage.CancelledThemeFilePicker();
             if (file.size > MAX_THEME_FILE_BYTES) {
               return CoreFormMessage.FailedReadThemeFile({
-                message: messagesFor(locale)(
-                  msg`That file is ${{ size: formatBytes(file.size) }}. Theme files are only a few KB, so this one was not read (limit ${{ limit: formatBytes(MAX_THEME_FILE_BYTES) }}).`,
-                ),
+                message: oversizedThemeFile(locale, file.size),
               });
             }
             return CoreFormMessage.PickedThemeFile({ name: file.name, text: file.text });
@@ -1117,6 +1169,38 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
                 ? { ...dialog, fileName: file.name, dropActive: false }
                 : dialog,
           }).run(ReadThemeFile.make({ file })),
+        ChoseThemeFiles: ($, { files }) =>
+          $.evolve({
+            themeDialog: (dialog) =>
+              dialog?._tag === "Import" ? { ...dialog, dropActive: false } : dialog,
+          }).run(ReadThemeFiles.make({ files, locale: $.reads.i18n.locale ?? "" })),
+        ReadThemeBatch: ($, { files, failures }) => {
+          const dialog = $.model.themeDialog;
+          const state = loaded($.queries.theme);
+          if (dialog?._tag !== "Import" || state === null) return $;
+          const m = messagesFor($.reads.i18n.locale);
+          const errors = [...failures];
+          let themes: ReadonlyArray<CoreThemeDefinition> = [];
+          let patch: CoreThemeStatePatch | null = null;
+          try {
+            const batch = parseThemeBatch(files);
+            errors.push(
+              ...batch.failures.map((failure) => `${failure.name}: ${m(failure.message)}`),
+            );
+            themes = batch.themes;
+            if (themes.length > 0) patch = installThemes(state, themes);
+          } catch (error) {
+            errors.push(m(errorMessage(error)));
+          }
+          const error = errors.length > 0 ? errors.join("; ") : null;
+          if (patch === null) return $.evolve({ themeDialog: { ...dialog, error } });
+          return $.evolve({
+            themeDialog: error === null ? null : { ...dialog, error },
+            status: asText(
+              msg`${plural({ count: themes.length }, { "=1": part`${{ label: themes[0]!.label }} added`, other: part`${{ count: themes.length }} themes added` })}`,
+            ),
+          }).run(UpdateThemeState.make({ patch }));
+        },
         PressedChooseThemeFiles: ($) =>
           $.run(PickThemeFiles.make({ locale: $.reads.i18n.locale ?? "" })),
         CancelledThemeFilePicker: ($) => $.model,
@@ -1484,6 +1568,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
       ),
       Component.provide(RefreshSpeech.layer),
       Component.provide(ReadThemeFile.layer),
+      Component.provide(ReadThemeFiles.layer),
       Component.provide(PickThemeFiles.layer),
       Component.provide(RunSpeechAction.layer),
       Component.provide(OpenCloudSignIn.layer),

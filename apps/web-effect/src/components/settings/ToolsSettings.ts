@@ -20,6 +20,12 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import {
+  formatAgentSourcesCompact,
+  formatAgentSourcesDetail,
+  isAgentMcpServerInT3,
+  sortAgentMcpServers,
+} from "@t3tools/client-runtime/tools-settings";
 import { alwaysAllowedCount, T3_TOOLS_TITLE } from "@t3tools/client-runtime/state/shared-settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -76,18 +82,14 @@ import {
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { FoldedCard } from "./DataUi.ts";
 import {
-  formatAgentSourcesCompact,
-  formatAgentSourcesDetail,
   gatewayOffImpact,
   groupMcpServers,
   classifyMcpServerGroup,
-  isAgentMcpServerInT3,
   mcpServerNote,
   mcpFailureRemoveSource,
   mcpFailureSettingPath,
   mcpStartupFailureRows,
   scopedMcpFailures,
-  sortAgentMcpServers,
   type McpServerGroup,
   type McpServerNote,
   type McpServerNoteTone,

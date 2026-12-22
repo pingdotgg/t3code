@@ -30,7 +30,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
-import { Button, LucideIcon, Spinner, Toast, Tooltip } from "../../ui/index.ts";
+import { Button, LucideIcon, Spinner, Toast, Tooltip, VirtualList } from "../../ui/index.ts";
 import { MiddleTruncate } from "../../ui/MiddleTruncate.ts";
 import { LinkedThreadTarget } from "./panelRequest.ts";
 import { AgentElapsed } from "../thread/AgentElapsed.ts";
@@ -544,9 +544,9 @@ export const SubagentsPanelNoDeps = Html.component({
         h.props.environmentId,
         remote.environmentId,
       );
-      return h.li
+      return h.div
         .key(row.key)
-        .class("list-none")
+        .attr("role", "listitem")
         .children(
           rowLayout({
             rowId: row.key,
@@ -585,7 +585,7 @@ export const SubagentsPanelNoDeps = Html.component({
       depth: number,
       members: ReadonlyArray<PanelWorkflowMember>,
     ): Child =>
-      h.ul.class("m-0 list-none p-0").children(
+      h.div.attr("role", "list").children(
         members.flatMap((member) => {
           const failed = member.status === "failed";
           const descendants =
@@ -593,9 +593,9 @@ export const SubagentsPanelNoDeps = Html.component({
               ? []
               : (data.memberDescendants[member.childThreadId] ?? []);
           return [
-            h.li
+            h.div
               .key(`member:${member.id}`)
-              .class("list-none")
+              .attr("role", "listitem")
               .children(
                 rowLayout({
                   rowId: `member:${member.id}`,
@@ -648,9 +648,9 @@ export const SubagentsPanelNoDeps = Html.component({
       const workflow = row.workflow;
       const expanded = workflow !== null && (model.workflowOpen[row.key] ?? workflow.subtreeActive);
       const stop = row.stop;
-      return h.li
+      return h.div
         .key(row.key)
-        .class("list-none")
+        .attr("role", "listitem")
         .children(
           rowLayout({
             rowId: row.childThreadId ?? row.key,
@@ -809,10 +809,29 @@ export const SubagentsPanelNoDeps = Html.component({
       .children(
         h.div.class("min-h-0 flex-1 overflow-y-auto").children(
           h.div.class("flex flex-col p-1.5").children(
-            h.ul
-              .attr("aria-label", m(msg("Subagents")))
-              .class("m-0 flex list-none flex-col p-0")
-              .children(data.rows.map((row) => localRow(row, row.depth))),
+            // apps/web's LegendList: only the rows near the viewport are mounted.
+            VirtualList.Root(h, {
+              key: "rows",
+              props: {
+                keys: data.rows.map((row) => row.key),
+                itemSize: 36,
+                initialCount: 24,
+                overscan: 6,
+                scrollContainer: "nearest",
+              },
+              view: (virtualList) =>
+                VirtualList.List(h, virtualList)
+                  .attr("role", "list")
+                  .attr("aria-label", m(msg("Subagents")))
+                  .children(
+                    virtualList.items.map((index) => {
+                      const row = data.rows[index]!;
+                      return VirtualList.Item(h, virtualList, { index, key: row.key }).children(
+                        localRow(row, row.depth),
+                      );
+                    }),
+                  ),
+            }),
             data.read === "failed" &&
               h.div
                 .class(

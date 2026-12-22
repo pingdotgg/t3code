@@ -105,6 +105,23 @@ describe("SubagentsPanel, as apps/web ThreadSubagentsPanel (#49751)", () => {
     }),
   );
 
+  it.effect("mounts only the agents in view, as apps/web (#61365)", () =>
+    Effect.gen(function* () {
+      const rows = Array.from({ length: 200 }, (_, index) =>
+        row({
+          key: `thread:child-${index}`,
+          childThreadId: ThreadId.make(`child-${index}`),
+          title: `Child ${index}`,
+        }),
+      );
+      (yield* panel(data({ rows, statuses: rows.map(() => "running"), totalCount: 200 })))
+        .expect(Locator.attr("data-subagent-panel-row", "child-0"))
+        .toExist()
+        .expect(Locator.attr("data-subagent-panel-row", "child-199"))
+        .toBeAbsent();
+    }),
+  );
+
   it.effect("expands a workflow into its phases, the running one open", () =>
     Effect.gen(function* () {
       (yield* panel(
