@@ -472,11 +472,10 @@ export function pullRequestListRowActions(
   hostActions: ReadonlyMap<string, ReadonlySet<PullRequestAction>>,
 ): readonly PullRequestRowAction[] {
   const candidates: readonly PullRequestRowAction[] = ["ready", "draft", "close", "reopen"];
-  const supported =
-    hostActions.get(`${entry.environmentId} ${entry.host.toLowerCase()}`) ??
-    sourceControlClients.find(entry.provider)?.changeRequestActionsWhenUnreported;
+  const supported = hostActions.get(`${entry.environmentId} ${entry.host.toLowerCase()}`);
   return candidates.filter(
     (action) =>
-      supported?.has(action) === true && pullRequestRowActionAllowedByState(entry, action),
+      (supported === undefined || supported.has(action)) &&
+      pullRequestRowActionAllowedByState(entry, action),
   );
 }
