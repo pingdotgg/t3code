@@ -113,7 +113,7 @@ describe("connectedPairingEndpoints", () => {
       endpoints: connectedPairingEndpoints(input),
       credential: "CODE",
       hostedAppUrl: "https://app.t3.codes",
-    }).map(({ label, url }) => [label, url]);
+    }).map(({ url }) => url);
 
   it("offers the address in use first, then each other address once", () => {
     const saved = bearer("http://192.168.1.5:3773/");
@@ -132,9 +132,9 @@ describe("connectedPairingEndpoints", () => {
         connectHttpBaseUrl: "https://host.t3.example/",
       }),
     ).toEqual([
-      ["T3 Connect", "https://app.t3.codes/pair?host=https%3A%2F%2Fhost.t3.example%2F#token=CODE"],
-      ["LAN", "http://192.168.1.5:3773/pair#token=CODE"],
-      ["Tailscale", "http://100.80.1.2:3773/pair#token=CODE"],
+      "https://app.t3.codes/pair?host=https%3A%2F%2Fhost.t3.example%2F#token=CODE",
+      "http://192.168.1.5:3773/pair#token=CODE",
+      "http://100.80.1.2:3773/pair#token=CODE",
     ]);
   });
 

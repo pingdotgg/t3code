@@ -3,8 +3,10 @@ import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   delegatableScopes,
   matchingPairingScopePreset,
+  pairingLinkUnavailableMessage,
   pairingScopePreset,
   pairingScopeWarning,
+  selectedPairingScopes,
   selectPairingShareOption,
   togglePairingScopeSelection,
 } from "@t3tools/client-runtime/environment-access";
@@ -153,13 +155,8 @@ function usePairingLinkForm({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const delegatable = delegatableScopes(access.session);
-  const selected = (picked ?? pairingScopePreset("standard", delegatable)).filter((scope) =>
-    delegatable.includes(scope),
-  );
-  const unavailable =
-    access.unavailable ??
-    access.pairingDenial ??
-    (access.canWrite ? null : gt`This connection does not have permission to manage access.`);
+  const selected = selectedPairingScopes(picked, delegatable);
+  const unavailable = pairingLinkUnavailableMessage(access, messages);
 
   const create = async () => {
     if (

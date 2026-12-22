@@ -323,6 +323,26 @@ export function accessUnavailableMessage(
     : resolve(msg("This connection does not have permission to manage access."));
 }
 
+/** Why a pairing link cannot be created from here, or null when it can. */
+export function pairingLinkUnavailableMessage(
+  access: {
+    /** From `accessUnavailableMessage`. */
+    readonly unavailable: string | null;
+    /** Why the organization's policy turns pairing off. */
+    readonly pairingDenial: string | undefined;
+    readonly canWrite: boolean;
+  },
+  resolve: M = mSource,
+): string | null {
+  return (
+    access.unavailable ??
+    access.pairingDenial ??
+    (access.canWrite
+      ? null
+      : resolve(msg("This connection does not have permission to manage access.")))
+  );
+}
+
 export function revokedOtherClientsMessage(count: number, resolve: M = mSource): string {
   return count === 1
     ? resolve(msg("Revoked 1 other client"))
@@ -351,6 +371,19 @@ export function pairingScopePreset(
           AuthTerminalReadScope,
         ];
   return scopes.filter((scope) => delegatable.includes(scope));
+}
+
+/**
+ * What a new pairing link grants: the standard preset until the user picks, and never a scope the
+ * session cannot grant, even one picked before the session lost it.
+ */
+export function selectedPairingScopes(
+  picked: ReadonlyArray<AuthGrantScope> | null,
+  delegatable: ReadonlyArray<AuthEnvironmentScope>,
+): ReadonlyArray<AuthGrantScope> {
+  return picked === null
+    ? pairingScopePreset("standard", delegatable)
+    : picked.filter((scope) => delegatable.includes(scope));
 }
 
 /** The preset `selected` amounts to, or null for a selection of the user's own. */

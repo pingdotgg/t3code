@@ -16,6 +16,7 @@ import {
   resolveCurrentOriginPairingUrl,
   resolveDirectPairingUrl,
   resolveHostedPairingUrl,
+  selectedPairingScopes,
   selectPairingEndpoint,
   selectPairingShareOption,
   togglePairingScopeSelection,
@@ -627,7 +628,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
   const [pairingScopes, setPairingScopes] = useState<ReadonlyArray<AuthGrantScope>>([
     ...AuthStandardClientScopes,
   ]);
-  const selectedScopes = pairingScopes.filter((scope) => delegatableScopes.includes(scope));
+  const selectedScopes = selectedPairingScopes(pairingScopes, delegatableScopes);
   const [isCreatingPairingLink, setIsCreatingPairingLink] = useState(false);
 
   const handlePairingDialogOpenChange = (open: boolean) => {
