@@ -677,6 +677,22 @@ describe("chunked Markdown footnotes", () => {
     ["list and definition markers inside a paragraph", "text\n2. [^1]: more", ["1"]],
     ["image syntax that stays literal", "![a [^1]][missing] \\![b [^1]](u)", ["1", "1"]],
     ["code span opening in an undefined caret label", "[^x`a](u`[^1])", ["1"]],
+    ["list item after an HTML block in the item before", "- a\n  <div>x</div>\n- b [^1]", ["1"]],
+    [
+      "list item after a details block in the item before",
+      "1. a\n   <details>\n   <summary>s</summary>\n\n   b [^1]\n   </details>\n2. c [^2]",
+      ["1", "2"],
+    ],
+    [
+      "list item after an image tag in the item before",
+      '- a\n\n  <img src="i.png">\n- b [^1]',
+      ["1"],
+    ],
+    [
+      "HTML block that stays in its list item",
+      "- a\n\n  <div>\n  [^2]\n  </div>\n\n  b [^1]",
+      ["1"],
+    ],
   ])("matches inline footnote boundaries: %s", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: hidden\n`;
