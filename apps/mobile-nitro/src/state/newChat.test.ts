@@ -188,13 +188,18 @@ it("takes the unsent draft only to an environment the user chose", async () => {
   const next = ProjectId.make("next");
   appAtomRegistry.set(newChatDraftAtom, drafts.readComposerDraft("env:unsent").newChat!);
 
-  // A file still being copied holds the switch back, so it arrives with the draft.
+  // A file still being copied holds the switch back, so it arrives with the draft, and only
+  // the last environment chosen meanwhile gets them.
   imports.pending = true;
-  moveNewChat({ environmentId: other, projectId: next, baseBranch: null }, env);
+  const first = moveNewChat({ environmentId: EnvironmentId.make("first"), projectId: next });
+  const last = moveNewChat({ environmentId: other, projectId: next, baseBranch: null });
   expect(appAtomRegistry.get(newChatDraftAtom)?.environmentId).toBe(env);
   imports.pending = false;
   imports.settled.resolve();
-  await imports.settled.promise;
+  await Promise.all([first, last]);
+  expect(appAtomRegistry.get(newChatDraftAtom)?.environmentId).toBe(other);
+  expect(moveDraftAttachments).toHaveBeenCalledTimes(1);
+  expect(text("first:unsent")).toBe("");
   expect(drafts.readComposerDraft("env:unsent")).toEqual({ text: "", records: [] });
   expect(moveDraftAttachments).toHaveBeenCalledWith("env:unsent", "other:unsent", other);
   expect(pending()).toMatchObject([
@@ -205,21 +210,16 @@ it("takes the unsent draft only to an environment the user chose", async () => {
     },
   ]);
 
-  // A project the app resolved to another environment names no source.
-  moveNewChat({ environmentId: env, projectId: project });
-  expect(text("other:unsent")).toBe("Check the build");
-
   // An environment chosen with no project gets the draft once it has one.
-  appAtomRegistry.set(newChatDraftAtom, drafts.readComposerDraft("other:unsent").newChat!);
   updateNewChat({ environmentId: env, projectId: null, contentEnvironmentId: other });
   expect(text("other:unsent")).toBe("Check the build");
-  moveNewChat({ environmentId: env, projectId: project });
+  void moveNewChat({ environmentId: env, projectId: project });
   expect(text("env:unsent")).toBe("Check the build");
   expect(appAtomRegistry.get(newChatDraftAtom)).not.toHaveProperty("contentEnvironmentId");
 
   // The playbook a triage prompt links exists only where it was prepared.
   drafts.setComposerDraftText("env:unsent", "Read [triage-playbook.md](/a/triage-playbook.md).");
-  moveNewChat({ environmentId: other, projectId: next }, env);
+  void moveNewChat({ environmentId: other, projectId: next });
   expect(text("other:unsent")).toBe("");
   expect(pending()).toMatchObject([{ draftKey: "env:unsent" }]);
 

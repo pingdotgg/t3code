@@ -143,7 +143,7 @@ export function openNewChatOnProject(
     if (ref.prompt) {
       selectNewChatProject(ref.environmentId, ref.projectId);
     } else {
-      moveNewChat({
+      void moveNewChat({
         environmentId: ref.environmentId,
         projectId: ref.projectId,
         baseBranch: null,

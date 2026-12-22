@@ -291,35 +291,34 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   );
 }
 
+let moveRequests = 0;
+
 /**
- * Points the draft at a project the user chose. Its text, files and review comments are kept by
- * environment, so they and its Unsent entry follow it from `from`, the environment the user left
- * for this one. `updateNewChat` leaves them where they were written, as a target the app picked
- * itself must: its files would upload to a computer nobody chose.
+ * Points the draft at a project on an environment the user chose. Its text, files and review
+ * comments are kept by environment, so they and its Unsent entry follow it there. `updateNewChat`
+ * leaves them where they were written, as a target the app picked itself must: its files would
+ * upload to a computer nobody chose. Settles once the choice is applied or a later one replaced it.
  */
-export function moveNewChat(
+export async function moveNewChat(
   target: Partial<Omit<NewChatDraft, "threadId" | "contentEnvironmentId">> & {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
   },
-  from?: EnvironmentId,
-): void {
+): Promise<void> {
+  const request = ++moveRequests;
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const source =
-    from ??
-    (target.environmentId === current.environmentId ? current.contentEnvironmentId : undefined);
+  const source = current.contentEnvironmentId ?? current.environmentId;
   const to = { environmentId: target.environmentId, threadId: current.threadId };
   const toKey = `${to.environmentId}:${to.threadId}`;
-  if (source === undefined || source === to.environmentId) return updateNewChat(target);
+  if (source === null || source === to.environmentId) return updateNewChat(target);
   const origin = { environmentId: source, threadId: current.threadId };
   const fromKey = `${source}:${current.threadId}`;
-  // The move would drop a file still being copied, so the switch waits for it.
-  if (draftImportsPending(fromKey)) {
-    void draftImportsSettled(fromKey).then(() => {
-      if (appAtomRegistry.get(newChatDraftAtom) === current) moveNewChat(target, source);
-    });
-    return;
+  // The move would drop a file still being copied, so the switch waits for it. Of the choices
+  // made meanwhile, only the last is applied.
+  while (draftImportsPending(fromKey)) {
+    await draftImportsSettled(fromKey);
+    if (request !== moveRequests || appAtomRegistry.get(newChatDraftAtom) !== current) return;
   }
   const text = readComposerDraft(fromKey).text;
   if (

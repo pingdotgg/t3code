@@ -170,28 +170,33 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
           ? props.draft.baseBranch
           : null;
       const target = { environmentId: chosen, baseBranch: base, repositories: null };
-      // The environment holding what was typed, which the draft names even when it is disabled.
-      const from =
-        props.draft.contentEnvironmentId ?? props.draft.environmentId ?? environmentId ?? chosen;
       // Resolved here, not by the draft's fallback: what was typed goes to a chosen project only.
       const destination = match ?? readNewChatFallbackProject(chosen);
       if (destination === null) {
-        updateNewChat({ ...target, projectId: null, contentEnvironmentId: from });
-      } else moveNewChat({ ...target, projectId: destination.id }, from);
-      if (match !== undefined && base !== null) {
-        void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
-          environmentId: chosen,
-          cwd: match.workspaceRoot,
-          name: base,
-        }).then((exists) => {
-          const draft = appAtomRegistry.get(newChatDraftAtom);
-          if (
-            exists === false &&
-            draft?.environmentId === chosen &&
-            draft.projectId === match.id &&
-            draft.baseBranch === base
-          )
-            updateNewChat({ baseBranch: null });
+        const from = props.draft.contentEnvironmentId ?? props.draft.environmentId;
+        updateNewChat({
+          ...target,
+          projectId: null,
+          ...(from === null ? {} : { contentEnvironmentId: from }),
+        });
+      } else {
+        // The switch may wait for a file copy, and the base is checked on the draft it leaves.
+        void moveNewChat({ ...target, projectId: destination.id }).then(() => {
+          if (match === undefined || base === null) return;
+          return readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
+            environmentId: chosen,
+            cwd: match.workspaceRoot,
+            name: base,
+          }).then((exists) => {
+            const draft = appAtomRegistry.get(newChatDraftAtom);
+            if (
+              exists === false &&
+              draft?.environmentId === chosen &&
+              draft.projectId === match.id &&
+              draft.baseBranch === base
+            )
+              updateNewChat({ baseBranch: null });
+          });
         });
       }
     }

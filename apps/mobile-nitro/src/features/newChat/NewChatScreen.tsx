@@ -296,13 +296,16 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       }
       return;
     }
-    moveNewChat({
+    const target = {
       environmentId: result.value.environmentId,
       projectId: result.value.id,
-      workspaceMode: "local",
+      workspaceMode: "local" as const,
       baseBranch: null,
       repositories: null,
-    });
+    };
+    // The environment shown may be one the app fell back to, which gets no files.
+    if (target.environmentId === draft.environmentId) void moveNewChat(target);
+    else updateNewChat(target);
   };
   const openPicker = (
     screen: "NewChatBranch" | "NewChatEnvironment" | "NewChatProject" | "NewChatRepositories",
