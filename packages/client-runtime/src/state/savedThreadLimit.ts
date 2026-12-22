@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -30,7 +31,9 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
 ) {
   const cache = yield* Persistence.EnvironmentCacheStore;
   const passes = yield* FiberMap.make<EnvironmentId>();
-  const recent = new Map<EnvironmentId, Map<ThreadId, number>>();
+  const records = yield* FiberMap.make<EnvironmentId>();
+  const lock = yield* Semaphore.make(1);
+  const recent = new Map<EnvironmentId, Map<string, number>>();
   const saved = new Set<EnvironmentId>();
 
   const load = (environmentId: EnvironmentId) =>
@@ -38,69 +41,70 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
       lastUses.load(environmentId, LAST_USES_KEY),
       Option.getOrElse((): typeof LastUses.Type => ({ uses: {}, complete: false })),
     );
-  const store = (
+
+  /** Other tabs change the stored uses too, so each change starts from them and adds this tab's. */
+  const update = Effect.fn("SavedThreadLimit.update")(function* (
     environmentId: EnvironmentId,
-    uses: ReadonlyMap<string, number>,
-    complete: boolean,
-  ) => lastUses.save(environmentId, LAST_USES_KEY, { uses: Object.fromEntries(uses), complete });
-
-  /** Tabs share the stored uses, so each adds its own and keeps its open threads recent. */
-  const record = Effect.fn("SavedThreadLimit.record")(function* (environmentId: EnvironmentId) {
-    const { uses: stored, complete } = yield* load(environmentId);
+    change?: (uses: Map<string, number>) => void,
+  ) {
+    const stored = yield* load(environmentId);
     const now = yield* Clock.currentTimeMillis;
-    const uses = new Map(Object.entries(stored));
+    const kept = held(environmentId);
+    const uses = new Map(Object.entries(stored.uses));
     for (const [threadId, usedAt] of recent.get(environmentId) ?? []) uses.set(threadId, usedAt);
-    for (const threadId of held(environmentId) ?? []) uses.set(threadId, now);
     recent.delete(environmentId);
-    yield* store(environmentId, uses, complete);
-    return { uses, complete };
-  });
-
-  /** Threads that may have a page from before their uses were kept. */
-  const olderThreadIds = (environmentId: EnvironmentId, complete: boolean) => {
-    if (cache.listThreadIds !== undefined) return cache.listThreadIds(environmentId);
-    if (complete) return Effect.succeed([]);
-    return Effect.map(cache.loadShell(environmentId), (shell) =>
-      Option.isNone(shell) ? [] : shell.value.threads.map((thread) => thread.id),
-    );
-  };
+    if (kept === null) return { uses, complete: true, now };
+    for (const threadId of kept) uses.set(threadId, now);
+    change?.(uses);
+    const complete = stored.complete || change !== undefined;
+    yield* lastUses.save(environmentId, LAST_USES_KEY, {
+      uses: Object.fromEntries(uses),
+      complete,
+    });
+    return { uses, complete: stored.complete, now };
+  }, lock.withPermits(1));
 
   const trim = Effect.fn("SavedThreadLimit.trim")(function* (environmentId: EnvironmentId) {
-    const { uses, complete } = yield* record(environmentId);
-    for (const threadId of yield* olderThreadIds(environmentId, complete)) {
-      if (!uses.has(threadId)) uses.set(threadId, 0);
+    const { uses, complete, now: startedAt } = yield* update(environmentId);
+    const pages = new Set<string>();
+    if (cache.listThreadIds !== undefined) {
+      for (const threadId of yield* cache.listThreadIds(environmentId)) pages.add(threadId);
+    } else {
+      for (const threadId of uses.keys()) pages.add(threadId);
+      // Pages from before the uses were kept are those of listed threads, as far as known.
+      const shell = complete ? Option.none() : yield* cache.loadShell(environmentId);
+      if (Option.isSome(shell)) for (const thread of shell.value.threads) pages.add(thread.id);
     }
-    // The app can close before the last removal. The next pass goes on from here.
-    yield* store(environmentId, uses, true);
-    const oldestFirst = Array.from(uses).sort((left, right) => left[1] - right[1]);
-    for (const [id] of oldestFirst.slice(0, Math.max(0, uses.size - MAX_SAVED_THREADS))) {
+    const usedAt = (id: string) => uses.get(id) ?? 0;
+    const oldestFirst = Array.from(pages).sort((left, right) => usedAt(left) - usedAt(right));
+    for (const id of oldestFirst.slice(0, Math.max(0, pages.size - MAX_SAVED_THREADS))) {
       const threadId = ThreadId.make(id);
+      const latest = (yield* load(environmentId)).uses[id] ?? 0;
       const kept = held(environmentId);
       if (kept === null) return;
-      if (kept.has(threadId) || recent.get(environmentId)?.has(threadId)) continue;
+      // Used since the pass began, here or in another tab.
+      if (latest > usedAt(id) || kept.has(threadId) || recent.get(environmentId)?.has(id)) continue;
       yield* cache.removeThread(environmentId, threadId);
-      uses.delete(threadId);
+      pages.delete(id);
       yield* Effect.sleep("100 millis");
     }
-    yield* store(environmentId, uses, true);
+    yield* update(environmentId, (current) => {
+      for (const [id, at] of current) if (!pages.has(id) && at < startedAt) current.delete(id);
+      for (const id of pages) if (!current.has(id)) current.set(id, 0);
+    });
   });
 
   const pass = Effect.fn("SavedThreadLimit.pass")(
     function* (environmentId: EnvironmentId) {
-      yield* Effect.sleep("1 second");
-      if (held(environmentId) !== null) yield* record(environmentId);
+      saved.delete(environmentId);
       // Away from the start of the app and from the saves that asked for this. A save during the
       // wait gets the next pass.
-      const trims = saved.delete(environmentId);
       yield* Effect.sleep("30 seconds");
-      if (held(environmentId) === null) {
-        recent.delete(environmentId);
-        saved.delete(environmentId);
-      } else if (trims) yield* trim(environmentId);
+      if (held(environmentId) !== null) yield* trim(environmentId);
     },
     (effect, environmentId) =>
       effect.pipe(
-        Effect.repeat({ while: () => recent.has(environmentId) || saved.has(environmentId) }),
+        Effect.repeat({ while: () => saved.has(environmentId) }),
         Effect.catch((error) =>
           Effect.logWarning("Could not limit the saved threads.").pipe(
             Effect.annotateLogs({ environmentId, ...safeErrorLogAttributes(error) }),
@@ -114,9 +118,14 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
     { environmentId, threadId }: ScopedThreadRef,
     use: "save" | "open",
   ) {
-    const uses = recent.get(environmentId) ?? new Map<ThreadId, number>();
+    const uses = recent.get(environmentId) ?? new Map<string, number>();
     recent.set(environmentId, uses.set(threadId, yield* Clock.currentTimeMillis));
-    if (use === "save") saved.add(environmentId);
+    const record = update(environmentId).pipe(
+      Effect.repeat({ while: () => recent.has(environmentId) }),
+    );
+    yield* FiberMap.run(records, environmentId, record, { onlyIfMissing: true });
+    if (use === "open") return;
+    saved.add(environmentId);
     yield* FiberMap.run(passes, environmentId, pass(environmentId), { onlyIfMissing: true });
   });
 });

@@ -81,6 +81,44 @@ describe("makeSavedThreadLimit", () => {
     }).pipe(Effect.scoped, provide);
   });
 
+  it.effect("counts pages, not threads that were opened without one or whose page is gone", () => {
+    const { pages, make, provide } = setup();
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(1_800_000_000_000);
+      const use = yield* make;
+      for (const threadId of range(0, 190)) {
+        yield* use({ environmentId: busy, threadId }, "save");
+        pages.get(busy)!.add(threadId);
+        yield* TestClock.adjust("10 millis");
+      }
+      for (const threadId of range(500, 560)) {
+        yield* use({ environmentId: busy, threadId }, "open");
+      }
+      yield* TestClock.adjust("5 minutes");
+      expect(pages.get(busy)!.size).toBe(190);
+    }).pipe(Effect.scoped, provide);
+  });
+
+  it.effect("keeps a page that another tab opened during the pass, and that tab's record", () => {
+    const { pages, uses, make, provide } = setup();
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(1_800_000_000_000);
+      const use = yield* make;
+      const useInOtherTab = yield* make;
+      for (const threadId of range(1000, 1300)) pages.get(busy)!.add(threadId);
+      pages.get(busy)!.add(id(1));
+      yield* use({ environmentId: busy, threadId: id(1) }, "save");
+      yield* TestClock.adjust("32 seconds");
+      const opened = id(1090);
+      expect(pages.get(busy)!.size).toBeGreaterThan(250);
+      yield* useInOtherTab({ environmentId: busy, threadId: opened }, "open");
+      yield* TestClock.adjust("5 minutes");
+      expect(pages.get(busy)!.size).toBeLessThanOrEqual(201);
+      expect(pages.get(busy)!.has(opened)).toBe(true);
+      expect([...uses.values()].join()).toMatch(/"t1090":18000000\d+/);
+    }).pipe(Effect.scoped, provide);
+  });
+
   it.effect("starts from the thread list where files cannot be listed", () => {
     const { pages, make, provide } = setup({ listing: false, shell: range(1000, 1300) });
     return Effect.gen(function* () {
