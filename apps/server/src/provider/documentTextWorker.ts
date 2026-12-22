@@ -20,6 +20,7 @@ import {
   rtfCodePageDecoder,
   rtfFontDecoder,
   rtfStyleFlag,
+  rtfSymbolField,
   symbolGlyph,
   symbolText,
   type RtfCharacterStyle,
@@ -3787,7 +3788,11 @@ function* rtfParts(
           if (button && field && !hidden(field)) {
             state.skip = false;
             i += button[0].length;
-          } else if (field && !hidden(field)) shownEntry = dropDownChoice(i + 1);
+          } else if (field && !hidden(field)) {
+            shownEntry = dropDownChoice(i + 1);
+            const glyph = rtfSymbolField(source, i + 1);
+            if (glyph) yield glyph;
+          }
         }
         // A drop-down form field with no cached result shows the entry its instruction picks.
         if (control === "ffl" && i + 1 === shownEntry) state.skip = false;
