@@ -128,6 +128,8 @@ export interface GitLocalStatusOptions {
   readonly includeBranchChanges?: boolean;
   /** Git actions can skip line counts. Branch totals still need the shared diff. */
   readonly includeNumstat?: boolean;
+  /** Guards that act on a clean tree must not use the relaxed drive-mount check. */
+  readonly fullStatCheck?: boolean;
 }
 
 export interface GitRemoteStatusDetails {
@@ -1898,13 +1900,34 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         );
         const ignoreCase =
           ignoreCaseValue !== undefined && CheckpointCaptureIndex.gitBool(ignoreCaseValue);
+        const stagedDiffArgs = (filter: string) => [
+          "-c",
+          "core.quotePath=true",
+          // Not --no-relative, which Git before 2.28 rejects.
+          "-c",
+          "diff.relative=false",
+          "diff",
+          "--cached",
+          "--raw",
+          "--no-abbrev",
+          "--no-renames",
+          "--ignore-submodules=none",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--ita-visible-in-index",
+          `--diff-filter=${filter}`,
+          "--",
+          ".",
+          ...excludedPathspecs(input.excludePaths),
+        ];
         // Rebuilding or claiming can omit staged-only additions (e.g. git add -f on an ignored
         // file) that git add -A would skip and git restore --staged would then delete.
         const needsStagedAdditions = workspaceIgnored
           ? true
           : yield* Effect.gen(function* () {
               const userIndex = indexPath ?? (yield* resolveDirectIndexPath(input.cwd));
-              if (userIndex === null) return true;
+              if (userIndex === null) return null;
               const userSize = yield* fileSystem.stat(userIndex).pipe(
                 Effect.map((info): bigint | null => info.size),
                 Effect.catchIf(
@@ -1913,18 +1936,33 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
               if (userSize === null) return false;
-              if (userSize > IN_PROCESS_INDEX_DIFF_MAX_BYTES) return true;
+              if (userSize > IN_PROCESS_INDEX_DIFF_MAX_BYTES) return null;
               const userBytes = yield* fileSystem.readFile(userIndex);
               if (!headExists && previousTree === undefined) {
-                return indexHasAdditionalEntries(userBytes, null, { prefix, ignoreCase }) ?? true;
+                return indexHasAdditionalEntries(userBytes, null, { prefix, ignoreCase });
               }
               const baseSize = (yield* fileSystem.stat(tempIndexPath)).size;
-              if (baseSize > IN_PROCESS_INDEX_DIFF_MAX_BYTES) return true;
+              if (baseSize > IN_PROCESS_INDEX_DIFF_MAX_BYTES) return null;
               const baseBytes = yield* fileSystem.readFile(tempIndexPath);
-              return (
-                indexHasAdditionalEntries(userBytes, baseBytes, { prefix, ignoreCase }) ?? true
-              );
-            }).pipe(Effect.orElseSucceed(() => true));
+              return indexHasAdditionalEntries(userBytes, baseBytes, { prefix, ignoreCase });
+            }).pipe(
+              Effect.orElseSucceed(() => null),
+              // Git answers for an index this process cannot compare. Usually nothing is staged that
+              // HEAD lacks, and listing a large repository's ignored paths costs ten times as much.
+              Effect.filterOrElse(
+                (needed) => needed !== null,
+                () =>
+                  execute({
+                    operation,
+                    cwd: input.cwd,
+                    args: stagedDiffArgs("A"),
+                    env: { GIT_OPTIONAL_LOCKS: "0" },
+                    maxOutputBytes: 1,
+                    outputMode: "truncate",
+                  }).pipe(Effect.map((staged) => staged.stdout.length > 0)),
+              ),
+              Effect.orElseSucceed(() => true),
+            );
 
         if (needsStagedAdditions) {
           // HEAD omits staged-only paths. Seed just this workspace's additions—only ignored ones
@@ -2021,27 +2059,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 return;
               deletions.push({ oid, quoted, decoded });
             };
-            const diffArgs = [
-              "-c",
-              "core.quotePath=true",
-              // Not --no-relative, which Git before 2.28 rejects.
-              "-c",
-              "diff.relative=false",
-              "diff",
-              "--cached",
-              "--raw",
-              "--no-abbrev",
-              "--no-renames",
-              "--ignore-submodules=none",
-              "--no-color",
-              "--no-ext-diff",
-              "--no-textconv",
-              "--ita-visible-in-index",
-              `--diff-filter=${ignoreCase ? "AD" : "A"}`,
-              "--",
-              ".",
-              ...excludedPathspecs(input.excludePaths),
-            ];
+            const diffArgs = stagedDiffArgs(ignoreCase ? "AD" : "A");
             if (ignoredPaths === undefined) {
               const diff = yield* execute({
                 operation,
@@ -2383,26 +2401,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   "-c",
                   "log.showSignature=false",
                   "log",
-                  // Keep argument order: a shared checkout's turn start takes precedence
-                  // over the last completion, even when both commits have the same timestamp.
-                  "--no-walk=unsorted",
-                  "--ignore-missing",
-                  "--format=%H %T %ct %P%n%B%x00",
-                  ...(input.turnStartRef === undefined ? [] : [`${input.turnStartRef}^{commit}`]),
+                  "--no-walk",
+                  "--format=%H %T %ct %P%n%B",
                   `${previousCheckpointRef}^{commit}`,
-                  "--",
                 ],
                 allowNonZeroExit: true,
               }).pipe(
                 Effect.map((result) => {
                   if (result.exitCode !== 0) return null;
-                  const [message = ""] = result.stdout.split("\0", 1);
-                  const [commit = "", tree = "", capturedAt = "", head = ""] = message
-                    .slice(0, message.indexOf("\n"))
+                  const [commit = "", tree = "", capturedAt = "", head = ""] = result.stdout
+                    .slice(0, result.stdout.indexOf("\n"))
                     .split(" ");
                   return commit === "" || tree === ""
                     ? null
-                    : { commit, tree, capturedAt, head, message };
+                    : { commit, tree, capturedAt, head, message: result.stdout };
                 }),
                 Effect.catch((cause) =>
                   Effect.logWarning("previous checkpoint lookup failed", {
