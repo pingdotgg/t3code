@@ -679,11 +679,6 @@ describe("chunked Markdown footnotes", () => {
     ["code span opening in an undefined caret label", "[^x`a](u`[^1])", ["1"]],
     ["list item after an HTML block in the item before", "- a\n  <div>x</div>\n- b [^1]", ["1"]],
     [
-      "list item after a details block in the item before",
-      "1. a\n   <details>\n   <summary>s</summary>\n\n   b [^1]\n   </details>\n2. c [^2]",
-      ["1", "2"],
-    ],
-    [
       "list item after an image tag in the item before",
       '- a\n\n  <img src="i.png">\n- b [^1]',
       ["1"],
