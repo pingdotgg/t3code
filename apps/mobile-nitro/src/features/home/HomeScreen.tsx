@@ -485,10 +485,11 @@ function useThreadListSearchMatches(input: {
     [projectRefs],
   );
   const search = useThreadSearch(input.environmentIds, input.query, scope);
+  const hasMatches = search.matches.length > 0;
   const subjectByKey = useMemo(
     () =>
       new Map(
-        filterSearchableThreads(threads).map((thread) => [
+        (hasMatches ? filterSearchableThreads(threads) : []).map((thread) => [
           threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
           threadSearchSubject(
             thread,
@@ -497,7 +498,7 @@ function useThreadListSearchMatches(input: {
           ),
         ]),
       ),
-    [environmentLabelById, projectTitleByKey, threads],
+    [environmentLabelById, hasMatches, projectTitleByKey, threads],
   );
   const rankedKeys = useMemo(() => {
     if (search.matches.length === 0) return [];

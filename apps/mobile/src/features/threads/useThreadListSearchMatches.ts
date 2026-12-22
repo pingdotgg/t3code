@@ -71,10 +71,11 @@ export function useThreadListSearchMatches(input: {
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(input.projectRefs) }),
     ...(environmentLabels === undefined ? {} : { environmentLabels }),
   });
+  const hasMatches = search.matches.length > 0;
   const subjectByKey = useMemo(
     () =>
       new Map(
-        filterSearchableThreads(input.threads).map((thread) => [
+        (hasMatches ? filterSearchableThreads(input.threads) : []).map((thread) => [
           threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
           threadSearchSubject(
             thread,
@@ -83,7 +84,7 @@ export function useThreadListSearchMatches(input: {
           ),
         ]),
       ),
-    [environmentLabelById, input.threads, projectTitleByKey],
+    [environmentLabelById, hasMatches, input.threads, projectTitleByKey],
   );
   const rankedKeys = useMemo(() => {
     if (search.matches.length === 0) return [];
