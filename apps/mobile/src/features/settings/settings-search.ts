@@ -108,6 +108,10 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`read aloud`,
     msg({ context: "settings search keyword" })`text to speech`,
     msg({ context: "settings search keyword" })`speech provider`,
+    msg("Speed"),
+    msg("Background playback"),
+    msg("Skip code blocks"),
+    msg("Word timing"),
   ],
   SettingsTools: [
     "mcp",
