@@ -52,7 +52,7 @@ import {
   resolveThreadListWokeAt,
   threadListRowsAreEqual,
   threadHasUnseenCompletion,
-} from "./threadList";
+} from "@t3tools/client-runtime/state/thread-list";
 
 const environmentId = EnvironmentId.make("environment-1");
 const decodeThreadShell = Schema.decodeUnknownSync(OrchestrationV2ThreadShell);
@@ -743,7 +743,7 @@ describe("buildThreadListRowItems", () => {
   });
 
   it("leads the list with unsent drafts and queued tasks, preserving section dividers", () => {
-    const items = buildThreadListRowItems({
+    const items = buildThreadListRowItems<PendingNewTask>({
       items: layout.items,
       pendingTasks: [
         {

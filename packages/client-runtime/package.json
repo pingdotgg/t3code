@@ -704,6 +704,10 @@
       "types": "./src/state/threadVisits.ts",
       "default": "./src/state/threadVisits.ts"
     },
+    "./state/triage-target": {
+      "types": "./src/state/triageTarget.ts",
+      "default": "./src/state/triageTarget.ts"
+    },
     "./state/turn-item-presentation": {
       "types": "./src/state/turnItemPresentation.ts",
       "default": "./src/state/turnItemPresentation.ts"
