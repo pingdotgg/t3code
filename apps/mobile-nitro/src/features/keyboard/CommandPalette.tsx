@@ -707,13 +707,10 @@ function OpenCommandPaletteContent() {
   );
 
   const results = useMemo(() => {
-    const ranked = filterCommandPaletteItems(
-      items,
-      query,
-      messageMatchKeys,
-      now,
-      search.query === query.trim() ? contentMatchByKey : undefined,
-    );
+    const ranked = filterCommandPaletteItems(items, query, messageMatchKeys, now, {
+      byKey: contentMatchByKey,
+      query: search.query,
+    });
     const activeKey = activeThread ? scopedKey(activeThread.environmentId, activeThread.id) : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
   }, [activeThread, contentMatchByKey, items, messageMatchKeys, now, query, search.query]);
@@ -835,11 +832,14 @@ function OpenCommandPaletteContent() {
       });
     } else {
       results.forEach((item, index) => {
-        if (item.fromMessages && !results[index - 1]?.fromMessages) {
+        if (
+          item.kind === "thread" &&
+          (item.fromMessages ?? false) !== (results[index - 1]?.fromMessages ?? false)
+        ) {
           rows.push({
             type: "section",
-            key: `section:messages:${item.key}`,
-            data: { title: m(msg("In messages")) },
+            key: `section:${item.fromMessages ? "messages" : "threads"}:${item.key}`,
+            data: { title: item.fromMessages ? m(msg("In messages")) : m(msg("Threads")) },
           });
         }
         const match = item.fromMessages ? contentMatchByKey.get(item.key) : undefined;

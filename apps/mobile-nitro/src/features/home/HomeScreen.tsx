@@ -937,7 +937,7 @@ function ChatsContent() {
         environmentId: environmentFilter === "all" ? null : environmentFilter,
         projectRefs,
         searchQuery: query,
-        matchedThreadKeys: new Set(searchMatches.keys()),
+        messageMatches: searchMatches,
         projectTitleByKey: searchProjectTitleByKey,
         ...(searchEnvironmentLabelById === undefined
           ? {}

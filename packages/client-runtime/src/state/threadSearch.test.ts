@@ -161,14 +161,17 @@ describe("searchThreadList", () => {
     searchThread("thread-4", "Homework notes", "2026-10-22T00:00:00.000Z"),
   ];
   const now = Date.parse("2026-10-23T00:00:00.000Z");
-  const contentKeys = (...ids: ReadonlyArray<string>) =>
-    new Set(
-      ids.map((id) => threadSearchMatchKey({ environmentId: envA, threadId: ThreadId.make(id) })),
+  const messageMatches = (...ids: ReadonlyArray<string>) =>
+    new Map(
+      ids.map((id) => [
+        threadSearchMatchKey({ environmentId: envA, threadId: ThreadId.make(id) }),
+        { quality: 1 },
+      ]),
     );
 
   it("ranks word matches by recent use, then lists message matches once", () => {
-    expect(searchThreadList(threads, "work", contentKeys("thread-1", "thread-2"), now)).toEqual({
-      titleMatches: [threads[0], threads[2], threads[3]],
+    expect(searchThreadList(threads, "work", messageMatches("thread-1", "thread-2"), now)).toEqual({
+      results: [threads[0], threads[2], threads[3], threads[1]],
       contentMatches: [threads[1]],
     });
   });
@@ -181,18 +184,18 @@ describe("searchThreadList", () => {
         environmentId: envB,
       },
     ];
-    const result = searchThreadList(multiEnvThreads, "beebox auth", new Set(), now, {
+    const result = searchThreadList(multiEnvThreads, "beebox auth", new Map(), now, {
       projectTitleOf: () => "t3code",
       environmentLabelOf: (thread) => (thread.environmentId === envB ? "BeeBox" : "MacBook"),
     });
-    expect(result.titleMatches.map((thread) => thread.id)).toEqual(["thread-remote"]);
+    expect(result.results.map((thread) => thread.id)).toEqual(["thread-remote"]);
   });
 
   it("keeps message matches visible when titleLimit trims overflow title matches", () => {
-    const result = searchThreadList(threads, "work", contentKeys("thread-4", "thread-2"), now, {
+    const result = searchThreadList(threads, "work", messageMatches("thread-4", "thread-2"), now, {
       titleLimit: 1,
     });
-    expect(result.titleMatches.map((thread) => thread.id)).toEqual(["thread-1"]);
+    expect(result.results.map((thread) => thread.id)).toEqual(["thread-1", "thread-4", "thread-2"]);
     expect(result.contentMatches.map((thread) => thread.id)).toEqual(["thread-4", "thread-2"]);
   });
 });

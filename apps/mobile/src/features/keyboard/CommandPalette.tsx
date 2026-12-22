@@ -641,13 +641,10 @@ export function CommandPalette(props: {
     [messageOrder.keys, messageOrder.shown],
   );
   const results = useMemo(() => {
-    const ranked = filterCommandPaletteItems(
-      items,
-      query,
-      messageMatchKeys,
-      now,
-      search.query === query.trim() ? contentMatchByKey : undefined,
-    );
+    const ranked = filterCommandPaletteItems(items, query, messageMatchKeys, now, {
+      byKey: contentMatchByKey,
+      query: search.query,
+    });
     // Recent threads leave out the open one, which would always lead them.
     const activeKey = activeThread
       ? scopedThreadKey(activeThread.environmentId, activeThread.id)
@@ -847,12 +844,13 @@ export function CommandPalette(props: {
                 }
                 renderItem={({ item, index }) => (
                   <>
-                    {item.fromMessages && !results[index - 1]?.fromMessages ? (
+                    {item.kind === "thread" &&
+                    (item.fromMessages ?? false) !== (results[index - 1]?.fromMessages ?? false) ? (
                       <Text
                         className="px-5 pt-2 text-xs text-foreground-muted"
                         style={{ minHeight: 26 }}
                       >
-                        <T>In messages</T>
+                        {item.fromMessages ? <T>In messages</T> : <T>Threads</T>}
                       </Text>
                     ) : null}
                     <PaletteRow

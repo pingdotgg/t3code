@@ -4,6 +4,7 @@ import {
   foldSearchQuery,
   isMessagePhraseMatch,
   isWholeNameMatch,
+  leadingMessageMatches,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
   projectSearchPathTerm,
@@ -44,7 +45,7 @@ import { type ReactNode } from "react";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { type Project, type SidebarThreadSummary, type Thread } from "../types";
+import type { Project, SidebarThreadSummary, Thread } from "../types";
 
 export const RECENT_THREAD_LIMIT = 12;
 export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
@@ -578,6 +579,7 @@ function rankPaletteItem(
   readonly explain?: () => SearchMatchHint | undefined;
   readonly pickedAt?: number;
   readonly pickedExactly?: boolean;
+  readonly contextOnly?: boolean;
 } | null {
   const match = scorePaletteItem(item, normalizedQuery, now, options);
   // A row listed last in its group (a keybinding setting, the open thread)
@@ -605,7 +607,8 @@ function scorePaletteItem(
 
 /**
  * Equal match classes put commands before threads, so "new" runs "New thread".
- * Exact message phrases go after whole names and before weaker matches.
+ * Exact message phrases go after whole names and before weaker matches. The best other message
+ * matches go above threads matched only by project or environment name.
  */
 export function filterCommandPaletteGroups(
   input: {
@@ -720,6 +723,7 @@ export function filterCommandPaletteGroups(
   const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
   const wholeNames: CommandPaletteGroup[] = [];
   const groups: CommandPaletteGroup[] = [];
+  const contextOnly = new Set<string>();
   for (const { group, ranked: entries } of ranked) {
     // Secondary items stay below the rest; the sort is stable, so score order holds.
     const limit =
@@ -740,6 +744,7 @@ export function filterCommandPaletteGroups(
       const matchHint = match.ranges.length === 0 ? match.explain?.() : undefined;
       const result = matchHint ? { ...item, matchHint } : item;
       (wholeName ? exactItems : items).push(result);
+      if (match.contextOnly) contextOnly.add(item.value);
     }
     if (exactItems.length > 0) {
       wholeNames.push({ ...group, value: `${group.value}-exact`, items: exactItems });
@@ -756,13 +761,30 @@ export function filterCommandPaletteGroups(
     (item) => !listed.has(item.value) && !phraseValues.has(item.value),
   );
   const label = resolve(msg("In messages"));
+  const leading =
+    contextOnly.size === 0
+      ? []
+      : leadingMessageMatches(otherMessages, (item) => item.threadContentMatch?.quality);
+  const remaining = otherMessages.filter((item) => !leading.includes(item));
+  // The open thread stays last among the threads, even when its title matches.
+  const trails = (item: PaletteItem) => (item.secondary ?? false) || contextOnly.has(item.value);
   return [
     ...wholeNames,
     ...(phrases.length > 0 ? [{ value: "threads-message-phrases", label, items: phrases }] : []),
-    ...groups,
-    ...(otherMessages.length > 0
-      ? [{ value: "threads-messages", label, items: otherMessages }]
-      : []),
+    ...groups.flatMap((group) => {
+      if (group.value !== "threads-search" || leading.length === 0) return [group];
+      const own = group.items.filter((item) => !trails(item));
+      return [
+        ...(own.length > 0 ? [{ ...group, items: own }] : []),
+        { value: "threads-messages-leading", label, items: leading },
+        {
+          ...group,
+          value: "threads-context",
+          items: group.items.filter(trails),
+        },
+      ];
+    }),
+    ...(remaining.length > 0 ? [{ value: "threads-messages", label, items: remaining }] : []),
   ];
 }
 
