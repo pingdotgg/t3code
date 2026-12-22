@@ -429,7 +429,7 @@ describe("DocumentText", () => {
         "☐ todo item\nmore detail\n☒ done item\nplain bullet\n☒ nested done\n☒ overridden done\nbox: ☐ boxed todo\nparent\nchild\nunstyled";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v24.txt");
+      expect(sidecar).toBe(path + "-v25.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
     }).pipe(Effect.provide(layer)),
   );
@@ -460,7 +460,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v24.txt");
+      expect(sidecar).toBe(path + "-v25.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -503,6 +503,24 @@ describe("DocumentText", () => {
           "5\u00b12",
         );
       }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps ODT Symbol font numbers raised or lowered", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "symbol-scripts.odt");
+      const { local, central, end } = buildZip({
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles>' +
+          '<style:style style:name="Sup" style:family="text"><style:text-properties fo:font-family="Symbol" style:text-position="super 58%"/></style:style>' +
+          '<style:style style:name="Sub" style:family="text"><style:text-properties fo:font-family="Symbol" style:text-position="sub 58%"/></style:style>' +
+          '</office:automatic-styles><office:body><office:text><text:p>10<text:span text:style-name="Sup">\uf032</text:span> H<text:span text:style-name="Sub">\uf032</text:span>O x<text:span text:style-name="Sup">\uf02d</text:span></text:p></office:text></office:body></office:document-content>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
+        "10\u00b2 H\u2082O x\u207b",
+      );
     }).pipe(Effect.provide(layer)),
   );
 
@@ -825,8 +843,8 @@ describe("DocumentText", () => {
           "libreoffice-symbol-font",
           // LibreOffice writes Symbol-font text as U+F020 to U+F0FF; Wingdings, OpenSymbol and unmapped U+F080 keep theirs.
           String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0\froman\fprq2\fcharset0 Times New Roman;}{\f1\froman\fprq2\fcharset2{\*\panose 05050102010706020507}Symbol;}{\f5\fnil\fprq0\fcharset2 Symbol;}{\f6\fnil\fprq2\fcharset2 Wingdings;}{\f7\fnil\fprq2\fcharset2 OpenSymbol;}}` +
-            String.raw`{Angle }{\f5\u-3999\'3f}{ = 5}{\f1\u-3919\'b1}{2 \u-3999\'3f}{\f1\u-3968\'3f}{\f6\u-3999\'3f}{\f7\u-3999\'3f}\par }`,
-          "Angle \u03b1 = 5\u00b12 \uf061\uf080\uf061\uf061",
+            String.raw`{Angle }{\f5\u-3999\'3f}{ = 5}{\f1\u-3919\'b1}{2 \u-3999\'3f}{\f1\u-3968\'3f}{\f6\u-3999\'3f}{\f7\u-3999\'3f}{ 10}{\f5\super\u-4051\'3f\u-4046\'3f}{ H}{\f5\sub\u-4046\'3f}{O}\par }`,
+          "Angle \u03b1 = 5\u00b12 \uf061\uf080\uf061\uf061 10⁻² H₂O",
         ],
         [
           "list-bullets",
@@ -1846,11 +1864,11 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v24.txt"
+              ? path + "-v25.txt"
               : item.ext === "odp"
-                ? path + "-v12.txt"
+                ? path + "-v13.txt"
                 : item.ext === "ods"
-                  ? path + "-v7.txt"
+                  ? path + "-v8.txt"
                   : item.ext === "xlsx"
                     ? path + "-v8.txt"
                     : item.ext === "docx"
@@ -2159,7 +2177,7 @@ describe("DocumentText", () => {
         const expectedOdt = "# Report\n## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v24.txt");
+        expect(odtSidecar).toBe(odtPath + "-v25.txt");
         expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
         expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
       }).pipe(Effect.provide(layer)),
