@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { forkParked } from "../serverActivation.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
@@ -369,7 +370,7 @@ export const layer = Layer.effectDiscard(
         ),
       ),
       Effect.forever,
-      Effect.forkScoped,
+      forkParked,
     );
   }),
 );

@@ -117,7 +117,7 @@ import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullR
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import { withoutParentSpan } from "../serverActivation.ts";
+import { forkParked } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
@@ -20261,8 +20261,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Stream.runForEach((stored) =>
         threadReactions.run(stored.event.threadId, handleRunUpdate(stored)),
       ),
-      withoutParentSpan,
-      Effect.forkScoped,
+      forkParked,
     );
 
   yield* eventSink
@@ -20332,8 +20331,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (effect, stored) => threadReactions.run(stored.event.threadId, effect),
         ),
       ),
-      withoutParentSpan,
-      Effect.forkScoped,
+      forkParked,
     );
 
   // A child whose run ends while its background tasks or its own subagents still run has no
@@ -20370,8 +20368,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentUpdates.run(threadId, updateDelegatedParentTask(threadId)),
       ),
     ),
-    withoutParentSpan,
-    Effect.forkScoped,
+    forkParked,
   );
 
   const recoverDelegatedTasks = Effect.gen(function* () {
