@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -8,10 +7,7 @@ import {
   deriveThreadQueueWorkflowState,
   queuedRunMoves,
 } from "@t3tools/client-runtime/state/thread-workflows";
-import {
-  assistantCitationsToPlainText,
-  collectAssistantCitations,
-} from "@t3tools/shared/assistantCitations";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
@@ -64,10 +60,9 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
-import { modelMentionsToSlugs } from "./composerModelMentions";
-import { ModelMentionChip, modelMentionKeysAtom } from "./ModelMentionChip";
+import { ModelMentionChip } from "./ModelMentionChip";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
-import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
+import { FoldedPromptHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 
 export interface EditQueuedRunRequest {
@@ -632,21 +627,13 @@ function QueuedMessage(props: {
   const [expanded, setExpanded] = useState(false);
   const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
   const senderTitle = useThreadTitle(senderRef, props.environmentId) || sender?.title?.trim();
-  const previewText = queuedPreviewText(props.text);
-  const modelKeys = useAtomValue(modelMentionKeysAtom(props.environmentId));
-  const summaryText =
-    attribution === "automation" || attribution === "agent"
-      ? assistantCitationsToPlainText(
-          queuedPreviewText(modelMentionsToSlugs(props.text, modelKeys)),
-        ).trim()
-      : "";
   const fold =
     attribution === "automation"
       ? {
           icon: CalendarClockIcon,
           label: gt`Automation`,
           fitLabel: true,
-          summary: taskTitle ?? summaryText.split(/\r?\n/, 1)[0] ?? "",
+          title: taskTitle,
         }
       : attribution === "agent"
         ? {
@@ -655,10 +642,11 @@ function QueuedMessage(props: {
               senderTitle ||
               gt({ context: "fallback name of the agent that sent a message" })`Agent`,
             fitLabel: !senderTitle,
-            summary: summaryText.split(/\r?\n/).find((line) => line.trim()) ?? "",
+            title: undefined,
           }
         : null;
   const bodyVisible = fold === null || expanded;
+  const previewText = bodyVisible ? queuedPreviewText(props.text) : "";
 
   return (
     <>
@@ -684,11 +672,14 @@ function QueuedMessage(props: {
         )}
       >
         {fold ? (
-          <FoldedMessageHeader
+          <FoldedPromptHeader
+            environmentId={props.environmentId}
+            prompt={isAttachmentOnlyBootstrapPrompt(props.text) ? "" : props.text}
+            quotesAsText
+            title={fold.title}
             icon={fold.icon}
             label={fold.label}
             fitLabel={fold.fitLabel}
-            summary={fold.summary}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
             onOpenLabel={

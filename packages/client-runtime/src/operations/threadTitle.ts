@@ -7,7 +7,10 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { truncate } from "@t3tools/shared/String";
 
-import { composerModelMentionsToPlainText } from "../composerModelMentions.ts";
+import {
+  composerModelMentionsToPlainText,
+  promptModelMentionsToPlainText,
+} from "../composerModelMentions.ts";
 
 export interface ThreadTitleSeedInput {
   readonly text: string;
@@ -15,6 +18,7 @@ export interface ThreadTitleSeedInput {
     Pick<ChatAttachment, "type" | "name" | "sizeBytes" | "mimeType">
   >;
   readonly fallbackLabels?: ReadonlyArray<string | null | undefined>;
+  readonly listedModels?: ReadonlySet<string> | undefined;
 }
 
 function normalizeTitleSeed(value: string): string {
@@ -30,23 +34,37 @@ function attachedImagesTitle(count: number, resolve: M): string {
   return count === 1 ? resolve(msg("Attached image")) : resolve(msg("Attached images"));
 }
 
-export function threadTitleTextFromPrompt(value: string, resolve: M = mSource): string {
+/**
+ * `listedModels` holds the `model:` sources the prompt's environment lists. With it, as an unsent
+ * draft's preview passes, only those shorten, and only in prose; a stored title shortens them all.
+ */
+export function threadTitleTextFromPrompt(
+  value: string,
+  resolve: M = mSource,
+  listedModels?: ReadonlySet<string>,
+): string {
+  const prompt = listedModels
+    ? promptModelMentionsToPlainText(value, (source, { model }) =>
+        listedModels.has(source) ? model : undefined,
+      )
+    : value;
   const imageIds = new Set<string>();
-  const prose = replaceComposerContextReferences(value, (reference) => {
+  const prose = replaceComposerContextReferences(prompt, (reference) => {
     if (reference.kind === "image") {
       imageIds.add(reference.contextId);
       return "";
     }
     return reference.label;
   });
+  const text = composerFileLinksToPlainText(prose);
   return (
-    normalizeTitleSeed(modelMentionsAsSlugs(composerFileLinksToPlainText(prose))) ||
+    normalizeTitleSeed(listedModels ? text : modelMentionsAsSlugs(text)) ||
     (imageIds.size > 0 ? attachedImagesTitle(imageIds.size, resolve) : "")
   );
 }
 
 export function deriveThreadTitleSeed(input: ThreadTitleSeedInput, resolve: M = mSource): string {
-  const text = threadTitleTextFromPrompt(input.text, resolve);
+  const text = threadTitleTextFromPrompt(input.text, resolve, input.listedModels);
   if (text.length > 0) {
     return truncate(text);
   }

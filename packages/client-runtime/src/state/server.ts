@@ -46,6 +46,10 @@ import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
+  collectComposerModelMentions,
+  formatComposerModelMention,
+} from "../composerModelMentions.ts";
+import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentQueryAtomFamily,
@@ -1247,6 +1251,32 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:providers:${environmentId}`),
     ),
   );
+  // A string, so a status push that changes no listed model leaves what reads it alone.
+  const listedModelMentionsAtom = Atom.family((key: string) =>
+    Atom.make((get) => {
+      const [environmentId, ...sources] = key.split("\n");
+      const listed = new Set(
+        get(providersValueAtom(environmentId as EnvironmentId))?.flatMap((provider) =>
+          provider.models.map((model) =>
+            formatComposerModelMention(provider.instanceId, model.slug),
+          ),
+        ),
+      );
+      return sources.filter((source) => listed.has(source)).join("\n");
+    }).pipe(Atom.withLabel("environment-data:server:listed-model-mentions")),
+  );
+  /** The `model:` sources `prompt` mentions that the environment lists; undefined without any mention. */
+  const readListedModelMentions = (
+    get: Atom.AtomContext,
+    environmentId: EnvironmentId,
+    prompt: string,
+  ): ReadonlySet<string> | undefined => {
+    const sources = new Set(collectComposerModelMentions(prompt).map(({ source }) => source));
+    if (sources.size === 0) return undefined;
+    return new Set(
+      get(listedModelMentionsAtom([environmentId, ...sources].join("\n"))).split("\n"),
+    );
+  };
   // Changes only when what `tools.list` reads does: MCP/skill settings or providers' skill scans.
   const toolsListInputs = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -1523,6 +1553,7 @@ export function createServerEnvironmentAtoms<R, E>(
     threadGroupsEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
+    readListedModelMentions,
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
     toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:tools-list",

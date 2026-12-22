@@ -21,6 +21,7 @@ import {
   threadOutboxShellStatusesAtom,
   useThreadOutboxMessages,
 } from "./use-thread-outbox";
+import { serverEnvironment } from "./server";
 import { environmentSession, sessionHasScope } from "./session";
 import { workspaceConnections } from "./workspace";
 
@@ -50,10 +51,22 @@ const threadOutboxSendGateAtom = Atom.make((get): ThreadOutboxSendGate => {
   };
 }).pipe(Atom.withLabel("mobile:pending-new-tasks:send-gate"));
 
+const NO_DRAFT_MODELS: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+const draftModelsAtom = Atom.make((get) => {
+  const models = new Map<string, ReadonlySet<string>>();
+  for (const [key, { project, text }] of Object.entries(get(newTaskComposerDraftsAtom))) {
+    const listed =
+      project && serverEnvironment.readListedModelMentions(get, project.environmentId, text);
+    if (listed) models.set(key, listed);
+  }
+  return models.size === 0 ? NO_DRAFT_MODELS : models;
+}).pipe(Atom.withLabel("mobile:pending-new-tasks:draft-models"));
+
 export function usePendingNewTasks(): ReadonlyArray<PendingNewTask> {
   const resolve = useMessages();
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const drafts = useAtomValue(newTaskComposerDraftsAtom);
+  const draftModels = useAtomValue(draftModelsAtom);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const sendGate = useAtomValue(threadOutboxSendGateAtom);
   // A delivered creation can stay queued after its thread is live and hidden.
@@ -64,6 +77,7 @@ export function usePendingNewTasks(): ReadonlyArray<PendingNewTask> {
     {
       queuedMessages,
       drafts,
+      draftModels,
       sendGate,
     },
     resolve,

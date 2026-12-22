@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   collectComposerModelMentions,
   composerModelMentionsToPlainText,
+  openingPromptParagraph,
   promptModelMentionsToPlainText,
   formatComposerModelMention,
   rankComposerModelMentions,
@@ -35,6 +36,7 @@ const models = [
 function rank(query: string): string[] {
   return rankComposerModelMentions(models, query, (model) => model).map((model) => model.id);
 }
+import { threadTitleTextFromPrompt } from "./operations/threadTitle.ts";
 
 describe("rankComposerModelMentions", () => {
   it.each([""])("offers no models for a bare or separator-only @%s", (query) => {
@@ -147,5 +149,19 @@ describe("promptModelMentionsToPlainText", () => {
         source === mention ? model : undefined,
       ),
     ).toBe(expected);
+  });
+
+  it("reads a prompt's first line from its opening paragraph alone", () => {
+    const opening = openingPromptParagraph(`\n \n  Type \`use ${mention}\nhere\` now\r\n\r\nThen`);
+    expect(opening).toBe(`  Type \`use ${mention}\nhere\` now\r`);
+    expect(promptModelMentionsToPlainText(opening, () => "gpt-6.1")).toBe(opening);
+  });
+
+  it("titles an unsent draft with only the models its environment lists", () => {
+    const draft = `Ask ${mention} about model:a/b`;
+    expect(threadTitleTextFromPrompt(draft, undefined, new Set([mention]))).toBe(
+      "Ask gpt-6.1 about model:a/b",
+    );
+    expect(threadTitleTextFromPrompt(draft)).toBe("Ask gpt-6.1 about b");
   });
 });

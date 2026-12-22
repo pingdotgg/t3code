@@ -377,7 +377,10 @@ import { useThreadSelection } from "../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
-import { promptModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  openingPromptParagraph,
+  promptModelMentionsToPlainText,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import { useModelMentions } from "../../state/model-mentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
@@ -1821,15 +1824,15 @@ function AgentMessageFoldHeader(props: {
   );
   const gt = useGT();
   const label = senderShellTitle || props.senderTitle?.trim() || gt`Agent`;
-  const models = useModelMentions(props.messageEnvironmentId, props.text);
-  const prompt = promptModelMentionsToPlainText(props.text, (source, { model }) =>
+  const opening = openingPromptParagraph(props.text);
+  const models = useModelMentions(props.messageEnvironmentId, opening);
+  const prompt = promptModelMentionsToPlainText(opening, (source, { model }) =>
     models.some((listed) => listed.source === source) ? model : undefined,
   );
   const summary = composerFileLinksToPlainText(
     replaceComposerContextReferences(prompt, (ref) => ref.label)
-      .split(/\r?\n/)
-      .find((line) => line.trim().length > 0)
-      ?.trim() ?? "",
+      .split(/\r?\n/, 1)[0]!
+      .trim(),
   ).trim();
   return (
     <Pressable

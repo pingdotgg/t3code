@@ -99,10 +99,15 @@ export const newChatDraftAtom = Atom.make<NewChatDraft | null>(null).pipe(
   Atom.withLabel("nitro:new-chat-draft"),
 );
 
-function newChatTitle(text: string, attachments: ReadonlyArray<DraftAttachment>) {
+function newChatTitle(
+  text: string,
+  attachments: ReadonlyArray<DraftAttachment>,
+  listedModels?: ReadonlySet<string>,
+) {
   return deriveThreadTitleSeed(
     {
       text,
+      listedModels,
       attachments: attachments.map((attachment) => ({
         type: attachment.kind === "image" ? "image" : "file",
         name: attachment.name,
@@ -155,7 +160,13 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
           environmentId: newChat.environmentId,
           projectId: newChat.projectId,
           branch: newChat.workspaceMode === "local" ? null : newChat.baseBranch,
-          title: newChatTitle(text, attachments),
+          title: newChatTitle(
+            text,
+            attachments,
+            newChat.environmentId === null
+              ? undefined
+              : serverEnvironment.readListedModelMentions(get, newChat.environmentId, text),
+          ),
         },
       ];
     });

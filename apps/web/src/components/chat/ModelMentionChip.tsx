@@ -77,6 +77,14 @@ export const modelMentionKeysAtom = Atom.family((environmentId: string) =>
   }).pipe(Atom.withLabel("model-mention-keys")),
 );
 
+/** The models `prompt` can name; one without a mention does not follow the environment's models. */
+export function useMentionableModelKeys(
+  environmentId: EnvironmentId,
+  prompt: string,
+): ReadonlySet<string> {
+  return useAtomValue(modelMentionKeysAtom(prompt.includes("model:") ? environmentId : ""));
+}
+
 function logoAccent(driverKind: ProviderDriverKind): string | undefined {
   const color = providerLogoColor(driverKind);
   return (color && contextChipAccentWithHueOf("model", color)) || undefined;

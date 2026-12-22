@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
@@ -29,9 +28,10 @@ import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environm
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import { memo, use, useState, type ReactNode } from "react";
+import { memo, use, useState, type ComponentProps, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
   selectMessageImageResources,
@@ -72,8 +72,9 @@ import {
   SnapShotAttachmentDetails,
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
+import { openingPromptParagraph } from "@t3tools/client-runtime/composer-model-mentions";
 import { modelMentionsToSlugs } from "./composerModelMentions";
-import { modelMentionKeysAtom } from "./ModelMentionChip";
+import { useMentionableModelKeys } from "./ModelMentionChip";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -586,6 +587,35 @@ export function useScheduledTaskTitle(
   return tasksQuery.data?.tasks.find((task) => task.id === scheduledTaskId)?.title;
 }
 
+/** A folded header that shows `title`, or else the first line of `prompt` with its chips as their text. */
+export function FoldedPromptHeader({
+  environmentId,
+  prompt,
+  title,
+  quotesAsText = false,
+  ...header
+}: Omit<ComponentProps<typeof FoldedMessageHeader>, "summary"> & {
+  environmentId: EnvironmentId;
+  prompt: string;
+  title?: string | undefined;
+  quotesAsText?: boolean;
+}) {
+  const opening = openingPromptParagraph(prompt);
+  const modelKeys = useMentionableModelKeys(environmentId, opening);
+  const line = composerFileLinksToPlainText(
+    replaceComposerContextReferences(
+      modelMentionsToSlugs(opening, modelKeys),
+      (reference) => reference.label,
+    )
+      .split(/\r?\n/, 1)[0]!
+      .trim(),
+  ).trim();
+  const summary = quotesAsText
+    ? assistantCitationsToPlainText(line).trim().split(/\r?\n/, 1)[0]!
+    : line;
+  return <FoldedMessageHeader {...header} summary={title ?? summary} />;
+}
+
 export function FoldedMessageHeader(props: {
   icon: LucideIcon;
   label: string;
@@ -832,18 +862,6 @@ function UserTimelineRow({
     (reference) => reference.label,
   );
   const promptLink = promptLinkFor(plainText);
-  const modelKeys = useAtomValue(modelMentionKeysAtom(folded ? ctx.activeThreadEnvironmentId : ""));
-  const foldSummary = folded
-    ? composerFileLinksToPlainText(
-        replaceComposerContextReferences(
-          modelMentionsToSlugs(resolvedContext.text, modelKeys),
-          (reference) => reference.label,
-        )
-          .split(/\r?\n/)
-          .find((line) => line.trim().length > 0)
-          ?.trim() ?? "",
-      ).trim()
-    : "";
   const mediaCopyRecords = mediaOnly
     ? resolvedContext.records.flatMap((record) => {
         const known = asKnownContextRecord(record);
@@ -1216,11 +1234,12 @@ function UserTimelineRow({
           </MessageAuthorHeading>
         )}
         {folded ? (
-          <FoldedMessageHeader
+          <FoldedPromptHeader
+            environmentId={ctx.activeThreadEnvironmentId}
+            prompt={resolvedContext.text}
             icon={MessagesSquareIcon}
             label={senderLabel}
             fitLabel={!senderTitle}
-            summary={foldSummary}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
             onOpenLabel={

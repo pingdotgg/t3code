@@ -1,5 +1,4 @@
 import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
-import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   useImperativeHandle,
@@ -13,7 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
-import { modelMentionKeysAtom } from "./ModelMentionChip";
+import { useMentionableModelKeys } from "./ModelMentionChip";
 import { Button } from "../ui/button";
 import {
   resolveTimelineMinimapHeightStyle,
@@ -109,11 +108,9 @@ export function TimelineMinimap({
 
   const resolvedActiveIndex =
     activeIndex !== null && activeIndex < items.length ? activeIndex : null;
-  const modelKeys = useAtomValue(modelMentionKeysAtom(environmentId));
-  const activeItem = resolveTimelineMinimapPreview(
-    resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
-    modelKeys,
-  );
+  const hoveredItem = resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null);
+  const modelKeys = useMentionableModelKeys(environmentId, hoveredItem?.userText ?? "");
+  const activeItem = resolveTimelineMinimapPreview(hoveredItem, modelKeys);
   const navigationInteractive =
     resolveTimelineMinimapNavigationInteractive(hitStripWidth) && !passThrough;
   const activeTopPercent =

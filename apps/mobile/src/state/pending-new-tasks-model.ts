@@ -118,6 +118,8 @@ export function buildPendingNewTasks(
   input: {
     readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
     readonly drafts: Readonly<Record<string, ComposerDraft>>;
+    /** By draft key, the `model:` sources it mentions that its environment lists. */
+    readonly draftModels?: ReadonlyMap<string, ReadonlySet<string>>;
     readonly sendGate: ThreadOutboxSendGate;
   },
   resolve: MessageResolver = mSource,
@@ -153,7 +155,7 @@ export function buildPendingNewTasks(
       projectId: draft.project.projectId,
       projectTitle: undefined,
       projectCwd: undefined,
-      title: deriveUnsentThreadTitle(draft, resolve),
+      title: deriveUnsentThreadTitle(draft, resolve, input.draftModels?.get(draftKey)),
       createdAt: draft.project.createdAt,
       draftKey,
       draft,

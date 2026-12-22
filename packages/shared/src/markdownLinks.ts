@@ -1144,8 +1144,8 @@ function visitLinkTails(
   text: string,
   visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
   visitCode?: (start: number, end: number) => void,
+  { markdown, boundaries } = linkScanSource(text),
 ) {
-  const { markdown, boundaries } = linkScanSource(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
   // A code span closes at the next run of as many backticks in its paragraph.
@@ -1217,14 +1217,15 @@ export function maskMultilineCodeSpans(text: string): string {
 export function maskMarkdownLinksAndCode(text: string): string {
   // Block code is already blank here.
   const normalized = normalizeLoneCarriageReturns(text);
-  const { markdown } = linkScanSource(normalized);
+  const source = linkScanSource(normalized);
+  const { markdown } = source;
   const ranges: Array<[number, number]> = [];
   // An enclosing link or image is visited after what its label holds and replaces those ranges.
   const add = (start: number, end: number) => {
     while ((ranges.at(-1)?.[0] ?? -1) >= start) ranges.pop();
     ranges.push([start, end]);
   };
-  visitLinkTails(normalized, (_href, _from, end, start) => add(start, end), add);
+  visitLinkTails(normalized, (_href, _from, end, start) => add(start, end), add, source);
   let masked = "";
   let cursor = 0;
   for (const [start, end] of ranges) {

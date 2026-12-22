@@ -99,8 +99,10 @@ export function buildProjectThreadStartTurnInput(
 export function deriveThreadTitleFromPrompt(
   value: string,
   resolve: MessageResolver = mSource,
+  listedModels?: ReadonlySet<string>,
 ): string {
-  const title = threadTitleTextFromPrompt(value, resolve) || resolve(msg("New thread"));
+  const title =
+    threadTitleTextFromPrompt(value, resolve, listedModels) || resolve(msg("New thread"));
   if (title.length <= 72) return title;
   const characters = Array.from(title.slice(0, 71));
   const cut = Array.from(title.slice(0, splitsSurrogatePair(title, 69) ? 68 : 69)).length;
@@ -112,9 +114,10 @@ export function deriveThreadTitleFromPrompt(
 export function deriveUnsentThreadTitle(
   input: { readonly text: string; readonly attachments: ReadonlyArray<unknown> },
   resolve: MessageResolver = mSource,
+  listedModels?: ReadonlySet<string>,
 ): string {
   if (input.text.trim().length > 0 || input.attachments.length === 0) {
-    return deriveThreadTitleFromPrompt(input.text, resolve);
+    return deriveThreadTitleFromPrompt(input.text, resolve, listedModels);
   }
   return resolve(
     msg`${plural(

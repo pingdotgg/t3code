@@ -4,7 +4,6 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { SquarePenIcon, XIcon } from "lucide-react";
 import {
@@ -22,8 +21,9 @@ import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
 import { resolveSidebarRowAccessibility, setFileDragActive } from "../Sidebar.logic";
+import { openingPromptParagraph } from "@t3tools/client-runtime/composer-model-mentions";
 import { modelMentionsToSlugs } from "../chat/composerModelMentions";
-import { modelMentionKeysAtom } from "../chat/ModelMentionChip";
+import { useMentionableModelKeys } from "../chat/ModelMentionChip";
 import { usePendingKeyOwners } from "../chat/pendingKeys";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
@@ -152,12 +152,13 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const gt = useGT();
   const resolve = useMessages();
   const terminalLabels = terminalContextDisplayLabels(composer.terminalContexts, resolve);
-  const modelKeys = useAtomValue(modelMentionKeysAtom(props.environmentId));
+  const opening = openingPromptParagraph(composer.prompt);
+  const modelKeys = useMentionableModelKeys(props.environmentId, opening);
   const promptPreview =
     assistantCitationsToPlainText(
       composerFileLinksToPlainText(
         replaceComposerContextReferences(
-          modelMentionsToSlugs(composer.prompt, modelKeys),
+          modelMentionsToSlugs(opening, modelKeys),
           (occurrence) =>
             (occurrence.kind === "terminal"
               ? terminalLabels.get(occurrence.contextId)

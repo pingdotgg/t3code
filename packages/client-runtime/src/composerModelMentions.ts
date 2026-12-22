@@ -101,7 +101,15 @@ export function composerModelMentionsToPlainText(
   text: string,
   labelFor: (source: string, mention: ComposerModelMentionOccurrence) => string | undefined,
 ): string {
-  return replaceModelMentions(text, collectComposerModelMentions(text), labelFor);
+  let result = "";
+  let cursor = 0;
+  for (const mention of collectComposerModelMentions(text)) {
+    const label = labelFor(mention.source, mention);
+    if (label === undefined) continue;
+    result += text.slice(cursor, mention.start) + label;
+    cursor = mention.end;
+  }
+  return result + text.slice(cursor);
 }
 
 /**
@@ -112,23 +120,26 @@ export function promptModelMentionsToPlainText(
   prompt: string,
   labelFor: (source: string, mention: ComposerModelMentionOccurrence) => string | undefined,
 ): string {
-  if (!prompt.includes("model:")) return prompt;
-  const mentions = collectComposerModelMentions(maskMarkdownLinksAndCode(prompt));
-  return replaceModelMentions(prompt, mentions, labelFor);
+  let masked: string | undefined;
+  return composerModelMentionsToPlainText(prompt, (source, mention) => {
+    const label = labelFor(source, mention);
+    if (label === undefined) return undefined;
+    // Only text that names a known model pays for the Markdown scan.
+    masked ??= maskMarkdownLinksAndCode(prompt);
+    return masked.startsWith(source, mention.start) ? label : undefined;
+  });
 }
 
-function replaceModelMentions(
-  text: string,
-  mentions: ReadonlyArray<ComposerModelMentionOccurrence>,
-  labelFor: (source: string, mention: ComposerModelMentionOccurrence) => string | undefined,
-): string {
-  let result = "";
-  let cursor = 0;
-  for (const mention of mentions) {
-    const label = labelFor(mention.source, mention);
-    if (label === undefined) continue;
-    result += text.slice(cursor, mention.start) + label;
-    cursor = mention.end;
-  }
-  return result + text.slice(cursor);
+/**
+ * The paragraph a prompt opens with, for previews that show its first line. No link or inline code
+ * runs past it, so formatting it alone reads that line as formatting the whole prompt would.
+ */
+export function openingPromptParagraph(prompt: string): string {
+  const first = prompt.search(/\S/);
+  if (first < 0) return "";
+  const rest = prompt.slice(first);
+  const end = rest.search(/\n[ \t\r]*\n/);
+  return (
+    prompt.slice(prompt.lastIndexOf("\n", first) + 1, first) + (end < 0 ? rest : rest.slice(0, end))
+  );
 }
