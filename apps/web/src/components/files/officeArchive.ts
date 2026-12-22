@@ -643,7 +643,7 @@ async function boundWorkbook(archive: JSZip) {
 
 const WORD_RELATIONSHIP = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
 const WORD_EXPANDED_PARTS = new Set(["footnotes", "endnotes", "comments", "header", "footer"]);
-const WORD_DISABLED_PARTS = new Set(["commentsExtended", "fontTable", "aFChunk"]);
+const WORD_DISABLED_PARTS = new Set(["fontTable", "aFChunk"]);
 const WORD_BINARY_PARTS = new Set([
   "image",
   "font",
@@ -766,6 +766,7 @@ function wordPartTypes() {
             !WORD_BINARY_PARTS.has(role) &&
             role !== "hyperlink" &&
             (type.startsWith(WORD_RELATIONSHIP) ||
+              role === "commentsExtended" ||
               role === "core-properties" ||
               role === "signature")
           )
@@ -1109,6 +1110,10 @@ async function wordExpansion(
     media > OFFICE_PREVIEW_MAX_BYTES;
   const truncated = (used.size > 0 && overBudget) || bytes === Infinity;
   const omitted = new Set([...optional].filter((path) => truncated || !used.has(path)));
+  const commentsPath = noteParts.get("comment");
+  if (commentsPath && omitted.has(commentsPath))
+    for (const [path, roles] of parts.roles)
+      if ([...roles].every((role) => role === "commentsExtended")) omitted.add(path);
   for (const path of omitted) archive.remove(path);
   if (truncated)
     for (const document of documents)

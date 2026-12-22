@@ -119,13 +119,31 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
 
   const input = JSON.stringify({ ...request, measurement });
 
-  // Word shows resolved comments without the active highlight.
-  const resolvedCommentIds = (document.package.document.comments ?? [])
-    .filter(
-      (comment) =>
-        (comment.done || comment.status === "resolved") && comment.parentId === undefined,
-    )
-    .map((comment) => comment.id);
+  // Word shows resolved comments and their replies without the active highlight.
+  const comments = document.package.document.comments ?? [];
+  const resolved = new Set(
+    comments
+      .filter(
+        (comment) =>
+          (comment.done || comment.status === "resolved") && comment.parentId === undefined,
+      )
+      .map((comment) => comment.id),
+  );
+  if (resolved.size > 0) {
+    const replies = new Map<number, number[]>();
+    for (const comment of comments) {
+      if (comment.parentId === undefined) continue;
+      const children = replies.get(comment.parentId);
+      if (children) children.push(comment.id);
+      else replies.set(comment.parentId, [comment.id]);
+    }
+    for (const parentId of resolved) {
+      for (const id of replies.get(parentId) ?? []) {
+        resolved.add(id);
+      }
+    }
+  }
+  const resolvedCommentIds = [...resolved];
 
   // The session keeps the layout it last ran and builds display frames from it: only the display extras go in, and a
   // binary frame comes back with the window's pages built and every other page a placeholder carrying its geometry.
