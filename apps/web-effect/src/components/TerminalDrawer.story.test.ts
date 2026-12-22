@@ -13,13 +13,13 @@ import { vi } from "vite-plus/test";
 
 import { DEFAULT_CORE_DEVICE_PREFERENCES } from "../domain/settings/CoreSettingsDomain.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../lib/keybindings.ts";
-import { PersistStoredValue } from "../lib/storage.ts";
 import {
   ControlTerminal,
   TerminalDrawer,
   TerminalDrawerEvents,
   TerminalDrawerMessage,
 } from "./TerminalDrawer.ts";
+import { TerminalStore } from "./app/appCommands.ts";
 import { GhosttyTerminalEvent, TerminalFindAction } from "./terminal/GhosttyTerminal.ts";
 import { draftTerminalProps } from "./NewThreadView.ts";
 
@@ -61,8 +61,7 @@ it.effect("closing a terminal asks first, as the client setting says", () =>
     unasked
       // The only terminal: closing it closes the drawer.
       .emitted(TerminalDrawerEvents.RequestedClose())
-      .resolve(ControlTerminal, Component.noop)
-      .resolve(PersistStoredValue, Component.noop);
+      .resolve(ControlTerminal, Component.noop);
   }),
 );
 
@@ -81,8 +80,7 @@ it.effect("cancelling keeps the terminal; confirming closes it", () =>
     assert.isFalse(confirmed.model.confirmingClose?.open);
     confirmed
       .emitted(TerminalDrawerEvents.RequestedClose())
-      .resolve(ControlTerminal, Component.noop)
-      .resolve(PersistStoredValue, Component.noop);
+      .resolve(ControlTerminal, Component.noop);
   }),
 );
 
@@ -102,7 +100,6 @@ it.effect("a process that exits closes its terminal without asking", () =>
     const s = (yield* opened)
       .keepPending("access")
       .send(TerminalDrawerMessage.PressedNewTerminal())
-      .resolve(PersistStoredValue, Component.noop)
       .send(
         TerminalDrawerMessage.ReportedTerminal({
           terminalId: "term-2",
@@ -114,7 +111,7 @@ it.effect("a process that exits closes its terminal without asking", () =>
       s.model.groups.map((group) => group.terminalIds),
       [[DEFAULT_TERMINAL_ID]],
     );
-    s.resolve(ControlTerminal, Component.noop).resolve(PersistStoredValue, Component.noop);
+    s.resolve(ControlTerminal, Component.noop);
   }),
 );
 
@@ -130,15 +127,13 @@ it.effect("terminals the server gains join the drawer, and ones it drops close",
       .send(listed([DEFAULT_TERMINAL_ID, "term-3"]));
     assert.deepStrictEqual(layout(gained), [[DEFAULT_TERMINAL_ID], ["term-3"]]);
 
-    const dropped = gained
-      .resolve(PersistStoredValue, Component.noop)
-      .send(listed([DEFAULT_TERMINAL_ID]));
+    const dropped = gained.send(listed([DEFAULT_TERMINAL_ID]));
     assert.deepStrictEqual(layout(dropped), [[DEFAULT_TERMINAL_ID]]);
 
     // A new manager's first listing can be empty before its sessions reattach.
-    const restarted = dropped
-      .resolve(PersistStoredValue, Component.noop)
-      .send(TerminalDrawerMessage.ReceivedServerTerminals({ ids: [], snapshotId: "manager-2" }));
+    const restarted = dropped.send(
+      TerminalDrawerMessage.ReceivedServerTerminals({ ids: [], snapshotId: "manager-2" }),
+    );
     assert.deepStrictEqual(layout(restarted), [[DEFAULT_TERMINAL_ID]]);
     restarted.expectNone();
   }),
@@ -154,65 +149,93 @@ it.effect("without the operate grant, nothing closes", () =>
   }),
 );
 
-it.effect("a thread's first drawer here has the terminals and height apps/web kept for it", () =>
-  Effect.gen(function* () {
-    const environmentId = EnvironmentId.make("local");
-    // As apps/web's terminalUiStateStore saves it (version 4).
-    const values = new Map([
-      [
-        "t3code:terminal-state:v1",
-        JSON.stringify({
-          state: {
-            terminalUiStateByThreadKey: {
-              [scopedThreadKey({ environmentId, threadId: props.threadId })]: {
-                terminalOpen: true,
-                terminalHeight: 412,
-                terminalIds: ["default", "term-2", "term-3"],
-                activeTerminalId: "term-3",
-                terminalGroups: [
-                  { id: "group-default", terminalIds: ["default", "term-2"] },
-                  { id: "group-term-3", terminalIds: ["term-3"], splitDirection: "vertical" },
-                ],
-                activeTerminalGroupId: "group-term-3",
+it.effect(
+  "a thread's drawer opens with the terminals and height apps/web's store keeps for it",
+  () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("local");
+      // As apps/web's terminalUiStateStore saves it (version 4).
+      const values = new Map([
+        [
+          "t3code:terminal-state:v1",
+          JSON.stringify({
+            state: {
+              terminalUiStateByThreadKey: {
+                [scopedThreadKey({ environmentId, threadId: props.threadId })]: {
+                  terminalOpen: true,
+                  terminalHeight: 412,
+                  terminalIds: ["default", "term-2", "term-3"],
+                  activeTerminalId: "term-3",
+                  terminalGroups: [
+                    { id: "group-default", terminalIds: ["default", "term-2"] },
+                    { id: "group-term-3", terminalIds: ["term-3"], splitDirection: "vertical" },
+                  ],
+                  activeTerminalGroupId: "group-term-3",
+                },
               },
             },
-          },
-          version: 4,
-        }),
-      ],
-    ]);
-    vi.stubGlobal("window", {
-      localStorage: { getItem: (key: string) => values.get(key) ?? null },
-    });
-    const s = yield* Story.make(TerminalDrawer, { ...props, environmentId }).pipe(
-      Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())),
-    );
-    assert.strictEqual(s.model.height, 412);
-    assert.strictEqual(s.model.activeId, "term-3");
-    assert.deepStrictEqual(s.model.groups, [
-      { terminalIds: ["default", "term-2"], splitDirection: "horizontal" },
-      { terminalIds: ["term-3"], splitDirection: "vertical" },
-    ]);
-    // Saved as this app's, so later changes here are kept here.
-    assert.deepStrictEqual(
-      s.pending.flatMap(({ command }) =>
-        command.name === "PersistStoredValue" ? [command.args] : [],
-      ),
-      [
-        {
-          key: "t3code.effect.terminal.groups.thread-1",
-          value: JSON.stringify({ groups: s.model.groups, activeId: "term-3" }),
-        },
-        { key: "t3code.effect.terminal.height.thread-1", value: "412" },
-      ],
-    );
-    s.loaded("client", DEFAULT_CLIENT_SETTINGS)
+            version: 4,
+          }),
+        ],
+      ]);
+      vi.stubGlobal("window", {
+        localStorage: { getItem: (key: string) => values.get(key) ?? null },
+      });
+      const s = yield* Story.make(TerminalDrawer, { ...props, environmentId }).pipe(
+        Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())),
+      );
+      assert.strictEqual(s.model.height, 412);
+      assert.strictEqual(s.model.activeId, "term-3");
+      assert.deepStrictEqual(s.model.groups, [
+        { terminalIds: ["default", "term-2"], splitDirection: "horizontal" },
+        { terminalIds: ["term-3"], splitDirection: "vertical" },
+      ]);
+      s.loaded("client", DEFAULT_CLIENT_SETTINGS)
+        .loaded("device", DEFAULT_CORE_DEVICE_PREFERENCES)
+        .keepPending("access")
+        .keepPending("terminals")
+        .keepPending("config");
+    }),
+);
+
+it.effect("a split saves the drawer into apps/web's terminal store, keeping its other fields", () =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("local");
+    const key = scopedThreadKey({ environmentId, threadId: props.threadId });
+    const store = {
+      state: { terminalUiStateByThreadKey: { [key]: { terminalOpen: true, terminalHeight: 300 } } },
+      version: 4,
+    };
+    const s = (yield* Story.make(TerminalDrawer, { ...props, environmentId }))
+      .shared(TerminalStore, store)
+      .loaded("client", DEFAULT_CLIENT_SETTINGS)
       .loaded("device", DEFAULT_CORE_DEVICE_PREFERENCES)
-      .keepPending("access")
+      .loaded("access", { operate: true, preview: false, openPaths: false })
       .keepPending("terminals")
       .keepPending("config")
-      .resolve(PersistStoredValue, Component.noop)
-      .resolve(PersistStoredValue, Component.noop);
+      .send(TerminalDrawerMessage.PressedSplit({ direction: "vertical" }));
+    const saved = TerminalStore.set({
+      state: {
+        terminalUiStateByThreadKey: {
+          [key]: {
+            terminalOpen: true,
+            terminalHeight: 300,
+            terminalIds: [DEFAULT_TERMINAL_ID, "term-2"],
+            activeTerminalId: "term-2",
+            terminalGroups: [
+              {
+                id: `group-${DEFAULT_TERMINAL_ID}`,
+                terminalIds: [DEFAULT_TERMINAL_ID, "term-2"],
+                splitDirection: "vertical",
+              },
+            ],
+            activeTerminalGroupId: `group-${DEFAULT_TERMINAL_ID}`,
+          },
+        },
+      },
+      version: 4,
+    });
+    s.expectExact(saved).resolve(saved, Component.noop);
   }),
 );
 
@@ -252,9 +275,7 @@ it.effect("a new-thread draft's drawer has what apps/web kept for the draft's th
       .loaded("device", DEFAULT_CORE_DEVICE_PREFERENCES)
       .keepPending("access")
       .keepPending("terminals")
-      .keepPending("config")
-      .resolve(PersistStoredValue, Component.noop)
-      .resolve(PersistStoredValue, Component.noop);
+      .keepPending("config");
   }),
 );
 

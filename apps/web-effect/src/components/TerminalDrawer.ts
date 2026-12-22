@@ -63,9 +63,12 @@ import {
   resolveHandledCommand,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
-import { readStoredText, storedJson } from "../lib/storage.ts";
-import { appsWebPersistedState } from "./panel/appsWebPanels.ts";
-import { APPS_WEB_TERMINAL_KEY, terminalFromAppsWeb } from "./terminal/appsWebTerminal.ts";
+import { panelStoresNow, TerminalStore } from "./app/appCommands.ts";
+import {
+  DEFAULT_TERMINAL_HEIGHT,
+  savedTerminal,
+  withSavedTerminal,
+} from "./terminal/terminalStore.ts";
 import {
   GhosttyTerminalEvent,
   MountGhosttyTerminal,
@@ -242,15 +245,6 @@ export const TerminalDrawerEvents = UiSchema.TaggedEnum({
 });
 export type TerminalDrawerEvents = typeof TerminalDrawerEvents.Type;
 
-// apps/web keeps the drawer's height per thread.
-const storedHeight = (threadId: ThreadId) =>
-  storedJson(`t3code.effect.terminal.height.${threadId}`, Schema.Number);
-const storedGroups = (threadId: ThreadId) =>
-  storedJson(
-    `t3code.effect.terminal.groups.${threadId}`,
-    Schema.Struct({ groups: Schema.Array(TerminalGroup), activeId: Schema.String }),
-  );
-const DEFAULT_HEIGHT = 280;
 const MIN_HEIGHT = 180;
 const MAX_HEIGHT = 900;
 /** apps/web's MAX_DRAWER_HEIGHT_RATIO: the drawer never takes more than this of the window. */
@@ -339,6 +333,7 @@ type TerminalDrawerUpdate = Component.Update<
   TerminalDrawerEvents,
   TerminalDrawerProps
 > & {
+  readonly reads: { readonly terminalStore: Readonly<Record<string, unknown>> };
   readonly queries: {
     readonly access: AsyncResult.AsyncResult<TerminalAccess, unknown>;
     readonly terminals: AsyncResult.AsyncResult<TerminalSessions, unknown>;
@@ -383,11 +378,9 @@ const applyLayout = (
 ) =>
   layout.groups.length === 0
     ? $.evolve(patch)
-        .run(persistGroups($.props.threadId, [single(DEFAULT_TERMINAL_ID)], DEFAULT_TERMINAL_ID))
+        .run(...persistGroups($, [single(DEFAULT_TERMINAL_ID)], DEFAULT_TERMINAL_ID))
         .emit(TerminalDrawerEvents.RequestedClose())
-    : $.evolve({ ...patch, ...layout }).run(
-        persistGroups($.props.threadId, layout.groups, layout.activeId),
-      );
+    : $.evolve({ ...patch, ...layout }).run(...persistGroups($, layout.groups, layout.activeId));
 
 const closeTerminal = (
   $: TerminalDrawerUpdate,
@@ -452,11 +445,33 @@ const forget = (observed: TerminalDrawerModel["observed"], id: string) =>
     ? observed
     : { ...observed, ids: observed.ids.filter((entry) => entry !== id) };
 
+/**
+ * The thread's key in apps/web's terminal store, which holds the drawer under the chat; none
+ * without the thread's environment, and none for the right panel's terminals.
+ */
+const storeKey = (props: TerminalDrawerProps) =>
+  props.environmentId === undefined || props.placement === "panel"
+    ? null
+    : scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
+
+/** Saves the drawer's terminals or height in apps/web's terminal store, as apps/web does. */
+const persist = (
+  $: Pick<TerminalDrawerUpdate, "props" | "reads">,
+  change:
+    | { readonly height: number }
+    | { readonly groups: ReadonlyArray<TerminalGroup>; readonly activeId: string },
+) => {
+  const key = storeKey($.props);
+  return key === null
+    ? []
+    : [TerminalStore.set(withSavedTerminal($.reads.terminalStore, key, change))];
+};
+
 const persistGroups = (
-  threadId: ThreadId,
+  $: Pick<TerminalDrawerUpdate, "props" | "reads">,
   groups: ReadonlyArray<TerminalGroup>,
   activeId: string,
-) => storedGroups(threadId).save({ groups, activeId });
+) => persist($, { groups, activeId });
 
 /** The groups with `terminalId` in one, as its own group when it is new. */
 const withTerminal = (groups: ReadonlyArray<TerminalGroup>, terminalId: string) =>
@@ -530,7 +545,7 @@ export const TerminalDrawer = Html.component({
   model: TerminalDrawerModel,
   message: TerminalDrawerMessage,
   events: TerminalDrawerEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, terminalStore: TerminalStore },
   queries: {
     client: { query: LiveClientSettings, args: () => ({}), restore: false },
     device: { query: LiveDevicePreferences, args: () => ({}), restore: false },
@@ -571,25 +586,9 @@ export const TerminalDrawer = Html.component({
 })
   .make({
     init: ($) => {
-      // On a thread's first drawer here, the terminals and height apps/web kept for it.
-      const savedGroups = Option.getOrNull(storedGroups($.props.threadId).read());
-      const savedHeight = Option.getOrNull(storedHeight($.props.threadId).read());
-      const environmentId = $.props.environmentId;
-      const appsWeb =
-        (savedGroups === null || savedHeight === null) &&
-        $.props.placement !== "panel" &&
-        environmentId !== undefined
-          ? terminalFromAppsWeb(
-              appsWebPersistedState(readStoredText(APPS_WEB_TERMINAL_KEY)),
-              scopedThreadKey({ environmentId, threadId: $.props.threadId }),
-            )
-          : null;
-      const stored =
-        savedGroups ??
-        (appsWeb === null || appsWeb.groups.length === 0
-          ? null
-          : { groups: appsWeb.groups, activeId: appsWeb.activeId });
-      const height = savedHeight ?? appsWeb?.height ?? DEFAULT_HEIGHT;
+      const key = storeKey($.props);
+      const stored = key === null ? null : savedTerminal(panelStoresNow().terminal, key);
+      const height = stored?.height ?? DEFAULT_TERMINAL_HEIGHT;
       const kept = (stored?.groups ?? []).filter((group) => group.terminalIds.length > 0);
       const reveal = $.props.revealTerminalId ?? null;
       const base = kept.length > 0 ? kept : [single(DEFAULT_TERMINAL_ID)];
@@ -598,7 +597,7 @@ export const TerminalDrawer = Html.component({
       const activeId =
         reveal ??
         (terminalIds.includes(stored?.activeId ?? "") ? stored!.activeId : terminalIds[0]!);
-      const model = $.set({
+      return $.set({
         shortcutContext: {},
         groups,
         activeId,
@@ -616,16 +615,6 @@ export const TerminalDrawer = Html.component({
         observed: null,
         closing: [],
       });
-      return appsWeb === null
-        ? model
-        : model.run(
-            ...(savedGroups === null && stored !== null
-              ? [storedGroups($.props.threadId).save(stored)]
-              : []),
-            ...(savedHeight === null && appsWeb.height !== null
-              ? [storedHeight($.props.threadId).save(appsWeb.height)]
-              : []),
-          );
     },
     update: {
       ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
@@ -780,7 +769,7 @@ export const TerminalDrawer = Html.component({
           activeId: id,
           sessions: (prev) => ({ ...prev, [id]: fresh }),
           observed: forget($.model.observed, id),
-        }).run(persistGroups($.props.threadId, groups, id));
+        }).run(...persistGroups($, groups, id));
       },
       PressedSplit: ($, { direction }) => {
         if (!accessOf($.queries.access).operate) return $;
@@ -797,7 +786,7 @@ export const TerminalDrawer = Html.component({
           activeId: id,
           sessions: (prev) => ({ ...prev, [id]: fresh }),
           observed: forget($.model.observed, id),
-        }).run(persistGroups($.props.threadId, groups, id));
+        }).run(...persistGroups($, groups, id));
       },
       ChangedRevealTerminal: ($, { terminalId }) => {
         if ($.model.activeId === terminalId) return $;
@@ -806,12 +795,10 @@ export const TerminalDrawer = Html.component({
           groups,
           activeId: terminalId,
           sessions: (prev) => (prev[terminalId] ? prev : { ...prev, [terminalId]: fresh }),
-        }).run(persistGroups($.props.threadId, groups, terminalId));
+        }).run(...persistGroups($, groups, terminalId));
       },
       SelectedTerminal: ($, { terminalId }) =>
-        $.evolve({ activeId: terminalId }).run(
-          persistGroups($.props.threadId, $.model.groups, terminalId),
-        ),
+        $.evolve({ activeId: terminalId }).run(...persistGroups($, $.model.groups, terminalId)),
       PressedCloseTerminal: ($, { terminalId }) => {
         if (!accessOf($.queries.access).operate) return $;
         if (!terminalSettingsOf($.queries).confirmClose) return closeTerminal($, terminalId);
@@ -843,8 +830,7 @@ export const TerminalDrawer = Html.component({
           : $.evolve({ confirmingClose: ConfirmDialog.closed });
       },
       CancelledCloseTerminal: ($) => $.evolve({ confirmingClose: ConfirmDialog.closed }),
-      ResizedDrawer: ($, { height }) =>
-        $.evolve({ height }).run(storedHeight($.props.threadId).save(height)),
+      ResizedDrawer: ($, { height }) => $.evolve({ height }).run(...persist($, { height })),
       FailedTerminalCommand: ($, { message }) => $.evolve({ error: message }),
       ReceivedServerTerminals: ($, { ids, snapshotId }) => {
         // The right panel's terminals are its own; only the drawer follows the server's list.
