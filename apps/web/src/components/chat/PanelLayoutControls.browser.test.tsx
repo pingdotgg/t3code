@@ -528,6 +528,49 @@ describe("panel shortcuts floating dock and header controls", () => {
     });
   });
 
+  it("keeps wide timelines centered with the composer while clearing the dock in full width", async () => {
+    using _prepare = prepareTest();
+    const previousChatWidth = document.documentElement.getAttribute("data-chat-width");
+    using _restoreChatWidth = {
+      [Symbol.dispose]() {
+        if (previousChatWidth === null) document.documentElement.removeAttribute("data-chat-width");
+        else document.documentElement.setAttribute("data-chat-width", previousChatWidth);
+      },
+    };
+    const shortcuts = defaultShortcuts();
+    await using screen = await render(
+      <div data-chat-canvas className="relative flex h-full w-full flex-col">
+        <div className="messages-timeline-scroll flex-1">
+          <div data-testid="timeline-lane" className="chat-content-lane h-24" />
+        </div>
+        <div className="chat-composer-lane w-full">
+          <div data-testid="composer-lane" className="chat-content-lane h-12" />
+        </div>
+        <PanelShortcutsFloatingDock shortcuts={shortcuts} />
+      </div>,
+      { container: chatColumnContainer("1200px", "28rem") },
+    );
+
+    const timelineLane = screen.getByTestId("timeline-lane").element();
+    const composerLane = screen.getByTestId("composer-lane").element();
+    const dock = screen.container.querySelector<HTMLElement>("[data-panel-shortcuts-dock]")!;
+    // Comfortable width already clears the dock, so timeline and composer stay aligned at full-width center.
+    expect(timelineLane.getBoundingClientRect().left).toBeCloseTo(
+      composerLane.getBoundingClientRect().left,
+      1,
+    );
+    expect(timelineLane.getBoundingClientRect().right).toBeCloseTo(
+      composerLane.getBoundingClientRect().right,
+      1,
+    );
+
+    // Full width still reserves dock clearance on the timeline's right edge.
+    document.documentElement.setAttribute("data-chat-width", "full");
+    expect(
+      dock.getBoundingClientRect().left - timelineLane.getBoundingClientRect().right,
+    ).toBeGreaterThanOrEqual(12);
+  });
+
   it("supports pinning and triggering the subagents shortcut", async () => {
     using _prepare = prepareTest();
     const clicked: string[] = [];

@@ -122,8 +122,17 @@ describe("workspace card beside chat", () => {
       detailsCard: { left: width - 292, right: width - 12, bottom: 400 },
       preview: player,
     });
-  it("keeps chat centered while the card fits beside it", () => {
-    expect(withCard(1500).chat).toEqual({ left: 382, width: 736, insetStart: 0, insetEnd: 0 });
+  it("centers chat in the remaining span beside an open card and full width when closed", () => {
+    expect(
+      resolveChatCanvasLayout({
+        container: { width: 1500, height: 900 },
+        maxChatWidth: 736,
+        composerHeight: 180,
+        detailsCard: null,
+        preview: null,
+      }).chat,
+    ).toEqual({ left: 382, width: 736, insetStart: 0, insetEnd: 0 });
+    expect(withCard(1500).chat).toEqual({ left: 236, width: 736, insetStart: 0, insetEnd: 292 });
   });
   it("narrows chat only after it reaches the left padding", () => {
     expect(withCard(1108).chat).toMatchObject({ left: 48, width: 736 });

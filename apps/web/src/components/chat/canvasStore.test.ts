@@ -63,6 +63,23 @@ describe("chat canvas model", () => {
     expect(resolve(false, null).detailsCardMode).toBe("popover");
     // A closed card still leaves the chat lane and the preview where they were.
     expect(closed.layout).toEqual(resolve(false, 0).layout);
+    // An open card forced into a popover by a preview keeps the chat centered at full width.
+    const wideOverlap = (detailsCardInlineOpen: boolean) =>
+      resolveChatCanvasModel({
+        measurements: { ...measurements(1500, 300), maxChatWidth: 736, detailsCardWidth: 320 },
+        detailsCardMeasurement: { threadRef, width: 320, fullContentHeight: 400 },
+        threadRef,
+        preview: {
+          key: "browser:one",
+          width: 320,
+          position: { x: 1168, y: 150 },
+          source: { width: 1600, height: 1000 },
+        },
+        detailsCardInlineOpen,
+      });
+    expect(wideOverlap(true).detailsCardMode).toBe("popover");
+    expect(wideOverlap(true).layout).toEqual(wideOverlap(false).layout);
+    expect(wideOverlap(true).chatLaneInsetEnd).toBe("0px");
   });
 
   describe("while a panel transition hides the open card", () => {
@@ -146,7 +163,7 @@ describe("chat canvas model", () => {
 
     it("keeps the chat still while the panel slides past it", () => {
       const opening = transitioning(settled(1160), 620, 980);
-      expect(resolve(opening).chat).toEqual({ left: 100, width: 736, insetStart: 0, insetEnd: 44 });
+      expect(resolve(opening).chat).toEqual({ left: 66, width: 736, insetStart: 0, insetEnd: 112 });
     });
 
     it("carries on from the interrupted frame when a transition is replaced", () => {
