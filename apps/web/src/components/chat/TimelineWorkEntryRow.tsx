@@ -19,6 +19,7 @@ import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
+  workEntryViewedImageDimensions,
   workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
@@ -887,6 +888,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             resource={viewedImage.resource}
             alt={viewedImage.alt}
             srcFragment={viewedImage.srcFragment}
+            knownSize={workEntryViewedImageDimensions(workEntry)}
             workspaceRoot={workspaceRoot}
             maxHeightRem={16}
             onImageExpand={expandImage}

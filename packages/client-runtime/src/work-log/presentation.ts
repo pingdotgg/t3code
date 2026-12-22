@@ -639,6 +639,14 @@ export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): strin
     : viewedImagePathOf(entry);
 }
 
+/** The size the image's tool call recorded, used until the asset URL brings the file's own. */
+export function workEntryViewedImageDimensions(
+  entry: WorkLogPresentationEntry,
+): AssetImageDimensions | undefined {
+  const item = entry.structuredPayload;
+  return item?.type === "dynamic_tool" ? item.viewedImageDimensions : undefined;
+}
+
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   return (
     viewedImagePreviewPath(entry.viewedImagePath) ??
@@ -658,7 +666,6 @@ export interface ViewedImage {
   readonly path: string;
   /** Only running Reads opened it, so its file may not exist yet; show a placeholder, not a request. */
   readonly pending: boolean;
-  /** The size its tool call recorded, used until the asset URL brings the file's own. */
   readonly dimensions?: AssetImageDimensions;
 }
 
@@ -673,10 +680,7 @@ export function workEntriesViewedImages(
     if (path === null) continue;
     const pending = entry.toolLifecycleStatus === "inProgress";
     const earlier = imagesByPath.get(path);
-    const item = entry.structuredPayload;
-    const dimensions =
-      (item?.type === "dynamic_tool" ? item.viewedImageDimensions : undefined) ??
-      earlier?.dimensions;
+    const dimensions = workEntryViewedImageDimensions(entry) ?? earlier?.dimensions;
     imagesByPath.set(path, {
       path,
       pending: (earlier?.pending ?? true) && pending,
