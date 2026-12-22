@@ -1,4 +1,3 @@
-import { Spinner } from "~/components/ui/spinner";
 import type {
   PullRequestActor,
   PullRequestCheck,
@@ -232,8 +231,8 @@ export function PullRequestConflictGlyph({
 const CHECK_STATUS_PRESENTATION = {
   pending: {
     label: msg({ context: "check status" })`Running`,
-    Icon: Spinner,
-    toneClassName: "text-amber-500",
+    Icon: CircleDotIcon,
+    toneClassName: "text-amber-600 dark:text-amber-400/90",
   },
   "action-required": {
     label: msg("Awaiting action"),
@@ -267,7 +266,7 @@ const CHECK_STATUS_PRESENTATION = {
   },
 } as const satisfies Record<
   PullRequestCheckStatus,
-  { label: string | Msg; Icon: typeof CircleCheckIcon | typeof Spinner; toneClassName: string }
+  { label: string | Msg; Icon: typeof CircleCheckIcon; toneClassName: string }
 >;
 
 // The word, icon and tone a waiting thread has in the sidebar.
