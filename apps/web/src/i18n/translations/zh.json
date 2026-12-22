@@ -6622,7 +6622,13 @@
   "3d6039f3e56f6448": "等待托管平台状态",
   "e1a0ce2e00552177": "关注中",
   "ec8cd2e1f02440f1": [["host"], " 堆叠共 ", ["size"], " 层：合并某一层会同时合并其下方的层。"],
-  "82f90776dbf36695": [["size"], " 个 ", ["terms", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], " 按基础分支串联。"],
+  "183ff20025514abd": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " 个 ", ["terms", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], " 按基础分支串联。"], "other": [["count"], " 个 ", ["terms", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], " 按基础分支串联。"] }
+    ]
+  ],
   "3050b8972fc460c8": ["#", ["number"], " 的操作"],
   "37cf0f199f9afac1": "停止关注",
   "7d81dfc4935197f7": "关注更改",

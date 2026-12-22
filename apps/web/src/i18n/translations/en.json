@@ -7051,7 +7051,13 @@
   "3d6039f3e56f6448": "Waiting for host state",
   "e1a0ce2e00552177": "Watching",
   "ec8cd2e1f02440f1": [["host"], " stack of ", ["size"], ": merging a layer lands the ones below it."],
-  "82f90776dbf36695": [["size"], " ", ["terms", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], " chained by base branch."],
+  "183ff20025514abd": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " ", ["terms", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], " chained by base branch."], "other": [["count"], " ", ["terms", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], " chained by base branch."] }
+    ]
+  ],
   "3050b8972fc460c8": ["Actions for #", ["number"]],
   "37cf0f199f9afac1": "Stop watching",
   "7d81dfc4935197f7": "Watch for changes",

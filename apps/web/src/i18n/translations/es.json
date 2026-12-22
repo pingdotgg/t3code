@@ -7579,7 +7579,16 @@
   "3d6039f3e56f6448": "Esperando el estado del host",
   "e1a0ce2e00552177": "Siguiendo",
   "ec8cd2e1f02440f1": ["Pila de ", ["size"], " en ", ["host"], ": fusionar una capa integra las que están debajo."],
-  "82f90776dbf36695": [["size"], " ", ["terms", "select", { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }], " encadenadas por rama base."],
+  "183ff20025514abd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ", ["terms", "select", { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }], " encadenadas por rama base."],
+        "other": [["count"], " ", ["terms", "select", { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }], " encadenadas por rama base."]
+      }
+    ]
+  ],
   "3050b8972fc460c8": ["Acciones para #", ["number"]],
   "37cf0f199f9afac1": "Dejar de seguir",
   "7d81dfc4935197f7": "Seguir los cambios",
