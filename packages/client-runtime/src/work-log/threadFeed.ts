@@ -1716,14 +1716,16 @@ function deriveFeedFoldRetainedAssistantIds(
   return retained;
 }
 
-function isTerminalFeedMessage(entry: ThreadFeedEntry): boolean {
+/** A note the agent sent alongside its turn, which is never the turn's answer. */
+export function isAsyncFeedMessage(message: ThreadFeedMessage): boolean {
   return (
-    entry.type === "message" &&
-    !(
-      entry.message.projectedItem?.item.type === "assistant_message" &&
-      entry.message.projectedItem.item.delivery === "async"
-    )
+    message.projectedItem?.item.type === "assistant_message" &&
+    message.projectedItem.item.delivery === "async"
   );
+}
+
+function isTerminalFeedMessage(entry: ThreadFeedEntry): boolean {
+  return entry.type === "message" && !isAsyncFeedMessage(entry.message);
 }
 
 function deriveThreadFeedRunFolds(
@@ -2207,10 +2209,7 @@ function zenAnswerMessageIds(
       awaitingReply = isSteerMessage(entry.message);
     } else if (reply !== null) {
       replies.push({ message: reply, index });
-      const isAsync =
-        reply.projectedItem?.item.type === "assistant_message" &&
-        reply.projectedItem.item.delivery === "async";
-      if (!isAsync) {
+      if (!isAsyncFeedMessage(reply)) {
         lastReplyByResponse.set(reply.runId ?? `runless:${userMessages}`, reply.id);
         if (awaitingReply) {
           candidate = reply.id;
