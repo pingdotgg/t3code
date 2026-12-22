@@ -11,7 +11,6 @@ import {
   THREAD_SEARCH_SETTLE_MS,
   visibleThreadSearch,
   type EnvironmentThreadSearchMatch,
-  type SettledThreadSearch,
   type ThreadSearchResultsState,
   type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -150,29 +149,29 @@ export function useThreadSearch(
     scopedEnvironmentIds.length > 0 &&
     (searchesMessages ||
       (anyOlderSettled && scope.excludeSettled !== true && normalizedQuery.length >= 2));
-  const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
-  const searchKeyOf = (searchQuery: string) =>
-    makeThreadSearchKey(environmentIds, searchQuery, scope);
-  const searchKey = settledQuery === null ? null : searchKeyOf(settledQuery);
+  const searchKey =
+    canSearch && normalizedQuery === debouncedQuery
+      ? makeThreadSearchKey(environmentIds, normalizedQuery, scope)
+      : null;
   const result = useAtomValue(
     searchKey === null ? EMPTY_THREAD_SEARCH_ATOM : threadSearch.results(searchKey),
   );
-  const failed = settledQuery !== null && !result.isLoading && result.failed;
+  const failed = searchKey !== null && !result.isLoading && result.failed;
   // What fast environments returned shows without waiting for a slow one;
   // callers keep shown rows in place with `nextShownOrder`.
   const ready =
-    settledQuery !== null &&
-    (!result.isLoading || result.matches.length > 0 || result.rows.length > 0)
-      ? { query: settledQuery, matches: result.matches }
+    searchKey !== null && (!result.isLoading || result.matches.length > 0 || result.rows.length > 0)
+      ? { key: searchKey, query: normalizedQuery, matches: result.matches }
       : null;
-  // Kept from earlier renders: React's pattern for information from previous renders.
-  const [previous, setPrevious] = useState<SettledThreadSearch | null>(null);
-  if (ready !== null && previous?.matches !== ready.matches) setPrevious(ready);
+  const [previous, setPrevious] = useState<typeof ready>(null);
+  if (ready !== null && (previous?.key !== ready.key || previous.matches !== ready.matches)) {
+    setPrevious(ready);
+  }
   const visible = canSearch
     ? visibleThreadSearch(normalizedQuery, ready, previous)
     : { query: "", matches: EMPTY_THREAD_SEARCH_MATCHES };
-  // The shown results' rows stay mounted until newer results replace them.
-  const shownKey = visible.query === "" ? null : searchKeyOf(visible.query);
+  // Retained matches need the rows mounted by their original scope, even for the same query.
+  const shownKey = visible.query === "" ? null : ((ready ?? previous)?.key ?? null);
   const [mountedKey, setMountedKey] = useState<string | null>(null);
   // Rows reach callers' shells only once mounted, so the search stays pending until then.
   const isPending =
