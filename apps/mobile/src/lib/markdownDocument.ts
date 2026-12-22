@@ -18,7 +18,7 @@ import {
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { markdownWithWideListItems } from "@t3tools/shared/markdownWideListItems";
-import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
+import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
@@ -613,7 +613,8 @@ function transformNativeMarkdown(
         const edit = {
           start: start + index,
           end: start + index + path.length,
-          content: `[${escaped}](<${escaped}>)`,
+          // A path in prose holds no escapes: `%20` in it is part of the file's name.
+          content: `[${escaped}](<${escaped.replaceAll("%", "%25")}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);
@@ -851,8 +852,6 @@ export function markdownWithFileEmbeds(
   visit(root);
   return { markdown: applyMarkdownEdits(markdown, edits), fileHrefs };
 }
-
-const DIRECTION_MARK = { ltr: "‎", rtl: "‏" } as const;
 
 // Like web, an inline formula only counts when the prose around it gives no direction.
 function proseText(node: MarkdownNode, skipMath: boolean): string {
