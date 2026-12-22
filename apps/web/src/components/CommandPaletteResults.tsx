@@ -118,6 +118,7 @@ function commandPaletteRowsAreEqual(previous: CommandPaletteRow, next: CommandPa
 interface CommandPaletteVirtualizedResultsProps extends Omit<CommandPaletteResultsProps, "groups"> {
   rows: ReadonlyArray<CommandPaletteRow>;
   listRef: RefObject<LegendListRef | null>;
+  onHoverItem?: (value: string) => void;
 }
 
 /** Pass flat items with virtualized to Command, scroll highlights via listRef, and handle Enter for
@@ -126,6 +127,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
   const { listRef } = props;
   // The palette rebuilds its handler every render; a stable one keeps rows from re-rendering.
   const onExecuteItem = useStableCallback(props.onExecuteItem);
+  const onHoverItem = useStableCallback((value: string) => props.onHoverItem?.(value));
   const [scrollFade, setScrollFade] = useState({ top: false, bottom: false });
   const updateScrollFade = () => {
     const metrics = listRef.current?.getState();
@@ -173,6 +175,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
               isActive={props.highlightedItemValue === row.item.value}
               isPending={props.pendingItemValue === row.item.value}
               onExecuteItem={onExecuteItem}
+              onHoverItem={onHoverItem}
             />
           )
         }
@@ -209,15 +212,32 @@ function ThreadRowContext({
     { key: "environment", label: item.threadSearch.environmentLabel },
   ].flatMap(({ key, label }) => (label && label !== item.matchHint?.text ? [{ key, label }] : []));
   return parts.length > 0 ? (
-    <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
+    <span className="flex max-w-[45%] shrink-0 gap-1 overflow-hidden text-muted-foreground/70 text-xs">
       {parts.map(({ key, label }, index) => (
         <Fragment key={key}>
-          {index > 0 ? " · " : null}
-          <bdi dir={textDirection(label)}>{label}</bdi>
+          {index > 0 ? <span>·</span> : null}
+          {/* The environment shrinks first, so the project name stays readable. */}
+          <bdi
+            className={cn("truncate", index === 0 && "max-w-full shrink-0")}
+            dir={textDirection(label)}
+          >
+            {label}
+          </bdi>
         </Fragment>
       ))}
     </span>
   ) : null;
+}
+
+function PrefixedTitle({ prefix, name }: { prefix: string; name: string }) {
+  return (
+    <span className="flex min-w-0" dir={textDirection(prefix)}>
+      <span className="max-w-full shrink-0 truncate whitespace-pre">{prefix}</span>
+      <bdi className="truncate" dir={textDirection(name)}>
+        {name}
+      </bdi>
+    </span>
+  );
 }
 
 function CommandPaletteResultContent({
@@ -252,14 +272,23 @@ function CommandPaletteResultContent({
       title={
         <>
           {item.titleLeadingContent}
-          <span
-            className="truncate"
-            dir={typeof title === "string" ? textDirection(title) : undefined}
-          >
-            {title}
-          </span>
+          {typeof title === "string" && item.titlePrefix ? (
+            <PrefixedTitle prefix={item.titlePrefix} name={title.slice(item.titlePrefix.length)} />
+          ) : (
+            <span
+              className="truncate"
+              dir={typeof title === "string" ? textDirection(title) : undefined}
+            >
+              {title}
+            </span>
+          )}
           {inlineDescription ? (
-            <span className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
+            <span
+              className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs"
+              dir={
+                typeof inlineDescription === "string" ? textDirection(inlineDescription) : undefined
+              }
+            >
               {inlineDescription}
             </span>
           ) : null}
@@ -290,6 +319,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
   isPending?: boolean;
   keybindings: ResolvedKeybindingsConfig;
   onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
+  onHoverItem?: (value: string) => void;
 }) {
   const shortcutLabel = props.item.shortcutCommand
     ? shortcutLabelForCommand(
@@ -317,6 +347,10 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
               (typeof props.item.title === "string" ? props.item.title : "Thread"),
           );
         }
+      }}
+      // Base UI reports no hover on the row it already highlights, which can differ from the active row.
+      onMouseMove={() => {
+        if (!props.isActive) props.onHoverItem?.(props.item.value);
       }}
       onMouseDown={(event) => {
         event.preventDefault();
