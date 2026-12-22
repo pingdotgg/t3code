@@ -11,6 +11,7 @@ import {
   McpServerName,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderMcpSignInError,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -230,6 +231,7 @@ const withHarness = <A, E>(
     readonly unrouted?: boolean;
     /** The provider can't connect a server again in its live session. */
     readonly noReconnect?: boolean;
+    readonly sourceReconnectFails?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
     readonly secondServerUrl?: string;
@@ -265,7 +267,15 @@ const withHarness = <A, E>(
       ? {}
       : {
           reconnect: ({ providerThread, server }) =>
-            Effect.sync(() => void calls.reconnected.push([providerThread.id, server])),
+            Effect.gen(function* () {
+              calls.reconnected.push([providerThread.id, server]);
+              if (options.sourceReconnectFails && providerThread.id === providerThreadId) {
+                return yield* new ProviderMcpSignInError({
+                  server,
+                  detail: "Source reconnect failed",
+                });
+              }
+            }),
         }),
   };
   const layerDb = SqlitePersistence.layerMemory;
@@ -532,14 +542,15 @@ it.effect("checks the server against current settings, and spares a session alre
 
 it.effect("one gateway sign-in reconnects other waiting threads only at the same address", () =>
   Effect.gen(function* () {
-    for (const [same, routed] of [
-      [true, true],
-      [false, true],
-      [true, false],
-    ] as const) {
+    for (const { same, routed, sourceReconnectFails = false } of [
+      { same: true, routed: true },
+      { same: true, routed: true, sourceReconnectFails: true },
+      { same: false, routed: true },
+      { same: true, routed: false },
+    ]) {
       const secondServerUrl = same ? "https://logs.example/mcp" : "https://other.example/mcp";
       yield* withHarness(
-        { enabled: true, routed, secondServerUrl },
+        { enabled: true, routed, secondServerUrl, sourceReconnectFails },
         ({ service, calls, sessions }) =>
           Effect.gen(function* () {
             const other = {
@@ -553,7 +564,14 @@ it.effect("one gateway sign-in reconnects other waiting threads only at the same
               });
             }
             yield* service.start(input);
-            yield* service.complete({ ...input, callbackUrl });
+            const result = yield* service.complete({ ...input, callbackUrl }).pipe(Effect.result);
+            if (sourceReconnectFails) {
+              if (result._tag !== "Failure")
+                return assert.fail("Expected source reconnect to fail");
+              assert.strictEqual(result.failure.detail, "Source reconnect failed");
+            } else {
+              assert.strictEqual(result._tag, "Success");
+            }
             assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
             assert.equal(calls.released(), routed ? 0 : 1);
             assert.deepStrictEqual(

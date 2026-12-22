@@ -469,8 +469,10 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
         yield* signedIn(input.server, input);
-        yield* connectSignedIn(input);
+        // The grant is shared even if this thread cannot reconnect.
+        const source = yield* connectSignedIn(input).pipe(Effect.result);
         yield* connectWaitingThreads(target.server, input);
+        yield* Effect.fromResult(source);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
