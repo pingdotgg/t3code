@@ -3363,6 +3363,24 @@
     ]
   ],
   "5906e2d9c2a37c35": ["”", ["name"], "” överskrider gränsen på ", ["size"], " för bilagor."],
+  "2aabcddd7a2b2a6b": [
+    "”",
+    ["name"],
+    "” överskrider gränsen på ",
+    ["limit"],
+    " MB för bilagor via T3 Connect. Anslut via LAN eller Tailscale för att bifoga filer på upp till ",
+    ["directLimit"],
+    " GB."
+  ],
+  "41bbc658cf19dbe0": [
+    "”",
+    ["name"],
+    "” överskrider gränsen på ",
+    ["limit"],
+    " MB för bilagor på den här anslutningen. Anslut via LAN eller Tailscale för att bifoga filer på upp till ",
+    ["directLimit"],
+    " GB."
+  ],
   "b4761d662bed1fc9": "Det går inte att forka från det senaste svaret.",
   "7a852a806bf97a90": "Kunde inte nå den miljön via T3 Connect med det här kontot.",
   "2cab5cc58b8bf952": "Versionerna av enhetsverktygen har inte kontrollerats.",
@@ -3764,6 +3782,7 @@
   "0a85b907cb9dc873": "Klar",
   "7648cd8201317d85": "Misslyckades",
   "cfc3f175863ddf0f": "Stoppad",
+  "24d9cbd49d4a3685": "Anslutningen bröts innan det här blev klart.",
   "914c456caa0095e0": ["Läser in plugins för ", ["provider"]],
   "51922e4821d3a5fd": ["Startar MCP-servrar för ", ["provider"]],
   "c357fbf49a743a2a": ["Läser in hooks för ", ["provider"]],
@@ -7516,6 +7535,9 @@
   "afdcf9a76edcdcff": [["additions"], " tillägg, ", ["deletions"], " borttagningar"],
   "d3d4906c67de01ee": "Utforskaren",
   "3a046338454e5d36": "Filer",
+  "9e0d01a5e08c6f0a": "Den här raden är för lång för skärmläsare. Inaktivera radbrytning för att läsa den.",
+  "7e23a7462deca63c": "Borttagen",
+  "9aea542ec6a53fc9": "Tillagd",
   "d59edc0d2a9000c6": [
     "localhost:",
     ["port"],
@@ -9032,6 +9054,16 @@
       }
     ]
   ],
+  "09f1f528b665c4e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["[blob: ", ["count"], " byte]"],
+        "other": ["[blob: ", ["count"], " byte]"]
+      }
+    ]
+  ],
   "2bee8f4618e777e8": "Tillbaka till arkivet",
   "f22992613247c387": "Överordnad mapp",
   "ab55ccd558b789f0": "Arkivets innehåll",
@@ -9152,6 +9184,7 @@
   "e274c08be3f8a92b": "Det gick inte att läsa in ljudet.",
   "ae5369a4ed8ad286": "Läser in fil",
   "af71994c57434a0f": "Skrivskyddad anslutning. Osparade ändringar behålls tills skrivåtkomsten är tillbaka.",
+  "d5de5d0e774f5a2d": "Filen ändrades på disken medan du redigerade. Om du sparar ersätts den ändringen.",
   "9e2ee18abaf3ec2a": [
     [
       "count",
@@ -9476,6 +9509,7 @@
   "920a5aff23fb3601": "Det gick inte att uppdatera det här ärendet",
   "3ae8121f7b01bef0": "Ärendets titel",
   "ab72d114d0d156a9": "Spara",
+  "9edae25b702b79af": "Läs in filen och släng mina ändringar",
   "133d7c7d7e275e56": "Redigera titel",
   "43fd78982dfdb01f": "Beskrivning",
   "5409427d66947407": "Redigera beskrivning",
@@ -13756,6 +13790,7 @@
   "f1d6eafab620f7a8": "nytt 1password valv op cli konto",
   "bdf0ae3b21ae39bf": "återställ öppna igen borttagen historik projekt",
   "1aec9d55bdf6d402": "Filen innehåller inga teman.",
+  "824b47498a6fd7e9": "inte en temafil",
   "072c44b1534e2f1d": "Mest nedladdade",
   "dc494c6688b58d18": "Högst betyg",
   "c1b811c0d252c23e": "Nyaste",
@@ -14431,7 +14466,7 @@
   "79cca4d998390db3": "Kunde inte inaktivera Tailscale HTTPS",
   "40c0719e5564bdfa": "Det gick inte att inaktivera Tailscale HTTPS.",
   "8eb707d9834e4ba3": ["Nås på ", ["url"]],
-  "e296d3b314d1ec4c": "Begränsad till den här datorn.",
+  "f81210ecb91f54fd": "Endast den här datorn kan ansluta, samt dina egna enheter när T3 Connect är på.",
   "ceb45e2895196b36": ["Exponerad på alla gränssnitt. Parkopplingslänkar använder ", ["host"], "."],
   "366db3049be070cc": "Exponerad på alla gränssnitt.",
   "dffd08e29de91e54": "Konfiguration krävs",
@@ -14775,7 +14810,7 @@
   "612cd1682e2c6ea7": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns T3-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "1740c3938dd7faa9": "Hur många överhoppade körningar varje arbetsflöde behåller i sin historik. Äldre överhoppade körningar tas bort; körningar som gjorde något behålls alltid.",
   "a8db80235fa5f820": "Återställ antal sparade överhoppade körningar till standard",
-  "4674823505f89562": "Agenter når HTTP MCP-servrar via T3 Code, som loggar in på dem och håller inloggningen borta från agentens konfiguration. Servrar som är inloggade någon annanstans loggar in här igen. Öppna trådar byter när deras agent startar om.",
+  "26cd67453faa971d": "T3 Code hanterar inloggning på MCP-servrar via HTTP. Om du loggade in någon annanstans loggar du in igen här. När T3 Code känner till verktygen startar Claude kommandoservrar vid första användningen. Om en server ska starta vid varje session väljer du Inställningar → Verktyg. Ändringarna gäller när agenten startas om.",
   "a4a8bca881ee2460": [
     "Låt enhetspanelen hyra simulatorer och emulatorer från din egen ",
     ["simlock"],
@@ -15549,6 +15584,8 @@
   "cc1a9b02fe13c9a9": "Körs på den här datorn. T3 Code har kvar inloggningen.",
   "4fb23f60717d69d3": "Okrypterad HTTP",
   "507dc2d8e54de112": "Okrypterad HTTP till en annan dator; T3 Code skickar ingen inloggning dit. T3 Code har kvar inloggningen.",
+  "500ee9f256ddaf2f": "Certifikatet är inte betrott",
+  "75bda118b81be0be": "T3 Code kunde inte verifiera MCP-serverns TLS-certifikat när inloggningsalternativen kontrollerades. Om du använder en privat certifikatutfärdare anger du sökvägen till dess PEM-fil i NODE_EXTRA_CA_CERTS och startar om T3 Code-servern.",
   "eb18941d08cbd941": "Nåddes inte",
   "56f2dbd498ad43c7": "Kunde inte nå den för att kontrollera inloggning.",
   "6e26e63dc5feafca": "Använder rubriker",
@@ -15557,6 +15594,7 @@
   "599789f783e8fee1": "Ingen inloggning",
   "c81395b5770debd2": "Behöver ingen inloggning. Alla agenter i det här projektet får den.",
   "9eac33b5dfe37339": "Behöver ingen inloggning. Alla agenter får den.",
+  "ad480c858a398334": "Körs på den här datorn.",
   "df44fd2648fe2216": "Körs på den här datorn; agenter startar den själva.",
   "9707bea3eb79cb1a": "Okrypterad HTTP till en annan dator; T3 Code skickar ingen inloggning dit.",
   "87f474254f5564fe": "Avstängd i inställningarna.",
@@ -15625,10 +15663,12 @@
   "03266c0790a8be16": ["Inloggad på ", ["server"]],
   "7f29049c25857579": ["Utloggad från ", ["server"]],
   "f0636125267e255b": ["Kunde inte logga ut från ", ["server"]],
+  "5becedb2e595692c": ["Kunde inte ändra hur ", ["server"], " startar"],
   "bb4215a8be122d02": ["Det gick inte att slå på ", ["server"], " igen"],
   "e63d54d19bfab6c5": [["server"], " togs bort"],
   "50c4ca8304c74866": ["Det gick inte att ta bort ", ["server"]],
   "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "737cf82c622fa96f": "Starta med varje Claude-session",
   "7acaee18e3a7470e": ["Inloggning krävs för ", ["provider"]],
   "30a9a76e5bc07697": ["Kunde inte starta i ", ["provider"]],
   "8459848bb2b3b3ec": "Kontrollerar dina MCP-servrar …",
@@ -17828,7 +17868,7 @@
   "28ad2a593c155fd9": "Accenttext",
   "93c2ccb847f8cbe9": "Sidofältstext",
   "8d7d4c2cb1e435e6": ["Försöker igen med leverantören (", ["progress"], ")"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
@@ -17838,7 +17878,7 @@
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
@@ -17848,7 +17888,7 @@
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
@@ -17859,6 +17899,8 @@
     ]
   ],
   "aa136a6a72e0aa8b": ["Nya försök med leverantören stoppades (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Försöker igen om ", ["delay"], " ms."],
+  "6a566abbb26c0730": ["Försöker igen om ", ["delay"], " s."],
   "087a8b438583ce99": "Tänker",
   "506b8c7398c3eba8": "Kommando",
   "3e46100a6e6ab6cf": "Filändring",
@@ -18208,15 +18250,29 @@
   "e5c53813e256fccc": "i dag",
   "9775810a912ece0a": ["för ", ["days"], " d sedan"],
   "71d97f138542bbf4": [["field"], " krävs på ", ["target"], "."],
+  "49a7a4ee4cebf518": "Modellmappningar får inte bilda en cykel.",
   "e54f751c41b4342b": "Använd icke-negativa tal för priser.",
+  "479fd7841e2bcf7c": [["field"], " krävs."],
   "2ffd304d8c1d42b1": "Ange ett modell-id.",
   "851047236f2ca6d3": "Modellen har redan en rad. Redigera dess priser där.",
   "bb2db27d3ed868e3": "Mappa till en annan modell.",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " mappar den här modellen. Ta bort den från ”Tillämpa på” eller rensa dess mappning först."
-  ],
   "ffcc98184d347eb2": ["Modellmappningar får inte bilda en cykel på ", ["target"], "."],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " mappar den här modellen. Ta bort den från ”Tillämpa på” eller rensa dess mappning först."
+        ],
+        "other": [
+          ["target"],
+          " mappar den här modellen. Ta bort dem från ”Tillämpa på” eller rensa deras mappningar först."
+        ]
+      }
+    ]
+  ],
   "73aa44f35aa128cb": "Insikt",
   "2336aeedb9bb9c14": "Obs",
   "721ed4a6fdc2fd3a": "Tips",

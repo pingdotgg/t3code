@@ -4031,6 +4031,24 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' przekracza limit załącznika ", ["size"], "."],
+  "2aabcddd7a2b2a6b": [
+    "'",
+    ["name"],
+    "' przekracza limit załącznika ",
+    ["limit"],
+    " MB przez T3 Connect. Połącz się przez LAN lub Tailscale, aby załączać pliki do ",
+    ["directLimit"],
+    " GB."
+  ],
+  "41bbc658cf19dbe0": [
+    "'",
+    ["name"],
+    "' przekracza limit załącznika ",
+    ["limit"],
+    " MB dla tego połączenia. Połącz się przez LAN lub Tailscale, aby załączać pliki do ",
+    ["directLimit"],
+    " GB."
+  ],
   "b4761d662bed1fc9": "Nie można utworzyć forka z ostatniej odpowiedzi.",
   "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez T3 Connect z tego konta.",
   "2cab5cc58b8bf952": "Wersje narzędzi urządzenia nie zostały sprawdzone.",
@@ -4462,6 +4480,7 @@
   "0a85b907cb9dc873": "Gotowe",
   "7648cd8201317d85": "Niepowodzenie",
   "cfc3f175863ddf0f": "Zatrzymano",
+  "24d9cbd49d4a3685": "Połączenie zerwało się, zanim to się zakończyło.",
   "914c456caa0095e0": ["Ładowanie wtyczek ", ["provider"]],
   "51922e4821d3a5fd": ["Uruchamianie serwerów MCP ", ["provider"]],
   "c357fbf49a743a2a": ["Ładowanie hooków ", ["provider"]],
@@ -8316,6 +8335,9 @@
   "afdcf9a76edcdcff": [["additions"], " dodanych, ", ["deletions"], " usuniętych"],
   "d3d4906c67de01ee": "Eksplorator plików",
   "3a046338454e5d36": "Pliki",
+  "9e0d01a5e08c6f0a": "Ten wiersz jest zbyt długi dla czytników ekranu. Wyłącz zawijanie wierszy, aby go przeczytać.",
+  "7e23a7462deca63c": "Usunięte",
+  "9aea542ec6a53fc9": "Dodane",
   "d59edc0d2a9000c6": [
     "localhost:",
     ["port"],
@@ -9858,6 +9880,18 @@
       }
     ]
   ],
+  "09f1f528b665c4e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["[blob: ", ["count"], " bajt]"],
+        "few": ["[blob: ", ["count"], " bajty]"],
+        "many": ["[blob: ", ["count"], " bajtów]"],
+        "other": ["[blob: ", ["count"], " bajta]"]
+      }
+    ]
+  ],
   "2bee8f4618e777e8": "Powrót do archiwum",
   "f22992613247c387": "Folder nadrzędny",
   "ab55ccd558b789f0": "Zawartość archiwum",
@@ -9984,6 +10018,7 @@
   "e274c08be3f8a92b": "Nie udało się wczytać pliku audio.",
   "ae5369a4ed8ad286": "Wczytywanie pliku",
   "af71994c57434a0f": "Połączenie tylko do odczytu. Niezapisane edycje są przechowywane do czasu powrotu dostępu do zapisu.",
+  "d5de5d0e774f5a2d": "Plik zmienił się na dysku podczas edycji. Zapisanie nadpisze tę zmianę.",
   "9e2ee18abaf3ec2a": [
     [
       "count",
@@ -10330,6 +10365,7 @@
   "920a5aff23fb3601": "Nie udało się odświeżyć tego zgłoszenia",
   "3ae8121f7b01bef0": "Tytuł zgłoszenia",
   "ab72d114d0d156a9": "Zapisz",
+  "9edae25b702b79af": "Wczytaj plik i porzuć moje zmiany",
   "133d7c7d7e275e56": "Edytuj tytuł",
   "43fd78982dfdb01f": "Opis",
   "5409427d66947407": "Edytuj opis",
@@ -14979,6 +15015,7 @@
   "f1d6eafab620f7a8": "nowy 1password sejf op cli konto",
   "bdf0ae3b21ae39bf": "przywróć otwórz ponownie usunięte historia projekty",
   "1aec9d55bdf6d402": "Plik nie zawiera motywów.",
+  "824b47498a6fd7e9": "to nie plik motywu",
   "072c44b1534e2f1d": "Najczęściej pobierane",
   "dc494c6688b58d18": "Najwyżej oceniane",
   "c1b811c0d252c23e": "Najnowsze",
@@ -15719,7 +15756,7 @@
   "79cca4d998390db3": "Nie udało się wyłączyć Tailscale HTTPS",
   "40c0719e5564bdfa": "Nie udało się wyłączyć Tailscale HTTPS.",
   "8eb707d9834e4ba3": ["Osiągalne pod ", ["url"]],
-  "e296d3b314d1ec4c": "Ograniczone do tego komputera.",
+  "f81210ecb91f54fd": "Połączyć może się tylko ten komputer, a także Twoje własne urządzenia, gdy T3 Connect jest włączone.",
   "ceb45e2895196b36": [
     "Udostępnione na wszystkich interfejsach. Linki parowania używają ",
     ["host"],
@@ -16070,7 +16107,7 @@
   "612cd1682e2c6ea7": "Uruchamiaj wieloetapowe przepływy pracy z plików w folderze workflows w katalogu domowym T3 tego serwera. Otwieraj je z palety poleceń. Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie.",
   "1740c3938dd7faa9": "Ile pominiętych uruchomień każdy workflow przechowuje w swojej historii. Starsze pominięte uruchomienia są usuwane, a uruchomienia, które coś zrobiły, są zawsze przechowywane.",
   "a8db80235fa5f820": "Przywróć domyślną liczbę przechowywanych pominiętych uruchomień",
-  "4674823505f89562": "Agenci łączą się z serwerami HTTP MCP przez T3 Code, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
+  "26cd67453faa971d": "T3 Code obsługuje logowanie do serwerów MCP przez HTTP. Jeśli logujesz się gdzie indziej, zaloguj się ponownie tutaj. Gdy T3 Code pozna narzędzia, Claude uruchomi serwery poleceń przy pierwszym użyciu. Aby uruchamiać serwer w każdej sesji, wybierz Ustawienia → Narzędzia. Zmiany zaczną obowiązywać po ponownym uruchomieniu agenta.",
   "a4a8bca881ee2460": [
     "Pozwól panelowi urządzeń dzierżawić symulatory i emulatory z Twojej własnej puli ",
     ["simlock"],
@@ -16845,6 +16882,8 @@
   "cc1a9b02fe13c9a9": "Działa na tym komputerze. T3 Code nadal przechowuje logowanie.",
   "4fb23f60717d69d3": "Zwykłe HTTP",
   "507dc2d8e54de112": "Nieszyfrowane HTTP do innego komputera; T3 Code nie wyśle tam logowania. T3 Code nadal przechowuje logowanie.",
+  "500ee9f256ddaf2f": "Niezaufany certyfikat",
+  "75bda118b81be0be": "Podczas sprawdzania opcji logowania T3 Code nie mógł zweryfikować certyfikatu TLS serwera MCP. Jeśli korzystasz z prywatnego urzędu certyfikacji, ustaw NODE_EXTRA_CA_CERTS na ścieżkę do jego pliku PEM i uruchom ponownie serwer T3 Code.",
   "eb18941d08cbd941": "Nieosiągalny",
   "56f2dbd498ad43c7": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
   "6e26e63dc5feafca": "Używa nagłówków",
@@ -16853,6 +16892,7 @@
   "599789f783e8fee1": "Bez logowania",
   "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje.",
   "9eac33b5dfe37339": "Nie wymaga logowania. Każdy agent go dostaje.",
+  "ad480c858a398334": "Działa na tym komputerze.",
   "df44fd2648fe2216": "Działa na tym komputerze; agenci uruchamiają go sami.",
   "9707bea3eb79cb1a": "Nieszyfrowane HTTP do innego komputera; T3 Code nie wyśle tam logowania.",
   "87f474254f5564fe": "Wyłączony w ustawieniach.",
@@ -16921,10 +16961,12 @@
   "03266c0790a8be16": ["Zalogowano do ", ["server"]],
   "7f29049c25857579": ["Wylogowano z ", ["server"]],
   "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
+  "5becedb2e595692c": ["Nie udało się zmienić sposobu uruchamiania ", ["server"]],
   "bb4215a8be122d02": ["Nie udało się ponownie włączyć ", ["server"]],
   "e63d54d19bfab6c5": ["Usunięto ", ["server"]],
   "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
   "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "737cf82c622fa96f": "Uruchamiaj z każdą sesją Claude",
   "7acaee18e3a7470e": ["Wymagane logowanie w ", ["provider"]],
   "30a9a76e5bc07697": ["Nie udało się uruchomić w ", ["provider"]],
   "8459848bb2b3b3ec": "Sprawdzanie serwerów MCP…",
@@ -19385,7 +19427,7 @@
   "28ad2a593c155fd9": "Tekst akcentu",
   "93c2ccb847f8cbe9": "Tekst paska bocznego",
   "8d7d4c2cb1e435e6": ["Ponawianie dostawcy (", ["progress"], ")"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
@@ -19397,7 +19439,7 @@
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
@@ -19409,7 +19451,7 @@
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
@@ -19422,6 +19464,8 @@
     ]
   ],
   "aa136a6a72e0aa8b": ["Zatrzymano ponawianie dostawcy (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Ponawianie za ", ["delay"], "ms."],
+  "6a566abbb26c0730": ["Ponawianie za ", ["delay"], "s."],
   "087a8b438583ce99": "Myślenie",
   "506b8c7398c3eba8": "Polecenie",
   "3e46100a6e6ab6cf": "Zmiana pliku",
@@ -19805,15 +19849,37 @@
   "e5c53813e256fccc": "dziś",
   "9775810a912ece0a": [["days"], " dni temu"],
   "71d97f138542bbf4": [["field"], " jest wymagane na ", ["target"], "."],
+  "49a7a4ee4cebf518": "Mapowania modeli nie mogą tworzyć cyklu.",
   "e54f751c41b4342b": "Używaj liczb nieujemnych dla cen.",
+  "479fd7841e2bcf7c": [["field"], " jest wymagane."],
   "2ffd304d8c1d42b1": "Podaj identyfikator modelu.",
   "851047236f2ca6d3": "Ten model ma już wiersz. Edytuj jego ceny tam.",
   "bb2db27d3ed868e3": "Mapuj na inny model.",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " mapuje ten model. Najpierw usuń go z „Zastosuj do” lub wyczyść jego mapowanie."
-  ],
   "ffcc98184d347eb2": ["Mapowania modeli nie mogą tworzyć cyklu na ", ["target"], "."],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " mapuje ten model. Najpierw usuń go z „Zastosuj do” lub wyczyść jego mapowanie."
+        ],
+        "few": [
+          ["target"],
+          " mapują ten model. Najpierw usuń je z „Zastosuj do” lub wyczyść ich mapowania."
+        ],
+        "many": [
+          ["target"],
+          " mapują ten model. Najpierw usuń je z „Zastosuj do” lub wyczyść ich mapowania."
+        ],
+        "other": [
+          ["target"],
+          " mapują ten model. Najpierw usuń je z „Zastosuj do” lub wyczyść ich mapowania."
+        ]
+      }
+    ]
+  ],
   "73aa44f35aa128cb": "Spostrzeżenie",
   "2336aeedb9bb9c14": "Uwaga",
   "721ed4a6fdc2fd3a": "Porada",
