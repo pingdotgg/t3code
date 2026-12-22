@@ -326,7 +326,7 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const session = yield* SubscriptionRef.get(supervisor.session);
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-  if (Option.isNone(session) || Option.isNone(prepared)) return;
+  if (Option.isNone(session) || Option.isNone(prepared) || !unheld()) return;
   const config = yield* Effect.option(session.value.initialConfig);
   // A server that does not page snapshots would answer with the whole thread.
   if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
@@ -2114,6 +2114,7 @@ const make = Effect.gen(function* () {
         Stream.filter((entries) => !entries.has(ref.environmentId)),
       );
       // Waits for a connection and for opening threads, and starts over if either interrupts it.
+      // Rows loaded over HTTP can report a finished thread before the socket is ready.
       const saveWhenClear = Effect.map(EnvironmentSupervisor.EnvironmentSupervisor, ({ session }) =>
         Stream.zipLatestWith(
           SubscriptionRef.changes(session),

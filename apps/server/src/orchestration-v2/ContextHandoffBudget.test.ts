@@ -654,12 +654,38 @@ describe("handoff delivery", () => {
           durable.delivery?.itemIds,
           messages.map((item) => item.itemId),
         );
-        assert.deepEqual(durable.delivery?.omittedItemIds, [
-          omittedBeforeDelivery,
-          oversized.itemId,
-        ]);
+        assert.deepEqual(durable.history?.omittedItemIds, [omittedBeforeDelivery]);
+        assert.deepEqual(durable.delivery?.omittedItemIds, [oversized.itemId]);
         assert.deepEqual(decodeHandoff(durable).delivery, durable.delivery);
       }),
+  );
+
+  it.effect("stores each omitted item ID once per handoff record", () =>
+    Effect.gen(function* () {
+      const omitted = TurnItemId.make("item:omitted-during-preparation");
+      const stored: Array<string> = [];
+      const result = yield* deliverContextHandoffs({
+        handoffs: [
+          {
+            ...handoff,
+            history: { ...handoff.history!, omittedItems: 1, omittedItemIds: [omitted] },
+          },
+        ],
+        providerThread,
+        budget: 16_000,
+        alreadyDeliveredItemIds: new Set(),
+        persist: (value) =>
+          encodeJson(value).pipe(
+            Effect.orDie,
+            Effect.map((json) => {
+              stored.push(json);
+            }),
+          ),
+      });
+      yield* result.delivered;
+      assert.isNotEmpty(stored);
+      for (const json of stored) assert.isAtMost(json.split(omitted).length - 1, 1);
+    }),
   );
 
   const deliveredIds = (history: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
