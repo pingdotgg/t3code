@@ -1181,6 +1181,26 @@ const make = Effect.gen(function* () {
     return contents;
   });
 
+  const hasPendingInlineSecrets = (settings: ServerSettings) => {
+    let found = false;
+    mapSettingsSecrets(settings, (secret) => {
+      if (secret.kind === "field" && !secret.redacted && secret.value.length > 0) found = true;
+      return secret;
+    });
+    return found;
+  };
+
+  const readStoredMcpSecretNames = Effect.fn("serverSettings.readStoredMcpSecretNames")(function* (
+    settings: ServerSettings,
+  ) {
+    const stored = new Set<string>();
+    for (const secretName of mcpServerSecretNames(settings)) {
+      const value = yield* secretStore.get(secretName).pipe(Effect.option);
+      if (Option.isNone(value) || Option.isSome(value.value)) stored.add(secretName);
+    }
+    return stored;
+  });
+
   const moveInlineSettingsSecrets = Effect.fn("serverSettings.moveInlineSettingsSecrets")(
     function* (settings: ServerSettings) {
       const pending: SettingsSecret[] = [];
@@ -1213,11 +1233,7 @@ const make = Effect.gen(function* () {
       // MCP values written into the file stay as written: T3 Code never rewrites a value it was given.
       // A redacted value with nothing stored (a server renamed by hand) shows as empty, so the
       // file stops claiming a secret the server can't send. A failed read counts as stored.
-      const stored = new Set<string>();
-      for (const secretName of mcpServerSecretNames(withMoved)) {
-        const value = yield* secretStore.get(secretName).pipe(Effect.option);
-        if (Option.isNone(value) || Option.isSome(value.value)) stored.add(secretName);
-      }
+      const stored = yield* readStoredMcpSecretNames(withMoved);
       const checked = forgetMissingMcpServerSecrets(withMoved, stored);
       if (checked.missing.length > 0) {
         yield* Effect.logWarning("MCP server secrets missing from the secret store", {
@@ -1330,6 +1346,26 @@ const make = Effect.gen(function* () {
     const folded = settingsFileTrusted
       ? foldLegacyProjectSettings(loaded, legacyProjectRows)
       : loaded;
+    const hasLegacySourceControlKeys =
+      settingsFileTrusted &&
+      (legacySourceControl.bitbucket !== undefined || legacySourceControl.github !== undefined);
+    // Keep the unlocked load read-only so migration secret writes run once under the lock.
+    if (!lockHeld) {
+      const hasMigrationCandidate =
+        settingsFileTrusted &&
+        (folded !== loaded ||
+          legacyProviders !== undefined ||
+          hasLegacySourceControlKeys ||
+          hasPendingInlineSecrets(folded) ||
+          forgetMissingMcpServerSecrets(folded, yield* readStoredMcpSecretNames(folded)).missing
+            .length > 0);
+      if (hasMigrationCandidate) {
+        return yield* withFileLock(() =>
+          retryOnSettingsFileChanged(loadSettingsFromDiskOnce(true)),
+        );
+      }
+      return { settings: folded, parseFailure, raw };
+    }
     // Remove retired keys only after copying secrets and writing the new file; failures retry on next load.
     const legacySecretsCopied = yield* Effect.forEach(
       settingsFileTrusted
@@ -1348,10 +1384,7 @@ const make = Effect.gen(function* () {
           ),
         ),
     ).pipe(Effect.map((copied) => copied.every(Boolean)));
-    const hasLegacySourceControl =
-      settingsFileTrusted &&
-      legacySecretsCopied &&
-      (legacySourceControl.bitbucket !== undefined || legacySourceControl.github !== undefined);
+    const hasLegacySourceControl = hasLegacySourceControlKeys && legacySecretsCopied;
     const sourceControlMigration = hasLegacySourceControl
       ? migrateLegacySourceControlSettings(folded, legacySourceControl)
       : { settings: folded, secretMoves: [] };
@@ -1363,11 +1396,6 @@ const make = Effect.gen(function* () {
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl
     ) {
-      if (!lockHeld) {
-        return yield* withFileLock(() =>
-          retryOnSettingsFileChanged(loadSettingsFromDiskOnce(true)),
-        );
-      }
       const written = yield* writeSettingsAtomically(migrated, raw);
       raw = Option.some(written);
       for (const move of sourceControlMigration.secretMoves) {
@@ -1377,16 +1405,16 @@ const make = Effect.gen(function* () {
     return { settings: migrated, parseFailure, raw };
   });
 
-  const loadSettingsFromDisk = retryOnSettingsFileChanged(loadSettingsFromDiskOnce(false));
+  const loadSettingsFromDisk = retryOnSettingsFileChanged(loadSettingsFromDiskOnce(false)).pipe(
+    Effect.map((loaded) => loaded.settings),
+  );
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
     capacity: 1,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   });
 
-  const getSettingsFromCache = Cache.get(settingsCache, cacheKey).pipe(
-    Effect.map((loaded) => loaded.settings),
-  );
+  const getSettingsFromCache = Cache.get(settingsCache, cacheKey);
   const reloadSettings = Cache.invalidate(settingsCache, cacheKey).pipe(
     Effect.andThen(Cache.get(settingsCache, cacheKey)),
   );
@@ -1688,9 +1716,12 @@ const make = Effect.gen(function* () {
       withFileLock(() =>
         retryOnSettingsFileChanged(
           Effect.gen(function* () {
-            const loaded = yield* loadSettingsFromDiskOnce(true);
-            yield* Cache.set(settingsCache, cacheKey, loaded);
-            const { settings: current, parseFailure, raw: expectedRaw } = loaded;
+            const {
+              settings: current,
+              parseFailure,
+              raw: expectedRaw,
+            } = yield* loadSettingsFromDiskOnce(true);
+            yield* Cache.set(settingsCache, cacheKey, current);
             if (Option.isSome(parseFailure)) {
               return yield* new ServerSettingsError({
                 settingsPath,
@@ -1764,11 +1795,7 @@ const make = Effect.gen(function* () {
                   yield* rollbackSecretChanges;
                   return yield* Effect.failCause(writeExit.cause);
                 }
-                yield* Cache.set(settingsCache, cacheKey, {
-                  settings: next,
-                  parseFailure: Option.none(),
-                  raw: Option.some(writeExit.value),
-                });
+                yield* Cache.set(settingsCache, cacheKey, next);
                 materialized = { source: next, value: toEffective(materializedExit.value) };
                 return materialized.value;
               }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),
@@ -1788,7 +1815,7 @@ const make = Effect.gen(function* () {
   // Changes carry secrets read under the lock, so a late consumer can't pair them with a later save.
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
     Effect.gen(function* () {
-      const { settings } = yield* reloadSettings;
+      const settings = yield* reloadSettings;
       const value = yield* getMaterializedSettings.pipe(
         Effect.catch((error) =>
           Effect.logWarning("failed to materialize settings secrets", {
