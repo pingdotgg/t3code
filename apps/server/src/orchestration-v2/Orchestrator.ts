@@ -90,6 +90,7 @@ import {
   type ProviderDriverKind,
   RunId,
   RUN_STOPPED_BY_USER_REASON,
+  RUN_STOPPED_TO_MOVE_REASON,
   RuntimeMode,
   RuntimeRequestId,
   ThreadLinkedPullRequest,
@@ -488,8 +489,20 @@ export const OrchestratorV2Error = Schema.Union([
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
+/** The turn items that are tool calls, whose end is a point a mid-turn move can stop at. */
+export const TOOL_CALL_ITEM_TYPES = [
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+  "subagent",
+] as const;
+
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
+  /** Auto's move `handoffId` stops the run: refused unless nothing would be lost by it. */
+  readonly forMove?: string;
 };
 type DispatchCommand =
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
@@ -6045,7 +6058,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
                   };
-          const { autoPlaced: _autoPlaced, ...pinned } = thread;
+          const { autoPlaced: _autoPlaced, handoff, ...unplaced } = thread;
+          // The user wants it here, so a move Auto has waiting is off.
+          const pinned =
+            handoff === undefined || (handoff.state === "pending" && handoff.autoPlaced === true)
+              ? unplaced
+              : { ...unplaced, handoff };
           const placed =
             command.autoPlaced === undefined
               ? thread
@@ -11931,6 +11949,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : `This thread's move is ${current}, not ${command.expected ?? "absent"}.`,
         );
       }
+      if (
+        (current === null || current === "failed") &&
+        command.handoff !== null &&
+        "autoPlaced" in command.handoff &&
+        command.handoff.autoPlaced === true &&
+        thread.autoPlaced !== true
+      ) {
+        return yield* reject("Auto machine selection no longer manages this thread.");
+      }
       const next = command.handoff?.state ?? null;
       // The user's own move takes the queue along; nothing queued starts while a move is on.
       if (
@@ -11943,6 +11970,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )
       ) {
         return yield* reject("A thread moves only while no turn runs or waits on it.");
+      }
+      // Decided under the lock a user's Stop takes too, so a Stop that came first wins.
+      if (
+        current === "pending" &&
+        command.handoff?.state === "departing" &&
+        command.handoff.autoPlaced === true &&
+        command.handoff.idle !== true
+      ) {
+        const stopped = latestExecutedRun(projection.runs);
+        const { turnItems } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["turnItems"], {
+            turnItemTypes: ["run_interrupt_request"],
+            turnItemRunIds: stopped === null ? [] : [stopped.id],
+            messageRoles: [],
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        if (
+          stopped?.status !== "interrupted" ||
+          !turnItems.some(
+            (item) =>
+              item.type === "run_interrupt_request" &&
+              item.status === "completed" &&
+              item.message === RUN_STOPPED_TO_MOVE_REASON,
+          )
+        ) {
+          return yield* reject("Auto did not stop this turn, so its agent does not go on.");
+        }
       }
       const now = yield* DateTime.now;
       if (command.acceptRequestId !== undefined) {
@@ -15447,9 +15505,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       event.type === "turn-item.updated" ? [event.payload] : [],
     );
     if (
-      pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request") ||
-      (yield* stopReachedRun(command, thread.id, run.id))
+      pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request")
     ) {
+      return;
+    }
+    if (yield* stopReachedRun(command, thread.id, run.id)) {
+      const { turnItems } = yield* projectionStore
+        .getThreadRecords(thread.id, ["turnItems"], {
+          turnItemTypes: ["run_interrupt_request"],
+          turnItemRunIds: [run.id],
+        })
+        .pipe(mapDispatchError(command));
+      const autoStop = turnItems.find(
+        (item) =>
+          item.type === "run_interrupt_request" && item.message === RUN_STOPPED_TO_MOVE_REASON,
+      );
+      if (autoStop?.type !== "run_interrupt_request") return;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "turn-item.updated",
+        threadId: thread.id,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...autoStop,
+          message: command.reason ?? RUN_STOPPED_BY_USER_REASON,
+          updatedAt: now,
+        },
+      });
       return;
     }
     yield* emit(
@@ -16022,11 +16109,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return;
   });
 
+  /** Tool calls and messages a mid-turn move must not cut off, whichever run they belong to. */
+  const requireRunFreeToMove = Effect.fn("Orchestrator.requireRunFreeToMove")(function* (
+    command: RunInterruptCommand,
+  ) {
+    const open = yield* loadProjectionForCommand(
+      command,
+      ["runs", "turnItems", "subagents", "providerThreads"],
+      {
+        turnItemTypes: [...TOOL_CALL_ITEM_TYPES, "user_message"],
+        turnItemStatuses: ["pending", "running", "waiting"],
+      },
+    );
+    const { turnItems: stops } = yield* loadProjectionForCommand(command, ["turnItems"], {
+      turnItemTypes: ["run_interrupt_request"],
+      turnItemRunIds: [command.runId],
+    });
+    const handoff = open.thread.handoff;
+    if (
+      handoff?.state !== "pending" ||
+      handoff.handoffId !== command.forMove ||
+      open.runs.find((run) => run.id === command.runId)?.status !== "running" ||
+      open.runs.some((run) => run.status === "queued") ||
+      open.turnItems.length > 0 ||
+      open.subagents.some((task) => isOrchestrationV2WorkActive(task.status)) ||
+      open.providerThreads.some((owner) => (owner.pendingBackgroundTasks ?? []).length > 0) ||
+      open.thread.autoPlaced !== true ||
+      stops.some((item) => item.status !== "cancelled")
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Run ${command.runId} has work a move would cut off.`,
+      });
+    }
+  });
+
   const dispatchRunInterrupt = Effect.fn("Orchestrator.dispatchRunInterrupt")(function* (
     command: RunInterruptCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
+    if (command.forMove !== undefined) yield* requireRunFreeToMove(command);
     const { turnItems } = yield* loadProjectionForCommand(command, ["turnItems"], {
       turnItemTypes: [
         "command_execution",

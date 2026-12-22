@@ -66,7 +66,10 @@ import { environmentShell } from "./state/shell";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
-import { startAutoPlacementMigration } from "./lib/autoPlacementMigration";
+import {
+  startAutoPlacementMigration,
+  startAutoPlacementRebalance,
+} from "./lib/autoPlacementMigration";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import {
   environmentThreadShells,
@@ -309,6 +312,7 @@ export function startAppServices(): AppRouter {
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
   startAutoPlacementMigration();
+  startAutoPlacementRebalance();
   startGitHubStarPromptSync();
   startAgentOpenedPreviews();
   if (isElectron) startElectronBrowserHost();
