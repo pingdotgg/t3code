@@ -1337,6 +1337,76 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }),
   );
 
+  it.effect("caps resumed threads that work at once without holding delegates or new turns", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const commandId = CommandId.make("command:outbox-cap");
+      const effectId = (index: number) => `effect:outbox-cap-${String(index).padStart(2, "0")}`;
+      const threadIdAt = (index: number) => ThreadId.make(`thread:outbox-cap-${index}`);
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      const delegate = 14;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json)
+        VALUES (${threadIdAt(delegate)}, 'project:outbox-cap', 'Delegate', 'codex', 'full-access',
+          'default', ${nowIso}, ${nowIso}, '{"lineage":{"relationshipToParent":"subagent"}}')`;
+      yield* outbox.enqueue(
+        Array.from({ length: 15 }, (_, index) => ({
+          id: effectId(index),
+          commandId,
+          threadId: threadIdAt(index),
+          request: {
+            type: "provider-runtime.continue" as const,
+            sourceRunId: RunId.make(`run:outbox-cap-${index}`),
+          },
+        })),
+      );
+
+      // Each claimed continuation leaves a resumed run working in its thread.
+      const claimAll = Effect.gen(function* () {
+        const claimed: Array<string> = [];
+        while (true) {
+          const effect = yield* outbox.claimNext({ workerId: "cap", lane: "turns" });
+          if (Option.isNone(effect)) return claimed;
+          const { id, threadId, request } = effect.value;
+          claimed.push(id);
+          if (request.type === "provider-runtime.continue") {
+            yield* sql`INSERT INTO orchestration_v2_projection_runs
+              (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+              VALUES (${`resumed:${id}`}, ${threadId}, 2, 'codex', 'running', ${nowIso},
+                ${`{"restartContinuationOfRunId":"${request.sourceRunId}"}`})`;
+          }
+          yield* outbox.succeed({ effectId: id, workerId: "cap" });
+        }
+      });
+      const setStatus = (index: number, status: string) =>
+        sql`UPDATE orchestration_v2_projection_runs SET status = ${status}
+          WHERE run_id = ${`resumed:${effectId(index)}`}`;
+
+      const firstTwelve = Array.from({ length: 12 }, (_, index) => effectId(index));
+      assert.deepEqual(yield* claimAll, [...firstTwelve, effectId(delegate)]);
+      // An overdue deadline here would make every idle worker poll without a pause.
+      assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt({ lane: "turns" })));
+
+      yield* outbox.enqueue([
+        {
+          id: "effect:outbox-cap-user-turn",
+          commandId,
+          threadId: threadIdAt(13),
+          request: { type: "provider-turn.start", runId: RunId.make("run:outbox-cap-user") },
+        },
+      ]);
+      assert.deepEqual(yield* claimAll, ["effect:outbox-cap-user-turn"]);
+
+      // The delegate also counts, so two threads must stop working before one more resumes.
+      yield* setStatus(0, "completed");
+      assert.deepEqual(yield* claimAll, []);
+      yield* setStatus(1, "waiting");
+      assert.deepEqual(yield* claimAll, [effectId(12)]);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("holds a due continuation while a later rollback on its thread waits to retry", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;

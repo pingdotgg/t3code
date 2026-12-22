@@ -173,6 +173,8 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
 
 const RESTART_CONTINUATION_BATCH_SIZE = 4;
 const RESTART_CONTINUATION_BATCH_INTERVAL = Duration.seconds(30);
+// Resumed turns often run for an hour, so staggered starts alone still end up all working at once.
+const MAX_ACTIVE_RESTART_CONTINUATIONS = 12;
 
 export const EFFECT_LANES = ["control", "turns", "titles", "housekeeping"] as const;
 export type EffectLane = (typeof EFFECT_LANES)[number];
@@ -499,6 +501,28 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 )}`
               : sql`candidate.effect_type IN ${sql.in(EFFECT_TYPES_BY_LANE[lane])}`
         }
+        -- A delegate is never held: the parent waiting for it may be using one of the places.
+        -- A run waiting for the user does no work, so it does not count.
+        AND (
+          candidate.effect_type != 'provider-runtime.continue'
+          OR EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads t
+            WHERE t.thread_id = candidate.thread_id
+              AND (json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL)
+          )
+          OR (
+            SELECT COUNT(*) FROM orchestration_v2_effect_outbox resuming
+            WHERE resuming.status = 'running'
+              AND resuming.effect_type = 'provider-runtime.continue'
+          ) + (
+            SELECT COUNT(*) FROM orchestration_v2_projection_runs resumed
+            -- Repeats the recovery index's condition so SQLite can use it.
+            WHERE resumed.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+              AND resumed.status IN ('preparing', 'starting', 'running')
+              AND json_extract(resumed.payload_json, '$.restartContinuationOfRunId') IS NOT NULL
+          ) < ${MAX_ACTIVE_RESTART_CONTINUATIONS}
+        )
         AND NOT EXISTS (
           SELECT 1
           FROM orchestration_v2_effect_outbox AS active

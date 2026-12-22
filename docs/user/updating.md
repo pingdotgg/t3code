@@ -24,7 +24,7 @@ In the desktop app, change **Settings → About → Update track** to switch con
 **Settings → Maintenance → Continue threads after restarts** is enabled by default. After an update, crash, or reboot (once T3 Code starts again), supported active threads automatically resume—and threads waiting on subagents or monitors are woken and notified that background work stopped.
 
 - Threads waiting for your approval/answer/secret—or archived, snoozed, or settled—are not auto-resumed.
-- Threads resume four at a time, one group every 30 seconds, so their builds and tests do not all start together. A new message on a waiting thread starts right away.
+- Threads resume four at a time, one group every 30 seconds, so their builds and tests do not all start together. At most 12 resumed threads work at once; the rest wait for one to finish or to need you, which can take hours after a restart with many active threads. Subagents do not wait for a place. A new message on a waiting thread starts right away.
 - After 3 consecutive crash recoveries of an unfinished turn, the thread waits for your next message.
 - Updating from V1? Read [Threads from older T3 Code versions](./thread-migration.md).
 
