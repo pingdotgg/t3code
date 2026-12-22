@@ -31,7 +31,7 @@ export type ResolvedMessageMedia =
       readonly title: string;
       readonly alt: string;
       readonly forgeResource?: AssetResource;
-      /** What a tap asks for when the image did not show. It can cost an API request. */
+      /** In a chat, what a tap asks for until the image has loaded. It can cost an API request. */
       readonly tapResource?: AssetResource;
     }
   | {
@@ -155,7 +155,7 @@ export function resolveMessageMedia(
       title,
       alt,
       ...("resource" in forge ? { forgeResource: forge.resource } : {}),
-      ...("resource" in tap ? { tapResource: tap.resource } : {}),
+      ...("resource" in tap && tap !== forge ? { tapResource: tap.resource } : {}),
     };
   }
 
@@ -200,6 +200,10 @@ export function resolveMessageMedia(
   };
 }
 
+/** Per form: an opened file can have shown the image that a chat still waits for. */
+export const directImageKey = (uri: string, resource: AssetResource | undefined) =>
+  JSON.stringify(resource ?? uri);
+
 export interface MessageImageGallery {
   readonly items: ReadonlyArray<ImageGalleryItem>;
   readonly indexByUrl: ReadonlyMap<string, number>;
@@ -209,6 +213,7 @@ export interface MessageImageGallery {
 export function buildMessageImageGallery(
   images: ReadonlyArray<MarkdownImage>,
   context: MessageImageContext,
+  hasLoaded: (key: string) => unknown,
 ): MessageImageGallery {
   const items: ImageGalleryItem[] = [];
   const indexByUrl = new Map<string, number>();
@@ -217,6 +222,9 @@ export function buildMessageImageGallery(
     if (indexByUrl.has(image.url)) continue;
     const resolved = resolveMessageMedia(image.url, image.alt, context);
     if (resolved.kind === "direct-image") {
+      // What still waits for a tap opens alone, and is no page for the others.
+      const key = directImageKey(resolved.uri, resolved.forgeResource);
+      if (resolved.tapResource && !hasLoaded(key)) continue;
       indexByUrl.set(image.url, items.length);
       items.push(
         resolved.forgeResource

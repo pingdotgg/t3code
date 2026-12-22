@@ -101,6 +101,7 @@ import {
 } from "./messageLinks.ts";
 import {
   buildMessageImageGallery,
+  directImageKey,
   type MessageImageContext,
   type MessageImageGallery,
   type ResolvedMessageMedia,
@@ -732,7 +733,7 @@ function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
 function openImageInPreview(
   navigation: Navigation,
   environmentId: EnvironmentId,
-  gallery: MessageImageGallery,
+  gallery: () => MessageImageGallery,
   url: string,
   fallback: {
     readonly title: string;
@@ -741,12 +742,9 @@ function openImageInPreview(
   },
   thumbnail?: NativeView | null,
 ) {
-  const index = gallery.indexByUrl.get(url);
-  if (gallery.items.length > 1 && index !== undefined) {
-    const { resource } = fallback;
-    const items = gallery.items.map((item, itemIndex) =>
-      itemIndex === index && resource ? { title: item.title, resource } : item,
-    );
+  const { items, indexByUrl } = gallery();
+  const index = indexByUrl.get(url);
+  if (items.length > 1 && index !== undefined) {
     openImagePreview(
       navigation,
       { environmentId, title: fallback.title, items, initialIndex: index },
@@ -882,7 +880,7 @@ interface MessageMarkdownProps {
 }
 
 const EMPTY_MEDIA_STATE = {
-  gallery: { items: [], indexByUrl: new Map<string, number>() } as MessageImageGallery,
+  gallery: (): MessageImageGallery => ({ items: [], indexByUrl: new Map() }),
   inlineAssets: [] as ReadonlyArray<InlineAssetEntry>,
   videoLinks: null,
 };
@@ -1020,7 +1018,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       }
     }
     return {
-      gallery: buildMessageImageGallery(images, mediaContext),
+      gallery: () => buildMessageImageGallery(images, mediaContext, cachedImageDimensions),
       inlineAssets: nestedAssets,
       videoLinks: videos.size ? inlineVideoLinks(text, videos) : null,
     };
@@ -1095,9 +1093,10 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         return;
       }
       if (resolved.kind === "direct-image") {
+        const resource = resolved.tapResource ?? resolved.forgeResource;
         openImageInPreview(navigation, threadRef.environmentId, gallery, href, {
           title: resolved.title,
-          ...(resolved.tapResource ? { resource: resolved.tapResource } : { uri: resolved.uri }),
+          ...(resource ? { resource } : { uri: resolved.uri }),
         });
         return;
       }
@@ -1217,7 +1216,7 @@ function MessageImage(props: {
   readonly mediaContext: MessageImageContext;
   readonly image: MarkdownImage;
   readonly storedSize: { readonly width: number; readonly height: number } | undefined;
-  readonly gallery: MessageImageGallery;
+  readonly gallery: () => MessageImageGallery;
   readonly onLinkPress: (url: string) => void;
 }) {
   const theme = useTheme();
@@ -1337,7 +1336,7 @@ function EnvironmentMessageImage(props: {
   readonly alt: string;
   readonly storedSize: { readonly width: number; readonly height: number } | undefined;
   readonly width: number;
-  readonly gallery: MessageImageGallery;
+  readonly gallery: () => MessageImageGallery;
   readonly navigation: Navigation;
 }) {
   const theme = useTheme();
@@ -1452,7 +1451,7 @@ function DirectMessageImage(props: {
   readonly forgeResource?: AssetResource | undefined;
   readonly tapResource?: AssetResource | undefined;
   readonly width: number;
-  readonly gallery: MessageImageGallery;
+  readonly gallery: () => MessageImageGallery;
   readonly navigation: Navigation;
 }) {
   const theme = useTheme();
@@ -1461,8 +1460,7 @@ function DirectMessageImage(props: {
   const forgeAsset = useAssetUrlState(props.environmentId, props.forgeResource ?? null);
   const resolved = forgeMediaUri(props.uri, props.forgeResource !== undefined, forgeAsset);
   const effectiveUrl = resolved.uri;
-  // An opened file can have shown the image that a chat still waits for.
-  const cacheKey = JSON.stringify(props.forgeResource ?? props.uri);
+  const cacheKey = directImageKey(props.uri, props.forgeResource);
   if (forgeAsset._tag === "Success" && forgeAsset.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, forgeAsset.imageDimensions);
   }
@@ -1517,7 +1515,8 @@ function DirectMessageImage(props: {
   }
 
   const loader = props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl);
-  const resource = failed ? props.tapResource : resolved.proxied ? props.forgeResource : undefined;
+  const waits = knownDimensions === undefined && props.tapResource;
+  const resource = waits || (resolved.proxied ? props.forgeResource : undefined);
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <Pressable

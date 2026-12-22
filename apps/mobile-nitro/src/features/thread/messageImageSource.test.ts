@@ -111,9 +111,10 @@ describe("resolveMessageMedia", () => {
       forgeResource: { ...tapResource, repository: FREE_MEDIA_REPOSITORY },
       tapResource,
     });
-    // The images of an opened file are not limited to what costs no API request.
-    const file = { ...baseContext, directory: "/repo/docs" };
-    expect(resolveMessageMedia(ghAsset, "", file)).toHaveProperty("forgeResource", tapResource);
+    // An opened file asks for everything at once, so nothing in it waits for a tap.
+    const inFile = resolveMessageMedia(ghAsset, "", { ...baseContext, directory: "/repo/docs" });
+    expect(inFile).toHaveProperty("forgeResource", tapResource);
+    expect(inFile).not.toHaveProperty("tapResource");
     const oldUpload = resolveMessageMedia("https://github.com/o/r/assets/1/a", "", baseContext);
     expect("tapResource" in oldUpload && !("forgeResource" in oldUpload)).toBe(true);
   });
@@ -184,7 +185,8 @@ describe("resolveMessageMedia", () => {
       label: "Makefile",
     });
     expect(
-      buildMessageImageGallery([{ alt: "Makefile", url: "./Makefile" }], baseContext).items,
+      buildMessageImageGallery([{ alt: "Makefile", url: "./Makefile" }], baseContext, () => true)
+        .items,
     ).toEqual([]);
   });
 });
@@ -198,6 +200,7 @@ describe("buildMessageImageGallery", () => {
         { alt: "Duplicate", url: "/Users/julius/before.png" },
       ],
       baseContext,
+      () => false,
     );
     expect(gallery.items).toEqual([
       {
@@ -212,6 +215,17 @@ describe("buildMessageImageGallery", () => {
     ]);
     expect(gallery.indexByUrl.get("/Users/julius/before.png")).toBe(0);
     expect(gallery.indexByUrl.get("https://example.com/after.png")).toBe(1);
+  });
+
+  it("leaves out an image that still waits for a tap", () => {
+    const upload = { alt: "Upload", url: "https://github.com/user-attachments/assets/a" };
+    const other = { alt: "Other", url: "https://example.com/other.png" };
+    const titles = (loaded: boolean) =>
+      buildMessageImageGallery([upload, other], baseContext, () => loaded).items.map(
+        (i) => i.title,
+      );
+    expect(titles(false)).toEqual(["Other"]);
+    expect(titles(true)).toEqual(["Upload", "Other"]);
   });
 });
 
