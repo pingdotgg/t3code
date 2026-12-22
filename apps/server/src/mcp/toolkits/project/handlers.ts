@@ -365,7 +365,9 @@ const launchesThread = McpToolAccess.startsThreads(
       const threadId = ThreadId.make(commandId);
       const messageId = MessageId.make(commandId);
       const attachments = input.attachments ?? [];
-      if (input.generateTitle === true && !input.message?.trim() && attachments.length === 0)
+      // A blank message is no message: clients that fill every optional field send "".
+      const hasMessage = Boolean(input.message?.trim()) || attachments.length > 0;
+      if (input.generateTitle === true && !hasMessage)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "Title generation requires a message or attachments. No thread was created.",
@@ -468,17 +470,19 @@ const launchesThread = McpToolAccess.startsThreads(
             baseRef: requestedBase,
           };
         } else if (replaying) {
-          // Only a run records the base it launched with; a thread without a message has none.
-          const { defaultWorktreeBaseBranch, newWorktreesStartFromOrigin } =
-            yield* readProjectSettings;
+          // The launch service restores the base a run recorded. A thread without a message has no
+          // run, so until it has a worktree its retry resolves the project base again.
+          const retrySettings =
+            hasMessage || launched?.worktreePath !== null ? undefined : yield* readProjectSettings;
           workspaceStrategy =
-            defaultWorktreeBaseBranch === null
+            retrySettings?.defaultWorktreeBaseBranch == null
               ? { ...input.workspaceStrategy, baseRef: GitRefName.make("HEAD") }
               : {
                   ...input.workspaceStrategy,
-                  baseRef: defaultWorktreeBaseBranch,
+                  baseRef: retrySettings.defaultWorktreeBaseBranch,
                   startFromOrigin:
-                    input.workspaceStrategy.startFromOrigin ?? newWorktreesStartFromOrigin,
+                    input.workspaceStrategy.startFromOrigin ??
+                    retrySettings.newWorktreesStartFromOrigin,
                 };
         } else if (project !== undefined) {
           const git = yield* GitVcsDriver.GitVcsDriver;
@@ -667,8 +671,7 @@ const launchesThread = McpToolAccess.startsThreads(
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
         ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
         workspaceStrategy: strategy ?? { type: "root" },
-        // A blank message is no message: clients that fill every optional field send "".
-        ...(!input.message?.trim() && attachments.length === 0
+        ...(!hasMessage
           ? {}
           : {
               initialMessage: {
