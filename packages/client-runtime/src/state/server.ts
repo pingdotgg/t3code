@@ -1529,6 +1529,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
     }),
+    /** A finished year, so one read is enough until the page is gone. */
+    wrapped: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:wrapped",
+      tag: WS_METHODS.serverGetWrapped,
+    }),
     /** The environment's MCP servers, or a project's own, as the Labs gateway sees them. */
     mcpGatewayServers: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:mcp-gateway-servers",

@@ -83,14 +83,14 @@ export function modelLabel(
   return catalogSlug(providers, driver, model) ?? `custom:${driver}`;
 }
 
-function catalogSlug(providers: ReadonlyArray<ServerProvider>, driver: string, model: string) {
+/** The ids a catalog can list a reported model under: without its vendor, date or effort. */
+export function modelIdCandidates(model: string): ReadonlyArray<string> {
   const leaf = model.slice(model.lastIndexOf("/") + 1);
-  const candidates = [
-    model,
-    leaf,
-    leaf.replace(DATED_SNAPSHOT, ""),
-    leaf.replace(EFFORT_SUFFIX, ""),
-  ];
+  return [model, leaf, leaf.replace(DATED_SNAPSHOT, ""), leaf.replace(EFFORT_SUFFIX, "")];
+}
+
+function catalogSlug(providers: ReadonlyArray<ServerProvider>, driver: string, model: string) {
+  const candidates = modelIdCandidates(model);
   for (const candidate of candidates) {
     const label = MANIFEST_LABELS.get(candidate);
     if (label !== undefined) return label;

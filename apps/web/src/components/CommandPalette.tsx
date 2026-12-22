@@ -73,6 +73,7 @@ import {
   FileSearchIcon,
   FolderGit2Icon,
   FolderIcon,
+  GiftIcon,
   FolderPlusIcon,
   MessageSquareDashedIcon,
   LinkIcon,
@@ -294,6 +295,7 @@ import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { useWrappedEnvironments } from "../state/wrapped";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
@@ -614,6 +616,7 @@ function OpenCommandPaletteDialog(props: {
       )
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const wrappedAvailable = useWrappedEnvironments().length > 0;
   const serverConfigs = useServerConfigs();
   const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -2135,6 +2138,19 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/usage" });
     },
   });
+
+  if (wrappedAvailable) {
+    actionItems.push({
+      kind: "action",
+      value: "action:wrapped",
+      searchTerms: ["wrapped", "year", "2026", "recap", "review", "stats", "models"],
+      title: gt`Open T3 Code Wrapped`,
+      icon: <GiftIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/wrapped" });
+      },
+    });
+  }
 
   for (const direction of [1, -1] as const) {
     const title =

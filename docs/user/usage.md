@@ -16,6 +16,15 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 - **Custom data directories**: Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`, `OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`, and `XDG_DATA_HOME` (Muse). Use absolute or `~/` paths. Set `T3CODE_HOST_ID` to pin a container's host identity.
 - **Exclusions**: Codex and Claude Code 2.0.63+ text-generation runs (titles, commits, PR text, review guides) are not included.
 
+## See your year
+
+**T3 Code Wrapped** shows how you used T3 Code in 2026: the models you switched between, how your days changed, and where you stand against everyone else. Open it from **2026 Wrapped** on the Usage page or from the command palette (web and desktop).
+
+- It covers one computer at a time. If several are connected, pick one at the top.
+- It reads only T3 Code's own history. Prompts you typed in Claude Code or Codex directly are not in it.
+- The comparisons ship with the app as a fixed snapshot of November 22 to December 21, so your numbers stay on your computer.
+- The last screen makes an image you can copy or save.
+
 ## Read usage from the CLI
 
 Run these commands on the machine hosting your T3 Code server. Each prints one JSON object for the running local environment. Use `--base-dir /path/to/t3-home` or `T3CODE_HOME` to select another local server.
