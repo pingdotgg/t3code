@@ -36,6 +36,7 @@ function MenuPopup({
   side = "bottom",
   collisionAvoidance,
   anchor,
+  pickerMotion = false,
   keepMounted = false,
   width = "default",
   ...props
@@ -46,6 +47,7 @@ function MenuPopup({
   side?: MenuPrimitive.Positioner.Props["side"];
   collisionAvoidance?: MenuPrimitive.Positioner.Props["collisionAvoidance"];
   anchor?: MenuPrimitive.Positioner.Props["anchor"];
+  pickerMotion?: boolean;
   keepMounted?: boolean;
   width?: "default" | "content";
 }) {
@@ -72,6 +74,7 @@ function MenuPopup({
             "[-webkit-app-region:no-drag]",
             "max-w-[calc(100vw-2rem)]",
             width === "content" ? "w-max min-w-0" : "min-w-[min(10rem,calc(100vw-2rem))]",
+            pickerMotion && "picker-popup-motion",
             className,
           )}
           data-slot="menu-popup"

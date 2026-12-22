@@ -406,6 +406,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             }}
             className={cn(
               "min-w-0 shrink justify-between whitespace-nowrap",
+              props.isComposerOwned && "motion-safe:transition-colors motion-safe:duration-100",
               props.compact
                 ? "max-w-42 shrink-0"
                 : !props.isComposerOwned && "max-w-48 sm:max-w-56",
@@ -484,6 +485,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         </span>
       </PopoverTrigger>
       <PopoverPopup
+        pickerMotion={props.isComposerOwned ?? false}
         {...(props.isComposerOwned ? composerFloatingLayerProps : {})}
         aria-label={gt`Choose model`}
         ref={(popup) => {
