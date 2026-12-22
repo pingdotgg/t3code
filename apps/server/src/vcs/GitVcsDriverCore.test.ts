@@ -3236,6 +3236,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   describe("review diff previews", () => {
     it.effect.each([
       "failed Git layout probe",
+      "failed worktree root probe",
       "failed realPath",
       "failed stat",
       "failed .git probe",
@@ -3297,8 +3298,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 NodeFS.realpathSync.native(String(command.options.cwd)) === realAuth
               ) {
                 if (
-                  scenario === "failed Git layout probe" &&
-                  command.args.includes("--git-common-dir")
+                  (scenario === "failed Git layout probe" &&
+                    command.args.includes("--git-common-dir")) ||
+                  (scenario === "failed worktree root probe" &&
+                    command.args.includes("--show-toplevel"))
                 )
                   return Effect.succeed(
                     makeFailedHandle("fatal: could not read repository metadata"),
@@ -3356,6 +3359,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               scenario !== "conflicted gitlink" && scenario !== "detached HEAD",
             );
             if (scenario === "detached HEAD") assert.isNull(result.repositories[1]?.branch);
+            if (scenario === "failed worktree root probe") {
+              const error = yield* driver.getReviewRepositories({ cwd: auth }).pipe(Effect.flip);
+              assert.equal(error.exitCode, 1);
+            }
             if (scenario === "failed branch read") {
               const error = yield* driver.getReviewRepositories({ cwd: auth }).pipe(Effect.flip);
               assert.equal(error.detail, "Could not read the current branch.");
@@ -3733,59 +3740,67 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         ),
     );
 
-    it.effect("uses the branch captured in the tracked checkout identity for Automatic", () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const cwd = yield* makeTmpDir();
-          yield* initRepoWithCommit(cwd);
-          yield* git(cwd, ["branch", "base-a"]);
-          yield* writeTextFile(cwd, "feature.txt", "feature change\n");
-          yield* git(cwd, ["add", "feature.txt"]);
-          yield* git(cwd, ["commit", "-m", "Advance comparison"]);
-          const head = yield* git(cwd, ["rev-parse", "HEAD"]);
-          yield* git(cwd, ["branch", "base-b"]);
-          yield* git(cwd, ["switch", "-c", "feature/a"]);
-          yield* git(cwd, ["branch", "feature/b"]);
-          yield* git(cwd, ["config", "branch.feature/a.t3-merge-base-ref", "refs/heads/base-a"]);
-          yield* git(cwd, ["config", "branch.feature/b.t3-merge-base-ref", "refs/heads/base-b"]);
-          const fixture = yield* GitVcsDriver.GitVcsDriver;
-          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-          let switchBranch = true;
-          const spawner = ChildProcessSpawner.make((command) =>
-            Effect.gen(function* () {
-              if (
-                switchBranch &&
-                ChildProcess.isStandardCommand(command) &&
-                command.args.includes("--absolute-git-dir")
-              ) {
-                switchBranch = false;
-                yield* git(cwd, ["switch", "feature/b"]).pipe(
-                  Effect.provideService(GitVcsDriver.GitVcsDriver, fixture),
-                  Effect.orDie,
-                );
-              }
-              return yield* delegate.spawn(command);
-            }),
-          );
-          const driver = yield* makeGitVcsDriverCore().pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          );
-          const input = { cwd, requireRepositoryRoot: true, sourceKind: "branch-range" } as const;
-          const tracked = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
-          assert.isDefined(tracked.completionToken);
-          assert.isFalse(switchBranch);
-          assert.equal(tracked.sources[0]?.headRef, "feature/b");
-          assert.equal(tracked.sources[0]?.mergeBase, head);
-          const complete = yield* driver.getReviewDiffPreview({
-            ...input,
-            completionToken: tracked.completionToken!,
-          });
-          assert.deepStrictEqual(
-            complete.sources,
-            (yield* driver.getReviewDiffPreview(input)).sources,
-          );
-        }),
-      ),
+    it.effect.each(gitHasReftable ? ["files", "reftable"] : ["files"])(
+      "uses the branch captured in the tracked checkout identity for Automatic (%s)",
+      (format) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const cwd = yield* makeTmpDir();
+            if (format === "reftable") yield* commitInitialRepo(cwd, ["--ref-format=reftable"]);
+            else yield* initRepoWithCommit(cwd);
+            yield* git(cwd, ["branch", "base-a"]);
+            yield* writeTextFile(cwd, "feature.txt", "feature change\n");
+            yield* git(cwd, ["add", "feature.txt"]);
+            yield* git(cwd, ["commit", "-m", "Advance comparison"]);
+            const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+            yield* git(cwd, ["branch", "base-b"]);
+            yield* git(cwd, ["switch", "-c", "feature/a"]);
+            yield* git(cwd, ["branch", "feature/b"]);
+            yield* git(cwd, ["config", "branch.feature/a.t3-merge-base-ref", "refs/heads/base-a"]);
+            yield* git(cwd, ["config", "branch.feature/b.t3-merge-base-ref", "refs/heads/base-b"]);
+            const fixture = yield* GitVcsDriver.GitVcsDriver;
+            const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+            let switchBranch = true;
+            const spawner = ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                if (
+                  switchBranch &&
+                  ChildProcess.isStandardCommand(command) &&
+                  command.args.includes("--absolute-git-dir") &&
+                  !command.args.includes("--git-common-dir")
+                ) {
+                  switchBranch = false;
+                  yield* git(cwd, ["switch", "feature/b"]).pipe(
+                    Effect.provideService(GitVcsDriver.GitVcsDriver, fixture),
+                    Effect.orDie,
+                  );
+                }
+                return yield* delegate.spawn(command);
+              }),
+            );
+            const driver = yield* makeGitVcsDriverCore().pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            );
+            const input = { cwd, requireRepositoryRoot: true, sourceKind: "branch-range" } as const;
+            const tracked = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
+            assert.isDefined(tracked.completionToken);
+            assert.isFalse(switchBranch);
+            assert.equal(tracked.sources[0]?.headRef, "feature/b");
+            assert.equal(tracked.sources[0]?.mergeBase, head);
+            yield* git(cwd, ["switch", "feature/a"]);
+            assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+            const complete = yield* driver.getReviewDiffPreview({
+              ...input,
+              completionToken: tracked.completionToken!,
+            });
+            assert.equal(complete.sources[0]?.headRef, "feature/a");
+            assert.notEqual(complete.sources[0]?.mergeBase, head);
+            assert.deepStrictEqual(
+              complete.sources,
+              (yield* driver.getReviewDiffPreview(input)).sources,
+            );
+          }),
+        ),
     );
 
     it.effect("recomputes a tracked comparison when its base advances and HEAD stays put", () =>

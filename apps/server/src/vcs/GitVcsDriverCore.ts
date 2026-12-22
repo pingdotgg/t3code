@@ -8037,6 +8037,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           info.birthtime.valueOrUndefined?.getTime(),
         ].join(":");
 
+  const resolveDiscoveryRoot = Effect.fnUntraced(function* (cwd: string) {
+    const layout = yield* resolveRepositoryPathsUncached(cwd);
+    if (layout === null || layout.worktreeRoot !== null) return layout?.worktreeRoot ?? null;
+    // The layout fallback also returns a null root when Git could read only the common dir.
+    // Confirm a bare repository before treating a failed worktree lookup as absence.
+    const operation = "GitVcsDriver.review.repositories.root";
+    const inside = yield* runGitStdout(operation, cwd, ["rev-parse", "--is-inside-work-tree"]);
+    if (inside.trim() === "false") return null;
+    const root = yield* runGitStdout(operation, cwd, ["rev-parse", "--show-toplevel"]);
+    return normalizeWorktreeRootOutput(cwd, root.replace(/\n$/, ""));
+  });
+
   const getReviewRepositories = Effect.fn("getReviewRepositories")(function* (
     input: ReviewRepositoriesInput,
   ) {
@@ -8072,13 +8084,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
     });
     const canonicalWorkspace = physicalWorkspace ?? path.resolve(input.cwd);
-    const root = yield* resolveRepositoryPathsUncached(canonicalWorkspace);
-    if (!root?.worktreeRoot) {
+    const root = yield* resolveDiscoveryRoot(canonicalWorkspace);
+    if (root === null) {
       yield* verifyWorkspace();
       return { repositories: [], truncated: false };
     }
-    const canonicalRoot =
-      (yield* probe("realPath", fileSystem.realPath(root.worktreeRoot))) ?? root.worktreeRoot;
+    const canonicalRoot = (yield* probe("realPath", fileSystem.realPath(root))) ?? root;
     const withinRoot = (candidate: string) => {
       const relative = path.relative(canonicalWorkspace, candidate);
       return (
@@ -8119,9 +8130,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             const dotGit = path.join(real, ".git");
             if (real !== canonicalRoot && !(yield* probe("exists", fileSystem.exists(dotGit))))
               return null;
-            const repo = yield* resolveRepositoryPathsUncached(real);
-            if (!repo?.worktreeRoot) return null;
-            const actualRoot = yield* probe("realPath", fileSystem.realPath(repo.worktreeRoot));
+            const worktreeRoot = yield* resolveDiscoveryRoot(real);
+            if (worktreeRoot === null) return null;
+            const actualRoot = yield* probe("realPath", fileSystem.realPath(worktreeRoot));
             // Git otherwise walks out of an uninitialized module into its parent repository.
             if (actualRoot !== real) return null;
             const repository = {
@@ -8420,6 +8431,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { allowNonZeroExit: true, timeoutMs: 5_000 },
       );
       if (commit.exitCode !== 0 && (commit.exitCode !== 1 || commit.stderr !== "")) return null;
+      // Reftable keeps a placeholder in HEAD, even when switching branches at the same commit.
+      const branch = yield* readCurrentBranch(
+        "GitVcsDriver.review.checkout.branch",
+        worktreeRoot,
+        true,
+      );
       const [worktreeId, dotGitId, adminId] = [worktree, dotGit, admin].map(gitDirectoryIdentity);
       if (worktreeId == null || dotGitId == null || adminId == null) return null;
       return {
@@ -8430,9 +8447,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           dotGit.type === "File" ? dotGit.mtime.valueOrUndefined?.getTime() : null,
           adminId,
           head,
+          branch,
           commit.stdout.trim(),
         ].join("\0"),
-        branch: head.startsWith("ref: ") ? branchNameFromHeadRef(head.slice(5)) : null,
+        branch,
       };
     }).pipe(Effect.orElseSucceed(() => null));
   });
