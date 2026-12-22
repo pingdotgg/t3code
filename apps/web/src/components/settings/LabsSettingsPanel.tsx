@@ -1,4 +1,3 @@
-import { msg } from "gt-react";
 import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
@@ -8,7 +7,6 @@ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { FlaskConicalIcon } from "lucide-react";
 import { useState } from "react";
 import {
-  AgentFeedbackMode,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts";
@@ -24,7 +22,6 @@ import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -132,7 +129,7 @@ function LabsSettings() {
         <McpGatewayRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
-        <AgentFeedbackRow />
+        <DeleteOldToolCallsRow />
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -456,7 +453,7 @@ function McpGatewayRow() {
       serverScoped
       {...searchableSetting("mcp-gateway-beta")}
       settingKeys={["mcpGatewayEnabled"]}
-      description={gt`Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.`}
+      description={gt`T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.`}
       control={
         <ScopedSwitch
           settingKeys={["mcpGatewayEnabled"]}
@@ -546,72 +543,35 @@ function FastWorktreeCheckoutRow() {
   );
 }
 
-/** Shows only when every machine in scope honors it; older servers drop the setting. */
-const AGENT_FEEDBACK_MODES = AgentFeedbackMode.literals;
-const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
-  off: msg("Off"),
-  "on-request": msg("When I ask"),
-  auto: msg("Automatic"),
-};
-const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
-  off: msg("Agents send no feedback to the T3 team."),
-  "on-request": msg(
-    "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.",
-  ),
-  auto: msg(
-    "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.",
-  ),
-};
-
-function AgentFeedbackRow() {
+function DeleteOldToolCallsRow() {
   const searchableSetting = useSearchableSetting();
   const { scope, connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
-  const m = useMessages();
-  const mixed = useScopedSettingsMixed(["agentFeedback"]);
   if (
     scope.kind === "project" ||
     scope.kind === "checkout" ||
     connectedEnvironments.length === 0 ||
     connectedEnvironments.some(
-      (environment) => environment.serverConfig?.environment.capabilities.agentFeedback !== true,
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.deleteOldToolCalls !== true,
     )
   )
     return null;
   return (
     <SettingsRow
       serverScoped
-      {...searchableSetting("agent-feedback")}
-      settingKeys={["agentFeedback"]}
-      description={
-        mixed
-          ? gt`The selected machines use different agent feedback modes.`
-          : m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode])
-      }
+      {...searchableSetting("delete-old-tool-calls")}
+      settingKeys={["deleteOldToolCalls"]}
+      description={gt`Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.`}
       control={
-        <Select
-          value={mixed ? null : settings.agentFeedback.mode}
-          onValueChange={(mode) => {
-            if (mode !== null) updateSettings({ agentFeedback: { mode } });
-          }}
-        >
-          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Agent feedback`}>
-            <SelectValue>
-              {(mode: AgentFeedbackMode | null) =>
-                mode === null ? gt`Mixed` : m(AGENT_FEEDBACK_MODE_LABELS[mode])
-              }
-            </SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            {AGENT_FEEDBACK_MODES.map((mode) => (
-              <SelectItem key={mode} hideIndicator value={mode}>
-                {m(AGENT_FEEDBACK_MODE_LABELS[mode])}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+        <ScopedSwitch
+          settingKeys={["deleteOldToolCalls"]}
+          checked={settings.deleteOldToolCalls}
+          onCheckedChange={(checked) => updateSettings({ deleteOldToolCalls: Boolean(checked) })}
+          aria-label={gt`Delete old tool calls`}
+        />
       }
     />
   );
