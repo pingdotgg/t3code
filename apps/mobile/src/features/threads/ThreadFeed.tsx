@@ -1497,7 +1497,6 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
       linkedThreadEnvironmentIds(props.markdown, props.environmentId),
     ),
   );
-  const shownMarkdown = blankCodexQuestionFences(liveMarkdown);
   const [quoteSelection, setQuoteSelection] = useState<{
     markdown: string;
     selectors: ReturnType<typeof collectMobileAssistantTextSelectors>;
@@ -1533,7 +1532,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   return (
     <>
       <AssistantMarkdownBlocks
-        markdown={shownMarkdown}
+        markdown={liveMarkdown}
         onCopyThought={props.onCopyThought}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
@@ -1546,7 +1545,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   );
                   return;
                 }
-                const selectors = collectMobileAssistantTextSelectors(shownMarkdown, path, text, m);
+                const selectors = collectMobileAssistantTextSelectors(liveMarkdown, path, text, m);
                 if (selectors.length === 0) {
                   Dialog.alert(
                     gt`Unable to locate quote`,
@@ -2214,6 +2213,8 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       : EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM,
   );
   const renderedText = liveText ?? message.text;
+  // Only an agent's reply holds a Codex question block; plans and reasoning stay as written.
+  const shownMarkdown = useMemo(() => blankCodexQuestionFences(renderedText), [renderedText]);
   if (renderedText.trim().length === 0 && attachments.length === 0) {
     return null;
   }
@@ -2233,7 +2234,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       {renderedText.trim().length > 0 ? (
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
-            markdown={renderedText}
+            markdown={shownMarkdown}
             environmentId={props.environmentId}
             citationSource={{ threadId: props.threadId, messageId: message.id }}
             onCiteAssistantText={props.onCiteAssistantText}
