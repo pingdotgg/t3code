@@ -1474,45 +1474,53 @@ it.effect.each([false, true])(
     }),
 );
 
-it.effect("a model-list edit keeps a running background command through the next turn", () =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make(emptyState);
-    const superseded = yield* Deferred.make<void>();
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread-model-list-edit-background-command");
-      const providerSessionId = idAllocator.derive.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-      });
-      yield* eventSink.write({
-        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-      });
-      const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
-      const runtime = yield* manager.open(input);
-      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
-      yield* runtime.resumeThread({ providerThread });
-      yield* manager.holdForTurnStart(
-        { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
-        Deferred.succeed(superseded, undefined),
-      );
-      assert.isTrue(yield* manager.isLive(providerSessionId));
+it.effect.each([true, false])(
+  "a model-list edit keeps a running background command through the next turn if it ends with the process (%s)",
+  (endsWithProcess) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const superseded = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-model-list-edit-background-command");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        const runtime = yield* manager.open(input);
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* runtime.resumeThread({ providerThread });
+        yield* manager.holdForTurnStart(
+          { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+          Deferred.succeed(superseded, undefined),
+        );
+        assert.isTrue(yield* manager.isLive(providerSessionId));
 
-      yield* manager.open(input);
-      assert.equal((yield* Ref.get(state)).closeCount, 0);
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          state,
-          idleTimeoutMs: 60_000,
-          hasPendingBackgroundWork: Effect.succeed(true),
-          superseded,
-        }),
-      ),
-    );
-  }),
+        yield* manager.open(input);
+        assert.equal((yield* Ref.get(state)).closeCount, endsWithProcess ? 0 : 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            hasPendingBackgroundWork: Effect.succeed(true),
+            backgroundTasksEndWithProcess: endsWithProcess,
+            superseded,
+          }),
+        ),
+      );
+    }),
 );
 
 it.effect.each([true, false])(

@@ -2180,7 +2180,8 @@ export const layerWithOptions = (
           yield* releaseIfStillIdle({
             providerSessionId,
             idleFiber: entry.idleFiber,
-            beforeTimeout: true,
+            // The caller has already asked releaseOnNetworkChange.
+            beforeTimeout: false,
           });
         }
         for (const [providerThreadId, { threadId: owner, generation }] of entry.idleThreadUnloads) {
@@ -3863,8 +3864,9 @@ export const layerWithOptions = (
                   (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
               ) {
                 // A listening dev server must not keep a new turn on a stale catalog, and nothing may
-                // keep it in a stale directory. Background work, whose end the agent waits for, keeps
-                // the old catalog until it ends.
+                // keep it in a stale directory. Background work that would die with the process keeps
+                // the old catalog until it ends. Other runtimes, such as ACP Registry agents, reopen:
+                // their open session refuses a custom model added since.
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
                   reason: "manual_shutdown",
@@ -3872,7 +3874,9 @@ export const layerWithOptions = (
                     ? "The thread's working directory changed."
                     : `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
                   keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
-                  ...(workspaceChanged ? {} : { keepIf: hasWorkBeforeTimeout(existing.runtime) }),
+                  ...(!workspaceChanged && existing.runtime.backgroundTasksEndWithProcess === true
+                    ? { keepIf: hasWorkBeforeTimeout(existing.runtime) }
+                    : {}),
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
                 if (workspaceChanged && existing !== undefined) {
