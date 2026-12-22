@@ -99,6 +99,7 @@ interface HarnessOptions {
   readonly platform?: NodeJS.Platform;
   readonly arch?: NodeJS.Architecture;
   readonly path?: string;
+  readonly environment?: NodeJS.ProcessEnv;
   readonly previous?: boolean;
   readonly fileSystem?: FileSystem.FileSystem;
   readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
@@ -186,7 +187,10 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
     Effect.provideService(FileSystem.FileSystem, trackedFs),
     Effect.provideService(HostProcess.Platform, platform),
     Effect.provideService(HostProcess.Architecture, arch),
-    Effect.provideService(HostProcess.Environment, { PATH: options.path ?? "" }),
+    Effect.provideService(HostProcess.Environment, {
+      PATH: options.path ?? "",
+      ...options.environment,
+    }),
     Effect.provideService(ModelManifest.ModelManifest, {
       current: options.manifest ?? Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
       refresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
@@ -203,10 +207,12 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
             return Effect.gen(function* () {
               yield* options.beforeManifest ?? Effect.void;
               const version = options.nativeVersion ?? "1.5.7";
-              const folder = platform === "win32" ? "windows-x64" : "linux-x64";
+              const cpu = request.url.endsWith("/windows_arm64.json") ? "arm64" : "x64";
+              const folder =
+                platform === "win32" ? `windows-${cpu === "arm64" ? "arm" : "x64"}` : "linux-x64";
               const manifest = {
                 version,
-                url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${version}-123/${folder}/cli_${platform === "win32" ? "windows_x64.exe" : "linux_x64.tar.gz"}`,
+                url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${version}-123/${folder}/cli_${platform === "win32" ? `windows_${cpu}.exe` : "linux_x64.tar.gz"}`,
                 sha512: Hex.encode(yield* digest.digest(Digest.sha512, archive).pipe(Effect.orDie)),
               };
               return HttpClientResponse.fromWeb(
@@ -401,14 +407,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
-  it.effect.each([true, false])(
-    "respects background update checks (%s) while allowing explicit installation",
-    (enabled) =>
+  it.effect.each([
+    ["windows_amd64", true, {}],
+    ["windows_amd64", false, {}],
+    ["windows_arm64", true, { PROCESSOR_ARCHITEW6432: "ARM64", PROCESSOR_ARCHITECTURE: "AMD64" }],
+    ["windows_arm64", false, { PROCESSOR_ARCHITECTURE: "ARM64" }],
+  ] as const)(
+    "requests the %s manifest with background update checks enabled=%s",
+    ([target, enabled, environment]) =>
       Effect.gen(function* () {
         const { installation, requests } = yield* makeHarness({
           native: true,
           archive: Buffer.from(serverContents),
           platform: "win32",
+          environment,
           updateChecksEnabled: Effect.succeed(enabled),
         });
         yield* installation.checkForUpdate;
@@ -430,6 +442,210 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         }
         yield* installation.start;
         expect((yield* terminalState(installation)).phase).toBe("succeeded");
+        expect(requests[0]).toMatch(new RegExp(`/manifests/${target}\\.json$`, "u"));
+      }),
+  );
+
+  it.effect(
+    "discovers, updates, and explicitly removes a legacy win32-x64 runtime on Windows ARM64",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-test-" });
+        const legacyDir = path.join(baseDir, "tools", "antigravity-acp", "win32-x64");
+        const legacyExecutable = path.join(legacyDir, "versions", previousReleaseId, "agy.exe");
+        yield* writeRelease(legacyDir, {
+          releaseId: previousReleaseId,
+          version: "1.5.7",
+          name: "agy.exe",
+        });
+        const legacyActiveBefore = yield* fs.readFileString(path.join(legacyDir, "active.json"));
+        const wow64Env = { PROCESSOR_ARCHITEW6432: "ARM64", PROCESSOR_ARCHITECTURE: "AMD64" };
+        const { installation } = yield* makeHarness({
+          baseDir,
+          native: true,
+          nativeVersion: "1.5.7",
+          archive: Buffer.from("arm64-runtime-1.5.7"),
+          platform: "win32",
+          arch: "x64",
+          environment: wow64Env,
+        });
+
+        expect(yield* installation.state).toMatchObject({
+          source: "managed",
+          installedVersion: "1.5.7",
+          executablePath: legacyExecutable,
+          canRemove: true,
+        });
+        expect((yield* installation.resolve()).executablePath).toBe(legacyExecutable);
+
+        yield* installation.start;
+        const afterUpdate = yield* terminalState(installation);
+        expect(afterUpdate.phase).toBe("succeeded");
+        expect(afterUpdate.executablePath).toContain(path.join("win32-arm64", "versions"));
+        expect((yield* installation.resolve()).executablePath).toBe(afterUpdate.executablePath);
+        expect(yield* fs.readFileString(path.join(legacyDir, "active.json"))).toBe(
+          legacyActiveBefore,
+        );
+        expect(yield* fs.exists(legacyExecutable)).toBe(true);
+
+        const nativeArm64 = yield* makeHarness({
+          baseDir,
+          platform: "win32",
+          arch: "arm64",
+        });
+        expect((yield* nativeArm64.installation.resolve()).executablePath).toBe(
+          afterUpdate.executablePath,
+        );
+
+        const protectedRemoval = yield* installation.remove([legacyExecutable]).pipe(Effect.flip);
+        expect(protectedRemoval.detail).toContain("custom path inside this managed runtime");
+        expect(yield* fs.exists(installation.managedDirectory)).toBe(true);
+        expect(yield* fs.exists(legacyDir)).toBe(true);
+
+        yield* installation.remove();
+        expect(yield* fs.exists(installation.managedDirectory)).toBe(false);
+        expect(yield* fs.exists(legacyDir)).toBe(false);
+        expect(yield* installation.state).toMatchObject({
+          installedVersion: null,
+          canRemove: false,
+        });
+        expect((yield* installation.resolve().pipe(Effect.flip)).detail).toContain("not installed");
+      }),
+  );
+
+  it.effect(
+    "falls back to a healthy legacy win32-x64 runtime when win32-arm64 is damaged and preserves primary diagnostics when none works",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-fallback-" });
+        const legacyDir = path.join(baseDir, "tools", "antigravity-acp", "win32-x64");
+        const legacyExecutable = path.join(legacyDir, "versions", previousReleaseId, "agy.exe");
+        yield* writeRelease(legacyDir, {
+          releaseId: previousReleaseId,
+          version: "1.5.7",
+          name: "agy.exe",
+        });
+        const wow64Env = { PROCESSOR_ARCHITEW6432: "ARM64", PROCESSOR_ARCHITECTURE: "AMD64" };
+        const { installation } = yield* makeHarness({
+          baseDir,
+          native: true,
+          nativeVersion: "1.5.7",
+          archive: Buffer.from("arm64-runtime-1.5.7"),
+          platform: "win32",
+          arch: "x64",
+          environment: wow64Env,
+        });
+
+        yield* installation.start;
+        const afterInstall = yield* terminalState(installation);
+        expect(afterInstall.phase).toBe("succeeded");
+        const primaryExecutable = afterInstall.executablePath!;
+        expect(primaryExecutable).toContain(path.join("win32-arm64", "versions"));
+
+        yield* fs.writeFileString(primaryExecutable, "damaged-arm64-binary-changed-size");
+
+        expect((yield* installation.resolve()).executablePath).toBe(legacyExecutable);
+
+        const restarted = yield* makeHarness({
+          baseDir,
+          native: true,
+          nativeVersion: "1.5.7",
+          archive: Buffer.from("arm64-runtime-1.5.7"),
+          platform: "win32",
+          arch: "x64",
+          environment: wow64Env,
+        });
+        expect(yield* restarted.installation.state).toMatchObject({
+          phase: "idle",
+          source: "managed",
+          installedVersion: "1.5.7",
+          executablePath: legacyExecutable,
+          canRemove: true,
+          message: null,
+        });
+        expect((yield* restarted.installation.resolve()).executablePath).toBe(legacyExecutable);
+
+        // An invalid primary active record also falls back to the healthy legacy win32-x64 install.
+        const primaryActivePath = path.join(installation.managedDirectory, "active.json");
+        const primaryActiveBefore = yield* fs.readFileString(primaryActivePath);
+        yield* fs.writeFileString(primaryActivePath, "{}");
+        expect((yield* restarted.installation.resolve()).executablePath).toBe(legacyExecutable);
+        const invalidPrimaryRestarted = yield* makeHarness({
+          baseDir,
+          native: true,
+          nativeVersion: "1.5.7",
+          archive: Buffer.from("arm64-runtime-1.5.7"),
+          platform: "win32",
+          arch: "x64",
+          environment: wow64Env,
+        });
+        expect(yield* invalidPrimaryRestarted.installation.state).toMatchObject({
+          phase: "idle",
+          source: "managed",
+          installedVersion: "1.5.7",
+          executablePath: legacyExecutable,
+          canRemove: true,
+          message: null,
+        });
+
+        // When neither root works, keep the primary diagnostic and retain a usable legacy version for replacement.
+        yield* fs.writeFileString(primaryActivePath, primaryActiveBefore);
+        const legacyPreCliId = "2".repeat(64);
+        yield* writeRelease(legacyDir, {
+          releaseId: legacyPreCliId,
+          version: "1.4.5",
+          name: "agy_acp_server.par",
+        });
+        expect((yield* restarted.installation.resolve().pipe(Effect.flip)).detail).toContain(
+          "changed on disk",
+        );
+
+        const bothBroken = yield* makeHarness({
+          baseDir,
+          native: true,
+          nativeVersion: "1.5.7",
+          archive: Buffer.from("arm64-runtime-1.5.7"),
+          platform: "win32",
+          arch: "x64",
+          environment: wow64Env,
+        });
+        expect(yield* bothBroken.installation.state).toMatchObject({
+          phase: "failed",
+          installedVersion: "1.4.5",
+          message: expect.stringContaining("changed on disk"),
+        });
+
+        // With an invalid primary active record and no valid legacy version, preserve the primary diagnostic and null version.
+        yield* fs.writeFileString(primaryActivePath, "{}");
+        yield* fs.writeFileString(
+          path.join(legacyDir, "versions", legacyPreCliId, ".install-complete.json"),
+          encodeJsonString({
+            releaseId: legacyPreCliId,
+            version: "   ",
+            executable: { name: "agy_acp_server.par", bytes: Buffer.byteLength(serverContents) },
+          }),
+        );
+        expect((yield* bothBroken.installation.resolve().pipe(Effect.flip)).detail).toContain(
+          "runtime record is invalid",
+        );
+        const invalidBothBroken = yield* makeHarness({
+          baseDir,
+          native: true,
+          nativeVersion: "1.5.7",
+          archive: Buffer.from("arm64-runtime-1.5.7"),
+          platform: "win32",
+          arch: "x64",
+          environment: wow64Env,
+        });
+        expect(yield* invalidBothBroken.installation.state).toMatchObject({
+          phase: "failed",
+          installedVersion: null,
+          message: expect.stringContaining("runtime record is invalid"),
+        });
       }),
   );
 
