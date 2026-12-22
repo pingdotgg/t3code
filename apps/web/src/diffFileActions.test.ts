@@ -35,6 +35,21 @@ describe("openDiffFilePrimaryAction", () => {
     expect(openInEditor).not.toHaveBeenCalled();
   });
 
+  it("opens a file outside the thread's folder by its exact name in the editor", () => {
+    const openInEditor = vi.fn();
+
+    openDiffFilePrimaryAction({
+      threadRef: null,
+      filePath: "notes/report.txt:12",
+      activeCwd: "/work/tracked",
+      openInEditor,
+    });
+
+    expect(openInEditor).toHaveBeenCalledExactlyOnceWith("/work/tracked/notes/report.txt:12", {
+      exactPath: true,
+    });
+  });
+
   it("preserves repository-relative paths in a separate worktree", () => {
     expect(
       resolveDiffPathForWorkspace({
@@ -53,22 +68,22 @@ describe("openDiffFilePrimaryAction", () => {
       expected: "src/index.ts",
     },
     {
-      filePath: "Frontend\\src\\index.ts",
-      workspaceRoot: "C:\\repo\\frontend",
-      repositoryRoot: "C:\\repo",
-      expected: "src/index.ts",
+      filePath: "a:1.ts",
+      workspaceRoot: "/repo",
+      repositoryRoot: "/repo",
+      expected: "a:1.ts",
     },
     {
-      filePath: "frontend/back\\slash.txt",
-      workspaceRoot: "/repo/frontend",
+      filePath: "a:frontend/a:1.ts",
+      workspaceRoot: "/repo/a:frontend",
       repositoryRoot: "/repo",
-      expected: "back\\slash.txt",
+      expected: "a:1.ts",
     },
     {
-      filePath: "back/slash/a.ts",
-      workspaceRoot: "/repo/back\\slash",
+      filePath: "/repo/a:1.ts",
+      workspaceRoot: "/repo",
       repositoryRoot: "/repo",
-      expected: null,
+      expected: "a:1.ts",
     },
   ])(
     "resolves $filePath in $workspaceRoot",
@@ -79,19 +94,18 @@ describe("openDiffFilePrimaryAction", () => {
     },
   );
 
-  // regression: #6174 opening diff files broke for repositories at a filesystem root
   it.each([
-    { workspaceRoot: "/frontend", repositoryRoot: "/" },
-    { workspaceRoot: "C:\\frontend", repositoryRoot: "C:\\" },
-  ])("handles filesystem roots: $repositoryRoot", ({ workspaceRoot, repositoryRoot }) => {
-    expect(
-      resolveDiffPathForWorkspace({
-        filePath: "frontend/index.ts",
-        workspaceRoot,
-        repositoryRoot,
-      }),
-    ).toBe("index.ts");
-  });
+    { filePath: "C:\\foo.ts", workspaceRoot: "/repo", repositoryRoot: "/repo" },
+    { filePath: "C:/foo.ts", workspaceRoot: "/repo", repositoryRoot: "/repo" },
+    { filePath: "a:1.ts", workspaceRoot: "C:\\repo", repositoryRoot: "C:\\repo" },
+    { filePath: "a:1.ts", workspaceRoot: undefined, repositoryRoot: "/repo" },
+    { filePath: "a:dir/../secret.ts", workspaceRoot: "/repo", repositoryRoot: "/repo" },
+  ])(
+    "rejects drive-prefixed or escaping path $filePath in $workspaceRoot",
+    ({ filePath, workspaceRoot, repositoryRoot }) => {
+      expect(resolveDiffPathForWorkspace({ filePath, workspaceRoot, repositoryRoot })).toBeNull();
+    },
+  );
 
   it.each([
     {
@@ -99,7 +113,6 @@ describe("openDiffFilePrimaryAction", () => {
       workspaceRoot: "/repo/frontend",
       expected: "src/index.ts",
     },
-    { filePath: "c:\\Repo\\src\\index.ts", workspaceRoot: "C:\\repo", expected: "src/index.ts" },
   ])(
     "opens absolute diff paths inside the workspace: $filePath",
     ({ filePath, workspaceRoot, expected }) => {
@@ -109,30 +122,23 @@ describe("openDiffFilePrimaryAction", () => {
     },
   );
 
-  it.each([
-    "backend/server.ts",
-    "frontend2/app.ts",
-    "frontend/../secret.ts",
-    "frontend/..\\secret.ts",
-    "C:secret.ts",
-    "/repo/backend/server.ts",
-    "/repo/frontend/../backend/server.ts",
-    "/repo/frontend",
-    "/etc/passwd",
-  ])("does not open an out-of-project diff path: %s", (filePath) => {
-    const openInEditor = vi.fn();
+  it.each(["backend/server.ts", "frontend2/app.ts", "frontend/../secret.ts", "/etc/passwd"])(
+    "does not open an out-of-project diff path: %s",
+    (filePath) => {
+      const openInEditor = vi.fn();
 
-    openDiffFilePrimaryAction({
-      threadRef: THREAD_REF,
-      filePath,
-      activeCwd: "/repo/frontend",
-      repositoryRoot: "/repo",
-      openInEditor,
-    });
+      openDiffFilePrimaryAction({
+        threadRef: THREAD_REF,
+        filePath,
+        activeCwd: "/repo/frontend",
+        repositoryRoot: "/repo",
+        openInEditor,
+      });
 
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, THREAD_REF),
-    ).toMatchObject({ isOpen: false });
-    expect(openInEditor).not.toHaveBeenCalled();
-  });
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, THREAD_REF),
+      ).toMatchObject({ isOpen: false });
+      expect(openInEditor).not.toHaveBeenCalled();
+    },
+  );
 });

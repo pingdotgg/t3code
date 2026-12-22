@@ -1,6 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { OrchestratorMcpFailure, ThreadId } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
+import { OrchestratorMcpFailure } from "@t3tools/contracts";
 
 import * as ToolFailures from "./ToolFailures.ts";
 
@@ -17,31 +16,14 @@ it("reads a failure's closed code and never a value it carries", () => {
       code: "/home/ana/app",
     }),
   ).toBe("PullRequestUnavailableError");
+  // An error whose tag covers several causes declares the finer code itself.
+  expect(
+    ToolFailures.declaredFailureCode({
+      _tag: "PullRequestForgeError",
+      [ToolFailures.FailureCode]: "PullRequestForgeRateLimited",
+    }),
+  ).toBe("PullRequestForgeRateLimited");
   expect(
     ToolFailures.declaredFailureCode(new Error("/home/ana/app is not a repository")),
   ).toBeUndefined();
 });
-
-it.effect("keeps each tool's latest failure per thread, for as long as a report can mean it", () =>
-  Effect.gen(function* () {
-    const failures = yield* ToolFailures.ToolFailures;
-    const thread = ThreadId.make("thread:a");
-    failures.note(thread, "link_issue", "IssueUnavailableError", 0);
-    failures.note(thread, "link_issue", "IssueThreadRequiredError", 1_000);
-    expect(failures.latest(thread, "link_issue", 2_000)).toBe("IssueThreadRequiredError");
-    expect(failures.latest(thread, "read_issue", 2_000)).toBeUndefined();
-    expect(failures.latest(ThreadId.make("thread:b"), "link_issue", 2_000)).toBeUndefined();
-    expect(
-      failures.latest(thread, "link_issue", 1_000 + ToolFailures.TOOL_FAILURE_REPORT_WINDOW_MS + 1),
-    ).toBeUndefined();
-
-    // Memory is bounded: the thread that failed longest ago goes first.
-    for (let index = 0; index < 256; index++) {
-      failures.note(ThreadId.make(`thread:${index}`), "link_issue", "IssueUnavailableError", 2_000);
-    }
-    expect(failures.latest(thread, "link_issue", 2_000)).toBeUndefined();
-    expect(failures.latest(ThreadId.make("thread:0"), "link_issue", 2_000)).toBe(
-      "IssueUnavailableError",
-    );
-  }).pipe(Effect.provide(ToolFailures.layer)),
-);

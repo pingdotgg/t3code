@@ -1,5 +1,4 @@
-// @effect-diagnostics globalTimers:off -- The Electron window-blur handshake uses a native timeout outside any Effect fiber.
-// @effect-diagnostics nodeBuiltinImport:off -- This desktop-only platform check reads procfs and resolves Wayland socket paths with Node.
+// oxlint-disable effecttsgo/node-builtin-import -- This desktop-only platform check reads procfs and resolves Wayland socket paths with Node.
 
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -142,9 +141,33 @@ type AccessibilityElement = {
   readonly children?: () => Promise<ReadonlyArray<AccessibilityElement>>;
 };
 
-type MutableAccessibilityNode = Omit<SnapShotAccessibilityNode, "children"> & {
+type MutableAccessibilityNode = Omit<SnapShotAccessibilityNode, "children" | "bounds"> & {
+  bounds: SnapShotAccessibilityNode["bounds"];
   children: Array<MutableAccessibilityNode>;
 };
+
+type EdgeSliver = {
+  readonly node: MutableAccessibilityNode;
+  readonly start: number;
+  readonly end: number;
+};
+
+// Chromium reports an element clipped away by a scroll container as a 1 point frame on the
+// container's edge. A lone thin frame may be a real divider, so the walk only distrusts thin
+// frames that share a line and overlap along it with an element outside their own branch.
+function edgeSliverLines(
+  bounds: WindowBounds | null | undefined,
+): ReadonlyArray<{ readonly line: string; readonly start: number; readonly end: number }> {
+  if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) {
+    return [];
+  }
+  const { x, y, width, height } = bounds;
+  if (width <= 0 || height <= 0) return [];
+  return [
+    ...(height <= 1 ? [{ line: `h:${y}:${height}`, start: x, end: x + width }] : []),
+    ...(width <= 1 ? [{ line: `v:${x}:${width}`, start: y, end: y + height }] : []),
+  ];
+}
 
 type CapturedImageSize = { readonly width: number; readonly height: number };
 
@@ -243,15 +266,17 @@ function accessibilityNode(
   const actions = Array.from(
     new Set(
       (safeProperty(() => element.actions) ?? [])
-        .map((action) => boundedSnapShotString(action, 100))
+        .map((action) => boundedSnapShotString(action, 100, onTruncated))
         .filter((action): action is string => action !== undefined),
     ),
-  ).slice(0, 32);
+  );
+  if (actions.length > 32) onTruncated();
   return {
     role:
       boundedSnapShotString(
         safeProperty(() => element.role),
         100,
+        onTruncated,
       ) ?? "unknown",
     ...(name ? { name } : {}),
     ...(value && value !== name ? { value } : {}),
@@ -262,7 +287,7 @@ function accessibilityNode(
         ? capturedImageBounds(elementBounds, sourceBounds, imageSize)
         : null,
     ...(Object.keys(state).length > 0 ? { state } : {}),
-    ...(actions.length > 0 ? { actions } : {}),
+    ...(actions.length > 0 ? { actions: actions.slice(0, 32) } : {}),
     children: [],
   };
 }
@@ -365,6 +390,8 @@ export async function accessibleWindowElementTree(
   const shouldContinue = options.shouldContinue ?? (() => true);
   let descendantLocationVaries = false;
   let rootBounds = sourceBounds;
+  const edgeSlivers = new Map<string, Array<EdgeSliver>>();
+  const ancestors = new Set<MutableAccessibilityNode>();
 
   const descendantLocationsReliable = () =>
     options.locationsReliable !== false &&
@@ -406,6 +433,18 @@ export async function accessibleWindowElementTree(
     );
     nodes += 1;
     root ??= node;
+    if (!required) {
+      for (const { line, start, end } of edgeSliverLines(elementBounds)) {
+        const slivers = edgeSlivers.get(line) ?? [];
+        for (const other of slivers) {
+          if (ancestors.has(other.node) || other.start >= end || start >= other.end) continue;
+          other.node.bounds = null;
+          node.bounds = null;
+        }
+        slivers.push({ node, start, end });
+        edgeSlivers.set(line, slivers);
+      }
+    }
     options.onProgress?.(root, true, descendantLocationsReliable());
 
     const readChildren = safeProperty(() => current.children);
@@ -425,12 +464,14 @@ export async function accessibleWindowElementTree(
       truncated = true;
       return node;
     }
+    ancestors.add(node);
     for (const child of children) {
       const childNode = await visit(child, false, depth + 1);
       if (!childNode) break;
       node.children.push(childNode);
       options.onProgress?.(root, true, descendantLocationsReliable());
     }
+    ancestors.delete(node);
     return node;
   };
 

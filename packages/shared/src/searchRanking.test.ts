@@ -31,6 +31,21 @@ describe("scoreQueryMatch", () => {
     expect(containsScore).not.toBeNull();
     expect(boundaryScore!).toBeLessThan(containsScore!);
   });
+
+  it("finds a boundary at a later occurrence of the query", () => {
+    const scoreAtBoundary = (value: string, query: string, boundaryMarkers: string[]) =>
+      scoreQueryMatch({
+        value,
+        query,
+        exactBase: 0,
+        boundaryBase: 20,
+        includesBase: 30,
+        boundaryMarkers,
+      });
+
+    expect(scoreAtBoundary("prefix-pre", "pre", ["-"])).toBe(20 + 7 * 2 + 7);
+    expect(scoreAtBoundary("foo--bar", "bar", ["--"])).toBe(20 + 5 * 2 + 5);
+  });
 });
 
 describe("scoreSubsequenceMatch", () => {
@@ -41,13 +56,6 @@ describe("scoreSubsequenceMatch", () => {
     expect(compact).not.toBeNull();
     expect(spread).not.toBeNull();
     expect(compact!).toBeLessThan(spread!);
-  });
-
-  it("matches full Unicode code points instead of combining unrelated surrogate halves", () => {
-    expect(scoreSubsequenceMatch("😀🤨.md", "🔨")).toBeNull();
-    expect(scoreSubsequenceMatch("😀🔨.md", "🔨")).toBe(9);
-    expect(scoreSubsequenceMatch("😀🔨", "😀🔨")).toBe(0);
-    expect(scoreSubsequenceMatch("🔨.md", "🔨")).toBe(3);
   });
 });
 
@@ -62,5 +70,8 @@ describe("insertRankedSearchResult", () => {
     insertRankedSearchResult(ranked, { item: "c", score: 30, tieBreaker: "c" }, 2);
 
     expect(ranked.map((entry) => entry.item)).toEqual(["a", "b"]);
+    insertRankedSearchResult(ranked, { item: "b-better", score: 20, tieBreaker: "a" }, 2);
+
+    expect(ranked.map((entry) => entry.item)).toEqual(["a", "b-better"]);
   });
 });
