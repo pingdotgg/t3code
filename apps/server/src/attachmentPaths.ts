@@ -9,7 +9,7 @@ const TEXT_VERSIONS = new Map([
   [".odp", 13],
   [".ods", 8],
   [".odt", 25],
-  [".pptx", 27],
+  [".pptx", 28],
   [".rtf", 20],
   [".xlsx", 8],
 ]);
