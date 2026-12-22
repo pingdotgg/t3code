@@ -107,13 +107,13 @@ export function scrubModelId(model: string): string | undefined {
     id = id.slice(id.lastIndexOf("/") + 1);
   }
   if (!MODEL_ID.test(id) || id.includes("..") || id.includes("://")) return undefined;
-  return redactAll(id, [TOKEN_PREFIX, JWT, EMAIL]) === id ? id : undefined;
+  return redactAll(id, [...SECRET_PATTERNS, EMAIL]) === id ? id : undefined;
 }
 
 /** Error names and tags can be set by libraries and can contain arbitrary text. */
 export function scrubErrorTag(name: unknown): string {
   if (typeof name !== "string" || !/^[A-Za-z_$][\w$.]{0,63}$/u.test(name)) return "Error";
-  return redactAll(name, [TOKEN_PREFIX, JWT]) === name ? name : "Error";
+  return redactAll(name, SECRET_PATTERNS) === name ? name : "Error";
 }
 
 // A stack location: V8 writes `at fn (location)` or `at location`, and Safari and Firefox write
