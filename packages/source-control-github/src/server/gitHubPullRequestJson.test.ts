@@ -1206,9 +1206,10 @@ describe("pull request watch fingerprints", () => {
       readonly reviews: number;
       readonly removals: number;
       readonly timelineItems: number;
+      readonly mergeable?: string;
     }) => ({
       state: "OPEN",
-      mergeable: "MERGEABLE",
+      mergeable: input.mergeable ?? "MERGEABLE",
       headRefOid: "abc123",
       comments: { totalCount: 1, nodes: [{ lastEditedAt: input.commentEditedAt }] },
       reviews: { totalCount: input.reviews, nodes: [] },
@@ -1260,5 +1261,8 @@ describe("pull request watch fingerprints", () => {
     // GitHub's totalCount counts every timeline item, whatever itemTypes asks for.
     const queued = fingerprint({ ...base, timelineItems: 4 });
     expect(queued.status).toBe(before.status);
+    // Every push to the base branch makes GitHub answer UNKNOWN for a while.
+    const recomputing = fingerprint({ ...base, mergeable: "UNKNOWN" });
+    expect(recomputing).toEqual({ ...before, mergeability: "unknown" });
   });
 });

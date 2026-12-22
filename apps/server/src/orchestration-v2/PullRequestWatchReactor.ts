@@ -139,6 +139,13 @@ interface LastRead {
   readonly at: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
+  readonly mergeability: PullRequestDetail["mergeability"];
+  /**
+   * The last fingerprint's answer; `settling` when that was an unknown left unread. Keep both: a
+   * full read clears `settling`, so once one has an answer the next unknown is skipped again.
+   */
+  readonly seenMergeability: ProviderChangeRequestWatchFingerprint["mergeability"];
+  readonly settling: boolean;
   readonly pendingChecks?: string;
   readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
@@ -217,6 +224,18 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
     .sort()
     .join("\n");
 
+/**
+ * A host still working mergeability out gets until the next pass to settle, but no longer: a busy
+ * base branch can leave every fingerprint unknown.
+ */
+const mergeabilityMoved = (
+  last: LastRead,
+  { mergeability }: ProviderChangeRequestWatchFingerprint,
+) =>
+  mergeability === "unknown"
+    ? last.settling
+    : mergeability !== undefined && mergeability !== last.mergeability;
+
 function planRead(
   group: WatchGroup,
   last: LastRead | undefined,
@@ -251,6 +270,7 @@ function planRead(
       activity ||
       checksDue ||
       last.status !== fingerprint.status ||
+      mergeabilityMoved(last, fingerprint) ||
       (last.inFlight && fingerprint.coversDetail !== true),
     activity,
   };
@@ -702,7 +722,14 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const now = yield* Clock.currentTimeMillis;
     const last = lastReads.get(group.key);
     const plan = planRead(group, last, fingerprint, now);
-    if (!plan.detail) return;
+    if (!plan.detail) {
+      if (last && fingerprint !== null) {
+        const seenMergeability = fingerprint.mergeability;
+        const settling = seenMergeability === "unknown";
+        lastReads.set(group.key, { ...last, seenMergeability, settling });
+      }
+      return;
+    }
     const newWatch =
       last === undefined || group.targets.some((target) => !last.watches.has(watchKey(target)));
     let pending = newWatch ? undefined : last.pending;
@@ -873,6 +900,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           : last.at,
       fingerprint: group.fingerprint,
       inFlight: detail.mergeability === "unknown" || running,
+      mergeability: detail.mergeability,
+      seenMergeability: fingerprint?.mergeability,
+      settling: false,
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {
           pendingChecks: checksFingerprint(detail.checks),
@@ -1051,7 +1081,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
               fingerprint !== "paused" &&
               (last === undefined ||
                 last.status !== fingerprint.status ||
-                last.remarks !== fingerprint.remarks)
+                last.remarks !== fingerprint.remarks ||
+                last.seenMergeability !== fingerprint.mergeability)
               ? pullRequests.invalidate({ reference: referenceOf(group) }, { notifyReaders: true })
               : Effect.void;
           }),
