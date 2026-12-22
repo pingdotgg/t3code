@@ -105,6 +105,7 @@ import {
   renderedMarkdownFragmentId,
 } from "./markdown/fragments.ts";
 import {
+  escapedAlertProbeSource,
   insightSource,
   markBlockquoteAlerts,
   rawBreakProbeSource,
@@ -489,10 +490,17 @@ function renderUncachedWordsHtml(
         : openInsights
           ? (insightSource(probeSource, render)?.html ?? render(probeSource))
           : render(probeSource);
+    const escapeProbe = () => {
+      const respelled = escapedAlertProbeSource(source);
+      return openInsights
+        ? (insightSource(respelled, render)?.html ?? render(respelled))
+        : render(respelled);
+    };
     let rawHtml = markBlockquoteAlerts(
       insight?.html ?? render(source),
       insight?.marker ?? null,
       probe,
+      escapeProbe,
     );
     const offsetOf = insight?.toOriginal ?? utf16Offsets(source);
     if (options.math && markdown.includes("$")) {

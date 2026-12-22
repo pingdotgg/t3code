@@ -1,4 +1,7 @@
-import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import {
+  GITHUB_ALERT_MARKER,
+  GITHUB_ALERT_MARKER_PREFIX,
+} from "@t3tools/shared/markdownGithubAlerts";
 
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`, as apps/web's wordsHast. */
 export function utf16Offsets(source: string): (byte: number) => number {
@@ -130,6 +133,16 @@ const RAW_BREAK = "<br data-t3-raw-br />";
 const ALERT_QUOTE =
   /(<blockquote)([^>]*>\n?)(<p[^>]*>)([^<]*)(<\/p>\n?|<br \/>\n|<br data-t3-raw-br \/>\n)?/g;
 
+const WRITTEN_ALERT_MARKER = /(?<!\\)\[!(?=(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\])/gi;
+
+/**
+ * `markBlockquoteAlerts`' escape probe, as apps/web: it respells each marker written as is and
+ * keeps the block structure, so a quote still showing a marker got it from an escape.
+ */
+export function escapedAlertProbeSource(source: string): string {
+  return source.replace(WRITTEN_ALERT_MARKER, "[\uE000");
+}
+
 /**
  * The source to render as `markBlockquoteAlerts`' probe: Words writes a raw `<br />` before a
  * newline just as it writes a Markdown hard break, so the probe renders raw ones apart.
@@ -141,19 +154,27 @@ export function rawBreakProbeSource(source: string): string | null {
 }
 
 /**
- * remarkGithubAlerts, and the insight blocks `insightSource` wrote: a quote whose first line is
- * `[!NOTE]` (or an insight's marker) loses the marker and carries `data-alert`. An alert marker
- * followed by more inline content on its line stays text, unless a Markdown hard break ends the
- * line. `probe` is the HTML of `rawBreakProbeSource`, when the message has a raw `<br />`.
+ * remarkGithubAlerts and insight blocks: a quote opening with `[!NOTE]` or an insight marker gets
+ * `data-alert`, unless more follows on the marker's line without a hard break or the marker was
+ * escaped. `probe` renders `rawBreakProbeSource`; `escapeProbe`, `escapedAlertProbeSource`.
  */
 export function markBlockquoteAlerts(
   html: string,
   insightMarker: RegExp | null,
   probe: string | null = null,
+  escapeProbe: (() => string) | null = null,
 ): string {
   if (!html.includes("<blockquote")) return html;
   const rawBreaks =
     probe === null ? null : [...probe.matchAll(ALERT_QUOTE)].map(([, , , , , end]) => end);
+  let escaped: ReadonlyArray<boolean> | null = null;
+  const escapedAt = (at: number) => {
+    if (escapeProbe === null) return false;
+    escaped ??= [...escapeProbe().matchAll(ALERT_QUOTE)].map(([, , , , text = ""]) =>
+      GITHUB_ALERT_MARKER_PREFIX.test(text),
+    );
+    return escaped[at] === true;
+  };
   let index = 0;
   return html.replace(
     ALERT_QUOTE,
@@ -165,7 +186,7 @@ export function markBlockquoteAlerts(
       const alert = GITHUB_ALERT_MARKER.exec(text);
       const match = insight
         ? ([insight[0], "insight"] as const)
-        : alert && (/[\r\n]$/.test(alert[0]) || close !== undefined || hardBreak)
+        : alert && (/[\r\n]$/.test(alert[0]) || close !== undefined || hardBreak) && !escapedAt(at)
           ? ([alert[0], alert[1] ?? ""] as const)
           : null;
       if (match === null) return whole;
