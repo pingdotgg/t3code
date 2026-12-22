@@ -1,14 +1,19 @@
+import { ThreadId } from "@t3tools/contracts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { AtomRegistry } from "effect/reactivity";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 
 import { AppNoDeps } from "../src/components/App.ts";
+import { DraftPendingKeys } from "../src/components/composer/pendingKeys.ts";
 import { AppRoute } from "../src/routes.ts";
-import { project, pullRequest } from "../testkit/FakeServer.ts";
-import { makePlayApp } from "../testkit/PlayApp.ts";
+import { project, pullRequest, thread } from "../testkit/FakeServer.ts";
+import { makePlayApp, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 
 const widgets = {
   canonicalKey: "github.com/acme/widgets",
@@ -113,4 +118,71 @@ it.effect("a pull request link with no thread asks before checking out, as apps/
       ),
     ),
   ),
+);
+
+it.effect(
+  "a prompt link to a pull request's thread asks before replacing a draft holding only pasted keys (#62328)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const key = threadKey({
+        environmentId: PRIMARY_ENVIRONMENT_ID,
+        threadId: ThreadId.make("thread-1"),
+      });
+      registry.set(DraftPendingKeys.family(key), [
+        {
+          id: 1,
+          name: "OPENAI_API_KEY",
+          value: Redacted.make("sk-fake-0123456789"),
+          text: Redacted.make("OPENAI_API_KEY=sk-fake-0123456789"),
+        },
+      ]);
+      yield* (yield* Router.Router).replace(
+        AppRoute.NewThread({
+          search: {
+            prompt: "Review the change",
+            pr: "https://github.com/acme/widgets/pull/7",
+          },
+        }),
+      );
+      yield* play
+        .expect(Locator.text("This thread already has a draft. Replace it with the linked prompt?"))
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Open thread" }));
+      assert.strictEqual((yield* Router.Router).location().url, "/local/thread-1");
+      assert.lengthOf(registry.get(DraftPendingKeys.family(key)), 1);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            primary: {
+              shell: {
+                projects: [project({ id: "proj-1", repositoryIdentity: widgets })],
+                threads: [
+                  thread({
+                    id: "thread-1",
+                    projectId: "proj-1",
+                    pullRequests: [
+                      {
+                        host: "github.com",
+                        repository: "acme/widgets",
+                        number: 7,
+                        url: "https://github.com/acme/widgets/pull/7",
+                        source: "agent",
+                        linkedAt: "2026-01-01T00:00:00.000Z",
+                        snapshot: null,
+                        stack: null,
+                      },
+                    ],
+                  }),
+                ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );
