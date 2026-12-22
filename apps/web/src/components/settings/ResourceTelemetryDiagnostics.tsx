@@ -36,15 +36,15 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 import {
   useResourceTelemetry,
   useResourceTelemetryHistory,
 } from "../../lib/resourceTelemetryState";
 import { cn } from "../../lib/utils";
-import { formatBytes } from "../../lib/formatBytes";
+import { formatBytes, formatFixed } from "../../lib/formatBytes";
 import { ensureLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -57,6 +57,8 @@ import { toastManager } from "../ui/toast";
 import {
   formatCpuPercent,
   formatCpuTime,
+  formatDurationMicros,
+  formatDurationSeconds,
   formatHistoryWindowLabel,
   formatSamplingStatus,
   processIdentityKey,
@@ -79,12 +81,6 @@ function formatRate(value: number): string {
   return `${formatBytes(value)}/s`;
 }
 
-function formatDurationMicros(value: number): string {
-  if (value < 1_000) return `${Math.round(value)} µs`;
-  if (value < 1_000_000) return `${(value / 1_000).toFixed(2).replace(/\.0+$/, "")} ms`;
-  return `${(value / 1_000_000).toFixed(2).replace(/\.0+$/, "")} s`;
-}
-
 function formatProcessName(process: Pick<ResourceTelemetryProcess, "command" | "name">): string {
   if (process.name.trim()) return process.name;
   const firstToken = process.command.trim().split(/\s+/)[0] ?? process.command;
@@ -94,7 +90,7 @@ function formatProcessName(process: Pick<ResourceTelemetryProcess, "command" | "
 
 function categoryLabel(
   category: ResourceTelemetryProcessCategory,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (category) {
     case "server":
@@ -129,7 +125,7 @@ function categoryDotClass(category: ResourceTelemetryProcessCategory): string {
 
 function ioSemanticsLabel(
   semantics: ResourceTelemetryIoSemantics,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (semantics) {
     case "storage":
@@ -146,7 +142,7 @@ function ioSemanticsLabel(
 function booleanStateLabel(
   value: BackgroundBooleanState,
   labels: { readonly true: string; readonly false: string },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (value === "true") return labels.true;
   if (value === "false") return labels.false;
@@ -248,7 +244,7 @@ function IconStat({
         <span className="text-muted-foreground/55 transition-colors group-hover:text-foreground/65">
           {icon}
         </span>
-        <span className="truncate">{label}</span>
+        <span className="min-w-0 break-words">{label}</span>
       </div>
       <div
         className={cn(
@@ -514,7 +510,11 @@ function ProcessTreeName({
       )}
       <span className={cn("size-1.5 rounded-full", categoryDotClass(process.category))} />
       <SharedTooltipTrigger
-        render={<span className="min-w-0 truncate font-medium text-foreground">{name}</span>}
+        render={
+          <span dir="ltr" className="min-w-0 truncate font-medium text-foreground">
+            {name}
+          </span>
+        }
         label={process.command || process.name}
         variant="code"
       />
@@ -706,7 +706,7 @@ function ProcessTable({
 function HistoryProcessTable({
   processes,
 }: {
-  processes: ReadonlyArray<ResourceTelemetryProcessSummary>;
+  processes: ReadonlyArray<ResourceTelemetryProcessSummary> | null;
 }) {
   const messages = useMessages();
   return (
@@ -761,19 +761,19 @@ function HistoryProcessTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-border/50">
-            {processes.length === 0 ? (
+            {processes !== null && processes.length === 0 ? (
               <tr>
                 <td colSpan={9} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">
                   <T>No retained process samples in this window.</T>
                 </td>
               </tr>
             ) : null}
-            {processes.map((process) => (
+            {processes?.map((process) => (
               <tr key={processIdentityKey(process)} className="hover:bg-muted/20">
                 <td className="px-4 py-2 sm:pl-5">
                   <SharedTooltipTrigger
                     render={
-                      <span className="block truncate font-medium text-foreground">
+                      <span dir="ltr" className="block truncate font-medium text-foreground">
                         {process.name || process.command}
                       </span>
                     }
@@ -814,7 +814,11 @@ function HistoryProcessTable({
   );
 }
 
-function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttributionEntry> }) {
+function AttributionTable({
+  entries,
+}: {
+  entries: ReadonlyArray<ResourceAttributionEntry> | null;
+}) {
   return (
     <div className="overflow-x-auto border-t border-border/60">
       <table className="w-full min-w-[720px] table-fixed text-left text-xs">
@@ -849,14 +853,14 @@ function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttribut
           </tr>
         </thead>
         <tbody className="divide-y divide-border/50">
-          {entries.length === 0 ? (
+          {entries !== null && entries.length === 0 ? (
             <tr>
               <td colSpan={6} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">
                 <T>No instrumented application I/O has been recorded yet.</T>
               </td>
             </tr>
           ) : null}
-          {entries.map((entry) => (
+          {entries?.map((entry) => (
             <tr key={`${entry.component}:${entry.operation}`} className="hover:bg-muted/20">
               <td className="truncate px-4 py-2 font-medium text-foreground sm:pl-5">
                 {entry.component}
@@ -870,7 +874,7 @@ function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttribut
               </td>
               <td className="px-3 py-2 text-right font-mono tabular-nums">{entry.count}</td>
               <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground sm:pr-5">
-                {(entry.durationMs / 1_000).toFixed(2).replace(/\.0+$/, "")}s
+                {formatDurationSeconds(entry.durationMs / 1_000)}s
               </td>
             </tr>
           ))}
@@ -954,7 +958,7 @@ function ResourceTelemetryDiagnosticsBody({
           title: gt`Could not confirm signal`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? error.message)
               : gt`Failed to send ${{ signal }}.`,
         });
         return;
@@ -997,7 +1001,7 @@ function ResourceTelemetryDiagnosticsBody({
           title: gt`Could not send ${{ signal }}`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? error.message)
               : gt`Failed to send ${{ signal }}.`,
         });
       })
@@ -1032,7 +1036,7 @@ function ResourceTelemetryDiagnosticsBody({
           title: gt`Could not restart resource monitor`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? error.message)
               : gt`The resource monitor retry failed.`,
         });
       })
@@ -1113,7 +1117,7 @@ function ResourceTelemetryDiagnosticsBody({
                 : gt`Sampling every ...`}
             </div>
           </div>
-          <div className="grid grid-cols-2 divide-x divide-y divide-border/55 md:grid-cols-3">
+          <div className="grid grid-cols-1 *:border-border/55 *:not-first:border-t sm:grid-cols-2 sm:*:nth-[-n+2]:border-t-0 sm:*:even:border-s lg:grid-cols-3 lg:*:nth-[-n+3]:border-t-0 lg:*:border-s lg:*:nth-[3n+1]:border-s-0">
             <IconStat
               icon={<CpuIcon className="size-3.5" />}
               label={gt`Current CPU`}
@@ -1181,7 +1185,11 @@ function ResourceTelemetryDiagnosticsBody({
               icon={<GaugeIcon className="size-3.5" />}
               label={gt`CPU speed limit`}
               value={
-                snapshot ? (speedLimit === null ? gt`Unknown` : `${speedLimit.toFixed(0)}%`) : "..."
+                snapshot
+                  ? speedLimit === null
+                    ? gt`Unknown`
+                    : `${formatFixed(speedLimit, 0)}%`
+                  : "..."
               }
               detail={
                 snapshot
@@ -1385,7 +1393,7 @@ function ResourceTelemetryDiagnosticsBody({
             </div>
           ) : null}
           <ResourceHistoryChart buckets={history.data?.buckets ?? []} />
-          <HistoryProcessTable processes={history.data?.topProcesses ?? []} />
+          <HistoryProcessTable processes={history.data?.topProcesses ?? null} />
         </div>
       </SettingsSection>
 
@@ -1429,7 +1437,7 @@ function ResourceTelemetryDiagnosticsBody({
               specific persistence and logging paths.
             </T>
           </div>
-          <AttributionTable entries={snapshot?.attribution.entries ?? []} />
+          <AttributionTable entries={snapshot?.attribution.entries ?? null} />
         </div>
       </SettingsSection>
     </>

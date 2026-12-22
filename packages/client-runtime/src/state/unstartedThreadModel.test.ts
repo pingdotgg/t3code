@@ -1,5 +1,5 @@
 import { ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { resolveUnstartedThreadModelSelection } from "./unstartedThreadModel.ts";
 
@@ -25,6 +25,11 @@ describe("resolveUnstartedThreadModelSelection", () => {
     );
   });
 
+  it("replaces an unstarted thread's seed whose agent is disabled", () => {
+    const disabled = [codexProvider({ enabled: false, status: "disabled" })];
+    expect(resolveUnstartedThreadModelSelection(unstarted, disabled, () => claude)).toBe(claude);
+  });
+
   it("keeps the seed while its agent is still being checked, or once the thread started", () => {
     const checking = [codexProvider({ status: "warning" })];
     expect(resolveUnstartedThreadModelSelection(unstarted, checking, () => claude)).toBe(codex);
@@ -32,5 +37,17 @@ describe("resolveUnstartedThreadModelSelection", () => {
     expect(resolveUnstartedThreadModelSelection(started, [codexProvider({})], () => claude)).toBe(
       codex,
     );
+  });
+
+  it("replaces a seed whose provider instance was removed", () => {
+    const custom = { instanceId: ProviderInstanceId.make("codex-custom"), model: "gpt-5.4" };
+    const seeded = { ...unstarted, modelSelection: custom };
+    const loaded = [codexProvider({ installed: true, status: "ready" })];
+    const resolveDefault = vi.fn(() => claude);
+    expect(resolveUnstartedThreadModelSelection(seeded, loaded, resolveDefault)).toBe(claude);
+    expect(resolveDefault).toHaveBeenCalledTimes(1);
+    expect(resolveUnstartedThreadModelSelection(seeded, [], resolveDefault)).toBe(custom);
+    expect(resolveDefault).toHaveBeenCalledTimes(1);
+    expect(resolveUnstartedThreadModelSelection(seeded, loaded, () => null)).toBe(custom);
   });
 });

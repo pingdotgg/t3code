@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Spawns a real process that holds the ownership lock.
+// oxlint-disable effecttsgo/node-builtin-import -- Spawns a real process that holds the ownership lock.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
 
@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -75,32 +76,36 @@ describe("DesktopHomeOwner.awaitHomeOwnershipRelease", () => {
   );
 });
 
+// A process holding the ownership lock with the command line the SSH launch script starts.
+const spawnSshLaunchedOwner = (userdata: string) =>
+  Effect.acquireRelease(
+    Effect.promise(async () => {
+      const child = NodeChildProcess.spawn(
+        process.execPath,
+        [
+          "-e",
+          `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(`${userdata}/server-owner.sqlite`)}); db.exec("BEGIN EXCLUSIVE"); console.log("held"); setInterval(() => {}, 1000);`,
+          "serve",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "3999",
+        ],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      await new Promise((resolve) => child.stdout.once("data", resolve));
+      return child;
+    }),
+    (child) => Effect.sync(() => child.kill("SIGKILL")),
+  );
+
 describe("DesktopHomeOwner.reclaimHomeFromSshServer", () => {
   it.live("stops only a same-or-older server launched over SSH and holds the launch lock", () =>
     withTempHome((userdata) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const home = userdata.slice(0, -"/userdata".length);
-        const owner = yield* Effect.acquireRelease(
-          Effect.promise(async () => {
-            const child = NodeChildProcess.spawn(
-              process.execPath,
-              [
-                "-e",
-                `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(`${userdata}/server-owner.sqlite`)}); db.exec("BEGIN EXCLUSIVE"); console.log("held"); setInterval(() => {}, 1000);`,
-                "serve",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "3999",
-              ],
-              { stdio: ["ignore", "pipe", "inherit"] },
-            );
-            await new Promise((resolve) => child.stdout.once("data", resolve));
-            return child;
-          }),
-          (child) => Effect.sync(() => child.kill("SIGKILL")),
-        );
+        const owner = yield* spawnSshLaunchedOwner(userdata);
         const writeRuntime = (serverVersion: string) =>
           fs.writeFileString(
             `${userdata}/server-runtime.json`,
@@ -147,4 +152,65 @@ describe("DesktopHomeOwner.reclaimHomeFromSshServer", () => {
       }).pipe(Effect.scoped),
     ),
   );
+});
+
+describe("DesktopHomeOwner.awaitHomeAvailable", () => {
+  it.live("reclaims a server launched over SSH that records itself while startup waits", () =>
+    withTempHome((userdata) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = userdata.slice(0, -"/userdata".length);
+        const runtimePath = `${userdata}/server-runtime.json`;
+        const owner = yield* spawnSshLaunchedOwner(userdata);
+        yield* fs.makeDirectory(`${home}/ssh-launch/key`, { recursive: true });
+        yield* fs.writeFileString(`${home}/ssh-launch/key/managed`, "managed\n");
+        yield* fs.writeFileString(`${home}/ssh-launch/key/pid`, `${owner.pid}\n`);
+        const runtime = JSON.stringify({
+          version: 1,
+          pid: owner.pid,
+          port: 3999,
+          serverVersion: "0.0.0",
+        });
+
+        // The server writes its runtime metadata only after the first reclaim attempt found none.
+        const available = yield* DesktopHomeOwner.awaitHomeAvailable().pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            readFileString: (file, encoding) =>
+              fs
+                .readFileString(file, encoding)
+                .pipe(
+                  Effect.tapError(() =>
+                    file === runtimePath ? fs.writeFileString(runtimePath, runtime) : Effect.void,
+                  ),
+                ),
+          }),
+        );
+        assert.isTrue(available);
+        if (owner.signalCode === null) {
+          yield* Effect.promise(() => new Promise((resolve) => owner.once("exit", resolve)));
+        }
+        assert.strictEqual(owner.signalCode, "SIGTERM");
+      }).pipe(Effect.scoped),
+    ),
+  );
+});
+
+describe("DesktopHomeOwner.homeOwnedMessage", () => {
+  it("gives a background service owner a stop command that names the T3 home", () => {
+    const message = DesktopHomeOwner.homeOwnedMessage(
+      Option.some({ pid: 24684, port: 3773, serviceManaged: true, serverVersion: "0.1.16" }),
+      "C:\\Users\\me\\.t3",
+    );
+    assert.match(message, /t3 service uninstall --base-dir \S+/);
+    assert.include(message, 't3 service uninstall --base-dir "C:\\Users\\me\\.t3"');
+  });
+
+  it("names a known home when no owner is recorded, and stays generic when the home is unknown", () => {
+    assert.include(
+      DesktopHomeOwner.unknownHomeOwnerMessage("/home/me/.t3"),
+      '`--base-dir "/home/me/.t3"`',
+    );
+    assert.notInclude(DesktopHomeOwner.unknownHomeOwnerMessage(null), '--base-dir "');
+  });
 });

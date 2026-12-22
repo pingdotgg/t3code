@@ -1,4 +1,3 @@
-import { createClerkClient } from "@clerk/backend";
 import { hmac } from "@noble/hashes/hmac";
 import { sha256 } from "@noble/hashes/sha2";
 import * as Context from "effect/Context";
@@ -13,6 +12,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { RelayT3ChatLink } from "@t3tools/contracts/relay";
 
+import * as IdentityProvider from "../auth/IdentityProvider.ts";
 import * as RelayConfiguration from "../Config.ts";
 
 const LINK_TOKEN_TTL_SECONDS = 10 * 60;
@@ -88,6 +88,7 @@ export const signLinkToken = (
 
 export const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
+  const identityProvider = yield* IdentityProvider.IdentityProvider;
   const client = yield* HttpClient.HttpClient;
   const settings = config.t3Chat;
 
@@ -116,18 +117,21 @@ export const make = Effect.gen(function* () {
   const lookupClerkPrimaryEmail = Effect.fn("relay.t3chat.lookup_clerk_primary_email")(function* (
     userId: string,
   ) {
-    return yield* Effect.tryPromise({
-      try: async () => {
-        const user = await createClerkClient({
-          secretKey: Redacted.value(config.clerkSecretKey),
-          publishableKey: config.clerkPublishableKey,
-        }).users.getUser(userId);
-        const email = user.primaryEmailAddress?.emailAddress;
-        if (!email) throw new Error("Clerk user has no primary email address.");
-        return email;
-      },
-      catch: (cause) => new ClerkUserLookupFailed({ cause }),
-    }).pipe(
+    return yield* identityProvider.getUserEmails(userId).pipe(
+      Effect.flatMap(({ primaryEmail }) =>
+        primaryEmail
+          ? Effect.succeed(primaryEmail)
+          : Effect.fail(
+              new ClerkUserLookupFailed({
+                cause: new Error("Clerk user has no primary email address."),
+              }),
+            ),
+      ),
+      Effect.mapError((error) =>
+        error._tag === "ClerkUserLookupFailed"
+          ? error
+          : new ClerkUserLookupFailed({ cause: error.cause }),
+      ),
       Effect.timeoutOrElse({
         duration: T3CHAT_REQUEST_TIMEOUT,
         orElse: () => Effect.fail(new ClerkUserLookupFailed({ cause: "timed out" })),

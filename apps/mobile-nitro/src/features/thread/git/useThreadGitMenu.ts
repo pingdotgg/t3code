@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -59,7 +60,7 @@ function splitsFlag(value: string, offset: number): boolean {
 }
 
 /** apps/mobile's compactMenuBranchLabel: long branch names keep their start and end. */
-export function compactBranchLabel(value: string, maxLength = 24): string {
+export function compactBranchLabel(value: string, maxLength = 18): string {
   if (value.length <= maxLength) return value;
   const headLength = Math.ceil((maxLength - 1) / 2);
   const tailStart = value.length - Math.floor((maxLength - 1) / 2);
@@ -273,7 +274,8 @@ export function useThreadGitMenu(input: {
     });
   };
 
-  const branchLabel = status?.refName ?? shell?.branch ?? m(msg("Detached HEAD"));
+  const branchLabel =
+    resolveCheckoutBranch(status, shell?.branch ?? null) ?? m(msg("Detached HEAD"));
   const statusPrUrl = status?.pr?.state === "open" ? status.pr.url : null;
   const linkedPrPlan = selectInlineLinkedPullRequests(
     supportsPullRequestLinks ? reconciledPullRequests : [],

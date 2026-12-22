@@ -73,6 +73,7 @@ describe("Claude advisor iterations", () => {
         cache_read_input_tokens: 118320,
         cache_creation_input_tokens: 2676,
         output_tokens: 4506,
+        output_tokens_details: { thinking_tokens: 1700 },
         speed: "standard",
         iterations: [
           {
@@ -90,6 +91,7 @@ describe("Claude advisor iterations", () => {
             cache_creation_input_tokens: 500,
             cache_creation: { ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 300 },
             output_tokens: 4229,
+            output_tokens_details: { thinking_tokens: 5000 },
           },
           {
             type: "message",
@@ -115,7 +117,7 @@ describe("Claude advisor iterations", () => {
         cachedInputTokens: 118320,
         cacheCreationTokens: 2676,
         outputTokens: 4506,
-        reasoningTokens: 0,
+        reasoningTokens: 1700,
       },
       reportedCostUsd: null,
       speed: "standard",
@@ -131,7 +133,7 @@ describe("Claude advisor iterations", () => {
           cachedInputTokens: 0,
           cacheCreationTokens: 500,
           outputTokens: 4229,
-          reasoningTokens: 0,
+          reasoningTokens: 4229,
         },
         cacheCreation1hTokens: 300,
         dedupeKey: expect.any(String),

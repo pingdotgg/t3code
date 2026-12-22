@@ -1,6 +1,7 @@
 import { PROVIDER_DISPLAY_NAMES, type ServerProvider } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
-import { mFallback, msg, select, part } from "gt-i18n";
+import { mSource, msg, select, part } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
 import type { M } from "gt-i18n";
 
@@ -21,12 +22,12 @@ type UpdateRequiredProvider = Pick<
 >;
 
 function matchingUpdateRequiredModels(provider: UpdateRequiredProvider, searchQuery: string) {
-  const query = searchQuery.trim().toLocaleLowerCase();
+  const query = foldSearchText(searchQuery.trim());
   return (provider.updateRequiredModels ?? []).filter(
     (model) =>
       query.length === 0 ||
-      model.name.toLocaleLowerCase().includes(query) ||
-      model.slug.toLocaleLowerCase().includes(query),
+      foldSearchText(model.name).includes(query) ||
+      foldSearchText(model.slug).includes(query),
   );
 }
 
@@ -65,7 +66,7 @@ export function providerUpdateChannelLags(
 export function formatProviderUpdateRequiredNotice(
   provider: UpdateRequiredProvider,
   searchQuery = "",
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale = "en",
 ): string | null {
   const models = matchingUpdateRequiredModels(provider, searchQuery);

@@ -24,6 +24,7 @@ import * as Stream from "effect/Stream";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as DesktopLowPowerMode from "./DesktopLowPowerMode.ts";
 import * as DesktopRendererHistory from "./DesktopRendererHistory.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 
@@ -40,6 +41,7 @@ type PowerEvent =
   | { readonly type: "locked"; readonly value: boolean }
   | { readonly type: "suspended"; readonly value: boolean }
   | { readonly type: "onBattery"; readonly value: boolean }
+  | { readonly type: "lowPowerMode"; readonly value: HostPowerSnapshot["lowPowerMode"] }
   | { readonly type: "thermal"; readonly value: HostPowerSnapshot["thermalState"] }
   | { readonly type: "speedLimit"; readonly value: number };
 
@@ -51,6 +53,7 @@ interface PowerState {
   readonly suspendedEventPending: boolean;
   readonly onBattery: HostPowerSnapshot["onBattery"];
   readonly onBatteryEventPending: boolean;
+  readonly lowPowerMode: HostPowerSnapshot["lowPowerMode"];
   readonly thermalState: HostPowerSnapshot["thermalState"];
   readonly speedLimitPercent: Option.Option<number>;
 }
@@ -114,6 +117,8 @@ function updatePowerState(state: PowerState, event: PowerEvent): PowerState {
         onBattery: booleanState(event.value),
         onBatteryEventPending: true,
       };
+    case "lowPowerMode":
+      return { ...state, lowPowerMode: event.value };
     case "thermal":
       return { ...state, thermalState: event.value };
     case "speedLimit":
@@ -134,6 +139,7 @@ function sampleInterval(
   if (
     power.suspended ||
     power.locked === "true" ||
+    power.lowPowerMode === "true" ||
     power.thermalState === "serious" ||
     power.thermalState === "critical"
   ) {
@@ -147,6 +153,7 @@ function sampleInterval(
 export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
   const electronApp = yield* ElectronApp.ElectronApp;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+  const lowPowerMode = yield* DesktopLowPowerMode.DesktopLowPowerMode;
   const shell = yield* ElectronShell.ElectronShell;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
@@ -160,6 +167,7 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
     suspendedEventPending: false,
     onBattery: booleanState(yield* powerMonitor.isOnBatteryPower),
     onBatteryEventPending: false,
+    lowPowerMode: "unknown",
     thermalState: yield* powerMonitor.getCurrentThermalState,
     speedLimitPercent: Option.none(),
   };
@@ -170,6 +178,7 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
   });
   const powerEvents = yield* Queue.unbounded<PowerEvent>();
   const sampleTriggers = yield* Queue.sliding<void>(1);
+  const lowPowerTriggers = yield* Queue.sliding<void>(1);
   const diagnosticsDemandSources = yield* Ref.make<ReadonlySet<string>>(new Set());
   const latest = yield* Ref.make(Option.none<DesktopHostTelemetrySnapshot>());
   const changes = yield* PubSub.sliding<DesktopHostTelemetrySnapshot>(8);
@@ -198,10 +207,29 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
   );
   yield* Effect.forever(
     Queue.take(powerEvents).pipe(
-      Effect.flatMap((event) => Ref.update(powerState, (state) => updatePowerState(state, event))),
-      Effect.andThen(Queue.offer(sampleTriggers, undefined)),
+      Effect.tap((event) => Ref.update(powerState, (state) => updatePowerState(state, event))),
+      Effect.tap(() => Queue.offer(sampleTriggers, undefined)),
+      Effect.tap((event) =>
+        event.type === "onBattery" || (event.type === "suspended" && !event.value)
+          ? Queue.offer(lowPowerTriggers, undefined)
+          : Effect.void,
+      ),
     ),
   ).pipe(Effect.forkScoped);
+
+  // Separate from sampling: a stalled system bus must not hold back suspend or lock snapshots.
+  yield* Effect.gen(function* () {
+    while (true) {
+      const value = yield* lowPowerMode.read;
+      const currentPower = yield* Ref.get(powerState);
+      if (value !== currentPower.lowPowerMode) offer({ type: "lowPowerMode", value });
+      const interval = sampleInterval(currentPower, false, yield* Ref.get(hostPowerIntervals));
+      yield* Effect.raceFirst(
+        Queue.take(lowPowerTriggers),
+        Effect.sleep(Duration.max(interval, CONSTRAINED_SAMPLE_INTERVAL)),
+      );
+    }
+  }).pipe(Effect.forkScoped);
 
   const sampleOnce =
     /* Periodic telemetry sampling should not generate its own tracing traffic. */
@@ -270,7 +298,7 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
             locked: observedPower.locked,
             suspended: observedPower.suspended,
             onBattery: observedPower.onBattery,
-            lowPowerMode: "unknown",
+            lowPowerMode: observedPower.lowPowerMode,
             thermalState: observedPower.thermalState,
             stale: false,
             updatedAt: sampledAt,
@@ -312,7 +340,7 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
         Ref.get(diagnosticsDemandSources).pipe(Effect.map((sources) => sources.size > 0)),
         Ref.get(hostPowerIntervals),
       ]);
-      // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - races a trigger queue against the interval; both arms are real outcomes, not a timeout
+      // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races a trigger queue against the interval; both arms are real outcomes, not a timeout
       const allowSuspendRecovery = yield* Effect.raceFirst(
         Queue.take(sampleTriggers).pipe(Effect.as(false)),
         Effect.sleep(sampleInterval(currentPower, demand, intervals)).pipe(Effect.as(true)),
@@ -408,7 +436,12 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
       type: "desktopTelemetryHello",
       electronPid: process.pid,
     } as const),
-    Stream.merge(Stream.merge(snapshots, updateReports), shellEnvironment.updates),
+    Stream.merge(
+      Stream.merge(Stream.merge(snapshots, updateReports), shellEnvironment.updates),
+      rendererHistory.mainRendererGone.pipe(
+        Stream.map((reason) => ({ version: 1, type: "desktopRendererGone", reason }) as const),
+      ),
+    ),
   ).pipe(Stream.map((message) => textEncoder.encode(`${encodeMessage(message)}\n`)));
 
   const publishUpdateReport: DesktopTelemetryPublisher["Service"]["publishUpdateReport"] = (

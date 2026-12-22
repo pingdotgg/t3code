@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { toHtml } from "hast-util-to-html";
 import remarkGfm from "remark-gfm";
@@ -88,6 +88,54 @@ describe("splitMarkdown", () => {
     ]);
   });
 
+  it("scans prose lines without retrying every block opener", () => {
+    const section = [
+      "## Section",
+      "",
+      "Wrapped prose with a [link](https://example.com) and $x^2$ math that",
+      "continues over a few lines, like most of a large handbook does.",
+      "",
+      "- an item",
+      "  continued",
+      "",
+      "```sh",
+      "echo hi",
+      "```",
+      "",
+      "> a quote",
+      "",
+      "| a | b |",
+      "| - | - |",
+      "| 1 | 2 |",
+      "",
+    ];
+    const text = Array.from({ length: 200 }, () => section)
+      .flat()
+      .join("\n");
+    const exec = vi.spyOn(RegExp.prototype, "exec");
+    try {
+      splitMarkdown(text, undefined, { math: true, mathHtmlBlocks: true });
+      const perLine = exec.mock.calls.length / (section.length * 200);
+      expect(perLine, "regex executions per source line").toBeLessThan(16);
+    } finally {
+      exec.mockRestore();
+    }
+  });
+
+  it("keeps raw HTML after quoted display math in one chunk when math HTML blocks are on", () => {
+    const text = ["Intro", "> $$", "> x", "> $$", "<span>", "# literal", "</span>"].join("\n");
+    const split = (mathHtmlBlocks: boolean) =>
+      splitMarkdown(text, 1, { mathHtmlBlocks }).chunks.map((chunk) => chunk.text);
+    expect(split(true)).toEqual([text]);
+    expect(split(false)).toEqual(["Intro\n> $$\n> x\n> $$\n<span>", "# literal\n</span>"]);
+  });
+
+  it("does not share a bracket math opener as a definition destination when web math is on", () => {
+    const text = "[label]:\n\\[\nx = 1\n\\]\n\n[label] here";
+    expect(splitMarkdown(text, 1, { math: true, mathHtmlBlocks: true }).definitions).toBe("");
+    expect(splitMarkdown(text, 1).definitions).toBe("[label]:\n\\[");
+  });
+
   it("keeps HTML blocks and display math open across blank lines", () => {
     const text = [
       "<!--",
@@ -99,6 +147,13 @@ describe("splitMarkdown", () => {
       "",
       "Inside math",
       "$$",
+      "",
+      "\\[",
+      "",
+      "\\] stays open",
+      "",
+      "Inside bracket math",
+      "y = 2 \\]",
       "",
       "<pre>",
       "",
@@ -396,9 +451,11 @@ describe("chunked Markdown footnotes", () => {
     );
     const text = [
       "A footnote reference.[^1] Escaped \\[^1], code `[^1]`, [link](https://example.com/[^1]), HTML <?x [^1] ?><![CDATA[ [^1] ]]><!X [^1]>.",
+      `[a](/u "See [^1]") [b](/u 'See [^1]') [c](/u (See [^1])) [d](<a b> "[^1]") [e]( /u#[^1] )`,
+      "[f](https://en.wikipedia.org/wiki/Markdown_(markup)#[^1])",
       "",
       ...paragraphs.slice(0, 35).flatMap((p) => [p, ""]),
-      "Second ref[^note] and repeat[^1].",
+      'Second [ref[^note]](/u "[^1]") and repeat[^1].',
       "",
       ...paragraphs.slice(35).flatMap((p) => [p, ""]),
       "```md",
@@ -533,6 +590,7 @@ describe("chunked Markdown footnotes", () => {
     ["multiline TeX math in prose", "See \\( x\n[^1] \\) and \\[\ny[^1]\n\\] plus[^2].", ["2"]],
     ["escaped backslash before TeX paren", "See \\\\( x[^1] \\) and real[^2].", ["1", "2"]],
     ["inline math pipes in body", "| a | b |\n| --- | --- |\n| $|x|$ | [^1] |", ["1"]],
+    ["escaped pipe in body", "| a | b |\n| --- | --- |\n| x \\| y | [^1] |", ["1"]],
     [
       "math after a short HTML comment",
       "| a | b |\n| --- | --- |\n| <!--> $x|y$ --> | [^1] |",
@@ -555,6 +613,16 @@ describe("chunked Markdown footnotes", () => {
       "math pipes inside link destination",
       "| [a](https://example.com/$|$) | b |\n| --- | --- |\n| y | z | [^1] |",
       ["1"],
+    ],
+    [
+      "footnote after an unclosed angle link destination",
+      "| a | b |\n| --- | --- |\n| [a](<x[^1]) | y |",
+      ["1"],
+    ],
+    [
+      "footnote after an empty angle destination with trailing characters",
+      '| a | b |\n| --- | --- |\n| [a](<>[^1]) [b](<>x "[^1]") [c](<> "[^1]") | y |',
+      ["1", "1"],
     ],
     [
       "math pipes inside autolink",
@@ -598,7 +666,18 @@ describe("chunked Markdown footnotes", () => {
       "| a | b |\n| --- | --- |\n| $$$ x|y$$$ | [^1] |",
       [],
     ],
-  ])("matches inline math footnote boundaries: %s", (_name, body, refs) => {
+    ["image alt text", "![a [^2]](i.png) ![^2](i.png) [![b [^2]](i.png) [^1]](u)", ["1"]],
+    [
+      "quoted image whose label and destination wrap",
+      "> ![a [^2]][my\n> img] ![b [^2]](\n> i.png) [^1]\n\n[my img]: i.png",
+      ["1"],
+    ],
+    ["quoted image cut off by a nested quote", "> ![a [^2]\n> > b](i.png) [^1]", ["2", "1"]],
+    ["quoted image cut off by a list item", "> ![a [^2]\n> - b](i.png) [^1]", ["2", "1"]],
+    ["list and definition markers inside a paragraph", "text\n2. [^1]: more", ["1"]],
+    ["image syntax that stays literal", "![a [^1]][missing] \\![b [^1]](u)", ["1", "1"]],
+    ["code span opening in an undefined caret label", "[^x`a](u`[^1])", ["1"]],
+  ])("matches inline footnote boundaries: %s", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: hidden\n`;
     const parser = unified()
