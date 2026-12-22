@@ -4115,6 +4115,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
             }
           }
+          // Recovery can hold the lock for seconds next, which would keep the flush timer waiting.
+          yield* flushPendingText();
           return idle === undefined ? undefined : { outcome: idle.outcome };
         }),
       );
