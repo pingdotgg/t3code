@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
@@ -179,6 +180,43 @@ it.effect("a backward wall clock step neither extends nor revives credentials", 
     expect(yield* registry.resolve(revived)).toBeUndefined();
     expect((yield* registry.resolve(active))?.thread.threadId).toBe("thread-active");
   }),
+);
+
+it.effect.each(["touch", "resolve"] as const)(
+  "a %s during a wall clock rollback survives the clock catching up",
+  (refresh) =>
+    Effect.gen(function* () {
+      let wallMs = 10_000;
+      let monotonicMs = 500;
+      const testClock = yield* Clock.Clock;
+      // TestClock cannot step the wall clock forward without moving monotonic time.
+      const clock: Clock.Clock = {
+        currentTimeMillisUnsafe: () => wallMs,
+        currentTimeMillis: Effect.sync(() => wallMs),
+        currentTimeNanosUnsafe: () => BigInt(wallMs) * 1_000_000n,
+        currentTimeNanos: Effect.sync(() => BigInt(wallMs) * 1_000_000n),
+        monotonicTimeNanosUnsafe: () => BigInt(monotonicMs) * 1_000_000n,
+        monotonicTimeNanos: Effect.sync(() => BigInt(monotonicMs) * 1_000_000n),
+        sleep: (duration) => testClock.sleep(duration),
+      };
+      yield* Effect.gen(function* () {
+        const registry = yield* makeRegistry(undefined);
+        const threadId = ThreadId.make("thread-1");
+        const issued = yield* registry.issue({
+          threadId,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        });
+        const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+
+        wallMs = 1_010;
+        monotonicMs = 510;
+        yield* refresh === "touch" ? registry.touch(threadId) : registry.resolve(token);
+
+        wallMs = 10_020;
+        monotonicMs = 520;
+        expect((yield* registry.resolve(token))?.thread.threadId).toBe(threadId);
+      }).pipe(Effect.provideService(Clock.Clock, clock));
+    }),
 );
 
 it.effect("does not keep credentials of other threads alive", () =>
