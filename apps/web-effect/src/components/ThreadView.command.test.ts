@@ -5,15 +5,25 @@ import * as Layer from "effect/Layer";
 import { Component, Router } from "effect/ui";
 
 import { AppRoute } from "../routes.ts";
+import { makePlayApp, playAppWithThreadApi } from "../../testkit/PlayApp.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
-import * as ThreadApiFixtures from "../services/ThreadApi.test-fixtures.ts";
 import { ResolveRelatedThread, RestoreThreadBranch, ThreadViewMessage } from "./ThreadView.ts";
 
 const threadId = ThreadId.make("thread-1");
 
 layer(
   RestoreThreadBranch.layer.pipe(
-    Layer.provideMerge(ThreadApiFixtures.makeMemory({ switchRefFailure: "local changes" })),
+    Layer.provideMerge(
+      playAppWithThreadApi({
+        switchRef: () =>
+          Effect.fail(
+            new ThreadApi.ThreadApiRequestError({
+              operation: "switchRef",
+              cause: new Error("local changes"),
+            }),
+          ),
+      }),
+    ),
   ),
 )("RestoreThreadBranch", (it) => {
   it.effect("reports a refused checkout in the server's words, as apps/web's toast", () =>
@@ -35,15 +45,20 @@ layer(
 const resolveRelated = (meanwhile: (router: Router.Router) => Effect.Effect<unknown>) =>
   Effect.gen(function* () {
     const router = yield* Router.Router;
-    const base = yield* Effect.provide(ThreadApi.ThreadApi, ThreadApiFixtures.makeMemory());
-    const api = Layer.succeed(ThreadApi.ThreadApi, {
-      ...base,
-      relatedThreadOpen: () => meanwhile(router).pipe(Effect.as("side" as const)),
-    });
-    return yield* ResolveRelatedThread.make({ threadId, shellOmitsChildren: false }).effect.pipe(
-      Effect.provide(ResolveRelatedThread.layer.pipe(Layer.provide(api))),
+    // The page's ThreadApi, whose related-thread read waits on `meanwhile`.
+    const api = Layer.effect(
+      ThreadApi.ThreadApi,
+      Effect.map(Effect.service(ThreadApi.ThreadApi), (current) =>
+        ThreadApi.ThreadApi.of({
+          ...current,
+          relatedThreadOpen: () => meanwhile(router).pipe(Effect.as("side" as const)),
+        }),
+      ),
     );
-  }).pipe(Effect.provide(Router.memory({ routes: AppRoute, url: "/" })));
+    return yield* ResolveRelatedThread.make({ threadId, shellOmitsChildren: false }).effect.pipe(
+      Effect.provide(Layer.fresh(ResolveRelatedThread.layer).pipe(Layer.provide(api))),
+    );
+  }).pipe(Effect.provide(makePlayApp()));
 
 describe("ResolveRelatedThread", () => {
   it.effect("opens nothing once the page changed while it waited, as apps/web", () =>

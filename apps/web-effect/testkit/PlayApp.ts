@@ -50,6 +50,7 @@ import * as DesktopPreviewHost from "../src/services/desktop/DesktopPreviewHost.
 import * as Environments from "../src/services/Environments.ts";
 import * as Layers from "../src/services/layers.ts";
 import * as SourceControlApi from "../src/services/SourceControlApi.ts";
+import * as ThreadApi from "../src/services/ThreadApi.ts";
 import { initialMemoryIssues, initialMemoryPullRequests } from "./fixtures/SourceControl.ts";
 import {
   layerMediaReader,
@@ -429,3 +430,18 @@ const withHostedRepository = (options: PlayAppOptions): PlayAppOptions => ({
     ...options.primary,
   },
 });
+
+/**
+ * `makePlayApp` with some of the page's ThreadApi replaced, for a command test that needs an answer
+ * the fake server can't give it (a refused checkout, a file the frame can load).
+ */
+export const playAppWithThreadApi = (
+  members: Partial<ThreadApi.ThreadApi["Service"]>,
+  options: PlayAppOptions = {},
+) =>
+  Layer.effect(
+    ThreadApi.ThreadApi,
+    Effect.map(Effect.service(ThreadApi.ThreadApi), (api) =>
+      ThreadApi.ThreadApi.of({ ...api, ...members }),
+    ),
+  ).pipe(Layer.provideMerge(makePlayApp(options)));

@@ -6,7 +6,7 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
-import * as ThreadApiFixtures from "../../services/ThreadApi.test-fixtures.ts";
+import { makePlayApp } from "../../../testkit/PlayApp.ts";
 import {
   CancelWorktreeSetup,
   WorktreeSetupCard,
@@ -73,7 +73,7 @@ it.effect("a running setup shows its script's output and offers Cancel and Open 
       .click(button("Cancel"))
       .expectExact(CancelWorktreeSetup.make({ threadId }))
       .resolve(CancelWorktreeSetup, Component.noop);
-  }).pipe(Effect.provide(ThreadApiFixtures.layerMemory)),
+  }).pipe(Effect.provide(makePlayApp())),
 );
 
 it.effect(
@@ -100,7 +100,7 @@ it.effect(
         .click(button("Details"))
         .expect(Locator.text("/work/demo"))
         .toExist();
-    }).pipe(Effect.provide(ThreadApiFixtures.layerMemory)),
+    }).pipe(Effect.provide(makePlayApp())),
 );
 
 it.effect("a failed setup script keeps its last output and drops Cancel", () =>
@@ -116,7 +116,7 @@ it.effect("a failed setup script keeps its last output and drops Cancel", () =>
       .toBeAbsent()
       .expect(button("Open terminal"))
       .toExist();
-  }).pipe(Effect.provide(ThreadApiFixtures.layerMemory)),
+  }).pipe(Effect.provide(makePlayApp())),
 );
 
 it.effect("once the agent has started, a finished setup folds to one summary row", () =>
@@ -132,7 +132,7 @@ it.effect("once the agent has started, a finished setup folds to one summary row
       .toBeAbsent()
       .expect(Locator.text("ERR! missing package"))
       .toBeAbsent();
-  }).pipe(Effect.provide(ThreadApiFixtures.layerMemory)),
+  }).pipe(Effect.provide(makePlayApp())),
 );
 
 it.effect(
@@ -155,5 +155,5 @@ it.effect(
         .toExist()
         .expect(Locator.text("ERR! missing package"))
         .toExist();
-    }).pipe(Effect.provide(ThreadApiFixtures.layerMemory)),
+    }).pipe(Effect.provide(makePlayApp())),
 );

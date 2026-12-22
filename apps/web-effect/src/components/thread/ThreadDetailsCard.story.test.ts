@@ -7,10 +7,8 @@ import * as Ref from "effect/Ref";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
-import * as T3ServerMemory from "../../services/T3Server.test-fixtures.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
-import { ThreadApi } from "../../services/ThreadApi.ts";
-import * as ThreadApiMemory from "../../services/ThreadApi.test-fixtures.ts";
+import { playAppWithThreadApi } from "../../../testkit/PlayApp.ts";
 import { Toast } from "../../ui/index.ts";
 import { gitFailureMessage, RunGitAction } from "./gitRun.ts";
 import {
@@ -224,21 +222,17 @@ describe("SwitchThreadRef", () => {
         isDefault: false,
         worktreePath: "/worktrees/feature",
       };
-      const api = Layer.effect(
-        ThreadApi,
-        Effect.map(ThreadApi, (base) => ({
-          ...base,
-          vcsRefs: () =>
-            Effect.succeed({
-              refs: [feature],
-              isRepo: true,
-              hasPrimaryRemote: false,
-              nextCursor: null,
-              totalCount: 1,
-            }),
-          moveThreadCheckout: (input: unknown) => Ref.update(moves, (all) => [...all, input]),
-        })),
-      ).pipe(Layer.provide(ThreadApiMemory.layerMemory));
+      const api = playAppWithThreadApi({
+        vcsRefs: () =>
+          Effect.succeed({
+            refs: [feature],
+            isRepo: true,
+            hasPrimaryRemote: false,
+            nextCursor: null,
+            totalCount: 1,
+          }),
+        moveThreadCheckout: (input) => Ref.update(moves, (all) => [...all, input]),
+      });
       const result = yield* SwitchThreadRef.make({
         threadId: ThreadId.make("thread-1"),
         cwd: "/workspace/codething-mvp",
@@ -248,13 +242,7 @@ describe("SwitchThreadRef", () => {
         stopSession: true,
         turnRunning: false,
         locale: "en",
-      }).effect.pipe(
-        Effect.provide(
-          SwitchThreadRef.layer.pipe(
-            Layer.provide(Layer.mergeAll(api, T3ServerMemory.makeMemory())),
-          ),
-        ),
-      );
+      }).effect.pipe(Effect.provide(Layer.fresh(SwitchThreadRef.layer).pipe(Layer.provide(api))));
       assert.deepStrictEqual(result, ThreadDetailsCardMessage.CompletedAction());
 
       // During a turn the move is refused, as apps/web's branch picker refuses it.
@@ -267,13 +255,7 @@ describe("SwitchThreadRef", () => {
         stopSession: true,
         turnRunning: true,
         locale: "en",
-      }).effect.pipe(
-        Effect.provide(
-          SwitchThreadRef.layer.pipe(
-            Layer.provide(Layer.mergeAll(api, T3ServerMemory.makeMemory())),
-          ),
-        ),
-      );
+      }).effect.pipe(Effect.provide(Layer.fresh(SwitchThreadRef.layer).pipe(Layer.provide(api))));
       assert.deepStrictEqual(
         blocked,
         ThreadDetailsCardMessage.FailedAction({

@@ -7,8 +7,7 @@ import { Story } from "effect/ui/testing";
 import { I18n } from "../../../i18n/I18n.ts";
 import { serverConfig } from "../../../../testkit/fixtures/ServerConfig.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../../testkit/fixtures/ViewModels.ts";
-import * as ThreadApi from "../../../services/ThreadApi.ts";
-import * as ThreadApiFixtures from "../../../services/ThreadApi.test-fixtures.ts";
+import { playAppWithThreadApi } from "../../../../testkit/PlayApp.ts";
 import { OpenChangedFile } from "../gitRun.ts";
 import { RepositoryRow, RepositoryRowEvents } from "./RepositoryRow.ts";
 
@@ -50,10 +49,8 @@ it.effect("opens a commit dialog's changed file in the editor the card picked", 
 
 it.effect("opens a changed file named like `notes:12` as that file, not line 12 (#52094)", () =>
   Effect.gen(function* () {
-    const base = yield* Effect.provide(ThreadApi.ThreadApi, ThreadApiFixtures.makeMemory());
     const opened: Array<unknown> = [];
-    const api = Layer.succeed(ThreadApi.ThreadApi, {
-      ...base,
+    const api = playAppWithThreadApi({
       openInEditor: (input) => Effect.sync(() => void opened.push(input)),
     });
     yield* OpenChangedFile.make({ editor: "zed", path: "/workspace/api/notes:12" }).effect.pipe(

@@ -3,7 +3,7 @@ import { Locator } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import * as ThreadApiFixtures from "../../services/ThreadApi.test-fixtures.ts";
+import { makePlayApp } from "../../../testkit/PlayApp.ts";
 import { Root as DialogRoot } from "../../ui/Dialog.ts";
 import * as Toast from "../../ui/Toast.ts";
 import { HtmlRenderEvent, MountHtmlRender } from "./frames.ts";
@@ -42,7 +42,7 @@ it.effect("an Escape the full-screen page leaves alone closes the viewer", () =>
       .expectMount(expanded)
       .mounted(expanded, HtmlRenderEvent.PressedUnhandledEscape())
       .emitted(HtmlRenderFrameEvents.ChangedFullscreen({ fullscreen: false }));
-  }).pipe(Effect.provide(ThreadApiFixtures.layerMemory)),
+  }).pipe(Effect.provide(makePlayApp())),
 );
 
 it.effect("opens full screen on a fresh page URL and zooms between 50% and 200%", () =>
@@ -71,7 +71,7 @@ it.effect("opens full screen on a fresh page URL and zooms between 50% and 200%"
       .toBeDisabled()
       .childEmit(DialogRoot, "full-screen", { _tag: "RequestedClose", reason: "close-press" })
       .emitted(HtmlRenderFrameEvents.ChangedFullscreen({ fullscreen: false }));
-  }).pipe(Effect.provide(ThreadApiFixtures.layerMemory)),
+  }).pipe(Effect.provide(makePlayApp())),
 );
 
 it.effect("says the page is unavailable when its URL cannot be minted", () =>
@@ -89,5 +89,5 @@ it.effect("says the page is unavailable when its URL cannot be minted", () =>
           description: "Reconnect to the environment and try again.",
         }),
       );
-  }).pipe(Effect.provide(ThreadApiFixtures.layerMemory)),
+  }).pipe(Effect.provide(makePlayApp())),
 );
