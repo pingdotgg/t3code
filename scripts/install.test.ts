@@ -191,12 +191,20 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
       expect(noShell.code, noShell.output).toBe(0);
       expect(noShell.output).toContain(`Add ${binDir} to your PATH`);
 
-      // Its folder on PATH with a trailing slash is still this t3, not another one.
+      // Its folder on PATH with a trailing slash is still this t3, not another one. In WSL the
+      // Windows app's Git Bash launcher before it only passes on to it.
+      const windowsBin = NodePath.join(root, "windows-bin");
+      await NodeFSP.mkdir(windowsBin);
+      await NodeFSP.writeFile(
+        NodePath.join(windowsBin, "t3"),
+        "#!/bin/sh\nexport T3CODE_DESKTOP_CLI_LAUNCHER=1\n",
+        { mode: 0o755 },
+      );
       const slashed = await installOver({
         script: "install.sh",
         home,
         binDir,
-        env: { HOME: root, PATH: `${binDir}/:/usr/bin:/bin` },
+        env: { HOME: root, PATH: `${windowsBin}:${binDir}/:/usr/bin:/bin` },
       });
       expect(slashed.code, slashed.output).toBe(0);
       expect(slashed.output).toContain("Run t3 to use T3 Code here");

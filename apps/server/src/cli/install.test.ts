@@ -84,6 +84,19 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         assert.isUndefined(result.pathCommand);
       };
       assertShadowed(yield* provide(installCli(), { PATH: `${otherBin}:${binDir}` }));
+      // In WSL the Windows app's Git Bash launcher only passes on to the next t3.
+      const windowsBin = path.join(root, "windows-bin");
+      yield* fs.makeDirectory(windowsBin);
+      yield* fs.writeFileString(
+        path.join(windowsBin, "t3"),
+        "#!/bin/sh\nexport T3CODE_DESKTOP_CLI_LAUNCHER=1\n",
+        { mode: 0o755 },
+      );
+      const behindWindows = yield* provide(
+        installCli().pipe(Effect.provideService(HostProcess.Platform, "linux")),
+        { PATH: `${windowsBin}:${binDir}` },
+      );
+      assert.isTrue(behindWindows.onPath);
       // Relative and empty entries resolve against the working directory.
       assertShadowed(yield* installIn(root, `other-bin:${binDir}`));
       assertShadowed(yield* installIn(otherBin, `:${binDir}`));

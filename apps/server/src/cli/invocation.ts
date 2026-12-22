@@ -6,11 +6,12 @@ import * as Schema from "effect/Schema";
 
 import type { ServerInstallation } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveCommandPath } from "@t3tools/shared/shell";
+import { resolveCommandPath, resolveCommandPaths } from "@t3tools/shared/shell";
 
 import packageJson from "../../package.json" with { type: "json" };
 import {
   findPosixLauncher,
+  isWindowsDesktopLauncher,
   readPosixLauncherTarget,
   resolveLauncherPath,
 } from "../cloud/pinnedRuntime.ts";
@@ -203,6 +204,16 @@ const resolveInstallLauncher = Effect.gen(function* () {
     : Option.none<string>();
 });
 
+/** The `t3` a shell ends up running. */
+const resolveT3OnPath = Effect.gen(function* () {
+  const first = yield* resolveCommandPath("t3");
+  if (first === null || !(yield* isWindowsDesktopLauncher(first))) return first;
+  for (const match of yield* resolveCommandPaths("t3", { until: () => false })) {
+    if (!(yield* isWindowsDesktopLauncher(match))) return match;
+  }
+  return null;
+});
+
 /**
  * Uses this install's `t3` on PATH, the originating runner, or its absolute launcher path.
  * Arguments are quoted for POSIX shells or PowerShell on Windows.
@@ -218,7 +229,7 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
     [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
   const command = yield* resolveCliCommand(subcommand);
   if (command !== `t3 ${subcommand}`) return { command: withArgs(command), launcher: false };
-  const onPath = yield* resolveCommandPath("t3");
+  const onPath = yield* resolveT3OnPath;
   if (onPath !== null) {
     const path = yield* Path.Path;
     const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();

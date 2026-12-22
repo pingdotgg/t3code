@@ -862,6 +862,22 @@ export const readPosixLauncherTarget = Effect.fn("cloud.pinned_runtime.read_posi
 );
 
 /**
+ * The Windows desktop app's Git Bash launcher (DesktopCliShim). WSL shells find it on the inherited
+ * PATH, where it runs the next `t3`, so a search for the `t3` that runs must pass over it.
+ */
+export const isWindowsDesktopLauncher = Effect.fn(
+  "cloud.pinned_runtime.is_windows_desktop_launcher",
+)(function* (file: string) {
+  if ((yield* HostProcess.Platform) !== "linux") return false;
+  const fs = yield* FileSystem.FileSystem;
+  // Stat first so a runtime binary found the same way is never read whole.
+  const info = yield* fs.stat(file).pipe(Effect.option);
+  if (Option.isNone(info) || info.value.type !== "File" || info.value.size > 16_384n) return false;
+  const contents = yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
+  return contents.includes("export T3CODE_DESKTOP_CLI_LAUNCHER=1");
+});
+
+/**
  * The `t3` launchers that may have started this executable on macOS or Linux: the legacy symlink
  * into this home's runtime/versions it was run through, if any, then, since a script execs the
  * executable and argv0 names it, every unedited {@link posixLauncherScript} that runs it, PATH first.

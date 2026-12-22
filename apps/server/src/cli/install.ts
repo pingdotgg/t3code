@@ -15,6 +15,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import {
   generatedWindowsShimTarget,
   isVersionExecutable,
+  isWindowsDesktopLauncher,
   readPosixLauncherTarget,
   recordPinnedRuntimeLauncher,
   writePosixLauncher,
@@ -205,7 +206,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
             : path.resolve(cwd, entry);
       if (dir !== undefined && (isBinDir || detectCliRunner(`${dir}/`) === null)) {
         const candidate = yield* resolveCommandPath(path.join(dir, "t3"), { env: environment });
-        if (candidate !== null) {
+        if (candidate !== null && !(yield* isWindowsDesktopLauncher(candidate))) {
           const resolved = yield* fs
             .realPath(candidate)
             .pipe(Effect.orElseSucceed(() => candidate));
@@ -401,7 +402,8 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
       .flatMap((directory) => names.map((name) => path.join(directory, name))),
   ];
   for (const candidate of candidates) {
-    if (yield* resolveCommandPath(candidate, { env: environment })) return true;
+    const found = yield* resolveCommandPath(candidate, { env: environment });
+    if (found !== null && !(yield* isWindowsDesktopLauncher(found))) return true;
   }
 
   const declinedFile = path.join(runtimeDir, "install-prompt-declined");

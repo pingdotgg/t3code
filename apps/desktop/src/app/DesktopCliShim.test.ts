@@ -170,6 +170,28 @@ describe("renderCliShim", () => {
     ]);
   });
 
+  // WSL shells inherit the Windows PATH, often ahead of the distro's own folders.
+  it("hands over to the distro's t3 when WSL finds the Git Bash launcher first", () => {
+    const root = tempRoot();
+    const target = {
+      kind: "git-bash",
+      executable: "C:\\T3 Code.exe",
+      entry: "C:\\bin.mjs",
+    } as const;
+    const shim = writeShim(root, target);
+    const otherHome = writeShim(NodePath.join(root, "other"), target);
+    const distro = NodePath.join(root, "distro bin");
+    writeExecutable(NodePath.join(distro, "t3"), REPORTER);
+    const windowsPath = `${NodePath.dirname(shim)}:${NodePath.dirname(otherHome)}:/usr/bin:/bin`;
+    const env = { WSL_DISTRO_NAME: "Ubuntu", PATH: windowsPath };
+    const found = run(shim, ["a b", "*"], { ...env, PATH: `${windowsPath}:${distro}` });
+    expect(found.stdout).toBe("node= cli= home= appimage=\na b\n*\n");
+    expect(found.status).toBe(3);
+    const missing = run(shim, [], env);
+    expect(missing.status).toBe(127);
+    expect(missing.stderr).toContain("not in WSL");
+  });
+
   it("writes a Windows launcher that keeps cmd from reinterpreting paths", () => {
     const executable = "C:\\Apps\\R&whoami&X 100%\\!CHANNEL!\\T3 Code.exe";
     const script = renderCliShim({

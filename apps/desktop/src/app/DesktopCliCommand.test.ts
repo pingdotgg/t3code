@@ -394,6 +394,16 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* command.install).toMatchObject({ installedPath: installed, onPath: true });
         yield* fs.remove(aliasDir, { recursive: true });
 
+        // The Git Bash launcher on the inherited Windows PATH passes on to the distro's t3.
+        yield* fs.makeDirectory(aliasDir);
+        yield* fs.writeFileString(
+          `${aliasDir}/t3`,
+          `#!/bin/sh\n${DesktopCliShim.GIT_BASH_LAUNCHER_LINE}\n`,
+          { mode: 0o755 },
+        );
+        expect(yield* command.state).toMatchObject({ installedPath: installed, onPath: true });
+        yield* fs.remove(aliasDir, { recursive: true });
+
         // Each app version stages a new runtime and prunes old ones; the backend moves `current`.
         const runtimes = path.join(linuxHome, ".t3", "wsl-runtime");
         for (const id of ["sha256-old", "sha256-new"]) {

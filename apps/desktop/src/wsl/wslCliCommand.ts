@@ -1,4 +1,4 @@
-import { MARKER } from "../app/DesktopCliShim.ts";
+import { GIT_BASH_LAUNCHER_LINE, MARKER } from "../app/DesktopCliShim.ts";
 import { WSL_RUNTIME_CURRENT_LINK } from "./DesktopWslEnvironment.ts";
 
 export type WslCliCommandAction = "state" | "install" | "uninstall";
@@ -67,12 +67,16 @@ export const buildWslCliCommandScript = (action: WslCliCommandAction) =>
     '  case ":$2:" in *":$1:"*|*":$1/:"*) return 0 ;; esac',
     "  return 1",
     "}",
+    // The Windows app's Git Bash launcher, on the inherited PATH, runs the next t3.
+    "is_windows_launcher() {",
+    `  head -c 16384 "$1" | grep -qF -- ${shellQuote(GIT_BASH_LAUNCHER_LINE)}`,
+    "}",
     "first_t3() {",
     "  saved_ifs=$IFS",
     "  IFS=:",
     "  set -f",
     "  for entry in $1; do",
-    '    if [ -n "$entry" ] && [ -f "$entry/t3" ] && [ -x "$entry/t3" ]; then',
+    '    if [ -n "$entry" ] && [ -f "$entry/t3" ] && [ -x "$entry/t3" ] && ! is_windows_launcher "$entry/t3"; then',
     "      IFS=$saved_ifs; set +f; printf '%s\\n' \"${entry%/}/t3\"; return 0",
     "    fi",
     "  done",

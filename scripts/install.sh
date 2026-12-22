@@ -384,7 +384,17 @@ if [ -n "$path_rest" ]; then
 fi
 # A t3 earlier on PATH runs instead; the PATH command adds this folder last.
 # A PATH entry with a trailing slash gives `dir//t3`.
-first_t3="$(command -v t3 2>/dev/null | tr -s / || true)"
+# In WSL the Windows app's Git Bash launcher is on the inherited PATH; it runs the next t3.
+first_t3="$(
+  IFS=:
+  set -f
+  for dir in $PATH; do
+    [ -f "${dir:-.}/t3" ] && [ -x "${dir:-.}/t3" ] || continue
+    if head -c 16384 "${dir:-.}/t3" | grep -qF 'export T3CODE_DESKTOP_CLI_LAUNCHER=1'; then continue; fi
+    printf '%s\n' "${dir:-.}/t3" | tr -s /
+    break
+  done
+)"
 case "$first_t3" in "" | "${bin_dir}/t3") first_t3= ;; esac
 if [ -n "$first_t3" ]; then
   shown="$(printf '%sx' "${bin_dir}/t3" | sed "s/'/'\\\\''/g")"

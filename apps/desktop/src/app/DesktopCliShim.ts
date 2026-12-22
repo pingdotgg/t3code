@@ -23,6 +23,29 @@ const MOVED = "T3 Code has moved or been removed. Open the app once to update th
 const NOT_IN_WSL =
   "This t3 runs in Windows shells, not in WSL. Install t3 in this distro to use it here.";
 
+/**
+ * Only the Git Bash launcher has this line, so it tells that file from any other `t3` in WSL. The
+ * CLI (`isWindowsDesktopLauncher`) and scripts/install.sh look for the same text.
+ */
+export const GIT_BASH_LAUNCHER_LINE = "export T3CODE_DESKTOP_CLI_LAUNCHER=1";
+
+// WSL shells inherit the Windows PATH, often ahead of the distro's own t3, so run that one.
+const RUN_DISTRO_T3 = [
+  'if [ -n "${WSL_DISTRO_NAME:-}" ]; then',
+  "  IFS=:",
+  "  set -f",
+  "  for dir in $PATH; do",
+  '    next="${dir:-.}/t3"',
+  '    if [ -f "$next" ] && [ -x "$next" ] &&',
+  `      ! head -c 16384 "$next" | grep -qF '${GIT_BASH_LAUNCHER_LINE}'; then`,
+  '      exec "$next" "$@"',
+  "    fi",
+  "  done",
+  `  echo "${NOT_IN_WSL}" >&2`,
+  "  exit 127",
+  "fi",
+];
+
 export type CliShimTarget =
   | { readonly kind: "appimage"; readonly appImage: string; readonly executableName: string }
   | { readonly kind: "direct" | "git-bash"; readonly executable: string; readonly entry: string }
@@ -73,17 +96,11 @@ export const renderCliShim = (input: {
   const header = [
     "#!/bin/sh",
     `# ${MARKER}`,
+    ...(target.kind === "git-bash" ? [...RUN_DISTRO_T3, GIT_BASH_LAUNCHER_LINE] : []),
     `export T3CODE_CLI_PATH=${shellWord(input.shimPath)}`,
     `home=${shellWord(input.t3Home)}`,
     'export T3CODE_HOME="${T3CODE_HOME:-$home}"',
     "export ELECTRON_RUN_AS_NODE=1",
-    ...(target.kind === "git-bash"
-      ? [
-          "export T3CODE_DESKTOP_CLI_LAUNCHER=1",
-          // WSL shells inherit the Windows PATH, so they find this file too.
-          `[ -z "\${WSL_DISTRO_NAME:-}" ] || { echo "${NOT_IN_WSL}" >&2; exit 127; }`,
-        ]
-      : []),
     `app=${shellWord(target.kind === "appimage" ? target.appImage : target.executable)}`,
     'if [ ! -x "$app" ]; then',
     `  echo "${MOVED}" >&2`,
