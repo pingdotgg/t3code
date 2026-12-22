@@ -53,18 +53,21 @@ export function createThreadGroupTitleAtoms<E>(input: {
         const environmentId = registry.get(environmentAtom(group.id));
         if (environmentId === undefined || registry.get(running)) return [];
         registry.set(running, true);
-        const oldNames = new Set(members().map((thread) => thread.group!.name));
+        const before = new Map(members().map((thread) => [thread.id, thread.group!.name]));
         const threadTitles = members().map((thread) => thread.title);
         const generated = yield* input.generateGroupName
           .run(registry, { environmentId, input: { currentName: group.name, threadTitles } })
           .pipe(Effect.ensuring(Effect.sync(() => registry.set(running, false))));
         const name = threadGroupName(generated.name) ?? group.name;
-        return members().flatMap((thread) => {
-          const live = thread.group!;
-          return oldNames.has(live.name) && live.name !== name
-            ? [{ thread, group: { ...live, name } }]
-            : [];
-        });
+        const live = members();
+        const renamed = live.some(
+          ({ id, group }) => before.has(id) && before.get(id) !== group!.name,
+        );
+        return live.flatMap((thread) =>
+          renamed || thread.group!.name === name
+            ? []
+            : [{ thread, group: { ...thread.group!, name } }],
+        );
       }),
     },
   };
