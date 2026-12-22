@@ -1760,6 +1760,16 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       (yield* readPlanning()).runs.map((run) => run.ordinal),
       [1, 3, 4, 5, 6, 8, 13, 14, 15, 16],
     );
+    // One run on another instance, on either side in index order, keeps the whole history.
+    const otherInstanceRun = storedRuns.find((run) => run.id === runId(7))!;
+    for (const instance of ["aa-other", "zz-other"]) {
+      yield* updatePlanningFixtures(
+        [{ ...otherInstanceRun, providerInstanceId: ProviderInstanceId.make(instance) }],
+        instance,
+      );
+      assert.lengthOf((yield* readPlanning()).runs, 15);
+    }
+    yield* updatePlanningFixtures([otherInstanceRun], "same-instance");
     yield* updatePlanningFixtures(
       storedRuns.filter((run) => changed.some((entry) => entry.id === run.id)),
       "restore",
