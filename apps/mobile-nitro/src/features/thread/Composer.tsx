@@ -116,7 +116,9 @@ import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
+  flushComposerDrafts,
   freshSessionAtom,
+  keepUnsentMessage,
   queuedEditDraftKey,
   readComposerDraft,
   restoreComposerDraft,
@@ -163,6 +165,14 @@ import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
+import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
+import { openComposerSecretSheet } from "./ComposerSecretSheet.tsx";
+import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
+import {
+  pastedSecretReferenceFiles,
+  pastedSecretsInEdit,
+  secretRequestPrivacyNote,
+} from "@t3tools/client-runtime/secret-request";
 import {
   assistantCitationDraftWithinLimit,
   openAssistantCitationSheet,
@@ -498,7 +508,9 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
         minWidth: 0,
       }}
     >
-      {summary.driver === null ? null : <ProviderIcon driver={summary.driver} size={16} />}
+      {summary.driver === null ? null : (
+        <ProviderIcon driver={summary.driver} iconUrl={summary.iconUrl} size={16} />
+      )}
       {props.compact ? null : (
         <Text
           fontSize={13}
@@ -520,6 +532,8 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 const draftLoaders = new Map<
   string,
   {
+    /** The draft in the editor: the thread's, or that of a queued message being edited. */
+    readonly draftKey: string;
     readonly replace: (text: string, start?: number, end?: number) => void;
     readonly selection: RefObject<Selection | null>;
     readonly editor: RefObject<ComposerEditorHandle | null>;
@@ -528,6 +542,13 @@ const draftLoaders = new Map<
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
+
+/** Puts `text` in the thread's composer if that shows the draft now, else in the saved draft. */
+function writeDraft(composerKey: string, draftKey: string, text: string) {
+  const loader = draftLoaders.get(composerKey);
+  if (loader?.draftKey === draftKey) loader.replace(text);
+  else setComposerDraftText(draftKey, text);
+}
 
 function hasQueuedDictationSend(key: string) {
   return globalVoiceSession.getSnapshot().pendingSend?.ownerKey === key;
@@ -551,9 +572,7 @@ export function queueComposerDraft(
     return;
   }
   if (mode === "replace") globalVoiceSession.cancel(key);
-  const loader = draftLoaders.get(key);
-  if (loader) loader.replace(text);
-  else setComposerDraftText(key, text);
+  writeDraft(key, key, text);
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
@@ -644,6 +663,14 @@ export const Composer = memo(function Composer(props: {
     queuedEdit === null ? composerKey : queuedEditDraftKey(composerKey, queuedEdit.runId);
   const [draft, setDraft] = useState(() => readComposerDraft(draftKey).text);
   const draftRef = useRef(draft);
+  // Null once this composer unmounts, so a save that finishes later leaves the draft alone.
+  const latestDraftKey = useRef<string | null>(draftKey);
+  useLayoutEffect(() => {
+    latestDraftKey.current = draftKey;
+    return () => {
+      latestDraftKey.current = null;
+    };
+  });
   const selection = useRef<Selection | null>(null);
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
@@ -736,17 +763,19 @@ export const Composer = memo(function Composer(props: {
     setTrigger((current) => (sameTrigger(current, next) ? current : next));
   };
 
-  const replaceDraft = (
-    text: string,
-    selectionStart = text.length,
-    selectionEnd = selectionStart,
-  ) => {
+  const showDraft = (text: string, selectionStart = text.length, selectionEnd = selectionStart) => {
     draftRef.current = text;
     track(text, { start: selectionStart, end: selectionEnd });
     setDraft(text);
     setComposerDraftText(draftKey, text);
     if (text === "") setTextSize((size) => ({ ...size, expanded: false }));
     editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
+  };
+  // A send can end after this composer closed, or while it shows another draft, such as a queued
+  // message being edited. Then the text goes where the draft is now.
+  const replaceDraft: typeof showDraft = (text, ...range) => {
+    if (latestDraftKey.current === draftKey) showDraft(text, ...range);
+    else writeDraft(composerKey, draftKey, text);
   };
   // The text and the mention records it named both leave with a send.
   const clearDraft = () => {
@@ -840,6 +869,93 @@ export const Composer = memo(function Composer(props: {
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.fileAttachments !== undefined,
   );
+  const supportsPastedSecretFiles = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.pastedSecretFiles === true,
+  );
+  const mayStorePastedSecret = useAtomValue(
+    serverEnvironment.storePastedSecret.permissionAtom(environmentId),
+  );
+  const canAddSecret = canOperate && mayStorePastedSecret && supportsPastedSecretFiles;
+  const latestAddSecret = useRef(() => {});
+  useLayoutEffect(() => {
+    // The sheet is async; the reference goes where the caret was if the draft is unchanged.
+    latestAddSecret.current = () => {
+      const key = draftKey;
+      const captured = draftRef.current;
+      const at = Math.min(selection.current?.start ?? captured.length, captured.length);
+      openComposerSecretSheet({
+        environmentId,
+        threadId: props.threadRef.threadId,
+        takenNames: pastedSecretReferenceFiles(captured).map((ref) => ref.name),
+        onAdded: (reference) => {
+          if (latestDraftKey.current !== key) return;
+          const current = draftRef.current;
+          const position = current === captured ? at : current.length;
+          const before = current[position - 1];
+          const text = `${before !== undefined && !/\s/u.test(before) ? " " : ""}${reference} `;
+          latestReplaceDraft.current(
+            current.slice(0, position) + text + current.slice(position),
+            position + text.length,
+          );
+        },
+      });
+    };
+  });
+  const [addSecret] = useState(() => () => latestAddSecret.current());
+  const securingPaste = useRef(false);
+  // While pasted keys save, the draft holds neither the key nor its reference; sending waits.
+  const [savingPaste, setSavingPaste] = useState(false);
+  const offerToSecurePastedKeys = (previous: string, next: string) => {
+    if ((!canAddSecret && !canOperate) || securingPaste.current) return;
+    const paste = pastedSecretsInEdit(previous, next);
+    if (paste === null) return;
+    const key = draftKey;
+    const [only] = paste.secrets;
+    // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
+    if (
+      canOperate &&
+      only !== undefined &&
+      paste.secrets.length === 1 &&
+      paste.text === "" &&
+      fillPendingSecretRequest(environmentId, props.threadRef.threadId, only.value, () => {
+        // Taken only once the request is confirmed; a cancelled one leaves the paste as typed.
+        if (latestDraftKey.current !== key || draftRef.current !== next) return;
+        latestReplaceDraft.current(next.slice(0, paste.start) + next.slice(paste.end), paste.start);
+      })
+    ) {
+      return;
+    }
+    if (!canAddSecret) return;
+    securingPaste.current = true;
+    void confirmSecurePaste(paste)
+      .then(async (confirmed) => {
+        // An edit made while the alert was up leaves the paste as typed.
+        if (!confirmed || latestDraftKey.current !== key || draftRef.current !== next) return;
+        const removed = next.slice(0, paste.start) + paste.text + next.slice(paste.end);
+        const caret = paste.start + paste.text.length;
+        latestReplaceDraft.current(removed, caret);
+        setSavingPaste(true);
+        const references = await storePastedKeys({
+          environmentId,
+          threadId: props.threadRef.threadId,
+          paste,
+          draft: removed,
+        }).finally(() => setSavingPaste(false));
+        if (references.length === 0 || latestDraftKey.current !== key) return;
+        const current = draftRef.current;
+        const position = current === removed ? caret : current.length;
+        const before = current[position - 1];
+        const text = `${before !== undefined && !/\s/u.test(before) ? " " : ""}${references.join(" ")} `;
+        latestReplaceDraft.current(
+          current.slice(0, position) + text + current.slice(position),
+          position + text.length,
+        );
+      })
+      .finally(() => {
+        securingPaste.current = false;
+      });
+  };
 
   const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
@@ -859,11 +975,16 @@ export const Composer = memo(function Composer(props: {
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
-        ? async (path, { signal }) =>
+        ? (path, { signal, durationMillis }) =>
             addVoiceRecording({
               key: composerDraftKey(props.threadRef),
               environmentId,
-              pcm: await getNativeVoice().decodeRecording(path),
+              path,
+              driver: audioModel?.driver,
+              durationMillis,
+              capabilities: picks.config?.environment.capabilities,
+              selectableModels: picks.options,
+              decode: () => getNativeVoice().decodeRecording(path),
               signal,
               maxBytes: maxAudioBytes,
               existingCount: keptAttachments.length,
@@ -894,7 +1015,7 @@ export const Composer = memo(function Composer(props: {
       }
     },
   });
-  const editable = canEdit && !dictation.sendQueued;
+  const editable = canEdit && !dictation.sendQueued && !savingPaste;
 
   const latestSkillExpand = useRef<ComposerSkillExpand>(() => {});
   const latestSkillInsert = useRef<
@@ -1021,7 +1142,7 @@ export const Composer = memo(function Composer(props: {
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
   const sendBlocked =
     workspaceBlocked || attachmentBlock !== null || operateDenied || modelUnavailable;
-  const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight;
+  const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight && !savingPaste;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.
   const canSendDictation =
@@ -1181,10 +1302,20 @@ export const Composer = memo(function Composer(props: {
       }
       references = uploaded.references;
     }
-    const release = takeDraftAttachments(draftKey, environmentId, sending);
+    const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
+    // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
+    let messageSent =
+      props.onSend || sideChat ? () => {} : keepUnsentMessage(draftKey, text, records);
+    const release = () => {
+      messageSent();
+      releaseAttachments();
+    };
     const settle = (failure: string | null, restoreReviewComments?: () => void) => {
       release();
-      if (failure === null) {
+      // A message can wait while its server is removed, which cleared the drafts of its threads.
+      const serverRemoved =
+        appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId)) === null;
+      if (failure === null || serverRemoved) {
         discardAttachmentFiles(sending);
         return;
       }
@@ -1269,18 +1400,23 @@ export const Composer = memo(function Composer(props: {
       records.length,
     );
     const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
+    // The comments just left their own file, so the saved message carries them from here.
+    messageSent();
+    messageSent = keepUnsentMessage(draftKey, reviewComments.text, mergedRecords);
+    if (reviewComments.context !== undefined) void flushComposerDrafts();
     if (reviewComments.text.length === 0 && references.length === 0) {
       settle(null);
       return;
     }
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
+    const keptFullHistory = compaction.readKeepFullHistory();
     // A fresh session drops what a compaction would summarize; a picked follow-up mode sends as is.
     const compactFirst =
       !freshContext &&
       approvals.length === 0 &&
       followUp === undefined &&
-      compaction.compactsOnSend(reviewComments.text);
+      compaction.compactsOnSend(reviewComments.text, keptFullHistory);
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
@@ -1292,6 +1428,7 @@ export const Composer = memo(function Composer(props: {
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
       modelSelection: picks.selection,
+      onSent: messageSent,
     });
     const failure =
       result === null
@@ -1304,7 +1441,8 @@ export const Composer = memo(function Composer(props: {
     } else {
       reviewComments.commit();
       if (freshContext) setFreshSessionPending(composerKey, false);
-      setKeepFullHistory(composerKey, false);
+      // A toggle made while this send was in flight belongs to the next message.
+      if (keptFullHistory) setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
         props.threadRef,
         reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
@@ -1487,6 +1625,11 @@ export const Composer = memo(function Composer(props: {
 
   // A citation chip opens AssistantCitationSheet; file/thread chips open their target.
   const openChip = (source: string, start: number, end: number) => {
+    const [secret] = pastedSecretReferenceFiles(source);
+    if (secret !== undefined) {
+      void showAlert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, m));
+      return;
+    }
     const cited = collectAssistantCitations(source)[0];
     if (cited !== undefined) {
       const citation = cited.citation;
@@ -1570,6 +1713,7 @@ export const Composer = memo(function Composer(props: {
       size={BUTTON}
       enabled={editable}
       supportsFiles={supportsFiles}
+      {...(canAddSecret ? { onAddSecret: addSecret } : {})}
       onPick={(source) =>
         void pickDraftAttachments({
           key: draftKey,
@@ -1680,7 +1824,7 @@ export const Composer = memo(function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, { replace: replaceDraft, selection, editor });
+        draftLoaders.set(composerKey, { draftKey, replace: showDraft, selection, editor });
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
@@ -1702,6 +1846,7 @@ export const Composer = memo(function Composer(props: {
         cwd={cwd}
         onEdit={menuEdit}
         onExpandSkill={menuExpandSkill}
+        onAddSecret={canAddSecret ? addSecret : null}
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
@@ -1884,18 +2029,23 @@ export const Composer = memo(function Composer(props: {
                 }}
                 onChange={(state) => {
                   // Mobile has no Tab key; a leading space has no other use in an empty draft.
-                  if (offeredPromptSuggestion !== null && state.text === " ") {
+                  if (
+                    offeredPromptSuggestion !== null &&
+                    (state.text === " " || state.text === "\u3000")
+                  ) {
                     const end = offeredPromptSuggestion.length;
                     replaceDraft(offeredPromptSuggestion);
                     // UIKit places its caret after the typed space once this edit returns.
                     requestAnimationFrame(() => editor.current?.setSelection(end, end));
                     return;
                   }
+                  const previous = draftRef.current;
                   draftRef.current = state.text;
                   setDraft(state.text);
                   setComposerDraftText(draftKey, state.text);
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd });
                   editor.current?.setChips(state.text, chipsFor(state.text));
+                  offerToSecurePastedKeys(previous, state.text);
                 }}
                 onSelectionChange={(state) =>
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd })
