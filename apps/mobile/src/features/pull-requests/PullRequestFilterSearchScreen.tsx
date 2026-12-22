@@ -3,6 +3,11 @@ import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
+  applyPullRequestFilterChange,
+  parsePullRequestQuery,
+  pullRequestMenuFilters,
+} from "@t3tools/client-runtime/pull-request-query";
+import {
   EnvironmentId,
   ProjectId,
   type PullRequestFilterOptionKind,
@@ -19,6 +24,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useDebouncedValue } from "../../state/queries";
+import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
   pullRequestFilterChoices,
   pullRequestLabelColors,
@@ -63,6 +69,11 @@ export function PullRequestFilterSearchScreen({
   const { kind, environmentId, environmentIds, suggestions, labelColors } = route.params;
   const listControls = usePullRequestListControls();
   const controls = listControls.controlsFor(environmentId);
+  const workspace = useWorkspaceTabs();
+  const tab = workspace?.state.tabs.pullRequests;
+  const typedQuery = !tab || tab.searchMode === "resting" ? "" : tab.query;
+  const typedFilters = parsePullRequestQuery(typedQuery).filters;
+  const menuFilters = pullRequestMenuFilters(typedFilters, controls.filters);
   const [query, setQuery] = useState("");
   const typed = query.trim().slice(0, 100);
   const sent = useDebouncedValue(typed, 250);
@@ -80,7 +91,7 @@ export function PullRequestFilterSearchScreen({
   );
   const hosted = useAtomValue(optionsFamily(key));
   const selectedLabels = controls.filters.labels?.flat() ?? [];
-  const author = controls.filters.author;
+  const author = menuFilters.author;
   const selected = kind === "labels" ? selectedLabels : author ? [author] : [];
   const rows = pullRequestFilterChoices({
     selected,
@@ -103,10 +114,13 @@ export function PullRequestFilterSearchScreen({
     selected.some((held) => held.toLowerCase() === value.toLowerCase());
   const choose = (value: string) => {
     if (kind === "authors") {
-      listControls.setControls(environmentId, {
-        ...controls,
-        filters: { ...controls.filters, author: isSelected(value) ? undefined : value },
+      const update = applyPullRequestFilterChange(typedQuery, controls.filters, {
+        ...menuFilters,
+        author: isSelected(value) ? undefined : value,
       });
+      listControls.setControls(environmentId, { ...controls, filters: update.filters });
+      if (update.query !== typedQuery)
+        workspace?.dispatch({ type: "query", tab: "pullRequests", query: update.query });
       navigation.goBack();
       return;
     }
@@ -119,17 +133,13 @@ export function PullRequestFilterSearchScreen({
       },
     });
   };
-  const placeholder = kind === "labels" ? gt("Search labels") : gt("Search authors");
+  const placeholder = kind === "labels" ? gt`Search labels` : gt`Search authors`;
   return (
     <PullRequestSearchSheet
-      title={kind === "labels" ? gt("Filter by label") : gt("Filter by author")}
+      title={kind === "labels" ? gt`Filter by label` : gt`Filter by author`}
       placeholder={placeholder}
-      closeAccessibilityLabel={
-        kind === "labels" ? gt("Close label filter") : gt("Close author filter")
-      }
-      clearAccessibilityLabel={
-        kind === "labels" ? gt("Clear label search") : gt("Clear author search")
-      }
+      closeAccessibilityLabel={kind === "labels" ? gt`Close label filter` : gt`Close author filter`}
+      clearAccessibilityLabel={kind === "labels" ? gt`Clear label search` : gt`Clear author search`}
       query={query}
       onQueryChange={setQuery}
     >
@@ -176,17 +186,17 @@ export function PullRequestFilterSearchScreen({
               <EmptyState
                 title={
                   hosted.failed
-                    ? gt("Couldn't search the host")
+                    ? gt`Couldn't search the host`
                     : kind === "labels"
-                      ? gt("No matching labels")
-                      : gt("No matching authors")
+                      ? gt`No matching labels`
+                      : gt`No matching authors`
                 }
                 detail={
                   hosted.failed
-                    ? gt("The host didn't answer. Try again in a moment.")
+                    ? gt`The host didn't answer. Try again in a moment.`
                     : kind === "labels"
-                      ? gt("Search the labels of the repositories this list covers.")
-                      : gt("Search people by name or handle on the repositories' hosts.")
+                      ? gt`Search the labels of the repositories this list covers.`
+                      : gt`Search people by name or handle on the repositories' hosts.`
                 }
                 variant="plain"
               />

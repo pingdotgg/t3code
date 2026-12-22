@@ -64,6 +64,10 @@ const externalProtocolPromptUrl = (rawUrl: string | undefined): string | null =>
   }
 };
 
+// A Chrome User-Agent from a browser without Chrome's brands gets Google's full sign-in flow, which
+// rejects this browser as embedded after the email step. The Electron User-Agent gets the lite flow.
+const isGoogleSignInUrl = (url: string): boolean => url.startsWith("https://accounts.google.com/");
+
 const GREASE_CHARS = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
 const GREASE_VERSIONS = ["8", "99", "24"];
 
@@ -189,10 +193,10 @@ const mediaDeviceFor = (mediaType: string | undefined): MediaDevice | null =>
 // Whole sentences per device set, so each language can phrase them its own way.
 const mediaRequestMessage = (devices: ReadonlyArray<MediaDevice>, origin: string): string =>
   devices.length === 2
-    ? m(msg("{origin} wants to use your camera and microphone"), { origin })
+    ? m(msg`${{ origin }} wants to use your camera and microphone`)
     : devices[0] === "microphone"
-      ? m(msg("{origin} wants to use your microphone"), { origin })
-      : m(msg("{origin} wants to use your camera"), { origin });
+      ? m(msg`${{ origin }} wants to use your microphone`)
+      : m(msg`${{ origin }} wants to use your camera`);
 
 const mediaBlockedMessage = (devices: ReadonlyArray<MediaDevice>): string =>
   devices.length === 2
@@ -425,15 +429,13 @@ export const make = Effect.gen(function* BrowserSessionMake() {
       requester,
       {
         buttons: [
-          m(msg("Open", { $context: "button, opens a link in another app" })),
+          m(msg({ context: "button, opens a link in another app" })`Open`),
           m(msg("Cancel")),
         ],
-        message: m(msg("Open this {protocol} link?"), {
-          protocol: new URL(url).protocol.slice(0, -1),
-        }),
-        detail: m(msg("A page in the browser wants to open another application:\n\n{url}"), {
-          url: truncateForPrompt(url),
-        }),
+        message: m(msg`Open this ${{ protocol: new URL(url).protocol.slice(0, -1) }} link?`),
+        detail: m(msg`A page in the browser wants to open another application:
+
+${{ url: truncateForPrompt(url) }}`),
       },
       (answer) => callback(answer === true),
     );
@@ -566,19 +568,16 @@ export const make = Effect.gen(function* BrowserSessionMake() {
             defaultId: 1,
             cancelId: 1,
             signal: dismiss.signal,
-            message: m(msg("{host} has an untrusted certificate"), { host }),
+            message: m(msg`${{ host }} has an untrusted certificate`),
             detail: [
               m(reason),
               "",
-              m(msg("Issued to: {name}"), {
-                name: promptCertificateName(certificate.subjectName),
-              }),
-              m(msg("Issued by: {name}"), { name: promptCertificateName(certificate.issuerName) }),
-              m(msg("Valid: {start} – {end}"), {
-                start: promptCertificateDate(certificate.validStart),
-                end: promptCertificateDate(certificate.validExpiry),
-              }),
-              m(msg("Fingerprint: {fingerprint}"), { fingerprint: approval.fingerprint }),
+              m(msg`Issued to: ${{ name: promptCertificateName(certificate.subjectName) }}`),
+              m(msg`Issued by: ${{ name: promptCertificateName(certificate.issuerName) }}`),
+              m(
+                msg`Valid: ${{ start: promptCertificateDate(certificate.validStart) }} – ${{ end: promptCertificateDate(certificate.validExpiry) }}`,
+              ),
+              m(msg`Fingerprint: ${{ fingerprint: approval.fingerprint }}`),
               "",
               m(
                 msg(
@@ -599,7 +598,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                     Effect.logWarning("Failed to save a certificate approval.", { cause }).pipe(
                       Effect.andThen(
                         electronDialog.showErrorBox(
-                          m(msg("Could not trust the certificate for {host}"), { host }),
+                          m(msg`Could not trust the certificate for ${{ host }}`),
                           m(
                             msg(
                               "T3 Code could not save this approval, so the page stays blocked. Check that the disk is not full and its data folder is writable, then try again.",
@@ -762,17 +761,15 @@ export const make = Effect.gen(function* BrowserSessionMake() {
               requester,
               {
                 buttons: [
-                  m(msg("Allow", { $context: "button, grants a site permission" })),
-                  m(msg("Block", { $context: "button, denies a site permission" })),
+                  m(msg({ context: "button, grants a site permission" })`Allow`),
+                  m(msg({ context: "button, denies a site permission" })`Block`),
                 ],
                 message:
                   permission === "geolocation"
-                    ? m(msg("{origin} wants to know your location"), {
-                        origin: truncateForPrompt(origin),
-                      })
-                    : m(msg("{origin} wants to see text and images copied to the clipboard"), {
-                        origin: truncateForPrompt(origin),
-                      }),
+                    ? m(msg`${{ origin: truncateForPrompt(origin) }} wants to know your location`)
+                    : m(
+                        msg`${{ origin: truncateForPrompt(origin) }} wants to see text and images copied to the clipboard`,
+                      ),
               },
               (answer) => {
                 if (answer !== undefined) decisions.set(origin, answer);
@@ -865,8 +862,8 @@ export const make = Effect.gen(function* BrowserSessionMake() {
               requester,
               {
                 buttons: [
-                  m(msg("Allow", { $context: "button, grants a site permission" })),
-                  m(msg("Block", { $context: "button, denies a site permission" })),
+                  m(msg({ context: "button, grants a site permission" })`Allow`),
+                  m(msg({ context: "button, denies a site permission" })`Block`),
                 ],
                 message: mediaRequestMessage(undecided, truncateForPrompt(origin)),
               },
@@ -934,17 +931,24 @@ export const make = Effect.gen(function* BrowserSessionMake() {
             },
           );
           const clientHints = lowEntropyClientHints(process.versions.chrome, platform);
+          const electronUserAgent = session.defaultSession.getUserAgent();
           // Electron adds client hints to subresources only; sites that compare them across a session reject navigations without them.
           browserSession.webRequest.onBeforeSendHeaders(
             { urls: ["http://*/*", "https://*/*"] },
             ({ url, resourceType, requestHeaders }, callback) => {
-              callback(
+              let next = requestHeaders;
+              if (
                 (resourceType === "mainFrame" || resourceType === "subFrame") &&
-                  !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
-                  isPotentiallyTrustworthy(url)
-                  ? { requestHeaders: { ...requestHeaders, ...clientHints } }
-                  : {},
-              );
+                !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
+                isPotentiallyTrustworthy(url)
+              ) {
+                next = { ...next, ...clientHints };
+              }
+              if (isGoogleSignInUrl(url)) {
+                const name = Object.keys(next).find((key) => key.toLowerCase() === "user-agent");
+                if (name !== undefined) next = { ...next, [name]: electronUserAgent };
+              }
+              callback(next === requestHeaders ? {} : { requestHeaders: next });
             },
           );
           return browserSession;

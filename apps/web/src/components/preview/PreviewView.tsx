@@ -1,11 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type {
   DesktopPreviewAnnotationVoiceConfig,
-  DesktopPreviewRecordingArtifact,
   DesktopPreviewScreenshotArtifact,
 } from "@t3tools/contracts";
 import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
@@ -22,6 +21,7 @@ import {
   type ScopedThreadRef,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   PREVIEW_ZOOM_LEVELS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAdjustInput,
 } from "@t3tools/contracts";
 import {
@@ -44,7 +44,9 @@ import { type ComposerImageAttachment, useComposerDraftStore } from "~/composerD
 import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
 import { ensureLocalApi } from "~/localApi";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { getClientSettings } from "~/hooks/useSettings";
+import { textDirection } from "~/textDirection";
 import {
   previewNavStatus,
   rememberPreviewUrl,
@@ -55,12 +57,9 @@ import {
   resolveDiscoveredServerUrl,
   resolveExternalServerUrl,
 } from "~/browser/browserTargetResolver";
+import { environmentCatalog } from "~/connection/catalog";
 import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
-import {
-  useEnvironment,
-  useEnvironmentHttpBaseUrl,
-  usePrimaryEnvironmentId,
-} from "~/state/environments";
+import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
 import { previewEnvironment } from "~/state/preview";
 import { usePreviewStreamAccess } from "~/state/previewStream";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -83,6 +82,7 @@ import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu"
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
 import { browserResponsiveViewportForToggle, useBrowserDefaults } from "~/browser/browserDefaults";
 import { BrowserDeviceToolbar } from "~/browser/BrowserDeviceToolbar";
+import { lockedViewportAspectRatio } from "~/browser/browserDeviceToolbarState";
 import { BROWSER_DEVICE_TOOLBAR_HEIGHT } from "~/browser/browserViewportLayout";
 import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
@@ -109,18 +109,24 @@ import {
   isBrowserRecordingStartCancelledError,
   startBrowserRecording,
   stopBrowserRecording,
+  type SavedBrowserRecording,
   useActiveBrowserRecordingTabIds,
 } from "~/browser/browserRecording";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
-import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
+import {
+  fileAttachmentTooLargeMessage,
+  uploadTooLargeMessage,
+} from "@t3tools/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 type SavedCaptureArtifact = Pick<
-  DesktopPreviewScreenshotArtifact | DesktopPreviewRecordingArtifact,
+  DesktopPreviewScreenshotArtifact | SavedBrowserRecording,
   "id" | "path" | "mimeType" | "sizeBytes"
->;
+> &
+  Pick<SavedBrowserRecording, "blob">;
 
 interface Props {
   threadRef: ScopedThreadRef;
@@ -218,7 +224,10 @@ export function PreviewView({
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
   const open = useAtomCommand(previewEnvironment.open);
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
-  const environmentLabel = useEnvironment(threadRef.environmentId)?.label ?? null;
+  const environmentLabel = useAtomValue(
+    environmentCatalog.catalogValueAtom,
+    (catalog) => catalog.entries.get(threadRef.environmentId)?.target.label ?? null,
+  );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const serverBrowser = useEnvironmentSupportsServerBrowser(threadRef.environmentId);
   const desktopLoadsLoopback = useDesktopLoadsLoopback(threadRef.environmentId);
@@ -243,7 +252,7 @@ export function PreviewView({
   const serverOwnsRendering = snapshot?.runtime === "server";
   const serverSurfaceRef = useRef<ServerBrowserHandle | null>(null);
   const serverSurfaceBoxRef = useRef<HTMLDivElement | null>(null);
-  const [serverAspectRatioLocked, setServerAspectRatioLocked] = useState(false);
+  const [serverAspectRatio, setServerAspectRatio] = useState<number | null>(null);
   const [serverToolbarWidth, setServerToolbarWidth] = useState(0);
   const serverToolbarShown =
     snapshot?.runtime === "server" && (snapshot.viewport ?? FILL_PREVIEW_VIEWPORT)._tag !== "fill";
@@ -275,6 +284,10 @@ export function PreviewView({
     isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
   const controller = desktopOverlay?.controller ?? "none";
   const viewport = snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT;
+  const serverLockedAspectRatio = lockedViewportAspectRatio(serverAspectRatio, viewport);
+  if (viewport._tag !== "fill" && serverLockedAspectRatio !== serverAspectRatio) {
+    setServerAspectRatio(serverLockedAspectRatio);
+  }
   const browserDefaults = useBrowserDefaults();
   // IPC interprets undefined profile ids as all profiles.
   const activeProfileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
@@ -298,12 +311,14 @@ export function PreviewView({
       return activeProfileId;
     }
     const result = await openPreviewSession({ openPreview: open, threadRef, url: resolvedUrl });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    if (result._tag === "Success") {
+      useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId);
+    } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       if (isBrowserSettingsReadError(error)) {
         toastManager.add({
           type: "error",
-          title: gt("Unable to open browser"),
+          title: gt`Unable to open browser`,
           description: error.message,
         });
       }
@@ -326,10 +341,10 @@ export function PreviewView({
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: gt("Could not open this address"),
+        title: gt`Could not open this address`,
         description: isPreviewUrlNormalizationError(error)
-          ? gt("Enter an http or https URL.")
-          : (thrownErrorMessage(error, m) ?? gt("An error occurred.")),
+          ? gt`Enter an http or https URL.`
+          : (thrownErrorMessage(error, messages) ?? gt`An error occurred.`),
       });
     }
   };
@@ -346,10 +361,10 @@ export function PreviewView({
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: gt("Could not open this address"),
+        title: gt`Could not open this address`,
         description: isPreviewUrlNormalizationError(error)
-          ? gt("Enter an http or https URL.")
-          : (thrownErrorMessage(error, m) ?? gt("An error occurred.")),
+          ? gt`Enter an http or https URL.`
+          : (thrownErrorMessage(error, messages) ?? gt`An error occurred.`),
       });
     }
   };
@@ -374,8 +389,8 @@ export function PreviewView({
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Unable to change the browser tab"),
-        description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+        title: gt`Unable to change the browser tab`,
+        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
       });
       return;
     }
@@ -406,7 +421,7 @@ export function PreviewView({
     !isUnreachable;
   const handleFind = () => {
     if (!canFindInPage) {
-      toastManager.add({ type: "info", title: gt("Find on page isn't available for this page") });
+      toastManager.add({ type: "info", title: gt`Find on page isn't available for this page` });
       return;
     }
     setFind((previous) => ({ tabId: runtimeTabId, requestId: (previous?.requestId ?? 0) + 1 }));
@@ -481,9 +496,9 @@ export function PreviewView({
   const moveLabel =
     moveTarget === "server"
       ? environmentLabel === null
-        ? gt("Open in the environment's browser")
-        : gt("Open in {environment}''s browser", { environment: environmentLabel })
-      : gt("Open on this computer");
+        ? gt`Open in the environment's browser`
+        : gt`Open in ${{ environment: environmentLabel }}'s browser`
+      : gt`Open on this computer`;
   const handleMoveTab = async () => {
     if (!moveTarget || !tabId || !snapshot) return;
     const result = await openPreviewSession({
@@ -506,8 +521,8 @@ export function PreviewView({
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Unable to move the browser tab"),
-        description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+        title: gt`Unable to move the browser tab`,
+        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
       });
       return;
     }
@@ -526,7 +541,11 @@ export function PreviewView({
   };
   const moreMenuActions: PreviewMoreMenuActions | null = serverOwnsRendering
     ? {
-        hardReload: () => void adjustServerTab({ hardReload: true }),
+        // The desktop asks before leaving a page that blocks unload; the server asks only viewers.
+        hardReload:
+          nativeServerTab && previewBridge
+            ? desktopCall(previewBridge.hardReload)
+            : () => void adjustServerTab({ hardReload: true }),
         setColorScheme: (colorScheme) => void adjustServerTab({ colorScheme }),
         zoomIn: handleZoomIn,
         zoomOut: handleZoomOut,
@@ -573,8 +592,8 @@ export function PreviewView({
     void operation(runtimeTabId).catch((error) => {
       toastManager.add({
         type: "error",
-        title: gt("Unable to update popped-out preview"),
-        description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+        title: gt`Unable to update popped-out preview`,
+        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
       });
     });
   };
@@ -585,24 +604,48 @@ export function PreviewView({
     captureThreadRef: ScopedThreadRef,
     artifact: SavedCaptureArtifact,
   ): Promise<string | null> => {
-    const wrongChat = gt("Open the chat this capture came from and try again.");
+    const wrongChat = gt`Open the chat this capture came from and try again.`;
     const name = artifact.path.split(/[\\/]/).pop() || "capture";
     const limit = composerRef?.current?.attachmentLimitFor(captureThreadRef, {
       name,
       type: artifact.mimeType,
     });
     if (!limit) return wrongChat;
-    if ("error" in limit) return limit.error;
-    // Checked before reading so an oversized recording never crosses IPC.
-    if (artifact.sizeBytes > limit.maxBytes) {
-      return fileAttachmentTooLargeMessage(name, limit.maxBytes, m);
+    const maxBytes = "error" in limit ? 0 : limit.maxBytes;
+    // Checked before reading so an oversized recording never crosses IPC, whatever the chat takes.
+    const readableBytes = Math.min(maxBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
+    let file: File;
+    if (artifact.sizeBytes <= readableBytes) {
+      const bytes = await bridge.readArtifact(artifact.id, readableBytes);
+      file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: artifact.mimeType });
+    } else {
+      const draftKey = composerRef?.current?.getAttachmentTargetKey();
+      // The capture is already a file on this machine, so an agent that may read it gets its path.
+      const byPath = composerRef?.current?.attachLocalFilePathToThread(
+        captureThreadRef,
+        artifact.path,
+      );
+      if (!byPath) return wrongChat;
+      if (await byPath) return null;
+      // Any other agent gets an upload of the recorder's bytes, where the route takes the size.
+      if (artifact.blob === undefined || artifact.sizeBytes > maxBytes) {
+        if ("error" in limit) return limit.error;
+        return artifact.blob
+          ? uploadTooLargeMessage(
+              { name, sizeBytes: artifact.sizeBytes },
+              maxBytes,
+              limit.indirectRoute,
+              messages,
+            )
+          : fileAttachmentTooLargeMessage(name, readableBytes, messages);
+      }
+      if (composerRef?.current?.getAttachmentTargetKey() !== draftKey) return wrongChat;
+      file = new File([artifact.blob], name, { type: artifact.mimeType });
     }
-    const bytes = await bridge.readArtifact(artifact.id, limit.maxBytes);
-    const file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: artifact.mimeType });
     const staging = composerRef?.current?.attachFilesToThread(captureThreadRef, [file]);
     if (!staging) return wrongChat;
     // The composer reports why its intake declined the file; this only keeps the toast honest.
-    return (await staging) ? null : gt("The chat isn't ready to accept input right now.");
+    return (await staging) ? null : gt`The chat isn't ready to accept input right now.`;
   };
 
   const showSavedCaptureToast = (
@@ -611,7 +654,7 @@ export function PreviewView({
     kind: "screenshot" | "recording",
     artifact: SavedCaptureArtifact,
   ) => {
-    const savedTitle = kind === "screenshot" ? gt("Screenshot saved") : gt("Recording saved");
+    const savedTitle = kind === "screenshot" ? gt`Screenshot saved` : gt`Recording saved`;
     let attaching = false;
     let pathCopied = false;
     // Changed only by an outcome; the Copy path label resets without touching it.
@@ -627,7 +670,7 @@ export function PreviewView({
         title: status.title,
         description: status.description,
         actionProps: {
-          children: gt("Attach to chat"),
+          children: gt`Attach to chat`,
           disabled: attaching,
           onClick: attachToChat,
         },
@@ -637,7 +680,7 @@ export function PreviewView({
             {
               id: "copy-path",
               props: {
-                children: pathCopied ? gt("Copied!") : gt("Copy path"),
+                children: pathCopied ? gt`Copied!` : gt`Copy path`,
                 disabled: pathCopied,
                 onClick: copyPath,
               },
@@ -660,7 +703,7 @@ export function PreviewView({
       renderCaptureToast();
     };
     const failureDescription = (error: unknown) =>
-      thrownErrorMessage(error, m) ?? gt("An error occurred.");
+      thrownErrorMessage(error, messages) ?? gt`An error occurred.`;
 
     function attachToChat() {
       if (attaching) return;
@@ -670,11 +713,11 @@ export function PreviewView({
         (failure) => {
           attaching = false;
           if (failure === null) setCaptureStatus("success");
-          else setCaptureStatus("error", gt("Unable to add to chat"), failure);
+          else setCaptureStatus("error", gt`Unable to add to chat`, failure);
         },
         (error) => {
           attaching = false;
-          setCaptureStatus("error", gt("Unable to add to chat"), failureDescription(error));
+          setCaptureStatus("error", gt`Unable to add to chat`, failureDescription(error));
         },
       );
     }
@@ -686,16 +729,13 @@ export function PreviewView({
           type: "error",
           title:
             kind === "screenshot"
-              ? gt("Unable to copy screenshot path")
-              : gt("Unable to copy recording path"),
+              ? gt`Unable to copy screenshot path`
+              : gt`Unable to copy recording path`,
           description,
         });
-      if (!navigator.clipboard?.writeText) {
-        reportCopyFailure(gt("Clipboard API unavailable."));
-        return;
-      }
-      void navigator.clipboard.writeText(artifact.path).then(
-        () => {
+      void writeTextToClipboard(artifact.path).then(
+        (copied) => {
+          if (!copied) return;
           pathCopied = true;
           renderCaptureToast();
           window.setTimeout(() => {
@@ -722,8 +762,8 @@ export function PreviewView({
         (error) => {
           toastManager.add({
             type: "error",
-            title: gt("Unable to stop recording"),
-            description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+            title: gt`Unable to stop recording`,
+            description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           });
         },
       );
@@ -731,11 +771,11 @@ export function PreviewView({
     }
     if (record) {
       void startBrowserRecording(runtimeTabId, threadRef, tabId).catch((error) => {
-        const description = thrownErrorMessage(error, m) ?? gt("An error occurred.");
+        const description = thrownErrorMessage(error, messages) ?? gt`An error occurred.`;
         if (isBrowserRecordingStartCancelledError(error)) return;
         toastManager.add({
           type: "error",
-          title: gt("Unable to start recording"),
+          title: gt`Unable to start recording`,
           description,
         });
       });
@@ -746,8 +786,8 @@ export function PreviewView({
       (error) => {
         toastManager.add({
           type: "error",
-          title: gt("Unable to capture screenshot"),
-          description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+          title: gt`Unable to capture screenshot`,
+          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
         });
       },
     );
@@ -825,8 +865,8 @@ export function PreviewView({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt("Could not capture the picked element"),
-            description: gt("The annotation was kept without the screenshot."),
+            title: gt`Could not capture the picked element`,
+            description: gt`The annotation was kept without the screenshot.`,
           }),
         );
       }
@@ -878,6 +918,7 @@ export function PreviewView({
   }, [runtimeTabId]);
 
   // Subscribe only while visible; ChatView always owns URL-aware toggle-panel handling.
+  const view = useOwnerWindow();
   const onPreviewAction = useEffectEvent(
     (action: Parameters<Parameters<typeof subscribePreviewAction>[0]>[0]) => {
       switch (action) {
@@ -913,21 +954,23 @@ export function PreviewView({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to preview and desktop menu actions while the view is visible
   useEffect(() => {
     if (!visible) return;
-    const unsubscribeAction = subscribePreviewAction((action) => onPreviewAction(action));
+    const unsubscribeAction = subscribePreviewAction((action) => onPreviewAction(action), view);
     // A focused page swallows its own keydowns, so the desktop forwards these
-    // shortcuts from the guest as menu actions instead.
-    const unsubscribeMenu = window.desktopBridge?.onMenuAction((action) => {
-      if (action === "preview.focusUrl") onPreviewAction("focus-url");
-      if (action === "preview.zoomIn") onPreviewAction("zoom-in");
-      if (action === "preview.zoomOut") onPreviewAction("zoom-out");
-      if (action === "preview.resetZoom") onPreviewAction("reset-zoom");
-      if (action === "preview.find") onPreviewAction("find");
-    });
+    // shortcuts from the guest as menu actions instead. The guest is in the main window.
+    const unsubscribeMenu = (view === window ? window.desktopBridge : undefined)?.onMenuAction(
+      (action) => {
+        if (action === "preview.focusUrl") onPreviewAction("focus-url");
+        if (action === "preview.zoomIn") onPreviewAction("zoom-in");
+        if (action === "preview.zoomOut") onPreviewAction("zoom-out");
+        if (action === "preview.resetZoom") onPreviewAction("reset-zoom");
+        if (action === "preview.find") onPreviewAction("find");
+      },
+    );
     return () => {
       unsubscribeAction();
       unsubscribeMenu?.();
     };
-  }, [visible]);
+  }, [visible, view]);
 
   const desktopSlotShown = Boolean(
     runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,
@@ -992,14 +1035,14 @@ export function PreviewView({
           tabId && (isServerTab || previewBridge) ? handlePictureInPicture : undefined
         }
         pictureInPictureDisabled={
-          isUnreachable || (!isServerTab && !desktopOverlay?.hasWebContents)
+          showEmptyState || isUnreachable || (!isServerTab && !desktopOverlay?.hasWebContents)
         }
         onPickElement={previewBridge && tabId && !isServerTab ? handlePickElement : undefined}
         pickActive={pickActive}
         pickDisabled={!tabId || isUnreachable}
         pickDisabledReason={
           isUnreachable
-            ? gt("Page didn't load. Pick is unavailable until the page renders")
+            ? gt`Page didn't load. Pick is unavailable until the page renders`
             : undefined
         }
         leadingActions={
@@ -1008,7 +1051,9 @@ export function PreviewView({
               render={<Badge variant="outline" className="max-w-28 shrink-0" />}
               label={activeProfileName}
             >
-              <span className="truncate">{activeProfileName}</span>
+              <span className="truncate" dir={textDirection(activeProfileName)}>
+                {activeProfileName}
+              </span>
             </SharedTooltipTrigger>
           ) : null
         }
@@ -1051,8 +1096,8 @@ export function PreviewView({
                 <BrowserDeviceToolbar
                   setting={viewport}
                   width={serverToolbarWidth}
-                  aspectRatio={serverAspectRatioLocked ? viewport.width / viewport.height : null}
-                  onAspectRatioChange={(ratio) => setServerAspectRatioLocked(ratio !== null)}
+                  aspectRatio={serverLockedAspectRatio}
+                  onAspectRatioChange={setServerAspectRatio}
                   onChange={(setting) =>
                     commitBrowserViewportChange(
                       { threadRef, tabId: snapshot.tabId, runtimeTabId },
