@@ -66,6 +66,8 @@ describe("extractFenceTitle", () => {
     [".gitignore", ".gitignore"],
     ["./.npmrc {2}", "./.npmrc"],
     [".github/workflows/ci.yml", ".github/workflows/ci.yml"],
+    ["~/.config/starship.toml", "~/.config/starship.toml"],
+    ["~/.zshrc", "~/.zshrc"],
     [".NET app.cs", "app.cs"],
     ["(auth)/[slug]/page.tsx", "(auth)/[slug]/page.tsx"],
     ["[[...slug]].tsx", "[[...slug]].tsx"],
