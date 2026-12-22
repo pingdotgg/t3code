@@ -350,11 +350,11 @@ export function describePullRequestChecks(
   const passed = checks.filter((check) => check.status === "success").length;
   const parts: string[] = [];
   const total = checks.length;
-  if (pending > 0) parts.push(resolve(msg`${{ pending }} of ${{ total }} running`));
-  if (waiting > 0) parts.push(resolve(msg`${{ waiting }} of ${{ total }} waiting`));
   if (actionRequired > 0) {
     parts.push(resolve(msg`${{ actionRequired }} of ${{ total }} awaiting action`));
   }
+  if (pending > 0) parts.push(resolve(msg`${{ pending }} of ${{ total }} running`));
+  if (waiting > 0) parts.push(resolve(msg`${{ waiting }} of ${{ total }} waiting`));
   if (failed > 0) {
     parts.push(
       parts.length > 0
