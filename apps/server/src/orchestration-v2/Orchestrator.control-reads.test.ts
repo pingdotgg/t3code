@@ -3528,6 +3528,69 @@ it.effect(
     }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
 );
 
+it.effect("a send to a thread with an unused fork does not read its finished runs' history", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:unused-fork-source");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-unused-fork-source"),
+      threadId,
+      projectId: ProjectId.make("project:unused-fork"),
+      title: "Fork source",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const send = (name: string) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send-${name}`),
+        threadId,
+        messageId: MessageId.make(`message:${name}`),
+        text: name,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    yield* send("before-fork");
+    const run = (yield* projections.getThreadProjection(threadId)).runs[0]!;
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("unused-fork-source:completed"),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("fork-unused"),
+      sourceThreadId: threadId,
+      targetThreadId: ThreadId.make("thread:unused-fork"),
+      sourcePoint: { type: "run", runId: run.id },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // An attempt of a long-finished run; reading it fails, so a bounded send never does.
+    yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
+      (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+        provider_thread_id, status, payload_json)
+      VALUES ('obsolete-attempt', ${threadId}, 'old-run', 1, 'old-node', 'codex',
+        'old-provider-thread', 'completed', '{"obsolete":true}')`;
+    const exit = yield* Effect.exit(send("after-fork"));
+    assert.isTrue(Exit.isSuccess(exit), String(exit));
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "drains queued messages after overlapping workspace holds without dropping requiredWorktree",
   () =>

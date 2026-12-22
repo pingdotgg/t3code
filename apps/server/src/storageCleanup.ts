@@ -1934,6 +1934,7 @@ const make = Effect.gen(function* () {
     const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
           SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
+            INDEXED BY orchestration_v2_projection_threads_deleted_worktree_idx
           JOIN projection_projects p ON p.project_id = t.project_id
           WHERE t.deleted_at IS NOT NULL
             AND CASE WHEN json_valid(t.payload_json)
@@ -3815,8 +3816,15 @@ const make = Effect.gen(function* () {
     logsRoot: string,
   ) {
     const rows = yield* sql<{ threadId: string; deleted: number }>`
-      SELECT thread_id AS "threadId", deleted_at IS NOT NULL AS deleted
+      SELECT thread_id AS "threadId", 0 AS deleted
       FROM orchestration_v2_projection_threads
+        INDEXED BY orchestration_v2_projection_threads_project_settled_idx
+      WHERE deleted_at IS NULL
+      UNION ALL
+      SELECT thread_id, 1
+      FROM orchestration_v2_projection_threads
+        INDEXED BY orchestration_v2_projection_threads_deleted_idx
+      WHERE deleted_at IS NOT NULL
     `.pipe(NodeSqliteClient.readOnly);
     const live = rows.filter((row) => !row.deleted).map((row) => row.threadId);
     const deleted = rows.filter((row) => row.deleted).map((row) => row.threadId);
@@ -5103,13 +5111,15 @@ const make = Effect.gen(function* () {
             WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
           )
       ), retained_checkpoint_threads(thread_id) AS (
-        SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
+        SELECT CASE WHEN json_valid(t.payload_json)
+          THEN json_extract(t.payload_json, '$.forkedFrom.threadId') END
         FROM orchestration_v2_projection_threads t
         WHERE EXISTS (SELECT 1 FROM deleted_candidates)
           AND t.deleted_at IS NULL
-          AND json_valid(t.payload_json)
-          AND json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
-          AND json_extract(t.payload_json, '$.forkedFrom.threadId') IS NOT NULL
+          AND (CASE WHEN json_valid(t.payload_json)
+            THEN json_extract(t.payload_json, '$.forkedFrom.type') END) = 'run'
+          AND CASE WHEN json_valid(t.payload_json)
+            THEN json_extract(t.payload_json, '$.forkedFrom.threadId') END IS NOT NULL
         UNION
         SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
         FROM orchestration_v2_projection_threads t
@@ -5934,8 +5944,15 @@ const make = Effect.gen(function* () {
       `.pipe(NodeSqliteClient.readOnly);
       if (snapshotRows.length > 0) {
         const threadStateRows = yield* sql<{ threadId: string; deleted: number }>`
-          SELECT thread_id AS "threadId", deleted_at IS NOT NULL AS deleted
+          SELECT thread_id AS "threadId", 0 AS deleted
           FROM orchestration_v2_projection_threads
+            INDEXED BY orchestration_v2_projection_threads_project_settled_idx
+          WHERE deleted_at IS NULL
+          UNION ALL
+          SELECT thread_id, 1
+          FROM orchestration_v2_projection_threads
+            INDEXED BY orchestration_v2_projection_threads_deleted_idx
+          WHERE deleted_at IS NOT NULL
         `.pipe(NodeSqliteClient.readOnly);
         const deletedThreadIds = new Set(
           threadStateRows.filter((row) => row.deleted === 1).map((row) => row.threadId),

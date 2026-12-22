@@ -197,6 +197,23 @@ import Migration0177 from "./Migrations/177_TaskFolderBaseBranch.ts";
 import Migration0178 from "./Migrations/178_DeletedThreadWorktreeIndex.ts";
 import Migration0179 from "./Migrations/179_PullRequestWatchCandidateIndex.ts";
 import Migration0180 from "./Migrations/180_RemoteResultIndex.ts";
+import Migration0181 from "./Migrations/181_ActiveThreadGroupIndex.ts";
+import Migration0182 from "./Migrations/182_WebhookTaskDueIndex.ts";
+import Migration0183 from "./Migrations/183_GuestShareLookupIndex.ts";
+import Migration0184 from "./Migrations/184_RunUpdatedEventIndex.ts";
+import Migration0185 from "./Migrations/185_WorkflowRunsByWorkflowIndex.ts";
+import Migration0186 from "./Migrations/186_WorkflowExpiryIndexes.ts";
+import Migration0187 from "./Migrations/187_WorkflowRunningStepIndex.ts";
+import Migration0188 from "./Migrations/188_FreshContextRunIndex.ts";
+import Migration0189 from "./Migrations/189_WorkflowRunsParentWaitIndex.ts";
+import Migration0190 from "./Migrations/190_LiveRunForkIndex.ts";
+import Migration0191 from "./Migrations/191_LegacyCommandReceiptsIndex.ts";
+import Migration0192 from "./Migrations/192_ProviderThreadNativeIdIndex.ts";
+import Migration0193 from "./Migrations/193_PendingMergeBackTransferIndex.ts";
+import Migration0194 from "./Migrations/194_RemoteDelegatedTaskIndex.ts";
+import Migration0195 from "./Migrations/195_DeletedThreadIndex.ts";
+import Migration0196 from "./Migrations/196_RunProviderInstanceIndex.ts";
+import Migration0197 from "./Migrations/197_WorkflowStepThreadIndexes.ts";
 
 const outboxPruneMigration = [140, "EffectOutboxPruneIndex", Migration0140] as const;
 
@@ -382,6 +399,23 @@ const migrationEntries = [
   [178, "DeletedThreadWorktreeIndex", Migration0178],
   [179, "PullRequestWatchCandidateIndex", Migration0179],
   [180, "RemoteResultIndex", Migration0180],
+  [181, "ActiveThreadGroupIndex", Migration0181],
+  [182, "WebhookTaskDueIndex", Migration0182],
+  [183, "GuestShareLookupIndex", Migration0183],
+  [184, "RunUpdatedEventIndex", Migration0184],
+  [185, "WorkflowRunsByWorkflowIndex", Migration0185],
+  [186, "WorkflowExpiryIndexes", Migration0186],
+  [187, "WorkflowRunningStepIndex", Migration0187],
+  [188, "FreshContextRunIndex", Migration0188],
+  [189, "WorkflowRunsParentWaitIndex", Migration0189],
+  [190, "LiveRunForkIndex", Migration0190],
+  [191, "LegacyCommandReceiptsIndex", Migration0191],
+  [192, "ProviderThreadNativeIdIndex", Migration0192],
+  [193, "PendingMergeBackTransferIndex", Migration0193],
+  [194, "RemoteDelegatedTaskIndex", Migration0194],
+  [195, "DeletedThreadIndex", Migration0195],
+  [196, "RunProviderInstanceIndex", Migration0196],
+  [197, "WorkflowStepThreadIndexes", Migration0197],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -390,7 +424,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // database while the rest took milliseconds. Startup screens warn before these, so tag new ones.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 80, 92, 93, 96, 97, 99, 104, 106, 108, 112, 151, 154, 157, 162, 171,
-  173, 174, 175,
+  173, 174, 175, 184,
 ]);
 
 const makeMigrationLoader = (throughId?: number) =>

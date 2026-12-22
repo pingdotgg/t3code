@@ -241,7 +241,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', cjkMatch: null, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
       assert.isTrue(
         plan.some((row) =>
-          row.detail.includes("orchestration_v2_projection_threads_project_updated_idx"),
+          row.detail.includes("orchestration_v2_projection_threads_project_settled_idx"),
         ),
         plan.map((row) => row.detail).join("\n"),
       );
