@@ -10411,6 +10411,9 @@
   "38830f231f8e0a00": "Det här kommandot körs direkt. Skicka det nu i stället.",
   "267fbce7240462e9": "Det gick inte att avbryta meddelandet",
   "6fa7b60b4966eeaa": "Det har redan skickats till tråden.",
+  "fb14541374931247": "Det har redan körts och misslyckades. Texten finns kvar under Automatiseringar i trådens detaljer.",
+  "b5f9e20a2e3cb813": "Meddelandet avbröts",
+  "db944783ee2c283f": "Automatiseringen kunde inte tas bort och ligger kvar pausad under Automatiseringar i trådens detaljer.",
   "d24ae3f181e09118": "Meddelandet är schemalagt",
   "c846def3b8376d57": [
     "Skickas ",

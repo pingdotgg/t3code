@@ -902,7 +902,16 @@ export const layer = Layer.effect(
           ),
         );
 
-    const markRunning = (id: ScheduledTaskId, startedAtIso: string, webhookDeliveryId?: string) =>
+    /**
+     * Claims a task for one run. False when a scheduled run lost to a pause or delete, which
+     * lets a pause that saw no run promise that none will start.
+     */
+    const claimRun = (
+      id: ScheduledTaskId,
+      startedAtIso: string,
+      trigger: "scheduled" | "manual" | "webhook",
+      webhookDeliveryId?: string,
+    ) =>
       sql<{ task_id: string }>`
         UPDATE scheduled_tasks
         SET updated_at = ${startedAtIso},
@@ -913,14 +922,16 @@ export const layer = Layer.effect(
             last_run_queued = 0,
             pending_outcome_thread_id = NULL,
             pending_outcome_message_id = NULL
-        WHERE task_id = ${id}
+        WHERE task_id = ${id} ${trigger === "scheduled" ? sql`AND enabled = 1` : sql``}
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
           taskError("Could not mark schedule task as running.", { taskId: id, cause }),
         ),
         Effect.flatMap((rows) =>
-          rows.length > 0 ? Effect.void : taskError("Schedule task not found.", { taskId: id }),
+          rows.length > 0 || trigger === "scheduled"
+            ? Effect.succeed(rows.length > 0)
+            : taskError("Schedule task not found.", { taskId: id }),
         ),
       );
 
@@ -980,7 +991,7 @@ export const layer = Layer.effect(
     `;
     const recoveredWebhookThread = recoveredThread([]);
 
-    // A failure between markRunning and markCompleted must still write a terminal record:
+    // A failure between claimRun and markCompleted must still write a terminal record:
     // runDueTasks skips 'running' rows forever, and the dispatch may already have gone out,
     // so next_run_at must advance. Pending webhook attempts count only with their completion.
     const releaseStuckRun = Effect.fn("ScheduledTaskService.releaseStuckRun")(
@@ -1532,12 +1543,15 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
-        else
+        if (webhook === undefined) {
+          if (!(yield* claimRun(active.id, startedAtIso, trigger))) {
+            return { task: active, threadId: null, dispatchFailed: false };
+          }
+        } else
           yield* sql
             .withTransaction(
               Effect.gen(function* () {
-                yield* markRunning(active.id, startedAtIso, webhook.deliveryId);
+                yield* claimRun(active.id, startedAtIso, trigger, webhook.deliveryId);
                 // Recovery must distinguish this delivery from other windows waiting on the same task.
                 const pending =
                   yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'running'

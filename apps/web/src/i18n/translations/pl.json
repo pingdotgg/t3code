@@ -11462,6 +11462,9 @@
   "38830f231f8e0a00": "To polecenie działa od razu. Wyślij je teraz.",
   "267fbce7240462e9": "Nie udało się anulować wiadomości",
   "6fa7b60b4966eeaa": "Została już wysłana do wątku.",
+  "fb14541374931247": "Została już uruchomiona i zakończyła się błędem. Jej tekst nadal jest w sekcji Automatyzacje w szczegółach wątku.",
+  "b5f9e20a2e3cb813": "Anulowano wiadomość",
+  "db944783ee2c283f": "Nie udało się usunąć automatyzacji, więc pozostaje wstrzymana w sekcji Automatyzacje w szczegółach wątku.",
   "d24ae3f181e09118": "Wiadomość zaplanowana",
   "c846def3b8376d57": [
     "Wysłanie: ",

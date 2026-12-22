@@ -10562,6 +10562,9 @@
   "38830f231f8e0a00": "Dieser Befehl wird sofort ausgeführt. Sende ihn stattdessen jetzt.",
   "267fbce7240462e9": "Die Nachricht konnte nicht abgebrochen werden",
   "6fa7b60b4966eeaa": "Sie wurde bereits an den Thread gesendet.",
+  "fb14541374931247": "Sie wurde bereits ausgeführt und ist fehlgeschlagen. Der Text steht weiterhin unter „Automatisierungen“ in den Thread-Details.",
+  "b5f9e20a2e3cb813": "Nachricht abgebrochen",
+  "db944783ee2c283f": "Die Automatisierung konnte nicht gelöscht werden und bleibt pausiert unter „Automatisierungen“ in den Thread-Details.",
   "d24ae3f181e09118": "Nachricht geplant",
   "c846def3b8376d57": [
     "Wird am ",

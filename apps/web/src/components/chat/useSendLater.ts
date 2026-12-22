@@ -34,6 +34,7 @@ import type { Thread } from "../../types";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { pickSnoozePreset, resolveSnoozePresets } from "../Sidebar.snooze";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { notifyIfDraftWorkPending } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 
 /**
@@ -97,6 +98,7 @@ export function useSendLater(input: {
 
   /** The prompt to schedule, or null after telling the user why this draft cannot wait. */
   const readSendablePrompt = (thread: Thread, target: ScopedThreadRef) => {
+    if (notifyIfDraftWorkPending(composerTargetKey(target), m)) return null;
     const draft = readDraft(target);
     const prompt = draft?.prompt ?? "";
     const pick =
@@ -139,20 +141,32 @@ export function useSendLater(input: {
         stackedThreadToast({
           type: "warning",
           title: gt`Could not cancel the message`,
-          description: gt`It was already sent to the thread.`,
+          description:
+            paused.value.task.lastRunStatus === "failed"
+              ? gt`It already ran and failed. Its text is still under Automations in the thread details.`
+              : gt`It was already sent to the thread.`,
         }),
       );
       return;
     }
-    const result =
-      paused._tag === "Failure" ? paused : await deleteTask({ environmentId, input: { id } });
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
-        reportFailure(gt`Could not cancel the message`, squashAtomCommandFailure(result));
+    if (paused._tag === "Failure") {
+      if (!isAtomCommandInterrupted(paused)) {
+        reportFailure(gt`Could not cancel the message`, squashAtomCommandFailure(paused));
       }
       return;
     }
+    // A paused task never sends, so the text goes back even when the task cannot be deleted.
     restorePrompt(target, prompt);
+    const deleted = await deleteTask({ environmentId, input: { id } });
+    if (deleted._tag === "Failure") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: gt`Message canceled`,
+          description: gt`Its automation could not be deleted, so it stays paused under Automations in the thread details.`,
+        }),
+      );
+    }
   };
 
   const schedule = async (thread: Thread, target: ScopedThreadRef, runAt: string) => {

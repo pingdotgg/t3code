@@ -1709,6 +1709,83 @@ it.effect("checks a task's destination thread only when the destination changes"
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a one-time task paused right before its run is claimed does not send", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:paused-before-claim");
+    const beforeClaim = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const runTaskFinished = yield* Deferred.make<void>();
+    const sends = yield* Ref.make(0);
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (...args) => {
+          end(...args);
+          if (span.name === "ScheduledTaskService.runTask") {
+            Deferred.doneUnsafe(runTaskFinished, Effect.void);
+          }
+        };
+        return span;
+      },
+    });
+    // Runs `beforeClaim` between the scheduler's last read of the task and its claim.
+    const interleavedSql = new Proxy(sql, {
+      apply: (target, self, args) => {
+        const statement: Effect.Effect<ReadonlyArray<unknown>> = Reflect.apply(target, self, args);
+        const [strings] = args;
+        return Array.isArray(strings) && strings.join("?").includes("last_run_status = 'running',")
+          ? Ref.get(beforeClaim).pipe(Effect.flatten, Effect.andThen(statement))
+          : statement;
+      },
+    });
+    const layer = makeScheduledTaskServiceLayer({
+      sql: interleavedSql,
+      decorateThreadManagement: (real) => ({
+        ...real,
+        sendToThread: (input) =>
+          Ref.update(sends, (n) => n + 1).pipe(Effect.andThen(real.sendToThread(input))),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      yield* seedThread(threadId, projectId);
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const runAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 }));
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:paused-before-claim"),
+        title: "Send later",
+        prompt: "Send later",
+        enabled: true,
+        schedule: { type: "once", runAt },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const pausedLastRunAt = yield* Deferred.make<string | null>();
+      yield* Ref.set(
+        beforeClaim,
+        service.setEnabled({ id: task.id, enabled: false }).pipe(
+          Effect.flatMap((paused) => Deferred.succeed(pausedLastRunAt, paused.task.lastRunAt)),
+          Effect.orDie,
+          Effect.asVoid,
+        ),
+      );
+      yield* TestClock.adjust("66 seconds");
+      yield* Deferred.await(runTaskFinished);
+
+      assert.isNull(yield* Deferred.await(pausedLastRunAt));
+      assert.equal(yield* Ref.get(sends), 0);
+      const after = (yield* service.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.isFalse(after?.enabled);
+      assert.equal(after?.lastRunStatus, "never");
+    }).pipe(Effect.provide(layer), Effect.withTracer(tracer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a task paused while the scheduler checks for a queued run does not start", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
