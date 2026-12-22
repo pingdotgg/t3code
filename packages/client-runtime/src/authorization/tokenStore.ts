@@ -14,6 +14,8 @@ export class RemoteDpopAccessToken extends Schema.Class<RemoteDpopAccessToken>(
   accountId: Schema.optionalKey(Schema.String),
   label: Schema.String,
   endpoint: RelayManagedEndpoint,
+  // The relay returns a tunnel address even when the token is redeemed on the LAN.
+  issuedAtHttpBaseUrl: Schema.optionalKey(Schema.String),
   accessToken: Schema.String,
   expiresAtEpochMs: Schema.Number,
   dpopThumbprint: Schema.String,

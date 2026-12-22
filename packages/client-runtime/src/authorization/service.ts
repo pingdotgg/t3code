@@ -478,6 +478,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         accountId: identity.accountId,
         label: descriptor.label,
         endpoint: bootstrap.endpoint,
+        issuedAtHttpBaseUrl: httpBaseUrl,
         accessToken: access.access_token,
         expiresAtEpochMs: issuedAt + access.expires_in * 1_000,
         dpopThumbprint: thumbprint,
@@ -760,6 +761,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const tryTunnelUpgrade = Effect.fnUntraced(function* (token: TokenStore.RemoteDpopAccessToken) {
     if (!options.dpopWebSocketHeaders || Option.isNone(cache)) return;
     const { environmentId, endpoint, accessToken } = token;
+    if (token.issuedAtHttpBaseUrl !== endpoint.httpBaseUrl) return;
     const http = new URL(endpoint.httpBaseUrl);
     const url = rpcSocketUrl(endpoint.wsBaseUrl);
     if (

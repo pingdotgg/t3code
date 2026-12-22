@@ -434,6 +434,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       name,
       initialCloudAccount: { accountId: "account-1" },
       hosts: [lanBox],
+      connection: { dpopWebSocketHeaders: true },
     });
   const connectRelay = () => [
     Story.Relay.linkHost(lanBox),
@@ -525,6 +526,12 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       }),
       ...expectLanMint(Auth.authorize(lanBox, { mode: "dpop", directEndpoint: lanEndpoint })),
       Auth.expectCounts(lanBox, { relayConnectsDelta: 2, tokenExchangesDelta: 2 }),
+      // The LAN mint saved a tunnel address without checking it.
+      Story.Connection.seedServerConfigCache(lanBox),
+      Auth.rememberCounts(lanBox),
+      Story.Client.restart(),
+      Story.Client.awaitConnected(lanBox),
+      Auth.expectCounts(lanBox, { wsTicketFetchesDelta: 1, relayConnectsDelta: 0 }),
     ),
   );
 

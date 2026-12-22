@@ -27,10 +27,11 @@ model.
   them off.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
   over authenticated HTTP. A native client with header support can instead send a saved DPoP token
-  and fresh proof to the HTTPS T3 Connect tunnel that issued the token. Direct routes must check
-  the host before sending the token. Keep tokens out of socket URLs and redact both headers at
-  proxies. Check the live environment identity before using a cached config, including when the
-  server confirms a digest. DPoP RPC tickets stay
+  and fresh proof to the HTTPS T3 Connect tunnel that issued the token. The relay returns a tunnel
+  address even for a token redeemed on the LAN, so check the saved exchange URL too. Direct
+  routes must check the host before sending the token. Keep tokens out of socket URLs and redact
+  both headers at proxies. Check the live environment identity before using a cached config,
+  including when the server confirms a digest. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
   and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
