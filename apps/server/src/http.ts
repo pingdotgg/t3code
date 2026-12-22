@@ -907,7 +907,10 @@ export const layerAssetRoute = HttpRouter.add(
     const wantsThumbnail = url.value.searchParams.has(ASSET_THUMBNAIL_PARAM);
     if (wantsThumbnail && "file" in asset && asset.file && !("download" in asset)) {
       const thumbnails = yield* ImageThumbnails.ImageThumbnails;
-      const thumbnail = yield* thumbnails.get(asset.path, asset.file);
+      // A tile keeps its offer when its device changes from T3 Connect to a direct route.
+      const thumbnail = isDirectRouteRequest(request)
+        ? null
+        : yield* thumbnails.get(asset.path, asset.file);
       if (thumbnail === null) {
         // The browser then has the image under its own URL, which the viewer asks for.
         return HttpServerResponse.redirect(`./${suffix.slice(separatorIndex + 1)}`, {

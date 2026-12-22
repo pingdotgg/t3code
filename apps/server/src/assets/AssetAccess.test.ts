@@ -2062,10 +2062,10 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         };
         const issue = (offerThumbnail: boolean) =>
           issueAssetUrl({ resource, offerThumbnail }).pipe(Effect.provide(shared));
-        const get = (relativeUrl: string) =>
+        const get = (relativeUrl: string, remoteAddress?: string) =>
           Effect.promise(() => {
             const url = `http://localhost${relativeUrl}?${ASSET_THUMBNAIL_PARAM}`;
-            return handler(new Request(url));
+            return handler(Object.assign(new Request(url), { remoteAddress }));
           });
         const askForThumbnail = Effect.fn(function* (image: Uint8Array) {
           yield* fs.writeFile(file, Buffer.concat([image, Buffer.alloc(500_000)]));
@@ -2096,6 +2096,9 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         const [red, green, blue] = PhotonImage.new_from_byteslice(thumbnail).get_raw_pixels();
         expect([red! - 90, green! - 40, blue! - 200].every((off) => Math.abs(off) < 4)).toBe(true);
         expect(Buffer.from(thumbnail).includes(profile)).toBe(true);
+        // The same tile after its device has come home from T3 Connect to the LAN.
+        const direct = yield* get((yield* issue(true)).relativeUrl, "192.168.1.20");
+        expect(direct.status).toBe(302);
 
         const turned = Buffer.from("4d4d002a00000008000101120003000000010003000000000000", "hex");
         const broken = screenshot(255).slice(0, 5000);
