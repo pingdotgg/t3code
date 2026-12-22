@@ -34,14 +34,16 @@ function savedThreadsPastLimit(
 ): ReadonlyArray<ThreadId> {
   if (saved.length <= limit) return [];
   const usedAt = new Map<ThreadId, number>();
-  for (const thread of [...shell.threads, ...shell.archivedThreads]) {
-    usedAt.set(
-      thread.id,
-      Math.max(
-        DateTime.toEpochMillis(thread.updatedAt),
-        thread.lastVisitedAt ? DateTime.toEpochMillis(thread.lastVisitedAt) : 0,
-      ),
-    );
+  for (const threads of [shell.threads, shell.archivedThreads]) {
+    for (const thread of threads) {
+      usedAt.set(
+        thread.id,
+        Math.max(
+          DateTime.toEpochMillis(thread.updatedAt),
+          thread.lastVisitedAt ? DateTime.toEpochMillis(thread.lastVisitedAt) : 0,
+        ),
+      );
+    }
   }
   return saved
     .map((threadId) => ({ threadId, at: usedAt.get(threadId) ?? 0 }))
@@ -68,7 +70,8 @@ export const makeLimitedThreadCache = Effect.fn("SavedThreadLimit.make")(functio
 
   const trim = Effect.fn("SavedThreadLimit.trim")(function* (environmentId: EnvironmentId) {
     yield* Effect.sleep(TRIM_DELAY);
-    const shell = yield* shells.changes(environmentId).pipe(Stream.runHead);
+    const changes = shells.changes(environmentId);
+    const shell = yield* changes.pipe(Stream.runHead);
     const snapshot = Option.flatMap(shell, (state) =>
       state.status === "live" ? state.snapshot : Option.none(),
     );
@@ -76,15 +79,25 @@ export const makeLimitedThreadCache = Effect.fn("SavedThreadLimit.make")(functio
     if (Option.isNone(snapshot)) return;
     const savedSince = new Set<ThreadId>();
     savedDuringTrim.set(environmentId, savedSince);
-    const saved = yield* store.listThreadIds(environmentId);
-    const left = new Set(saved);
-    counted.set(environmentId, left);
-    for (const threadId of savedThreadsPastLimit(saved, snapshot.value, MAX_SAVED_THREADS)) {
-      if (savedSince.has(threadId) || options.held({ environmentId, threadId })) continue;
-      yield* store.removeThread(environmentId, threadId);
-      left.delete(threadId);
-      yield* Effect.sleep(REMOVAL_PAUSE);
-    }
+    const removePastLimit = Effect.gen(function* () {
+      const saved = yield* store.listThreadIds(environmentId);
+      const left = new Set(saved);
+      counted.set(environmentId, left);
+      for (const threadId of savedThreadsPastLimit(saved, snapshot.value, MAX_SAVED_THREADS)) {
+        if (savedSince.has(threadId) || options.held({ environmentId, threadId })) continue;
+        yield* store.removeThread(environmentId, threadId);
+        left.delete(threadId);
+        yield* Effect.sleep(REMOVAL_PAUSE);
+      }
+    });
+    // A long trim must stop once the machine is away. The next new save starts it again.
+    yield* Effect.raceFirst(
+      removePastLimit,
+      changes.pipe(
+        Stream.filter((state) => state.status !== "live"),
+        Stream.runHead,
+      ),
+    );
   });
 
   const noteSaved = (environmentId: EnvironmentId, threadId: ThreadId) => {
