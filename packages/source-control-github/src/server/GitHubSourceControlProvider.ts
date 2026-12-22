@@ -21,6 +21,7 @@ import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
+  SOURCE_CONTROL_REPOSITORY_LIST_LIMIT,
   SourceControlProviderError,
   TrimmedNonEmptyString,
   trimAsciiWhitespace,
@@ -465,6 +466,21 @@ const RawRepositorySchema = Schema.Struct({
   default_branch: Schema.optional(Schema.NullOr(Schema.String)),
 });
 const decodeRawRepository = decodeJsonResult(RawRepositorySchema);
+const decodeListedRepositories = decodeJsonResult(
+  Schema.Array(
+    Schema.Struct({
+      full_name: TrimmedNonEmptyString,
+      html_url: TrimmedNonEmptyString,
+      ssh_url: TrimmedNonEmptyString,
+      description: Schema.NullOr(Schema.String),
+      private: Schema.Boolean,
+      pushed_at: Schema.NullOr(Schema.String),
+    }),
+  ),
+);
+const decodeOrganizations = decodeJsonResult(
+  Schema.Array(Schema.Struct({ login: TrimmedNonEmptyString })),
+);
 const decodeRepositoryId = decodeJsonResult(Schema.Struct({ id: Schema.Number }));
 
 function repositoryCloneUrls(
@@ -546,6 +562,8 @@ const REPOSITORY_ID_FAILURE_TTL = Duration.seconds(30);
 
 /** 50 lookups keeps responses near 0.5s at the same one-point cost as 100. */
 const HEAD_LOOKUPS_PER_DOCUMENT = 50;
+// GitHub cannot filter this list by name, so a search reads further down it.
+const REPOSITORY_SEARCH_PAGES = 5;
 /** Git reads stagger background lookups by ~300ms; gather batches before spending quota. */
 const HEAD_LOOKUP_BATCH_WINDOW = "50 millis";
 const BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW = "500 millis";
@@ -1342,6 +1360,65 @@ export const make = Effect.gen(function* () {
             }),
           ),
         ),
+    ),
+    listRepositories: Effect.fn("GitHubSourceControlProvider.listRepositories")(
+      function* (input) {
+        const host = (environment.GH_HOST?.trim() || "github.com").toLowerCase();
+        const query = input.query?.trim().toLowerCase() ?? "";
+        const page = (number: number) =>
+          rest({
+            host,
+            operation: "listRepositories",
+            path: `user/repos?sort=pushed&per_page=${SOURCE_CONTROL_REPOSITORY_LIST_LIMIT}&page=${number}`,
+          }).pipe(
+            Effect.flatMap((response) => {
+              const decoded = decodeListedRepositories(response.body);
+              return Result.isFailure(decoded)
+                ? failure("GitHub returned an invalid repository list.", decoded.failure)
+                : Effect.succeed(decoded.success);
+            }),
+          );
+        const [viewer, organizations, pages] = yield* Effect.all(
+          [
+            readViewerLogin(host),
+            // Tokens without organization access still list and create personal repositories.
+            rest({ host, operation: "listOrganizations", path: "user/orgs?per_page=100" }).pipe(
+              Effect.map((response) =>
+                Result.getOrElse(decodeOrganizations(response.body), () => []),
+              ),
+              Effect.orElseSucceed(() => []),
+            ),
+            Effect.forEach(
+              Array.from({ length: query ? REPOSITORY_SEARCH_PAGES : 1 }, (_, index) => index + 1),
+              page,
+              { concurrency: "unbounded" },
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        return {
+          repositories: pages
+            .flat()
+            .filter(
+              (repository) =>
+                repository.full_name.toLowerCase().includes(query) ||
+                (repository.description?.toLowerCase().includes(query) ?? false),
+            )
+            .slice(0, SOURCE_CONTROL_REPOSITORY_LIST_LIMIT)
+            .map((repository) => ({
+              provider: SourceControlProviderKind.make("github"),
+              ...repositoryCloneUrls(repository),
+              description: repository.description,
+              isPrivate: repository.private,
+              updatedAt: repository.pushed_at,
+            })),
+          owners: [
+            { login: viewer, kind: "user" as const },
+            ...organizations.map(({ login }) => ({ login, kind: "organization" as const })),
+          ],
+        };
+      },
+      (effect, input) => effect.pipe(Effect.mapError(providerError("listRepositories", input.cwd))),
     ),
     createRepository: Effect.fn("GitHubSourceControlProvider.createRepository")(
       function* (input) {

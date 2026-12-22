@@ -66,6 +66,39 @@ export const SourceControlRepositoryLookupInput = Schema.Struct({
 });
 export type SourceControlRepositoryLookupInput = typeof SourceControlRepositoryLookupInput.Type;
 
+export const SourceControlListRepositoriesInput = Schema.Struct({
+  provider: SourceControlProviderKind,
+  query: Schema.optional(TrimmedNonEmptyString),
+});
+export type SourceControlListRepositoriesInput = typeof SourceControlListRepositoriesInput.Type;
+
+export const SourceControlListedRepository = Schema.Struct({
+  provider: SourceControlProviderKind,
+  nameWithOwner: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+  sshUrl: TrimmedNonEmptyString,
+  description: Schema.NullOr(Schema.String),
+  isPrivate: Schema.Boolean,
+  updatedAt: Schema.NullOr(Schema.String),
+});
+export type SourceControlListedRepository = typeof SourceControlListedRepository.Type;
+
+export const SourceControlRepositoryOwner = Schema.Struct({
+  login: TrimmedNonEmptyString,
+  kind: Schema.Literals(["user", "organization"]),
+});
+export type SourceControlRepositoryOwner = typeof SourceControlRepositoryOwner.Type;
+
+export const SOURCE_CONTROL_REPOSITORY_LIST_LIMIT = 100;
+
+/** Most recently pushed first, at most `SOURCE_CONTROL_REPOSITORY_LIST_LIMIT`. */
+export const SourceControlListRepositoriesResult = Schema.Struct({
+  repositories: Schema.Array(SourceControlListedRepository),
+  /** Where the signed-in account can create a repository, itself first. */
+  owners: Schema.Array(SourceControlRepositoryOwner),
+});
+export type SourceControlListRepositoriesResult = typeof SourceControlListRepositoriesResult.Type;
+
 export const SourceControlCloneRepositoryInput = Schema.Struct({
   provider: Schema.optional(SourceControlProviderKind),
   repository: Schema.optional(TrimmedNonEmptyString),

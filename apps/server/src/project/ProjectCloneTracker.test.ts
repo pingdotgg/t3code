@@ -34,6 +34,7 @@ function makeRepositoryService(
     SourceControlRepositoryService.SourceControlRepositoryService,
     SourceControlRepositoryService.SourceControlRepositoryService.of({
       lookupRepository: () => Effect.die("unused in ProjectCloneTracker tests"),
+      listRepositories: () => Effect.die("unused in ProjectCloneTracker tests"),
       prepareClone: (input) =>
         Effect.succeed({
           destinationPath: input.destinationPath,

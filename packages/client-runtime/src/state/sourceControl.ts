@@ -42,6 +42,10 @@ export function createSourceControlEnvironmentAtoms<R, E>(
       label: "environment-data:source-control:repository",
       tag: WS_METHODS.sourceControlLookupRepository,
     }),
+    repositories: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:source-control:repositories",
+      tag: WS_METHODS.sourceControlListRepositories,
+    }),
     // Creation resolves its host when it runs, so a reopened dialog must not show an older one.
     publishHost: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:source-control:publish-host",

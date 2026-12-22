@@ -5,6 +5,7 @@ import type {
   RepositoryIdentity,
   ChangeRequest,
   ChangeRequestState,
+  SourceControlListRepositoriesResult,
   SourceControlProviderError,
   SourceControlProviderInfo,
   SourceControlProviderKind,
@@ -244,6 +245,11 @@ export class SourceControlProvider extends Context.Service<
       /** The host the repository is on. Without it, the checkout's host. */
       readonly host?: string;
     }) => Effect.Effect<SourceControlRepositoryCloneUrls, SourceControlProviderError>;
+    /** Absent when the provider cannot list what the signed-in account can use. */
+    readonly listRepositories?: (input: {
+      readonly cwd: string;
+      readonly query?: string;
+    }) => Effect.Effect<SourceControlListRepositoriesResult, SourceControlProviderError>;
     readonly createRepository: (input: {
       readonly cwd: string;
       readonly repository: string;

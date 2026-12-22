@@ -15,6 +15,8 @@ import {
   type SourceControlCloneRepositoryInput,
   type SourceControlCloneRepositoryResult,
   type SourceControlCloneProtocol,
+  type SourceControlListRepositoriesInput,
+  type SourceControlListRepositoriesResult,
   SourceControlProviderKind,
   type SourceControlPublishHostInput,
   type SourceControlPublishHostResult,
@@ -50,6 +52,9 @@ export class SourceControlRepositoryService extends Context.Service<
     readonly lookupRepository: (
       input: SourceControlRepositoryLookupInput,
     ) => Effect.Effect<SourceControlRepositoryInfo, SourceControlRepositoryError>;
+    readonly listRepositories: (
+      input: SourceControlListRepositoriesInput,
+    ) => Effect.Effect<SourceControlListRepositoriesResult, SourceControlRepositoryError>;
     readonly prepareClone: (
       input: SourceControlCloneRepositoryInput,
     ) => Effect.Effect<SourceControlPreparedClone, SourceControlRepositoryError>;
@@ -300,6 +305,24 @@ export const make = Effect.gen(function* () {
     },
     // Someone adding or cloning a repository is waiting, so a background rate-limit pause must not
     // refuse the lookup.
+    Effect.provideService(SourceControlRateLimit.Interactive, true),
+  );
+
+  const listRepositories = Effect.fn("SourceControlRepositoryService.listRepositories")(
+    function* (input: SourceControlListRepositoriesInput) {
+      const provider = yield* providers.get(input.provider);
+      if (!provider.listRepositories) {
+        return yield* new SourceControlRepositoryError({
+          operation: "listRepositories",
+          provider: input.provider,
+          detail: "This provider's repositories can't be listed here.",
+        });
+      }
+      return yield* provider.listRepositories({
+        cwd: config.cwd,
+        ...(input.query === undefined ? {} : { query: input.query }),
+      });
+    },
     Effect.provideService(SourceControlRateLimit.Interactive, true),
   );
 
@@ -696,6 +719,11 @@ export const make = Effect.gen(function* () {
     lookupRepository: Effect.fnUntraced(function* (input) {
       return yield* lookupRepository(input).pipe(
         mapRepositoryError("lookupRepository", input.provider),
+      );
+    }),
+    listRepositories: Effect.fnUntraced(function* (input) {
+      return yield* listRepositories(input).pipe(
+        mapRepositoryError("listRepositories", input.provider),
       );
     }),
     prepareClone: Effect.fnUntraced(function* (input) {
