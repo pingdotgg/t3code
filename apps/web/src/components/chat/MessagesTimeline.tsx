@@ -53,6 +53,9 @@ const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { isTauri } from "../../env";
+import { useThrottledValue } from "@tanstack/react-pacer";
+import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
   memo,
@@ -65,6 +68,7 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentRef,
   type ReactNode,
   type Ref,
@@ -402,15 +406,40 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   );
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
+  const Timeline = isTauri ? DesktopTimeline : ConversationTimeline;
   return (
     <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
-      <ConversationTimeline
-        {...props}
-        {...find}
-        liveFollowEnabled={!findOpen && props.liveFollowEnabled}
-      />
+      <Timeline {...props} {...find} liveFollowEnabled={!findOpen && props.liveFollowEnabled} />
     </McpServerIconsProvider>
   );
+}
+
+// A hidden WebView can stop delivering scroll events while stream updates still trigger layout.
+// Limit only the presentation. Switching threads and returning to the window use the latest props.
+function DesktopTimeline(props: MessagesTimelineProps) {
+  const view = useOwnerWindow();
+  const activity = useSyncExternalStore(
+    (listener) => subscribeDocumentActivity(listener, view),
+    () => getDocumentActivity(view),
+  );
+  const background =
+    !activity.visible &&
+    props.isWorking &&
+    props.liveFollowEnabled &&
+    !props.syncing &&
+    !props.awaitingUser &&
+    !props.citationRequest &&
+    props.anchorMessageId === null;
+  const [frame] = useThrottledValue(background ? { activity, props } : null, { wait: 1_000 });
+  const current =
+    background &&
+    frame?.activity === activity &&
+    frame.props.routeThreadKey === props.routeThreadKey &&
+    frame.props.displayThreadKey === props.displayThreadKey &&
+    frame.props.runningRunId === props.runningRunId
+      ? frame.props
+      : props;
+  return <ConversationTimeline {...current} />;
 }
 
 const ConversationTimeline = memo(function ConversationTimeline({
