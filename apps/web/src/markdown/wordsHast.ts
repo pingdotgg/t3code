@@ -18,6 +18,7 @@ import {
   GITHUB_ALERT_MARKER,
   GITHUB_ALERT_MARKER_PREFIX,
 } from "@t3tools/shared/markdownGithubAlerts";
+import { parseUrl } from "@t3tools/shared/url";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import {
@@ -57,6 +58,8 @@ export interface MarkdownExtensions {
     readonly url: string;
     readonly autolinks: ((text: string) => ReadonlyArray<ReferenceAutolink>) | null;
   };
+  /** An issue's body: root-relative media resolve on its host, with no other forge formatting. */
+  readonly mediaPage?: { readonly provider: string; readonly url: string };
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
   /**
@@ -620,6 +623,15 @@ const UNSAFE_URL_CHARACTERS = /[\\[\]`{}|^"<> ]/g;
 const normalizeUri = (value: string) =>
   value.replace(UNSAFE_URL_CHARACTERS, (character) => encodeURIComponent(character));
 
+// Words also escapes the brackets delimiting an IPv6 host. Restore only those, not URL data.
+const restoreIpv6Host = (href: string) => {
+  const restored = href.replace(
+    /^(https?:\/\/)%5B([\da-f:.]+)%5D(?=(?::\d+)?(?:[/?#]|$))/i,
+    "$1[$2]",
+  );
+  return restored !== href && parseUrl(restored) ? restored : href;
+};
+
 const windowsPath = (url: string) => {
   const path = url.replace(/%5C/gi, "\\");
   return /^[A-Za-z]:[\\/]/.test(path) ? path : undefined;
@@ -1046,16 +1058,13 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     } else if (tagName === "a" && typeof props.href === "string") {
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(props.href);
-      const changeRequest = walk.options.extensions.changeRequest;
-      const href = changeRequest
-        ? resolveChangeRequestMediaUrl(props.href, changeRequest)
-        : props.href;
+      const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
+      const href = page ? resolveChangeRequestMediaUrl(props.href, page) : props.href;
       props.href = path ? driveFileUrl(path) : normalizeUri(href);
+      if (child.position) props.href = restoreIpv6Host(props.href);
     } else if (tagName === "img" && typeof props.src === "string") {
-      const changeRequest = walk.options.extensions.changeRequest;
-      const src = changeRequest
-        ? resolveChangeRequestMediaUrl(props.src, changeRequest)
-        : props.src;
+      const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
+      const src = page ? resolveChangeRequestMediaUrl(props.src, page) : props.src;
       props.src = windowsPath(src) ?? normalizeUri(src);
     } else if (tagName === "code" && isElement(node, "pre")) {
       if (props.dataMeta !== undefined) {

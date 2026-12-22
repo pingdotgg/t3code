@@ -42,6 +42,10 @@
       "types": "./src/delimitedPreview.ts",
       "import": "./src/delimitedPreview.ts"
     },
+    "./rtf": {
+      "types": "./src/rtf.ts",
+      "import": "./src/rtf.ts"
+    },
     "./rtfFormField": {
       "types": "./src/rtfFormField.ts",
       "import": "./src/rtfFormField.ts"
@@ -258,6 +262,14 @@
       "types": "./src/backgroundActivitySettings.ts",
       "import": "./src/backgroundActivitySettings.ts"
     },
+    "./scriptNumber": {
+      "types": "./src/scriptNumber.ts",
+      "import": "./src/scriptNumber.ts"
+    },
+    "./graphemes": {
+      "types": "./src/graphemes.ts",
+      "import": "./src/graphemes.ts"
+    },
     "./String": {
       "types": "./src/String.ts",
       "import": "./src/String.ts"
@@ -305,6 +317,14 @@
     "./telemetryId": {
       "types": "./src/telemetryId.ts",
       "import": "./src/telemetryId.ts"
+    },
+    "./fileContentRevision": {
+      "types": "./src/fileContentRevision.ts",
+      "import": "./src/fileContentRevision.ts"
+    },
+    "./telemetryScrub": {
+      "types": "./src/telemetryScrub.ts",
+      "import": "./src/telemetryScrub.ts"
     },
     "./relayAuth": {
       "types": "./src/relayAuth.ts",
@@ -826,7 +846,7 @@
     "effect": "catalog:",
     "ffi-rs": "1.3.2",
     "get-east-asian-width": "^1.6.0",
-    "gt-i18n": "12.0.0-samsara.21",
+    "gt-i18n": "12.0.0",
     "hast-util-sanitize": "^5.0.2",
     "jsonc-parser": "catalog:",
     "jszip": "catalog:",

@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 
 import { JXA_STDIN_ARGS, sendJxaScript } from "../electron/MacJxa.ts";
 import { loadWindowsForegroundApi } from "../electron/WindowsForeground.ts";
+import macLookupScript from "./activeWindow.jxa.js?raw";
 
 /** id is CGWindowNumber on macOS or HWND on Windows, matching the capture backend. */
 export type ActiveWindow = {
@@ -60,47 +61,6 @@ const decodeMacActiveWindowLookup = Schema.decodeUnknownSync(
   Schema.fromJsonString(MacActiveWindowLookup),
 );
 
-const MAC_LOOKUP_SCRIPT = `
-ObjC.import("CoreGraphics");
-ObjC.import("AppKit");
-function run() {
-  const app = $.NSWorkspace.sharedWorkspace.frontmostApplication;
-  if (app.isNil()) return "";
-  const pid = app.processIdentifier;
-  let ownerName = String(app.localizedName.js || "");
-  const list = $.CGWindowListCopyWindowInfo(
-    $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements,
-    $.kCGNullWindowID,
-  );
-  $.CFMakeCollectable(list);
-  const count = $.CFArrayGetCount(list);
-  const windows = [];
-  for (let i = 0; i < count; i++) {
-    const w = ObjC.castRefToObject($.CFArrayGetValueAtIndex(list, i));
-    if (w.objectForKey("kCGWindowOwnerPID").js !== pid) continue;
-    if (w.objectForKey("kCGWindowLayer").js !== 0) continue;
-    if (!ownerName) {
-      ownerName = String(ObjC.unwrap(w.objectForKey("kCGWindowOwnerName")) || "");
-    }
-    const b = ObjC.deepUnwrap(w.objectForKey("kCGWindowBounds"));
-    windows.push({
-      id: w.objectForKey("kCGWindowNumber").js,
-      title: String(ObjC.unwrap(w.objectForKey("kCGWindowName")) || ""),
-      bounds: { x: b.X, y: b.Y, width: b.Width, height: b.Height },
-      alpha: w.objectForKey("kCGWindowAlpha").js,
-    });
-  }
-  return JSON.stringify({
-    owner: {
-      name: ownerName,
-      processId: pid,
-      path: String(app.bundleURL.path.js || ""),
-      bundleId: String(app.bundleIdentifier.js || ""),
-    },
-    windows,
-  });
-}`;
-
 function runMacLookup(): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = NodeChildProcess.execFile(
@@ -112,7 +72,7 @@ function runMacLookup(): Promise<string> {
         else resolve(stdout);
       },
     );
-    sendJxaScript(child.stdin, MAC_LOOKUP_SCRIPT);
+    sendJxaScript(child.stdin, macLookupScript);
   });
 }
 

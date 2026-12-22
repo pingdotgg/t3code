@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -82,6 +83,14 @@ const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")
   yield* runMigrations();
 }, Effect.scoped);
 
+/**
+ * The last database setup in this process: file check, open, pragmas and migrations. Full
+ * telemetry reports it with the startup event.
+ */
+export const lastSetup: { durationMs?: number; migrated?: boolean } = {};
+// Set when a database file starts to open, so the setup time includes the file check and the open.
+let openStartedAtMs: number | undefined;
+
 const makeLayerSetup = <E, R>(
   migrate: Effect.Effect<unknown, E, R>,
   options?: { readonly cli?: boolean },
@@ -90,6 +99,8 @@ const makeLayerSetup = <E, R>(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const cli = options?.cli === true;
+      const startedAtMs = openStartedAtMs ?? (yield* Clock.currentTimeMillis);
+      openStartedAtMs = undefined;
       // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
       yield* sql`PRAGMA busy_timeout = 5000;`;
       const { latest } = yield* checkMigrations();
@@ -106,31 +117,33 @@ const makeLayerSetup = <E, R>(
           yield* sql`PRAGMA wal_autocheckpoint = 0;`;
         }
         yield* sql`PRAGMA temp_store = MEMORY;`;
-        return;
+      } else {
+        // Existing databases need doctor's offline VACUUM to add pointer maps for this mode.
+        const tables = yield* sql<{
+          readonly count: number;
+        }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
+        if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
+        yield* sql`PRAGMA journal_mode = WAL;`;
+        // macOS fsync misses drive caches; F_FULLFSYNC flushes them at checkpoints and is ignored elsewhere.
+        yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
+        // PASSIVE checkpoints retain peak WAL size until the last connection closes.
+        yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
+        if (latest < BUILD_MIGRATION_HEAD) {
+          // Index builds sort the entire history. Let SQLite spill to disk on the writer worker.
+          yield* sql`PRAGMA temp_store = FILE;`;
+          yield* migrate;
+        }
+        yield* sql`PRAGMA temp_store = MEMORY;`;
+        // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
+        // Connections cache stats; reload after deleting them.
+        const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
+        if (statTables.length > 0) {
+          yield* sql`DELETE FROM sqlite_stat1;`;
+          yield* sql`ANALYZE sqlite_schema;`;
+        }
       }
-      // Existing databases need doctor's offline VACUUM to add pointer maps for this mode.
-      const tables = yield* sql<{
-        readonly count: number;
-      }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
-      if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
-      yield* sql`PRAGMA journal_mode = WAL;`;
-      // macOS fsync misses drive caches; F_FULLFSYNC flushes them at checkpoints and is ignored elsewhere.
-      yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
-      // PASSIVE checkpoints retain peak WAL size until the last connection closes.
-      yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
-      if (latest < BUILD_MIGRATION_HEAD) {
-        // Index builds sort the entire history. Let SQLite spill to disk on the writer worker.
-        yield* sql`PRAGMA temp_store = FILE;`;
-        yield* migrate;
-      }
-      yield* sql`PRAGMA temp_store = MEMORY;`;
-      // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
-      // Connections cache stats; reload after deleting them.
-      const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
-      if (statTables.length > 0) {
-        yield* sql`DELETE FROM sqlite_stat1;`;
-        yield* sql`ANALYZE sqlite_schema;`;
-      }
+      lastSetup.durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedAtMs);
+      lastSetup.migrated = latest < BUILD_MIGRATION_HEAD;
     }).pipe(Effect.withSpan("Sqlite.setup")),
   );
 
@@ -145,6 +158,7 @@ const makeLayerFromPath = <E, R>(
     const path = yield* Path.Path;
     const sqliteClientLayer = yield* SqliteClientLayer;
     const workers = options?.workers ?? true;
+    openStartedAtMs = yield* Clock.currentTimeMillis;
     yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
 
     const openError = <A>(error: A) =>
