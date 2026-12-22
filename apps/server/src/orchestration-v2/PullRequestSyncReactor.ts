@@ -84,6 +84,9 @@ const PUSH_COMMAND = new RegExp(
 // Codex runs each command as `/bin/zsh -lc <script>`, quoting the script in pieces such as
 // `"a "'`b`'" c"`.
 const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)$/u;
+// Only unwrap a single quoted shell word. A command after it belongs to the outer shell.
+const POWERSHELL_WRAPPER =
+  /^\s*(?:"(?:[^"]*[\\/])?(?:pwsh|powershell)(?:\.exe)?"|(?:\S*[\\/])?(?:pwsh|powershell)(?:\.exe)?)\s+(?:-NoProfile\s+)?-c(?:ommand)?\s+((?:"(?:\\.|[^"\\])*"|'[^']*')+)\s*$/iu;
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
 const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
@@ -93,16 +96,20 @@ const LISTS_CHANGE_REQUESTS =
   /\b(?:gh\s+(?:pr\s+(?:list|status)|search\s+prs|api)|glab\s+(?:mr\s+list|api))\b/u;
 const URL_LINE = /^[ \t]*(https?:\/\/\S+)[ \t]*$/gmu;
 
-/** The script a shell input runs, unwrapped from Codex's `sh -lc`. */
+/** The script a shell input runs, unwrapped from Codex's shell invocation. */
 function shellScript(input: string): string {
-  const [, wrapped] = SHELL_WRAPPER.exec(input) ?? [];
-  return wrapped === undefined
-    ? input
-    : Array.from(
-        wrapped.matchAll(SHELL_WORD_PIECE),
-        ([, double, single, escaped, bare]) =>
-          double?.replace(/\\(["\\$`])/gu, "$1") ?? single ?? escaped ?? bare,
-      ).join("");
+  const posix = SHELL_WRAPPER.exec(input)?.[1];
+  const wrapped = posix ?? POWERSHELL_WRAPPER.exec(input)?.[1];
+  if (wrapped === undefined) return input;
+  const script = Array.from(
+    wrapped.matchAll(SHELL_WORD_PIECE),
+    ([, double, single, escaped, bare]) =>
+      double?.replace(/\\(["\\$`])/gu, "$1") ?? single ?? escaped ?? bare,
+  ).join("");
+  if (posix !== undefined) return script;
+  // PowerShell backslashes are literal. Leave scripts with PowerShell-specific quoting, escapes,
+  // here-strings or block comments opaque to the POSIX scanner.
+  return /[`‘’‚‛“”„]|<#|@["'][^\S\n]*\n/u.test(script) ? input : script.replaceAll("\\", "\\\\");
 }
 
 function heredocOpener(script: string, at: number) {

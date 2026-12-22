@@ -1058,6 +1058,13 @@ describe("PullRequestSyncReactor", () => {
       linked: [124],
     },
     {
+      name: "a Codex PowerShell wrapper after a push",
+      input:
+        '"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -Command "git push -u origin feature; gh pr create --fill"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
       name: "an older pull request read in the same command",
       input: "gh pr view 120 --json url --jq .url && gh pr create --fill",
       output:
