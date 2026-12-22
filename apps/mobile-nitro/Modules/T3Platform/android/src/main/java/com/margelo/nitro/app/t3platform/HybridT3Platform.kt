@@ -331,14 +331,11 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       Unit
     }
 
-  override fun readPlayStoreUpdate(): Promise<PlayStoreUpdate?> =
+  override fun readPlayStoreUpdate(): Promise<Double?> =
     Promise.async {
       val info = AppUpdateManagerFactory.create(AndroidHost.context).appUpdateInfo.await()
       if (info.updateAvailability() != UpdateAvailability.UPDATE_AVAILABLE) return@async null
-      PlayStoreUpdate(
-        versionCode = info.availableVersionCode().toDouble(),
-        stalenessDays = (info.clientVersionStalenessDays() ?: 0).toDouble(),
-      )
+      info.availableVersionCode().toDouble()
     }
 
   private suspend fun <T> Task<T>.await(): T =

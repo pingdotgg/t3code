@@ -1,7 +1,6 @@
 import {
-  createDailyCheck,
+  createHourlyCheck,
   fetchAppStoreUpdate,
-  playStoreUpdate,
   storePageUrl,
 } from "@t3tools/client-runtime/app-store";
 import { Atom } from "effect/reactivity";
@@ -20,7 +19,10 @@ export const storeUpdateAtom = Atom.make<string | null>(null).pipe(
 );
 
 async function readStoreUpdate(): Promise<string | null> {
-  if (Platform.OS === "android") return playStoreUpdate(await t3Platform().readPlayStoreUpdate());
+  if (Platform.OS === "android") {
+    const versionCode = await t3Platform().readPlayStoreUpdate();
+    return versionCode === undefined ? null : String(versionCode);
+  }
   const build = t3Platform().getAppBuild();
   return fetchAppStoreUpdate({
     bundleId: build.bundleId,
@@ -30,7 +32,7 @@ async function readStoreUpdate(): Promise<string | null> {
 }
 
 export function installStoreUpdateChecks(): () => void {
-  const check = createDailyCheck(async () => {
+  const check = createHourlyCheck(async () => {
     appAtomRegistry.set(storeUpdateAtom, await readStoreUpdate());
   });
   check();

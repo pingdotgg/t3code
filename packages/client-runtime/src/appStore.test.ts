@@ -25,8 +25,14 @@ describe("appStoreUpdate", () => {
     [
       "a release automatic updates may still deliver",
       lookup,
-      { ...device, now: NOW - 3 * DAY },
+      { ...device, now: Date.parse("2026-12-16T07:00:00Z") },
       null,
+    ],
+    [
+      "a release out for 12 hours",
+      lookup,
+      { ...device, now: Date.parse("2026-12-16T08:00:00Z") },
+      "2.10.0",
     ],
     ["an app without a listing", { results: [] }, device, null],
   ])("on %s", (_case, response, on, expected) => {

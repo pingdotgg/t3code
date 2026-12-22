@@ -45,10 +45,6 @@ class T3NativeControlsModule : Module() {
       DateFormat.is24HourFormat(context)
     }
 
-    AsyncFunction("readStoreUpdate") { promise: Promise ->
-      readStoreUpdate(appContext.reactContext ?: error("The app is not active."), promise)
-    }
-
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }

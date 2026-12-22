@@ -17,10 +17,11 @@ export const storeReviewUrl = (platform: StorePlatform): string =>
     ? `${APP_STORE_PAGE}?action=write-review`
     : `${PLAY_STORE_PAGE}&showAllReviews=true`;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
-/** Automatic updates reach most devices in this time, so only the rest are asked. */
-const UPDATE_WAIT_DAYS = 3;
+/** Gives automatic updates and the store's own rollout a head start. */
+const UPDATE_WAIT_MS = 12 * HOUR_MS;
 
 const decodeLookup = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -55,7 +56,7 @@ export function appStoreUpdate(
     release === undefined ||
     !isNewerVersion(release.version, device.appVersion) ||
     isNewerVersion(release.minimumOsVersion, device.osVersion) ||
-    !(device.now - Date.parse(release.currentVersionReleaseDate) >= UPDATE_WAIT_DAYS * DAY_MS)
+    !(device.now - Date.parse(release.currentVersionReleaseDate) >= UPDATE_WAIT_MS)
   ) {
     return null;
   }
@@ -71,29 +72,21 @@ export async function fetchAppStoreUpdate(device: {
   readonly appVersion: string;
   readonly osVersion: string;
 }): Promise<string | null> {
+  const now = Date.now();
+  // Apple caches each lookup URL for a day, so the hour is part of it.
   const response = await fetch(
-    `https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(device.bundleId)}`,
+    `https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(device.bundleId)}&hour=${Math.floor(now / HOUR_MS)}`,
   );
   if (!response.ok) throw new Error(`App Store lookup failed with ${response.status}.`);
-  return appStoreUpdate(await response.json(), { ...device, now: Date.now() });
+  return appStoreUpdate(await response.json(), { ...device, now });
 }
 
-/** What Google Play knows: the newer build and how many days this device has known about it. */
-export interface PlayStoreUpdate {
-  readonly versionCode: number;
-  readonly stalenessDays: number;
-}
-
-/** Play reports build numbers, not version names, so the result only identifies the release. */
-export const playStoreUpdate = (update: PlayStoreUpdate | null | undefined): string | null =>
-  update && update.stalenessDays >= UPDATE_WAIT_DAYS ? String(update.versionCode) : null;
-
-/** Wraps `check` so launches and foregrounds can all call it; it runs once a day, or after a failure. */
-export function createDailyCheck(check: () => Promise<void>): () => void {
+/** Wraps `check` so launches and foregrounds can all call it; it runs once an hour, or after a failure. */
+export function createHourlyCheck(check: () => Promise<void>): () => void {
   let checkedAt = Number.NEGATIVE_INFINITY;
   return () => {
     const now = Date.now();
-    if (now - checkedAt < DAY_MS) return;
+    if (now - checkedAt < HOUR_MS) return;
     checkedAt = now;
     check().catch(() => {
       checkedAt = Number.NEGATIVE_INFINITY;
