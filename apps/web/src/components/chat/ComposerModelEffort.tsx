@@ -25,7 +25,11 @@ import {
 import { Switch } from "../ui/switch";
 import type { ComposerControlSize } from "./ComposerControl";
 import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
-import { composerFloatingLayerProps, focusCheckedPermission } from "./composerEventScope";
+import {
+  composerFloatingLayerProps,
+  focusCheckedPermission,
+  markPermissionsNavigation,
+} from "./composerEventScope";
 import { EffortGlyph, FastBolt, resolveEffortGlyph } from "./EffortGlyph";
 import { DockedPickerContext } from "./ProviderModelPicker";
 import {
@@ -726,6 +730,7 @@ function PermissionsMenu(props: {
         side="top"
         align="end"
         {...composerFloatingLayerProps}
+        onKeyDownCapture={markPermissionsNavigation}
         onBlur={(event) => {
           // Base UI skips focus-out dismissal when focus returns to the pre-open trigger.
           if (

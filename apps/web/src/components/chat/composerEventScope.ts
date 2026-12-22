@@ -1,3 +1,5 @@
+import type { KeyboardEvent } from "react";
+
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useOwnerWindow } from "../../lib/ownerWindow";
@@ -71,10 +73,18 @@ export function focusRequestedPermission(open: boolean, trigger: HTMLElement | n
   if (open) focusCheckedPermission(trigger);
 }
 
-/** Focuses the checked permission in the menu this trigger opened. */
+/** Keeps the end of the opening transition from undoing arrow-key navigation made during it. */
+export function markPermissionsNavigation(event: KeyboardEvent<HTMLElement>): void {
+  if (/^(Arrow|Home$|End$)/.test(event.key)) {
+    event.currentTarget.dataset.permissionsNavigated = "true";
+  }
+}
+
+/** Focuses the checked permission in the menu this trigger opened, unless the user already moved. */
 export function focusCheckedPermission(trigger: HTMLElement | null): void {
   const popupId = trigger?.getAttribute("aria-controls");
   const popup = trigger && popupId ? trigger.ownerDocument.getElementById(popupId) : null;
+  if (popup?.dataset.permissionsNavigated) return;
   popup
     ?.querySelector<HTMLElement>("[data-composer-permissions] [aria-checked='true']")
     ?.focus({ preventScroll: true });

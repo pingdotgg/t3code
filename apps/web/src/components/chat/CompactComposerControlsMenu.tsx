@@ -4,7 +4,11 @@ import { memo, useRef } from "react";
 import { EllipsisIcon } from "lucide-react";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
-import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
+import {
+  focusRequestedPermission,
+  markPermissionsNavigation,
+  useComposerMenuProps,
+} from "./composerEventScope";
 import { useComposerMenuState } from "./useComposerMenuState";
 import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
 
@@ -42,7 +46,12 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
       >
         <ComposerControlIcon icon={EllipsisIcon} size={size} />
       </MenuTrigger>
-      <MenuPopup pickerMotion={props.showPermissions} align="start" {...composerFloatingLayerProps}>
+      <MenuPopup
+        pickerMotion={props.showPermissions}
+        align="start"
+        {...composerFloatingLayerProps}
+        onKeyDownCapture={markPermissionsNavigation}
+      >
         {props.showPermissions ? (
           <ComposerPermissionsSection
             runtimeMode={props.runtimeMode}

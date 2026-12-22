@@ -376,7 +376,7 @@ function ModelRowView(props: MainRowMap["model"]) {
             </View>
           ) : null}
           <View layout={{ flexGrow: 1 }} />
-          {props.selected ? <Icon name="checkmark" size={17} color={theme.icon} /> : null}
+          {props.selected ? <Icon name="checkmark" size={17} color={theme.primaryText} /> : null}
         </Pressable>
         <Pressable
           onPress={() => actions?.current.toggleFavorite(props.option)}

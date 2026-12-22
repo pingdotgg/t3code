@@ -6,7 +6,7 @@ function SelectedCheckmark(props: { readonly selected: boolean }) {
     <SymbolView
       name="checkmark"
       size={17}
-      tintColorClassName="accent-icon"
+      tintColorClassName="accent-primary-text"
       type="monochrome"
       weight="semibold"
     />
