@@ -119,7 +119,13 @@ interface QuitState {
    */
   phase: "running" | "asking" | "background" | "waiting" | "allowed";
   waitingSinceNanos: bigint;
+  tray?: DesktopQuitUi.BackgroundTray;
 }
+
+const removeTray = (quit: QuitState) => {
+  quit.tray?.remove();
+  delete quit.tray;
+};
 
 const AGENT_WORK_INTERVAL = Duration.seconds(5);
 // A delegated agent's result starts its parent again a moment later, so one idle answer is not the end.
@@ -225,6 +231,7 @@ function handleBeforeQuit(
 }
 
 function stopAndQuit(runEffect: RunEffect, quit: QuitState): void {
+  removeTray(quit);
   void runEffect(
     Effect.gen(function* () {
       const state = yield* DesktopState.DesktopState;
@@ -307,12 +314,13 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
     const context = yield* Effect.context<DesktopLifecycleRegistrationServices>();
     const runEffect = Effect.runPromiseWith(context);
     const backgroundWait = yield* FiberHandle.make<void>();
-    let restoreFromTray = () => {};
 
     const leaveBackground = Effect.suspend(() => {
       if (quit.phase !== "background") return Effect.void;
       quit.phase = "running";
-      restoreFromTray();
+      const { tray } = quit;
+      removeTray(quit);
+      tray?.restoreWindows();
       return FiberHandle.clear(backgroundWait);
     });
     const open = leaveBackground.pipe(
@@ -328,9 +336,10 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
         open: () => void runEffect(open),
         stop: () => void runEffect(electronApp.quit),
       });
-      if (quit.phase !== "asking") return;
+      // Another quit request took over while a window left full screen.
+      if (quit.phase !== "asking") return tray.remove();
       quit.phase = "background";
-      restoreFromTray = tray.restore;
+      quit.tray = tray;
       yield* logLifecycleInfo("finishing in the background", { agents });
       yield* FiberHandle.run(
         backgroundWait,
@@ -348,7 +357,19 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       // Another quit request, a signal or an update took over meanwhile.
       if (quit.phase !== "asking") return;
       if (answer === "stop") return stopAndQuit(runEffect, quit);
-      if (answer === "background") return yield* finishInBackground(agents);
+      if (answer === "background") {
+        const hidden = yield* finishInBackground(agents).pipe(
+          Effect.as(true),
+          Effect.catchTags({
+            DesktopTrayError: (error) =>
+              logLifecycleError("could not finish in the background", { error }).pipe(
+                Effect.as(false),
+              ),
+          }),
+        );
+        // Without a tray icon the app stays open, so the agents still finish.
+        if (hidden) return;
+      }
       quit.phase = "running";
       // Elsewhere an app with no window has no way back.
       if (environment.platform !== "darwin") yield* desktopWindow.activate;
@@ -375,6 +396,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       // Cancelling the following app "before-quit" event breaks that sequence,
       // most visibly on macOS where the native updater performs the relaunch.
       quit.phase = "allowed";
+      removeTray(quit);
       // This event is synchronous and the updater's quit proceeds as soon as
       // the listener returns, so a forked destroyAll would race the quit
       // and windows could still be open when the process exits (visible on

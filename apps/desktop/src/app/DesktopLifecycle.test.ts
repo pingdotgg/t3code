@@ -366,7 +366,8 @@ describe("DesktopLifecycle", () => {
               record("hide").pipe(
                 Effect.as({
                   setAgents: (agents: number) => void events.push(`tray ${agents}`),
-                  restore: () => void events.push("restore"),
+                  remove: () => void events.push("remove tray"),
+                  restoreWindows: () => void events.push("restore windows"),
                 }),
               ),
             notifyFinished: (needsInput) => record(`notify ${needsInput}`),
@@ -410,7 +411,7 @@ describe("DesktopLifecycle", () => {
 
         yield* Ref.set(agentWork, { working: 0, needsInput: 1, complete: true });
         yield* TestClock.adjust("10 seconds");
-        assert.deepEqual(events, ["ask 2", "hide", "tray 1", "notify 1", "destroy"]);
+        assert.deepEqual(events, ["ask 2", "hide", "tray 1", "notify 1", "remove tray", "destroy"]);
       }).pipe(Effect.scoped),
     );
 
@@ -433,7 +434,7 @@ describe("DesktopLifecycle", () => {
         show();
         yield* Ref.set(agentWork, { working: 0, needsInput: 0, complete: true });
         yield* TestClock.adjust("1 minute");
-        assert.deepEqual(events, ["ask 2", "hide", "restore"]);
+        assert.deepEqual(events, ["ask 2", "hide", "remove tray", "restore windows"]);
       }).pipe(Effect.scoped),
     );
 

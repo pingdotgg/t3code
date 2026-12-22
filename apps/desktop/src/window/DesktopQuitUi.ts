@@ -37,8 +37,9 @@ export class DesktopTrayError extends Schema.TaggedError<DesktopTrayError>()("De
 
 export interface BackgroundTray {
   readonly setAgents: (agents: number) => void;
-  /** Removes the icon and puts back the windows it replaced. */
-  readonly restore: () => void;
+  readonly remove: () => void;
+  /** Puts back the windows and the Dock icon. */
+  readonly restoreWindows: () => void;
 }
 
 export class DesktopQuitUi extends Context.Service<
@@ -271,7 +272,11 @@ export const make = Effect.gen(function* () {
         try: () => new Electron.Tray(image),
         catch: (cause) => new DesktopTrayError({ cause }),
       });
+      let shown: number | undefined;
       const setAgents = (count: number) => {
+        // A new menu closes the one a person has open.
+        if (count === shown) return;
+        shown = count;
         const label = working(count);
         tray.setToolTip(label);
         tray.setContextMenu(
@@ -297,8 +302,8 @@ export const make = Effect.gen(function* () {
       const windows = yield* hideWindows;
       return {
         setAgents,
-        restore: () => {
-          tray.destroy();
+        remove: () => tray.destroy(),
+        restoreWindows: () => {
           void Electron.app.dock?.show();
           for (const window of windows) if (!window.isDestroyed()) window.showInactive();
         },

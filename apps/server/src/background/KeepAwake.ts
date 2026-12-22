@@ -289,6 +289,15 @@ export const restartBlockers = Effect.gen(function* () {
           ) AS task
         WHERE provider_thread.thread_id = blocked.thread_id
           AND json_extract(task.value, '$.needsUserAction') = 1
+      ) OR EXISTS (
+        -- A run that asked for a secret stays running. The IN term must match the partial index.
+        SELECT 1 FROM orchestration_v2_projection_turn_items AS secret
+          INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+        JOIN orchestration_v2_projection_runs AS run ON run.run_id = secret.run_id
+        WHERE secret.thread_id = blocked.thread_id
+          AND secret.status IN ('pending', 'running', 'waiting')
+          AND secret.type = 'secret_request' AND secret.status = 'waiting'
+          AND run.status IN ('preparing', 'starting', 'running', 'waiting')
       )) AS "needsInput"
     FROM blocked
   `.pipe(NodeSqliteClient.readOnly);

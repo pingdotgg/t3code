@@ -311,7 +311,11 @@ it.effect("a restart waits for what it would cut off, and says how much of it ne
       awaited: true,
       needsUserAction: true,
     });
-    expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 5, needsInput: 2 });
+    yield* insertRun("secret", "running");
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items (
+      turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
+    ) VALUES ('item-1', 'secret', 'run-secret', 1, 'secret_request', 'waiting', ${at}, '{}')`;
+    expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 6, needsInput: 3 });
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
