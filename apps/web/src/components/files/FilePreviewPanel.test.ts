@@ -1437,6 +1437,36 @@ describe("document preview contents", () => {
     expect(book.contents).toEqual([{ index: 0, title: "Sulfate SO₄²⁻, x₁² and xi2" }]);
   });
 
+  it("keeps the two numbers of a MathML binomial apart in EPUB chapter titles", async () => {
+    // Pandoc writes $\binom{6}{3}$ as a fraction without a bar between stretchy brackets.
+    const binomial =
+      '<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">(</mo><mfrac linethickness="0"><mn>6</mn><mn>3</mn></mfrac><mo stretchy="true" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">\\binom{6}{3}</annotation></semantics></math>';
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">Choosing ${binomial}</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file(
+        "a.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One.</p></body></html>',
+      );
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "Choosing (6 3)" }]);
+  });
+
   it("ignores formatting whitespace inside MathML scripts in EPUB chapter titles", async () => {
     const power = `<math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>10</mn><mrow>
       <mo>−</mo>
