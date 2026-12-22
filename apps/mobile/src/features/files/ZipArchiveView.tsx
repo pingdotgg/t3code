@@ -252,6 +252,7 @@ function useZipArchive(input: {
     // oxlint-disable-next-line react/set-state-in-effect -- A new archive load resets its progress.
     setState({ status: "loading", receivedBytes: 0, timeLeft: null });
     const download = async (m: M) => {
+      downloadUrl = (await refresh()) ?? downloadUrl;
       const response = await fetch(downloadUrl, { signal: abort.signal });
       const headerSize = filePreviewResponseSize(response);
       if (response.status === 413 || (headerSize ?? 0) > limit) {
@@ -294,7 +295,6 @@ function useZipArchive(input: {
         const file = new File(uri);
         return openArchive(await file.arrayBuffer(), abort.signal);
       }
-      downloadUrl = (await refresh()) ?? uri;
       const bytes = await download(m).catch(async (cause: unknown) => {
         if (abort.signal.aborted || !isNetworkFailure(cause)) throw cause;
         await new Promise((resolve) => setTimeout(resolve, CUT_DOWNLOAD_RETRY_MS));

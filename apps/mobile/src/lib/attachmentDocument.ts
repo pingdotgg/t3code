@@ -25,7 +25,6 @@ import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
 
@@ -91,25 +90,28 @@ class AttachmentTextReadError extends Schema.TaggedError<AttachmentTextReadError
   },
 ) {}
 
+const readText = (key: AttachmentTextKey) =>
+  Effect.tryPromise({
+    try: (signal) => readAttachmentText(key, signal),
+    catch: (cause) =>
+      new AttachmentTextReadError({
+        ...(cause instanceof Error
+          ? messageFromError(cause)
+          : translatableMessage(msg("Could not read this file."))),
+        cause,
+      }),
+  });
+
 // Plain-object keys compare structurally (Effect `Equal`/`Hash`). Unmounting the
 // last reader interrupts the read, which aborts the fetch.
 export const attachmentTextAtom = Atom.family((key: AttachmentTextKey) =>
   Atom.make(
-    Effect.tryPromise({
-      try: (signal) => readAttachmentText(key, signal),
-      catch: (cause) =>
-        new AttachmentTextReadError({
-          ...(cause instanceof Error
-            ? messageFromError(cause)
-            : translatableMessage(msg("Could not read this file."))),
-          cause,
-        }),
-    }).pipe(
-      Effect.retry({
-        times: 1,
-        schedule: Schedule.spaced(CUT_DOWNLOAD_RETRY_MS),
-        while: (error) => !isFilePreviewDecodeError(error.cause),
-      }),
+    readText(key).pipe(
+      Effect.catchIf(
+        (error) => !isFilePreviewDecodeError(error.cause),
+        // The environment may have connected again at another address, so sign a new URL.
+        () => Effect.delay(readText({ ...key, authorizedAt: null }), CUT_DOWNLOAD_RETRY_MS),
+      ),
     ),
   ).pipe(Atom.withLabel("attachment-text")),
 );
