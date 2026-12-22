@@ -57,6 +57,23 @@ describe("consumeInitialAppURL", () => {
     expect(consumeNativeLaunchIntent).toHaveBeenCalledTimes(1);
   });
 
+  it("does not reopen a handled iOS launch URL after a JS reload", async () => {
+    let launchUrl: string | null = "t3code://threads/env-1/launch-thread";
+    const read = () =>
+      consumeInitialAppURL({
+        getInitialURL: async () => launchUrl,
+        consumeNativeLaunchIntent: async () => {
+          launchUrl = null;
+          return true;
+        },
+        cloudConfigured: true,
+        isAndroid: false,
+      });
+
+    await expect(read()).resolves.toBe("t3code://threads/env-1/launch-thread");
+    await expect(read()).resolves.toBeNull();
+  });
+
   it("leaves non-Android, dev-client, and expo-sharing launch URLs untouched", async () => {
     const clearInitialURL = vi.fn();
     const consumeNativeLaunchIntent = vi.fn(async () => true);
