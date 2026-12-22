@@ -1805,27 +1805,13 @@ export const CODEX_THREAD_CONFIG = {
 } as const;
 
 // Codex compacts beside the turn and swaps the result in at a step boundary, keeping what came
-// after its cut. It decides when to start and drops a result the thread has moved past. The
-// feature is under development, so Codex would warn about it on every thread.
+// after its cut. It has to stop the turn for it at 90% of the context window. A start at 85%
+// compacts about as rarely and is ready in time; at 90% it would never run in the background.
+// The feature is under development, so Codex would warn about it on every thread.
 export const CODEX_BACKGROUND_COMPACTION_CONFIG = {
-  "features.async_compaction": true,
+  "features.async_compaction": { enabled: true, model_async_compact_threshold_percent: 85 },
   suppress_unstable_features_warning: true,
 } as const;
-
-// Codex starts compacting at 65% of the context window and has to stop the turn for it at 90%.
-// Starting at 85% compacts about as rarely as the 90% limit and still finishes beside the turn;
-// at 90% it would never run in the background. Codex 0.162 and the first 0.163 prereleases fail
-// to load a thread whose feature is a table.
-const CODEX_LATE_BACKGROUND_COMPACTION_CONFIG = {
-  ...CODEX_BACKGROUND_COMPACTION_CONFIG,
-  "features.async_compaction": { enabled: true, model_async_compact_threshold_percent: 85 },
-} as const;
-
-/**
- * "default" gives way to a Codex config that sets up compaction itself. "asked" does not: the user
- * turned on the Labs switch that was Codex's too before it had its own.
- */
-type CodexBackgroundCompaction = "off" | "default" | "asked";
 
 // request_secret can wait an hour; keep Codex's MCP timeout above that.
 const CODEX_T3_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
@@ -1881,34 +1867,31 @@ interface CodexMcpServerNames {
   /** Every server, the ones a per-name override can reach. */
   readonly all: ReadonlyArray<string>;
   /**
-   * The config was read and leaves `model_auto_compact_token_limit` unset. Codex stops the turn
-   * to compact at that limit, so a background start above it would never run.
+   * The config was read and sets neither `features.async_compaction` nor
+   * `model_auto_compact_token_limit`. Codex stops the turn to compact at that limit, so a
+   * background start above it would never run.
    */
-  readonly defaultCompactLimit: boolean;
-  /** The config was read and leaves `features.async_compaction` unset. */
-  readonly defaultAsyncCompaction: boolean;
+  readonly defaultCompaction: boolean;
 }
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   stdio: [],
   all: [],
-  defaultCompactLimit: false,
-  defaultAsyncCompaction: false,
+  defaultCompaction: false,
 };
 
-/** Names of the MCP servers in a `config/read` config, and what it leaves to T3 for compaction. */
+/** Names of the MCP servers in a `config/read` config, and whether it leaves compaction to T3. */
 function codexMcpServerNames(config: {
   readonly mcp_servers?: unknown;
   readonly model_auto_compact_token_limit?: number | null;
   readonly features?: unknown;
 }): CodexMcpServerNames {
-  const compaction = {
-    defaultCompactLimit: config.model_auto_compact_token_limit == null,
-    defaultAsyncCompaction: field(config.features, "async_compaction") == null,
-  };
+  const defaultCompaction =
+    config.model_auto_compact_token_limit == null &&
+    field(config.features, "async_compaction") == null;
   const mcpServers = config.mcp_servers;
   if (mcpServers === null || typeof mcpServers !== "object")
-    return { ...NO_CODEX_MCP_SERVER_NAMES, ...compaction };
+    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompaction };
   // Codex splits config override keys on every dot.
   const entries = Object.entries(mcpServers).filter(
     ([name, server]) => !name.includes(".") && server !== null && typeof server === "object",
@@ -1927,22 +1910,8 @@ function codexMcpServerNames(config: {
         ]),
     ),
     all: entries.map(([name]) => name),
-    ...compaction,
+    defaultCompaction,
   };
-}
-
-function codexCompactionConfig(input: {
-  readonly backgroundCompaction: CodexBackgroundCompaction;
-  readonly lateBackgroundCompaction: boolean;
-  readonly mcpServerNames?: CodexMcpServerNames;
-}) {
-  const { backgroundCompaction, mcpServerNames: config } = input;
-  const late = input.lateBackgroundCompaction && config?.defaultCompactLimit === true;
-  if (backgroundCompaction === "asked")
-    return late ? CODEX_LATE_BACKGROUND_COMPACTION_CONFIG : CODEX_BACKGROUND_COMPACTION_CONFIG;
-  return backgroundCompaction === "default" && late && config.defaultAsyncCompaction
-    ? CODEX_LATE_BACKGROUND_COMPACTION_CONFIG
-    : {};
 }
 
 function codexThreadRuntimeParams(input: {
@@ -1952,8 +1921,7 @@ function codexThreadRuntimeParams(input: {
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly reasoningEffort?: string | undefined;
-  readonly backgroundCompaction: CodexBackgroundCompaction;
-  readonly lateBackgroundCompaction: boolean;
+  readonly backgroundCompaction: boolean;
 }): {
   readonly cwd?: string;
   readonly model?: string;
@@ -1997,7 +1965,9 @@ function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
-      ...codexCompactionConfig(input),
+      ...(input.backgroundCompaction && input.mcpServerNames?.defaultCompaction === true
+        ? CODEX_BACKGROUND_COMPACTION_CONFIG
+        : {}),
       ...(input.reasoningEffort === undefined
         ? {}
         : { model_reasoning_effort: input.reasoningEffort }),
@@ -2507,13 +2477,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const backgroundCompactionMode = serverSettings.getSettings.pipe(
-    Effect.map((settings): CodexBackgroundCompaction => {
-      if (!settings.codexBackgroundCompactionEnabled) return "off";
-      return settings.backgroundCompactionEnabled ? "asked" : "default";
-    }),
-    Effect.orElseSucceed(() => "off" as const),
-  );
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
@@ -2591,6 +2554,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         let compactionKeepsAdditionalContext = false;
         let supportsRestartSteerReceipts = false;
         let supportsCompactionThreshold = false;
+        const backgroundCompactionEnabled = serverSettings.getSettings.pipe(
+          Effect.map(
+            (settings) => supportsCompactionThreshold && settings.codexBackgroundCompactionEnabled,
+          ),
+          Effect.orElseSucceed(() => false),
+        );
         // Older Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
         const restoreAdditionalContext = Effect.fn("CodexAdapter.restoreAdditionalContext")(
@@ -2844,21 +2813,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
           string,
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
+          {
+            servers: ReadonlySet<string>;
+            /** Whether T3 asked for it. Undefined when Codex's own config decided instead. */
+            backgroundCompaction: boolean | undefined;
+            hasT3Mcp: boolean;
+          }
         >();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
         const recordLoad = (
           id: string,
           names: CodexMcpServerNames,
-          backgroundCompaction: CodexBackgroundCompaction,
+          backgroundCompaction: boolean,
           hasT3Mcp: boolean,
         ) => {
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
             // An in-place resume cannot change async compaction.
-            backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction !== "off",
+            backgroundCompaction: previous
+              ? previous.backgroundCompaction
+              : names.defaultCompaction
+                ? backgroundCompaction
+                : undefined,
             hasT3Mcp: previous?.hasT3Mcp ?? hasT3Mcp,
           });
         };
@@ -9135,7 +9113,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const resumeNativeThread = Effect.fn("CodexAdapter.resumeNativeThread")(function* (
           threadId: string,
           mcpServerNames: CodexMcpServerNames,
-          backgroundCompaction: CodexBackgroundCompaction,
           params: Record<string, unknown> & ReturnType<typeof codexThreadRuntimeParams>,
         ) {
           const resume = Effect.acquireUseRelease(
@@ -9183,7 +9160,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 recordLoad(
                   threadId,
                   mcpServerNames,
-                  backgroundCompaction,
+                  Object.hasOwn(params.config, "features.async_compaction"),
                   Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
                 );
               }),
@@ -9274,23 +9251,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const mcpServerNames = config === undefined ? undefined : codexMcpServerNames(config);
             const pinned = loadedConfig.get(threadId);
-            const asyncCompaction = yield* backgroundCompactionMode;
+            const asyncCompaction = yield* backgroundCompactionEnabled;
             // Reloading without the server list would lose the user's disabled MCP overrides.
             if (
               pinned !== undefined &&
               mcpServerNames !== undefined &&
-              (pinned.backgroundCompaction !== (asyncCompaction !== "off") ||
+              ((pinned.backgroundCompaction ?? asyncCompaction) !== asyncCompaction ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
               // Only a fresh load drops the removed server's override or changes async compaction.
               // Like withLoadedThread, resume with the thread's saved model and cwd.
               yield* unsubscribeNativeThread(threadId);
               loadedConfig.delete(threadId);
-              yield* resumeNativeThread(threadId, mcpServerNames, asyncCompaction, {
+              yield* resumeNativeThread(threadId, mcpServerNames, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
-                  lateBackgroundCompaction: supportsCompactionThreshold,
                   threadId: turnInput.threadId,
                   mcpSession,
                   mcpServerNames,
@@ -9747,14 +9723,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   withAppServerDeadline("thread/read"),
                   Effect.flatMap(readMcpServerNames),
                 ),
-                backgroundCompactionMode,
+                backgroundCompactionEnabled,
               ]).pipe(
                 Effect.flatMap(([mcpSession, mcpServerNames, backgroundCompaction]) =>
-                  resumeNativeThread(threadId, mcpServerNames, backgroundCompaction, {
+                  resumeNativeThread(threadId, mcpServerNames, {
                     excludeTurns: true,
                     ...codexThreadRuntimeParams({
                       backgroundCompaction,
-                      lateBackgroundCompaction: supportsCompactionThreshold,
                       threadId: providerThread.appThreadId,
                       mcpSession,
                       mcpServerNames,
@@ -9945,7 +9920,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   mcpSessions.read(threadInput.threadId),
                   readMcpServerNames(threadInput.runtimePolicy.cwd),
                   adapterOptions.models ?? Effect.succeed([]),
-                  backgroundCompactionMode,
+                  backgroundCompactionEnabled,
                 ]),
               ),
               Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) =>
@@ -9953,7 +9928,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   .request("thread/start", {
                     ...codexThreadRuntimeParams({
                       backgroundCompaction,
-                      lateBackgroundCompaction: supportsCompactionThreshold,
                       threadId: threadInput.threadId,
                       mcpSession,
                       mcpServerNames,
@@ -10011,12 +9985,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
-              const asyncCompaction = yield* backgroundCompactionMode;
-              const resume = resumeNativeThread(nativeThreadId, mcpServerNames, asyncCompaction, {
+              const asyncCompaction = yield* backgroundCompactionEnabled;
+              const resume = resumeNativeThread(nativeThreadId, mcpServerNames, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
-                  lateBackgroundCompaction: supportsCompactionThreshold,
                   threadId: appThreadId,
                   mcpSession: yield* readMcpSession(appThreadId),
                   mcpServerNames,
@@ -11363,12 +11336,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Like withLoadedThread, resume with the thread's saved model and cwd, not the session's.
               if (!loaded) {
                 const mcpServerNames = yield* readMcpServerNames(cwd);
-                const asyncCompaction = yield* backgroundCompactionMode;
-                yield* resumeNativeThread(threadId, mcpServerNames, asyncCompaction, {
+                const asyncCompaction = yield* backgroundCompactionEnabled;
+                yield* resumeNativeThread(threadId, mcpServerNames, {
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
                     backgroundCompaction: asyncCompaction,
-                    lateBackgroundCompaction: supportsCompactionThreshold,
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     mcpServerNames,
@@ -11417,7 +11389,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const threadId = yield* getNativeThreadId(threadInput.sourceProviderThread);
               const boundary = yield* resolveCodexForkBoundary(threadInput);
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
-              const forkBackgroundCompaction = yield* backgroundCompactionMode;
+              const forkBackgroundCompaction = yield* backgroundCompactionEnabled;
               const mcpSession = yield* mcpSessions.read(threadInput.targetThreadId);
               const fork = client.request("thread/fork", {
                 threadId,
@@ -11425,7 +11397,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: forkBackgroundCompaction,
-                  lateBackgroundCompaction: supportsCompactionThreshold,
                   threadId: threadInput.targetThreadId,
                   mcpSession,
                   mcpServerNames,

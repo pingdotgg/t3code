@@ -3242,48 +3242,15 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   );
 
   it.effect.each([
-    {
-      name: "does nothing with Codex's own switch off",
-      settings: { codexBackgroundCompactionEnabled: false, backgroundCompactionEnabled: true },
-    },
-    // By default, a config that sets up compaction itself wins, and so does one nobody could read.
-    {
-      name: "leaves it to the user's feature flag",
-      config: { features: { async_compaction: false } },
-    },
-    { name: "leaves it to the user's limit", config: { model_auto_compact_token_limit: 200_000 } },
-    { name: "leaves it to a config it cannot read", config: null },
-    { name: "asks nothing of an older Codex", userAgent: "T3 Code/0.163.0-alpha.1" },
-    // The older switch asks for it in all those cases. A user's own limit can sit below 85%, and
-    // Codex before 0.163.0 fails to load a thread whose feature is a table.
-    {
-      name: "starts late with the older switch on",
-      settings: { backgroundCompactionEnabled: true },
-      config: { features: { async_compaction: false } },
-      sent: { enabled: true, model_async_compact_threshold_percent: 85 },
-    },
-    {
-      name: "starts before the user's limit with the older switch on",
-      settings: { backgroundCompactionEnabled: true },
-      config: { model_auto_compact_token_limit: 200_000 },
-      sent: true,
-    },
-    {
-      name: "allows for a limit it cannot read with the older switch on",
-      settings: { backgroundCompactionEnabled: true },
-      config: null,
-      sent: true,
-    },
-    {
-      name: "sends an older Codex the plain flag with the older switch on",
-      settings: { backgroundCompactionEnabled: true },
-      userAgent: "T3 Code/0.163.0-alpha.1",
-      sent: true,
-    },
-  ])("background compaction $name", (row) =>
+    { name: "its switch is off", settings: { codexBackgroundCompactionEnabled: false } },
+    { name: "the user's config has it off", config: { features: { async_compaction: false } } },
+    { name: "the user's config has a limit", config: { model_auto_compact_token_limit: 200_000 } },
+    { name: "the config cannot be read", config: null },
+    { name: "it is older than 0.163.0", userAgent: "T3 Code/0.163.0-alpha.1" },
+  ])("leaves compaction to Codex when $name", (row) =>
     Effect.gen(function* () {
       const { controller } = yield* openCodexHarness({
-        scenario: "codex-bg-compaction",
+        scenario: "codex-own-compaction",
         client: {
           ...(row.userAgent === undefined ? {} : { userAgent: row.userAgent }),
           onRequest: (method, _params, _controller, defaultHandle) => {
@@ -3297,18 +3264,36 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       const start = controller.requests().find((r) => r.method === "thread/start")?.params as {
         readonly config?: Record<string, unknown>;
       };
-      assert.deepEqual(start.config?.["features.async_compaction"], row.sent);
+      assert.notProperty(start.config, "features.async_compaction");
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        Layer.merge(AdapterHarness.testLayer(), ServerSettings.layerTest(row.settings ?? {})),
+        Layer.merge(
+          AdapterHarness.testLayer(),
+          // The switch of the other agents must not bring it back.
+          ServerSettings.layerTest({ backgroundCompactionEnabled: true, ...row.settings }),
+        ),
       ),
     ),
   );
 
-  it.effect("only Codex's own switch reloads an open thread for background compaction", () =>
+  // A reload ends the thread's background commands.
+  it.effect.each([
+    { name: "reloads an open thread", config: {}, reloads: [1, 2] },
+    {
+      name: "leaves an open thread alone when the Codex config decided",
+      config: { features: { async_compaction: false } },
+      reloads: [0, 0],
+    },
+    {
+      name: "is the only thing that reloads it, not an edit of the Codex config",
+      config: {},
+      edited: { model_auto_compact_token_limit: 200_000 },
+      reloads: [1, 1],
+    },
+  ])("the switch for Codex's background compaction $name", (row) =>
     Effect.gen(function* () {
-      let config: object = {};
+      let config: object = row.config;
       const settings = yield* ServerSettings.ServerSettingsService;
       const { thread, controller } = yield* openCodexHarness({
         scenario: "codex-bg-compaction-reload",
@@ -3317,30 +3302,18 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
             method === "config/read" ? Effect.succeed({ config, origins: {} }) : defaultHandle(),
         },
       });
-      // Each one ends the thread's background commands.
-      const reloads = () =>
-        controller.requests().filter((request) => request.method === "thread/unsubscribe").length;
-
-      config = { features: { async_compaction: false } };
-      yield* settings.updateSettings({ backgroundCompactionEnabled: true });
-      yield* thread.turn("first");
-      assert.equal(reloads(), 0);
-
-      yield* settings.updateSettings({ codexBackgroundCompactionEnabled: false });
-      yield* thread.turn("second");
-      assert.equal(reloads(), 1);
-      const resume = controller.requests().findLast((r) => r.method === "thread/resume")
-        ?.params as { readonly config?: Record<string, unknown> };
-      assert.notProperty(resume.config, "features.async_compaction");
-
-      // On again, but this config leaves nothing to send. That must not look like a change each turn.
-      yield* settings.updateSettings({
-        codexBackgroundCompactionEnabled: true,
-        backgroundCompactionEnabled: false,
+      const reloads = Effect.fnUntraced(function* () {
+        yield* thread.turn("work");
+        yield* thread.turn("more work");
+        return controller.requests().filter((r) => r.method === "thread/unsubscribe").length;
       });
-      yield* thread.turn("third");
-      yield* thread.turn("fourth");
-      assert.equal(reloads(), 2);
+
+      config = row.edited ?? row.config;
+      assert.equal(yield* reloads(), 0);
+      yield* settings.updateSettings({ codexBackgroundCompactionEnabled: false });
+      const off = yield* reloads();
+      yield* settings.updateSettings({ codexBackgroundCompactionEnabled: true });
+      assert.deepEqual([off, yield* reloads()], row.reloads);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

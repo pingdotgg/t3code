@@ -669,16 +669,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Background compaction"),
     to: "/settings/labs",
     scope: "environment-defaults",
-    searchTerms: [
-      msg("beta compact compaction context window summarize pause codex claude pi opencode"),
-    ],
-  },
-  {
-    id: "codex-background-compaction-beta",
-    title: msg("Background compaction for Codex"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [msg("beta compact context window summarize pause limits quota turn off")],
+    searchTerms: [msg("beta compact compaction context window summarize pause claude pi opencode")],
   },
   {
     id: "mcp-gateway-beta",
@@ -1127,6 +1118,13 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/threads",
     scope: "project-defaults",
     searchTerms: [msg("generated thread titles source control content default provider")],
+  },
+  {
+    id: "codex-background-compaction",
+    title: msg("Background compaction for Codex"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("compact context window summarize pause limits quota turn off")],
   },
   {
     id: "prompt-suggestions",

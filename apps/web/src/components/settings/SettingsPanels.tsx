@@ -35,6 +35,7 @@ import {
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
 import {
+  codexBackgroundCompactionDescription,
   managedUpdatesDenial,
   managedUpdatesMessage,
 } from "@t3tools/client-runtime/contract-labels";
@@ -2004,6 +2005,48 @@ function PromptSuggestionsRow() {
   );
 }
 
+function CodexBackgroundCompactionRow() {
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["codexBackgroundCompactionEnabled"]);
+  const gt = useGT();
+  const messages = useMessages();
+  return (
+    <SettingsRow
+      serverScoped
+      {...setting("codex-background-compaction")}
+      settingKeys={["codexBackgroundCompactionEnabled"]}
+      description={messages(codexBackgroundCompactionDescription)}
+      resetAction={
+        mixed ||
+        settings.codexBackgroundCompactionEnabled !==
+          DEFAULT_UNIFIED_SETTINGS.codexBackgroundCompactionEnabled ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset background compaction for Codex to default`}
+            onClick={() =>
+              updateSettings({
+                codexBackgroundCompactionEnabled:
+                  DEFAULT_UNIFIED_SETTINGS.codexBackgroundCompactionEnabled,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["codexBackgroundCompactionEnabled"]}
+          checked={settings.codexBackgroundCompactionEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ codexBackgroundCompactionEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Background compaction for Codex`}
+        />
+      }
+    />
+  );
+}
+
 /** The Providers panel can render without a settings scope, as its tests do; this row needs one. */
 export function CompactIdleThreadsRow() {
   return useOptionalSettingsScope() === null ? null : <ScopedCompactIdleThreadsRow />;
@@ -2459,6 +2502,7 @@ export function ThreadsSettingsPanel() {
           }
         />
         <PromptSuggestionsRow />
+        <CodexBackgroundCompactionRow />
         <AdvancedSettings
           targetIds={[setting("thread-title-instructions").id, setting("response-streaming").id]}
         >

@@ -1,5 +1,6 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
+import { codexBackgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { SettingsRow } from "./components/SettingsRow";
 import { AuthSettingsWriteScope, codexMcpToolApprovalKey } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
@@ -424,6 +425,17 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       value={uniform("promptSuggestionsEnabled")}
                       disabled={disabledFor("promptSuggestionsEnabled")}
                       onValueChange={(value) => write({ promptSuggestionsEnabled: value })}
+                    />
+                    <SettingsSwitchRow
+                      icon="arrow.down.right.and.arrow.up.left"
+                      label={gt`Background compaction for Codex`}
+                      subtitle={managedSubtitle(
+                        "codexBackgroundCompactionEnabled",
+                        m(codexBackgroundCompactionDescription),
+                      )}
+                      value={uniform("codexBackgroundCompactionEnabled")}
+                      disabled={disabledFor("codexBackgroundCompactionEnabled")}
+                      onValueChange={(value) => write({ codexBackgroundCompactionEnabled: value })}
                     />
                   </SettingsSection>
                 )}
