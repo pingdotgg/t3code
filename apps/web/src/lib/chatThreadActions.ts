@@ -41,7 +41,8 @@ export function resolveNewDraftStartFromOrigin(input: {
   envMode: DraftThreadEnvMode;
   newWorktreesStartFromOrigin: boolean;
 }): boolean {
-  return input.envMode === "worktree" && input.newWorktreesStartFromOrigin;
+  // Auto keeps the setting too: it starts as New worktree on a provider without Auto.
+  return input.envMode !== "local" && input.newWorktreesStartFromOrigin;
 }
 
 export function resolveNewThreadModelSelectionOverride(input: {
