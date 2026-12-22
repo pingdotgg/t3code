@@ -127,8 +127,16 @@ export function observeSelectionActions({
     onDismiss("cancel");
   };
   const onContextMenu = () => {
+    // Android Chrome opens its text selection menu on a long press and after a handle drag.
+    if (touch) return;
     cancel();
     onDismiss("interaction");
+  };
+  const onPointerCancel = (event: PointerEvent) => {
+    if (!touch || !event.isPrimary) return dismiss();
+    // Android Chrome cancels the pointer once a long press has selected text.
+    pointerDown = gestureActive = false;
+    if (!restorable) onDismiss("cancel");
   };
   const schedule = (delay: number, point: SelectionPoint | null = null) => {
     restorable = true;
@@ -204,9 +212,10 @@ export function observeSelectionActions({
   const onScroll = () => {
     cancelPending();
     // Autoscroll during a drag must not cancel that gesture's eventual release.
-    if (!pointerDown || (touch && restorable)) {
+    if (!pointerDown) {
       if (restoreAfterScroll && !dismissed && restorable) schedule(SELECTION_SCROLL_SETTLE_MS);
-      else dismissed = true;
+      // Android Chrome sends no pointerdown when a selection handle is dragged later.
+      else if (!touch) dismissed = true;
     }
     onDismiss("cancel");
   };
@@ -215,7 +224,7 @@ export function observeSelectionActions({
   element.addEventListener("pointerdown", onSelectionStart);
   view.addEventListener("pointerup", onPointerUp);
   view.addEventListener("mouseup", onMouseUp);
-  view.addEventListener("pointercancel", dismiss);
+  view.addEventListener("pointercancel", onPointerCancel);
   element.addEventListener("keydown", onKeyDown);
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("focusin", onFocusIn);
@@ -245,7 +254,7 @@ export function observeSelectionActions({
       element.removeEventListener("pointerdown", onSelectionStart);
       view.removeEventListener("pointerup", onPointerUp);
       view.removeEventListener("mouseup", onMouseUp);
-      view.removeEventListener("pointercancel", dismiss);
+      view.removeEventListener("pointercancel", onPointerCancel);
       element.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("focusin", onFocusIn);

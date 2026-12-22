@@ -80,5 +80,14 @@ describe("observeSelectionActions", () => {
     actions.selectionChanged();
     await shown.promise;
     expect(onSelection).toHaveBeenCalledTimes(2);
+
+    // Android Chrome opens its menu and cancels the pointer once the long press selects text.
+    shown = Promise.withResolvers<void>();
+    pointer("pointerdown");
+    pointer("contextmenu");
+    actions.selectionChanged();
+    pointer("pointercancel");
+    await shown.promise;
+    expect(onSelection).toHaveBeenCalledTimes(3);
   });
 });
