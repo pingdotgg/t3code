@@ -8,7 +8,7 @@ import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-e
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
-import { scriptNumber } from "@t3tools/shared/markdownClipboard";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
@@ -880,10 +880,9 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
-    // The comment renders GitHub's emoji shortcodes, so its excerpt does too.
     ...markdownExcerpt(
       found.body,
-      sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "github",
+      sourceControlClients.parseChangeRequestUrl(url)?.definition.githubEmoji ?? false,
     ),
   };
 }

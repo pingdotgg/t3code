@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- index swaps hold Git's lock, review copies need ctime, and checkout defaults read host CPU parallelism
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as NodeBuffer from "node:buffer";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -182,16 +182,8 @@ const ZERO_GIT_OID_PATTERN = /^0+$/;
 const GIT_IDENT_KEYWORD = /\$Id:[^$\n]*\$/g;
 const REVIEW_BRANCH_COMMIT_LIMIT = 100;
 const REVIEW_BRANCH_SUBJECT_LIMIT = 300;
-// Cut between grapheme clusters so a flag, joined emoji, or accented letter stays whole.
-const truncateReviewSubject = (subject: string) => {
-  if (subject.length <= REVIEW_BRANCH_SUBJECT_LIMIT) return subject;
-  let end = 0;
-  for (const { segment } of graphemeSegmenter().segment(subject)) {
-    if (end + segment.length > REVIEW_BRANCH_SUBJECT_LIMIT) break;
-    end += segment.length;
-  }
-  return subject.slice(0, end);
-};
+const truncateReviewSubject = (subject: string) =>
+  graphemePrefix(subject, REVIEW_BRANCH_SUBJECT_LIMIT);
 const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
 // Client patch parsers require a/ and b/ prefixes; override user diff prefix settings.
 export const PATCH_RENDER_PREFIX_ARGS = ["--src-prefix=a/", "--dst-prefix=b/"] as const;
@@ -2853,6 +2845,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // Later `-c` wins, so the repository's own hooks still do not run.
         const hooks = path.join(privateObjects, "hooks");
         const hook = path.join(hooks, "reference-transaction");
+        // Each refs invalidation republishes status and resets idle poll backoff, so a fetch that
+        // moved nothing must not cause one.
+        const refsMoved = path.join(hooks, "refs-moved");
         // Git for Windows starts hooks with its own sh, which reads forward slashes.
         const quoted = (directory: string) =>
           `'${(hostPlatform === "win32" ? directory.replaceAll("\\", "/") : directory).replaceAll("'", "'\\''")}'`;
@@ -2864,7 +2859,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             [
               "#!/bin/sh",
               'test "$1" = prepared || exit 0',
+              "read -r _ || exit 0",
               "cat >/dev/null",
+              `: > ${quoted(refsMoved)} || exit 1`,
               `cd ${quoted(privateObjects)} || exit 1`,
               // A pack's index goes last: Git reads a pack as soon as it sees the index. A link or
               // copy, not a rename: Git for Windows may still hold the file open.
@@ -2923,7 +2920,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ),
             ),
             // A fetch may have moved some refs before returning an error.
-            Effect.ensuring(invalidateRefs),
+            Effect.onExit((exit) =>
+              Exit.isFailure(exit)
+                ? invalidateRefs
+                : fileSystem.exists(refsMoved).pipe(
+                    Effect.orElseSucceed(() => true),
+                    Effect.flatMap((moved) => (moved ? invalidateRefs : Effect.void)),
+                  ),
+            ),
           );
           return sshEnv;
         }

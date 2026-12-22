@@ -567,7 +567,7 @@ function ThemeImportBody({
                 <p className="text-sm font-medium">
                   <T>Theme file</T>
                 </p>
-                <p className="truncate text-xs text-muted-foreground">
+                <p dir="ltr" className="truncate text-xs text-muted-foreground">
                   {fileName ?? gt`Drop T3 Code or VS Code .json files`}
                 </p>
               </div>
