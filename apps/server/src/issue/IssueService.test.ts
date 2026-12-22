@@ -640,9 +640,9 @@ describe("IssueService with a standalone tracker", () => {
       const calls: string[] = [];
       const linkedReads: string[] = [];
       const service = yield* twoAccounts({
-        getIssueSummaries: ({ keys }) =>
+        getIssueSummaries: ({ keys, comments }) =>
           Effect.map(asWhom, (account) => {
-            linkedReads.push(`${account} ${keys.join()}`);
+            linkedReads.push(`${account} ${keys.join()}${comments ? " counted" : ""}`);
             return keys.map((key) => ({ ...issue(key), title: `${account} ${key}` }));
           }),
         getViewer: () => Effect.map(asWhom, (account) => `viewer-${account}`),
@@ -673,11 +673,12 @@ describe("IssueService with a standalone tracker", () => {
       expect(yield* service.detail(ref)).toMatchObject({ title: "second" });
       // Linear's linked reads are shared like its details, per account, until a write or a
       // panel's own read of the tracker.
-      const linked = (projectId: string, keys: string[]) =>
+      const linked = (projectId: string, keys: string[], comments?: boolean) =>
         service.summaries({
           tracker: LINEAR,
           scope: "ENG",
           keys,
+          comments,
           projectId: projectId as ProjectId,
         });
       expect(yield* linked("home", ["ENG-1", "ENG-2"])).toMatchObject([
@@ -688,11 +689,16 @@ describe("IssueService with a standalone tracker", () => {
       yield* linked("home", ["ENG-2", "ENG-3"]);
       yield* service.detail({ ...ref, refresh: true });
       yield* linked("home", ["ENG-1", "ENG-2"]);
+      // A row's count needs a read that counted; a badge takes either.
+      yield* linked("home", ["ENG-2", "ENG-3"], true);
+      yield* linked("home", ["ENG-2", "ENG-3"], true);
+      yield* linked("home", ["ENG-2", "ENG-3"]);
       expect(linkedReads).toEqual([
         "second ENG-1,ENG-2",
         "first ENG-1",
         "second ENG-3",
         "second ENG-1",
+        "second ENG-2,ENG-3 counted",
       ]);
 
       // A link resolves through the account whose workspace it names, whichever is preferred.

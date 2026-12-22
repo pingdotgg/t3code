@@ -136,9 +136,15 @@ export interface IssueTrackerApi {
       },
   ) => Effect.Effect<TrackerIssuePage, IssueTrackerError>;
 
-  /** Summaries for the requested keys only. Omit issues the viewer cannot read. */
+  /**
+   * Summaries for the requested keys only. Omit issues the viewer cannot read. Without
+   * `comments`, a tracker that pays extra to count them may report none.
+   */
   readonly getIssueSummaries?: (
-    input: IssueScopeTarget & { readonly keys: ReadonlyArray<string> },
+    input: IssueScopeTarget & {
+      readonly keys: ReadonlyArray<string>;
+      readonly comments?: boolean | undefined;
+    },
   ) => Effect.Effect<ReadonlyArray<TrackerIssueSummary>, IssueTrackerError>;
 
   /** The issue with its first page of conversation, in one read where the tracker allows. */

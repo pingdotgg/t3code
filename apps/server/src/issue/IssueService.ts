@@ -262,7 +262,10 @@ const make = Effect.gen(function* () {
   const linked = yield* Cache.make({
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: DETAIL_CACHE_TTL,
-    lookup: (_key: string): Effect.Effect<TrackerIssueSummary> => Effect.never,
+    lookup: (
+      _key: string,
+    ): Effect.Effect<{ readonly item: TrackerIssueSummary; readonly counted: boolean }> =>
+      Effect.never,
   });
   /** After a write, the next read must see it. */
   const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
@@ -670,25 +673,32 @@ const make = Effect.gen(function* () {
     if (!read) return yield* unsupported("summaries", "reading linked issues together");
     const { tracker, host, scope } = project;
     const shared = tracker === "linear";
+    const counted = input.comments === true;
     const held: TrackerIssueSummary[] = [];
     const keys: string[] = [];
     for (const key of input.keys) {
-      const item = shared
+      const entry = shared
         ? yield* Cache.getSuccess(linked, detailCacheKey(project, key))
         : Option.none();
-      if (Option.isSome(item)) held.push({ ...item.value, key });
-      else keys.push(key);
+      // A read that skipped the comments cannot answer a row that shows their count.
+      if (Option.isSome(entry) && (entry.value.counted || !counted)) {
+        held.push({ ...entry.value.item, key });
+      } else keys.push(key);
     }
     const items =
       keys.length === 0
         ? []
-        : yield* read({ cwd: project.project.workspaceRoot, host, scope, keys }).pipe(
-            Effect.mapError(toIssueError("summaries")),
-          );
+        : yield* read({
+            cwd: project.project.workspaceRoot,
+            host,
+            scope,
+            keys,
+            comments: counted,
+          }).pipe(Effect.mapError(toIssueError("summaries")));
     if (shared) {
       yield* Effect.forEach(
         items,
-        (item) => Cache.set(linked, detailCacheKey(project, item.key), item),
+        (item) => Cache.set(linked, detailCacheKey(project, item.key), { item, counted }),
         { discard: true },
       );
     }

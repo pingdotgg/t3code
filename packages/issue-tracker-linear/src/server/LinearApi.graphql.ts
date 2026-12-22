@@ -302,7 +302,7 @@ export interface NodesCommentsCommentConnection extends Schema.Struct.Type<typeo
 export const NodesIssue = Schema.Struct({
   ...LinkedIssue.fields,
   /** Comments associated with the issue, including inline comments on the issue's description. */
-  comments: NodesCommentsCommentConnection
+  comments: Schema.optionalKey(NodesCommentsCommentConnection)
 })
 export interface NodesIssue extends Schema.Struct.Type<typeof NodesIssue.fields> {}
 
@@ -317,10 +317,11 @@ export const T3LinkedIssues = GraphQL.query("T3LinkedIssues", {
     variables: [
       { name: "first", body: "Int!" },
       { name: "filter", body: "IssueFilter!" },
+      { name: "counted", body: "Boolean!" },
       { name: "comments", body: "Int!" }
     ],
     selections: [
-      { name: "issues", body: ["(first:$", "first", " filter:$", "filter", " includeArchived:true){nodes{...LinkedIssue comments(first:$", "comments", "){nodes{id}}}}"] }
+      { name: "issues", body: ["(first:$", "first", " filter:$", "filter", " includeArchived:true){nodes{...LinkedIssue comments(first:$", "comments", ")@include(if:$", "counted", "){nodes{id}}}}"] }
     ],
     fragments: [
       { name: "LinkedIssue", body: ["on Issue{identifier title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}}"] },
@@ -332,6 +333,7 @@ export const T3LinkedIssues = GraphQL.query("T3LinkedIssues", {
   variables: {
     first: Shared.Int,
     filter: Shared.IssueFilter,
+    counted: Schema.Boolean,
     comments: Shared.Int
   },
   result: Schema.Struct({
@@ -349,10 +351,11 @@ export const T3LinkedIssue = GraphQL.query("T3LinkedIssue", {
   document: {
     variables: [
       { name: "id", body: "String!" },
+      { name: "counted", body: "Boolean!" },
       { name: "comments", body: "Int!" }
     ],
     selections: [
-      { name: "issue", body: ["(id:$", "id", "){...LinkedIssue comments(first:$", "comments", "){nodes{id}}}"] }
+      { name: "issue", body: ["(id:$", "id", "){...LinkedIssue comments(first:$", "comments", ")@include(if:$", "counted", "){nodes{id}}}"] }
     ],
     fragments: [
       { name: "LinkedIssue", body: ["on Issue{identifier title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}}"] },
@@ -363,6 +366,7 @@ export const T3LinkedIssue = GraphQL.query("T3LinkedIssue", {
   },
   variables: {
     id: Schema.String,
+    counted: Schema.Boolean,
     comments: Shared.Int
   },
   result: Schema.Struct({

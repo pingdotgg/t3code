@@ -58,6 +58,7 @@ const summaryTrackers = (capabilities: ExecutionEnvironmentCapabilities): Readon
 class IssueSummaryRequest extends Request.Class<
   {
     ref: IssueRef;
+    comments: boolean;
     session: RpcSession;
     supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"];
   },
@@ -338,28 +339,35 @@ export function createIssueEnvironmentAtoms<R, E>(
     collectWhile: () => true,
     runAll: Effect.fnUntraced(function* (entries) {
       const { session, supervisor } = entries[0].request;
-      const groups = Arr.groupBy(entries, ({ request: { ref } }) =>
-        JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
-      );
-      let rateLimited = false;
+      type Entry = (typeof entries)[number];
+      const scopeOf = ({ request: { ref } }: Entry) =>
+        JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]);
+      // The rate limit each tracker scope met, which ends the lookups of that scope alone.
+      const refused = new Map<string, Exit.Exit<null, Request.Error<IssueSummaryRequest>>>();
       const read = Effect.fnUntraced(function* (batch: typeof entries) {
         const { key: _key, ...scope } = batch[0].request.ref;
         const keys = [...new Set(batch.map(({ request }) => request.ref.key))];
+        let rateLimited = false;
         const result = yield* requestInSession(session, WS_METHODS.issuesSummaries, {
           ...scope,
           keys,
+          ...(batch[0].request.comments ? { comments: true } : {}),
         }).pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
           Effect.map((items) => new Map(items.map((item) => [item.key, item]))),
           Effect.tapError((error) =>
             Effect.sync(() => {
-              rateLimited ||=
-                error._tag === "IssueOperationError" && error.reason === "rate-limited";
+              rateLimited = error._tag === "IssueOperationError" && error.reason === "rate-limited";
             }),
           ),
           Effect.exit,
         );
-        const missing: Array<(typeof entries)[number]> = [];
+        if (rateLimited)
+          refused.set(
+            scopeOf(batch[0]),
+            Exit.map(result, () => null),
+          );
+        const missing: Entry[] = [];
         for (const entry of batch) {
           const { ref } = entry.request;
           if (
@@ -376,24 +384,45 @@ export function createIssueEnvironmentAtoms<R, E>(
         return missing;
       });
       const missing = yield* Effect.forEach(
-        Object.values(groups).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT)),
+        Object.values(
+          Arr.groupBy(entries, (entry) => JSON.stringify([scopeOf(entry), entry.request.comments])),
+        ).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT)),
         read,
         { concurrency: 2 },
       );
       // A Linear issue that moved to another team is found only when its saved key is asked for
-      // alone. The found links have answered by now. One lookup at a time, so that a rate limit
-      // ends them.
+      // alone. The found links have answered by now. One lookup at a time, and none after the
+      // scope's rate limit: the refusal answers instead, which keeps what a link already shows.
       yield* Effect.forEach(
-        Object.values(Arr.groupBy(missing.flat(), ({ request: { ref } }) => JSON.stringify(ref))),
+        Object.values(
+          Arr.groupBy(missing.flat(), ({ request }) =>
+            JSON.stringify([request.ref, request.comments]),
+          ),
+        ),
         (alone) => {
-          if (!rateLimited) return read(alone);
-          for (const entry of alone) entry.completeUnsafe(Exit.succeed(null));
+          const refusal = refused.get(scopeOf(alone[0]));
+          if (refusal === undefined) return read(alone);
+          for (const entry of alone) entry.completeUnsafe(refusal);
           return Effect.void;
         },
         { discard: true },
       );
     }),
   });
+  // Linear links whose rows show a comment count. Linear counts comments by reading them, so a
+  // badge reads without them until a row of the same issue asks.
+  const counted = new Set<string>();
+  const linkId = ({ environmentId, input }: IssueTarget) =>
+    JSON.stringify([
+      environmentId,
+      input.projectId,
+      input.tracker,
+      input.host ?? null,
+      input.scope,
+      input.key,
+    ]);
+  const countsComments = (target: IssueTarget) =>
+    target.input.tracker !== "linear" || counted.has(linkId(target));
   // Summaries that already made a panel read again. An unchanged answer keeps its identity, so
   // two reads that disagree for good cannot refresh each other forever.
   const reconciled = new WeakSet<IssueSummary>();
@@ -419,7 +448,9 @@ export function createIssueEnvironmentAtoms<R, E>(
           current !== null &&
           !reconciled.has(issue) &&
           (issue.updatedAt > current.updatedAt ||
-            (issue.updatedAt === current.updatedAt && issue.commentCount !== current.commentCount))
+            (issue.updatedAt === current.updatedAt &&
+              countsComments(target) &&
+              issue.commentCount !== current.commentCount))
         ) {
           // The panel is behind what a row just read; its next read skips the server's copy.
           reconciled.add(issue);
@@ -437,7 +468,13 @@ export function createIssueEnvironmentAtoms<R, E>(
       // Mounted badges can reconnect before the sidebar sees the replacement server's config.
       const { capabilities } = (yield* session.initialConfig).environment;
       if (!summaryTrackers(capabilities).includes(ref.tracker)) return null;
-      return yield* Effect.request(new IssueSummaryRequest({ ref, session, supervisor }), resolver);
+      const comments = counted.has(
+        linkId({ environmentId: supervisor.target.environmentId, input: ref }),
+      );
+      return yield* Effect.request(
+        new IssueSummaryRequest({ ref, comments, session, supervisor }),
+        resolver,
+      );
     }),
   });
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
@@ -458,7 +495,7 @@ export function createIssueEnvironmentAtoms<R, E>(
         if (
           current?.updatedAt !== issue.updatedAt ||
           current.state.category !== issue.state.category ||
-          current.commentCount !== issue.commentCount
+          (countsComments(target) && current.commentCount !== issue.commentCount)
         ) {
           registry.refresh(linked);
         }
@@ -481,6 +518,29 @@ export function createIssueEnvironmentAtoms<R, E>(
   });
   const queryForLink = (input: IssueRef, batched: ReadonlyArray<string>) =>
     batched.includes(input.tracker) ? summary : detail;
+
+  const countedRows = Atom.family((key: string) => {
+    const [target, mountScope] = JSON.parse(key) as [IssueTarget, string | null];
+    const row = summary(target, mountScope ?? undefined);
+    const cache = row.initialValueTarget ?? row;
+    const id = linkId(target);
+    return Atom.transform(
+      row,
+      (get) => {
+        if (!counted.has(id)) {
+          counted.add(id);
+          // A badge has read this issue without its comments, or is reading it. Deferred out of
+          // the build, which runs while React renders.
+          if (get.registry.getNodes().has(cache)) {
+            const { registry } = get;
+            registry.schedulerAsync.makeDispatcher().scheduleTask(() => registry.refresh(row), 0);
+          }
+        }
+        return get(row);
+      },
+      { initialValueTarget: cache },
+    );
+  });
 
   const sidebarStates = Atom.family((key: string) => {
     const [environmentId, refs, batched] = JSON.parse(key) as [EnvironmentId, IssueRef[], string[]];
@@ -590,16 +650,19 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
     summary,
     detail,
+    /** A linked issue as a row shows it, comment count included. */
     linked: (
       environmentId: EnvironmentId,
       link: IssueRef,
       capabilities: ExecutionEnvironmentCapabilities,
       mountScope?: string,
-    ) =>
-      queryForLink(link, summaryTrackers(capabilities))(
-        { environmentId, input: detailRef(link) },
-        mountScope,
-      ),
+    ) => {
+      const target = { environmentId, input: detailRef(link) };
+      if (link.tracker !== "linear" || !capabilities.linearIssueSummaries) {
+        return queryForLink(link, summaryTrackers(capabilities))(target, mountScope);
+      }
+      return countedRows(JSON.stringify([target, mountScope ?? null]));
+    },
     sidebarState: (
       environmentId: EnvironmentId,
       links: ReadonlyArray<IssueRef>,

@@ -14,12 +14,12 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as Story from "../../testkit/story/Story.ts";
+import { awaitAtomSettled, awaitAtomSuccess } from "../../testkit/story/Runner.ts";
 import {
   createIssueCommentPager,
   createIssueEnvironmentAtoms,
@@ -55,7 +55,12 @@ function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListE
 describe("linked Linear issues", () => {
   it.effect("reads badges and rows in batches, and keeps an open panel current", () => {
     const linear = IssueTrackerKind.make("linear");
-    const capabilities = { repositoryIdentity: true, issues: true, linearIssueSummaries: true };
+    const capabilities = {
+      repositoryIdentity: true,
+      issues: true,
+      linearIssueSummaries: true,
+      gitLabIssueSummaries: true,
+    };
     const host = Story.Host.define("linear", {
       label: "Linear",
       httpBaseUrl: "https://linear.example.test",
@@ -65,19 +70,13 @@ describe("linked Linear issues", () => {
     const decodeKey = Schema.decodeUnknownSync(Schema.Struct({ key: Schema.String }));
     const encodeSummaries = Schema.encodeSync(Schema.Array(IssueSummary));
     const encodeError = Schema.encodeSync(IssueOperationError);
-    const batches: string[][] = [];
+    const reads: Array<string | number> = [];
     const details: unknown[] = [];
     let newestComment = "comment-50";
     let updatedAt = "2026-10-01T00:00:00.000Z";
-    const row = (key: string) =>
-      entry({
-        key,
-        tracker: linear,
-        host: "linear.app",
-        scope: "ENG",
-        commentCount: 50,
-        updatedAt,
-      });
+    let refusing = "gitlab";
+    const row = (key: string, commentCount = 50) =>
+      entry({ key, tracker: linear, host: "linear.app", scope: "ENG", commentCount, updatedAt });
     // These moved to another team: only a read of the saved identifier alone finds them.
     const moved = ["ENG-5", "ENG-6", "ENG-7", "ENG-8"];
     const permissions = { edit: true, comment: true, labels: true, assignees: true };
@@ -114,15 +113,16 @@ describe("linked Linear issues", () => {
         Effect.sync(() =>
           state.host(host).setRpcHandler(WS_METHODS.issuesSummaries, ({ socket, request }) =>
             Effect.sync(() => {
-              const { keys } = decodeSummaries(request.payload);
-              batches.push([...keys]);
-              if (keys[0] === "ENG-6") {
+              const { tracker, keys, comments } = decodeSummaries(request.payload);
+              const name = keys.length === 1 ? keys[0]! : keys.length;
+              reads.push(tracker === linear ? (comments ? `${name} counted` : name) : tracker);
+              if (tracker === refusing || keys[0] === refusing) {
                 socket.sendExitFail(
                   request.id,
                   encodeError(
                     new IssueOperationError({
                       operation: "summaries",
-                      detail: "Linear's rate limit was reached.",
+                      detail: "The rate limit was reached.",
                       reason: "rate-limited",
                     }),
                   ),
@@ -132,7 +132,9 @@ describe("linked Linear issues", () => {
               socket.sendExitSuccess(
                 request.id,
                 encodeSummaries(
-                  keys.filter((key) => keys.length === 1 || !moved.includes(key)).map(row),
+                  keys
+                    .filter((key) => keys.length === 1 || !moved.includes(key))
+                    .map((key) => row(key, comments ? 50 : 0)),
                 ),
               );
             }),
@@ -155,27 +157,36 @@ describe("linked Linear issues", () => {
             scope: "ENG",
             key,
           });
-          const badges = Array.from({ length: 70 }, (_, index) =>
-            issues.linked(host.environmentId, link(`ENG-${index + 1}`), capabilities, "sidebar"),
-          );
-          for (const badge of badges) yield* AtomRegistry.mount(registry, badge);
-          const states = yield* Effect.forEach(badges, (badge) =>
-            Effect.exit(read(badge)).pipe(
-              Effect.map((exit) => (Exit.isSuccess(exit) ? exit.value?.state.category : "failed")),
-            ),
-          );
-          // Moved links are looked up alone, one at a time, until Linear refuses one.
-          expect(states.slice(3, 8)).toEqual(["open", "open", "failed", undefined, undefined]);
-          expect(states.filter((state) => state === "open")).toHaveLength(67);
-          expect(batches.map((keys) => (keys.length === 1 ? keys[0] : keys.length))).toEqual([
-            64,
-            6,
-            "ENG-5",
-            "ENG-6",
-          ]);
+          const badge = (input: ReturnType<typeof link>) =>
+            issues.summary({ environmentId: host.environmentId, input }, "sidebar");
+          const badges = Array.from({ length: 70 }, (_, index) => badge(link(`ENG-${index + 1}`)));
+          const gitlab = badge({
+            ...link("7"),
+            tracker: IssueTrackerKind.make("gitlab"),
+            host: "gitlab.com",
+          });
+          for (const atom of [gitlab, ...badges]) yield* AtomRegistry.mount(registry, atom);
+          // Badges ask for no comments. Moved links are then looked up alone, one at a time,
+          // whatever another tracker refused in the same collection.
+          for (const atom of badges) expect((yield* read(atom))?.state.category).toBe("open");
+          expect(reads.slice(0, 3).toSorted()).toEqual([6, 64, "gitlab"]);
+          expect(reads.slice(3)).toEqual(["ENG-5", "ENG-6", "ENG-7", "ENG-8"]);
           expect(details).toEqual([]);
 
-          // A row of the same issue shows the badge's read, comment count included.
+          // Linear's refusal ends its own lookups, and the links keep what they showed.
+          reads.length = 0;
+          refusing = "ENG-6";
+          for (const atom of badges.slice(3, 8)) registry.refresh(atom);
+          expect((yield* read(badges[3]!))?.state.category).toBe("open");
+          for (const atom of badges.slice(5, 8)) {
+            const refused = yield* awaitAtomSettled(registry, atom);
+            expect(AsyncResult.isFailure(refused)).toBe(true);
+            expect(Option.getOrNull(AsyncResult.value(refused))?.state.category).toBe("open");
+          }
+          expect(reads).toEqual([5, "ENG-5", "ENG-6"]);
+
+          // A row counts comments, which the badge of the same issue then shares.
+          reads.length = 0;
           const linkedRow = issues.linked(
             host.environmentId,
             link("ENG-1"),
@@ -183,8 +194,9 @@ describe("linked Linear issues", () => {
             "thread-details",
           );
           yield* AtomRegistry.mount(registry, linkedRow);
-          expect((yield* read(linkedRow))?.commentCount).toBe(50);
-          expect(batches).toHaveLength(4);
+          yield* awaitAtomSuccess(registry, linkedRow, (issue) => issue?.commentCount === 50);
+          expect((yield* read(badges[0]!))?.commentCount).toBe(50);
+          expect(reads).toEqual(["ENG-1 counted"]);
 
           // A new comment changes nothing a summary carries, and the panel still gets it.
           const panel = issues.detail({

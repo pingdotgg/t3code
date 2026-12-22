@@ -118,16 +118,16 @@ export class LinearApi extends Context.Service<
       { readonly nodes: ReadonlyArray<LinearIssue>; readonly nextCursor: string | null },
       IssueTrackerError
     >;
-    /** The issues a filter matches, each with the ids of its first `comments` comments. */
+    /** The issues a filter matches, each with the ids of its first `comments` comments, or none. */
     readonly linkedIssues: (input: {
       readonly filter: IssueFilter;
       readonly first: number;
-      readonly comments: number;
+      readonly comments: number | null;
     }) => Effect.Effect<T3LinkedIssues.Result["issues"]["nodes"], IssueTrackerError>;
     /** One linked issue by the identifier it was saved under. Null as `getIssue` is. */
     readonly linkedIssue: (
       identifier: string,
-      comments: number,
+      comments: number | null,
     ) => Effect.Effect<T3LinkedIssues.Result["issues"]["nodes"][number] | null, IssueTrackerError>;
     /** Null when Linear has no issue by that identifier, or the credential cannot see it. */
     readonly getIssue: (
@@ -331,10 +331,16 @@ export const make = Effect.gen(function* () {
       })),
     );
 
-  const linkedIssues: LinearApi["Service"]["linkedIssues"] = (input) =>
-    call("linkedIssues", (linear) => linear.T3LinkedIssues(input)).pipe(
-      Effect.map((data) => data.issues.nodes),
-    );
+  // Linear refuses a page of zero, so an unwanted page is left out and its size only fills in.
+  const counting = (comments: number | null) => ({
+    counted: comments !== null,
+    comments: comments ?? 1,
+  });
+
+  const linkedIssues: LinearApi["Service"]["linkedIssues"] = ({ comments, ...input }) =>
+    call("linkedIssues", (linear) =>
+      linear.T3LinkedIssues({ ...input, ...counting(comments) }),
+    ).pipe(Effect.map((data) => data.issues.nodes));
 
   // Linear answers an unknown identifier with an error and no data, not with null.
   const nullIfUnknown = <A>(read: Effect.Effect<A, IssueTrackerError>) =>
@@ -346,7 +352,9 @@ export const make = Effect.gen(function* () {
     );
 
   const linkedIssue: LinearApi["Service"]["linkedIssue"] = (identifier, comments) =>
-    call("linkedIssue", (linear) => linear.T3LinkedIssue({ id: identifier, comments })).pipe(
+    call("linkedIssue", (linear) =>
+      linear.T3LinkedIssue({ id: identifier, ...counting(comments) }),
+    ).pipe(
       Effect.map((data) => data.issue),
       nullIfUnknown,
     );

@@ -271,53 +271,68 @@ describe("LinearIssueTracker", () => {
   it.effect("reads linked issues of several teams in one query, without their discussions", () =>
     Effect.gen(function* () {
       const filters: unknown[] = [];
-      const linked = (identifier: string, comments: number) =>
-        issue(identifier, {
-          comments: {
-            nodes: Array.from({ length: comments }, (_, index) => ({ id: `c${index}` })),
-          },
-        });
+      // Linear leaves the comments out of an answer that did not ask for them.
+      const linked = (identifier: string, comments: number, counted: unknown) =>
+        issue(
+          identifier,
+          counted === true
+            ? {
+                comments: {
+                  nodes: Array.from({ length: comments }, (_, index) => ({ id: `c${index}` })),
+                },
+              }
+            : {},
+        );
       const { tracker, requests } = fakeLinear({
         T3LinkedIssues: (variables) => {
           filters.push(variables);
           // ENG-9 moved to another team and answers to a new identifier.
-          return { issues: { nodes: [linked("ENG-7", 2), linked("OPS-3", 50)] } };
+          return {
+            issues: {
+              nodes: [
+                linked("ENG-7", 2, variables.counted),
+                linked("OPS-3", 50, variables.counted),
+              ],
+            },
+          };
         },
-        T3LinkedIssue: ({ id }) =>
+        T3LinkedIssue: ({ id, counted }) =>
           id === "ENG-9"
-            ? { issue: linked("OPS-12", 1) }
+            ? { issue: linked("OPS-12", 1, counted) }
             : new Response(JSON.stringify({ errors: [{ message: "Entity not found: Issue" }] }), {
                 status: 200,
                 headers: { "content-type": "application/json" },
               }),
       });
       const api = yield* tracker;
-      const summaries = yield* api.getIssueSummaries({
-        ...target,
-        keys: ["eng-7", "ENG-9", "OPS-3", "not a key"],
-      });
-      expect(summaries).toMatchObject([
-        { key: "eng-7", displayKey: "ENG-7", commentCount: 2, labels: [] },
-        { key: "OPS-3", displayKey: "OPS-3", commentCount: 50, state: { category: "open" } },
+      const keys = ["eng-7", "ENG-9", "OPS-3", "not a key"];
+      // A badge shows the state alone, so its read leaves the comments out.
+      expect(yield* api.getIssueSummaries({ ...target, keys })).toMatchObject([
+        { key: "eng-7", displayKey: "ENG-7", commentCount: 0, labels: [] },
+        { key: "OPS-3", displayKey: "OPS-3", commentCount: 0, state: { category: "open" } },
       ]);
+      // A row counts them, by the ids of the first page as the detail does.
+      expect(yield* api.getIssueSummaries({ ...target, keys, comments: true })).toMatchObject([
+        { key: "eng-7", commentCount: 2 },
+        { key: "OPS-3", commentCount: 50 },
+      ]);
+      const filter = {
+        or: [
+          { team: { key: { eq: "ENG" } }, number: { in: [7, 9] } },
+          { team: { key: { eq: "OPS" } }, number: { in: [3] } },
+        ],
+      };
       expect(filters).toEqual([
-        {
-          first: 3,
-          comments: 50,
-          filter: {
-            or: [
-              { team: { key: { eq: "ENG" } }, number: { in: [7, 9] } },
-              { team: { key: { eq: "OPS" } }, number: { in: [3] } },
-            ],
-          },
-        },
+        { first: 3, counted: false, comments: 1, filter },
+        { first: 3, counted: true, comments: 50, filter },
       ]);
       // Asked for alone, the saved identifier finds the moved issue, or nothing at all.
-      expect(yield* api.getIssueSummaries({ ...target, keys: ["eng-9"] })).toMatchObject([
-        { key: "eng-9", displayKey: "OPS-12", commentCount: 1 },
-      ]);
+      expect(
+        yield* api.getIssueSummaries({ ...target, keys: ["eng-9"], comments: true }),
+      ).toMatchObject([{ key: "eng-9", displayKey: "OPS-12", commentCount: 1 }]);
       expect(yield* api.getIssueSummaries({ ...target, keys: ["ENG-404"] })).toEqual([]);
       expect(requests.map((request) => request.operation)).toEqual([
+        "T3LinkedIssues",
         "T3LinkedIssues",
         "T3LinkedIssue",
         "T3LinkedIssue",

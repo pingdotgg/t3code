@@ -123,12 +123,13 @@ query T3Issues($first: Int!, $after: String, $filter: IssueFilter!, $orderBy: Pa
   }
 }
 
-# Comment ids alone: Linear's connections report no totals, and the detail counts its first page.
-query T3LinkedIssues($first: Int!, $filter: IssueFilter!, $comments: Int!) {
+# A badge shows the state alone. A row also counts comments by their ids: Linear's connections
+# report no totals, and the detail counts its first page the same way.
+query T3LinkedIssues($first: Int!, $filter: IssueFilter!, $counted: Boolean!, $comments: Int!) {
   issues(first: $first, filter: $filter, includeArchived: true) {
     nodes {
       ...LinkedIssue
-      comments(first: $comments) {
+      comments(first: $comments) @include(if: $counted) {
         nodes {
           id
         }
@@ -138,10 +139,10 @@ query T3LinkedIssues($first: Int!, $filter: IssueFilter!, $comments: Int!) {
 }
 
 # By identifier, which also finds an issue under the key it had before it moved to another team.
-query T3LinkedIssue($id: String!, $comments: Int!) {
+query T3LinkedIssue($id: String!, $counted: Boolean!, $comments: Int!) {
   issue(id: $id) {
     ...LinkedIssue
-    comments(first: $comments) {
+    comments(first: $comments) @include(if: $counted) {
       nodes {
         id
       }

@@ -143,6 +143,8 @@ export const IssueSummariesInput = Schema.Struct({
     Schema.isMinLength(1),
     Schema.isMaxLength(ISSUE_SUMMARY_BATCH_LIMIT),
   ),
+  /** Asked by a row that shows `commentCount`. Without it a tracker may skip counting. */
+  comments: Schema.optional(Schema.Boolean),
 });
 export type IssueSummariesInput = typeof IssueSummariesInput.Type;
 
