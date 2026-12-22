@@ -3,7 +3,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { registerPresentedRoutes, workspaceTabRoutesOf } from "./workspace-overlay-routes";
 import { workspaceTabNavigationState } from "./workspace/workspace-tab-navigation";
 
-const available = { thread: () => true, pullRequest: () => true, issue: () => true };
+const available = {
+  thread: () => true,
+  draft: () => true,
+  pullRequest: () => true,
+  issue: () => true,
+};
 const routes = [
   { key: "home", name: "Home" },
   { key: "project", name: "NewTaskProject" },

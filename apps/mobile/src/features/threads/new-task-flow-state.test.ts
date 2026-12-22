@@ -71,7 +71,7 @@ describe("new task flow state", () => {
 
     const columns = {
       columns: true,
-      check: { thread: () => true, pullRequest: () => true, issue: () => true },
+      check: { thread: () => true, draft: () => true, pullRequest: () => true, issue: () => true },
     };
     const usage = workspaceTabNavigationState(chats, "usage", selections, columns);
     pruneNewTaskFlowStates(usage);
