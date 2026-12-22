@@ -171,22 +171,22 @@ export function summarizeT3ToolCalls(
       const named = input && (id(input.url) ?? target(input));
       return named && JSON.stringify(named).toLowerCase();
     });
-  const pullRequestIds = targetIds((input) =>
-    // The server cuts a long input down to a summary without the number.
-    input.truncated === true
-      ? undefined
-      : [
-          input.environmentId,
-          input.host,
-          input.repository,
-          input.number,
-          // The thread's project fills in a missing host or repository.
-          input.host === undefined || input.repository === undefined ? input.threadId : undefined,
-        ],
-  );
-  const issueIds = targetIds(({ projectId, key }) =>
-    key === undefined ? undefined : [projectId, key],
-  );
+  const pullRequestIds = () =>
+    targetIds((input) =>
+      // The server cuts a long input down to a summary without the number.
+      input.truncated === true
+        ? undefined
+        : [
+            input.environmentId,
+            input.host,
+            input.repository,
+            input.number,
+            // The thread's project fills in a missing host or repository.
+            input.host === undefined || input.repository === undefined ? input.threadId : undefined,
+          ],
+    );
+  const issueIds = () =>
+    targetIds(({ projectId, key }) => (key === undefined ? undefined : [projectId, key]));
   let label: string;
   switch (action) {
     case "delegate": {
@@ -857,7 +857,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "watch-pr": {
-      const count = countEntities(pullRequestIds);
+      const count = countEntities(pullRequestIds());
       label = done
         ? resolve(
             msg`${plural(
@@ -880,7 +880,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "unwatch-pr": {
-      const count = countEntities(pullRequestIds);
+      const count = countEntities(pullRequestIds());
       label = done
         ? resolve(
             msg`${plural(
@@ -903,7 +903,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-pr-guide": {
-      const count = countEntities(pullRequestIds);
+      const count = countEntities(pullRequestIds());
       label = done
         ? resolve(
             msg`${plural(
@@ -949,7 +949,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-issue": {
-      const count = countEntities(issueIds);
+      const count = countEntities(issueIds());
       label = done
         ? resolve(
             msg`${plural(
@@ -995,7 +995,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "comment-issue": {
-      const count = countEntities(issueIds);
+      const count = countEntities(issueIds());
       label = done
         ? resolve(
             msg`${plural(
@@ -1018,7 +1018,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "set-issue-state": {
-      const count = countEntities(issueIds);
+      const count = countEntities(issueIds());
       label = done
         ? resolve(
             msg`${plural(
@@ -2421,7 +2421,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-pr": {
-      const count = countEntities(pullRequestIds);
+      const count = countEntities(pullRequestIds());
       label = done
         ? resolve(
             msg`${plural(
@@ -2535,7 +2535,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "update-pr": {
-      const count = countEntities(pullRequestIds);
+      const count = countEntities(pullRequestIds());
       label = done
         ? resolve(
             msg`${plural(
@@ -2719,7 +2719,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "review-pr": {
-      const count = countEntities(pullRequestIds);
+      const count = countEntities(pullRequestIds());
       label = done
         ? resolve(
             msg`${plural(
