@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { recognizeRemoteWith } from "@t3tools/source-control-core/shared/definition";
-import { definition, parsePullRequestUrl } from "./definition.ts";
+import { definition, parsePullRequestUrl, resolveMis } from "./definition.ts";
 
 describe("Meituan Code identity", () => {
   it.each([
@@ -47,5 +47,13 @@ describe("Meituan Code identity", () => {
       "git.sankuai.com/sa/web",
     );
     expect(definition.canonicalRepositoryKey("github.com/sa/web")).toBeNull();
+  });
+
+  it("prefers manual MIS override and falls back to OIDC MIS", () => {
+    expect(resolveMis({ mis: "manual.user" }, "oidc.user")).toBe("manual.user");
+    expect(resolveMis({ mis: "" }, "oidc.user")).toBe("oidc.user");
+    expect(resolveMis(undefined, "oidc.user")).toBe("oidc.user");
+    expect(resolveMis({ mis: "invalid mis!" }, "oidc.user")).toBe("oidc.user");
+    expect(resolveMis(undefined, null)).toBe("");
   });
 });

@@ -302,7 +302,10 @@ export class PullRequestWatchSource extends Context.Service<
     "detail" | "activity" | "threadComments" | "watchFingerprint" | "invalidate" | "changes"
   > &
     Partial<
-      Pick<PullRequestService.PullRequestService["Service"], "withSharedProjectReads" | "runAction">
+      Pick<
+        PullRequestService.PullRequestService["Service"],
+        "withSharedProjectReads" | "runAction" | "maybeAutoAssignDefaultReviewers"
+      >
     >
 >()("t3/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSource") {}
 
@@ -939,6 +942,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     if (detail.state !== "open") {
       lastReads.delete(group.key);
       return yield* eachTarget(group, (target) => finished(group.key, target, detail));
+    }
+
+    if (pullRequests.maybeAutoAssignDefaultReviewers !== undefined) {
+      yield* pullRequests
+        .maybeAutoAssignDefaultReviewers({ reference, detail })
+        .pipe(Effect.ignoreCause({ log: true }));
     }
 
     // A failed comments read leaves remarks incomplete, so the next pass reads them again;

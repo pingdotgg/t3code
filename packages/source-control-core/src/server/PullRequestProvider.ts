@@ -144,6 +144,8 @@ export interface ProviderChangeRequestSummary {
   readonly autoMergeEnabled?: boolean | undefined;
   readonly autoMergeMethod?: PullRequestMergeMethod | undefined;
   readonly mergeQueue?: PullRequestMergeQueueEntry | undefined;
+  /** Absent when the summary read does not know whether reviewers are assigned. */
+  readonly hasReviewers?: boolean | undefined;
 }
 
 export interface ProviderChangeRequestStackLayer {
@@ -696,6 +698,18 @@ export interface PullRequestProviderApi {
       readonly query?: string | undefined;
     },
   ) => Effect.Effect<PullRequestReviewerCandidateList, PullRequestProviderError>;
+
+  /**
+   * Default reviewers configured on the repository (or inferred from recent change requests).
+   * Used to populate local reviewer cache without requiring an open change request number.
+   */
+  readonly listRepositoryDefaultReviewers?: (input: ProviderRepositoryRef) => Effect.Effect<
+    {
+      readonly reviewers: ReadonlyArray<string>;
+      readonly sourceKind: "repo_default" | "recent_pr" | null;
+    },
+    PullRequestProviderError
+  >;
 
   readonly setReviewerRequest: (
     input: ProviderRepositoryRef & {

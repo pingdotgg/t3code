@@ -92,6 +92,7 @@ import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as MeituanExternalStatusCache from "./persistence/MeituanExternalStatusCache.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
+import * as SourceControlRepositoryReviewers from "./persistence/SourceControlRepositoryReviewers.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -546,6 +547,7 @@ const layerRepositoryIdentityResolver = Layer.effect(
 const layerPullRequestService = PullRequestService.layer.pipe(
   Layer.provide(PullRequestProviderRegistry.layer),
   Layer.provide(PullRequestFilesViewed.layer),
+  Layer.provide(SourceControlRepositoryReviewers.layer),
   Layer.provide(PullRequestReadCache.layer),
   Layer.provide(layerSourceControlProviderRegistry),
   Layer.provide(SourceControlRateLimit.layer),

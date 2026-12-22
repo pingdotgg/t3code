@@ -55,6 +55,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { formatFullTimestamp } from "~/timestampFormat";
 
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import {
@@ -694,6 +695,13 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const updateComment = useAtomCommand(pullRequestEnvironment.updateComment, {
     reportFailure: false,
   });
+  const assignDefaultReviewers = useAtomCommand(pullRequestEnvironment.assignDefaultReviewers, {
+    reportFailure: false,
+  });
+  const canAssignDefaultReviewers = useAtomValue(
+    pullRequestEnvironment.assignDefaultReviewers.permissionAtom(environmentId),
+  );
+  const [assigningDefaultReviewers, setAssigningDefaultReviewers] = useState(false);
   const canUpdate = useAtomValue(pullRequestEnvironment.update.permissionAtom(environmentId));
   const canEditDescription = canUpdate && canEditPullRequestChangeRequest(detail);
   // The editor keeps the body it opened from, so a failed save cannot reset what was typed.
@@ -988,6 +996,41 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     );
   };
 
+  const handleAssignDefaultReviewers = async () => {
+    if (assigningDefaultReviewers || !canAssignDefaultReviewers) return;
+    setAssigningDefaultReviewers(true);
+    const result = await assignDefaultReviewers({ environmentId, input: reference });
+    setAssigningDefaultReviewers(false);
+    if (result._tag === "Failure") {
+      toastManager.add({ type: "error", title: t("Could not add default reviewers") });
+      return;
+    }
+    if (result.value.assigned.length > 0) {
+      toastManager.add({
+        type: "success",
+        title: t("Added default reviewers: {reviewers}", {
+          reviewers: result.value.assigned.join(", "),
+        }),
+      });
+      onRefresh();
+    } else if (result.value.skippedReason === "no-default-reviewers") {
+      toastManager.add({
+        type: "info",
+        title: t("No default reviewers configured for this repository"),
+      });
+    } else {
+      onRefresh();
+    }
+  };
+
+  const defaultReviewersHint = detail.defaultReviewers;
+  const hasSubmittedReview =
+    detail.reviewDecision === "approved" || detail.reviewDecision === "changes-requested";
+  const showAutoAssignHint =
+    reviewerEntries.length === 0 &&
+    !hasSubmittedReview &&
+    defaultReviewersHint?.autoAssignPending === true;
+
   return (
     <div
       ref={(node) => {
@@ -1005,8 +1048,24 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       <section className="px-4 pt-2.5 pb-1">
         <div className="space-y-2">
           <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={t("Reviewers")}>
-            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-              {reviewerEntries.length === 0 && !detail.reviewDecision ? (
+            <span className="flex w-full min-w-0 flex-wrap items-center gap-1.5">
+              {showAutoAssignHint ? (
+                defaultReviewersHint.reviewers.length > 0 ? (
+                  <SharedTooltipTrigger
+                    render={<span className="text-muted-foreground" />}
+                    label={defaultReviewersHint.reviewers.join(", ")}
+                    side="bottom"
+                  >
+                    {t("Auto-assign after checks pass ({count})", {
+                      count: defaultReviewersHint.reviewers.length,
+                    })}
+                  </SharedTooltipTrigger>
+                ) : (
+                  <span className="text-muted-foreground">
+                    {t("Auto-assign after checks pass")}
+                  </span>
+                )
+              ) : reviewerEntries.length === 0 && !detail.reviewDecision ? (
                 <span className="text-muted-foreground">{t("None")}</span>
               ) : reviewerEntries.length > 0 ? (
                 <span
@@ -1134,6 +1193,21 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                     removable={detail.capabilities.reviewers.remove !== false}
                   />
                 )
+              ) : null}
+              {showAutoAssignHint &&
+              canAssignDefaultReviewers &&
+              detail.state === "open" &&
+              detail.viewerPermissions.requestReviewers ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="-mr-2 ml-auto shrink-0"
+                  disabled={assigningDefaultReviewers}
+                  onClick={() => void handleAssignDefaultReviewers()}
+                >
+                  {assigningDefaultReviewers ? <Spinner /> : null}
+                  {t("Add default reviewers now")}
+                </Button>
               ) : null}
             </span>
           </PullRequestMetaRow>

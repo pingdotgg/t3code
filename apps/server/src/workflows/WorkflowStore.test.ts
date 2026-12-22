@@ -21,9 +21,9 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/137_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/141_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/142_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/152_WorkflowRunResultPreviews.ts";
-import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/185_WorkflowRunsByWorkflowIndex.ts";
-import WorkflowExpiryIndexesMigration from "../persistence/Migrations/186_WorkflowExpiryIndexes.ts";
-import WorkflowRunsParentWaitIndexMigration from "../persistence/Migrations/189_WorkflowRunsParentWaitIndex.ts";
+import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/186_WorkflowRunsByWorkflowIndex.ts";
+import WorkflowExpiryIndexesMigration from "../persistence/Migrations/187_WorkflowExpiryIndexes.ts";
+import WorkflowRunsParentWaitIndexMigration from "../persistence/Migrations/190_WorkflowRunsParentWaitIndex.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 

@@ -149,7 +149,7 @@ it.effect("recovers MCM auth via shared Meituan OIDC TokenExchange when mcm refr
         }),
     });
     const oidc = Layer.succeed(MeituanOidcService, {
-      readStatus: Effect.succeed({ authenticated: true, modifiedAt: null }),
+      readStatus: Effect.succeed({ authenticated: true, modifiedAt: null, mis: null }),
       refreshRootSession: Effect.succeed(true),
       tokenExchange: (audience) => {
         expect(audience).toBe(MEITUAN_OIDC_AUDIENCE_MCM);

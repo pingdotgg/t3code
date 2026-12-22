@@ -838,7 +838,7 @@ it.effect(
       const closedByThread = new Map<string, Deferred.Deferred<void>>();
 
       const oidcLayer = Layer.succeed(MeituanOidcService, {
-        readStatus: Effect.succeed({ authenticated: false, modifiedAt: null }),
+        readStatus: Effect.succeed({ authenticated: false, modifiedAt: null, mis: null }),
         refreshRootSession: Effect.succeed(false),
         tokenExchange: () => Effect.succeed(null),
         invalidateAudience: () => Effect.void,
@@ -941,4 +941,69 @@ it.effect(
         yield* login.mutate({ action: "cancel", threadId: third!.threadId }, "session-b");
       }).pipe(Effect.provide(MeituanOidcLogin.layer.pipe(Layer.provide(depsLayer))));
     }).pipe(Effect.scoped),
+);
+
+it.effect("readStatus extracts MIS from stored AT_ and JWT tokens", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-oidc-mis-" });
+    const storagePath = path.join(dir, "product_test.json");
+    const encodedUser = Buffer.from("12345,zhangsan,dept", "utf8").toString("base64");
+    const atToken = `AT_header**part1**part2**${encodedUser}`;
+    yield* fs.writeFileString(
+      storagePath,
+      JSON.stringify({ access_token: atToken, modified_at: 1_700_000_000_000 }),
+    );
+    const oidc = yield* makeMeituanOidcService({ storagePath });
+    expect(yield* oidc.readStatus).toEqual({
+      authenticated: true,
+      modifiedAt: 1_700_000_000_000,
+      mis: "zhangsan",
+    });
+
+    const jwtPayload = Buffer.from(JSON.stringify({ sub: "lisi" }), "utf8").toString("base64url");
+    const jwtToken = `eyJhbGciOiJub25lIn0.${jwtPayload}.signature123`;
+    yield* fs.writeFileString(
+      storagePath,
+      JSON.stringify({
+        access_token: "opaque-token",
+        id_token: jwtToken,
+        modified_at: 1_700_000_000_123,
+      }),
+    );
+    expect(yield* oidc.readStatus).toEqual({
+      authenticated: true,
+      modifiedAt: 1_700_000_000_123,
+      mis: "lisi",
+    });
+
+    const numericSubPayload = Buffer.from(JSON.stringify({ sub: "1048576" }), "utf8").toString(
+      "base64url",
+    );
+    yield* fs.writeFileString(
+      storagePath,
+      JSON.stringify({
+        access_token: "opaque-token",
+        id_token: `eyJhbGciOiJub25lIn0.${numericSubPayload}.signature123`,
+        modified_at: 1_700_000_000_456,
+      }),
+    );
+    expect(yield* oidc.readStatus).toEqual({
+      authenticated: true,
+      modifiedAt: 1_700_000_000_456,
+      mis: null,
+    });
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        FetchHttpClient.layer,
+        ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer)),
+        ServerSettings.ServerSettingsService.layerTest(),
+      ),
+    ),
+  ),
 );

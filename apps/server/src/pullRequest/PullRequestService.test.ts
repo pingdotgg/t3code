@@ -19,7 +19,12 @@ import type {
   RepositoryOrigin,
 } from "@t3tools/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { ProjectId, PullRequestOperationError, PullRequestSummary } from "@t3tools/contracts";
+import {
+  ProjectId,
+  PullRequestOperationError,
+  PullRequestSummary,
+  WorkspaceRootId,
+} from "@t3tools/contracts";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
@@ -7869,5 +7874,130 @@ it.effect(
         assert.isAbove(resolveIdentitySpans, 0);
         assert.strictEqual(resolveCounts.get("/unrelated"), unrelatedBeforeSweep + 1);
       }).pipe(Effect.provideService(Tracer.Tracer, tracer));
+    }),
+);
+
+it.effect(
+  "discovers and deduplicates repositories from workspaceConfig.roots and resolves GitLab default reviewer IDs",
+  () =>
+    Effect.gen(function* () {
+      const gitlab = SourceControlProviderKind.make("gitlab");
+      const identityOf = (repository: string) =>
+        project({
+          id: "x",
+          title: "x",
+          workspaceRoot: "/x",
+          repository,
+          provider: "gitlab",
+        }).repositoryIdentity!;
+      const identities: Record<string, ReturnType<typeof identityOf>> = {
+        "/multi/api": identityOf("team/api"),
+        "/multi/web": identityOf("team/web"),
+      };
+      const requestedPayloads: Array<
+        ReadonlyArray<{ readonly id: string; readonly kind: string }>
+      > = [];
+
+      const service = yield* makeService({
+        projects: [
+          {
+            ...project({ id: "p1", title: "multi", workspaceRoot: "/multi" }),
+            trackedFolders: [{ name: "api", path: "/multi/api", discovered: true }],
+            workspaceConfig: {
+              version: 1,
+              primaryRootId: WorkspaceRootId.make("root-api"),
+              roots: [
+                {
+                  id: WorkspaceRootId.make("root-api"),
+                  alias: "api",
+                  sourcePath: "/multi/api",
+                  description: "",
+                  defaultSelected: true,
+                  accessIntent: "write",
+                },
+                {
+                  id: WorkspaceRootId.make("root-web"),
+                  alias: "web",
+                  sourcePath: "/multi/web",
+                  description: "",
+                  defaultSelected: true,
+                  accessIntent: "write",
+                },
+              ],
+            },
+          },
+        ],
+        providers: [
+          fakePullRequestProvider(gitlab, {
+            capabilities: {
+              ...fakePullRequestProvider(gitlab).capabilities,
+              reviewers: FULL_REVIEWERS,
+            },
+            getViewer: () => Effect.succeed("octocat"),
+            getChangeRequest: () =>
+              Effect.succeed({
+                ...hostedChangeRequest("Body"),
+                headSha: "sha-gl-1",
+                checks: [{ name: "pipeline", status: "success", description: null, url: null }],
+              }),
+            listReviewerCandidates: ({ query }) =>
+              Effect.succeed({
+                candidates:
+                  query === "alice"
+                    ? [
+                        {
+                          id: "42",
+                          kind: "user" as const,
+                          login: "alice",
+                          name: "Alice",
+                          avatarUrl: null,
+                          isRequested: false,
+                        },
+                      ]
+                    : [],
+                truncated: false,
+              }),
+            setReviewerRequest: (input) =>
+              Effect.sync(() => {
+                requestedPayloads.push(input.reviewers);
+              }),
+          }),
+        ],
+        resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
+      });
+
+      const listed = yield* service.listRepositoryReviewers({ provider: gitlab });
+      assert.deepStrictEqual(
+        listed.entries.map((entry) => entry.repository),
+        ["team/api", "team/web"],
+      );
+
+      yield* service.updateRepositoryReviewers({
+        provider: gitlab,
+        host: "gitlab.com",
+        repository: "team/web",
+        manualReviewers: ["alice"],
+      });
+
+      const ref = {
+        projectId: "p1" as ProjectId,
+        host: "gitlab.com",
+        repository: "team/web",
+        number: 1,
+      };
+      const assigned = yield* service.assignDefaultReviewers(ref);
+      assert.deepStrictEqual(assigned, { assigned: ["alice"] });
+      assert.deepStrictEqual(requestedPayloads, [[{ id: "42", kind: "user" }]]);
+
+      // Unknown GitLab username fails explicitly instead of pretending assignment succeeded.
+      yield* service.updateRepositoryReviewers({
+        provider: gitlab,
+        host: "gitlab.com",
+        repository: "team/web",
+        manualReviewers: ["ghost"],
+      });
+      const failed = yield* service.assignDefaultReviewers(ref).pipe(Effect.result);
+      assert.strictEqual(failed._tag, "Failure");
+      assert.strictEqual(requestedPayloads.length, 1);
     }),
 );

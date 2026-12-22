@@ -204,6 +204,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadPullRequestWatch: Schema.optionalKey(Schema.Boolean),
   /** Server supports arming a pull request watch that merges when checks pass and settles the thread. */
   threadPullRequestAutoMerge: Schema.optionalKey(Schema.Boolean),
+  pullRequestDefaultReviewers: Schema.optionalKey(Schema.Boolean),
   pullRequestStackActions: Schema.optionalKey(Schema.Boolean),
   serverSelfUpdate: Schema.optionalKey(ServerSelfUpdateCapability),
   /** Server answers server.getNpmRelease using its configured npm registry. */

@@ -182,6 +182,7 @@ interface HarnessOptions {
     input: PullRequestRef,
   ) => Effect.Effect<PullRequestStack | null, PullRequestOperationError>;
   readonly onSync?: (command: SyncCommand) => Effect.Effect<unknown>;
+  readonly maybeAutoAssignDefaultReviewers?: PullRequestService.PullRequestService["Service"]["maybeAutoAssignDefaultReviewers"];
 }
 
 const seedThreads = Effect.fn("seedPullRequestSyncThreads")(function* (
@@ -315,6 +316,9 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
       summary,
       stack,
       invalidate: options.invalidate ?? (() => Effect.void),
+      ...(options.maybeAutoAssignDefaultReviewers === undefined
+        ? {}
+        : { maybeAutoAssignDefaultReviewers: options.maybeAutoAssignDefaultReviewers }),
       subscribeStateChanges: Effect.succeed(Stream.fromQueue(stateChanges)),
     }),
     gitManagerTestLayer(),
@@ -1430,6 +1434,43 @@ describe("PullRequestSyncReactor", () => {
           yield* sweepAgain(fixture, reactor);
           assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 1);
           assert.deepStrictEqual(yield* Ref.get(invalidated), []);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect(
+    "calls maybeAutoAssignDefaultReviewers with the fetched summary only for open pull requests",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const seen = yield* Ref.make<
+          ReadonlyArray<{
+            readonly number: number;
+            readonly checksState: string | null | undefined;
+          }>
+        >([]);
+        const fixture = yield* makeHarness({
+          threads: [
+            makeThread("open-thread", { pullRequests: [makeLink(10, { state: "open" })] }),
+            makeThread("closed-thread", { pullRequests: [makeLink(11, { state: "open" })] }),
+          ],
+          summary: (input) =>
+            Effect.succeed(
+              makeSummary(input, {
+                state: input.number === 10 ? "open" : "closed",
+                checksState: "pending",
+              }),
+            ),
+          maybeAutoAssignDefaultReviewers: ({ reference, summary }) =>
+            Ref.update(seen, (items) => [
+              ...items,
+              { number: reference.number, checksState: summary?.checksState },
+            ]).pipe(Effect.as(false)),
+        });
+
+        yield* Effect.gen(function* () {
+          yield* startAndSweep(fixture);
+          assert.deepStrictEqual(yield* Ref.get(seen), [{ number: 10, checksState: "pending" }]);
         }).pipe(Effect.provide(fixture.layer));
       }),
   );

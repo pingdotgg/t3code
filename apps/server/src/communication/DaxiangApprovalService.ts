@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import { parseSemver } from "@t3tools/shared/semver";
-import { readMis } from "@t3tools/source-control-meituan/shared/definition";
+import { resolveMis } from "@t3tools/source-control-meituan/shared/definition";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -32,6 +32,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
+import { MeituanOidcService } from "../meituan/MeituanOidcService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
@@ -118,6 +119,7 @@ function cliError(reason: DaxiangApprovalError["reason"], detail: string) {
 
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsService.ServerSettingsService;
+  const meituanOidc = yield* MeituanOidcService;
   const executor = yield* Executor.DaxiangApprovalExecutor;
   const runner = yield* ProcessRunner.ProcessRunner;
   const launcher = yield* ExternalLauncher.ExternalLauncher;
@@ -272,7 +274,11 @@ const make = Effect.gen(function* () {
     target: ParsedApprovalTarget,
     detail: string,
   ) {
-    const mis = readMis(saved.sourceControlHosts.meituan);
+    const oidcMis = yield* meituanOidc.readStatus.pipe(
+      Effect.map((snapshot) => snapshot.mis),
+      Effect.orElseSucceed(() => null),
+    );
+    const mis = resolveMis(saved.sourceControlHosts.meituan, oidcMis);
     if (!saved.daxiang.clientId.trim() || !saved.daxiang.clientSecret || !mis) {
       return "not_configured" as const;
     }

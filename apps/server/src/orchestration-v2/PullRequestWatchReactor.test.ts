@@ -2007,4 +2007,72 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.equal(landed.thread.pullRequests?.[0]?.autoMergeOutcome?.status, "merged");
     }),
   );
+
+  it.effect("invokes maybeAutoAssignDefaultReviewers when sweeping an open watched PR", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pr-watch-auto-assign-reviewers");
+      const projectId = ProjectId.make("pr-watch-auto-assign-project");
+      yield* seedProject({
+        projectId,
+        title: "Watch auto assign",
+        workspaceRoot: "/workspace/watch-auto-assign",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-auto-assign-create"),
+        threadId,
+        projectId,
+        title: "Watch auto assign",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-auto-assign-watch"),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 91,
+        watching: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/91", source: "agent" },
+      });
+
+      const autoAssignCalls: Array<number> = [];
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: () =>
+                Effect.succeed({
+                  ...watchedPullRequestDetail({
+                    projectId,
+                    number: 91,
+                    at: "2026-10-02T12:00:00.000Z",
+                  }),
+                  checks: [{ name: "ci", status: "success", description: null, url: null }],
+                }),
+              maybeAutoAssignDefaultReviewers: ({ reference }) =>
+                Effect.sync(() => {
+                  if (reference.number === 91) autoAssignCalls.push(reference.number);
+                  return true;
+                }),
+            }),
+          ),
+        ),
+      );
+
+      yield* reactor.sweep;
+      assert.deepEqual(autoAssignCalls, [91]);
+    }),
+  );
 });

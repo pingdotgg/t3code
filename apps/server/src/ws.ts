@@ -4839,6 +4839,16 @@ const layerWsRpc = (
             withPullRequestViewer(input, pullRequests.reviewerCandidates(input)),
           [WS_METHODS.pullRequestsRequestReviewers]: (input) =>
             withPullRequestViewer(input, pullRequests.requestReviewers(input)),
+          [WS_METHODS.pullRequestsAssignDefaultReviewers]: (input) =>
+            withPullRequestViewer(input, pullRequests.assignDefaultReviewers(input)),
+          [WS_METHODS.sourceControlRepositoryReviewersList]: (input) =>
+            pullRequests.listRepositoryReviewers(input),
+          [WS_METHODS.sourceControlRepositoryReviewersSync]: (input) =>
+            pullRequests.syncRepositoryReviewers(input),
+          [WS_METHODS.sourceControlRepositoryReviewersUpdate]: (input) =>
+            pullRequests.updateRepositoryReviewers(input),
+          [WS_METHODS.sourceControlRepositoryReviewersDelete]: (input) =>
+            pullRequests.deleteRepositoryReviewers(input),
           [WS_METHODS.pullRequestsLabelCandidates]: (input) =>
             withPullRequestViewer(input, pullRequests.labelCandidates(input)),
           [WS_METHODS.pullRequestsSetLabels]: (input) =>

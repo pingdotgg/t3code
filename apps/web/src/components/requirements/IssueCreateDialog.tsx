@@ -10,7 +10,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
-import { readMeituanCodeMis } from "@t3tools/client-runtime/source-control-clients";
+import { resolveMeituanCodeMis } from "@t3tools/client-runtime/source-control-clients";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -163,12 +163,19 @@ export function IssueCreateDialog({
     environmentId,
     (settings) => settings.sourceControlHosts.meituan,
   );
-  const savedMis =
-    meituanHostSettings && typeof meituanHostSettings === "object"
-      ? readMeituanCodeMis(meituanHostSettings)
-      : "";
   const defaultDevEndDate = defaultMeituanDevEndDate();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const oidcQuery = useEnvironmentQuery(
+    meituanEnabled && config?.environment?.capabilities?.meituanOidcAuth === true
+      ? serverEnvironment.meituanOidc({ environmentId, input: {} })
+      : null,
+  );
+  const savedMis = resolveMeituanCodeMis(
+    meituanHostSettings && typeof meituanHostSettings === "object"
+      ? meituanHostSettings
+      : undefined,
+    oidcQuery.data?.mis,
+  );
   const canGenerateDraft = useAtomValue(
     serverEnvironment.generateWorkItemDraft.permissionAtom(environmentId),
   );

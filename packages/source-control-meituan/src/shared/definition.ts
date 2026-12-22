@@ -73,6 +73,14 @@ export function readMis(fields: Readonly<Record<string, unknown>> | undefined): 
   return /^[a-zA-Z][a-zA-Z0-9._-]{0,63}$/u.test(mis) ? mis : "";
 }
 
+/** Manual MIS setting takes priority; otherwise fall back to the OIDC-detected MIS. */
+export function resolveMis(
+  fields: Readonly<Record<string, unknown>> | undefined,
+  oidcMis?: string | null,
+): string {
+  return readMis(fields) || (oidcMis ? readMis({ mis: oidcMis }) : "");
+}
+
 export const definition = defineSourceControl({
   kind: KIND,
   label: "Meituan Code",

@@ -751,8 +751,12 @@ const UpdatePullRequestTool = Tool.make("pull_request_update", {
     requestReviewers: Schema.optional(
       UpdateNames.annotate({ description: "Logins, or org/team for a team." }),
     ),
+    assignDefaultReviewers: Schema.optional(Schema.Boolean),
   }),
-  success: Schema.Struct(PullRequestIdentity),
+  success: Schema.Struct({
+    ...PullRequestIdentity,
+    assignedDefaultReviewers: Schema.optional(Schema.Array(Schema.String)),
+  }),
   failure: PullRequestToolError,
   dependencies: forgeDependencies,
 })

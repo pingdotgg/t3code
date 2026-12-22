@@ -35,6 +35,7 @@ import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../src/orchestration-v2/TurnItemPositionStore.ts";
 import * as MeituanExternalStatusCache from "../src/persistence/MeituanExternalStatusCache.ts";
 import * as PullRequestFilesViewed from "../src/persistence/PullRequestFilesViewed.ts";
+import * as SourceControlRepositoryReviewers from "../src/persistence/SourceControlRepositoryReviewers.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ProjectEnrichmentService from "../src/project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../src/project/ProjectFaviconResolver.ts";
@@ -293,6 +294,7 @@ export function makePullRequestServiceHarness(
             PullRequestFilesViewed.PullRequestFilesViewedRepository,
             input.filesViewedStore,
           ),
+      SourceControlRepositoryReviewers.layer.pipe(Layer.provide(layerDatabase)),
     ).pipe(Layer.provideMerge(NodeCrypto.layer));
 
     const layerAll = PullRequestService.layer.pipe(Layer.provideMerge(layerDeps));
@@ -343,6 +345,9 @@ export function makePullRequestServiceHarness(
             ...(project.trackedFolders === undefined
               ? {}
               : { trackedFolders: project.trackedFolders }),
+            ...(project.workspaceConfig === undefined
+              ? {}
+              : { workspaceConfig: project.workspaceConfig }),
             createdAt: project.createdAt,
             updatedAt: project.updatedAt,
           },

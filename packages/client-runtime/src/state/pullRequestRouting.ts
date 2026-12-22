@@ -61,6 +61,7 @@ const writes = new Set<string>([
   WS_METHODS.pullRequestsSetReaction,
   WS_METHODS.pullRequestsSetThreadResolution,
   WS_METHODS.pullRequestsRequestReviewers,
+  WS_METHODS.pullRequestsAssignDefaultReviewers,
   WS_METHODS.pullRequestsSetLabels,
 ]);
 const isRef = Schema.is(PullRequestRef);

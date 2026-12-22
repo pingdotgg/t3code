@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 
@@ -11,6 +12,7 @@ export type MeituanOidcAuthState = typeof MeituanOidcAuthState.Type;
 export const MeituanOidcStatus = Schema.Struct({
   status: MeituanOidcAuthState,
   modifiedAt: Schema.NullOr(Schema.Number),
+  mis: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   error: Schema.NullOr(Schema.String),
 });
 export type MeituanOidcStatus = typeof MeituanOidcStatus.Type;

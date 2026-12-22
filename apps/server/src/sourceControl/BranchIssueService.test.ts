@@ -4,6 +4,7 @@ import {
   GitCommandError,
   SourceControlProviderKind,
   SourceControlProviderError,
+  type BranchIssue,
   type BranchIssueDetail,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -31,6 +32,7 @@ function setup(
   options: {
     failUrl?: string;
     remote?: boolean;
+    remoteList?: boolean;
     failUnlink?: boolean;
     provider?: "github" | "meituan";
     published?: boolean;
@@ -49,12 +51,15 @@ function setup(
   const config = new Map<string, string>();
   const writes: string[] = [];
   const operations: string[] = [];
+  const remoteIssues = new Map<string, BranchIssue>();
   const capability: NonNullable<Provider.SourceControlProvider["Service"]["issues"]> = {
     ...(options.issueListStalled
       ? { list: () => Effect.never }
-      : options.published === false && !options.remotePublished
-        ? { list: () => Effect.die("Unpublished branches must not query remote issues") }
-        : {}),
+      : options.remoteList
+        ? { list: () => Effect.sync(() => [...remoteIssues.values()]) }
+        : options.published === false && !options.remotePublished
+          ? { list: () => Effect.die("Unpublished branches must not query remote issues") }
+          : {}),
     read: ({ cwd, issue }) => {
       options.onRead?.(issue.url);
       if (options.issueReadStalled) return Effect.never;
@@ -83,6 +88,18 @@ function setup(
                 )
               : Effect.sync(() => {
                   writes.push(issue.url);
+                  if (options.remoteList) {
+                    if (action === "associate") {
+                      remoteIssues.set(issue.url, {
+                        ...issue,
+                        title: detail.title,
+                        state: detail.state,
+                        association: "remote",
+                      });
+                    } else {
+                      remoteIssues.delete(issue.url);
+                    }
+                  }
                 }),
         }
       : {}),
@@ -506,6 +523,33 @@ describe("branch issue associations", () => {
         yield* TestClock.adjust("61 seconds");
         expect(yield* service.list(target)).toMatchObject({ published: false, issues: [] });
         expect(fixture.operations).toEqual(["BranchIssueService.fetchRefspecs"]);
+      }).pipe(Effect.provide(fixture.layer));
+    },
+  );
+
+  it.effect(
+    "skips redundant issue detail reads and git config writes for remote-backed providers",
+    () => {
+      let reads = 0;
+      const url = "https://mep.sankuai.com/app/ones/space/123/workItem/requirement/detail/456";
+      const fixture = setup({
+        remote: true,
+        remoteList: true,
+        provider: "meituan",
+        onRead: () => {
+          reads++;
+        },
+      });
+      return Effect.gen(function* () {
+        const service = yield* Service.BranchIssueService;
+        yield* service.update({ ...target, action: "associate", urls: [url] });
+        expect(reads).toBe(0);
+        expect(fixture.writes).toEqual([url]);
+        expect(fixture.config.size).toBe(0);
+        expect((yield* service.list(target)).issues.map((issue) => issue.url)).toEqual([url]);
+
+        yield* service.update({ ...target, action: "disassociate", urls: [url] });
+        expect((yield* service.list(target)).issues).toEqual([]);
       }).pipe(Effect.provide(fixture.layer));
     },
   );

@@ -1713,6 +1713,38 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
   return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
 }
 
+const MIN_PULL_REQUEST_REVIEWER_SYNC_INTERVAL_HOURS = 1;
+const MAX_PULL_REQUEST_REVIEWER_SYNC_INTERVAL_HOURS = 168;
+const DEFAULT_PULL_REQUEST_REVIEWER_SYNC_INTERVAL_HOURS = 24;
+
+export const PullRequestReviewersSettings = Schema.Struct({
+  autoSync: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  autoSyncIntervalHours: Schema.Int.check(
+    Schema.isBetween({
+      minimum: MIN_PULL_REQUEST_REVIEWER_SYNC_INTERVAL_HOURS,
+      maximum: MAX_PULL_REQUEST_REVIEWER_SYNC_INTERVAL_HOURS,
+    }),
+  ).pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PULL_REQUEST_REVIEWER_SYNC_INTERVAL_HOURS)),
+  ),
+  autoAssignOnChecksPass: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+});
+export type PullRequestReviewersSettings = typeof PullRequestReviewersSettings.Type;
+
+export const PullRequestReviewersSettingsPatch = Schema.Struct({
+  autoSync: Schema.optionalKey(Schema.Boolean),
+  autoSyncIntervalHours: Schema.optionalKey(
+    Schema.Int.check(
+      Schema.isBetween({
+        minimum: MIN_PULL_REQUEST_REVIEWER_SYNC_INTERVAL_HOURS,
+        maximum: MAX_PULL_REQUEST_REVIEWER_SYNC_INTERVAL_HOURS,
+      }),
+    ),
+  ),
+  autoAssignOnChecksPass: Schema.optionalKey(Schema.Boolean),
+});
+export type PullRequestReviewersSettingsPatch = typeof PullRequestReviewersSettingsPatch.Type;
+
 export const ServerSettings = Schema.Struct({
   subagentDelegationMode: SubagentDelegationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SUBAGENT_DELEGATION_MODE)),
@@ -2034,6 +2066,9 @@ export const ServerSettings = Schema.Struct({
 
   pullRequestMergeMethod: Schema.NullOr(PullRequestMergeMethod).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  pullRequestReviewers: PullRequestReviewersSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
   ),
 
   // Schema.Unknown preserves unknown-driver configs across versions; see providerInstance.ts.
@@ -2895,6 +2930,7 @@ export const ServerSettingsPatch = Schema.Struct({
   reviewGuideModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   reviewGuideInstructions: Schema.optionalKey(TrimmedString),
   pullRequestMergeMethod: Schema.optionalKey(Schema.NullOr(PullRequestMergeMethod)),
+  pullRequestReviewers: Schema.optionalKey(PullRequestReviewersSettingsPatch),
   observability: Schema.optionalKey(
     Schema.Struct({
       otlpTracesUrl: Schema.optionalKey(TrimmedString),

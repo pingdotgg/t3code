@@ -369,7 +369,7 @@ describe("runMigrations", () => {
   it.effect("seeks the provider thread that owns a native id, past malformed payloads", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 191 });
+      yield* runMigrations({ toMigrationInclusive: 192 });
       yield* sql`
         INSERT INTO orchestration_v2_projection_provider_threads
           (provider_thread_id, thread_id, provider, status, updated_at, payload_json, driver, provider_instance_id)

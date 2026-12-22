@@ -4,17 +4,15 @@ import {
   type EnvironmentId,
   type SourceControlProviderDiscoveryItem,
 } from "@t3tools/contracts";
-import { readMeituanCodeMis as readMis } from "@t3tools/client-runtime/source-control-clients";
+import * as Option from "effect/Option";
 import { useEffect, useEffectEvent, useState } from "react";
-import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
-import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
+import { MeituanDefaultReviewersSection } from "./MeituanDefaultReviewersSection";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 export function MeituanCodeAuthorizationObserver(props: {
   readonly environmentId: EnvironmentId;
@@ -46,53 +44,26 @@ export function MeituanCodeAuthorizationObserver(props: {
 
 export function MeituanCodeSettings(props: {
   readonly environmentId: EnvironmentId;
+  readonly enabled: boolean;
+  readonly reviewersSupported: boolean;
   readonly item?: SourceControlProviderDiscoveryItem;
   readonly onChanged: () => void;
 }) {
   const t = useUiTranslation();
-  const saved = useEnvironmentSettings(
-    props.environmentId,
-    (settings) => settings.sourceControlHosts.meituan,
-  );
-  const savedMis = readMis(saved);
-  const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const value = draft ?? savedMis;
-  const mis = readMis({ mis: value });
-  const dirty = value.trim() !== savedMis;
   const pending = props.item?.authorization?.status === "pending";
   const authenticated = props.item?.auth.status === "authenticated";
-  const canSave = useAtomValue(
-    serverEnvironment.updateSettings.permissionAtom(props.environmentId),
-  );
+  const accountLogin = props.item ? Option.getOrUndefined(props.item.auth.account) : undefined;
   const canSignIn = useAtomValue(
     sourceControlEnvironment.startSignIn.permissionAtom(props.environmentId),
   );
-  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const start = useAtomCommand(sourceControlEnvironment.startSignIn, { reportFailure: false });
   const cancel = useAtomCommand(sourceControlEnvironment.cancelSignIn, { reportFailure: false });
   const errorMessage = error ?? (authenticated ? null : props.item?.authorization?.detail);
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    const result = await update({
-      environmentId: props.environmentId,
-      input: {
-        patch: {
-          sourceControlHosts: {
-            meituan: { mis },
-          },
-        },
-      },
-    });
-    setBusy(false);
-    if (result._tag === "Success") {
-      setDraft(null);
-      props.onChanged();
-    } else setError(t("Could not save authentication settings. Try again."));
-  };
+
   const request = async () => {
+    if (!props.enabled || !canSignIn || busy) return;
     setBusy(true);
     setError(null);
     const result = await (pending ? cancel : start)({
@@ -104,86 +75,62 @@ export function MeituanCodeSettings(props: {
       },
     });
     setBusy(false);
-    if (result._tag !== "Success")
+    if (result._tag !== "Success") {
       setError(t("Could not start authorization. Rescan the server and try again."));
+    }
     props.onChanged();
   };
+
   return (
-    <form
-      className="grid gap-3"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (dirty && (mis || !value.trim())) void save();
-      }}
-    >
-      <div className="grid gap-1.5 sm:max-w-sm">
-        <Label htmlFor={`meituan-mis-${props.environmentId}`}>{t("MIS ID")}</Label>
-        <Input
-          id={`meituan-mis-${props.environmentId}`}
-          size="sm"
-          autoComplete="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          maxLength={64}
-          placeholder={t("Enter your MIS ID")}
-          value={value}
-          disabled={!canSave || busy || pending}
-          onChange={(event) => setDraft(event.target.value)}
-          aria-invalid={Boolean(value.trim() && !mis)}
-          aria-describedby={`meituan-mis-hint-${props.environmentId}`}
-        />
-        <p id={`meituan-mis-hint-${props.environmentId}`} className="text-xs text-muted-foreground">
-          {t(
-            value.trim() && !mis
-              ? "Use letters, numbers, dots, underscores or hyphens, starting with a letter."
-              : "MIS ID for DaXiang approval reminders. Not used for sign-in.",
-          )}
-        </p>
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p role="status" className="text-xs text-muted-foreground">
-          {t(
-            pending
-              ? "Signing in…"
-              : authenticated
-                ? "Authenticated"
-                : props.item?.auth.status === "unauthenticated"
-                  ? "Not authenticated"
-                  : "Status unknown",
-          )}
-        </p>
-        <div className="flex shrink-0 gap-2">
-          {!authenticated || pending ? (
+    <div className="grid gap-6">
+      <SettingsSection title={t("Meituan Code")}>
+        <SettingsRow
+          title={t("Authentication")}
+          description={
+            <>
+              <span role="status" className="block wrap-anywhere">
+                {pending
+                  ? t("Signing in… · Complete browser SSO on the server.")
+                  : authenticated
+                    ? accountLogin
+                      ? `${t("Authenticated")} · ${accountLogin}`
+                      : t("Authenticated")
+                    : props.item?.auth.status === "unauthenticated"
+                      ? t("Not authenticated · Browser SSO opens on the server.")
+                      : t("Status unknown")}
+              </span>
+              {errorMessage ? (
+                <span role="alert" className="mt-1 block text-xs text-destructive">
+                  {t(errorMessage)}
+                </span>
+              ) : null}
+            </>
+          }
+          control={
             <Button
               type="button"
               size="xs"
-              variant="outline"
-              disabled={!canSignIn || busy || (!pending && props.item?.status !== "available")}
+              variant={pending || authenticated ? "outline" : "default"}
+              disabled={
+                !props.enabled ||
+                !canSignIn ||
+                busy ||
+                (!pending && props.item?.status !== "available")
+              }
               onClick={() => void request()}
             >
               {busy ? <Spinner /> : null}
-              {t(pending ? "Cancel sign-in" : "Sign in")}
+              {t(pending ? "Cancel sign-in" : authenticated ? "Re-authorize" : "Sign in")}
             </Button>
-          ) : null}
-          <Button
-            type="submit"
-            size="xs"
-            disabled={!canSave || busy || pending || !dirty || Boolean(value.trim() && !mis)}
-          >
-            {t("Save")}
-          </Button>
-        </div>
-      </div>
-      {!authenticated || pending ? (
-        <p className="text-xs text-muted-foreground">
-          {t("Browser SSO opens on the server. Complete sign-in on that computer.")}
-        </p>
+          }
+        />
+      </SettingsSection>
+      {props.reviewersSupported ? (
+        <MeituanDefaultReviewersSection
+          environmentId={props.environmentId}
+          enabled={props.enabled}
+        />
       ) : null}
-      {errorMessage ? (
-        <p role="alert" className="text-xs text-destructive">
-          {t(errorMessage)}
-        </p>
-      ) : null}
-    </form>
+    </div>
   );
 }

@@ -300,6 +300,7 @@ export const make = Effect.gen(function* () {
       projectConfigurationImport: true,
       threadPullRequestWatch: true,
       threadPullRequestAutoMerge: true,
+      pullRequestDefaultReviewers: true,
       pullRequestStackActions: true,
       threadPullRequestLinking: true,
       serverResolvedCommandContext: true,
