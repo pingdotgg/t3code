@@ -1000,6 +1000,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val root = activity.findViewById<View>(android.R.id.content) ?: return@post
       activeSnackbar?.dismiss()
       val snackbar = Snackbar.make(root, message, Snackbar.LENGTH_LONG)
+      // Material ellipsizes after two lines; iOS wraps, and a git result's subject sits under its title.
+      snackbar.view
+        .findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
+        ?.maxLines = Int.MAX_VALUE
       if (actionTitle.isNotEmpty()) {
         snackbar.setAction(actionTitle) { onAction.callAndForget() }
       }
