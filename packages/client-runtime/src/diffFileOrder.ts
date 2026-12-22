@@ -4,6 +4,7 @@ import { classifyChangedFile } from "@t3tools/shared/changedFileKind";
 
 interface OrderableDiffFile {
   readonly hunks?: ReadonlyArray<{
+    readonly collapsedBefore?: number;
     readonly additionLineIndex: number;
     readonly deletionLineIndex: number;
   }>;
@@ -66,6 +67,9 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
 const JSDOC_DECLARATION = /^[ \t]*\*[ \t]+(?:import|export)\b[ \t]*[{*"'\w]/gm;
 const MODULE_CANDIDATE = /\b(?:(?:import|from)\s*(?=["'/])|(?:import|require)\s*(?=[(/]))/g;
 
+// Git can omit the beginning of a template literal.
+const TEMPLATE_END = /^(?:[^`=;({]*\n)?[ \t]*\w*`[ \t]*(?:;|\r?\n)/;
+
 function isTrivia(type: string) {
   return type === "WhiteSpace" || type === "LineTerminatorSequence" || type.endsWith("Comment");
 }
@@ -92,10 +96,11 @@ function maskTypeParameter(head: string) {
   return head;
 }
 
-function* moduleSpecifiers(hunk: string, path: string) {
+function* moduleSpecifiers(hunk: string, path: string, partial: boolean) {
   // Most hunks have no imports, and in large ones they usually end near the top.
   if (!hunk.includes("from") && !hunk.includes("import") && !hunk.includes("require")) return;
-  const source = hunk.replace(JSDOC_DECLARATION, "//$&");
+  const text = partial && TEMPLATE_END.test(hunk) ? "`" + hunk : hunk;
+  const source = text.replace(JSDOC_DECLARATION, "//$&");
   let lastCandidate = -1;
   for (const match of source.matchAll(MODULE_CANDIDATE)) lastCandidate = match.index;
   if (lastCandidate < 0) return;
@@ -160,8 +165,8 @@ function importedPaths(
   byModuleName: ReadonlyMap<string, string>,
 ): ReadonlySet<string> {
   const imported = new Set<string>();
-  const scan = (hunk: string) => {
-    for (const spec of moduleSpecifiers(hunk, path)) {
+  const scan = (hunk: string, partial: boolean) => {
+    for (const spec of moduleSpecifiers(hunk, path, partial)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = spec.path.replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
@@ -201,12 +206,15 @@ function importedPaths(
     hunkStart: "additionLineIndex" | "deletionLineIndex",
   ) => {
     let start = 0;
-    for (const end of [...(file.hunks?.map((hunk) => hunk[hunkStart]) ?? []), lines.length]) {
+    let partial = false;
+    for (const hunk of [...(file.hunks ?? []), undefined]) {
+      const end = hunk?.[hunkStart] ?? lines.length;
       if (end > start) {
         const separator = lines[start]?.endsWith("\n") ? "" : "\n";
-        scan(lines.slice(start, end).join(separator));
+        scan(lines.slice(start, end).join(separator), partial);
       }
       start = end;
+      partial = (hunk?.collapsedBefore ?? 0) > 0;
     }
   };
   for (const file of files) {
