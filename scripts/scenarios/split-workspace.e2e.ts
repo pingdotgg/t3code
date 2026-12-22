@@ -286,6 +286,7 @@ test(
     await expect(panels).toHaveCount(4);
     await expect(firstEditor).toBeVisible();
     await expect(secondEditor).toBeVisible();
+    await expect(draft.getByRole("textbox")).toBeFocused();
     const closeActivePanel = () =>
       draft.getByRole("button", "Close panel", { exact: true }).click();
     await closeActivePanel();
@@ -302,6 +303,7 @@ test(
     await placementDialog.getByRole("button", "Open new panel", { exact: true }).click();
     await expect(panels).toHaveCount(4);
     await expect(firstEditor).toBeVisible();
+    await expect(draft.getByRole("textbox")).toBeFocused();
     const rememberedDraftId = await draft.getAttribute("data-split-pane");
     await firstEditor.click();
     await draft.getByRole("textbox", "Message First panel", { exact: true }).waitFor();
@@ -330,7 +332,23 @@ test(
     await t3.open(first);
     await firstEditor.press(newThreadShortcut);
     await expect(placementDialog).toBeVisible();
-    await placementDialog.getByRole("button", "Cancel", { exact: true }).click();
+    await placementDialog.getByRole("button", "Use active panel", { exact: true }).click();
     await expect(panels).toHaveCount(3);
+    await browser.waitForURL(/\/draft\//);
+    const draftPaneId = await draft.getAttribute("data-split-pane");
+    const draftComposer = browser
+      .locator(`[data-split-pane="${draftPaneId}"]`)
+      .getByRole("textbox", "Message New thread", { exact: true });
+    await expect(draftComposer).toBeFocused();
+
+    await browser.keyboard.down("Shift");
+    await newThreadButton.click();
+    await browser.keyboard.up("Shift");
+    await expect(placementDialog).toBeVisible();
+    await placementDialog.getByRole("button", "Use active panel", { exact: true }).click();
+    await expect(placementDialog).toHaveCount(0);
+    await expect(draftComposer).toBeFocused();
+    await browser.keyboard.type("Ready to chat");
+    await expect(draftComposer).toContainText("Ready to chat");
   },
 );

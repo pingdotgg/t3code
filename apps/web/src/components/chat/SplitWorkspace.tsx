@@ -609,20 +609,24 @@ function SplitNewThreadDialog(props: {
 }) {
   const gt = useGT();
   const [remember, setRemember] = useState(false);
-  const choose = (destination: "new-panel" | "active-panel") => {
+  const [open, setOpen] = useState(true);
+  const destination = useRef<"new-panel" | "active-panel" | "cancel">("cancel");
+  const choose = (choice: "new-panel" | "active-panel") => {
+    destination.current = choice;
     if (remember) {
-      rememberSplitNewThreadPlacement(destination);
+      rememberSplitNewThreadPlacement(choice);
     }
-    props.onChoose(destination);
+    setOpen(false);
   };
   return (
     <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) props.onChoose("cancel");
+      open={open}
+      onOpenChange={setOpen}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen) props.onChoose(destination.current);
       }}
     >
-      <DialogPopup>
+      <DialogPopup finalFocus={() => destination.current === "cancel"}>
         <DialogHeader>
           <DialogTitle>
             <T>Where should the new thread open?</T>
