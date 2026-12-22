@@ -1,5 +1,5 @@
 import type { VcsRef } from "@t3tools/contracts";
-import { foldRefSearchText } from "@t3tools/shared/git";
+import { refSearchMatches } from "@t3tools/shared/git";
 
 export interface BaseRefChoice {
   readonly id: string;
@@ -19,14 +19,22 @@ export function buildBaseRefChoices(
   localRefs: ReadonlyArray<VcsRef>,
   remoteRefs: ReadonlyArray<VcsRef>,
 ): ReadonlyArray<BaseRefChoice> {
-  const unusedRemoteRefs = new Set(remoteRefs);
+  const remotesByBranchName = new Map<string, Array<VcsRef>>();
+  for (const remote of remoteRefs) {
+    const branchName = remoteBranchName(remote);
+    const remotes = remotesByBranchName.get(branchName);
+    if (remotes) remotes.push(remote);
+    else remotesByBranchName.set(branchName, [remote]);
+  }
+
+  const pairedRemoteRefs = new Set<VcsRef>();
   const pairedChoices = localRefs.map((local) => {
-    const matches = remoteRefs.filter(
-      (remote) => unusedRemoteRefs.has(remote) && remoteBranchName(remote) === local.name,
+    const matches = (remotesByBranchName.get(local.name) ?? []).filter(
+      (remote) => !pairedRemoteRefs.has(remote),
     );
     const remote =
       matches.find((candidate) => candidate.remoteName === "origin") ?? matches[0] ?? null;
-    if (remote) unusedRemoteRefs.delete(remote);
+    if (remote) pairedRemoteRefs.add(remote);
     return {
       id: `local:${local.name}`,
       label: local.name,
@@ -36,7 +44,7 @@ export function buildBaseRefChoices(
   });
 
   const remoteOnlyChoices = remoteRefs
-    .filter((remote) => unusedRemoteRefs.has(remote))
+    .filter((remote) => !pairedRemoteRefs.has(remote))
     .map((remote) => ({
       id: `remote:${remote.name}`,
       label: remote.name,
@@ -51,12 +59,12 @@ export function filterBaseRefChoices(
   choices: ReadonlyArray<BaseRefChoice>,
   query: string,
 ): ReadonlyArray<BaseRefChoice> {
-  const normalizedQuery = foldRefSearchText(query.trim());
+  const normalizedQuery = query.trim();
   if (normalizedQuery.length === 0) return choices;
   return choices.filter(
     (choice) =>
-      foldRefSearchText(choice.label).includes(normalizedQuery) ||
-      (choice.local !== null && foldRefSearchText(choice.local.name).includes(normalizedQuery)) ||
-      (choice.remote !== null && foldRefSearchText(choice.remote.name).includes(normalizedQuery)),
+      refSearchMatches(choice.label, normalizedQuery) ||
+      (choice.local !== null && refSearchMatches(choice.local.name, normalizedQuery)) ||
+      (choice.remote !== null && refSearchMatches(choice.remote.name, normalizedQuery)),
   );
 }

@@ -22,8 +22,11 @@ export function mediaTime(value: string | undefined): number | undefined {
 
 const nptTime = /^(?:(?:\d+:)?[0-5]\d:[0-5]\d|\d+)(?:\.\d*)?$/;
 const ttmlContent = new Set(["ttml:tt", "ttml:body", "ttml:div", "ttml:p"]);
-const ttmlParameters = "{http://www.w3.org/ns/ttml#parameter}";
-const dfxpParameters = "{http://www.w3.org/2006/04/ttaf1#parameter}";
+const ttmlParameterNamespaces = [
+  "{http://www.w3.org/ns/ttml#parameter}",
+  "{http://www.w3.org/2006/04/ttaf1#parameter}",
+  "{http://www.w3.org/2006/10/ttaf1#parameter}",
+];
 
 export function mediaFragment(href: string) {
   const hash = href.indexOf("#");
@@ -63,7 +66,10 @@ function vttTime(seconds: number) {
 export function ttmlCaptions(root: XmlNode) {
   const attributes = root.children.find((node) => node.name === "ttml:tt")?.attrs;
   function parameter(name: string) {
-    return (attributes?.[ttmlParameters + name] ?? attributes?.[dfxpParameters + name])?.trim();
+    return ttmlParameterNamespaces
+      .map((namespace) => attributes?.[namespace + name])
+      .find((value) => value !== undefined)
+      ?.trim();
   }
   const rate = parameter("frameRate") ?? "30";
   const nominalFrameRate = /^\d+$/.test(rate) ? Number(rate) : NaN;
@@ -81,16 +87,16 @@ export function ttmlCaptions(root: XmlNode) {
 
   function captionTime(value: string | undefined) {
     const time = value?.trim() ?? "";
+    const clockMatch = /^(\d{2,}:[0-5]\d:[0-5]\d)(?::(\d{2,})(?:\.(\d+))?)?$/.exec(time);
+    if (timeBase !== "media" && !(continuousSmpte && clockMatch)) return;
     const tick = /^(\d+(?:\.\d+)?)t$/.exec(time);
     if (tick) {
       const seconds = Number.isFinite(tickRate) && tickRate > 0 ? Number(tick[1]) / tickRate : NaN;
       return Number.isFinite(seconds * 1000) ? seconds : undefined;
     }
     const offset = /^(\d+(?:\.\d+)?)f$/.exec(time);
-    const clockMatch = /^(\d{2,}:[0-5]\d:[0-5]\d)(?::(\d{2,})(?:\.(\d+))?)?$/.exec(time);
     const clock = continuousSmpte || clockMatch?.[2] !== undefined ? clockMatch : null;
     if (!offset && !clock) return mediaTime(value);
-    if (timeBase !== "media" && !(continuousSmpte && clock)) return;
     if (!Number.isFinite(frameRate) || frameRate <= 0) return;
 
     const frames = Number(clock?.[2] ?? offset?.[1] ?? 0);
@@ -127,17 +133,16 @@ export function ttmlCaptions(root: XmlNode) {
   function captionText(node: XmlNode): string {
     if (node.name === "ttml:br") return "\n";
     if (node.name === "#text") return node.text.replace(/\s+/g, " ");
+    if (node.name !== "ttml:p" && node.name !== "ttml:span") return "";
     return node.children.map(captionText).join("");
   }
   function visit(node: XmlNode, start: number, end: number): number {
-    const begin = start + (captionTime(node.attrs.begin) ?? 0);
-    const until = captionTime(node.attrs.end);
-    const duration = captionTime(node.attrs.dur);
-    const finish = Math.min(
-      end,
-      until === undefined ? Infinity : start + until,
-      duration === undefined ? Infinity : begin + duration,
+    const [offset, until, duration] = [node.attrs.begin, node.attrs.end, node.attrs.dur].map(
+      (value) => (value === undefined ? null : captionTime(value)),
     );
+    if (offset === undefined || until === undefined || duration === undefined) return start;
+    const begin = start + (offset ?? 0);
+    const finish = Math.min(end, start + (until ?? Infinity), begin + (duration ?? Infinity));
     if (begin >= finish || cues.length >= 4096) return Math.min(end, begin);
     if (node.name === "ttml:p") {
       const content = captionText(node)
@@ -161,7 +166,7 @@ export function ttmlCaptions(root: XmlNode) {
       const childEnd = visit(child, sequential ? childrenEnd : begin, finish);
       childrenEnd = Math.max(childrenEnd, childEnd);
     }
-    return until === undefined && duration === undefined ? childrenEnd : finish;
+    return until === null && duration === null ? childrenEnd : finish;
   }
   visit(root, 0, Infinity);
   return cues.length ? `WEBVTT\n\n${cues.join("\n\n")}\n` : "";
