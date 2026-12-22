@@ -164,6 +164,16 @@ describe("document preview contents", () => {
     expect(scripts.pages[0]!.html).toBe(
       "<p data-rtf-whitespace><s>old</s> <s>on</s> off <s>dbl</s> plain x<sup>2</sup>+H<sub>2</sub><sup>+</sup>O <sub>scoped</sub> <sup><s>both</s></sup> reset</p>",
     );
+    // Word starts each paragraph of a text box with \pard, even in a table cell.
+    const cellTextBox = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\intbl Pears {\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt\pard\plain Box one.\par \pard\plain Box two.}}}\cell 5\cell\row}`,
+      ),
+    );
+    if (cellTextBox.type !== "document") throw new Error("Expected document");
+    expect(cellTextBox.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>Pears Box one. Box two.\t5\t<br></p>",
+    );
   });
 
   it("shows LibreOffice's Symbol and Wingdings list bullets, however the marker names its font", () => {
@@ -749,6 +759,17 @@ describe("document preview contents", () => {
     }
   });
 
+  it("leaves Impress slide comments out of the ODP slide", async () => {
+    // Impress saves a slide comment as officeooo:annotation and shows it only as a marker.
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:officeooo="http://openoffice.org/2009/office"><office:body><office:presentation><draw:page draw:name="page1"><draw:frame><draw:text-box><text:p>Slide text</text:p></draw:text-box></draw:frame><officeooo:annotation><dc:creator>Alice</dc:creator><dc:date>2026-12-01T10:00:00</dc:date><text:p>Fix this slide</text:p></officeooo:annotation></draw:page></office:presentation></office:body></office:document-content>`,
+    );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe("<p>Slide text</p>");
+  });
+
   it("keeps text formatting from the drawing style of an ODP shape", async () => {
     // Impress's Filled and Outlined drawing styles inherit bold text from its Shapes style.
     const ns =
@@ -785,6 +806,17 @@ describe("document preview contents", () => {
     const result = await openDocument(archive, "odp");
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe("<strong><p>Quarterly results</p></strong>");
+  });
+
+  it("leaves the code of an ODT script field out of the preview", async () => {
+    // Writer saves Insert > Field > Script with its code inline, and shows only a field mark, not the code.
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:script="urn:oasis:names:tc:opendocument:xmlns:script:1.0"><office:body><office:text><text:p>Total <text:script script:language="JavaScript">alert(1)</text:script>end.</text:p><text:p><text:script script:language="JavaScript">alert(2)</text:script></text:p><text:p>Below</text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe("<p>Total end.</p><p><br></p><p>Below</p>");
   });
 
   it("keeps the prefix and suffix of ODT list numbers, as in 1) and (i)", async () => {
@@ -1329,6 +1361,36 @@ describe("document preview contents", () => {
       { index: 1, title: "Case x=1 y=2" },
     ]);
     expect((await book.page(1)).title).toBe("1 2 3456 7 a+b");
+  });
+
+  it("keeps both MathML scripts of a number raised and lowered in EPUB chapter titles", async () => {
+    // Pandoc writes $\mathrm{SO}_4^{2-}$ and $x_1^2$ headings into nav.xhtml as <msubsup>.
+    const math = (body: string) =>
+      `<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics>${body}<annotation encoding="application/x-tex">tex</annotation></semantics></math>`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">Sulfate ${math('<msubsup><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">O</mi></mrow><mn>4</mn><mrow><mn>2</mn><mo>−</mo></mrow></msubsup>')}, ${math("<msubsup><mi>x</mi><mn>1</mn><mn>2</mn></msubsup>")} and ${math("<msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup>")}</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file(
+        "a.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One.</p></body></html>',
+      );
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "Sulfate SO₄²⁻, x₁² and xi2" }]);
   });
 
   it("leaves MathML annotations out of EPUB chapter titles", async () => {

@@ -1,3 +1,4 @@
+import { graphemeSegmenter } from "./graphemes.ts";
 import { parse, type ParseError } from "jsonc-parser";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -256,19 +257,10 @@ export function humanizeThemeName(raw: string): string {
     .join(" ");
 }
 
-let graphemeSegmenter: Intl.Segmenter | undefined;
-// Created on first use: only the web clients import this module, and Hermes lacks Intl.Segmenter.
-const themeNameGraphemes = (value: string) =>
-  // oxlint-disable-next-line t3code/no-hermes-unsupported-apis -- web-only subpath export
-  (graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" })).segment(value);
-
+// Empty when the first cluster alone is too long, so callers fall back to another name.
 export function truncateThemeName(value: string): string {
-  let end = 0;
-  for (const { index, segment } of themeNameGraphemes(value)) {
-    if (index + segment.length > 48) return value.slice(0, end);
-    end = index + segment.length;
-  }
-  return value;
+  if (value.length <= 48) return value;
+  return value.slice(0, graphemeSegmenter().segment(value).containing(48)!.index);
 }
 
 function resolveName(value: Record<string, unknown>, resolve: M): string {
@@ -591,7 +583,7 @@ export function pairVsCodeThemes(
 
 export function numberedThemeName(label: string, suffix: string): string {
   const suffixId = themeIdFromName(suffix);
-  const base = Array.from(themeNameGraphemes(label), ({ segment }) => segment);
+  const base = Array.from(graphemeSegmenter().segment(label), ({ segment }) => segment);
   while (base.length > 0) {
     const stem = base.join("").trimEnd();
     const name = `${stem}${suffix}`;
