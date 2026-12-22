@@ -135,7 +135,7 @@ final class HybridT3Platform: HybridT3PlatformSpec {
       // LZFSE data starts with "bvx", which no JSON does.
       let data = try Data(contentsOf: url)
       guard data.starts(with: "bvx".utf8) else { return try String(contentsOf: url, encoding: .utf8) }
-      return String(decoding: try (data as NSData).decompressed(using: .lzfse) as Data, as: UTF8.self)
+      return String(bytes: try (data as NSData).decompressed(using: .lzfse) as Data, encoding: .utf8)
     }
   }
 

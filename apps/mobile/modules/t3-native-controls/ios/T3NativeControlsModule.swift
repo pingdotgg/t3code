@@ -70,7 +70,7 @@ public final class T3NativeControlsModule: Module {
     }
 
     AsyncFunction("decompressText") { (data: Data) in
-      String(decoding: try (data as NSData).decompressed(using: .lzfse) as Data, as: UTF8.self)
+      String(bytes: try (data as NSData).decompressed(using: .lzfse) as Data, encoding: .utf8)
     }
 
     AsyncFunction("presentVideo") { (url: URL, title: String, sourceIdentifier: String, identifier: String, promise: Promise) in

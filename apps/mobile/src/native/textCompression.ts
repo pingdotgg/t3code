@@ -1,5 +1,5 @@
 interface NativeTextCompression {
-  decompressText(data: Uint8Array): Promise<string>;
+  decompressText(data: Uint8Array): Promise<string | null>;
 }
 
 // Imported lazily: loading `expo` at module scope breaks Node tests that import the cache.
