@@ -121,19 +121,26 @@ describe("linked issue summaries", () => {
             const registry = story.atomRegistry;
             const read = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
               AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
-            const target = (key: string, environmentId = host.environmentId) => ({
-              environmentId,
-              input: { projectId: ProjectId.make("p"), tracker: linear, scope: "ENG", key },
+            const ref = (key: string) => ({
+              projectId: ProjectId.make("p"),
+              tracker: linear,
+              scope: "ENG",
+              key,
             });
             const badges = Array.from({ length: 157 }, (_, i) =>
-              issues.linked(target(`ENG-${i + 1}`), capabilities, "sidebar"),
+              issues.linked(host.environmentId, ref(`ENG-${i + 1}`), capabilities, "sidebar"),
             );
             for (const badge of badges) yield* AtomRegistry.mount(registry, badge);
             for (const badge of badges) expect((yield* read(badge))?.state.category).toBe("open");
             expect(reads.sort((a, b) => a - b)).toEqual([29, 64, 64]);
 
             const badge = badges[0]!;
-            const row = issues.linked(target("ENG-1"), capabilities, "sidebar-tooltip");
+            const row = issues.linked(
+              host.environmentId,
+              ref("ENG-1"),
+              capabilities,
+              "sidebar-tooltip",
+            );
             yield* AtomRegistry.mount(registry, row);
             expect((yield* read(row))?.commentCount).toBe(7);
             expect(reads).toHaveLength(3);
@@ -147,7 +154,7 @@ describe("linked issue summaries", () => {
 
             yield* issues.setState.run(registry, {
               environmentId: host.environmentId,
-              input: { ...target("ENG-1").input, state: "Done" },
+              input: { ...ref("ENG-1"), state: "Done" },
             });
             for (const atom of [badge, row])
               expect((yield* read(atom))?.state.category).toBe("closed");
@@ -157,7 +164,7 @@ describe("linked issue summaries", () => {
             expect((yield* read(badge))?.state.category).toBe("closed");
 
             // A badge can outlive a reconnect to a server without Linear summaries.
-            const stale = issues.linked(target("ENG-1", legacy.environmentId), capabilities);
+            const stale = issues.linked(legacy.environmentId, ref("ENG-1"), capabilities);
             expect((yield* read(stale))?.commentCount).toBe(9);
           }),
         ),

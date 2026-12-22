@@ -8,7 +8,6 @@ import {
 } from "@t3tools/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
-import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, IssueState, ThreadIssueLink } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
@@ -38,7 +37,7 @@ export function useLinkedIssueDetail(
   const capabilities = useLinkedIssueCapabilities(environmentId, link !== undefined);
   return useEnvironmentQueryData(
     link && capabilities
-      ? issueEnvironment.linked({ environmentId, input: link }, capabilities, mountScope)
+      ? issueEnvironment.linked(environmentId, link, capabilities, mountScope)
       : null,
   );
 }
@@ -52,24 +51,7 @@ export function useSidebarLinkedIssueState(
   const capabilities = useLinkedIssueCapabilities(environmentId, Boolean(links?.length));
   const aggregate =
     links?.length && capabilities
-      ? Atom.make((get): IssueState | null => {
-          const states = links.map(
-            (link) =>
-              selectEnvironmentQueryData(
-                get(
-                  issueEnvironment.linked({ environmentId, input: link }, capabilities, "sidebar"),
-                ),
-              )?.state,
-          );
-          const open = states.find((state) => state?.category === "open");
-          if (open !== undefined) return open;
-          if (states.includes(undefined)) return null;
-          return (
-            states.find((state) => state?.closeReason && state.closeReason !== "completed") ??
-            states[0] ??
-            null
-          );
-        })
+      ? issueEnvironment.sidebarState(environmentId, links, capabilities)
       : emptySidebarIssueState;
   return useAtomValue(aggregate);
 }

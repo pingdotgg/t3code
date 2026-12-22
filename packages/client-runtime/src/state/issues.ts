@@ -14,6 +14,7 @@ import {
   type IssueListEntry,
   type IssueListInput,
   type IssueRef,
+  type IssueState,
   type IssueSummary,
   type IssueCandidatesInput,
 } from "@t3tools/contracts";
@@ -33,6 +34,7 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
   isAwaitingAnswer,
+  selectEnvironmentQueryData,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
@@ -46,15 +48,11 @@ type IssueTarget = { readonly environmentId: EnvironmentId; readonly input: Issu
 
 const hasSummaries = (tracker: IssueRef["tracker"]) => tracker === "gitlab" || tracker === "linear";
 
-function supportsIssueSummaries(
-  capabilities: ExecutionEnvironmentCapabilities,
-  tracker: IssueRef["tracker"],
-) {
-  return (
-    (tracker === "gitlab" && capabilities.gitLabIssueSummaries === true) ||
-    (tracker === "linear" && capabilities.linearIssueSummaries === true)
-  );
-}
+/** The trackers whose linked issues this server reads in batches. */
+const summaryTrackers = (capabilities: ExecutionEnvironmentCapabilities): ReadonlyArray<string> => [
+  ...(capabilities.gitLabIssueSummaries ? ["gitlab"] : []),
+  ...(capabilities.linearIssueSummaries ? ["linear"] : []),
+];
 
 class IssueSummaryRequest extends Request.Class<
   {
@@ -284,6 +282,8 @@ export function createIssueCommentPager<E>(
   };
 }
 
+const SIDEBAR_PENDING_DETAILS = 4;
+
 type IssueListRefreshMode = "manual" | "background";
 
 /**
@@ -374,7 +374,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       const session = yield* currentSession();
       // Mounted badges can outlive a reconnect to a server without Linear summaries.
       const { capabilities } = (yield* session.initialConfig).environment;
-      if (!supportsIssueSummaries(capabilities, ref.tracker)) {
+      if (!summaryTrackers(capabilities).includes(ref.tracker)) {
         return ref.tracker === "linear" && capabilities.issues
           ? yield* requestInSession(session, WS_METHODS.issuesDetail, detailRef(ref))
           : null;
@@ -425,6 +425,39 @@ export function createIssueEnvironmentAtoms<R, E>(
         request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
       );
     }),
+  });
+  const queryForLink = (input: IssueRef, batched: ReadonlyArray<string>) =>
+    batched.includes(input.tracker) ? summary : detail;
+
+  const sidebarStates = Atom.family((key: string) => {
+    const [environmentId, refs, batched] = JSON.parse(key) as [EnvironmentId, IssueRef[], string[]];
+    const queries: Array<ReturnType<typeof summary | typeof detail>> = [];
+    return Atom.make((get): IssueState | null => {
+      let pending = 0;
+      let missing = false;
+      let first: IssueState | undefined;
+      let incomplete: IssueState | undefined;
+      // The first open link decides the badge. Stay subscribed through it so closing
+      // it resumes the scan. Only full details need a window: summaries already batch.
+      for (const [index, ref] of refs.entries()) {
+        const query = queryForLink(ref, batched);
+        queries[index] ??= query({ environmentId, input: ref }, "sidebar");
+        const result = get(queries[index]);
+        const state = selectEnvironmentQueryData(result)?.state;
+        if (state?.category === "open") return state;
+        if (state === undefined) {
+          missing = true;
+          if (query === detail && AsyncResult.isInitial(result)) {
+            pending++;
+            if (pending === SIDEBAR_PENDING_DETAILS) return null;
+          }
+        } else {
+          first ??= state;
+          if (state.closeReason && state.closeReason !== "completed") incomplete ??= state;
+        }
+      }
+      return missing ? null : (incomplete ?? first ?? null);
+    });
   });
   const detailRef = ({ projectId, tracker, host, scope, key }: IssueRef): IssueRef => ({
     projectId,
@@ -502,16 +535,24 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
     summary,
     detail,
-    linked(
-      target: IssueTarget,
+    linked: (
+      environmentId: EnvironmentId,
+      link: IssueRef,
       capabilities: ExecutionEnvironmentCapabilities,
       mountScope?: string,
-    ) {
-      const input = detailRef(target.input);
-      if (!supportsIssueSummaries(capabilities, input.tracker))
-        return detail({ ...target, input }, mountScope);
-      return summary({ ...target, input }, mountScope);
-    },
+    ) =>
+      queryForLink(link, summaryTrackers(capabilities))(
+        { environmentId, input: detailRef(link) },
+        mountScope,
+      ),
+    sidebarState: (
+      environmentId: EnvironmentId,
+      links: ReadonlyArray<IssueRef>,
+      capabilities: ExecutionEnvironmentCapabilities,
+    ) =>
+      sidebarStates(
+        JSON.stringify([environmentId, links.map(detailRef), summaryTrackers(capabilities)]),
+      ),
     /** Marks a detail atom so its next read skips the server's shared copy of the issue. */
     oweDetailRefresh: owe,
     /** Older comments past the cursor the detail handed over; the panel prepends what arrives. */
