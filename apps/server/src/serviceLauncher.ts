@@ -7,6 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeUtil from "node:util";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
@@ -419,15 +420,30 @@ function runCp(args: ReadonlyArray<string>, signal?: AbortSignal): Promise<boole
   });
 }
 
+async function copyFileAbortable(
+  source: string,
+  destination: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal === undefined) return NodeFSP.copyFile(source, destination);
+  signal.throwIfAborted();
+  await NodeStreamPromises.pipeline(
+    NodeFS.createReadStream(source),
+    NodeFS.createWriteStream(destination),
+    { signal },
+  );
+}
+
 // macOS fs.copyFile clone flags fall back to full copies.
 async function copyDatabaseFile(
   source: string,
   destination: string,
   signal?: AbortSignal,
-  fallback: (source: string, destination: string, signal?: AbortSignal) => Promise<void> = (
-    source,
-    destination,
-  ) => NodeFSP.copyFile(source, destination),
+  fallback: (
+    source: string,
+    destination: string,
+    signal?: AbortSignal,
+  ) => Promise<void> = copyFileAbortable,
 ): Promise<void> {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const platform = process.platform;
@@ -702,7 +718,7 @@ async function copyWithoutOpening(
   cpFlags: ReadonlyArray<string> = [],
 ): Promise<void> {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
-  if (process.platform === "win32") return NodeFSP.copyFile(source, destination);
+  if (process.platform === "win32") return copyFileAbortable(source, destination, signal);
   if (!(await runCp([...cpFlags, source, destination], signal))) {
     throw new Error(`cp ${[...cpFlags, source].join(" ")} failed.`);
   }
