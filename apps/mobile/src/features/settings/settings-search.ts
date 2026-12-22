@@ -126,6 +126,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg("queue", { $context: "settings search keyword" }),
     msg("steer", { $context: "settings search keyword" }),
     msg("while the agent is running", { $context: "settings search keyword" }),
+    msg("Opening threads"),
+    msg("Open threads at your last message"),
     msg("attachments", { $context: "settings search keyword" }),
     msg("resize image attachments", { $context: "settings search keyword" }),
     msg("image resizing", { $context: "settings search keyword" }),
