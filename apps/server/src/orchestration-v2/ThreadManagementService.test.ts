@@ -640,6 +640,36 @@ it.effect(
     }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect("waitForThread holds an unread promoted message when its question cursor changed", () =>
+  Effect.gen(function* () {
+    const { projectId, active, retry, requeue, endHost, endRetry, sawUnread } =
+      yield* waitForPromotedMessage();
+    yield* endHost;
+    yield* sawUnread;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    vi.mocked(orchestrator.hasUnreadSteer).mockRestore();
+    const hasUnreadSteer = orchestrator.hasUnreadSteer;
+    const checked = yield* Deferred.make<void>();
+    vi.spyOn(orchestrator, "hasUnreadSteer").mockImplementation((...args) =>
+      hasUnreadSteer(...args).pipe(Effect.tap(() => Deferred.succeed(checked, undefined))),
+    );
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const waiter = yield* threads
+      .waitForThread({
+        threadId: active.threadId,
+        projectId,
+        runId: RunId.make("original"),
+        questionCursor: "answered",
+        timeoutMs: 15_000,
+      })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(checked);
+    yield* requeue;
+    yield* endRetry;
+    expect(yield* Fiber.join(waiter)).toMatchObject({ timedOut: false, run: { id: retry.id } });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 it.effect("waitForThread sees a declined promoted message cancelled while its host runs", () =>
   Effect.gen(function* () {
     const { sink, now, waiter, retry, requeue } = yield* waitForPromotedMessage();

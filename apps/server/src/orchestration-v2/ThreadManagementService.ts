@@ -1364,7 +1364,7 @@ const make = Effect.gen(function* () {
           Queue.offerUnsafe(steerDeliveries, { runId: anchorRun.id, afterSequence });
         }
         if (unread || (yield* messageRunId(messageId)) !== anchorRun.id) {
-          return { run, settled: false };
+          return { run, held: true, settled: false };
         }
       }
       const owesOutput =
@@ -1374,6 +1374,7 @@ const make = Effect.gen(function* () {
         run.output === undefined;
       return {
         run,
+        held: false,
         settled:
           (terminal && !pending && !owesOutput) ||
           (input.untilStarted === true && run.status !== "queued"),
@@ -1511,7 +1512,7 @@ const make = Effect.gen(function* () {
         current.settled && untilDelegatedWorkSettled
           ? yield* delegatedWorkResult(current.run)
           : undefined;
-      if (input.questionCursor !== undefined) {
+      if (input.questionCursor !== undefined && !current.held) {
         const pendingQuestionRequestIds = yield* blockingQuestions(
           delegated?.runs ?? [current.run],
         );
