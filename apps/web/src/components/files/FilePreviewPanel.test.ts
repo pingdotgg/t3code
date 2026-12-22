@@ -1495,10 +1495,16 @@ describe("document preview contents", () => {
     expect(book.contents).toEqual([{ index: 0, title: "Sulfate SO₄²⁻, x₁² and xi2" }]);
   });
 
-  it("keeps the two numbers of a MathML binomial apart in EPUB chapter titles", async () => {
+  it("keeps MathML binomials and matrix rows and cells apart in EPUB chapter titles", async () => {
     // Pandoc writes $\binom{6}{3}$ as a fraction without a bar between stretchy brackets.
     const binomial =
       '<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">(</mo><mfrac linethickness="0"><mn>6</mn><mn>3</mn></mfrac><mo stretchy="true" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">\\binom{6}{3}</annotation></semantics></math>';
+    // Pandoc writes $\begin{pmatrix}1 & 23\\ 4 & 5\end{pmatrix}$ this way.
+    const matrix =
+      '<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">(</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>23</mn></mtd></mtr><mtr><mtd><mn>4</mn></mtd><mtd><mn>5</mn></mtd></mtr></mtable><mo stretchy="true" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">A</annotation></semantics></math>';
+    // Its $\begin{aligned}a &= b\\ c &= d\end{aligned}$ closes the gap before each equals sign.
+    const aligned =
+      '<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><mtable><mtr><mtd columnalign="right" style="text-align: right; padding-right: 0"><mi>a</mi></mtd><mtd columnalign="left" style="text-align: left; padding-left: 0"><mo>=</mo><mi>b</mi></mtd></mtr><mtr><mtd columnalign="right" style="text-align: right; padding-right: 0"><mi>c</mi></mtd><mtd columnalign="left" style="text-align: left; padding-left: 0"><mo>=</mo><mi>d</mi></mtd></mtr></mtable></math>';
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1514,7 +1520,7 @@ describe("document preview contents", () => {
       .file(
         "nav.xhtml",
         `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
-          <li><a href="a.xhtml">Choosing ${binomial}</a></li>
+          <li><a href="a.xhtml">Choosing ${binomial} from ${matrix} when ${aligned}</a></li>
         </ol></nav></body></html>`,
       )
       .file(
@@ -1522,7 +1528,9 @@ describe("document preview contents", () => {
         '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One.</p></body></html>',
       );
     const book = await openEpub(archive);
-    expect(book.contents).toEqual([{ index: 0, title: "Choosing (6 3)" }]);
+    expect(book.contents).toEqual([
+      { index: 0, title: "Choosing (6 3) from (1 23; 4 5) when a=b; c=d" },
+    ]);
   });
 
   it("ignores formatting whitespace inside MathML scripts in EPUB chapter titles", async () => {
