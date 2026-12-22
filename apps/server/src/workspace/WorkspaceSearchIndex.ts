@@ -418,7 +418,7 @@ function isPlainGrepFilterWord(word: string, wordCount: number): boolean {
   return !isGrepGlob(word) || word.includes("/") || /^(?:!|\*\.)/.test(word);
 }
 
-function foldCaseForFffLiteralQuery(query: string): string {
+function buildFffLiteralRegex(query: string, caseSensitive: boolean): string {
   const matches = [...query.matchAll(/\P{White_Space}+/gu)];
   const wordCount = matches.length;
   let result = "";
@@ -427,7 +427,8 @@ function foldCaseForFffLiteralQuery(query: string): string {
 
   const flushRun = (end: number) => {
     const raw = query.slice(runStart, end);
-    const encoded = foldCaseForLiteralSearch(raw).replace(/\p{White_Space}/gu, (character) => {
+    const literal = caseSensitive ? escapeRegExp(raw) : foldCaseForLiteralSearch(raw);
+    const encoded = escapeFffLineBreaks(literal).replace(/\p{White_Space}/gu, (character) => {
       const codePoint = character.codePointAt(0)!;
       return codePoint <= 0x7f
         ? `\\x${codePoint.toString(16).padStart(2, "0")}`
@@ -477,16 +478,32 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
   readonly regexMode: boolean;
 } {
   if (input.useRegex) {
-    const query = preserveRegexWhitespace(input.query);
+    const query = escapeFffLineBreaks(preserveRegexWhitespace(input.query));
     return {
       searchQuery: insertRegexFlags(query, input.caseSensitive ? "(?R)" : "(?Ri)"),
       regexMode: true,
     };
   }
-  if (input.caseSensitive) return { searchQuery: input.query, regexMode: false };
-  return foldsCase(input.query)
-    ? { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true }
-    : { searchQuery: input.query.toLowerCase(), regexMode: false };
+  if (
+    FFF_REWRITTEN_TEXT.test(input.query.trim()) ||
+    (!input.caseSensitive && foldsCase(input.query))
+  ) {
+    return { searchQuery: buildFffLiteralRegex(input.query, input.caseSensitive), regexMode: true };
+  }
+  return {
+    searchQuery: input.caseSensitive ? input.query : input.query.toLowerCase(),
+    regexMode: false,
+  };
+}
+
+// fff reads `\n` anywhere in a query as a line break and joins search words with one space, so
+// plain text holding either is searched as an escaped regex.
+const FFF_REWRITTEN_TEXT = /\\n|\s\s|[^\S ]/i;
+
+function escapeFffLineBreaks(regex: string): string {
+  return regex.replace(/\\(?:\\(?=n)|.)/gs, (escape, index: number) =>
+    escape === "\\\\" && regex[index + 2] === "n" ? "\\x5c" : escape,
+  );
 }
 
 // fff's plain search only folds ASCII, so accented letters need an explicit regex pattern.

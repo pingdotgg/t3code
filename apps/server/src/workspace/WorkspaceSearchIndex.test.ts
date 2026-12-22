@@ -627,6 +627,36 @@ it.live("finds plain whole-word phrase hits past the line preview", () =>
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("finds escapes, tabs and repeated spaces as typed", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-escapes-" });
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "notes.md"),
+      ['text.split("\\n")', "C:\\temp\\new", "key\tvalue", "col1  col2", "col1 col2"].join("\n"),
+    );
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const lines = (query: string, options: { useRegex?: boolean; caseSensitive?: boolean } = {}) =>
+      searchIndex
+        .searchContents({
+          query,
+          limit: 200,
+          caseSensitive: options.caseSensitive ?? false,
+          wholeWord: false,
+          useRegex: options.useRegex ?? false,
+        })
+        .pipe(Effect.map((result) => result.matches.map((match) => match.lineNumber)));
+
+    expect(yield* lines('split("\\n")')).toEqual([1]);
+    expect(yield* lines('split("\\n")', { caseSensitive: true })).toEqual([1]);
+    expect(yield* lines('split\\("\\\\n', { useRegex: true })).toEqual([1]);
+    expect(yield* lines("C:\\temp\\new")).toEqual([2]);
+    expect(yield* lines("key\tvalue")).toEqual([3]);
+    expect(yield* lines("col1  col2")).toEqual([4]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("finds non-ASCII capitals as typed with match case off", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
