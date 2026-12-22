@@ -9,6 +9,7 @@ import { isStudioProject, type EnvironmentId, type ThreadId } from "@t3tools/con
 import { FolderIcon } from "lucide-react";
 import { type Ref, memo, useImperativeHandle, useRef } from "react";
 
+import { openAddProjectToMachine } from "../components/AddProjectToMachineDialog";
 import {
   type BranchToolbarHandle,
   EMPTY_PREVIOUS_WORKTREE_SEED_ATOM,
@@ -27,9 +28,11 @@ import {
 import { BranchToolbarEnvironmentSelector } from "../components/BranchToolbarEnvironmentSelector";
 import { BranchToolbarEnvModeSelector } from "../components/BranchToolbarEnvModeSelector";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { useClaimedSidebarThreadKeys } from "../product/sidebarThreadClaims";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useProject, useThreadShell } from "../state/entities";
+import { useEnvironments } from "../state/environments";
 import { hasContextRowControls, resolveContextRowControls } from "./contextRowControls";
 import { CONTEXT_ROW_QUIET_CONTROLS_CLASS, CONTEXT_ROW_SEPARATOR_CLASS } from "./contextRowStyles";
 
@@ -57,6 +60,7 @@ export interface CueComposerContextRowProps {
   envMode: EnvMode;
   onEnvModeChange: (mode: EnvMode) => void;
   envLocked: boolean;
+  machineLocked?: boolean;
   activeThreadBranchOverride?: string | null;
   onActiveThreadBranchOverrideChange?: (branch: string | null) => void;
   startFromOrigin: boolean;
@@ -89,6 +93,7 @@ export const CueComposerContextRow = memo(function CueComposerContextRow({
   envMode,
   onEnvModeChange,
   envLocked,
+  machineLocked = envLocked,
   activeThreadBranchOverride,
   onActiveThreadBranchOverrideChange,
   startFromOrigin,
@@ -157,16 +162,23 @@ export const CueComposerContextRow = memo(function CueComposerContextRow({
     isSectionChat && !isScratch && activeProject?.workspaceRoot
       ? formatFolderLabel(activeProject.workspaceRoot)
       : "";
-  const showEnvironmentPicker = Boolean(
-    availableEnvironments && availableEnvironments.length > 1 && onEnvironmentChange,
-  );
+  const { environments } = useEnvironments();
+  const cloneTargets = useAddProjectTargets(activeProject, availableEnvironments);
+  const addTargets = machineLocked || serverThread !== null ? [] : cloneTargets;
+  const onAddToMachine = () => {
+    if (!activeProjectRef) return;
+    openAddProjectToMachine({ projectRef: activeProjectRef, targetEnvironmentId: null });
+  };
+  const hasMultipleEnvironments = (availableEnvironments?.length ?? 0) > 1 || addTargets.length > 0;
+  const showEnvironmentPicker =
+    !machineLocked && hasMultipleEnvironments && onEnvironmentChange !== undefined;
   const controls = resolveContextRowControls({
     isGitRepo: isSectionChat ? false : isGitRepo,
     isScratch,
     showEnvironmentIndicator: shouldShowEnvironmentIndicator({
       activeEnvironment:
         availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null,
-      canPickEnvironment: showEnvironmentPicker,
+      canPickEnvironment: hasMultipleEnvironments || environments.length > 1,
     }),
   });
   const showEnvironmentIndicator = controls.environment;
@@ -208,15 +220,16 @@ export const CueComposerContextRow = memo(function CueComposerContextRow({
     >
       <div className="flex min-w-0 flex-1 items-center overflow-hidden">
         <div className={CONTEXT_ROW_QUIET_CONTROLS_CLASS} data-context-row-workspace="">
-          {showEnvironmentIndicator && availableEnvironments ? (
+          {showEnvironmentIndicator && availableEnvironments && availableEnvironments.length > 0 ? (
             <>
               <BranchToolbarEnvironmentSelector
                 autoEnvironmentLabel={autoEnvironmentLabel}
                 onAutoEnvironment={onAutoEnvironment}
-                envLocked={envLocked}
+                envLocked={machineLocked}
                 environmentId={environmentId}
                 availableEnvironments={availableEnvironments}
-                {...(showEnvironmentPicker && onEnvironmentChange ? { onEnvironmentChange } : {})}
+                {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
+                {...(addTargets.length > 0 ? { onAddToMachine } : {})}
               />
               {showGitControls || showFolder ? <ContextRowSeparator /> : null}
             </>

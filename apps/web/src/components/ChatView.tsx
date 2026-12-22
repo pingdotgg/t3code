@@ -1610,7 +1610,8 @@ export default function ChatView(props: ChatViewProps) {
     ) ?? null;
   const showComposerEnvironmentIndicator = shouldShowEnvironmentIndicator({
     activeEnvironment: activeEnvironmentOption,
-    canPickEnvironment: hasMultipleEnvironments,
+    canPickEnvironment:
+      hasMultipleEnvironments || (showsCueComposerContextRow() && environments.length > 1),
   });
 
   const pullRequestLinking = usePullRequestLinking(environmentId);
@@ -4991,6 +4992,7 @@ export default function ChatView(props: ChatViewProps) {
                             envMode={envMode}
                             onEnvModeChange={onEnvModeChangeStable}
                             envLocked={workspaceLocked}
+                            machineLocked={machineLocked}
                             {...(canOverrideServerThreadEnvMode
                               ? {
                                   activeThreadBranchOverride: activeThreadBranch,
@@ -5004,7 +5006,7 @@ export default function ChatView(props: ChatViewProps) {
                               : {})}
                             onComposerFocusRequest={scheduleComposerFocusStable}
                             availableEnvironments={logicalProjectEnvironments}
-                            {...(hasMultipleEnvironments
+                            {...(canChangeEnvironment
                               ? { onEnvironmentChange: onEnvironmentChangeStable }
                               : {})}
                             autoEnvironmentLabel={autoEnvironmentLabel}

@@ -19,6 +19,20 @@ import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecording
 import { ToastProvider } from "../ui/toast";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 
+// Upstream's world enables prompt stash; Cue hides it.
+vi.mock(import("../../product/productFlags"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    isProductFeatureShown: (flag) => flag === "promptStash" || actual.isProductFeatureShown(flag),
+    withoutHiddenProductKeybindings: (bindings) =>
+      bindings.filter(
+        (binding) =>
+          binding.command === "composer.stash" || actual.isProductKeybindingShown(binding.command),
+      ) as unknown as typeof bindings,
+  };
+});
+
 vi.mock(import("../../lib/attachmentUploadQueue"), async (importOriginal) => ({
   ...(await importOriginal()),
   verifyStashedAttachmentUpload: async ({ attachmentId }: { attachmentId: string }) =>

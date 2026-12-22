@@ -20,7 +20,17 @@ describe("the row under the composer's controls", () => {
     expect(hasContextRowControls(environmentOnly)).toBe(true);
   });
 
-  it("has nothing to show without git on the only environment, or in the scratch folder", () => {
+  it("keeps the environment picker in the scratch folder while hiding git controls", () => {
+    expect(
+      resolveContextRowControls({
+        isGitRepo: true,
+        isScratch: true,
+        showEnvironmentIndicator: true,
+      }),
+    ).toEqual({ environment: true, git: false });
+  });
+
+  it("has nothing to show without git or an environment indicator", () => {
     expect(
       hasContextRowControls(
         resolveContextRowControls({
@@ -35,7 +45,7 @@ describe("the row under the composer's controls", () => {
         resolveContextRowControls({
           isGitRepo: true,
           isScratch: true,
-          showEnvironmentIndicator: true,
+          showEnvironmentIndicator: false,
         }),
       ),
     ).toBe(false);

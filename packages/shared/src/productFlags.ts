@@ -69,6 +69,8 @@ export interface ProductFlags {
    * them on in Settings, General, "Issues". The server and the agents' issue tools stay.
    */
   readonly issues: boolean;
+  /** Prompt stash: the global Stash tab on composers, its drawer, and the Mod+S shortcut. */
+  readonly promptStash: boolean;
 }
 
 export type ProductFlag = keyof ProductFlags;
@@ -92,6 +94,7 @@ export const UPSTREAM_PRODUCT_FLAGS: ProductFlags = Object.freeze({
   mobileApp: true,
   standaloneCli: true,
   issues: true,
+  promptStash: true,
 });
 
 export const CUE_PRODUCT_FLAGS: ProductFlags = Object.freeze({
@@ -113,6 +116,7 @@ export const CUE_PRODUCT_FLAGS: ProductFlags = Object.freeze({
   mobileApp: true,
   standaloneCli: false,
   issues: true,
+  promptStash: false,
 });
 
 /**
@@ -375,6 +379,12 @@ const HIDDEN_PIECES: Readonly<Record<ProductFlag, HiddenPieces>> = {
   issues: {
     capabilities: [],
     keybindingCommands: [],
+    settingsSearchIds: [],
+    rightPanelSurfaces: [],
+  },
+  promptStash: {
+    capabilities: [],
+    keybindingCommands: ["composer.stash"],
     settingsSearchIds: [],
     rightPanelSurfaces: [],
   },

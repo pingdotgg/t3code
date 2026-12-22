@@ -376,6 +376,7 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
 });
 
 it("a machine chip stashed in one thread restores with its machine in another", async () => {
+  if (!isProductFeatureShown("promptStash")) return;
   const other = threadWithHistory("thread-stash-restore", 1);
   const asking = threadWithQuestion("thread-stash-question", "Which file should change?");
   using _environment = installFakeEnvironment([other, asking]);
@@ -433,6 +434,7 @@ it("a machine chip stashed in one thread restores with its machine in another", 
 });
 
 it("a question that opens while a stashed file is checked keeps a machine stash", async () => {
+  if (!isProductFeatureShown("promptStash")) return;
   const thread = threadWithHistory("thread-stash-late-question", 1);
   const asking = threadWithQuestion("thread-stash-late-question", "Which file should change?");
   const [request] = asking.runtimeRequests ?? [];
@@ -887,6 +889,7 @@ it("retains each thread's diff selection when returning from another thread or S
   });
 });
 it("a stashed prompt ending in a file chip restores with the chip", async () => {
+  if (!isProductFeatureShown("promptStash")) return;
   using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,

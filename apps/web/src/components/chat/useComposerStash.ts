@@ -100,6 +100,7 @@ export interface QueuedMessageStashMove {
  * and the stash shortcut. Its state lives here so the composer body only wires it up.
  */
 export function useComposerStash(input: {
+  readonly enabled?: boolean;
   readonly environmentId: EnvironmentId;
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly composerDraftTarget: ChatComposerProps["composerDraftTarget"];
@@ -143,6 +144,7 @@ export function useComposerStash(input: {
 }) {
   const m = useMessages();
   const {
+    enabled = true,
     environmentId,
     linkedEnvironments,
     composerDraftTarget,
@@ -975,7 +977,7 @@ export function useComposerStash(input: {
   }));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the capture-phase stash shortcut with the command registry while the composer is mounted
   useEffect(() => {
-    if (hiddenThread) return;
+    if (!enabled || hiddenThread) return;
     return registerCommands(
       { "composer.stash": handleStashShortcut },
       {
@@ -986,7 +988,7 @@ export function useComposerStash(input: {
         when: (event) => isSideChatShortcutTarget(event.target) === embedded,
       },
     );
-  }, [embedded, hiddenThread, handleStashShortcut, readShortcutContext, view]);
+  }, [embedded, enabled, hiddenThread, handleStashShortcut, readShortcutContext, view]);
 
   return {
     stashQueue,

@@ -51,10 +51,13 @@ const state = vi.hoisted(() => ({
   serverThread: null as Record<string, unknown> | null,
   draftThread: null as Record<string, unknown> | null,
   projects: [] as Array<Record<string, unknown>>,
+  environments: [] as Array<{ environmentId: string }>,
+  addTargets: [] as Array<{ environmentId: string; label: string; machine: string }>,
   scratchRoot: "/scratch",
   updateMetadata: vi.fn(async (_input: unknown) => ({ _tag: "Success" })),
   retargetDraft: vi.fn(),
   setDraftThreadContext: vi.fn(),
+  openAddProjectToMachine: vi.fn(),
   branchSelector: vi.fn(),
   openBranchPicker: vi.fn(),
 }));
@@ -100,6 +103,15 @@ vi.mock("../composerDraftStore", () => {
 });
 vi.mock("../hooks/useScratchProject", () => ({
   useScratchProject: () => ({ scratchWorkspaceRootFor: () => state.scratchRoot }),
+}));
+vi.mock("../state/environments", () => ({
+  useEnvironments: () => ({ environments: state.environments }),
+}));
+vi.mock("../hooks/useAddProjectTargets", () => ({
+  useAddProjectTargets: () => state.addTargets,
+}));
+vi.mock("../components/AddProjectToMachineDialog", () => ({
+  openAddProjectToMachine: state.openAddProjectToMachine,
 }));
 vi.mock("../state/threads", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -219,9 +231,12 @@ beforeEach(() => {
   state.serverThread = null;
   state.draftThread = null;
   state.projects = [CUE, KV, RELAY, SCRATCH];
+  state.environments = [{ environmentId: ENV }];
+  state.addTargets = [];
   state.updateMetadata.mockClear();
   state.retargetDraft.mockClear();
   state.setDraftThreadContext.mockClear();
+  state.openAddProjectToMachine.mockClear();
   state.branchSelector.mockClear();
   state.openBranchPicker.mockClear();
   container = document.createElement("div");
@@ -337,6 +352,76 @@ describe("the row under the composer", () => {
     } finally {
       releaseClaim();
     }
+  });
+
+  it("shows the machine picker with Add to another machine on a single-machine project draft", async () => {
+    const vps = EnvironmentId.make("env-vps");
+    state.draftThread = { environmentId: ENV, projectId: CUE.id, worktreePath: null };
+    state.environments = [{ environmentId: ENV }, { environmentId: vps }];
+    state.addTargets = [{ environmentId: vps, label: "VPS", machine: "server" }];
+    await render(
+      <CueComposerContextRow
+        {...rowProps({
+          draftId: "draft-clone" as never,
+          availableEnvironments: [
+            {
+              environmentId: ENV,
+              projectId: CUE.id as never,
+              label: "Luke's MacBook Pro",
+              isPrimary: true,
+              machine: "laptop",
+            },
+          ],
+        })}
+      />,
+    );
+
+    const hostTrigger = container.querySelector('[aria-label="Run on"]')!;
+    expect(visibleText(hostTrigger)).toBe("Luke's MacBook Pro");
+    await click(hostTrigger);
+    await click(optionByText("Add to another machine")!);
+    expect(state.openAddProjectToMachine).toHaveBeenCalledWith({
+      projectRef: { environmentId: ENV, projectId: CUE.id },
+      targetEnvironmentId: null,
+    });
+  });
+
+  it("lets a scratch draft switch machines when multiple environments exist", async () => {
+    const vps = EnvironmentId.make("env-vps");
+    state.draftThread = { environmentId: ENV, projectId: SCRATCH.id, worktreePath: null };
+    state.environments = [{ environmentId: ENV }, { environmentId: vps }];
+    const onEnvironmentChange = vi.fn();
+    await render(
+      <CueComposerContextRow
+        {...rowProps({
+          draftId: "draft-scratch" as never,
+          isGitRepo: false,
+          onEnvironmentChange,
+          availableEnvironments: [
+            {
+              environmentId: ENV,
+              projectId: SCRATCH.id as never,
+              label: "Luke's MacBook Pro",
+              isPrimary: true,
+              machine: "laptop",
+            },
+            {
+              environmentId: vps,
+              projectId: null,
+              label: "VPS",
+              isPrimary: false,
+              machine: "server",
+            },
+          ],
+        })}
+      />,
+    );
+
+    expect(container.querySelector('[data-testid="branch-selector"]')).toBeNull();
+    const hostTrigger = container.querySelector('[aria-label="Run on"]')!;
+    await click(hostTrigger);
+    await click(optionByText("VPS")!);
+    expect(onEnvironmentChange).toHaveBeenCalledWith(vps);
   });
 });
 

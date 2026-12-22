@@ -95,4 +95,17 @@ describe("product flags", () => {
       expect(isProductRightPanelSurfaceShown(CUE_PRODUCT_FLAGS, label)).toBe(true);
     }
   });
+
+  it("hides prompt stash and its Mod+S shortcut in Cue while keeping it upstream", () => {
+    expect(UPSTREAM_PRODUCT_FLAGS.promptStash).toBe(true);
+    expect(CUE_PRODUCT_FLAGS.promptStash).toBe(false);
+    expect(isProductKeybindingCommandShown(UPSTREAM_PRODUCT_FLAGS, "composer.stash")).toBe(true);
+    expect(isProductKeybindingCommandShown(CUE_PRODUCT_FLAGS, "composer.stash")).toBe(false);
+    expect(
+      isProductSettingsSearchItemShown(UPSTREAM_PRODUCT_FLAGS, "keybinding-composer.stash"),
+    ).toBe(true);
+    expect(isProductSettingsSearchItemShown(CUE_PRODUCT_FLAGS, "keybinding-composer.stash")).toBe(
+      false,
+    );
+  });
 });
