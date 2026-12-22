@@ -48,16 +48,18 @@ function sliceWithEdits(
   start: number,
   end: number,
   edits: readonly MarkdownEdit[],
+  transform?: (part: string) => string,
 ): string {
-  if (edits.length === 0) return source.slice(start, end);
+  const map = transform ?? ((part: string) => part);
+  if (edits.length === 0) return map(source.slice(start, end));
   const parts: string[] = [];
   let offset = start;
   // AST traversal emits disjoint edits in source order.
   for (const edit of edits) {
-    parts.push(source.slice(offset, edit.start), edit.content);
+    parts.push(map(source.slice(offset, edit.start)), map(edit.content));
     offset = edit.end;
   }
-  parts.push(source.slice(offset, end));
+  parts.push(map(source.slice(offset, end)));
   return parts.join("");
 }
 
@@ -518,6 +520,52 @@ function prefixContainerLines(content: string, containerPrefix: string): string 
   return lines.join("");
 }
 
+function stripQuoteContinuationPrefixes(text: string, containerPrefix: string): string {
+  if (!containerPrefix.includes(">") || !/[\r\n]/.test(text)) return text;
+  const indents = containerPrefix
+    .split(">")
+    .slice(0, -1)
+    .map(
+      (segment, index) =>
+        (index > 0 && segment.startsWith(" ") ? segment.slice(1) : segment).length,
+    );
+  const lines = text.split(/(\r\n|\r|\n)/);
+  for (let lineIndex = 2; lineIndex < lines.length; lineIndex += 2) {
+    const line = lines[lineIndex]!;
+    let i = 0;
+    let col = 0;
+    let carryCols = 0;
+    for (const indent of indents) {
+      let j = i;
+      let nextCol = col;
+      let wsCols = carryCols;
+      while (j < line.length && (line[j] === " " || line[j] === "\t")) {
+        const step = line[j] === "\t" ? 4 - (nextCol % 4) : 1;
+        wsCols += step;
+        nextCol += step;
+        j += 1;
+      }
+      if (line[j] !== ">" || wsCols > indent + 3) break;
+      j += 1;
+      nextCol += 1;
+      carryCols = 0;
+      if (line[j] === " ") {
+        j += 1;
+        nextCol += 1;
+      } else if (line[j] === "\t") {
+        const tabWidth = 4 - (nextCol % 4);
+        carryCols = tabWidth - 1;
+        j += 1;
+        nextCol += tabWidth;
+      }
+      i = j;
+      col = nextCol;
+    }
+    if (i > 0) lines[lineIndex] = line.slice(i);
+  }
+  return lines.join("");
+}
+
 export function markdownWithHtml(markdown: string): string {
   if (!MAY_HOLD_HTML.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
@@ -571,7 +619,15 @@ export function markdownWithHtml(markdown: string): string {
       if (!openHeading) return;
       const bodyEdits = edits.splice(openHeading.editIndex);
       const body = headingBody(
-        sliceWithEdits(source, openHeading.bodyStart, closeStart, bodyEdits),
+        sliceWithEdits(
+          source,
+          openHeading.bodyStart,
+          closeStart,
+          bodyEdits,
+          quoteCount > 0
+            ? (part) => stripQuoteContinuationPrefixes(part, containerPrefix)
+            : undefined,
+        ),
       );
       const leadingBreak = openHeading.start > nodeStart ? blockBreak : "";
       const closingBreak = hasTrailing ? blockBreak : "";
