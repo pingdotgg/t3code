@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -15,6 +16,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as EnvironmentShells from "../src/state/environmentShells.ts";
+import { makeEnvironmentShellState } from "../src/state/environmentShells.ts";
+import * as EnvironmentThreads from "../src/state/environmentThreads.ts";
 import {
   v2Project,
   v2ShellSnapshot,
@@ -376,6 +379,54 @@ describe("Spec: Environment Shell Synchronization", () => {
       Shell.releaseConfig(relay, { awaitPhase: "connected" }),
       Shell.push(relay, Shell.synced()),
       Shell.expectLive(relay, { sequence: HTTP_SEQUENCE }),
+    );
+  });
+
+  it.effect("asks for first looks from the held rows once a connection is prepared", () => {
+    const capable = Shell.box("env-first-looks", {
+      capabilities: { repositoryIdentity: true, threadFirstLooks: true },
+    });
+    const older = Shell.box("env-no-first-looks");
+    const asked: Array<readonly [string, string]> = [];
+    const watch = (box: typeof capable) =>
+      Story.do(`sync the shell of ${box.environmentId} with threads`, (state) =>
+        Effect.gen(function* () {
+          const recorded = yield* Deferred.make<void>();
+          yield* state
+            .registry()
+            .run(box.environmentId, makeEnvironmentShellState())
+            .pipe(
+              Effect.provideService(EnvironmentThreads.EnvironmentThreads, {
+                saveFirstLooks: (environmentId: string, _prepared: unknown, updatedAfter: string) =>
+                  Effect.suspend(() => {
+                    asked.push([environmentId, updatedAfter]);
+                    return Deferred.succeed(recorded, undefined);
+                  }),
+              } as unknown as EnvironmentThreads.EnvironmentThreads["Service"]),
+              Effect.provide(state.runtimeContext()),
+            );
+          if (box === capable) yield* Deferred.await(recorded);
+        }),
+      );
+    return Story.make({
+      name: "shell-first-looks",
+      hosts: [older, capable],
+      seedStorage: (storage) => {
+        for (const box of [older, capable]) Shell.seedCache(storage, box, CACHED_SEQUENCE);
+      },
+    })(
+      Shell.setClock(NOW),
+      Shell.open(older),
+      Shell.open(capable),
+      watch(older),
+      watch(capable),
+      Story.do("only the server that offers them was asked", () =>
+        Effect.sync(() =>
+          expect(asked).toEqual([
+            [capable.environmentId, DateTime.formatIso(v2ThreadShell.updatedAt)],
+          ]),
+        ),
+      ),
     );
   });
 

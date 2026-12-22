@@ -116,13 +116,22 @@ describe("cooperative thread cache encoding", () => {
         const encode = makeStoredThreadSnapshotEncoder({ format });
         for (const record of [stored(projection), long]) {
           const raw = Option.getOrThrow(yield* encode(record));
-          expect(storedThreadIsOlderThan(raw, 8)).toBe(true);
-          expect(storedThreadIsOlderThan(raw, 7)).toBe(false);
+          expect(storedThreadIsOlderThan(raw, { snapshotSequence: 8 })).toBe(true);
+          expect(storedThreadIsOlderThan(raw, { snapshotSequence: 7 })).toBe(false);
         }
+        // The full page completes a first look of its own sequence, never a newer one.
+        const record = stored(projection);
+        const raw = Option.getOrThrow(
+          yield* encode({ ...record, snapshot: { ...record.snapshot, firstLook: true } }),
+        );
+        expect(storedThreadIsOlderThan(raw, { snapshotSequence: 7 })).toBe(true);
+        expect(storedThreadIsOlderThan(raw, { snapshotSequence: 6 })).toBe(false);
+        expect(storedThreadIsOlderThan(raw, { snapshotSequence: 7, firstLook: true })).toBe(false);
+        expect((yield* decodeStoredThreadSnapshot(raw)).snapshot.firstLook).toBe(true);
       }
-      expect(storedThreadIsOlderThan(undefined, 0)).toBe(true);
+      expect(storedThreadIsOlderThan(undefined, { snapshotSequence: 0 })).toBe(true);
       // A record whose sequence cannot be read is left for a reader to discard.
-      expect(storedThreadIsOlderThan("{}", 8)).toBe(false);
+      expect(storedThreadIsOlderThan("{}", { snapshotSequence: 8 })).toBe(false);
     }),
   );
 
