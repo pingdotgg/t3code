@@ -7,6 +7,7 @@ import { assert, it } from "@effect/vitest";
 import { ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -820,6 +821,50 @@ it.effect(
         status: "completed",
       });
     }),
+);
+
+it.effect("--wait follows the wake run of background work that ends within the first wait", () =>
+  Effect.gen(function* () {
+    const wakeRun = RunId.make("run-2");
+    // As the server records it: the work ends at 3 s, and the run it wakes exists from 3.2 s to 5 s.
+    const settledAt = (now: number) => (now < 3_000 ? 3_000 : now < 3_200 ? now : 5_000);
+    const call = ((tool: string, args: Record<string, unknown>) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        if (tool === "t3_thread_read") {
+          const own = { runId, ordinal: 1, status: "completed" };
+          const wake = {
+            runId: wakeRun,
+            ordinal: 2,
+            status: now < 5_000 ? "running" : "completed",
+          };
+          return {
+            thread: { pendingRequestCount: 0 },
+            recentRuns: now < 3_200 ? [own] : [own, wake],
+            items: [],
+            nextPosition: null,
+            hasMore: false,
+          };
+        }
+        const ended = { threadId, runId, status: "completed" };
+        if (args.untilDelegatedWorkSettled !== true) return { ...ended, timedOut: false };
+        const remaining = Math.max(0, settledAt(now) - now);
+        const timeoutMs = Number(args.timeoutMs);
+        yield* Effect.sleep(Math.min(remaining, timeoutMs));
+        if (remaining > timeoutMs) return { ...ended, timedOut: true };
+        const resultRun = { runId: now + remaining < 5_000 ? runId : wakeRun, status: "completed" };
+        return { ...ended, timedOut: false, resultRun };
+      })) as ThreadTools["call"];
+
+    const fiber = yield* Effect.forkChild(waitForRun({ call }, threadId, runId, true));
+    yield* TestClock.adjust("30 seconds");
+
+    assert.deepStrictEqual(yield* Fiber.join(fiber), {
+      type: "ended",
+      runId: wakeRun,
+      status: "completed",
+    });
+  }),
 );
 
 it.effect("--wait stops when the thread waits for an answer instead of polling forever", () =>
