@@ -9249,9 +9249,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               pinned !== undefined &&
               mcpServerNames !== undefined &&
               (pinned.backgroundCompaction !== asyncCompaction ||
+                (!pinned.hasT3Mcp && mcpSession !== undefined) ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
-              // Only a fresh load drops the removed server's override or changes async compaction.
+              // An app can wake Codex before T3 has registered its tools. An in-place resume
+              // keeps the original MCP configuration and async compaction setting.
               // Like withLoadedThread, resume with the thread's saved model and cwd.
               yield* unsubscribeNativeThread(threadId);
               loadedConfig.delete(threadId);

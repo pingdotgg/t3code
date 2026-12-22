@@ -5871,6 +5871,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
           },
         },
       });
+      yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
       const result = yield* harness.session.mcpApps!.readResource({
         providerThread: thread.currentProviderThread(),
         server: "weather",
@@ -5882,6 +5883,50 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       assert.ok(!Predicate.hasProperty(resumeReq?.params, "model"));
       const lastConfigRead = controller.requests().findLast((r) => r.method === "config/read");
       assert.deepEqual(lastConfigRead?.params, { cwd: "/weather-project", includeLayers: false });
+
+      // An app can wake the thread before the user's turn supplies the T3 tools.
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("test"),
+        threadId: thread.threadId,
+        providerSessionId: "weather-session",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: "weather",
+              transport: { type: "http", url: "https://example.com/mcp", headers: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "weather",
+        },
+      });
+      yield* thread.resume();
+      const beforeTurn = controller.requests().length;
+      yield* thread.turn("Check the weather.");
+      const reload = controller
+        .requests()
+        .slice(beforeTurn)
+        .filter(({ method }) => method === "thread/unsubscribe" || method === "thread/resume");
+      assert.deepEqual(
+        reload.map(({ method }) => method),
+        ["thread/unsubscribe", "thread/resume"],
+      );
+      const { config } = reload[1]!.params as { config: Record<string, unknown> };
+      assert.property(config, "mcp_servers.t3-code");
+      assert.property(config, "mcp_servers.t3-code-direct");
+      assert.property(config, "mcp_servers.weather");
+      yield* thread.turn("Check again.");
+      assert.lengthOf(
+        controller
+          .requests()
+          .slice(beforeTurn)
+          .filter(({ method }) => method === "thread/unsubscribe"),
+        1,
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
