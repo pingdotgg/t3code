@@ -1158,6 +1158,53 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("does not skip a Codex rollout over 4 GiB without a reason", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        const filePath = path.join(
+          codexHomePath,
+          "sessions",
+          "2026",
+          "08",
+          "24",
+          "rollout-large.jsonl",
+        );
+        yield* writeTranscript({
+          filePath,
+          contents: `${[
+            encodeTranscriptRecord({
+              type: "session_meta",
+              payload: { id: "codex-large", cwd: workspace },
+            }),
+            encodeTranscriptRecord({
+              type: "event_msg",
+              timestamp: "2026-08-24T10:00:00.000Z",
+              payload: { type: "user_message", message: "Large prompt" },
+            }),
+          ].join("\n")}\n`,
+          mtimeMs: nowMs,
+        });
+        // Sparse, so the size is real without writing 4 GiB.
+        yield* fileSystem.truncate(filePath, 4 * 1024 ** 3 + 1);
+        yield* fileSystem.utimes(filePath, nowMs / 1000, nowMs / 1000);
+
+        const outcomes = yield* runRecentThreadOutcomes({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+        });
+
+        expect(outcomes).toHaveLength(1);
+        expect(outcomes).not.toEqual([{ _tag: "Skipped" }]);
+      }),
+    );
+
     it.effect("imports recent Claude, Codex, and Pi sessions for the selected project only", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
