@@ -104,6 +104,21 @@ describe("trustSystemCertificates", () => {
     });
   });
 
+  it("skips an expired system CA", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2127, 0, 1) });
+    try {
+      trustSystemCertificates({
+        getCACertificates: (type) => {
+          if (type === "system") return [TEST_CERT];
+          return type === "default" ? [NodeTls.rootCertificates[0]!] : [];
+        },
+        setDefaultCACertificates: () => expect.unreachable("The only new CA has expired"),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.effect.each([
     { path: "Node TLS", fallback: false },
     { path: "the HTTP/1.1 proxy dispatcher", fallback: true },

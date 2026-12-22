@@ -7667,6 +7667,24 @@
     ]
   ],
   "5906e2d9c2a37c35": ["”", ["name"], "” överskrider gränsen på ", ["size"], " för bilagor."],
+  "2aabcddd7a2b2a6b": [
+    "”",
+    ["name"],
+    "” överskrider gränsen på ",
+    ["limit"],
+    " MB för bilagor via T3 Connect. Anslut via LAN eller Tailscale för att bifoga filer på upp till ",
+    ["directLimit"],
+    " GB."
+  ],
+  "41bbc658cf19dbe0": [
+    "”",
+    ["name"],
+    "” överskrider gränsen på ",
+    ["limit"],
+    " MB för bilagor på den här anslutningen. Anslut via LAN eller Tailscale för att bifoga filer på upp till ",
+    ["directLimit"],
+    " GB."
+  ],
   "b4761d662bed1fc9": "Det går inte att forka från det senaste svaret.",
   "7a852a806bf97a90": "Kunde inte nå den miljön via T3 Connect med det här kontot.",
   "2cab5cc58b8bf952": "Versionerna av enhetsverktygen har inte kontrollerats.",

@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Notification,
@@ -26,13 +27,7 @@ export function reportLabel(label: string | undefined): string | undefined {
   const firstLine = label?.trim().split("\n")[0]?.trim();
   if (firstLine === undefined || firstLine.length === 0) return undefined;
   if (firstLine.length <= LABEL_MAX_LENGTH) return firstLine;
-  let end = LABEL_MAX_LENGTH - 1;
-  const previous = firstLine.charCodeAt(end - 1);
-  const next = firstLine.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${firstLine.slice(0, end)}…`;
+  return `${graphemePrefix(firstLine, LABEL_MAX_LENGTH - 1)}…`;
 }
 
 const KIND_NOUN: Record<BackgroundWork["kind"], readonly [string, string]> = {
@@ -144,6 +139,7 @@ function reportsSource(
         ? { kind: "subagent", childThreadId: first.childThreadId }
         : { kind: "subagent" };
     case "command":
+      return { kind: "command", commandCount: reports.length };
     case "monitor":
     case "background_task":
       return { kind: first.kind };
