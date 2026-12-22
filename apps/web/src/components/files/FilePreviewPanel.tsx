@@ -1046,6 +1046,12 @@ interface FileSelectionOverride {
   range: SelectedLineRange | null;
 }
 
+/** Each line keeps its end, so a missing line never equals an empty one. */
+function withLines(entry: FileCommentAnnotationEntry, contents: string) {
+  const lines = contents.split(/\r\n|\r|\n/).slice(entry.startLine - 1, entry.endLine);
+  return { ...entry, lines: lines.map((line) => `${line}\n`).join("") };
+}
+
 function EditableFileSurface({
   environmentId,
   projectId,
@@ -1074,14 +1080,15 @@ function EditableFileSurface({
   const threadId = useComposerDraftStore((store) =>
     resolveComposerThreadId(store, composerDraftTarget),
   );
-  const { unsent, draft, setDraft, moveDraft } = useUnsentLineComment<FileCommentAnnotationEntry>(
+  const { unsent, draft, setDraft, moveDraft } = useUnsentLineComment<ReturnType<typeof withLines>>(
     `${environmentId}:${threadId}:${projectId}:${JSON.stringify([cwd, relativePath])}`,
   );
-  const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
-    draft && draft.endLine <= countLineBreaks(contents) + 1
+  // A comment the user returned to shows only where its lines still are.
+  const placeSavedDraft = (): FileCommentLineAnnotation[] =>
+    draft && draft.lines === withLines(draft, contents).lines
       ? [{ lineNumber: draft.endLine, metadata: { entries: [draft] } }]
-      : [],
-  );
+      : [];
+  const [lineAnnotations, setLineAnnotations] = useState(placeSavedDraft);
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(
     draft && lineAnnotations.length > 0
       ? { revealRequestId, range: { start: draft.startLine, end: draft.endLine } }
@@ -1115,7 +1122,15 @@ function EditableFileSurface({
     // hidden yet keep line selection and the comment button off for the whole file.
     // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
     const lineCount = lineAnnotations.length ? countLineBreaks(contents) + 1 : 0;
-    if (lineAnnotations.some((annotation) => annotation.lineNumber > lineCount)) {
+    if (draft && unsent.box.isSaved && !unsent.box.hadFocus) {
+      // The view opens on the contents it read last, and the file can have changed since.
+      const placed = placeSavedDraft();
+      setLineAnnotations([
+        ...lineAnnotations.filter(({ metadata }) => metadata.entries[0]?.id !== draft.id),
+        ...placed,
+      ]);
+      setSelectedRange(placed.length > 0 ? { start: draft.startLine, end: draft.endLine } : null);
+    } else if (lineAnnotations.some((annotation) => annotation.lineNumber > lineCount)) {
       if (draft && draft.endLine > lineCount) moveDraft(null);
       setLineAnnotations(
         lineAnnotations.flatMap((annotation) => {
@@ -1164,10 +1179,10 @@ function EditableFileSurface({
     // The editor hands back the array it was given until an edit moves an annotation.
     setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
     // An edit can delete the line the draft sits on, and undoing it brings the draft back.
-    moveDraft(null);
+    if (hasOpenCommentForm) moveDraft(null);
     for (const annotation of remapped) {
       for (const entry of annotation.metadata.entries) {
-        if (entry.kind === "draft") moveDraft(entry);
+        if (entry.kind === "draft") moveDraft(withLines(entry, nextContents));
         if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
         addReviewComment(
           composerDraftTarget,
@@ -1277,7 +1292,7 @@ function EditableFileSurface({
       endLine,
       text: "",
     };
-    setDraft(draftEntry);
+    setDraft(withLines(draftEntry, currentContents()));
     setLineAnnotations((current) => {
       const withoutDraft = current.flatMap((annotation) => {
         const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");

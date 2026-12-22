@@ -48,7 +48,11 @@ export function useUnsentLineComment<Comment>(scope: string) {
   if (unsent !== state) setState(unsent);
   const { comment, box } = unsent;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a refresh moves or drops the comment during render, which must not write to the map
-  useEffect(() => saveLineComment(scope, comment, box.text), [scope, comment, box]);
+  useEffect(() => {
+    const saved = savedComments.get(scope);
+    // A different text is newer, from another view of the same diff.
+    if (!saved || saved.text === box.text) saveLineComment(scope, comment, box.text);
+  }, [scope, comment, box]);
   return {
     unsent,
     draft: comment,

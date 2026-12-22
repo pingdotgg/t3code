@@ -811,7 +811,9 @@ function PullRequestCodeTab({
     draftFile !== undefined && buildFileDiffContentVersion(draftFile) === draft?.fileVersion
       ? buildFileDiffRenderKey(draftFile)
       : null;
-  if (draft !== null && draftFileKey === null) {
+  // A comment the user returned to stays hidden while its file waits for "Load diff".
+  const isDraftUnloaded = unsent.box.isSaved && draftFile?.hunks.length === 0;
+  if (draft !== null && draftFileKey === null && !isDraftUnloaded) {
     // Never attach the draft to lines of a changed file; one missing mid-refresh may come back.
     if (draftFile !== undefined || (loadedSlices.length > 0 && nextCursor === null)) {
       moveDraft(null);

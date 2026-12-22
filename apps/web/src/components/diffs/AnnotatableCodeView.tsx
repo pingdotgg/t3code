@@ -132,6 +132,8 @@ function pushAnnotationEntry(
 interface AnnotatableCodeViewProps {
   environmentId?: EnvironmentId | undefined;
   projectId?: ProjectId | null | undefined;
+  /** The folder a Git diff is read from; a thread can hold several repositories. */
+  repositoryCwd?: string | null | undefined;
   codeViewKey: string;
   files: ReadonlyArray<{
     fileDiff: FileDiffMetadata;
@@ -170,6 +172,7 @@ interface DiffSelectionContext {
 export function AnnotatableCodeView({
   environmentId,
   projectId,
+  repositoryCwd,
   codeViewKey,
   files,
   pendingFiles,
@@ -205,7 +208,7 @@ export function AnnotatableCodeView({
     previousFilePath: string;
     fileVersion: number;
     comment: ReviewCommentContext;
-  }>(`${environmentId}:${threadId}:${projectId}:${sectionId}`);
+  }>(`${environmentId}:${threadId}:${projectId}:${repositoryCwd}:${sectionId}`);
   const draftLines = draft?.comment.selection
     ? { id: draft.fileKey, range: draft.comment.selection }
     : null;
