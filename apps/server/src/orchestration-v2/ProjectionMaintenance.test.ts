@@ -564,8 +564,13 @@ it.effect("output from before a compaction shrinks two days later, once", () =>
         input: { path: "a.ts", content: "x".repeat(20_000) },
         output: { threadId: "thread:linked", text: log },
       }),
-      { ...base("compaction", 3), type: "compaction", driver: TEST_PROVIDER_DRIVER },
-      { ...base("later", 4), type: "command_execution", input: "make", output: log },
+      makeDynamicToolItem(threadId, TurnItemId.make("recording"), now, {
+        ordinal: 3,
+        toolName: "mcp__t3-code__preview_recording_stop",
+        output: { id: "recording", note: log },
+      }),
+      { ...base("compaction", 4), type: "compaction", driver: TEST_PROVIDER_DRIVER },
+      { ...base("later", 5), type: "command_execution", input: "make", output: log },
     ];
     yield* ingest([
       threadCreatedEvent("event:compacted", makeFixtureThread(threadId, now)),

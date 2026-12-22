@@ -838,8 +838,14 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   const deferredSubagents = cursor.dt === true ? cursor.ds !== false : undefined;
   if (anchor === undefined) {
     // Step retention deletes rows without an event, so a device can still show their fold from its
-    // cache. An empty page opens it. An error would come back on every try.
-    items = [];
+    // cache. Give it the rest of the fold's run. The device drops rows from before the fold.
+    const left = input.items
+      .slice(0, end)
+      .filter((row) => String(row.sourceThreadId) === cursor.st);
+    const runId = left.at(-1)?.item.runId;
+    items = left.filter(
+      (row) => row.item.runId === runId && (cursor.dt === true || isDeferrableWorkItem(row.item)),
+    );
   } else if (cursor.dt === true) {
     if (anchorIndex < 0) throw new InvalidThreadHistoryCursorError();
     const anchorRow = input.items[anchorIndex]!;

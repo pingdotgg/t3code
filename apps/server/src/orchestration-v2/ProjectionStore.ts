@@ -3103,15 +3103,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const LIVE_NODES_INDEX = sql.literal("INDEXED BY orchestration_v2_projection_nodes_live_idx");
     // An item's attempt has the same root as its node, or is the item's own node. A step whose
     // node is gone (see StepRetention) belongs to its run's last attempt.
-    const itemAttemptId = sql`
+    // Two lookups, because SQLite before 3.50 (Node 22.16) cannot order by an outer query's column.
+    const itemAttemptId = sql`COALESCE((
       SELECT attempt_id FROM orchestration_v2_projection_run_attempts
-      WHERE run_id = item.run_id AND (
-        root_node_id = COALESCE(node.root_node_id, item.node_id)
-        OR (node.node_id IS NULL AND item.node_id IS NOT NULL
-          AND item.type IN ${sql.in(STEP_NODE_ITEM_TYPES)})
-      )
-      ORDER BY root_node_id IS COALESCE(node.root_node_id, item.node_id) DESC, attempt_ordinal DESC
-      LIMIT 1`;
+      WHERE run_id = item.run_id AND root_node_id = COALESCE(node.root_node_id, item.node_id)
+      ORDER BY attempt_ordinal DESC LIMIT 1
+    ), CASE
+      WHEN node.node_id IS NULL AND item.node_id IS NOT NULL
+        AND item.type IN ${sql.in(STEP_NODE_ITEM_TYPES)}
+      THEN (
+        SELECT attempt_id FROM orchestration_v2_projection_run_attempts
+        WHERE run_id = item.run_id ORDER BY attempt_ordinal DESC LIMIT 1
+      ) END)`;
 
     // Every task except the settled ones: ended, with the completion acknowledged, delivered or
     // disposed, outside an active run. Each branch seeks the tasks it keeps; a NOT over the thread

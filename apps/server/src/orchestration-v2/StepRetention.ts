@@ -42,6 +42,12 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
       AND run.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
   `;
 
+  // Deleting a thread frees the recording that a preview_recording_stop result names.
+  const unread = sql`status IN ('completed', 'interrupted', 'cancelled')
+    AND inline_work_output = 0
+    AND NOT (type = 'dynamic_tool'
+      AND json_extract(payload_json, '$.toolName') LIKE '%preview_recording_stop')`;
+
   const deleteIdleSteps = Effect.fnUntraced(function* (
     now: DateTime.Utc,
     betweenPages: Effect.Effect<void>,
@@ -80,12 +86,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
                 WHERE rowid IN (
                   SELECT rowid FROM orchestration_v2_projection_turn_items
                     INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
-                  WHERE thread_id = ${thread.thread_id} AND type IN ${stepTypes}
-                    AND status IN ('completed', 'interrupted', 'cancelled')
-                    AND inline_work_output = 0
-                    -- Deleting the thread frees the recording this row names.
-                    AND NOT (type = 'dynamic_tool'
-                      AND json_extract(payload_json, '$.toolName') LIKE '%preview_recording_stop')
+                  WHERE thread_id = ${thread.thread_id} AND type IN ${stepTypes} AND ${unread}
                   LIMIT ${STEP_BATCH_SIZE}
                 )
                   -- The thread may have woken since it was read.
@@ -178,8 +179,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
           WHERE thread_id = ${threadId} AND ordinal > ${cursor} AND ordinal < ${before}
             AND inline_work_output >= 0
             AND type IN ('command_execution', 'dynamic_tool')
-            AND status IN ('completed', 'interrupted', 'cancelled') AND inline_work_output = 0
-            AND octet_length(payload_json) > ${MIN_EXPIRED_ITEM_BYTES}
+            AND octet_length(payload_json) > ${MIN_EXPIRED_ITEM_BYTES} AND ${unread}
           ORDER BY ordinal LIMIT ${OUTPUT_PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
         const updates = rows.flatMap((row) => {
