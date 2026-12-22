@@ -882,12 +882,21 @@ describe("makeManagedServerProvider", () => {
             checkedAt: "2026-04-10T00:05:00.000Z",
             windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 75 }],
           } as const;
+          const teamDLimits = {
+            checkedAt: "2026-04-10T00:06:00.000Z",
+            windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 80 }],
+          } as const;
+          const lateEnrichment = yield* Deferred.make<() => Effect.Effect<void>>();
           const fullCheckStarted = yield* Deferred.make<void>();
           const usageSwitched = yield* Deferred.make<void>();
           const clearCheckStarted = yield* Deferred.make<void>();
           const usageCleared = yield* Deferred.make<void>();
           const staleSignOutStarted = yield* Deferred.make<void>();
           const usageSignedIn = yield* Deferred.make<void>();
+          const abaCheckStarted = yield* Deferred.make<void>();
+          const usageReconfirmed = yield* Deferred.make<void>();
+          const unknownAuthCheckStarted = yield* Deferred.make<void>();
+          const usageSwitchedToD = yield* Deferred.make<void>();
           const realSignOutStarted = yield* Deferred.make<void>();
           const usageConfirmedOut = yield* Deferred.make<void>();
           const checkResults = yield* Ref.make<
@@ -956,7 +965,28 @@ describe("makeManagedServerProvider", () => {
                 message: "Run `fx login` to sign in.",
               }),
             ),
-            // 8. Slow full check that saw sign-out while refreshUsage also confirms no workspace.
+            // 8. Slow full check that started on team-c and read stale team-b while refreshUsage reconfirms team-c.
+            Deferred.succeed(abaCheckStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(usageReconfirmed)),
+              Effect.as({
+                ...refreshedSnapshot,
+                version: "2.2.1",
+                auth: { status: "authenticated", label: "Team", workspaceId: "team-b" },
+                usageLimits: teamBLimits,
+              }),
+            ),
+            // 9. Slow full check returning an unknown-auth CLI error while refreshUsage switches to team-d.
+            Deferred.succeed(unknownAuthCheckStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(usageSwitchedToD)),
+              Effect.as({
+                ...refreshedSnapshot,
+                version: "2.2.2",
+                status: "error" as const,
+                auth: { status: "unknown" as const },
+                message: "fx is installed but failed to run.",
+              }),
+            ),
+            // 10. Slow full check that saw sign-out while refreshUsage also confirms no workspace.
             Deferred.succeed(realSignOutStarted, undefined).pipe(
               Effect.andThen(Deferred.await(usageConfirmedOut)),
               Effect.as({
@@ -986,9 +1016,22 @@ describe("makeManagedServerProvider", () => {
             { usageLimits: teamBLimits, auth: { workspaceId: "team-c" } },
             // Follow-up usage refresh verifying the provider stays authenticated after #7.
             { usageLimits: teamCLimits, auth: { workspaceId: "team-c" } },
-            // Concurrent usage refresh confirming no workspace while full check #8 also saw sign-out.
+            // Concurrent usage refresh reconfirming identical team-c while full check #8 read team-b.
+            { usageLimits: teamCLimits, auth: { workspaceId: "team-c" } },
+            // Concurrent usage refresh switching to team-d while full check #9 failed with unknown auth.
+            { usageLimits: teamDLimits, auth: { workspaceId: "team-d" } },
+            // Concurrent usage refresh confirming no workspace while full check #10 also saw sign-out.
             { usageLimits: unsupportedLimits, auth: { workspaceId: null } },
           ]);
+          const advisory = {
+            status: "current" as const,
+            currentVersion: "1.0.0",
+            latestVersion: "1.0.0",
+            updateCommand: "npm install -g @openai/codex@latest",
+            canUpdate: false,
+            checkedAt: "2026-04-10T00:01:30.000Z",
+            message: null,
+          };
           const provider = yield* makeManagedServerProvider<TestSettings>({
             resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
             getSettings: Effect.succeed({ enabled: true }),
@@ -1000,16 +1043,27 @@ describe("makeManagedServerProvider", () => {
               ([head, ...rest]) => [head!, rest] as const,
             ).pipe(Effect.flatten),
             checkUsageLimits: Ref.modify(probes, ([head, ...rest]) => [head!, rest] as const),
+            enrichSnapshot: ({ snapshot, publishSnapshot }) =>
+              snapshot.auth.label === "Max"
+                ? Deferred.succeed(lateEnrichment, () =>
+                    publishSnapshot({ ...snapshot, versionAdvisory: advisory }),
+                  )
+                : Effect.void,
             refreshOnInterval: false,
           });
           yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
 
-          // Discovering a workspace from an unknown one keeps prior windows and auth.label.
+          // Discovering a workspace from an unknown one keeps prior windows, label, and survives late enrichment.
           yield* provider.refreshUsage!();
           const discovered = yield* provider.getSnapshot;
           assert.strictEqual(discovered.auth.workspaceId, "org-1");
           assert.strictEqual(discovered.auth.label, "Max");
           assert.deepStrictEqual(discovered.usageLimits, noTeamLimits);
+          yield* (yield* Deferred.await(lateEnrichment))();
+          const afterLateEnrichment = yield* provider.getSnapshot;
+          assert.strictEqual(afterLateEnrichment.auth.workspaceId, "org-1");
+          assert.strictEqual(afterLateEnrichment.auth.label, "Max");
+          assert.deepStrictEqual(afterLateEnrichment.versionAdvisory, advisory);
 
           // Switch to confirmed no-team, then full check gaining team-a drops no-team windows.
           yield* provider.refresh;
@@ -1061,7 +1115,29 @@ describe("makeManagedServerProvider", () => {
           yield* provider.refreshUsage!();
           assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, teamCLimits);
 
-          // Full check #8 saw real sign-out while concurrent refreshUsage also cleared workspace: commit sign-out.
+          // Full check #8 read stale team-b while concurrent refreshUsage reconfirmed team-c (ABA revision guard).
+          const abaRefresh = yield* provider.refresh.pipe(Effect.forkChild);
+          yield* Deferred.await(abaCheckStarted);
+          yield* provider.refreshUsage!();
+          yield* Deferred.succeed(usageReconfirmed, undefined);
+          const keptAba = yield* Fiber.join(abaRefresh);
+          assert.strictEqual(keptAba.version, "2.2.1");
+          assert.strictEqual(keptAba.auth.workspaceId, "team-c");
+          assert.deepStrictEqual(keptAba.usageLimits, teamCLimits);
+
+          // Full check #9 failed with unknown auth while concurrent refreshUsage switched to team-d: keep CLI error + team-d.
+          const unknownAuthRefresh = yield* provider.refresh.pipe(Effect.forkChild);
+          yield* Deferred.await(unknownAuthCheckStarted);
+          yield* provider.refreshUsage!();
+          yield* Deferred.succeed(usageSwitchedToD, undefined);
+          const withCliError = yield* Fiber.join(unknownAuthRefresh);
+          assert.strictEqual(withCliError.status, "error");
+          assert.strictEqual(withCliError.message, "fx is installed but failed to run.");
+          assert.strictEqual(withCliError.auth.status, "authenticated");
+          assert.strictEqual(withCliError.auth.workspaceId, "team-d");
+          assert.deepStrictEqual(withCliError.usageLimits, teamDLimits);
+
+          // Full check #10 saw real sign-out while concurrent refreshUsage also cleared workspace: commit sign-out.
           const realSignOut = yield* provider.refresh.pipe(Effect.forkChild);
           yield* Deferred.await(realSignOutStarted);
           yield* provider.refreshUsage!();
