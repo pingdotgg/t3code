@@ -1,4 +1,5 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { looksLikeMultipleCommands } from "@t3tools/shared/toolActivity";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Notification,
@@ -158,11 +159,15 @@ export function backgroundWorkNotification(
   if (first === undefined) return null;
   const outcome = combinedOutcome(reports.map((report) => report.outcome));
   const command = rest.length === 0 && first.kind === "command" ? first.label?.trim() : undefined;
+  const label = reportLabel(command);
+  // `detail` also tells clients this is one command when the label reads like several.
+  const needsDetail =
+    label !== undefined && (command !== label || looksLikeMultipleCommands(label));
   return {
     source: reportsSource([first, ...rest]),
     outcome,
     summary: reportsSummary([first, ...rest]),
-    ...(command && command !== reportLabel(command) ? { detail: command } : {}),
+    ...(needsDetail ? { detail: command } : {}),
   };
 }
 

@@ -7,21 +7,27 @@ import type {
 const MULTI_COMMAND_NOTIFICATION_JOINER =
   /"(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))?(?: and command "|, command(?: "|(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))? and command "))/u;
 
+export function looksLikeMultipleCommands(label: string): boolean {
+  return MULTI_COMMAND_NOTIFICATION_JOINER.test(label);
+}
+
 // The single-command summary written by backgroundWorkNotification, including optional exit code.
 export function commandNotificationLabel(
-  notification: Pick<OrchestrationV2Notification, "source" | "summary">,
+  notification: Pick<OrchestrationV2Notification, "source" | "summary" | "detail">,
 ) {
   if (notification.source.kind !== "command") return undefined;
   const match =
     /^(Command "(.+))(" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?)$/u.exec(
       notification.summary,
     );
-  if (!match || MULTI_COMMAND_NOTIFICATION_JOINER.test(match[2]!)) return undefined;
+  if (!match) return undefined;
+  // Only single-command notices carry `detail`, so it outranks what the summary text suggests.
+  if (!notification.detail && looksLikeMultipleCommands(match[2]!)) return undefined;
   return { label: match[1]!, command: match[2]!, suffix: match[3]! };
 }
 
 export function truncatedCommandNotificationPrefix(
-  notification: Pick<OrchestrationV2Notification, "source" | "summary">,
+  notification: Pick<OrchestrationV2Notification, "source" | "summary" | "detail">,
 ): string | undefined {
   const command = commandNotificationLabel(notification)?.command;
   return command?.endsWith("…") && command.length > 1 ? command.slice(0, -1) : undefined;
