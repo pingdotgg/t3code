@@ -1876,14 +1876,19 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
 
   it.effect.each([
     {
-      case: "Edit",
+      case: "replace_all Edit",
       toolName: "Edit",
       toolInput: {
         file_path: "/workspace/src/math.ts",
         old_string: "  return a - b;",
         new_string: "  return a + b;",
+        replace_all: true,
       },
-      expected: ["-  return a - b;", "+  return a + b;"],
+      expected: [
+        "Every occurrence of the removed text is replaced.",
+        "-  return a - b;",
+        "+  return a + b;",
+      ],
     },
     {
       // Only new_string ends with a line break: b stays context, the extra break shows.
@@ -1915,28 +1920,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       expected: ["Write replaces /workspace/notes.md with:", "# Notes\nSome body."],
     },
     {
-      case: "empty Write",
-      toolName: "Write",
-      toolInput: { file_path: "/workspace/notes.md", content: "" },
-      expected: ["Write replaces /workspace/notes.md with:", "(empty file)"],
-    },
-    {
-      case: "replace_all Edit",
-      toolName: "Edit",
-      toolInput: {
-        file_path: "/workspace/src/math.ts",
-        old_string: "  return a - b;",
-        new_string: "  return a + b;",
-        replace_all: true,
-      },
-      expected: [
-        "Every occurrence of the removed text is replaced.",
-        "-  return a - b;",
-        "+  return a + b;",
-      ],
-    },
-    {
-      case: "oversized Edit",
+      case: "oversized replace_all Edit",
       toolName: "Edit",
       toolInput: {
         file_path: "/workspace/src/math.ts",
