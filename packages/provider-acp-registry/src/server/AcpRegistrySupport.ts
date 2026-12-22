@@ -2073,8 +2073,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     function* (input) {
       const { index: registry } = yield* recentRegistry();
       const ranked = [];
-      // Agents whose npm or uv is missing stay listed: Add reports the missing runner,
-      // where hiding them left no hint why they were absent.
+      // Agents whose npm or uv is missing stay listed; `prepare` reports the missing runner.
       for (const agent of registry.agents) {
         const distribution = resolveAcpRegistryDistribution({
           agent,
