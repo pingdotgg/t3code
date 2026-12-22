@@ -358,9 +358,6 @@ it.effect("recreates missing Scratch folders only in the Scratch root", () =>
     const outside = path.join(workspaceRoot, "notes");
     yield* restore.restore({ ...thread, worktreePath: outside, branch: null });
     assert.isFalse(yield* fs.exists(outside));
-    assert.isTrue(
-      Option.isSome(yield* findRemovedWorktree({ worktreePath: outside, branch: "main" })),
-    );
   }).pipe(Effect.provide(layerTest)),
 );
 

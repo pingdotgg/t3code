@@ -108,23 +108,12 @@ const isRemovedWorktree = (
     ),
   );
 
-const makeIsScratchFolder = Effect.gen(function* () {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const root = scratchFolderRoot((yield* ServerConfig.ServerConfig).baseDir, path);
-  return (folder: string) =>
-    fileSystem.realPath(root).pipe(
-      Effect.orElseSucceed(() => root),
-      Effect.map((realRoot) => [root, realRoot].includes(path.dirname(folder))),
-    );
-});
-
 // A checkout that is gone or holds only leftovers, which restoring would check out again.
 export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
-  const isScratchFolder = yield* makeIsScratchFolder;
+  const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isRemoved = (worktreePath: string) => isRemovedWorktree(fileSystem, path, worktreePath);
   return Effect.fn("findRemovedWorktree")(function* (
     thread: Pick<WorktreeThread, "worktreePath" | "branch">,
@@ -133,7 +122,7 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
     if (worktreePath === null || thread.branch === null) return Option.none<string>();
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder === null) {
-      return (yield* isRemoved(worktreePath)) && !(yield* isScratchFolder(worktreePath))
+      return (yield* isRemoved(worktreePath)) && (yield* isManagedWorktreePath(worktreePath))
         ? Option.some(worktreePath)
         : Option.none<string>();
     }
@@ -162,7 +151,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const projects = yield* ProjectService.ProjectService;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
-  const isScratchFolder = yield* makeIsScratchFolder;
+  const serverConfig = yield* ServerConfig.ServerConfig;
 
   // Storage cleanup prunes idle No project folders, which have no branch to restore from.
   // An empty folder, only directly inside the No project's own root, lets the thread run again.
@@ -172,7 +161,9 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       const project = Option.getOrUndefined(yield* projects.getById(thread.projectId));
       if (project === undefined || path.dirname(folder) !== path.resolve(project.workspaceRoot))
         return;
-      if (!(yield* isScratchFolder(folder))) return;
+      const root = scratchFolderRoot(serverConfig.baseDir, path);
+      const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+      if (path.dirname(folder) !== root && path.dirname(folder) !== realRoot) return;
       yield* Effect.logWarning("recreating missing scratch folder", {
         threadId: thread.id,
         folder,
