@@ -28,7 +28,9 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  ProviderSessionId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -641,7 +643,7 @@ it.effect("returns weak ETag and 304 Not Modified for unchanged bounded thread s
   }),
 );
 
-it.effect("answers a first look for each listed thread that finished after a time", () =>
+it.effect("answers a first look for each listed thread that finished or asked after a time", () =>
   Effect.gen(function* () {
     let allowed = true;
     const { eventSink, handler } = yield* serveOrchestrationHttp(() => allowed);
@@ -746,6 +748,52 @@ it.effect("answers a first look for each listed thread that finished after a tim
         }),
         ...seed("finished-before", 4, 1),
         ...seed("running", null, 2),
+        ...seed("asking", null, 2),
+        {
+          id: EventId.make("asking:question"),
+          type: "runtime-request.updated",
+          threadId: ThreadId.make("asking"),
+          occurredAt: at(9),
+          payload: {
+            id: RuntimeRequestId.make("asking:question"),
+            nodeId: NodeId.make("asking:node"),
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "command",
+            status: "pending",
+            responseCapability: {
+              type: "live",
+              providerSessionId: ProviderSessionId.make("asking:session"),
+            },
+            createdAt: at(9),
+            resolvedAt: null,
+          },
+        },
+        ...seed("asking-secret", null, 1),
+        {
+          id: EventId.make("asking-secret:card"),
+          type: "turn-item.updated",
+          threadId: ThreadId.make("asking-secret"),
+          occurredAt: at(8),
+          payload: decodeTurnItemSync({
+            ...base,
+            id: "asking-secret:card",
+            threadId: "asking-secret",
+            runId: "asking-secret:run:0",
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 9,
+            status: "waiting",
+            title: null,
+            startedAt: at(8),
+            completedAt: null,
+            updatedAt: at(8),
+            type: "secret_request",
+            label: "Token",
+            reason: "Deploy",
+            secretStatus: "pending",
+          }),
+        },
         ...seed("settled", 20, 1, { settledOverride: "settled", settledAt: at(20) }),
         ...seed("side-chat", 20, 1, { lineage: { ...thread.lineage, sideChat: true } }),
       ],
@@ -768,6 +816,11 @@ it.effect("answers a first look for each listed thread that finished after a tim
       "finished-last",
       "finished-fork",
       "finished-first",
+      "asking",
+      "asking-secret",
+    ]);
+    expect(looks[3]!.projection.runtimeRequests.map((request) => request.id)).toEqual([
+      "asking:question",
     ]);
 
     const [last, fork] = looks;

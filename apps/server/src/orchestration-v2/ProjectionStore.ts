@@ -966,8 +966,8 @@ export interface ProjectionStoreV2Shape {
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, ProjectionStoreV2Error>;
   /**
-   * Listed, unsettled threads whose latest run finished, or stopped to ask, after `updatedAfter`,
-   * newest first.
+   * Listed, unsettled threads whose latest run finished, or stopped to ask the user, after
+   * `updatedAfter`, newest first.
    */
   readonly listFinishedThreadIds: (query: {
     readonly updatedAfter: DateTime.Utc;
@@ -14173,7 +14173,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE ${activeListedShellSql}
           AND ${indexedField("$.settledOverride")} IS NOT 'settled'
           AND t.updated_at > ${after}
-          AND (r.completed_at > ${after} OR r.status = 'waiting')
+          AND (
+            r.completed_at > ${after}
+            OR r.status = 'waiting'
+            -- A question or a secret card leaves its run running. Same reads as the shell's.
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+              WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                AND request.kind <> 'auth_refresh' AND request.created_at > ${after}
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items secret
+                INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+              WHERE secret.thread_id = t.thread_id AND secret.run_id = r.run_id
+                AND r.status IN ('preparing', 'starting', 'running')
+                AND secret.status IN ('pending', 'running', 'waiting')
+                AND secret.type = 'secret_request' AND secret.status = 'waiting'
+                AND secret.updated_at > ${after}
+            )
+          )
         ORDER BY t.updated_at DESC
         LIMIT ${limit}
       `;
