@@ -12,6 +12,7 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
@@ -36,6 +37,15 @@ const storageLayer = (file: boolean) =>
     Layer.provideMerge(testConfig),
     Layer.provideMerge(NodeServices.layer),
   );
+
+// Hold notifications from the writer's first reply so a PASSIVE checkpoint cannot race TRUNCATE.
+const holdCheckpointNotifications = Layer.effectDiscard(
+  Effect.acquireRelease(
+    Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout"] })),
+    () => Effect.sync(() => vi.useRealTimers()),
+  ),
+);
+const walMeasurementLayer = storageLayer(true).pipe(Layer.provide(holdCheckpointNotifications));
 
 it.effect.each([false, true])("returns freed pages online without losing data (file=%s)", (file) =>
   Effect.gen(function* () {
@@ -68,13 +78,18 @@ it.effect.each([false, true])("returns freed pages online without losing data (f
       Effect.withTracer(tracer),
       Effect.withTracerEnabled(true),
     );
-    if (file) yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+    const fs = yield* FileSystem.FileSystem;
+    const walPath = `${(yield* ServerConfig.ServerConfig).dbPath}-wal`;
+    if (file) {
+      assert.deepEqual(yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`, [
+        { busy: 0, log: 0, checkpointed: 0 },
+      ]);
+      assert.equal((yield* fs.stat(walPath)).size, 0n);
+    }
     yield* reclaim;
     assert.equal(before - (yield* freePages), 1024);
     if (file) {
-      const { dbPath } = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      const bytes = yield* fs.readFile(`${dbPath}-wal`);
+      const bytes = yield* fs.readFile(walPath);
       const wal = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       const header = 32;
       const frameSize = 24 + wal.getUint32(8);
@@ -97,7 +112,7 @@ it.effect.each([false, true])("returns freed pages online without losing data (f
     assert.equal(spans[1]?.attributes.get("db.reclaimed_pages"), before - 1024);
     assert.deepEqual(yield* sql`SELECT COUNT(*) AS n FROM fragmented`, [{ n: 1600 }]);
     assert.deepEqual(yield* sql`SELECT value FROM retained`, [{ value: "keep" }]);
-  }).pipe(Effect.provide(storageLayer(file))),
+  }).pipe(Effect.provide(file ? walMeasurementLayer : storageLayer(false))),
 );
 
 it.effect("publishes reusable WAL pages while the writer is reserved", () =>
