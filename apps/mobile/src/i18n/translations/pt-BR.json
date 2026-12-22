@@ -3609,6 +3609,7 @@
   "306dc7a7b3d1ea18": [["host"], " travou por ", ["seconds"], "s"],
   "3fefb8cc98706b0e": ["A CPU está sobrecarregada (carga ", ["load"], " em ", ["cpuCount", "plural", { "one": [["cpuCount"], " núcleo"], "other": [["cpuCount"], " núcleos"] }], ")."],
   "c8b5aa11f271a13f": ["O T3 Code em ", ["host"], " estava ocupado demais para responder."],
+  "af8f76679ef37129": ["Este endereço pode ser interpretado como ", ["address"], "."],
   "8abbb805af80b2a5": "Os detalhes de pareamento são inválidos.",
   "f0d1a3ad1f6a872f": ["Esse endereço leva a ", ["host"], ", outra máquina. Adicione-a como um ambiente próprio."],
   "9e0bfb0117e752dd": "A URL do ambiente é inválida.",

@@ -1,3 +1,4 @@
+import { pairingHostForDisplay } from "@t3tools/client-runtime/connection-host";
 import { readHostedPairingRequest } from "@t3tools/shared/remote";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
@@ -77,6 +78,14 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
     const queryToken = parsed.searchParams.get("token");
     const code = hashToken || queryToken || "";
 
+    if (
+      parsed.protocol === "http:" ||
+      parsed.protocol === "https:" ||
+      parsed.protocol === "ws:" ||
+      parsed.protocol === "wss:"
+    ) {
+      return { host: pairingHostForDisplay(trimmed, parsed), code };
+    }
     parsed.hash = "";
     parsed.search = "";
     parsed.pathname = "/";

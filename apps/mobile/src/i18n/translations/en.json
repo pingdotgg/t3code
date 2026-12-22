@@ -3600,6 +3600,7 @@
   "306dc7a7b3d1ea18": [["host"], " froze for ", ["seconds"], "s"],
   "3fefb8cc98706b0e": ["Its CPU is overloaded (load ", ["load"], " on ", ["cpuCount", "plural", { "one": [["cpuCount"], " core"], "other": [["cpuCount"], " cores"] }], ")."],
   "c8b5aa11f271a13f": ["T3 Code on ", ["host"], " was too busy to answer."],
+  "af8f76679ef37129": ["This address may resolve to ", ["address"], "."],
   "8abbb805af80b2a5": "The pairing details are invalid.",
   "f0d1a3ad1f6a872f": ["That address reaches ", ["host"], ", a different machine. Add it as its own environment instead."],
   "9e0bfb0117e752dd": "The environment URL is invalid.",

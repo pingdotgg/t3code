@@ -45,6 +45,13 @@ describe("extractPairingUrlFromQrPayload", () => {
 });
 
 describe("parsePairingUrl", () => {
+  it("keeps the abbreviated host visible while pairing with the same destination", () => {
+    const input = "http://192.168.1:3773/#token=example";
+    const { host, code } = parsePairingUrl(input);
+    expect(host).toBe("http://192.168.1:3773");
+    expect(buildPairingUrl(host, code)).toBe(new URL(input).href);
+  });
+
   it("reads hosted pairing links into backend host fields", () => {
     expect(
       parsePairingUrl(

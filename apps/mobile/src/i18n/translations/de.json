@@ -3637,6 +3637,7 @@
   "306dc7a7b3d1ea18": [["host"], " war ", ["seconds"], " s lang eingefroren"],
   "3fefb8cc98706b0e": ["Die CPU ist überlastet (Last ", ["load"], " auf ", ["cpuCount", "plural", { "one": [["cpuCount"], " Kern"], "other": [["cpuCount"], " Kernen"] }], ")."],
   "c8b5aa11f271a13f": ["T3 Code auf ", ["host"], " war zu beschäftigt, um zu antworten."],
+  "af8f76679ef37129": ["Diese Adresse kann als ", ["address"], " aufgelöst werden."],
   "8abbb805af80b2a5": "Die Kopplungsdaten sind ungültig.",
   "f0d1a3ad1f6a872f": ["Diese Adresse führt zu ", ["host"], ", einem anderen Rechner. Füge sie stattdessen als eigene Umgebung hinzu."],
   "9e0bfb0117e752dd": "Die URL der Umgebung ist ungültig.",
