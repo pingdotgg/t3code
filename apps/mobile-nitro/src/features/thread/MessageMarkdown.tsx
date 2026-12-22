@@ -430,19 +430,14 @@ function openMessageLink(
         openLocalPreview(navigation, threadRef, target.url);
       }
       return;
-    case "web": {
-      let leftScreen = false;
-      const stopWatchingFocus = navigation.addListener("blur", () => {
-        leftScreen = true;
-      });
+    case "web":
       void openThreadWebLink(
         navigation,
         threadRef,
         target.url,
-        () => !leftScreen && navigation.isFocused() && press === latestMessageLinkPress,
-      ).finally(stopWatchingFocus);
+        () => press === latestMessageLinkPress,
+      );
       return;
-    }
     case "external":
       openUrl(target.url);
       return;

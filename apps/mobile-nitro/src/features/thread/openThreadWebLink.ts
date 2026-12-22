@@ -17,8 +17,26 @@ import {
 } from "../../state/threads.ts";
 import { tryOpenThreadPullRequest } from "./git/threadGit.ts";
 
-/** Open a web link in the thread's environment, reporting whether it opened. */
-export async function openThreadWebLink(
+/** Open a web link in the thread's environment while its originating screen remains focused. */
+export function openThreadWebLink(
+  navigation: StackNavigationProp<DetailRoutes>,
+  threadRef: ScopedThreadRef,
+  url: string,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  let leftScreen = false;
+  const stopWatchingFocus = navigation.addListener("blur", () => {
+    leftScreen = true;
+  });
+  return resolveAndOpenThreadWebLink(
+    navigation,
+    threadRef,
+    url,
+    () => !leftScreen && navigation.isFocused() && isCurrent(),
+  ).finally(stopWatchingFocus);
+}
+
+async function resolveAndOpenThreadWebLink(
   navigation: StackNavigationProp<DetailRoutes>,
   threadRef: ScopedThreadRef,
   url: string,
