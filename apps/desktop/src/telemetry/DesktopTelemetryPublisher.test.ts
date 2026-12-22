@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import type { HostPowerSnapshot } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Context from "effect/Context";
 import * as Option from "effect/Option";
@@ -10,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import type * as Electron from "electron";
 import * as NodeEvents from "node:events";
@@ -18,6 +20,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as DesktopLowPowerMode from "./DesktopLowPowerMode.ts";
 import * as DesktopTelemetryPublisher from "./DesktopTelemetryPublisher.ts";
 import * as DesktopRendererHistory from "./DesktopRendererHistory.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
@@ -26,6 +29,7 @@ const layerHistory = Layer.succeed(DesktopRendererHistory.DesktopRendererHistory
   register: () => Effect.void,
   recordMetrics: () => Effect.void,
   shutdown: Effect.void,
+  mainRendererGone: Stream.empty,
 });
 
 function layerElectronApp(
@@ -61,6 +65,68 @@ function layerElectronApp(
 }
 
 describe("DesktopTelemetryPublisher", () => {
+  it.effect("reports low power mode, slows live diagnostics, and samples while a probe hangs", () =>
+    Effect.gen(function* () {
+      const listeners = new Map<string, () => void>();
+      let read: DesktopLowPowerMode.DesktopLowPowerMode["Service"]["read"] = Effect.succeed("true");
+      const layer = DesktopTelemetryPublisher.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerElectronApp([]),
+            layerHistory,
+            Layer.succeed(DesktopLowPowerMode.DesktopLowPowerMode, {
+              read: Effect.suspend(() => read),
+            }),
+            Layer.mock(ElectronShell.ElectronShell, {}),
+            Layer.mock(DesktopShellEnvironment.DesktopShellEnvironment, { updates: Stream.empty }),
+            Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor, {
+              isOnBatteryPower: Effect.succeed(false),
+              getSystemIdleTime: Effect.succeed(0),
+              getSystemIdleState: () => Effect.succeed("active"),
+              getCurrentThermalState: Effect.succeed("nominal" as const),
+              onSimpleEvent: (name, listener) => Effect.sync(() => listeners.set(name, listener)),
+              onThermalStateChange: () => Effect.void,
+              onSpeedLimitChange: () => Effect.void,
+            }),
+          ),
+        ),
+      );
+      const publisher = Context.get(
+        yield* Layer.build(layer),
+        DesktopTelemetryPublisher.DesktopTelemetryPublisher,
+      );
+      const latest = publisher.latest.pipe(Effect.map(Option.getOrThrow));
+      const snapshots = yield* Stream.toPull(publisher.changes);
+      const awaitPower = Effect.fnUntraced(function* (
+        matches: (power: HostPowerSnapshot) => boolean,
+      ) {
+        while (true) {
+          const match = (yield* snapshots).findLast((snapshot) => matches(snapshot.power));
+          if (match) return match;
+        }
+      });
+      yield* publisher.handleControlForSource("live", {
+        version: 1,
+        type: "setDiagnosticsDemand",
+        enabled: true,
+      });
+      const constrained = yield* awaitPower((power) => power.lowPowerMode === "true");
+      yield* TestClock.adjust("14 seconds");
+      assert.equal((yield* latest).sequence, constrained.sequence);
+
+      read = Effect.succeed("false");
+      listeners.get("on-ac")?.();
+      const normal = yield* awaitPower((power) => power.lowPowerMode === "false");
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* latest).sequence, normal.sequence + 3);
+
+      read = Effect.never;
+      yield* TestClock.adjust("30 seconds");
+      listeners.get("suspend")?.();
+      yield* awaitPower((power) => power.suspended);
+    }),
+  );
+
   it.effect(
     "forwards shell discovery while a telemetry sample is pending and stops on scope close",
     () =>
@@ -88,6 +154,9 @@ describe("DesktopTelemetryPublisher", () => {
               layerElectronApp([]),
               layerPower,
               layerHistory,
+              Layer.mock(DesktopLowPowerMode.DesktopLowPowerMode, {
+                read: Effect.succeed("unknown" as const),
+              }),
               Layer.mock(ElectronShell.ElectronShell, {}),
               Layer.succeed(DesktopShellEnvironment.DesktopShellEnvironment, {
                 installIntoProcess: Effect.succeed(true),

@@ -1526,7 +1526,7 @@ export function appendComposerDraftAttachments(
     readonly appendReference?: boolean;
     readonly skipImageReferencesWithoutText?: boolean;
     readonly insertion?: ComposerDraftInsertion;
-    readonly maxAttachments?: number;
+    readonly maxAttachments?: number | ((retained: ComposerDraft) => number);
     /** Leaves the draft unchanged unless every attachment is accepted. */
     readonly allOrNothing?: boolean;
   },
@@ -1558,11 +1558,12 @@ export function appendComposerDraftAttachments(
       if (options?.restore) {
         return { unique, accepted: unique };
       }
+      const limit = options?.maxAttachments ?? PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
       let slots = Math.max(
         0,
         Math.min(
           PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          options?.maxAttachments ?? PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+          typeof limit === "number" ? limit : limit(retained),
         ) - retained.attachments.length,
       );
       let contextSlots = allowReferences
