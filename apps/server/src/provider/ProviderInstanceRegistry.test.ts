@@ -483,6 +483,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(unavailable?.instanceId).toBe(instanceId);
       expect(unavailable?.availability).toBe("unavailable");
       expect(unavailable?.unavailableReason).toBe(reason);
+      expect(unavailable?.status).toBe("error");
     }).pipe(Effect.provide(layerTest)),
   );
 

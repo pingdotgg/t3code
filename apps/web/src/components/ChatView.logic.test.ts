@@ -371,6 +371,28 @@ describe("resolveComposerProviderSelection", () => {
     ).toBe("Sign in to Antigravity in provider settings before sending.");
   });
 
+  it.each([
+    ["failed to start", { status: "error" }, true],
+    ["is still reading its secrets", { status: "warning" }, false],
+    ["is turned off for the project", { status: "error", enabled: false }, false],
+  ] as const)(
+    "reports a thread instance that %s without selecting it",
+    (_, overrides, reported) => {
+      const unavailable = entry("codex", "codex_2", { ...overrides, availability: "unavailable" });
+      const healthy = entry("codex");
+      for (const entries of [[unavailable], [healthy, unavailable]]) {
+        const selection = resolveComposerProviderSelection({
+          entries,
+          candidateInstanceIds: [unavailable.instanceId],
+          lockedProvider: unavailable.driverKind,
+          lockedInstanceId: unavailable.instanceId,
+        });
+        expect(selection.selectedProviderEntry).toBe(entries.find((it) => it === healthy));
+        expect(selection.failedProviderEntry).toBe(reported ? unavailable : undefined);
+      }
+    },
+  );
+
   it("does not continue an existing Antigravity thread in another profile after deletion", () => {
     const missingInstanceId = ProviderInstanceId.make("google_work");
     const selection = resolveComposerProviderSelection({

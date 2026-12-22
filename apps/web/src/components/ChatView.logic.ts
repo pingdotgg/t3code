@@ -614,6 +614,21 @@ export function resolveComposerProviderSelection(input: {
       undefined,
     ) ??
     resolveSelectableProviderInstanceEntry(compatibleEntries, undefined);
+  const preferredEntry = input.candidateInstanceIds
+    .map((candidate) =>
+      input.entries.find(
+        (entry) =>
+          entry.instanceId === candidate &&
+          entry.enabled &&
+          (!input.lockedProvider || entry.driverKind === input.lockedProvider),
+      ),
+    )
+    .find((entry) => entry !== undefined);
+  // Only explains why the thread's own instance is not selected. One still starting is a warning.
+  const failedProviderEntry =
+    preferredEntry && !preferredEntry.isAvailable && preferredEntry.status === "error"
+      ? preferredEntry
+      : undefined;
   const unavailableProviderInstanceId = selectedProviderEntry
     ? undefined
     : input.lockedProvider
@@ -621,6 +636,7 @@ export function resolveComposerProviderSelection(input: {
       : requestedInstanceId;
   return {
     selectedProviderEntry,
+    failedProviderEntry,
     requestedInstanceId,
     requestedDriverKind,
     lockedContinuationGroupKey,

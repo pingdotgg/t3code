@@ -319,8 +319,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
-        // The policy turned it off; it did not fail to start.
-        enabled: false,
+        enabled: resolveProviderInstanceEnabled(entry),
         reason: blocked,
       }),
     };
