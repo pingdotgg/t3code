@@ -1,0 +1,466 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  type AccessClientSession,
+  type AccessPairingLink,
+  accessScopeCountLabel,
+  canRevokeOtherClients,
+  clientSessionDetails,
+  clientSessionDeviceType,
+  clientSessionName,
+  clientSessionStatus,
+  resolveAccessEnvironmentId,
+  revokeClientConsequence,
+  revokedOtherClientsMessage,
+  revokeOtherClientsConsequence,
+} from "@t3tools/client-runtime/environment-access";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  type AuthEnvironmentScope,
+  AuthAccessWriteScope,
+  type EnvironmentId,
+  sessionGrantsScope,
+} from "@t3tools/contracts";
+import {
+  AUTH_SCOPE_OPTIONS,
+  sessionPermissionsUnavailableMessage,
+} from "@t3tools/shared/authScopeOptions";
+import { msg } from "gt-i18n";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
+import { useState } from "react";
+import { View } from "nitro-ui-renderer";
+
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { useSecondClock } from "../../lib/useSecondClock.ts";
+import type { SettingsRoutes } from "../../routes.ts";
+import { authEnvironment } from "../../state/auth.ts";
+import { environmentPresentations } from "../../state/environments.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { readEnvironmentScope } from "../../state/server.ts";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { confirmAlert } from "../../ui/uikit.ts";
+import { ChoiceRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
+import { useEnvironmentAccess } from "./environmentAccess.ts";
+
+const CLIENT_ICONS: Record<ReturnType<typeof clientSessionDeviceType>, string> = {
+  desktop: "desktopcomputer",
+  mobile: "iphone",
+  tablet: "iphone",
+  bot: "terminal",
+  unknown: "globe",
+};
+
+const formatTimestamp = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+const quiet = { reportFailure: false } as const;
+
+/** Settings → Sharing & access: who can reach an environment, and pairing links for more. */
+export function AccessScreen() {
+  const m = useMessages();
+  const requested = (useRoute().params as SettingsRoutes["Access"])?.environmentId ?? null;
+  const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const candidates = [...presentations].flatMap(([environmentId, { entry, connection }]) =>
+    entry.enabled || environmentId === requested
+      ? [{ environmentId, label: entry.target.label, connected: connection.phase === "connected" }]
+      : [],
+  );
+  const picking = requested === null && candidates.length > 1;
+  // Opened for one environment, the page stays on it instead of moving to another.
+  const environmentId =
+    requested ??
+    resolveAccessEnvironmentId({
+      primaryEnvironmentId: null,
+      environments: candidates,
+      selected: picked,
+    });
+  return (
+    <SettingsPage>
+      {picking ? (
+        <GroupedSection title={m(msg("Environment"))}>
+          {candidates.map((candidate) => (
+            <ChoiceRow
+              key={candidate.environmentId}
+              title={candidate.label}
+              {...(candidate.connected ? {} : { description: m(msg("Offline")) })}
+              selected={candidate.environmentId === environmentId}
+              onPress={() => setPicked(candidate.environmentId)}
+            />
+          ))}
+        </GroupedSection>
+      ) : null}
+      {environmentId === null ? (
+        <Note>{m(msg("Connect an environment to view its settings and access."))}</Note>
+      ) : (
+        <EnvironmentAccess key={environmentId} environmentId={environmentId} labelled={!picking} />
+      )}
+    </SettingsPage>
+  );
+}
+
+function EnvironmentAccess({
+  environmentId,
+  labelled,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly labelled: boolean;
+}) {
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const access = useEnvironmentAccess(environmentId);
+  const [revoking, setRevoking] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  if (access.presentation === null) {
+    return <Note>{m(msg("This environment is no longer saved on this device."))}</Note>;
+  }
+
+  const { lists } = access;
+  const revoke = async <A,>(
+    id: string,
+    confirmation: { readonly title: string; readonly message: string; readonly confirm: string },
+    run: () => Promise<AtomCommandResult<A, unknown>>,
+    onDone?: (value: A) => void,
+  ) => {
+    if (revoking !== null) return;
+    const confirmed = await confirmAlert({
+      title: confirmation.title,
+      message: confirmation.message,
+      confirmTitle: confirmation.confirm,
+      destructive: true,
+    });
+    if (!confirmed || !readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
+    setRevoking(id);
+    setError(null);
+    setNotice(null);
+    const result = await run();
+    setRevoking(null);
+    if (result._tag === "Success") onDone?.(result.value);
+    else if (!isAtomCommandInterrupted(result)) {
+      setError(
+        errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
+          mNow(msg("The action could not be completed. Try again.")),
+      );
+    }
+  };
+  const revokeLink = (link: AccessPairingLink) =>
+    void revoke(
+      link.id,
+      {
+        title: m(msg`Revoke ${{ name: link.label ?? m(msg("Pairing link")) }}?`),
+        message: m(msg("Nobody can pair with this link anymore.")),
+        confirm: m(msg("Revoke")),
+      },
+      () =>
+        runAtomCommand(
+          appAtomRegistry,
+          authEnvironment.revokePairingLink,
+          { environmentId, input: { id: link.id } },
+          quiet,
+        ),
+    );
+  const revokeClient = (clientSession: AccessClientSession) =>
+    void revoke(
+      clientSession.sessionId,
+      {
+        title: m(msg`Revoke ${{ name: clientSessionName(clientSession) }}?`),
+        message: revokeClientConsequence(clientSession, access.approvalRequired, m),
+        confirm: m(msg("Revoke")),
+      },
+      () =>
+        runAtomCommand(
+          appAtomRegistry,
+          authEnvironment.revokeClient,
+          { environmentId, input: { sessionId: clientSession.sessionId } },
+          quiet,
+        ),
+    );
+  const revokeOthers = () =>
+    void revoke(
+      "others",
+      {
+        title: m(msg("Revoke all other clients?")),
+        message: revokeOtherClientsConsequence(lists, access.approvalRequired, m),
+        confirm: m(msg("Revoke others")),
+      },
+      () =>
+        runAtomCommand(
+          appAtomRegistry,
+          authEnvironment.revokeOtherClients,
+          { environmentId, input: null },
+          quiet,
+        ),
+      (count) => setNotice(revokedOtherClientsMessage(count, mNow)),
+    );
+  const footer =
+    access.pairingDenial ??
+    (access.canWrite
+      ? m(msg("A pairing link lets one more device connect to this environment."))
+      : undefined);
+
+  return (
+    <>
+      {labelled ? <Note>{access.presentation.entry.target.label}</Note> : null}
+      {access.unavailable !== null ? (
+        <Note>{access.unavailable}</Note>
+      ) : (
+        <>
+          {error === null && access.error === null ? null : (
+            <Note tone="danger">{error ?? access.error ?? ""}</Note>
+          )}
+          {notice === null ? null : <Note>{notice}</Note>}
+          <GroupedSection
+            title={m(msg("Pairing links"))}
+            {...(footer === undefined ? {} : { footer })}
+          >
+            {access.canWrite ? (
+              <GroupedRow
+                icon="plus"
+                title={m(msg("New pairing link"))}
+                disabled={access.pairingDenial !== undefined}
+                chevron
+                onPress={() => navigation.push("PairingLink", { environmentId })}
+              />
+            ) : null}
+            {!access.canRead ? null : lists !== null ? (
+              <PairingLinkRows
+                links={lists.pairingLinks}
+                canRevoke={access.canWrite}
+                revoking={revoking}
+                onRevoke={revokeLink}
+              />
+            ) : access.error === null ? (
+              <TextBlock lines={[m(msg("Loading…"))]} />
+            ) : null}
+          </GroupedSection>
+          <GroupedSection title={m(msg("Authorized clients"))}>
+            {!access.canRead ? (
+              <TextBlock
+                lines={[
+                  m(
+                    msg(
+                      "This connection can create access links but cannot view authorized clients.",
+                    ),
+                  ),
+                ]}
+              />
+            ) : lists === null ? (
+              access.error === null ? (
+                <TextBlock lines={[m(msg("Loading…"))]} />
+              ) : null
+            ) : lists.clientSessions.length === 0 ? (
+              <TextBlock lines={[m(msg("No authorized clients."))]} />
+            ) : (
+              lists.clientSessions.map((clientSession) => (
+                <AccessRow
+                  key={clientSession.sessionId}
+                  icon={CLIENT_ICONS[clientSessionDeviceType(clientSession)]}
+                  title={clientSessionName(clientSession)}
+                  badge={
+                    clientSession.current
+                      ? m(msg("This device"))
+                      : clientSession.connected
+                        ? m(msg("Connected"))
+                        : undefined
+                  }
+                  subtitle={[
+                    ...clientSessionDetails(clientSession, m),
+                    accessScopeCountLabel(clientSession.scopes, m),
+                  ].join(" · ")}
+                  status={clientSessionStatus(clientSession, formatTimestamp, m)}
+                  scopes={clientSession.scopes}
+                  revoking={revoking === clientSession.sessionId}
+                  disabled={revoking !== null}
+                  // The server refuses to revoke the session that asks.
+                  onRevoke={
+                    clientSession.current || !access.canWrite
+                      ? undefined
+                      : () => revokeClient(clientSession)
+                  }
+                />
+              ))
+            )}
+            {access.canWrite ? (
+              <RevokeRow
+                title={revoking === "others" ? m(msg("Revoking…")) : m(msg("Revoke others"))}
+                disabled={
+                  revoking !== null || !canRevokeOtherClients(lists?.clientSessions ?? null)
+                }
+                onPress={revokeOthers}
+              />
+            ) : null}
+          </GroupedSection>
+        </>
+      )}
+      <SessionPermissions access={access} />
+    </>
+  );
+}
+
+/** Ticks on its own, so counting down does not redraw the clients. */
+function PairingLinkRows(props: {
+  readonly links: ReadonlyArray<AccessPairingLink>;
+  readonly canRevoke: boolean;
+  readonly revoking: string | null;
+  readonly onRevoke: (link: AccessPairingLink) => void;
+}) {
+  const m = useMessages();
+  const focused = useIsFocused();
+  const nowMs = useSecondClock(focused && props.links.length > 0);
+  const links = props.links.filter((link) => Date.parse(link.expiresAt) > nowMs);
+  if (links.length === 0) return <TextBlock lines={[m(msg("No pairing links."))]} />;
+  return (
+    <>
+      {links.map((link) => (
+        <AccessRow
+          key={link.id}
+          icon="link"
+          title={link.label ?? m(msg("Pairing link"))}
+          subtitle={[
+            // The clock reads 0 while the page is covered; nothing shows the countdown then.
+            nowMs === 0 ? null : formatExpiresInLabel(link.expiresAt, nowMs, m),
+            accessScopeCountLabel(link.scopes, m),
+          ]
+            .filter((part) => part !== null)
+            .join(" · ")}
+          status={m(msg`Link created at ${{ time: formatTimestamp(link.createdAt) }}`)}
+          scopes={link.scopes}
+          revoking={props.revoking === link.id}
+          disabled={props.revoking !== null}
+          onRevoke={props.canRevoke ? () => props.onRevoke(link) : undefined}
+        />
+      ))}
+    </>
+  );
+}
+
+/** A pairing link or client that opens to what it was granted and the action that ends it. */
+function AccessRow(props: {
+  readonly icon: string;
+  readonly title: string;
+  readonly badge?: string | undefined;
+  readonly subtitle: string;
+  readonly status: string;
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly revoking: boolean;
+  readonly disabled: boolean;
+  readonly onRevoke: (() => void) | undefined;
+}) {
+  const m = useMessages();
+  const [open, setOpen] = useState(false);
+  return (
+    <View>
+      <GroupedRow
+        icon={props.icon}
+        title={props.title}
+        subtitle={props.subtitle}
+        {...(props.badge === undefined ? {} : { detail: props.badge })}
+        accessory={<DisclosureIcon open={open} />}
+        onPress={() => setOpen((value) => !value)}
+      />
+      {open ? (
+        <>
+          <TextBlock lines={[props.status]} />
+          <TextBlock
+            title={m(msg("Granted scopes"))}
+            lines={props.scopes.map((scope) => {
+              const title = AUTH_SCOPE_OPTIONS.find((option) => option.scope === scope)?.title;
+              return title === undefined ? scope : m(title);
+            })}
+          />
+          {props.onRevoke === undefined ? null : (
+            <RevokeRow
+              title={props.revoking ? m(msg("Revoking…")) : m(msg("Revoke"))}
+              disabled={props.disabled}
+              onPress={props.onRevoke}
+            />
+          )}
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+function DisclosureIcon(props: { readonly open: boolean }) {
+  const theme = useTheme();
+  return <Icon name={props.open ? "chevron.up" : "chevron.down"} size={14} color={theme.chevron} />;
+}
+
+function RevokeRow(props: {
+  readonly title: string;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <GroupedRow
+      icon="xmark.circle"
+      title={props.title}
+      tint={theme.danger}
+      iconColor={theme.danger}
+      disabled={props.disabled}
+      onPress={props.onPress}
+    />
+  );
+}
+
+/** What this phone's own session may do on the environment, folded under a row. */
+function SessionPermissions({
+  access,
+}: {
+  readonly access: ReturnType<typeof useEnvironmentAccess>;
+}) {
+  const m = useMessages();
+  const [open, setOpen] = useState(false);
+  const { connected, session, sessionResult } = access;
+  const failed = sessionResult._tag === "Failure";
+  return (
+    <GroupedSection title={m(msg("Permissions"))}>
+      <GroupedRow
+        icon="checkmark.circle"
+        title={m(msg("Your permissions"))}
+        accessory={<DisclosureIcon open={open} />}
+        onPress={() => setOpen((value) => !value)}
+      />
+      {!open ? null : connected && !failed && !sessionResult.waiting && session?.authenticated ? (
+        <>
+          <TextBlock
+            lines={[m(msg("These permissions apply to this client’s current connection."))]}
+          />
+          <TextBlock
+            lines={AUTH_SCOPE_OPTIONS.map(({ scope, title }) =>
+              sessionGrantsScope(session, scope)
+                ? m(msg`${{ scope: m(title) }}: Allowed`)
+                : m(msg`${{ scope: m(title) }}: Not granted`),
+            )}
+          />
+        </>
+      ) : (
+        <TextBlock
+          lines={[
+            sessionPermissionsUnavailableMessage(
+              {
+                connected,
+                failed,
+                rejected: !failed && !sessionResult.waiting && session?.authenticated === false,
+              },
+              m,
+            ),
+          ]}
+        />
+      )}
+    </GroupedSection>
+  );
+}

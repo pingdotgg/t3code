@@ -15944,5 +15944,116 @@
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
   "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
-  "69b9a667f6add019": ["Odwołanie w ", ["source"]]
+  "69b9a667f6add019": ["Odwołanie w ", ["source"]],
+  "732f68fd72e6c3ad": "Połącz środowisko, aby wyświetlić jego ustawienia i dostęp.",
+  "9cadf972da80c2d7": ["Unieważnić ", ["name"], "?"],
+  "327d060c2cf9c51c": "Link parowania",
+  "a880d93d21f26093": "Nikt nie będzie już mógł sparować się za pomocą tego linku.",
+  "0e16aa889a58568c": "Ten link został użyty, unieważniony lub wygasł.",
+  "084c575a3deafc62": "To połączenie nie ma uprawnienia do zarządzania dostępem.",
+  "c01765f188188dcf": "Nie udało się utworzyć adresu URL parowania.",
+  "a7a358d271fd127f": "Wygeneruj jednorazowy link, którego inne urządzenie może użyć do sparowania z tym backendem jako autoryzowany klient.",
+  "9ea7dd596f5e19a0": "Etykieta klienta (opcjonalnie)",
+  "7a561a33e7334fdb": "np. iPad w salonie",
+  "9b4a01693061f6db": "Wybierz co najmniej jedno uprawnienie.",
+  "bdfb75051e0ccbcf": "Ogranicz, co sparowany klient może robić.",
+  "9601411b66e0e2a4": "Unieważnić wszystkich innych klientów?",
+  "dd875ef79956ae6a": "Unieważnij pozostałe",
+  "9a76539bee663935": "Link parowania pozwala połączyć z tym środowiskiem jeszcze jedno urządzenie.",
+  "d957c0b43a644b6a": "Linki parowania",
+  "d9f6e8a07942d396": "Nowy link parowania",
+  "a353886ba6693ab7": "Autoryzowani klienci",
+  "760204a47c7d40fd": "To połączenie może tworzyć linki dostępu, ale nie może wyświetlać autoryzowanych klientów.",
+  "e638c560cb338127": "Brak autoryzowanych klientów.",
+  "ad9da3da3e17078d": "link parowania",
+  "52b9a10d39a94ead": "kod QR",
+  "b73ebec33ec257d9": "autoryzowani klienci",
+  "6e4e11b57aae1847": "urządzenia",
+  "70d25c4705ec20bc": "unieważnij",
+  "99868f19860aac63": "uprawnienia",
+  "923433741e1c10a2": "Połączono",
+  "0f789aa53e979191": "Unieważnianie…",
+  "298626ac75c60f72": "Brak linków parowania.",
+  "21a479a4e2ae9e93": ["Link utworzony ", ["time"]],
+  "b0514c97e07ed5c7": "Nadane zakresy",
+  "d8b7199edb364a4e": "Standardowe",
+  "bb6c5b5fc3b847d2": "Nie jest znany żaden adres tego środowiska, którego mogłoby użyć inne urządzenie, więc nie ma linku do udostępnienia. Skopiuj kod i wpisz go na drugim urządzeniu razem z adresem, pod którym dociera ono do tego komputera.",
+  "ac5f298636923221": "Można dotrzeć do tego komputera przez",
+  "458d1e8a11fb57ca": "Każdy, kto ma ten link, może się połączyć. Działa raz i nie zostanie ponownie pokazany po opuszczeniu tej strony.",
+  "adfa2a45eecb0bbf": "Udostępnij link",
+  "760cd2da38226a41": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " klienty"],
+        "many": [["count"], " klientów"],
+        "one": [["count"], " klient"],
+        "other": [["count"], " klientów"]
+      }
+    ]
+  ],
+  "a90dd420b1880cc9": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " linki parowania"],
+        "many": [["count"], " linków parowania"],
+        "one": [["count"], " link parowania"],
+        "other": [["count"], " linków parowania"]
+      }
+    ]
+  ],
+  "71b051cc106b540c": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " zakresy"],
+        "many": [["count"], " zakresów"],
+        "one": [["count"], " zakres"],
+        "other": [["count"], " zakresów"]
+      }
+    ]
+  ],
+  "6926af8ef81aa40a": "Aplikacja desktopowa",
+  "e29138233134f2b1": "Mobilne",
+  "b496347fa0c25ab7": "Tablet",
+  "cf351d5d12aa11e4": "Bot",
+  "4c036a30f07c7caf": ["Ostatnio połączono ", ["time"]],
+  "3590f38baae16865": "Jeszcze nie połączono.",
+  "a23b92692940232f": "Zostanie teraz rozłączony i do ponownego połączenia będzie potrzebował nowego linku parowania.",
+  "971674a5d4c65cfa": "Urządzenie musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie.",
+  "8d9150851ebc6c50": "Inni sparowani klienci przed ponownym połączeniem będą potrzebowali nowego linku parowania.",
+  "8dd67277f2d1cd24": "Zatwierdzanie nowych urządzeń jest wyłączone, więc odwołane urządzenie zalogowane do Twojego konta T3 Connect może połączyć się ponownie samodzielnie.",
+  "2a2edb6abfed5ac8": "Połącz to środowisko, aby zarządzać tym, kto ma do niego dostęp.",
+  "3e4b562f883d33b8": "Unieważniono 1 innego klienta",
+  "9c0c2b3c20e3c78b": [
+    ["count", "plural", { "other": ["Unieważniono ", ["count"], " innych klientów"] }]
+  ],
+  "b9a29a7513949379": "Polecenia terminala mogą odczytywać lub zmieniać pliki w ramach uprawnień konta serwera.",
+  "cd904b1454c70227": "Ten klient może zmieniać, kto może wystawiać dane parowania.",
+  "d94faa282a751961": "Ten klient może tworzyć albo unieważniać dostęp dla innych urządzeń.",
+  "4ee96a892dc0c0d9": "Otwiera aplikację hostowaną, bez instalacji",
+  "a5352b78d2b927b7": "Urządzenia w tej samej sieci",
+  "bcc6fe6a75afe4c6": "Urządzenia w Twojej sieci prywatnej",
+  "ceeec3aac269c31b": "Osiągalne z dowolnego miejsca",
+  "318e47cb88f2b022": "Klienci na tym komputerze",
+  "4e8cd5d0917d4178": "to urządzenie",
+  "a04b8b310b86dada": "Kopiuj tylko kod",
+  "09a15ec6bf2b141a": "Te uprawnienia dotyczą bieżącego połączenia tego klienta.",
+  "26fa470bd81ee396": "Te uprawnienia dotyczą bieżącego połączenia tego klienta.",
+  "a78a9451764b56b2": "Połącz środowisko, aby wyświetlić jego ustawienia i dostęp.",
+  "e3b779ad4005fa71": "Link parowania. Zeskanuj, aby otworzyć na innym urządzeniu",
+  "587357ff8c77840f": "Ten link został użyty, unieważniony lub wygasł.",
+  "b40e476b23c85e10": "Wygeneruj jednorazowy link, którego inne urządzenie może użyć do sparowania z tym backendem jako autoryzowany klient.",
+  "d593d73ddb33014d": "Nie jest znany żaden adres tego środowiska, którego mogłoby użyć inne urządzenie, więc nie ma linku do udostępnienia. Skopiuj kod i wpisz go na drugim urządzeniu razem z adresem, pod którym dociera ono do tego komputera.",
+  "568aae4a722512f5": "Nadane zakresy",
+  "e3c934558953f8ae": "Udostępnianie i dostęp",
+  "371169a029af1ee6": "Linki parowania i klienci, którzy mogą się połączyć.",
+  "8f8ba5038bf094fa": [["count"], "s"],
+  "3b920b9d4a91546f": "Wygasło",
+  "8cdd7f00d12998d9": "Wygasa za chwilę",
+  "6d29eb163aa86dc7": ["Wygasa za ", ["duration"]]
 }

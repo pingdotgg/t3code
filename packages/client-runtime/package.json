@@ -192,6 +192,14 @@
       "types": "./src/handoffRequest.ts",
       "default": "./src/handoffRequest.ts"
     },
+    "./environment-access": {
+      "types": "./src/environmentAccess.ts",
+      "default": "./src/environmentAccess.ts"
+    },
+    "./qr-code-path": {
+      "types": "./src/qrCodePath.ts",
+      "default": "./src/qrCodePath.ts"
+    },
     "./environments-map": {
       "types": "./src/environmentsMap.ts",
       "default": "./src/environmentsMap.ts"
