@@ -58,22 +58,33 @@ export interface CommandsOptions {
 }
 
 /**
- * The server's own error for a command it judged and turned down (`OrchestratorCommandRejectedError`
- * in apps/server, which clients can't import; the contract carries it as the refusal's cause, and
- * the client reads its name to know the command was not applied).
+ * apps/server's two refusal causes, read by the client by name. `rejected`: turned down before
+ * commit, never applied (over-long input, failed worktree). `dispatch`: the dispatch failed (busy or
+ * preparing thread, reorder), so a message's outcome is unknown.
  */
 class CommandRejected extends Schema.TaggedError<CommandRejected>()(
   "OrchestratorCommandRejectedError",
   { commandId: CommandId, commandType: Schema.String },
 ) {}
+class DispatchFailed extends Schema.TaggedError<DispatchFailed>()("OrchestratorDispatchError", {
+  commandId: CommandId,
+  commandType: Schema.String,
+}) {}
 
-/** The server's refusal of a command it judged, as the server sends it. */
-export const refusal = (command: OrchestrationV2Command, message: string) =>
+/** The server's refusal of a command, with the cause its Orchestrator gives that case. */
+export const refusal = (
+  command: OrchestrationV2Command,
+  message: string,
+  cause: "rejected" | "dispatch",
+) =>
   new OrchestrationV2DispatchCommandError({
     commandId: command.commandId,
     commandType: command.type,
     message,
-    cause: new CommandRejected({ commandId: command.commandId, commandType: command.type }),
+    cause:
+      cause === "rejected"
+        ? new CommandRejected({ commandId: command.commandId, commandType: command.type })
+        : new DispatchFailed({ commandId: command.commandId, commandType: command.type }),
   });
 
 const isRefusal = Schema.is(OrchestrationV2DispatchCommandError);
@@ -342,7 +353,7 @@ export const install = (
           const projection = threads.projection(command.threadId);
           if (projection === undefined) break;
           const reordered = queuedRunReorderEvents(projection, command, now);
-          if (Result.isFailure(reordered)) return refusal(command, reordered.failure);
+          if (Result.isFailure(reordered)) return refusal(command, reordered.failure, "dispatch");
           return threads.emit(command.threadId, reordered.success);
         }
         case "queued-run.edit": {

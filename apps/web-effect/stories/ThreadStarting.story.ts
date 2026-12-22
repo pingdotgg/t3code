@@ -205,7 +205,7 @@ it.effect("a send the server refuses takes the starting row with it", () =>
       onWorkCodex({
         decide: (command) =>
           command.type === "message.dispatch"
-            ? Effect.fail(refusal(command, "The thread is busy."))
+            ? Effect.fail(refusal(command, "The thread is busy.", "dispatch"))
             : Effect.void,
       }),
     ),

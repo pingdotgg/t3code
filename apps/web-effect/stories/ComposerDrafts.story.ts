@@ -117,7 +117,7 @@ it.effect("a send the server refuses puts its text back into the empty draft", (
   }).pipe(
     Effect.provide(
       playComposer({
-        commands: { decide: (command) => Effect.fail(refusal(command, "offline")) },
+        commands: { decide: (command) => Effect.fail(refusal(command, "offline", "dispatch")) },
       }),
     ),
   ),
@@ -833,7 +833,7 @@ it.effect("a standalone command that fails says so and leaves the draft", () =>
   }).pipe(
     Effect.provide(
       playComposer({
-        commands: { decide: (command) => Effect.fail(refusal(command, "offline")) },
+        commands: { decide: (command) => Effect.fail(refusal(command, "offline", "dispatch")) },
       }),
     ),
   ),
@@ -945,7 +945,7 @@ it.effect(
           commands: {
             decide: (command) =>
               Deferred.await(refused).pipe(
-                Effect.andThen(Effect.fail(refusal(command, "offline"))),
+                Effect.andThen(Effect.fail(refusal(command, "offline", "dispatch"))),
               ),
           },
         }),

@@ -1192,8 +1192,9 @@ it.effect("a side chat its message never reached is dropped, as apps/web", () =>
       playComposer({
         commands: {
           decide: (command) =>
+            // Turned down before commit, as an over-long message is: never applied.
             command.type === "message.dispatch"
-              ? Effect.fail(refusal(command, "offline"))
+              ? Effect.fail(refusal(command, "Message exceeds the limit.", "rejected"))
               : Effect.void,
         },
       }),
@@ -1256,7 +1257,7 @@ it.effect(
           commands: {
             decide: (command) =>
               Deferred.await(refused).pipe(
-                Effect.andThen(Effect.fail(refusal(command, "offline"))),
+                Effect.andThen(Effect.fail(refusal(command, "offline", "dispatch"))),
               ),
           },
         }),

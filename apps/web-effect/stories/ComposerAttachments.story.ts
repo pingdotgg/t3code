@@ -485,7 +485,9 @@ it.effect("a failed send comes back after what was typed since, its files too, a
       playComposer({
         commands: {
           decide: (command) =>
-            Deferred.await(refused).pipe(Effect.andThen(Effect.fail(refusal(command, "offline")))),
+            Deferred.await(refused).pipe(
+              Effect.andThen(Effect.fail(refusal(command, "offline", "dispatch"))),
+            ),
         },
       }),
     ),
