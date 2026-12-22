@@ -114,10 +114,8 @@ function applyAndroidThemeVariables(
     "--color-header-foreground": variables["--color-drawer-foreground"],
     "--color-drawer": screen,
     "--color-grouped-card": groupedCard,
-    "--color-composer-surface": themeColorWithAlpha(
-      groupedCard,
-      appearance === "dark" ? 0.94 : 0.96,
-    ),
+    // Android has no blur behind it, so anything less than opaque shows the text it floats over.
+    "--color-composer-surface": groupedCard,
   };
 }
 

@@ -299,6 +299,18 @@ function SectionHeaderView(props: MainRowMap["header"]) {
   );
 }
 
+/** A badge that does not fit beside a long name or large text goes below it. */
+const NAME_AND_BADGES = {
+  flex: 1,
+  minWidth: 0,
+  flexDirection: "row",
+  flexWrap: "wrap",
+  alignItems: "center",
+  columnGap: 8,
+  paddingTop: 6,
+  paddingBottom: 6,
+} as const;
+
 function ModelRowView(props: MainRowMap["model"]) {
   const theme = useTheme();
   const m = useMessages();
@@ -332,50 +344,50 @@ function ModelRowView(props: MainRowMap["model"]) {
               size={20}
             />
           ) : null}
-          <Text
-            fontSize={16}
-            fontWeight={props.selected ? "semibold" : "medium"}
-            color={theme.foreground}
-            numberOfLines={1}
-            iosRenderer="label"
-            ellipsizeMode="tail"
-            layout={{ flexShrink: 1 }}
-          >
-            {props.option.label}
-          </Text>
-          {props.option.isDefault ? (
-            <View
-              layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
-              style={{
-                background: themeColorWithAlpha(
-                  theme.foreground,
-                  theme.appearance === "dark" ? 0.09 : 0.07,
-                ),
-                cornerRadius: 6,
-              }}
+          <View layout={NAME_AND_BADGES}>
+            <Text
+              fontSize={16}
+              fontWeight={props.selected ? "semibold" : "medium"}
+              color={theme.foreground}
+              numberOfLines={2}
+              iosRenderer="label"
+              ellipsizeMode="tail"
             >
-              <Text fontSize={11} fontWeight="semibold" color={theme.muted}>
-                {m(msg({ context: "badge on the default model" })`Default`)}
-              </Text>
-            </View>
-          ) : null}
-          {props.option.isLegacy ? (
-            <View
-              layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
-              style={{
-                background: themeColorWithAlpha(
-                  theme.foreground,
-                  theme.appearance === "dark" ? 0.08 : 0.05,
-                ),
-                cornerRadius: 6,
-              }}
-            >
-              <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                {m(msg({ context: "badge on an older model" })`Legacy`)}
-              </Text>
-            </View>
-          ) : null}
-          <View layout={{ flexGrow: 1 }} />
+              {props.option.label}
+            </Text>
+            {props.option.isDefault ? (
+              <View
+                layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+                style={{
+                  background: themeColorWithAlpha(
+                    theme.foreground,
+                    theme.appearance === "dark" ? 0.09 : 0.07,
+                  ),
+                  cornerRadius: 6,
+                }}
+              >
+                <Text fontSize={11} fontWeight="semibold" color={theme.muted}>
+                  {m(msg({ context: "badge on the default model" })`Default`)}
+                </Text>
+              </View>
+            ) : null}
+            {props.option.isLegacy ? (
+              <View
+                layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+                style={{
+                  background: themeColorWithAlpha(
+                    theme.foreground,
+                    theme.appearance === "dark" ? 0.08 : 0.05,
+                  ),
+                  cornerRadius: 6,
+                }}
+              >
+                <Text fontSize={11} fontWeight="medium" color={theme.muted}>
+                  {m(msg({ context: "badge on an older model" })`Legacy`)}
+                </Text>
+              </View>
+            ) : null}
+          </View>
           {props.selected ? <Icon name="checkmark" size={17} color={theme.icon} /> : null}
         </Pressable>
         <Pressable
@@ -415,6 +427,16 @@ function LegacyToggleView(props: MainRowMap["legacyToggle"]) {
   );
 }
 
+const VALUE_BESIDE_LABEL = {
+  flex: 1,
+  minWidth: 0,
+  flexDirection: "row",
+  flexWrap: "wrap",
+  alignItems: "center",
+  justifyContent: "space-between",
+  columnGap: 8,
+} as const;
+
 function OptionMenuRow(props: {
   readonly label: string;
   readonly value: string;
@@ -439,20 +461,15 @@ function OptionMenuRow(props: {
         paddingBottom: 10,
       }}
     >
-      <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
-        {props.label}
-      </Text>
-      <View layout={{ flexGrow: 1 }} />
-      <Text
-        fontSize={15}
-        color={theme.secondary}
-        numberOfLines={1}
-        iosRenderer="label"
-        ellipsizeMode="tail"
-        layout={{ flexShrink: 1 }}
-      >
-        {props.value}
-      </Text>
+      {/* The value moves below its label when large text leaves no room beside it. */}
+      <View layout={VALUE_BESIDE_LABEL}>
+        <Text fontSize={16} color={theme.foreground} numberOfLines={0} iosRenderer="label">
+          {props.label}
+        </Text>
+        <Text fontSize={15} color={theme.secondary} numberOfLines={0} iosRenderer="label">
+          {props.value}
+        </Text>
+      </View>
       <Icon name="chevron.up.chevron.down" size={12} color={theme.tertiary} />
       <MenuOverlay
         accessibilityTitle={props.label}
