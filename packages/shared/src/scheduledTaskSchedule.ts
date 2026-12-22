@@ -219,6 +219,7 @@ export function scheduledTaskSave(options: {
     existing.enabled === enabled &&
     isSameSchedule(existing.schedule, schedule);
   const gateScript = input.gateScript === undefined ? existing?.gateScript : input.gateScript;
+  const { createdFrom } = existing ?? initial ?? input;
   const task: ScheduledTask = {
     id,
     title: input.title,
@@ -236,6 +237,7 @@ export function scheduledTaskSave(options: {
     interactionMode: input.interactionMode,
     createdBy: existing?.createdBy ?? initial?.createdBy ?? input.createdBy ?? "user",
     creationSource: input.creationSource ?? "web",
+    ...(createdFrom === undefined ? {} : { createdFrom }),
     createdAt: existing?.createdAt ?? iso(now),
     updatedAt: iso(now),
     nextRunAt:
