@@ -124,10 +124,10 @@ describe("makeSavedThreadLimit", () => {
     return Effect.gen(function* () {
       yield* TestClock.setTime(1_800_000_000_000);
       const use = yield* make;
-      for (const threadId of range(0, 750)) pages.get(quiet)!.add(threadId);
+      for (const threadId of range(0, 260)) pages.get(quiet)!.add(threadId);
       yield* use({ environmentId: quiet, threadId: id(5) }, "open");
       yield* TestClock.adjust("5 minutes");
-      expect(pages.get(quiet)!.size).toBe(750);
+      expect(pages.get(quiet)!.size).toBe(260);
       expect([...uses.values()].join()).toContain('"t5":1800000000000');
       // Once it is back and saves a page, the one opened meanwhile stays.
       yield* use({ environmentId: quiet, threadId: id(9000) }, "save");

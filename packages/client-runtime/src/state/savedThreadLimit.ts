@@ -81,10 +81,10 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
   const earlierUses = Effect.fn("SavedThreadLimit.earlierUses")(function* (
     environmentId: EnvironmentId,
     pages: ReadonlySet<ThreadId>,
+    recorded: ReadonlyMap<string, number>,
   ) {
-    const recorded = yield* load(environmentId);
     const earlier = new Map<string, number>();
-    for (const id of pages) if (!(id in recorded)) earlier.set(id, 0);
+    for (const id of pages) if (!recorded.has(id)) earlier.set(id, 0);
     if (earlier.size === 0) return earlier;
     const shell = yield* cache.loadShell(environmentId);
     if (Option.isNone(shell)) return earlier;
@@ -100,12 +100,12 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
 
   const trim = Effect.fn("SavedThreadLimit.trim")(function* (environmentId: EnvironmentId) {
     const pages = new Set(yield* cache.listThreadIds(environmentId));
+    const { uses, now: startedAt } = yield* update(environmentId);
     // Only pages count, never listed threads without one. Reading the thread list is slow, so it
-    // happens once: afterwards every page has a recorded use.
+    // happens once: the pages that stay get a recorded use below.
     const earlier =
-      pages.size > MAX_SAVED_THREADS ? yield* earlierUses(environmentId, pages) : undefined;
-    const { uses, now: startedAt } = yield* update(environmentId, undefined, earlier);
-    const usedAt = (id: ThreadId) => uses.get(id) ?? 0;
+      pages.size > MAX_SAVED_THREADS ? yield* earlierUses(environmentId, pages, uses) : undefined;
+    const usedAt = (id: ThreadId) => uses.get(id) ?? earlier?.get(id) ?? 0;
     const isConnected = yield* connection(environmentId);
     const oldestFirst = Array.from(pages).sort((left, right) => usedAt(left) - usedAt(right));
     for (const id of oldestFirst) {
@@ -122,7 +122,11 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
       pages.delete(id);
       yield* Effect.sleep("100 millis");
     }
-    yield* update(environmentId, (id, at) => at < startedAt && !pages.has(ThreadId.make(id)));
+    yield* update(
+      environmentId,
+      (id, at) => at < startedAt && !pages.has(ThreadId.make(id)),
+      earlier,
+    );
   });
 
   const pass = Effect.fn("SavedThreadLimit.pass")(
