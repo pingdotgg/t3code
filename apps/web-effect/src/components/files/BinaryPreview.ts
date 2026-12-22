@@ -62,7 +62,10 @@ const Rows = Schema.Struct({
   table: Schema.String,
   page: Schema.Number,
   columns: Schema.Array(Schema.String),
-  rows: Schema.Array(Schema.Array(Schema.String)),
+  /** A blob cell carries its length, so the view words it in the app language. */
+  rows: Schema.Array(
+    Schema.Array(Schema.Union([Schema.String, Schema.Struct({ blob: Schema.Number })])),
+  ),
 });
 
 const EntryView = Schema.Union([
@@ -676,6 +679,10 @@ export const BinaryPreviewNoDeps = Html.component({
       m(
         msg`${plural({ count: value }, { one: part`${{ formatted: numbers.format(value) }} row`, other: part`${{ formatted: numbers.format(value) }} rows` })}`,
       );
+    const blobLabel = (count: number) =>
+      m(
+        msg`${plural({ count }, { one: part`[blob: ${{ count }} byte]`, other: part`[blob: ${{ count }} bytes]` })}`,
+      );
     const sizeDetails =
       model.sizeBytes !== null ? ` · ${formatAttachmentSize(model.sizeBytes, m, locale)}` : "";
     const navButton = (
@@ -966,7 +973,7 @@ export const BinaryPreviewNoDeps = Html.component({
                           .class(
                             "max-w-80 min-w-32 border-r border-b border-border/60 px-3 py-1.5 align-top whitespace-pre-wrap break-words tabular-nums",
                           )
-                          .children(cell),
+                          .children(typeof cell === "string" ? cell : blobLabel(cell.blob)),
                       ),
                     ),
                 ),
