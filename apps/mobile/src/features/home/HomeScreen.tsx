@@ -785,6 +785,14 @@ export function HomeScreen(props: HomeScreenProps) {
     }
     const thread = item.item.thread;
     const threadKey = scopedThreadKey(thread.environmentId, thread.id);
+    const searchMatchKey = threadSearchMatchKey({
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+    });
+    // Only rows listed for their messages show one and open at it.
+    const searchMatch = contentOnlyThreadKeys.has(searchMatchKey)
+      ? threadSearchMatchByKey.get(searchMatchKey)
+      : undefined;
     const rowPermissions =
       rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
     return (
@@ -827,17 +835,9 @@ export function HomeScreen(props: HomeScreenProps) {
             : null
         }
         environmentMachine={machineByEnvironmentId.get(thread.environmentId)}
-        searchMatch={
-          // Only rows listed for their messages show one and open at it.
-          contentOnlyThreadKeys.has(
-            threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
-          )
-            ? threadSearchMatchByKey.get(
-                threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
-              )
-            : undefined
-        }
-        searchQuery={threadSearch.query}
+        searchMatch={searchMatch}
+        // Only rows that show the query get it, so a new one does not render the others.
+        searchQuery={searchMatch ? threadSearch.query : ""}
         onSelectThread={selectThread}
         onOpenThreadPullRequests={handleOpenThreadPullRequests}
         onDeleteThread={handleDeleteThread}

@@ -386,6 +386,19 @@ function labelText(node: XmlNode): string {
       return `${mathGroup([top])}/${mathGroup([bottom])}`;
     }
   }
+  // Pandoc's $\begin{pmatrix}1 & 23\\ 4 & 5\end{pmatrix}$ reads (1 23; 4 5), not (12345).
+  if (tag === "mtable" || tag === "mtr") {
+    let text = "";
+    for (const child of node.children) {
+      const part = navLabelText(child).trim();
+      if (!part) continue;
+      // Aligned equations split a=b into two cells that the page draws without a gap.
+      const flush = /padding-left:\s*0(?![.\d])/.test(child.attrs.style ?? "");
+      if (text) text += tag === "mtable" ? "; " : flush ? "" : " ";
+      text += part;
+    }
+    return text;
+  }
   if (node.name === "#text") return node.text;
   const parts = node.children.map(navLabelText);
   // As in the document text, a MathML space only parts a word or number from the next one; beside
