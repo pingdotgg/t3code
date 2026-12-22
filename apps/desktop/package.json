@@ -21,7 +21,7 @@
     "@t3tools/tailscale": "workspace:*",
     "dbus-next": "0.10.2",
     "effect": "catalog:",
-    "electron": "44.12.2",
+    "electron": "44.13.3",
     "electron-webauthn": "catalog:",
     "ffi-rs": "1.3.2",
     "gt-i18n": "1.0.40",
