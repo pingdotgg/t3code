@@ -562,6 +562,7 @@ export const SubagentsPanelNoDeps = Html.component({
             meta: [
               row.preview !== null &&
                 h.span
+                  .attr("dir", "auto")
                   .class(
                     "min-w-0 flex-1 truncate",
                     row.status === "failed" ? "text-destructive/90" : "text-muted-foreground/85",
@@ -617,6 +618,7 @@ export const SubagentsPanelNoDeps = Html.component({
                   meta: [
                     member.detail !== null &&
                       h.span
+                        .attr("dir", "auto")
                         .class(
                           "min-w-0 flex-1 truncate",
                           failed ? "text-destructive/90" : "text-muted-foreground/85",
@@ -679,6 +681,7 @@ export const SubagentsPanelNoDeps = Html.component({
                   ),
               row.preview !== null &&
                 h.span
+                  .attr("dir", "auto")
                   .class(
                     "min-w-0 flex-1 truncate",
                     failed ? "text-destructive/90" : "text-muted-foreground/85",
@@ -784,7 +787,10 @@ export const SubagentsPanelNoDeps = Html.component({
                             ? "size-3 shrink-0 transition-transform"
                             : "size-3 shrink-0 -rotate-90 transition-transform",
                         ),
-                        h.span.class("min-w-0 flex-1 truncate").children(phase.title),
+                        h.span
+                          .attr("dir", "auto")
+                          .class("min-w-0 flex-1 truncate")
+                          .children(phase.title),
                         h.span
                           .class("shrink-0 tabular-nums")
                           .children(`${phase.settledCount}/${phase.members.length}`),

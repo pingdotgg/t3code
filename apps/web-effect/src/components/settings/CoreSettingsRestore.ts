@@ -26,6 +26,7 @@ import {
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
 } from "../thread/details/items.ts";
+import { isElectron } from "../../lib/desktop.ts";
 import { sameSnoozeChoices } from "./DataSnoozeEditor.ts";
 
 // apps/web's "Restore device defaults" (useSettingsRestore in SettingsPanels.tsx): the theme, the
@@ -65,6 +66,12 @@ const RESTORABLE: ReadonlyArray<readonly [string, ReadonlyArray<Key>, ShownDiffe
   [msg("Time format"), ["timestampFormat"]],
   [msg("Thread notifications"), ["notificationMode"]],
   [msg("Only when a thread needs you"), ["notificationsOnlyWhenNeeded"]],
+  // apps/web lists it on the desktop only, where the setting shows.
+  [
+    msg("T3 Connect join requests"),
+    ["hostRequestNotificationsEnabled"],
+    ({ client }) => isElectron && client !== null && !client.hostRequestNotificationsEnabled,
+  ],
   [msg("In-app notifications"), ["inAppNotificationsEnabled"]],
   [msg("Project Grouping"), ["sidebarProjectGroupingMode"]],
   [msg("Project order"), ["sidebarProjectSortOrder"]],

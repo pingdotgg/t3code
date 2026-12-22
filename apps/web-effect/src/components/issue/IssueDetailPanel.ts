@@ -571,13 +571,20 @@ class LoadIssueCandidates extends Command.Service<LoadIssueCandidates>()(
 
 function Markdown<M>(
   h: Html.H<M>,
-  input: { readonly key: string; readonly markdown: string; readonly theme: "dark" | "light" },
+  input: {
+    readonly key: string;
+    readonly markdown: string;
+    readonly theme: "dark" | "light";
+    /** The issue's tracker and page, where its root-relative uploads live. */
+    readonly mediaPage: { readonly provider: string; readonly url: string };
+  },
 ) {
   return WordsMarkdown(h, {
     key: `${input.key}:${input.theme}`,
     props: {
       markdown: input.markdown,
       theme: input.theme,
+      mediaPage: input.mediaPage,
       className: "t3-words-markdown t3-chat-markdown w-full min-w-0 [word-break:break-word]",
     },
   });
@@ -1289,6 +1296,7 @@ export const IssueDetailPanel = Html.component({
               key: `issue-c:${entry.id}`,
               markdown: entry.body,
               theme: h.props.theme,
+              mediaPage: { provider: detail.tracker, url: detail.url },
             }),
             entry.reactions !== undefined
               ? ReactionBar(h, {
@@ -1524,6 +1532,7 @@ export const IssueDetailPanel = Html.component({
                             ? detail.body
                             : m(msg("_No description provided._")),
                         theme: h.props.theme,
+                        mediaPage: { provider: detail.tracker, url: detail.url },
                       }),
                   detail.reactions !== undefined
                     ? ReactionBar(h, {

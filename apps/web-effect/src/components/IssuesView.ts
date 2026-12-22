@@ -1017,7 +1017,10 @@ export const IssuesView = Html.component({
                         : null,
                       showScope ? h.span.class("truncate").children(issue.scope) : null,
                       environmentLabel !== null
-                        ? h.span.class("min-w-0 max-w-32 truncate").children(environmentLabel)
+                        ? h.span
+                            .attr("dir", "auto")
+                            .class("min-w-0 max-w-32 truncate")
+                            .children(environmentLabel)
                         : null,
                       // apps/web's issue rows show labels only once the row is wide enough.
                       issue.labels.length > 0

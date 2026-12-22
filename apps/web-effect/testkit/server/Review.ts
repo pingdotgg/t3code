@@ -120,6 +120,20 @@ export const install = (ctx: ServerContext, options: ReviewOptions = {}) => {
       );
     }
     return Effect.map(DateTime.now, (generatedAt) => {
+      // A server with `reviewFileGroups` answers a group of files with one source each.
+      if (input.files !== undefined) {
+        return {
+          cwd: input.cwd,
+          generatedAt,
+          sources: input.files.flatMap(({ path, sourceKind }) => {
+            const source = sourceOf(sourceKind, input.commitSha);
+            const file = source?.files.find((candidate) => candidate.path === path);
+            return source === undefined || file === undefined
+              ? []
+              : [previewOf(sourceKind, source, [file], true)];
+          }),
+        };
+      }
       if (input.file !== undefined) {
         const { path, sourceKind } = input.file;
         const source = sourceOf(sourceKind, input.commitSha);

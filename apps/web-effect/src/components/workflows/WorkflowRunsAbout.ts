@@ -110,10 +110,14 @@ const WorkflowRunsAboutBase = Html.component({
               )
               .children(
                 WorkflowChip(h, node.run.workflow),
-                h.span.class("min-w-0 flex-1 truncate text-foreground").children(node.run.title),
+                h.span
+                  .attr("dir", "auto")
+                  .class("min-w-0 flex-1 truncate text-foreground")
+                  .children(node.run.title),
                 question === undefined
                   ? null
                   : h.span
+                      .attr("dir", "auto")
                       .class("min-w-0 max-w-1/2 truncate text-muted-foreground")
                       .children(readWorkflowQuestion(question).title),
                 WorkflowStateWord(h, node, m),

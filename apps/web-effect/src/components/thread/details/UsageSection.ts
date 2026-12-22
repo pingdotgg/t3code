@@ -173,13 +173,14 @@ function storageTooltip<Msg>(h: Html.H<Msg>, storage: StorageTooltip) {
               .key(disk.key)
               .class("col-span-3 grid grid-cols-subgrid items-baseline")
               .children(
-                h.span
-                  .class("flex min-w-0 items-baseline gap-1.5")
-                  .children(
-                    h.span.class("truncate text-foreground").children(disk.name),
-                    disk.t3 &&
-                      h.span.class("shrink-0 text-3xs text-muted-foreground").children("T3"),
-                  ),
+                h.span.class("flex min-w-0 items-baseline gap-1.5").children(
+                  // apps/web: a mount point reads left to right; a volume's name, as named.
+                  h.span
+                    .attr("dir", disk.name === disk.key ? "ltr" : "auto")
+                    .class("truncate text-foreground")
+                    .children(disk.name),
+                  disk.t3 && h.span.class("shrink-0 text-3xs text-muted-foreground").children("T3"),
+                ),
                 h.span.class("whitespace-nowrap text-end text-foreground/80").children(disk.usage),
                 h.span
                   .class("whitespace-nowrap text-end text-muted-foreground")

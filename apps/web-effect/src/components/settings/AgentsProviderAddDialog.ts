@@ -477,7 +477,10 @@ const SelectedAgent = (h: H, m: M, agent: AgentsAcpAgent) => {
       h.div
         .class("min-w-0")
         .children(
-          h.p.class("truncate text-sm font-medium text-foreground").children(agent.name),
+          h.p
+            .attr("dir", "auto")
+            .class("truncate text-sm font-medium text-foreground")
+            .children(agent.name),
           h.p
             .class("mt-0.5 text-xs text-muted-foreground")
             .children(`v${agent.version} · ${agent.distribution}`),

@@ -15,6 +15,7 @@ import { AppRoute, DraftId } from "../../routes.ts";
 import { EnvironmentEntry } from "../../services/Environments.ts";
 import { StarPromptChoice } from "../../services/GitHubStarPrompt.ts";
 import { PermissionNoticeChoice } from "../../services/PermissionUpdateNotices.ts";
+import { HostRequestToastChoice } from "../cloud/hostRequestToast.ts";
 import { ProjectCloneChoice } from "../../services/ProjectCloneToasts.ts";
 import { CopyReferenceTarget } from "../../lib/copyReference.ts";
 import { PaletteLinkedThreads } from "../sidebar/sidebarSchema.ts";
@@ -423,6 +424,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedGitHubStarPrompt: { choice: StarPromptChoice },
   /** A permission update notice's button, or its close button ("dismiss"). */
   PressedPermissionNotice: { environmentId: EnvironmentId, choice: PermissionNoticeChoice },
+  /** The T3 Connect join-request toast's Review, or its dismissal. */
+  PressedHostRequestToast: { choice: HostRequestToastChoice },
   /** A project clone toast's button, or the toast closing ("closed"). */
   PressedProjectCloneToast: { project: ScopedProjectRef, choice: ProjectCloneChoice },
   RequestedNavigateWorkspace: {

@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -462,7 +463,7 @@ function machinesDetails(
         .key(entry.environmentId)
         .class("mt-3 border-t border-border/60 pt-2")
         .children(
-          h.p.class("truncate text-xs font-medium").children(entry.label),
+          h.p.attr("dir", "auto").class("truncate text-xs font-medium").children(entry.label),
           kinds.length > 1 &&
             h.p
               .class("mt-0.5 text-2xs text-muted-foreground")
@@ -513,11 +514,15 @@ function agentRow(
     .class("flex min-w-0 items-center gap-2 text-xs")
     .children(
       h.span
+        .attr("dir", thread === null ? "auto" : undefined)
         .class("min-w-0 flex-1 truncate")
         .children(
           thread === null
             ? name
-            : InlineButton(h, { onPress: WarningMessage.PressedAgent({ thread }) }).children(name),
+            : InlineButton(h, { onPress: WarningMessage.PressedAgent({ thread }) }).children(
+                // A thread's title often opens with an English term, so most of its words decide.
+                h.span.attr("dir", textDirection(name)).class("truncate").children(name),
+              ),
         ),
       h.span
         .class("shrink-0 text-muted-foreground tabular-nums")

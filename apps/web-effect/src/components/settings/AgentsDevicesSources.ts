@@ -1006,7 +1006,7 @@ const SshCheckPanel = (
                 h.div
                   .class("flex items-center justify-between gap-3")
                   .children(
-                    h.span.class("truncate font-medium").children(target.label),
+                    h.span.attr("dir", "auto").class("truncate font-medium").children(target.label),
                     h.span
                       .class(
                         "flex shrink-0 items-center gap-1.5",
@@ -1805,7 +1805,10 @@ const PlatformIcon = (
                         return h.dd
                           .key(environment.environmentId)
                           .children(
-                            h.span.class("block truncate").children(environment.label),
+                            h.span
+                              .attr("dir", "auto")
+                              .class("block truncate")
+                              .children(environment.label),
                             reason
                               ? h.span.class("block text-muted-foreground").children(reason)
                               : null,

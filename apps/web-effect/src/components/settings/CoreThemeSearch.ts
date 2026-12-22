@@ -416,7 +416,10 @@ const ThemeSearchBase = Html.component({
                           h.div
                             .class("min-w-0 flex-1")
                             .children(
-                              h.h4.class("truncate text-sm font-medium").children(name),
+                              h.h4
+                                .attr("dir", "auto")
+                                .class("truncate text-sm font-medium")
+                                .children(name),
                               h.p
                                 .class("truncate text-xs text-muted-foreground")
                                 .children(
@@ -428,6 +431,7 @@ const ThemeSearchBase = Html.component({
                             ),
                         ),
                       h.p
+                        .attr("dir", "auto")
                         .class("line-clamp-2 min-h-8 text-xs leading-4 text-muted-foreground")
                         .children(
                           extension.description ||

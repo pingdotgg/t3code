@@ -113,7 +113,8 @@ const GitActionElapsed = Html.component({
 
 const ROW_CONTENT_CLASS = "grid min-w-0 flex-1 items-center grid-rows-[1.125rem] gap-x-3";
 
-const detailLine = <Msg>(h: Html.H<Msg>, text: string | null) =>
+/** `dir`: Git's own output reads left to right; a summary, as written. */
+const detailLine = <Msg>(h: Html.H<Msg>, text: string | null, dir: "ltr" | "auto") =>
   h.div
     .class(
       "col-start-2 grid min-w-0 transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
@@ -123,6 +124,7 @@ const detailLine = <Msg>(h: Html.H<Msg>, text: string | null) =>
       h.div.class("min-h-0 overflow-hidden").children(
         h.p
           .attr("title", text ?? undefined)
+          .attr("dir", dir)
           .class("truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground")
           .children(text ?? ""),
       ),
@@ -150,7 +152,7 @@ export const gitProgressContent = <Msg>(h: Html.H<Msg>, m: M, progress: GitProgr
       progress.startedAt !== null &&
         !progress.cancellable &&
         GitActionElapsed(h, { key: "elapsed", props: { startedAt: progress.startedAt } }),
-      detailLine(h, progress.pull ? null : progress.output),
+      detailLine(h, progress.pull ? null : progress.output, "ltr"),
     );
 };
 
@@ -185,8 +187,8 @@ export const gitSuccessContent = <Msg>(
     .class(ROW_CONTENT_CLASS, "grid-cols-[auto_minmax(0,1fr)]")
     .children(
       LucideIcon(h, Check, { size: 14 }).attr("class", "size-3.5 shrink-0 text-success"),
-      h.p.class("min-w-0 truncate text-left", LABEL).children(title),
-      detailLine(h, description),
+      h.p.attr("dir", "auto").class("min-w-0 truncate text-left", LABEL).children(title),
+      detailLine(h, description, "auto"),
     );
 };
 

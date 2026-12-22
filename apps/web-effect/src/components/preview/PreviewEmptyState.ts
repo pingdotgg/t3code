@@ -62,6 +62,7 @@ const recentRow = <Msg>(
               .attr("dir", entry.title ? textDirection(entry.title) : undefined)
               .children(entry.title ?? label),
             h.span
+              .attr("dir", "auto")
               .class("truncate text-xs text-muted-foreground")
               .children(entry.title === undefined ? visitedAt : `${label} · ${visitedAt}`),
           ),
@@ -94,17 +95,19 @@ const serverRow = <Msg>(
     )
     .children(
       pageIcon(h, options.faviconFor(server.url)),
-      h.div
-        .class("flex min-w-0 flex-1 flex-col")
-        .children(
-          h.span
-            .class("truncate text-sm font-medium text-foreground")
-            .children(
-              server.processName ||
-                options.m(msg({ context: "a local server is listening on a port" })`Listening`),
-            ),
-          h.span.class("truncate text-xs text-muted-foreground").children(serverLabel(server)),
-        ),
+      h.div.class("flex min-w-0 flex-1 flex-col").children(
+        h.span
+          .attr("dir", "auto")
+          .class("truncate text-sm font-medium text-foreground")
+          .children(
+            server.processName ||
+              options.m(msg({ context: "a local server is listening on a port" })`Listening`),
+          ),
+        h.span
+          .attr("dir", "auto")
+          .class("truncate text-xs text-muted-foreground")
+          .children(serverLabel(server)),
+      ),
     );
 
 /**

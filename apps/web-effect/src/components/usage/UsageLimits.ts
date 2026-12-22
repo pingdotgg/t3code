@@ -201,7 +201,10 @@ const SegmentDetails = (h: H, context: LimitsContext, segment: Segment) => {
           : account.email
             ? AccountChip(h, m, account.email)
             : null,
-        h.span.class("truncate").children(account.displayName ?? providerLabel(account.driver)),
+        h.span
+          .attr("dir", "auto")
+          .class("truncate")
+          .children(account.displayName ?? providerLabel(account.driver)),
       ),
       account.email
         ? h.button

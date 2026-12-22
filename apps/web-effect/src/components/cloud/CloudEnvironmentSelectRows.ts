@@ -251,7 +251,10 @@ const row = (h: H, m: M, model: Model, machine: ConnectMachine) => {
       h.span
         .class("min-w-0 flex-1")
         .children(
-          h.span.class("block truncate text-sm font-medium").children(machine.label),
+          h.span
+            .attr("dir", "auto")
+            .class("block truncate text-sm font-medium")
+            .children(machine.label),
           compatibility === null
             ? null
             : h.span.class("mt-0.5 block text-xs text-muted-foreground").children(compatibility),

@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
 import { mSource, msg, ordinal, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
@@ -144,6 +145,9 @@ export const WorkflowReferenceChip = <M>(
     .children(
       WorkflowReferenceMark(h, reference),
       h.span.class("shrink-0 text-muted-foreground").children(label),
-      small || title === "" ? null : h.span.class("min-w-0 truncate").children(title),
+      small || title === ""
+        ? null
+        : // A title often opens with an English term, so most of its words decide.
+          h.span.attr("dir", textDirection(title)).class("min-w-0 truncate").children(title),
     );
 };

@@ -65,6 +65,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { projectCommitUrl } from "@t3tools/client-runtime/change-request-links";
+import { reviewFileGroupSize } from "@t3tools/client-runtime/state/review";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import { OpenFileInEditor } from "../files/fileActions.ts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -256,6 +257,8 @@ export const DiffPanelModel = Schema.Struct({
   openWithOpen: Schema.Boolean,
   editors: Schema.Array(EditorId),
   revealKind: Schema.NullOr(FileManagerRevealKind),
+  /** The server reads several files' patches at once, for about one file's cost. */
+  readsGroups: Schema.Boolean,
   /** How many of a lazy diff's files from the top have their patches read; opened ones always do. */
   patchLimit: Schema.Number,
   /** The selection whose diff last loaded; a kept diff of another one is not shown. */
@@ -366,6 +369,7 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   ChangedFileActions: {
     editors: Schema.Array(EditorId),
     revealKind: Schema.NullOr(FileManagerRevealKind),
+    readsGroups: Schema.Boolean,
   },
   FailedOpenInEditor: { message: Schema.String },
   RequestedOpenTooltip: { id: Schema.String },
@@ -800,7 +804,7 @@ const patchArgs = (
 ) => {
   const source = gitSourceOf(model.scope);
   if (diff === null || !diff.lazy || source === null || gitCwd === null) return [];
-  const asked = new Set(lazyPaths(model, diff).slice(0, model.patchLimit));
+  const asked = new Set(lazyPaths(model, diff).slice(0, patchLimitOf(model, diff)));
   return diff.files.flatMap((file) =>
     asked.has(file.path) || model.collapsed[`${model.scope}:${file.path}`] === false
       ? [
@@ -824,6 +828,24 @@ const patchArgs = (
   );
 };
 
+/** The lazy diff's files from `start` that one read of the next batch takes, as apps/web's. */
+const batchEnd = (model: DiffPanelModel, diff: ShownDiff, start: number) => {
+  const shown = new Set(lazyPaths(model, diff));
+  const rest = diff.files.filter((file) => shown.has(file.path)).slice(start);
+  return start + Math.max(INITIAL_PATCH_COUNT, model.readsGroups ? reviewFileGroupSize(rest) : 0);
+};
+
+/**
+ * How many files from the top are read. Folded files leave the end of a short list in view, so
+ * a list that fits one read loads all of it at once.
+ */
+const patchLimitOf = (model: DiffPanelModel, diff: ShownDiff) => {
+  const count = lazyPaths(model, diff).length;
+  return model.filesCollapsed && model.readsGroups && batchEnd(model, diff, 0) >= count
+    ? Math.max(model.patchLimit, count)
+    : model.patchLimit;
+};
+
 /** How many files from the top have settled, as apps/web's lazy review patches count them. */
 const settledPatchCount = (model: DiffPanelModel, diff: ShownDiff, patches: FilePatches) => {
   const paths = lazyPaths(model, diff);
@@ -839,9 +861,9 @@ const settledPatchCount = (model: DiffPanelModel, diff: ShownDiff, patches: File
 const nextPatchLimit = (model: DiffPanelModel, diff: ShownDiff | null, patches: FilePatches) => {
   if (diff === null || !diff.lazy) return model.patchLimit;
   const { paths, settled } = settledPatchCount(model, diff, patches);
-  return settled >= paths.length || settled < model.patchLimit
+  return settled >= paths.length || settled < patchLimitOf(model, diff)
     ? model.patchLimit
-    : settled + INITIAL_PATCH_COUNT;
+    : batchEnd(model, diff, settled);
 };
 
 const scopeLabel = (
@@ -1445,6 +1467,7 @@ export const DiffPanelNoDeps = Html.component({
       openWithOpen: false,
       editors: [],
       revealKind: null,
+      readsGroups: false,
       patchLimit: INITIAL_PATCH_COUNT,
       shownSelection: "",
       boundaryNear: false,
@@ -1851,7 +1874,8 @@ export const DiffPanelNoDeps = Html.component({
     DismissedHeaderMenu: ($) => $.evolve({ headerMenu: null, openWithOpen: false }),
     OpenedOpenWithMenu: ($) => $.evolve({ openWithOpen: true }),
     DismissedOpenWithMenu: ($) => $.evolve({ openWithOpen: false }),
-    ChangedFileActions: ($, { editors, revealKind }) => $.evolve({ editors, revealKind }),
+    ChangedFileActions: ($, { editors, revealKind, readsGroups }) =>
+      $.evolve({ editors, revealKind, readsGroups }),
     PickedHeaderMenuItem: ($, { value }) => {
       const menu = $.model.headerMenu;
       if (menu === null) return $;
@@ -1940,6 +1964,7 @@ export const DiffPanelNoDeps = Html.component({
                   ? (config.shellRevealInFileManagerKind ??
                     revealKindForOs(config.environment.platform.os))
                   : null,
+              readsGroups: config.environment.capabilities.reviewFileGroups === true,
             })),
             Stream.map((actions) => DiffPanelMessage.ChangedFileActions(actions)),
             Stream.catch(() => Stream.empty),
@@ -2442,13 +2467,15 @@ export const DiffPanelNoDeps = Html.component({
 
     const repositoryLabel =
       repositoryFilter.length > 0 ? sectionName(repositoryFilter) : m(msg("All repositories"));
+    // apps/web: a repository's name reads left to right; the thread's folder, as typed.
     const repositoryItems = [
-      { value: "", label: m(msg("All repositories")), hint: "" },
+      { value: "", label: m(msg("All repositories")), hint: "", dir: undefined },
       ...sections.map((section) => {
         const name = section.name ?? threadFolderName;
         return {
           value: section.key,
           label: name,
+          dir: section.name === null ? "auto" : "ltr",
           // apps/web names where a repository sits from the thread's folder, unless that's its name.
           hint:
             section.relativePath !== "" && section.relativePath !== name
@@ -2484,7 +2511,13 @@ export const DiffPanelNoDeps = Html.component({
                   .attr("aria-label", m(msg`Repository: ${{ name: repositoryLabel }}`))
                   .class("min-w-14 max-w-48")
                   .children(
-                    h.span.class("truncate").children(repositoryLabel),
+                    h.span
+                      .attr(
+                        "dir",
+                        repositoryItems.find((item) => item.value === repositoryFilter)?.dir,
+                      )
+                      .class("truncate")
+                      .children(repositoryLabel),
                     lucideIcon(h, ChevronDown, "size-3.5 shrink-0 opacity-70"),
                   ),
                 Menu.Popup(h, menu, { maxHeight: "80", maxWidth: "72" }).children(
@@ -2496,9 +2529,13 @@ export const DiffPanelNoDeps = Html.component({
                           h.span
                             .class("flex min-w-0 items-center gap-3")
                             .children(
-                              h.span.class("min-w-0 truncate").children(item.label),
+                              h.span
+                                .attr("dir", item.dir)
+                                .class("min-w-0 truncate")
+                                .children(item.label),
                               item.hint.length > 0
                                 ? h.span
+                                    .attr("dir", "ltr")
                                     .class("ml-auto min-w-0 truncate text-xs text-muted-foreground")
                                     .children(item.hint)
                                 : null,
@@ -2514,10 +2551,13 @@ export const DiffPanelNoDeps = Html.component({
     // apps/web's Git repository picker: which checkout the Git scopes read.
     const gitRepositoryName = reached.gitRepository?.name ?? threadFolderName;
     const gitRepositoryItems = [
-      ...(reached.threadFolderIsRepo ? [{ value: THREAD_FOLDER, label: threadFolderName }] : []),
+      ...(reached.threadFolderIsRepo
+        ? [{ value: THREAD_FOLDER, label: threadFolderName, dir: "auto" }]
+        : []),
       ...reached.gitRepositories.map((repository) => ({
         value: repository.repositoryPath,
         label: repository.name,
+        dir: "ltr",
       })),
     ].map((item) => ({
       ...item,
@@ -2549,7 +2589,10 @@ export const DiffPanelNoDeps = Html.component({
                   .attr("aria-label", m(msg`Repository: ${{ name: gitRepositoryName }}`))
                   .class("min-w-14 max-w-48")
                   .children(
-                    h.span.class("truncate").children(gitRepositoryName),
+                    h.span
+                      .attr("dir", reached.gitRepository ? "ltr" : "auto")
+                      .class("truncate")
+                      .children(gitRepositoryName),
                     lucideIcon(h, ChevronDown, "size-3.5 shrink-0 opacity-70"),
                   ),
                 Menu.Popup(h, menu, { maxHeight: "80", maxWidth: "72" }).children(
@@ -2559,7 +2602,12 @@ export const DiffPanelNoDeps = Html.component({
                       gitRepositoryItems.map((item) =>
                         Menu.RadioItem(h, menu, { value: item.value })
                           .key(item.value)
-                          .children(h.span.class("min-w-0 truncate").children(item.label)),
+                          .children(
+                            h.span
+                              .attr("dir", item.dir)
+                              .class("min-w-0 truncate")
+                              .children(item.label),
+                          ),
                       ),
                     ),
                 ),

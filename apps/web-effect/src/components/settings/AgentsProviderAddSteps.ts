@@ -481,10 +481,12 @@ export const AcpRegistryStep = (
                         .class("min-w-0 flex-1")
                         .children(
                           h.h4
+                            .attr("dir", "auto")
                             .class("min-w-0 truncate text-sm font-medium text-foreground")
                             .children(agent.name),
                           agent.description
                             ? h.p
+                                .attr("dir", "auto")
                                 .class("mt-0.5 truncate text-xs text-muted-foreground")
                                 .children(agent.description)
                             : null,

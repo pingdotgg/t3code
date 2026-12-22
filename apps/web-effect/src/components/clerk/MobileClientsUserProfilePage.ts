@@ -107,6 +107,7 @@ const DeviceRow = (
             .class("min-w-0")
             .children(
               h.h3
+                .attr("dir", "auto")
                 .class("truncate text-sm leading-4.5 font-medium text-foreground")
                 .children(device.label),
               h.p

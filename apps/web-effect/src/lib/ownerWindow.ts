@@ -4,12 +4,26 @@
 
 /** Each open thread pop-out window, with its thread's `threadKey`. */
 const popoutWindows = new Map<Window, string>();
+const popoutListeners = new Set<() => void>();
 
 /** Tracks a thread's open pop-out window until the returned function is called. */
 export const registerPopoutWindow = (popout: Window, threadKey: string): (() => void) => {
   popoutWindows.set(popout, threadKey);
+  for (const listener of popoutListeners) listener();
   return () => {
     popoutWindows.delete(popout);
+    for (const listener of popoutListeners) listener();
+  };
+};
+
+/** The open pop-out windows now. */
+export const openPopoutWindows = (): ReadonlyArray<Window> => [...popoutWindows.keys()];
+
+/** Calls `listener` whenever a pop-out window opens or closes, until the returned function is called. */
+export const onPopoutWindowsChange = (listener: () => void): (() => void) => {
+  popoutListeners.add(listener);
+  return () => {
+    popoutListeners.delete(listener);
   };
 };
 

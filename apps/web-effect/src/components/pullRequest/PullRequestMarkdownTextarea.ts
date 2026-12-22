@@ -351,7 +351,10 @@ function CompletionRow<Msg>(h: Html.H<Msg>, completion: PullRequestCompletion, m
       ActorAvatar(h, actor, 20),
       h.span.class("truncate font-medium").children(actor.login),
       actor.name && actor.name !== actor.login
-        ? h.span.class("min-w-0 truncate text-muted-foreground").children(actor.name)
+        ? h.span
+            .attr("dir", "auto")
+            .class("min-w-0 truncate text-muted-foreground")
+            .children(actor.name)
         : null,
     ];
   }

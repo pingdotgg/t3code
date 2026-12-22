@@ -1883,7 +1883,7 @@ const WorkflowsViewBase = Html.component({
               .key(environmentId)
               .class("mx-auto w-full max-w-3xl space-y-1 p-4 sm:p-6")
               .children(
-                h.h2.class("truncate text-sm font-medium").children(label),
+                h.h2.attr("dir", "auto").class("truncate text-sm font-medium").children(label),
                 WorkflowDefinitionsOn(h, {
                   key: `definitions:${environmentId}`,
                   props: { file: null, environmentId, theme: h.props.theme, grouped: true },
@@ -2331,12 +2331,14 @@ const WorkflowsViewBase = Html.component({
                         : Icons.workflow(h, 14),
                   ),
           h.span
+            .attr("dir", "auto")
             .class("min-w-0 flex-1 truncate", answered !== null ? "line-through" : "")
             .children(row.run?.title ?? row.ask?.view.title ?? row.runId),
           node === null ? null : WorkflowRunTrack(h, node, m),
           answered !== null || pending !== null || asks || phase === null
             ? [
                 h.span
+                  .attr("dir", "auto")
                   .class(
                     "w-28 shrink-0 truncate text-xs",
                     failed
@@ -2584,7 +2586,10 @@ const WorkflowsViewBase = Html.component({
             h.span.class("font-medium text-warning-foreground").children(kindLabel(current.kind)),
             asks === null
               ? null
-              : h.span.class("min-w-0 truncate text-foreground/80").children(asks),
+              : h.span
+                  .attr("dir", "auto")
+                  .class("min-w-0 truncate text-foreground/80")
+                  .children(asks),
             h.span.attr("aria-hidden", "true").children("·"),
             h.span.children(asked(current.question.askedAt)),
           ),
@@ -2615,20 +2620,24 @@ const WorkflowsViewBase = Html.component({
                   .class("flex min-w-0 gap-2")
                   .children(
                     h.span
+                      .attr("dir", "auto")
                       .class(
                         "w-24 shrink-0 truncate font-medium",
                         step.status === "failed" ? "text-destructive-foreground" : "",
                       )
                       .children(step.name),
-                    h.span.class("min-w-0 flex-1 truncate text-muted-foreground").children(
-                      (step.said ??
-                        workflowResultLines(step.result)
-                          .map((line) =>
-                            line.label === null ? line.value : `${line.label}: ${line.value}`,
-                          )
-                          .join(", ")) ||
-                        step.status,
-                    ),
+                    h.span
+                      .attr("dir", "auto")
+                      .class("min-w-0 flex-1 truncate text-muted-foreground")
+                      .children(
+                        (step.said ??
+                          workflowResultLines(step.result)
+                            .map((line) =>
+                              line.label === null ? line.value : `${line.label}: ${line.value}`,
+                            )
+                            .join(", ")) ||
+                          step.status,
+                      ),
                   ),
               ),
             ),
@@ -2795,12 +2804,16 @@ const WorkflowsViewBase = Html.component({
                               .class("flex w-full items-center gap-2 text-sm font-medium")
                               .children(
                                 Kbd(h, { variant: "outline" }).children(String(index + 1)),
-                                h.span.class("min-w-0 flex-1 truncate").children(choice.value),
+                                h.span
+                                  .attr("dir", "auto")
+                                  .class("min-w-0 flex-1 truncate")
+                                  .children(choice.value),
                                 choice.value === pending ? Spinner(h, { size: 14 }) : null,
                               ),
                             choice.description === null
                               ? null
                               : h.span
+                                  .attr("dir", "auto")
                                   .class("line-clamp-2 text-xs text-muted-foreground")
                                   .children(choice.description),
                           ),

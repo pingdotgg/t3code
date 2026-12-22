@@ -31,6 +31,7 @@ import {
   pullRequestListQueryKey,
   pullRequestListQueryPersistence,
 } from "./pullRequestListQueryCache.ts";
+import { issueListPersistence, issueListQueryKey } from "./issueListQueryCache.ts";
 import * as SourceControlApi from "./SourceControlApi.ts";
 
 export interface Answer<A> {
@@ -95,6 +96,11 @@ export function mergedListAnswer(
   };
 }
 
+/** One machine's issue answer, and whether it came from apps/web's saved list. */
+interface SavedIssueAnswer extends Answer<SourceControlApi.IssueListAnswer> {
+  readonly saved: boolean;
+}
+
 type ListInputOf = Parameters<SourceControlApi.SourceControlApi["Service"]["listPullRequests"]>[0];
 
 // apps/web's UNREACHABLE_PHASES: a project there is read on another machine when one has it.
@@ -153,19 +159,6 @@ const make = Effect.gen(function* () {
     ) =>
     (input: I) =>
       on(input.environmentId, (api) => op(api)(input));
-
-  /** Every environment a list covers; loading more continues only the ones that had more. */
-  const listTargets = (input: {
-    readonly environmentId?: EnvironmentId | undefined;
-    readonly cursors?: SourceControlApi.EnvironmentCursors | undefined;
-  }) =>
-    Effect.map(targets, (all) =>
-      all.filter(
-        (environmentId) =>
-          (input.environmentId === undefined || input.environmentId === environmentId) &&
-          (input.cursors === undefined || input.cursors[environmentId] !== undefined),
-      ),
-    );
 
   /**
    * apps/web's capable environments for the pull request list: the primary, then every other
@@ -543,9 +536,108 @@ const make = Effect.gen(function* () {
     for (const key of lastAnswers.keys()) if (!failedReads.has(key)) reusable.add(key);
   });
 
+  /**
+   * One machine's issue read. One not connected yet answers with apps/web's saved list for the
+   * same read, so the page shows at once after a restart; one connected saves its answer.
+   */
+  const readIssues = Effect.fnUntraced(function* (
+    environmentId: EnvironmentId,
+    input: Parameters<SourceControlApi.SourceControlApi["Service"]["listIssues"]>[0],
+    connected: boolean,
+  ) {
+    const { environmentId: _scope, cursors, ...rest } = input;
+    const own = cursors?.[environmentId];
+    const key = issueListQueryKey(own === undefined ? rest : { ...rest, cursors: own });
+    if (!connected) {
+      const saved = yield* persisted(issueListPersistence.load(environmentId, key));
+      return Option.map(saved, (result): SavedIssueAnswer => ({
+        environmentId,
+        value: {
+          ...result,
+          entries: SourceControlApi.ownList(environmentId).tag(result.entries),
+          errors: [],
+          nextCursors: {},
+          scopes: SourceControlApi.ownList(environmentId).tag(result.scopes ?? []),
+        },
+        saved: true,
+      }));
+    }
+    const value = yield* on(environmentId, (api) => api.listIssues(input));
+    yield* persisted(
+      issueListPersistence.save(environmentId, key, {
+        viewers: value.viewers,
+        trackers: value.trackers,
+        entries: value.entries.map(({ environmentId: _environmentId, ...entry }) => entry),
+        errors: value.errors.map(({ repository: _repository, ...error }) => error),
+        nextCursors: value.nextCursors[environmentId] ?? {},
+        scopes: value.scopes.map(({ environmentId: _environmentId, ...scope }) => scope),
+      }),
+    );
+    return Option.some<SavedIssueAnswer>({ environmentId, value, saved: false });
+  });
+
   const listIssues: SourceControlApi.SourceControlApi["Service"]["listIssues"] = Effect.fnUntraced(
     function* (input) {
-      const answers = yield* fanOut(yield* listTargets(input), (api) => api.listIssues(input));
+      const primaryId = yield* environments.rootId;
+      const { entries: phases, environmentIds } = yield* pullRequestTargets({
+        environmentId: input.environmentId,
+      });
+      const connected = new Set(
+        phases.flatMap((env) => (env.phase === "connected" ? [env.environmentId] : [])),
+      );
+      const reads = yield* Effect.forEach(
+        environmentIds.filter(
+          (environmentId) =>
+            input.cursors === undefined || input.cursors[environmentId] !== undefined,
+        ),
+        (environmentId) => {
+          const read = readIssues(
+            environmentId,
+            input,
+            environmentId === primaryId || connected.has(environmentId),
+          );
+          // Another environment that fails drops out; the primary fails the list.
+          return environmentId === primaryId
+            ? read
+            : Effect.orElseSucceed(read, () => Option.none<SavedIssueAnswer>());
+        },
+        { concurrency: "unbounded" },
+      );
+      // apps/web's groupIssues: a saved list can be weeks old, so it adds nothing to a scope
+      // another environment answered, and its scopes are not offered to the filters.
+      const scopeKey = ({
+        host,
+        scope,
+      }: {
+        readonly host?: string | undefined;
+        readonly scope: string;
+      }) => `${host ?? ""} ${scope}`.toLowerCase();
+      const fresh = reads.flatMap((read) =>
+        Option.isSome(read) && !read.value.saved ? [read.value] : [],
+      );
+      const answered = new Set(
+        fresh.flatMap(({ value }) =>
+          (value.scopes.length > 0 ? value.scopes : value.entries).map(scopeKey),
+        ),
+      );
+      const answers = reads.flatMap(
+        (read): ReadonlyArray<Answer<SourceControlApi.IssueListAnswer>> => {
+          if (Option.isNone(read)) return [];
+          const { environmentId, value, saved } = read.value;
+          return saved
+            ? [
+                {
+                  environmentId,
+                  value: {
+                    ...value,
+                    entries: value.entries.filter((entry) => !answered.has(scopeKey(entry))),
+                    scopes: [],
+                  },
+                },
+              ]
+            : [{ environmentId, value }];
+        },
+      );
       const seen = new Set<string>();
       const trackers = new Set<string>();
       return {

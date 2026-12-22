@@ -822,7 +822,7 @@ function annotationTargets(h: H, m: M, record: PreviewAnnotationContextRecord) {
     h.div
       .class("mt-1 flex items-center gap-2 text-3xs text-muted-foreground")
       .children(
-        targetText && h.span.class("truncate").children(targetText),
+        targetText && h.span.attr("dir", "auto").class("truncate").children(targetText),
         styleChanges > 0 &&
           h.span
             .class("inline-flex shrink-0 items-center gap-1")
@@ -2749,6 +2749,7 @@ function renderEntry(
   const answer =
     entry.answer.length > 0 &&
     h.span
+      .attr("dir", "auto")
       // apps/web: the answer reads in full colour while the row is shut.
       .class("min-w-0 truncate", open ? "text-muted-foreground" : "text-foreground")
       .children(answerPreview(entry, m));
@@ -3893,18 +3894,20 @@ function workflowMemberRow(
     "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left";
   const content = [
     subagentAvatar(h, member, driverBrand(opening.driver), true),
-    h.span
-      .class("min-w-0 flex-1")
-      .children(
-        h.span.class("block truncate text-xs font-medium text-foreground").children(member.title),
-        member.detail !== null &&
-          h.span
-            .class(
-              "block truncate text-2xs leading-relaxed",
-              failed ? "text-destructive" : "text-muted-foreground",
-            )
-            .children(member.detail),
-      ),
+    h.span.class("min-w-0 flex-1").children(
+      h.span
+        .attr("dir", "auto")
+        .class("block truncate text-xs font-medium text-foreground")
+        .children(member.title),
+      member.detail !== null &&
+        h.span
+          .attr("dir", "auto")
+          .class(
+            "block truncate text-2xs leading-relaxed",
+            failed ? "text-destructive" : "text-muted-foreground",
+          )
+          .children(member.detail),
+    ),
     member.startedAt !== null &&
       h.span.class("shrink-0 text-xs text-muted-foreground tabular-nums").children(
         AgentElapsed(h, {
@@ -4017,6 +4020,7 @@ function renderWorkflowOpening(
               )
               .children(
                 h.span
+                  .attr("dir", "auto")
                   .attr("data-thread-find-text", "true")
                   .class("min-w-0 truncate")
                   .children(phase.title),

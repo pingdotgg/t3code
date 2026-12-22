@@ -1079,7 +1079,7 @@ export const ScheduledTasksSettings = Html.component({
         const menuIcon = (node: typeof Pencil) => LucideIcon(h, node, { size: 16 });
         return Settings.Row(h, {
           title: h.span.attr("dir", textDirection(task.title)).children(task.title),
-          description: h.span.class("line-clamp-2").children(task.prompt),
+          description: h.span.attr("dir", "auto").class("line-clamp-2").children(task.prompt),
           status: h.div.class("flex flex-wrap items-center gap-2").children(
             h.span.children(
               `${scheduleLabel(task.schedule, model.timestampFormat, timeZone, task.nextRunAt, m, locale)} · ${when}`,

@@ -19,6 +19,13 @@ const Host = Html.component({
     markdown: Schema.String,
     serverOrigin: Schema.optional(Schema.String),
     windowsDrivePaths: Schema.optional(Schema.Boolean),
+    page: Schema.optional(
+      Schema.Struct({
+        kind: Schema.Literals(["changeRequest", "mediaPage"]),
+        provider: Schema.String,
+        url: Schema.String,
+      }),
+    ),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -40,7 +47,19 @@ const Host = Html.component({
                 },
                 view: () =>
                   WordsMarkdown(h, {
-                    props: { markdown: h.props.markdown, theme: "light", className: "" },
+                    props: {
+                      markdown: h.props.markdown,
+                      theme: "light",
+                      className: "",
+                      ...(h.props.page === undefined
+                        ? {}
+                        : {
+                            [h.props.page.kind]: {
+                              provider: h.props.page.provider,
+                              url: h.props.page.url,
+                            },
+                          }),
+                    },
                   }),
               }),
           }),
@@ -52,6 +71,7 @@ const mount = Effect.fnUntraced(function* (
   markdown: string,
   serverOrigin?: string,
   windowsDrivePaths?: boolean,
+  page?: typeof Host.props.Type.page,
 ) {
   const container = yield* Effect.acquireRelease(
     Effect.sync(() => document.body.appendChild(document.createElement("div"))),
@@ -64,6 +84,7 @@ const mount = Effect.fnUntraced(function* (
         markdown,
         ...(serverOrigin === undefined ? {} : { serverOrigin }),
         ...(windowsDrivePaths === undefined ? {} : { windowsDrivePaths }),
+        ...(page === undefined ? {} : { page }),
       },
       container,
     ),
@@ -407,3 +428,27 @@ it("keeps IPv6 host brackets in Markdown links and autolinks without decoding th
   expect(href("[other](https://[::1]@example.test/)")).toBe("https://%5B::1%5D@example.test/");
   expect(href("[invalid](http://[dead:beef]/)")).toBe("http://%5Bdead:beef%5D/");
 });
+
+it.live.each([
+  { kind: "mediaPage", url: "https://gitlab.example.com/group/app/-/issues/3" },
+  { kind: "changeRequest", url: "https://gitlab.example.com/group/app/-/merge_requests/7" },
+] as const)(
+  "loads a GitLab body's root-relative uploads from its project, as apps/web (#61924, #23501): $kind",
+  ({ kind, url }) =>
+    Effect.gen(function* () {
+      const upload = `/uploads/${"0".repeat(32)}/shot.png`;
+      const container = yield* mount(
+        `![shot](${upload}) [log](${upload.replace("shot.png", "run.log")})`,
+        undefined,
+        undefined,
+        { kind, provider: "gitlab", url },
+      );
+      yield* Effect.promise(() =>
+        expectElement.poll(() => container.querySelector("a[href*='run.log']")).toBeTruthy(),
+      );
+      expect(container.querySelector("a[href*='run.log']")?.getAttribute("href")).toBe(
+        `https://gitlab.example.com/group/app${upload.replace("shot.png", "run.log")}`,
+      );
+      expect(container.innerHTML).toContain(`https://gitlab.example.com/group/app${upload}`);
+    }),
+);

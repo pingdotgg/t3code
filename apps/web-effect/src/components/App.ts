@@ -189,6 +189,7 @@ import { MoveThreadToMachine } from "./thread/ThreadHandoff.ts";
 import { Confirmations } from "../ui/Confirmations.ts";
 import { HoverGroup } from "../ui/HoverGroup.ts";
 import { RevealDesktopWindow } from "./app/threadPopout.ts";
+import { ChooseHostRequestToast, HOST_REQUEST_TOAST_PREFIX } from "./cloud/hostRequestToast.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 import { applyCoreAppearance } from "../domain/settings/CoreAppearance.ts";
 import {
@@ -1845,6 +1846,7 @@ export const AppNoDeps = Html.component({
       PressedGitHubStarPrompt: ($, { choice }) => $.run(ChooseStarPromptAction.make({ choice })),
       PressedPermissionNotice: ($, { environmentId, choice }) =>
         $.run(ChoosePermissionNoticeAction.make({ environmentId, choice })),
+      PressedHostRequestToast: ($, { choice }) => $.run(ChooseHostRequestToast.make({ choice })),
       PressedProjectCloneToast: ($, { project, choice }) =>
         $.run(ChooseProjectCloneAction.make({ project, choice })),
       PressedConnectDeviceDecision: ($, { decision, linkId }) =>
@@ -2376,6 +2378,9 @@ export const AppNoDeps = Html.component({
                   if (id === GITHUB_STAR_TOAST_ID) {
                     return AppMessage.PressedGitHubStarPrompt({ choice: "dismiss" });
                   }
+                  if (id.startsWith(HOST_REQUEST_TOAST_PREFIX)) {
+                    return AppMessage.PressedHostRequestToast({ choice: "dismiss" });
+                  }
                   const cloneProject = parseProjectCloneToastId(id);
                   if (cloneProject !== null) {
                     return AppMessage.PressedProjectCloneToast({
@@ -2443,6 +2448,17 @@ export const AppNoDeps = Html.component({
                             }),
                           },
                         ];
+                  }
+                  // apps/web's join-request toast opens its review dialog.
+                  if (toast.id.startsWith(HOST_REQUEST_TOAST_PREFIX)) {
+                    return {
+                      label: messagesFor(model.locale)(
+                        msg({
+                          context: "verb, review a machine's request to join T3 Connect",
+                        })`Review`,
+                      ),
+                      onPress: AppMessage.PressedHostRequestToast({ choice: "review" }),
+                    };
                   }
                   // apps/web's raw audio hint opens Voice settings at its Raw audio row.
                   if (toast.id === RAW_AUDIO_HINT_TOAST_ID) {

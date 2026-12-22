@@ -1,7 +1,10 @@
 import { githubHeadingSlug, splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
+import {
+  changeRequestReferenceAutolinker,
+  resolveChangeRequestMediaUrl,
+} from "@t3tools/client-runtime/pull-request-references";
 import {
   sourceControlClients,
   type ReferenceAutolink,
@@ -1531,6 +1534,8 @@ const MarkdownArgs = {
   locale: Schema.optional(Schema.String),
   /** A pull request or issue body's change request: its host's `#12` and SHA references link. */
   changeRequest: Schema.optional(ChangeRequest),
+  /** An issue's page: root-relative media resolve on its host, with no other forge formatting. */
+  mediaPage: Schema.optional(ChangeRequest),
   /** The thread's checkout: workspace-relative file paths resolve against it. */
   cwd: Schema.optional(Schema.String),
   /** A Markdown file's folder: its relative links and images resolve from it instead of `cwd`. */
@@ -1565,6 +1570,7 @@ interface MarkdownInput {
   readonly theme: "dark" | "light";
   readonly locale?: string | undefined;
   readonly changeRequest?: { readonly provider: string; readonly url: string } | null | undefined;
+  readonly mediaPage?: { readonly provider: string; readonly url: string } | null | undefined;
   readonly cwd?: string | undefined;
   readonly baseDir?: string | undefined;
   readonly environmentLabels?: Readonly<Record<string, string>> | undefined;
@@ -1892,6 +1898,23 @@ interface DrawResult {
 
 type CodeFrame = Omit<CodeFrameInput, "lang" | "code">;
 
+/**
+ * apps/web's wordsHast: in a change request or issue body, a root-relative link or image means
+ * the forge (a GitLab upload is its project's), never a path on the machine rendering it.
+ */
+function resolvePageMedia(
+  root: DocumentFragment,
+  page: { readonly provider: string; readonly url: string } | null | undefined,
+) {
+  if (!page) return;
+  for (const link of root.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+    link.setAttribute("href", resolveChangeRequestMediaUrl(link.getAttribute("href") ?? "", page));
+  }
+  for (const image of root.querySelectorAll<HTMLImageElement>("img[src]")) {
+    image.setAttribute("src", resolveChangeRequestMediaUrl(image.getAttribute("src") ?? "", page));
+  }
+}
+
 /** `markdown`, which starts `offset` into the message, drawn into `node` in place of its children. */
 function drawSource(
   node: HTMLElement,
@@ -1913,6 +1936,7 @@ function drawSource(
       input.insights === true,
     );
     if (offset > 0) shiftSpeechOffsets(template.content, offset);
+    resolvePageMedia(template.content, input.changeRequest ?? input.mediaPage);
     if (input.footnotes) applyFootnoteMode(template.content, input.footnotes);
     drawMath(template.content);
     assignHeadingIds(template.content);
@@ -2044,6 +2068,8 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   a.locale === b.locale &&
   a.changeRequest?.provider === b.changeRequest?.provider &&
   a.changeRequest?.url === b.changeRequest?.url &&
+  a.mediaPage?.provider === b.mediaPage?.provider &&
+  a.mediaPage?.url === b.mediaPage?.url &&
   a.cwd === b.cwd &&
   a.baseDir === b.baseDir &&
   a.editableTasks === b.editableTasks &&
@@ -2181,6 +2207,8 @@ export const WordsMarkdown = Html.component({
     theme: Schema.Literals(["dark", "light"]),
     className: Schema.String,
     changeRequest: Schema.optional(ChangeRequest),
+    /** See `MarkdownArgs.mediaPage`. */
+    mediaPage: Schema.optional(ChangeRequest),
     /** The element's `data-image-gallery`: its images open as one lightbox gallery. */
     gallery: Schema.optional(Schema.Boolean),
     /** Single newlines break: see `MarkdownArgs.lineBreaks`. */
@@ -2213,6 +2241,7 @@ export const WordsMarkdown = Html.component({
           theme: props.theme,
           locale: h.reads.i18n.locale,
           ...(props.changeRequest ? { changeRequest: props.changeRequest } : {}),
+          ...(props.mediaPage ? { mediaPage: props.mediaPage } : {}),
           ...(props.lineBreaks === true ? { lineBreaks: true } : {}),
           ...(mentions ? { mentions } : {}),
           ...(h.reads.serverOrigin ? { serverOrigin: h.reads.serverOrigin } : {}),

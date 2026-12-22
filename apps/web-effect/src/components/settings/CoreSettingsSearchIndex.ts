@@ -600,6 +600,13 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: [msg("notification sound quiet completion finished approval input failure")],
   },
   {
+    id: "host-request-notifications",
+    title: msg("T3 Connect join requests"),
+    to: "general",
+    searchTerms: [msg("Notifications"), msg("Add machine")],
+    requires: ["desktopOnly"],
+  },
+  {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
     to: "general",

@@ -672,16 +672,15 @@ export const AcpSessionsSettingsNoDeps = Html.component({
                           .key(session.sessionId)
                           .class("flex min-w-0 items-center justify-between gap-3 py-2")
                           .children(
-                            h.div
-                              .class("min-w-0")
-                              .children(
-                                h.p
-                                  .class("truncate text-xs text-foreground")
-                                  .children(session.title ?? session.sessionId),
-                                h.code
-                                  .class("block truncate text-3xs text-muted-foreground")
-                                  .children(session.sessionId),
-                              ),
+                            h.div.class("min-w-0").children(
+                              h.p
+                                .attr("dir", "auto")
+                                .class("truncate text-xs text-foreground")
+                                .children(session.title ?? session.sessionId),
+                              h.code
+                                .class("block truncate text-3xs text-muted-foreground")
+                                .children(session.sessionId),
+                            ),
                             h.div.class("flex shrink-0 items-center gap-1").children(
                               Button(h, {
                                 variant: "ghost-muted",

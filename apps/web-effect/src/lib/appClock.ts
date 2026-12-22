@@ -1,11 +1,15 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { UiAtom } from "effect/ui";
+
+import { DesktopBridgeRef } from "./desktop.ts";
+import { onPopoutWindowsChange, openPopoutWindows } from "./ownerWindow.ts";
 
 const TICK = "30 seconds";
 
@@ -23,13 +27,79 @@ export const appClockMs = (iso: string) => Date.parse(iso);
 
 const now = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
 
-/** Sets `AppClock` from Effect's clock as it builds, then every half minute. */
+/**
+ * apps/web's visibleClock: whether a window showing the app is visible. Desktop keeps this page
+ * unthrottled while a thread pop-out is open, so it reads as visible even when its window is
+ * minimized or hidden; the desktop says when it is.
+ */
+export const appVisible = Stream.unwrap(
+  Effect.map(Effect.service(DesktopBridgeRef), (bridge) =>
+    Stream.callback<boolean>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          let desktopHidden = false;
+          const shown = (view: Window) => view.document.visibilityState === "visible";
+          const update = () =>
+            Queue.offerUnsafe(
+              queue,
+              ((typeof document === "undefined" || document.visibilityState === "visible") &&
+                !desktopHidden) ||
+                openPopoutWindows().some(shown),
+            );
+          const watched = new Set<Window>();
+          const watchPopouts = () => {
+            for (const popout of openPopoutWindows()) {
+              if (watched.has(popout)) continue;
+              watched.add(popout);
+              popout.document.addEventListener("visibilitychange", update);
+            }
+            update();
+          };
+          if (typeof document !== "undefined") {
+            document.addEventListener("visibilitychange", update);
+          }
+          const stopHidden =
+            typeof bridge?.onWindowHiddenStateChange === "function"
+              ? bridge.onWindowHiddenStateChange((hidden) => {
+                  desktopHidden = hidden;
+                  update();
+                })
+              : undefined;
+          const stopPopouts = onPopoutWindowsChange(watchPopouts);
+          watchPopouts();
+          return () => {
+            if (typeof document !== "undefined") {
+              document.removeEventListener("visibilitychange", update);
+            }
+            for (const popout of watched) {
+              popout.document.removeEventListener("visibilitychange", update);
+            }
+            stopHidden?.();
+            stopPopouts();
+          };
+        }),
+        (stop) => Effect.sync(stop),
+      ),
+    ).pipe(Stream.changes),
+  ),
+);
+
+/**
+ * Sets `AppClock` from Effect's clock as it builds, then every half minute while a window
+ * showing the app is visible; a return to view sets it at once.
+ */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const registry = yield* AtomRegistry.AtomRegistry;
-    registry.set(nowAtom, yield* now);
-    yield* Stream.fromSchedule(Schedule.spaced(TICK)).pipe(
-      Stream.runForEach(() => Effect.map(now, (iso) => registry.set(nowAtom, iso))),
+    const set = Effect.map(now, (iso) => registry.set(nowAtom, iso));
+    yield* set;
+    yield* appVisible.pipe(
+      Stream.switchMap((visible) =>
+        visible
+          ? Stream.fromSchedule(Schedule.spaced(TICK)).pipe(Stream.prepend([0]))
+          : Stream.empty,
+      ),
+      Stream.runForEach(() => set),
       Effect.forkScoped,
     );
   }),
