@@ -468,7 +468,9 @@ function simpleCommandWords(command: string): string[] | null {
     }
     if (quote === '"') {
       if (ch === '"') quote = null;
-      else if (ch === "`" || (ch === "$" && command[i + 1] === "(")) return null;
+      // Reject parameter expansions and substitutions; a lone search must not
+      // hide shell failures such as invalid ${!VAR} expansion before rg runs.
+      else if (ch === "`" || ch === "$") return null;
       else current += ch;
       continue;
     }
@@ -482,7 +484,8 @@ function simpleCommandWords(command: string): string[] | null {
     // Lists, pipes, subshells, redirections, substitutions and background jobs
     // can give the exit code a meaning other than "this search found nothing".
     if ("|&;()<>`\n".includes(ch)) return null;
-    if (ch === "$" && command[i + 1] === "(") return null;
+    // Unquoted $ starts an expansion that can fail before the search runs.
+    if (ch === "$") return null;
     if (/\s/u.test(ch)) {
       if (started) words.push(current);
       current = "";
@@ -533,11 +536,14 @@ function commandIsLoneNoMatchSearch(command: string, insideWrapper = false): boo
 }
 
 export function commandExecutionFoundNoMatches(item: OrchestrationV2TurnItem | undefined): boolean {
-  return (
-    item?.type === "command_execution" &&
-    item.exitCode === 1 &&
-    commandIsLoneNoMatchSearch(item.input)
-  );
+  if (item?.type !== "command_execution" || item.exitCode !== 1) return false;
+  // Shell failures before the search runs (invalid expansion, zsh nomatch, …)
+  // also exit 1 but print an error. Real no-match searches leave stdout empty;
+  // grep -c / rg -c with zero matches print a lone "0".
+  if (item.outputOmitted) return false;
+  const output = item.output?.trim() ?? "";
+  if (output !== "" && output !== "0") return false;
+  return commandIsLoneNoMatchSearch(item.input);
 }
 
 /** A turn item's status as the work log shows it; a search that found nothing ran fine. */

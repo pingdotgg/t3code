@@ -76,6 +76,21 @@ it("shows a search that found nothing as a command that ran", () => {
   expect(activity).toMatchObject({ status: "success", lifecycleStatus: "completed" });
 });
 
+it("keeps a shell expansion failure as a failed command", () => {
+  const item: OrchestrationV2TurnItem = {
+    ...base("shell-fail", "2026-08-29T00:00:01.000Z", 1),
+    type: "command_execution",
+    status: "failed",
+    input: 'rg x "${!UNDEFINED_61593}"',
+    output: "bash: line 1: UNDEFINED_61593: invalid indirect expansion",
+    exitCode: 1,
+  };
+  const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+    entry.type === "activity-group" ? entry.activities : [],
+  )[0];
+  expect(activity).toMatchObject({ status: "failure", lifecycleStatus: "failed" });
+});
+
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
     attachmentId: "deferred-app-html",
