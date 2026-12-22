@@ -192,6 +192,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
           requestRecovery: () => Effect.void,
           restartConnector: () => Effect.succeed(false),
           tunnelConnected: Stream.empty,
+          tunnelWanted: Stream.empty,
           inspectConnector: Effect.succeed(null),
           readinessChanged: Stream.empty,
           withLinkStateLock: (effect) => effect,
