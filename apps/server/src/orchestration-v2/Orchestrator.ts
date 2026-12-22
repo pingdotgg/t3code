@@ -6058,7 +6058,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
                   };
-          const { autoPlaced: _autoPlaced, ...pinned } = thread;
+          const { autoPlaced: _autoPlaced, handoff, ...unplaced } = thread;
+          // The user wants it here, so a move Auto has waiting is off.
+          const pinned =
+            handoff === undefined || (handoff.state === "pending" && handoff.autoPlaced === true)
+              ? unplaced
+              : { ...unplaced, handoff };
           const placed =
             command.autoPlaced === undefined
               ? thread
@@ -11965,6 +11970,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )
       ) {
         return yield* reject("A thread moves only while no turn runs or waits on it.");
+      }
+      // Decided under the lock a user's Stop takes too, so a Stop that came first wins.
+      if (
+        current === "pending" &&
+        command.handoff?.state === "departing" &&
+        command.handoff.autoPlaced === true &&
+        command.handoff.idle !== true
+      ) {
+        const stopped = latestExecutedRun(projection.runs);
+        const { turnItems } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["turnItems"], {
+            turnItemTypes: ["run_interrupt_request"],
+            turnItemRunIds: stopped === null ? [] : [stopped.id],
+            messageRoles: [],
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        if (
+          stopped?.status !== "interrupted" ||
+          !turnItems.some(
+            (item) =>
+              item.type === "run_interrupt_request" &&
+              item.status === "completed" &&
+              item.message === RUN_STOPPED_TO_MOVE_REASON,
+          )
+        ) {
+          return yield* reject("Auto did not stop this turn, so its agent does not go on.");
+        }
       }
       const now = yield* DateTime.now;
       if (command.acceptRequestId !== undefined) {
