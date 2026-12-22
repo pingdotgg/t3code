@@ -19,7 +19,11 @@ function pdfInitialPage(url: string): number {
 }
 
 /** Native PDF viewer (PDFKit on iOS, PdfRenderer on Android) with password unlock support. */
-export function PdfFilePreview(props: { readonly url: string | null }) {
+export function PdfFilePreview(props: {
+  readonly url: string | null;
+  /** A new value starts a load that failed or has not finished again; a loaded PDF stays. */
+  readonly restartKey?: number;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const [attempt, setAttempt] = useState(0);
@@ -29,6 +33,15 @@ export function PdfFilePreview(props: { readonly url: string | null }) {
   const [passwordPrompt, setPasswordPrompt] = useState<{ readonly incorrect: boolean } | null>(
     null,
   );
+  const [restartKey, setRestartKey] = useState(props.restartKey);
+  if (restartKey !== props.restartKey) {
+    setRestartKey(props.restartKey);
+    if (error !== null || (loading && passwordPrompt === null)) {
+      setError(null);
+      setLoading(true);
+      setAttempt((value) => value + 1);
+    }
+  }
 
   if (props.url === null) {
     return (

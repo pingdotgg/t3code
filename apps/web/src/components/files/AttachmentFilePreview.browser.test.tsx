@@ -33,6 +33,19 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   },
   useAssetUrlState: assetUrlState,
 }));
+// These tests have no environment. A failure only counts as the host's answer while connected.
+vi.mock(import("~/state/presentation"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const connected = Atom.make("connected" as const);
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      connectionPhaseAtom: () => connected,
+    },
+  };
+});
 // Hands each document pdf.js opens to the PDF test, which awaits its load instead of a poll window.
 vi.mock(import("./pdfDocument"), async (original) => {
   const actual = await original();
@@ -917,6 +930,42 @@ it.each(["draft", "thread"] as const)(
     expect(fetch).toHaveBeenCalled();
   },
 );
+
+it("keeps a loaded remote file when the route to its environment is lost", async () => {
+  const url = URL.createObjectURL(new Blob(["loaded notes\n"], { type: "text/plain" }));
+  refresh.mockReset().mockResolvedValue(url);
+  // A new resource object gives a new refresh callback, as a route change does in the real hook.
+  const preview = () => (
+    <AttachmentFilePreview
+      name="notes.txt"
+      mimeType="text/plain"
+      sizeBytes={13}
+      asset={{
+        environmentId: EnvironmentId.make("test"),
+        resource: { _tag: "media-file", threadId: ThreadId.make("test"), path: "/repo/notes.txt" },
+      }}
+    />
+  );
+  try {
+    await using screen = await render(preview());
+    await expect.element(screen.getByText("loaded notes")).toBeVisible();
+    const calls = refresh.mock.calls.length;
+
+    // Without a route the refresh has no URL to give.
+    refresh.mockResolvedValue(null);
+    await screen.rerender(preview());
+    await vi.waitFor(() => expect(refresh.mock.calls.length).toBeGreaterThan(calls));
+    await expect.element(screen.getByText("loaded notes")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Reconnect to the environment");
+
+    // Connected again, the host answers that the file is gone.
+    refresh.mockRejectedValue(new Error("The file was removed."));
+    await screen.rerender(preview());
+    await expect.element(screen.getByText("The file was removed.")).toBeVisible();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
 
 it("lays a long right-to-left attachment name out right to left in the header", async () => {
   const name = "تقرير المبيعات للربع الأول من السنة المالية الحالية مع ملاحظات الفريق.txt";

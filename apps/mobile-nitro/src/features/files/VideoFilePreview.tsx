@@ -299,6 +299,8 @@ export function VideoFilePreview(props: {
   readonly media?: UrlMediaInfo;
   /** The inline frame's corners; apps/mobile rounds a sent video like its other media. */
   readonly cornerRadius?: number;
+  /** A new value starts a load that failed again; a working player stays. */
+  readonly restartKey?: number;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -306,6 +308,14 @@ export function VideoFilePreview(props: {
   const controlsBottom = useFloatingBottom(12);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [restartKey, setRestartKey] = useState(props.restartKey);
+  if (restartKey !== props.restartKey) {
+    setRestartKey(props.restartKey);
+    if (error !== null) {
+      setError(null);
+      setAttempt((value) => value + 1);
+    }
+  }
   const [aspect, setAspect] = useState<number>(16 / 9);
   const [playing, setPlaying] = useState(props.autoplay ?? false);
   const radius = props.cornerRadius ?? 12;

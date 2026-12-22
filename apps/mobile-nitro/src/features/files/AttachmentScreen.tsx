@@ -175,7 +175,11 @@ function AttachmentContent(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const { attachment } = props;
-  const { state: asset, refused } = useShownAssetUrl(
+  const {
+    state: asset,
+    refused,
+    returns,
+  } = useShownAssetUrl(
     props.environmentId,
     "id" in attachment
       ? {
@@ -245,10 +249,11 @@ function AttachmentContent(props: {
           ) : viewer === "image" ? (
             <FittedImage url={url} />
           ) : viewer === "pdf" ? (
-            <PdfFilePreview url={url} />
+            <PdfFilePreview url={url} restartKey={returns} />
           ) : viewer === "video" ? (
             <VideoFilePreview
               url={url}
+              restartKey={returns}
               media={{ name: attachment.name, mimeType: attachment.mimeType }}
             />
           ) : viewer === "audio" ? (

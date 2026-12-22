@@ -36,7 +36,8 @@ import { createPortal } from "react-dom";
 import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
-import { useAssetUrlRefresh } from "~/assets/assetUrls";
+import { NO_CONNECTION_PHASE_ATOM, useAssetUrlRefresh } from "~/assets/assetUrls";
+import { environmentPresentations } from "~/state/presentation";
 import { textDirection } from "~/textDirection";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
@@ -236,6 +237,18 @@ export function AttachmentFilePreview(props: {
   const [contentError, setContentError] = useState<string | FilePreviewDecodeError | null>(null);
   const copyContents = useRef<(() => Promise<string>) | null>(null);
   const authorizedAt = useRef(0);
+  const remoteEnvironmentId = props.file ? null : (props.asset?.environmentId ?? null);
+  const connectionPhase = useAtomValue(
+    remoteEnvironmentId === null
+      ? NO_CONNECTION_PHASE_ATOM
+      : environmentPresentations.connectionPhaseAtom(remoteEnvironmentId),
+  );
+  const isConnected = useEffectEvent(() => connectionPhase === "connected");
+  const reauthorize = useEffectEvent(() => refresh());
+  // What `remoteUrl` was authorized for. `refresh` changes with the route, and a lost route
+  // must not close a document that is already loaded.
+  const remoteIdentity = JSON.stringify([remoteEnvironmentId, resource, revision]);
+  const loadedIdentity = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
   useEffect(() => {
     const file = props.file;
@@ -265,29 +278,37 @@ export function AttachmentFilePreview(props: {
   useEffect(() => {
     if (props.file) return;
     let cancelled = false;
-    // oxlint-disable-next-line react/set-state-in-effect -- A new preview request clears its previous URL and error.
-    setRemoteUrl(null);
+    const loaded = loadedIdentity.current === remoteIdentity;
+    // oxlint-disable-next-line react/set-state-in-effect -- A new preview request clears its previous error, and its URL unless that is still the loaded document's.
     setError(null);
+    if (!loaded) setRemoteUrl(null);
     void refresh()
       .then((url) => {
         if (cancelled) return;
-        if (!url)
+        if (!url) {
+          // No route to the environment: the loaded document stays until there is one.
+          if (loaded) return;
           throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
+        }
         authorizedAt.current = Date.now();
+        loadedIdentity.current = remoteIdentity;
         setRemoteUrl(url);
       })
       .catch((cause: unknown) => {
-        if (!cancelled)
-          setError(
-            thrownErrorMessage(cause, readMessages()) ??
-              readMessages()(msg("The attachment is unavailable.")),
-          );
+        if (cancelled) return;
+        // Only a connected host's answer says the file is gone.
+        if (loaded && !isConnected()) return;
+        loadedIdentity.current = null;
+        setRemoteUrl(null);
+        setError(
+          thrownErrorMessage(cause, readMessages()) ??
+            readMessages()(msg("The attachment is unavailable.")),
+        );
       });
     return () => {
       cancelled = true;
     };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
-  }, [props.file, refresh, revision]);
+  }, [props.file, refresh, remoteIdentity]);
   const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
   const streamsText =
     kind === "text" &&
@@ -305,7 +326,7 @@ export function AttachmentFilePreview(props: {
     const file = props.file;
     void (async () => {
       if (!file && Date.now() - authorizedAt.current > STALE_URL_MS) {
-        const target = await refresh();
+        const target = await reauthorize();
         if (controller.signal.aborted) return;
         if (!target)
           throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
@@ -336,7 +357,8 @@ export function AttachmentFilePreview(props: {
         );
     });
     return () => controller.abort();
-  }, [url, needsText, streamsText, revision, props.sizeBytes, props.file, refresh]);
+    // `refresh` changes with the route; reading through an effect event keeps loaded text.
+  }, [url, needsText, streamsText, revision, props.sizeBytes, props.file]);
   const unsupported = needsText && typeof contentError === "object" ? contentError : null;
   const failure = error ?? (needsText && typeof contentError === "string" ? contentError : null);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);

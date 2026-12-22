@@ -502,7 +502,7 @@ function WorkspaceVideoPreview(props: {
     absolutePath: props.absolutePath,
   });
   // Each workspace mutation re-mints the URL, so an edited file loads its new bytes.
-  const assetUrl = useOpenAssetUrlState(
+  const assetUrl = useAssetUrlState(
     props.environmentId,
     resource,
     props.workspaceMutationId ?? undefined,
@@ -522,7 +522,6 @@ function WorkspaceVideoPreview(props: {
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
       <MediaVideoPlayer
-        key={assetUrl.returns}
         src={latestUrl}
         sourceFailed={assetUrl._tag === "Failure"}
         label={props.name}
@@ -574,7 +573,9 @@ function WorkspaceAudioPreview(props: {
       ? ""
       : `${assetUrl._tag === "Success" && assetUrl.url.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
   const url = assetUrl._tag === "Success" ? `${assetUrl.url}${revisionSuffix}` : null;
-  if (assetUrl._tag === "Failure" || (url !== null && failedUrl === url)) {
+  // The same URL can come back after an outage, so a failure belongs to one attempt at it.
+  const attempt = url === null ? null : `${assetUrl.returns}:${url}`;
+  if (assetUrl._tag === "Failure" || (attempt !== null && failedUrl === attempt)) {
     return (
       <FileSurfaceFailure
         message={gt`Unable to load audio.`}
@@ -592,7 +593,7 @@ function WorkspaceAudioPreview(props: {
       src={url}
       name={props.name}
       revision={revision}
-      onError={() => setFailedUrl(url)}
+      onError={() => setFailedUrl(attempt)}
     />
   );
 }
@@ -626,15 +627,15 @@ function WorkspaceDocumentPreview(props: {
   const gt = useGT();
   // Drafts keep reloading on every workspace mutation, as before.
   const revisioned = resource._tag === "media-file";
-  const assetUrl = useAssetUrlState(
+  const assetUrl = useOpenAssetUrlState(
     props.environmentId,
     revisioned ? resource : null,
     props.workspaceMutationId ?? undefined,
   );
   const resolved =
     assetUrl._tag === "Success" ? (assetUrl.fileRevision ?? props.workspaceMutationId) : undefined;
-  // A reconnect reports Loading and keeps the last revision, so the open file stays loaded;
-  // a failure (say the file was deleted) remounts so the preview shows its error.
+  // A dropped connection keeps the last revision, so the open file stays loaded; a failure
+  // the host answered (say the file was deleted) remounts so the preview shows its error.
   const [shown, setShown] = useState(resolved);
   if (resolved !== undefined && resolved !== shown) setShown(resolved);
   const revision = !revisioned

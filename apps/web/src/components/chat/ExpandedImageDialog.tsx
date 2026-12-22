@@ -15,8 +15,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
-import { useAssetUrlRefresh } from "../../assets/assetUrls";
-import { useOpenAssetUrlState } from "../../assets/openAssetUrl";
+import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import { OpenMediaLink } from "../media/OpenMediaLink";
 import { MediaActions, type MediaActionSource, useMediaActions } from "../media/MediaActions";
 import type { AttachPreviewFile } from "../media/mediaContent";
@@ -106,7 +105,7 @@ function itemMimeType(item: ExpandedImageItem): string | undefined {
 
 function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
   const asset = item.actionsSource?.asset;
-  const assetUrl = useOpenAssetUrlState(asset?.environmentId ?? null, asset?.resource ?? null);
+  const assetUrl = useAssetUrlState(asset?.environmentId ?? null, asset?.resource ?? null);
   const refreshAssetUrl = useAssetUrlRefresh(asset?.environmentId ?? null, asset?.resource ?? null);
   const src = asset
     ? assetUrl._tag === "Success"
@@ -115,7 +114,6 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
     : item.src;
   return (
     <MediaVideoPlayer
-      key={assetUrl.returns}
       src={src}
       label={item.name}
       sourceFailed={assetUrl._tag === "Failure"}

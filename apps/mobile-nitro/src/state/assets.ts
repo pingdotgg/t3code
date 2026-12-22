@@ -7,6 +7,8 @@ import {
   isAssetUrlRefused,
   type OpenAssetUrl,
   retainOpenAssetUrl,
+  retainShownAssetUrl,
+  type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
@@ -66,7 +68,7 @@ export function useAssetUrlState(
  * {@link useAssetUrlState} for a file shown in place: once resolved, the URL stays through a
  * dropped connection, so what is on screen stays until the host refuses it. A failure while the
  * environment is away says nothing about the file, so only `refused` means it cannot be had.
- * A viewer keys on `returns`, which mounts it again when the environment is back.
+ * A viewer restarts a failed load when `returns` rises: the environment is back.
  */
 export function useShownAssetUrl(
   environmentId: EnvironmentId | null,
@@ -92,12 +94,30 @@ export function useShownAssetUrl(
   };
 }
 
-/** {@link useShownAssetUrl} for an image, which draws its own failure. */
+/**
+ * {@link useShownAssetUrl} for an image in a thread, which draws its own failure. It counts no
+ * returns: a thread mounts many of these, and none must render again when the connection does.
+ */
 export function useImageAssetUrlState(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): AssetUrlState {
-  return useShownAssetUrl(environmentId, resource).state;
+  const { state, waiting } = useAssetUrlQuery(environmentId, resource);
+  const connectionPhase = useAtomValue(
+    environmentId !== null
+      ? environmentPresentations.connectionPhaseAtom(environmentId)
+      : NO_CONNECTION_PHASE_ATOM,
+  );
+  const key = JSON.stringify([environmentId, resource]);
+  const [shown, setShown] = useState<ShownAssetUrl | null>(null);
+  const next = retainShownAssetUrl(
+    shown,
+    key,
+    state,
+    isAssetUrlRefused(state, connectionPhase, waiting),
+  );
+  if (next !== shown) setShown(next);
+  return state._tag === "Success" ? state : (next?.state ?? state);
 }
 
 /** The URL of a file open in a viewer, kept as {@link useShownAssetUrl} keeps it. */
