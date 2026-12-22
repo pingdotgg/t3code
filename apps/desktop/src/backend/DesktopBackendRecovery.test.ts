@@ -32,7 +32,7 @@ const launcherCode = `
   import { spawn } from "node:child_process";
   import { once } from "node:events";
   import { unlink } from "node:fs/promises";
-  const [moduleUrl, appDataDirectory, stateDir, childCode] = process.argv.slice(1);
+  const [moduleUrl, appDataDirectory, stateDir, childCode, backendExecutable] = process.argv.slice(1);
   const { make } = await import(moduleUrl);
   const recovery = make({
     appDataDirectory,
@@ -41,12 +41,12 @@ const launcherCode = `
     onRecovery: () => {},
     onError: (operation, error) => { throw new Error(operation, { cause: error }); },
   });
-  const backend = spawn(process.execPath, ["--input-type=module", "-e", childCode], {
+  const backend = spawn(backendExecutable || process.execPath, ["--input-type=module", "-e", childCode], {
     stdio: ["ignore", "ignore", "inherit", "ipc"],
     detached: true,
   });
   await once(backend, "spawn");
-  const record = await recovery.track(backend.pid);
+  const record = await recovery.track(backend.pid, backendExecutable || undefined);
   if (!record) throw new Error("Backend fixture was not recorded");
   const listening = once(backend, "message");
   backend.send("start");
@@ -60,12 +60,25 @@ async function spawnTrackedBackend(
   appDataDirectory: string,
   stateDir: string,
   cleanup: AsyncDisposableStack,
-  options: { readonly execPath?: string; readonly env?: NodeJS.ProcessEnv } = {},
+  options: {
+    readonly execPath?: string;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly backendExecutable?: string;
+  } = {},
 ) {
   const moduleUrl = new URL("./DesktopBackendRecovery.ts", import.meta.url).href;
   const launcher = NodeChildProcess.spawn(
     options.execPath ?? NodeProcess.execPath,
-    ["--input-type=module", "-e", launcherCode, moduleUrl, appDataDirectory, stateDir, childCode],
+    [
+      "--input-type=module",
+      "-e",
+      launcherCode,
+      moduleUrl,
+      appDataDirectory,
+      stateDir,
+      childCode,
+      options.backendExecutable ?? "",
+    ],
     { stdio: ["ignore", "ignore", "inherit", "ipc"], env: options.env ?? NodeProcess.env },
   );
   const exited = NodeEvents.EventEmitter.once(launcher, "exit");
@@ -125,7 +138,12 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
       cleanup.defer(() => NodeFSP.rm(appDataDirectory, { recursive: true, force: true }));
       // The first launcher records ownership before the home exists.
       const stateDir = NodePath.join(appDataDirectory, "home", "userdata");
-      const orphan = await spawnTrackedBackend(appDataDirectory, stateDir, cleanup);
+      // A Bun AOT desktop's backend is its own binary, not the launcher's executable.
+      const backendExecutable = NodePath.join(appDataDirectory, "backend-server");
+      await NodeFSP.copyFile(NodeProcess.execPath, backendExecutable);
+      const orphan = await spawnTrackedBackend(appDataDirectory, stateDir, cleanup, {
+        backendExecutable,
+      });
       await NodeFSP.mkdir(stateDir, { recursive: true });
       const live = await spawnTrackedBackend(appDataDirectory, stateDir, cleanup);
       const native = await loadNative();

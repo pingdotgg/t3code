@@ -1286,4 +1286,110 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         yield* outbox.succeed({ effectId: reclaimed.id, workerId: "recovery-worker" });
       }),
   );
+
+  it.effect("staggers restart continuations without holding back a new turn on the thread", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const commandId = CommandId.make("command:outbox-stagger");
+      const effectId = (index: number) => `effect:outbox-stagger-${index}`;
+      const threadIdAt = (index: number) => ThreadId.make(`thread:outbox-stagger-${index}`);
+      const now = yield* DateTime.now;
+      yield* outbox.enqueue(
+        Array.from({ length: 10 }, (_, index) => ({
+          id: effectId(index),
+          commandId,
+          threadId: threadIdAt(index),
+          request: {
+            type: "provider-runtime.continue" as const,
+            sourceRunId: RunId.make(`run:outbox-stagger-${index}`),
+          },
+          // The first three wait out a retry backoff and count toward the batch they land in.
+          ...(index < 3 ? { availableAt: DateTime.add(now, { seconds: 30 }) } : {}),
+        })),
+      );
+      yield* outbox.reconcileAfterProcessLoss;
+
+      const claimAll = Effect.gen(function* () {
+        const claimed: Array<string> = [];
+        while (true) {
+          const effect = yield* outbox.claimNext({ workerId: "stagger", lane: "turns" });
+          if (Option.isNone(effect)) return claimed;
+          claimed.push(effect.value.id);
+          yield* outbox.succeed({ effectId: effect.value.id, workerId: "stagger" });
+        }
+      });
+      assert.deepEqual(yield* claimAll, [3, 4, 5, 6].map(effectId));
+
+      yield* outbox.enqueue([
+        {
+          id: "effect:outbox-stagger-user-turn",
+          commandId,
+          threadId: threadIdAt(9),
+          request: { type: "provider-turn.start", runId: RunId.make("run:outbox-stagger-user") },
+        },
+      ]);
+      assert.deepEqual(yield* claimAll, ["effect:outbox-stagger-user-turn"]);
+
+      yield* TestClock.adjust("30 seconds");
+      assert.deepEqual(yield* claimAll, [0, 7, 8, 9].map(effectId));
+      yield* TestClock.adjust("30 seconds");
+      assert.deepEqual(yield* claimAll, [1, 2].map(effectId));
+    }),
+  );
+
+  it.effect("holds a due continuation while a later rollback on its thread waits to retry", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const commandId = CommandId.make("command:outbox-overtake");
+      const threadId = ThreadId.make("thread:outbox-overtake");
+      const continuation = "effect:outbox-overtake-continue";
+      const rollback = "effect:outbox-overtake-rollback";
+      const now = yield* DateTime.now;
+      yield* outbox.enqueue([
+        {
+          id: continuation,
+          commandId,
+          threadId,
+          request: {
+            type: "provider-runtime.continue",
+            sourceRunId: RunId.make("run:outbox-overtake"),
+          },
+          availableAt: DateTime.add(now, { seconds: 60 }),
+        },
+      ]);
+      // A restart must not shorten the continuation's own backoff.
+      yield* outbox.reconcileAfterProcessLoss;
+      yield* outbox.enqueue([
+        {
+          id: rollback,
+          commandId,
+          threadId,
+          request: {
+            type: "provider-thread.rollback",
+            providerThreadId: ProviderThreadId.make("provider-thread:outbox-overtake"),
+            checkpointId: CheckpointId.make("checkpoint:outbox-overtake"),
+            scopeId: CheckpointScopeId.make("scope:outbox-overtake"),
+          },
+        },
+      ]);
+      const claim = outbox
+        .claimNext({ workerId: "overtake" })
+        .pipe(Effect.map(Option.map((effect) => effect.id)));
+
+      yield* TestClock.adjust("59 seconds");
+      assert.deepEqual(yield* claim, Option.some(rollback));
+      yield* outbox.retry({
+        effectId: rollback,
+        workerId: "overtake",
+        error: "transient",
+        delayMs: 5_000,
+      });
+      yield* TestClock.adjust("2 seconds");
+      assert.deepEqual(yield* claim, Option.none());
+      yield* TestClock.adjust("3 seconds");
+      assert.deepEqual(yield* claim, Option.some(rollback));
+      yield* outbox.succeed({ effectId: rollback, workerId: "overtake" });
+      assert.deepEqual(yield* claim, Option.some(continuation));
+    }),
+  );
 });

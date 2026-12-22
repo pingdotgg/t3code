@@ -26,7 +26,10 @@ export function make(input: {
   const run = (
     operation: "track" | "recover",
     deadlineMs: number,
-    options: { readonly backendPid?: number; readonly signal?: AbortSignal } = {},
+    options: {
+      readonly backend?: { readonly pid: number; readonly executable: string };
+      readonly signal?: AbortSignal;
+    } = {},
   ) =>
     new Promise<string | undefined>((resolve) => {
       let record: string | undefined;
@@ -40,7 +43,9 @@ export function make(input: {
             input.appDataDirectory,
             input.stateDir,
             String(process.pid),
-            ...(options.backendPid === undefined ? [] : [String(options.backendPid)]),
+            ...(options.backend === undefined
+              ? []
+              : [String(options.backend.pid), options.backend.executable]),
           ],
           {
             // The default macOS Helper executable would not match the backend's recorded executable.
@@ -88,8 +93,8 @@ export function make(input: {
     });
 
   return {
-    track: async (backendPid: number) => {
-      const record = await run("track", trackDeadlineMs, { backendPid });
+    track: async (pid: number, executable: string) => {
+      const record = await run("track", trackDeadlineMs, { backend: { pid, executable } });
       if (record === undefined) return undefined;
       return () =>
         NodeFSP.unlink(record).catch((error: NodeJS.ErrnoException) => {
