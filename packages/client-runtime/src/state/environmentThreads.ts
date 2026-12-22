@@ -313,7 +313,8 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
 /**
  * Fetches the latest page of a thread this client holds no state for and saves it. It never
  * subscribes: the server counts a subscriber as a viewer and keeps the provider session loaded.
- * `unheld` turns false once a reader takes the thread or its environment is removed.
+ * `unheld` turns false once a reader takes the thread or its environment is removed. Returns
+ * whether it had a page to save, also when the stored copy was as new.
  */
 export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThreadPage")(function* (
   threadId: ThreadIdType,
@@ -327,23 +328,24 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const session = yield* SubscriptionRef.get(supervisor.session);
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-  if (Option.isNone(session) || Option.isNone(prepared)) return;
+  if (Option.isNone(session) || Option.isNone(prepared)) return false;
   const config = yield* Effect.option(session.value.initialConfig);
   // A server that does not page snapshots would answer with the whole thread.
-  if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
+  if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return false;
   const result = yield* services.snapshotLoader.load(
     prepared.value,
     threadId,
     services.historyGap ? { historyGap: true } : undefined,
   );
-  if (result._tag !== "present" || result.history === undefined) return;
+  if (result._tag !== "present" || result.history === undefined) return false;
   const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
-  if (!shouldPersistThread(result.snapshot.projection, history)) return;
+  if (!shouldPersistThread(result.snapshot.projection, history)) return false;
   yield* services.cache.saveThreadIfNewer(
     supervisor.target.environmentId,
     snapshotToPersist(result.snapshot.snapshotSequence, result.snapshot.projection, history, true),
     unheld,
   );
+  return true;
 });
 
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
@@ -2123,7 +2125,7 @@ const make = Effect.gen(function* () {
           saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap }),
         )
         .pipe(
-          Effect.andThen(noteSavedThreadUse(ref, "save")),
+          Effect.flatMap((had) => (had ? noteSavedThreadUse(ref, "save") : Effect.void)),
           Effect.catch((error) =>
             Effect.logWarning("Could not save the thread's latest page.").pipe(
               Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
