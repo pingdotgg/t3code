@@ -4,6 +4,9 @@ import { getNativeLocales, msg } from "gt-react-native";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 
 import {
+  prepareAppleDictationLocale,
+  waitForAppleDictationLocale,
+  type AppleDictationLocale,
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
   type PreparedVoiceTranscription,
@@ -20,30 +23,22 @@ interface AppleSpeechModule {
 const native = requireOptionalNativeModule<AppleSpeechModule>("T3VoiceTranscription");
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
-function wrapError(
-  code: "preparation-failed" | "transcription-failed",
-  message: string,
-  cause: unknown,
-): VoiceTranscriptionError {
-  if (isVoiceTranscriptionError(cause)) {
-    return cause;
-  }
-
-  return new VoiceTranscriptionError({ code, ...translatableMessage(message), cause });
-}
-
 export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | null> {
   // Availability is a device and OS check; which languages have a model only `prepare` knows.
   if (!native?.isAppleSpeechAvailable?.()) return null;
   const locales = [
     ...new Set([...getNativeLocales(), Intl.DateTimeFormat().resolvedOptions().locale]),
   ];
-  return { prepare: (options) => prepareVoiceTranscription(native, locales, options) };
+  return {
+    prepare: (options) =>
+      prepareVoiceTranscription(native, locales, options.appleLocale ?? null, options),
+  };
 }
 
 async function prepareVoiceTranscription(
   native: AppleSpeechModule,
   locales: readonly string[],
+  selected: AppleDictationLocale | null,
   { signal }: VoiceTranscriptionOptions,
 ): Promise<PreparedVoiceTranscription> {
   throwIfVoiceTranscriptionAborted(signal);
@@ -56,81 +51,35 @@ async function prepareVoiceTranscription(
     });
   }
 
-  let locale = locales[0]!;
-  const model = prepareLocales(native, locales, signal).then((supported) => {
+  let locale = selected ?? locales[0]!;
+  const model = prepareAppleDictationLocale(
+    selected,
+    locales,
+    (candidate) => native.prepareAppleSpeech(candidate),
+    signal,
+  ).then((supported) => {
     locale = supported;
+    return supported;
   });
   // Recorder setup can fail before either consumer observes the model.
   void model.catch(() => {});
 
-  async function ready(signal: AbortSignal) {
-    throwIfVoiceTranscriptionAborted(signal);
-    const cancelled = Promise.withResolvers<void>();
-    const cancel = () => cancelled.resolve();
-    signal.addEventListener("abort", cancel, { once: true });
-    try {
-      await Promise.race([model, cancelled.promise]);
-      throwIfVoiceTranscriptionAborted(signal);
-      return locale;
-    } finally {
-      signal.removeEventListener("abort", cancel);
-    }
-  }
   return {
     get locale() {
       return locale;
     },
     start: async (_uri, { signal }) => {
-      await ready(signal);
+      await waitForAppleDictationLocale(model, signal);
       return null;
     },
     transcribe: async (uri, options) =>
-      transcribeVoiceRecording(native, uri, await ready(options.signal), options),
+      transcribeVoiceRecording(
+        native,
+        uri,
+        await waitForAppleDictationLocale(model, options.signal),
+        options,
+      ),
   };
-}
-
-async function prepareLocales(
-  native: AppleSpeechModule,
-  locales: readonly string[],
-  signal: AbortSignal,
-): Promise<string> {
-  throwIfVoiceTranscriptionAborted(signal);
-  let unsupported: VoiceTranscriptionError | undefined;
-  for (const locale of locales) {
-    try {
-      return await prepareLocale(native, locale, signal);
-    } catch (error) {
-      if (!isVoiceTranscriptionError(error) || error.code !== "unsupported-locale") throw error;
-      unsupported = error;
-    }
-  }
-  throw unsupported!;
-}
-
-async function prepareLocale(
-  native: AppleSpeechModule,
-  locale: string,
-  signal: AbortSignal,
-): Promise<string> {
-  let supportedLocale: string | null;
-  try {
-    supportedLocale = await native.prepareAppleSpeech(locale);
-  } catch (error) {
-    throwIfVoiceTranscriptionAborted(signal);
-    throw wrapError(
-      "preparation-failed",
-      msg("Voice transcription could not prepare this language."),
-      error,
-    );
-  }
-  throwIfVoiceTranscriptionAborted(signal);
-  if (supportedLocale === null) {
-    throw new VoiceTranscriptionError({
-      code: "unsupported-locale",
-      ...translatableMessage(msg("Voice transcription does not support any of your languages.")),
-    });
-  }
-  return supportedLocale;
 }
 
 async function transcribeVoiceRecording(
@@ -146,6 +95,11 @@ async function transcribeVoiceRecording(
     return text;
   } catch (error) {
     throwIfVoiceTranscriptionAborted(signal);
-    throw wrapError("transcription-failed", msg("Voice transcription failed."), error);
+    if (isVoiceTranscriptionError(error)) throw error;
+    throw new VoiceTranscriptionError({
+      code: "transcription-failed",
+      ...translatableMessage(msg("Voice transcription failed.")),
+      cause: error,
+    });
   }
 }

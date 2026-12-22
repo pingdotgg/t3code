@@ -1,3 +1,7 @@
+import {
+  type AppleDictationLocale,
+  isAppleDictationLocale,
+} from "@t3tools/client-runtime/voice-input";
 import { ThreadSwipePreferences } from "@t3tools/client-runtime/state/thread-list";
 import { ReadAloudSettings } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -181,6 +185,7 @@ export interface Preferences {
   /** The client `language` setting: a locale code or "system". Unset means English. */
   readonly language?: string;
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
+  readonly dictationLocale?: AppleDictationLocale | null;
   readonly dictationEnabled?: boolean;
   readonly rawAudioEnabled?: boolean;
   readonly projectGroupingEnabled?: boolean;
@@ -303,6 +308,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     resizeImageAttachments?: boolean;
     language?: string;
     microphones?: ReadonlyArray<MicrophoneEntry>;
+    dictationLocale?: AppleDictationLocale | null;
     dictationEnabled?: boolean;
     rawAudioEnabled?: boolean;
     projectGroupingEnabled?: boolean;
@@ -475,6 +481,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.resizeImageAttachments = parsed.resizeImageAttachments;
   }
   if (typeof parsed.language === "string") preferences.language = parsed.language;
+  if (isAppleDictationLocale(parsed.dictationLocale) || parsed.dictationLocale === null) {
+    preferences.dictationLocale = parsed.dictationLocale;
+  }
   if (typeof parsed.dictationEnabled === "boolean") {
     preferences.dictationEnabled = parsed.dictationEnabled;
   }

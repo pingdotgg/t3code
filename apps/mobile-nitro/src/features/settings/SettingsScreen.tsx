@@ -1,3 +1,4 @@
+import { Platform } from "nitro-ui-core";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
@@ -359,6 +360,7 @@ function settingsSections(input: {
           title: m(msg("Voice")),
           terms: [
             msg("Raw audio"),
+            ...(Platform.OS === "ios" ? [msg("Dictation language")] : []),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
             msg({ context: "settings search keyword" })`transcription`,
