@@ -2310,6 +2310,41 @@ it("a dictation that heard nothing shows a quiet note that clears itself, as app
   assert.strictEqual(s.current.model.voiceError, null);
 });
 
+it("dictating over part of the draft replaces the selection, as apps/web", () => {
+  const s = Story.start(ComposerNoDeps, props)
+    .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
+  const settle = () => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  settle();
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [] })).send(
+    ComposerMessage.ChangedVoiceDestination({ available: true, noDestination: false }),
+  );
+  s.send(ComposerMessage.EditedPrompt({ value: "Fix the bug now", cursor: 15, textChanged: true }));
+  s.send(
+    ComposerMessage.EditedPrompt({
+      value: "Fix the bug now",
+      cursor: 4,
+      selectionEnd: 11,
+      textChanged: false,
+    }),
+  );
+  settle();
+  s.send(ComposerMessage.PressedVoice());
+  settle();
+  s.send(ComposerMessage.StartedVoice()).send(ComposerMessage.PressedVoice());
+  settle();
+  s.send(ComposerMessage.SucceededStopVoice({ text: "this crash", cleanUp: false }));
+  settle();
+  assert.strictEqual(s.current.model.draft, "Fix this crash now");
+  assert.strictEqual(s.current.model.cursor, "Fix this crash".length);
+});
+
 it("a dictation that heard nothing offers Record again, and a failure after Cancel shows nothing", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
