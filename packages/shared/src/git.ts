@@ -43,6 +43,7 @@ export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOpti
     const name = raw.trim();
     if (
       name !== "" &&
+      name !== "HEAD" &&
       !name.startsWith("-") &&
       !name.endsWith(".") &&
       !name.includes("..") &&

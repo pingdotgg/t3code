@@ -306,6 +306,8 @@ describe("resolveAutoFeatureBranchName", () => {
 describe("formatGeneratedBranchName", () => {
   it.each([
     ["Feature/Fix-Login", "Feature/Fix-Login"],
+    ["HEAD", "head"],
+    ["feature/HEAD", "feature/HEAD"],
     ["  Équipe/Fix.Login  ", "Équipe/Fix.Login"],
     ["Fix Login", "fix-login"],
     ["feature/.hidden", "feature/-hidden"],
