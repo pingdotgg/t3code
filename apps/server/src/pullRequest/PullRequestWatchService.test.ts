@@ -217,24 +217,34 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
 });
 
 describe("PullRequestWatchService", () => {
-  it.effect("links an unlinked watch even while the host has a transient read failure", () =>
+  it.effect.each(["rate-limited", "failed"] as const)(
+    "refuses an unverifiable %s start",
+    (reason) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            readFailure: new PullRequestProviderError({
+              provider: SourceControlProviderKind.make("github"),
+              operation: "getChangeRequestSummary",
+              reason,
+              detail: "Read blocked until 14:37:52",
+            }),
+          });
+          const error = yield* Effect.flip(harness.setWatching(true, { number: 9 }));
+          expect(error.message).toContain("14:37:52");
+          expect(yield* Ref.get(harness.commands)).toEqual([]);
+          expect((yield* harness.getThread())?.pullRequests).toEqual([]);
+        }),
+      ),
+  );
+
+  it.effect("links an unlinked watch after a fresh host read", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const cases: ReadonlyArray<readonly [HarnessOptions, boolean | undefined]> = [
           [{ readChecksState: "pending" }, true],
-          [{ readChecksState: "failing" }, false],
-          [{}, false],
-          [
-            {
-              readFailure: new PullRequestProviderError({
-                provider: SourceControlProviderKind.make("github"),
-                operation: "getChangeRequestSummary",
-                reason: "failed",
-                detail: "The host is temporarily unavailable.",
-              }),
-            },
-            undefined,
-          ],
+          [{ readChecksState: "failing" }, undefined],
+          [{}, undefined],
         ];
         for (const [options, checksPending] of cases) {
           const harness = yield* makeHarness(options);
@@ -264,7 +274,7 @@ describe("PullRequestWatchService", () => {
     ),
   );
 
-  it.effect("tells the caller when the checks already passed, since no wake will report it", () =>
+  it.effect("returns passing checks without holding the thread", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const harness = yield* makeHarness({ readChecksState: "passing" });
@@ -272,6 +282,8 @@ describe("PullRequestWatchService", () => {
           url: "https://github.com/t3tools/t3code/pull/9",
         });
         expect(result).toMatchObject({ wasWatching: false, checksState: "passing" });
+        const link = (yield* harness.getThread())?.pullRequests?.[0];
+        expect(link?.watch?.checksPending).toBe(false);
       }),
     ),
   );
