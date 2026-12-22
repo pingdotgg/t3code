@@ -98,6 +98,7 @@ function ActiveSshPasswordPrompt({
   const [isResponding, setIsResponding] = useState(false);
   const [responseError, setResponseError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
   const isRespondingRef = useRef(false);
   const formId = useId();
 
@@ -155,6 +156,7 @@ function ActiveSshPasswordPrompt({
   };
 
   const target = describeSshTarget(request);
+  const isNotice = request.kind === "notice";
 
   return (
     <Dialog
@@ -165,20 +167,42 @@ function ActiveSshPasswordPrompt({
         }
       }}
     >
-      <DialogPopup className="max-w-md" initialFocus={inputRef} showCloseButton={false}>
+      <DialogPopup
+        className="max-w-md"
+        initialFocus={isNotice ? cancelRef : inputRef}
+        showCloseButton={false}
+      >
         <DialogHeader>
           <DialogTitle>
             <T>SSH verification required</T>
           </DialogTitle>
           <DialogDescription>
-            <T>
-              Enter the password or verification code required by{" "}
-              <code>
-                <Var>{target}</Var>
-              </code>
-              . T3 Code passes your response to the local SSH process and keeps it in memory to
-              reuse for this host. T3 Code does not write it to disk.
-            </T>
+            {isNotice ? (
+              <T>
+                SSH is waiting for your security key to sign in to{" "}
+                <code>
+                  <Var>{target}</Var>
+                </code>
+                . Touch the key to continue.
+              </T>
+            ) : request.cacheable === false ? (
+              <T>
+                Enter the response required by{" "}
+                <code>
+                  <Var>{target}</Var>
+                </code>
+                . T3 Code passes it to the local SSH process once and does not keep it.
+              </T>
+            ) : (
+              <T>
+                Enter the password or verification code required by{" "}
+                <code>
+                  <Var>{target}</Var>
+                </code>
+                . T3 Code passes your response to the local SSH process and keeps it in memory to
+                reuse for this host. T3 Code does not write it to disk.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel scrollFade={false}>
@@ -187,7 +211,7 @@ function ActiveSshPasswordPrompt({
             id={formId}
             onSubmit={(event) => {
               event.preventDefault();
-              void respond(password);
+              if (!isNotice) void respond(password);
             }}
           >
             <div className="space-y-2">
@@ -205,19 +229,21 @@ function ActiveSshPasswordPrompt({
                   </span>
                 ) : null}
               </div>
-              <Input
-                ref={inputRef}
-                autoComplete="current-password"
-                disabled={isResponding || isExpired}
-                name="ssh-password"
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
+              {isNotice ? null : (
+                <Input
+                  ref={inputRef}
+                  autoComplete={request.cacheable === false ? "off" : "current-password"}
+                  disabled={isResponding || isExpired}
+                  name="ssh-password"
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+              )}
             </div>
             {visibleResponseError ? (
               <p className="text-sm text-destructive">{visibleResponseError}</p>
-            ) : (
+            ) : isNotice ? null : (
               <p className="text-sm text-muted-foreground">
                 <T>
                   SSH keys may replace a password, but your server can still require a verification
@@ -228,12 +254,20 @@ function ActiveSshPasswordPrompt({
           </form>
         </DialogPanel>
         <DialogFooter>
-          <Button disabled={isResponding} type="button" variant="outline" onClick={cancelPrompt}>
+          <Button
+            ref={cancelRef}
+            disabled={isResponding}
+            type="button"
+            variant="outline"
+            onClick={cancelPrompt}
+          >
             {isExpired ? gt`Dismiss` : gt`Cancel`}
           </Button>
-          <Button disabled={isResponding || isExpired} form={formId} type="submit">
-            <T>Continue</T>
-          </Button>
+          {isNotice ? null : (
+            <Button disabled={isResponding || isExpired} form={formId} type="submit">
+              <T>Continue</T>
+            </Button>
+          )}
         </DialogFooter>
       </DialogPopup>
     </Dialog>

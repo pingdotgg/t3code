@@ -457,6 +457,10 @@ export interface DesktopSshPasswordPromptRequest {
   username: string | null;
   prompt: string;
   expiresAt: string;
+  /** A notice (e.g. touch your security key) takes no answer and ends when ssh is done with it. */
+  kind?: "secret" | "notice";
+  /** False when the answer is used once and not kept, such as a PIN or a verification code. */
+  cacheable?: boolean;
 }
 
 export const DesktopSshPasswordPromptCancelledType = "ssh-password-prompt-cancelled" as const;

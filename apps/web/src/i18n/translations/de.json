@@ -6094,6 +6094,8 @@
   "be40f211fbbc30c2": "SSH-Verifizierungsabfrage fehlgeschlagen.",
   "525b4957642458df": "Diese SSH-Verifizierungsabfrage ist abgelaufen. Versuche erneut, dich zu verbinden.",
   "f76ea65218a25f9f": "SSH-Verifizierung erforderlich",
+  "b8a10b0f730180c0": ["SSH wartet auf deinen Sicherheitsschlüssel für die Anmeldung bei", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, ". Berühre den Schlüssel, um fortzufahren."],
+  "4f8f169fe4450d2f": ["Gib die Antwort ein, die", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, " verlangt. T3 Code gibt sie einmal an den lokalen SSH-Prozess weiter und speichert sie nicht."],
   "cfbb06329c48922a": [
     "Gib das Passwort oder den Verifizierungscode ein, den",
     " ",

@@ -5872,6 +5872,8 @@
   "be40f211fbbc30c2": "Falha no pedido de verificação SSH.",
   "525b4957642458df": "Este pedido de verificação SSH expirou. Tente conectar novamente.",
   "f76ea65218a25f9f": "Verificação SSH necessária",
+  "b8a10b0f730180c0": ["O SSH está aguardando sua chave de segurança para entrar em", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, ". Toque na chave para continuar."],
+  "4f8f169fe4450d2f": ["Digite a resposta exigida por", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, ". O T3 Code a repassa uma única vez ao processo SSH local e não a guarda."],
   "cfbb06329c48922a": ["Informe a senha ou o código de verificação exigido por", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, ". O T3 Code repassa sua resposta ao processo SSH local e a mantém na memória para reutilizar com este host. O T3 Code não a grava no disco."],
   "1c26f62937f27d39": "Chaves SSH podem substituir uma senha, mas seu servidor ainda pode exigir um código de verificação.",
   "542ef10ed251b050": "O comando de dobrar atingiu o tempo limite.",

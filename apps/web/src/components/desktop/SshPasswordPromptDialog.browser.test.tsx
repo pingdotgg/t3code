@@ -19,7 +19,11 @@ function stubPromptBridge() {
     resolveSshPasswordPrompt: async () => undefined,
   });
   return {
-    prompt: (requestId: string, destination: string) => {
+    prompt: (
+      requestId: string,
+      destination: string,
+      overrides: Partial<DesktopSshPasswordPromptRequest> = {},
+    ) => {
       for (const listener of listeners) {
         listener({
           requestId,
@@ -27,6 +31,7 @@ function stubPromptBridge() {
           username: "julius",
           prompt: `julius@${destination}'s password:`,
           expiresAt: "2999-01-01T00:00:00.000Z",
+          ...overrides,
         });
       }
     },
@@ -56,4 +61,32 @@ it("drops a prompt the desktop ended, whether it is on screen or still waiting",
 
   bridge.settle("ssh-3");
   await expect.element(screen.getByText("SSH verification required")).not.toBeInTheDocument();
+});
+
+it("shows a security key notice without asking for an answer, until ssh is done with it", async () => {
+  using bridge = stubPromptBridge();
+  const stopQueue = startSshPasswordPromptQueue();
+  using _queue = { [Symbol.dispose]: stopQueue };
+  await using screen = await render(<SshPasswordPromptDialog />);
+
+  bridge.prompt("ssh-1", "devbox", {
+    kind: "notice",
+    prompt: "Confirm user presence for key ED25519-SK SHA256:abc",
+  });
+  await expect
+    .element(screen.getByText("Confirm user presence for key ED25519-SK SHA256:abc"))
+    .toBeVisible();
+  await expect.element(screen.getByText(/Touch the key to continue\./)).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Continue" })).not.toBeInTheDocument();
+  expect(document.querySelector("input[name='ssh-password']")).toBeNull();
+
+  bridge.settle("ssh-1");
+  await expect.element(screen.getByText("SSH verification required")).not.toBeInTheDocument();
+
+  bridge.prompt("ssh-2", "devbox", {
+    cacheable: false,
+    prompt: "Enter PIN for ED25519-SK key /home/julius/.ssh/id_ed25519_sk:",
+  });
+  await expect.element(screen.getByText(/once and does not keep it\./)).toBeVisible();
 });

@@ -15,6 +15,9 @@ import { buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
 import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
+// Time a person may take over a prompt or a key touch; sshd's default LoginGraceTime ends the
+// login after this long anyway.
+const SSH_LIVE_PROMPT_ALLOWANCE_MS = 120_000;
 const MAX_SSH_ERROR_OUTPUT_LENGTH = 4_000;
 
 /**
@@ -249,10 +252,9 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const hostSpec = yield* buildSshHostSpecEffect(target);
-  const environment = yield* buildSshChildEnvironment({
-    ...(input.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
-    ...(input.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-  }).pipe(
+  const environment = yield* buildSshChildEnvironment(
+    input.askpass === undefined ? {} : { askpass: input.askpass },
+  ).pipe(
     Effect.mapError(
       (cause) =>
         new SshCommandError({
@@ -266,7 +268,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   );
   const args = [
     ...baseSshArgs(target, {
-      batchMode: input.batchMode ?? (input.interactiveAuth ? "no" : "yes"),
+      batchMode: input.batchMode ?? (input.askpass === undefined ? "yes" : "no"),
     }),
     // Cold installs need a long command budget; a lost connection must fail sooner.
     "-o",
@@ -382,10 +384,13 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const output: SshCommandOutput = { stdout: "", stderr: "" };
+  const timeoutMs =
+    (input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS) +
+    (input.askpass?.endpoint === undefined ? 0 : SSH_LIVE_PROMPT_ALLOWANCE_MS);
   return yield* Effect.scopedWith((commandScope) =>
     runSshCommandInScope(target, input, commandScope, output),
   ).pipe(
-    Effect.timeoutOption(Duration.millis(input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS)),
+    Effect.timeoutOption(Duration.millis(timeoutMs)),
     Effect.flatMap((result) =>
       Option.match(result, {
         onSome: Effect.succeed,
@@ -395,7 +400,7 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
           const { stderr } = output;
           yield* Effect.logWarning("ssh.command.timedOut", {
             ...sshTargetLogFields(target),
-            timeoutMs: input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS,
+            timeoutMs,
             remoteCommandArgs: input.remoteCommandArgs ?? [],
             preHostArgs: input.preHostArgs ?? [],
             hasStdin: input.stdin !== undefined,
@@ -407,7 +412,7 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
             exitCode: null,
             stdout: diagnosticStdout,
             stderr,
-            message: `SSH command timed out after ${input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS}ms.`,
+            message: `SSH command timed out after ${timeoutMs}ms.`,
           });
         }),
       }),

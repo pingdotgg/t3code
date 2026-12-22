@@ -88,6 +88,17 @@ const testHttpClient = HttpClient.make((request) =>
   Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 200 }))),
 );
 
+// Stands in for ssh starting the askpass helper with one of its prompts.
+const askpassPrompt = (url: string, token: unknown, prompt: string) =>
+  Effect.promise(() =>
+    // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- The tests replace HttpClient; this request has to reach the real loopback listener.
+    fetch(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${String(token)}` },
+      body: JSON.stringify({ hint: "", prompt }),
+    }),
+  );
+
 const hangingHttpClient = HttpClient.make(() => Effect.never);
 
 const testNetService = NetService.NetService.of({
@@ -791,28 +802,39 @@ describe("ssh tunnel scripts", () => {
 
   it.effect.each([
     {
-      name: "does not ask for a password when the host key cannot be verified",
+      name: "does not prompt when the host key cannot be verified",
       stderr: "Host key verification failed.\r\n",
-      expectedPromptAttempts: [],
+      expectedPrompts: [],
     },
     {
-      name: "asks for a password when the server rejects every key",
+      name: "lets ssh put its own prompt to the user when a batch login is refused",
       stderr: "julius@devbox: Permission denied (publickey,password).\r\n",
-      expectedPromptAttempts: [1],
+      expectedPrompts: ["julius@devbox's password:"],
     },
-  ])("$name", ({ stderr, expectedPromptAttempts }) =>
+  ])("$name", ({ stderr, expectedPrompts }) =>
     Effect.gen(function* () {
-      const promptAttempts: Array<number> = [];
+      const prompts: Array<string> = [];
+      const logins: Array<{ batchMode: string | undefined; live: boolean }> = [];
       const spawner = ChildProcessSpawner.make((command) =>
-        Effect.succeed(
-          commandArgs(command).includes("-G")
-            ? makeSuccessfulProcess("")
-            : {
-                ...makeSuccessfulProcess(""),
-                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
-                stderr: Stream.make(new TextEncoder().encode(stderr)),
-              },
-        ),
+        Effect.gen(function* () {
+          const args = commandArgs(command);
+          if (args.includes("-G")) return makeSuccessfulProcess("");
+          const env = command._tag === "StandardCommand" ? (command.options.env ?? {}) : {};
+          const url = env.T3_SSH_ASKPASS_URL;
+          logins.push({
+            batchMode: args.find((arg) => arg.startsWith("BatchMode=")),
+            live: url !== undefined,
+          });
+          if (typeof url !== "string") {
+            return {
+              ...makeSuccessfulProcess(""),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+              stderr: Stream.make(new TextEncoder().encode(stderr)),
+            };
+          }
+          yield* askpassPrompt(url, env.T3_SSH_ASKPASS_TOKEN, "julius@devbox's password: ");
+          return { ...makeSuccessfulProcess(""), exitCode: Effect.never };
+        }),
       );
       const layer = Layer.mergeAll(
         NodeServices.layer,
@@ -826,7 +848,7 @@ describe("ssh tunnel scripts", () => {
             isAvailable: true,
             request: (request) =>
               Effect.sync(() => {
-                promptAttempts.push(request.attempt);
+                prompts.push(request.prompt);
                 return null;
               }),
           }),
@@ -844,17 +866,106 @@ describe("ssh tunnel scripts", () => {
           }),
         );
         assert.isTrue(Result.isFailure(result));
-        assert.deepEqual(promptAttempts, expectedPromptAttempts);
+        assert.deepEqual(prompts, expectedPrompts);
         if (Result.isFailure(result)) {
-          if (expectedPromptAttempts.length === 0) {
+          if (expectedPrompts.length === 0) {
+            assert.deepEqual(logins, [{ batchMode: "BatchMode=yes", live: false }]);
             assert.instanceOf(result.failure, SshCommandError);
             if (isSshCommandError(result.failure)) {
               assert.equal(result.failure.stderr, stderr);
             }
           } else {
+            // The first login stays a plain batch login; only its refusal starts the live helper.
+            assert.deepEqual(logins, [
+              { batchMode: "BatchMode=yes", live: false },
+              { batchMode: "BatchMode=no", live: true },
+            ]);
             assert.instanceOf(result.failure, SshPasswordPromptError);
           }
         }
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("reads the server log with the typed password when the tunnel never gets ready", () =>
+    Effect.gen(function* () {
+      const tunnelSpawned = yield* Deferred.make<void>();
+      const prompts: Array<string> = [];
+      const cacheOnly: Array<{ batchMode: string | undefined; answer: unknown }> = [];
+      const passwordPrompt = "julius@devbox's password: ";
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const args = commandArgs(command);
+          if (args.includes("-G")) return makeSuccessfulProcess("");
+          const env = command._tag === "StandardCommand" ? (command.options.env ?? {}) : {};
+          const url = env.T3_SSH_ASKPASS_URL;
+          if (env.SSH_ASKPASS === undefined) {
+            return {
+              ...makeSuccessfulProcess(""),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+              stderr: Stream.make(
+                new TextEncoder().encode("julius@devbox: Permission denied (password).\r\n"),
+              ),
+            };
+          }
+          if (typeof url !== "string") {
+            cacheOnly.push({
+              batchMode: args.find((arg) => arg.startsWith("BatchMode=")),
+              answer:
+                env.T3_SSH_ASKPASS_PROMPT_0 === passwordPrompt ? env.T3_SSH_ASKPASS_ANSWER_0 : null,
+            });
+            return makeSuccessfulProcess("server exited\n");
+          }
+          if (env.T3_SSH_ASKPASS_PROMPT_0 !== passwordPrompt) {
+            yield* askpassPrompt(url, env.T3_SSH_ASKPASS_TOKEN, passwordPrompt);
+          }
+          if (!args.includes("-N")) return makeSuccessfulProcess('{"remotePort":3773}\n');
+          yield* Deferred.succeed(tunnelSpawned, undefined);
+          return makeRunningProcess(() => undefined);
+        }),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, hangingHttpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        Layer.succeed(
+          SshAuth.SshPasswordPrompt,
+          SshAuth.SshPasswordPrompt.of({
+            isAvailable: true,
+            request: (request) =>
+              Effect.sync(() => {
+                prompts.push(request.prompt);
+                return "typed-password";
+              }),
+          }),
+        ),
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const ensure = yield* Effect.forkChild(
+          Effect.result(
+            manager.ensureEnvironment({
+              alias: "devbox",
+              hostname: "devbox",
+              username: null,
+              port: null,
+            }),
+          ),
+        );
+        yield* Deferred.await(tunnelSpawned);
+        // Just past the readiness budget, so the diagnostic's own timeout is not reached.
+        yield* TestClock.adjust(Duration.seconds(21));
+        const result = yield* Fiber.join(ensure);
+        assert.isTrue(Result.isFailure(result));
+        if (Result.isFailure(result)) {
+          assert.instanceOf(result.failure, SshReadinessError);
+        }
+        // Asked once for the launch; the tunnel and the diagnostic replay the answer.
+        assert.deepEqual(prompts, ["julius@devbox's password:"]);
+        assert.deepEqual(cacheOnly, [{ batchMode: "BatchMode=no", answer: "typed-password" }]);
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );
