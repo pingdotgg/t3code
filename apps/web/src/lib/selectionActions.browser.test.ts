@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { fakeTimers } from "../../test/render";
 import { observeSelectionActions } from "./selectionActions";
 
 describe("observeSelectionActions", () => {
@@ -73,5 +74,24 @@ describe("observeSelectionActions", () => {
     expect(actions.pending).toBe(true);
     await shown.promise;
     expect(onSelection).toHaveBeenCalledWith(null);
+  });
+
+  it("shows the actions after an iOS selection handle drag", () => {
+    using _timers = fakeTimers();
+    using stack = new DisposableStack();
+    const element = stack.adopt(document.body.appendChild(document.createElement("div")), (e) =>
+      e.remove(),
+    );
+    const onSelection = vi.fn();
+    const actions = observeSelectionActions({ element, onSelection, onDismiss: () => {} });
+    stack.defer(() => actions.dispose());
+
+    // Recorded in iOS 27 Safari: a handle drag sends neither pointerup nor mouseup.
+    element.dispatchEvent(
+      new PointerEvent("pointerdown", { pointerType: "touch", isPrimary: true, bubbles: true }),
+    );
+    actions.selectionChanged();
+    vi.advanceTimersByTime(1_000);
+    expect(onSelection).toHaveBeenCalled();
   });
 });
