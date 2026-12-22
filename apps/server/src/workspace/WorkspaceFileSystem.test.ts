@@ -582,6 +582,39 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect.each(["notes.md", "linked.md"])(
+      "accepts only one concurrent edit when the second client saves through %s",
+      (secondPath) =>
+        Effect.gen(function* () {
+          const workspace = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTempDir;
+          yield* writeTextFile(cwd, "notes.md", "original\n");
+          yield* fs.link(path.join(cwd, "notes.md"), path.join(cwd, "linked.md"));
+          const original = yield* workspace.readFile({ cwd, relativePath: secondPath });
+          const saves = yield* Effect.forEach(
+            ["notes.md", secondPath],
+            (relativePath, index) =>
+              Effect.exit(
+                workspace.writeFile({
+                  cwd,
+                  relativePath,
+                  contents: `edit ${index}\n`,
+                  ifRevisions: [fileContentRevision(original.contents)],
+                }),
+              ),
+            { concurrency: "unbounded" },
+          );
+          const disk = yield* fs.readFileString(path.join(cwd, "notes.md"));
+          const lost = saves.filter(
+            (save, index) => Exit.isSuccess(save) && disk !== `edit ${index}\n`,
+          );
+          expect(lost.length).toBe(0);
+          expect(saves.filter(Exit.isSuccess)).toHaveLength(1);
+        }),
+    );
+
     it.effect("lets a client leave while the disk hangs, and keeps the next save waiting", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
