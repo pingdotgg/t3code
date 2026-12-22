@@ -1,5 +1,6 @@
 import {
   isManagedDriverAllowed,
+  isProviderAvailable,
   isProviderDriverKind,
   resolveReportedProviderEnabled,
   type ManagedPolicySummary,
@@ -41,8 +42,11 @@ function isProviderRunnableForDraft(
   }
   const enabled = resolveReportedProviderEnabled(config.settings, projectId, provider);
   if (!enabled) return false;
-  if (!provider.installed || provider.auth.status === "unauthenticated") return false;
-  return true;
+  return (
+    provider.installed &&
+    provider.auth.status !== "unauthenticated" &&
+    isProviderAvailable(provider)
+  );
 }
 
 /**
@@ -57,8 +61,6 @@ function isDraftModelSelectionUsable(
   const provider = config.providers.find(
     (candidate) => candidate.instanceId === selection.instanceId,
   );
-  // An unavailable Antigravity pick stays and blocks the send, so sign-out never switches the model.
-  if (provider?.driver === "antigravity") return true;
   if (!provider || !isProviderRunnableForDraft(config, provider, projectId)) return false;
   return findProviderModel(provider, selection.model) !== undefined;
 }

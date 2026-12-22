@@ -1,4 +1,5 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -300,17 +301,27 @@ it("reopens only the unsent draft and moves its content when switching environme
     modelSelection: picks.modelSelection,
   });
   appAtomRegistry.set(settingsOn("other"), picks);
-  updateNewChat({ projectId: ProjectId.make("project") });
-  await send({ threadId: ThreadId.make("unsent") });
-  expect(enqueueNewChat).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      modelSelection: expect.objectContaining({ instanceId: "codex", model: "gpt-5" }),
-      runtimeMode: "approval-required",
-    }),
-  );
   updateNewChat({ environmentId: EnvironmentId.make("third") });
   expect(appAtomRegistry.get(settingsOn("third"))).toEqual(picks);
-  updateNewChat({ environmentId: other });
+  updateNewChat({ environmentId: other, projectId: ProjectId.make("project") });
+  enqueueNewChat.mockResolvedValueOnce(null);
+  await send({ threadId: ThreadId.make("unsent") });
+  expect(appAtomRegistry.get(settingsOn("other"))).toEqual(picks);
+
+  // Once sent, the live thread's follow-ups use what it runs on, plus any pick made meanwhile.
+  const sent = { modelSelection: { instanceId: "codex", model: "gpt-5" } };
+  enqueueNewChat.mockImplementationOnce(async () => {
+    appAtomRegistry.update(settingsOn("other"), (current) => ({
+      ...current,
+      runtimeMode: "auto" as const,
+    }));
+    return { queued: false };
+  });
+  await send({ threadId: ThreadId.make("unsent") });
+  expect(enqueueNewChat).toHaveBeenLastCalledWith(
+    expect.objectContaining({ ...sent, runtimeMode: "approval-required" }),
+  );
+  expect(appAtomRegistry.get(settingsOn("other"))).toEqual({ ...sent, runtimeMode: "auto" });
 
   selectNewChatProject(other, ProjectId.make("next"));
   expect(pending()).toMatchObject([
@@ -366,6 +377,16 @@ it("prefers content typed on the shown environment over a disabled saved environ
   expect(drafts.readComposerDraft(`${shown}:${threadId}`).text).toBe("");
   expect(drafts.readComposerDraft(`${target}:${threadId}`).text).toBe("Typed on shown");
   expect(drafts.readComposerDraft(`${disabled}:${threadId}`).text).toBe("Old text on disabled");
+
+  // A saved key is a file on its own machine, so a draft that names one stays there.
+  const withKey = pastedSecretReference("API_KEY", `/state/secrets/files/${"a".repeat(32)}`);
+  drafts.setComposerDraftText(`${target}:${threadId}`, withKey);
+  updateNewChat({ environmentId: EnvironmentId.make("elsewhere"), projectId: null });
+  expect(drafts.readComposerDraft(`${target}:${threadId}`)).toMatchObject({
+    text: withKey,
+    newChat: { environmentId: target },
+  });
+  expect(drafts.readComposerDraft(`elsewhere:${threadId}`).text).toBe("");
 
   drafts.forgetNewChatTarget(`${disabled}:${threadId}`);
   drafts.forgetNewChatTarget(`${target}:${threadId}`);

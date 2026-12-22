@@ -1,5 +1,6 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { resolveDraftSettings } from "@t3tools/client-runtime/draft-settings";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   CommandId,
@@ -352,6 +353,11 @@ export function newChatHasContent(
   );
 }
 
+/** A key saved from the draft is a file on its machine, so the draft stays there, as on web. */
+function holdsSavedKey(key: string): boolean {
+  return pastedSecretReferenceFiles(readComposerDraft(key).text).length > 0;
+}
+
 /**
  * Whether a move to `environmentId` takes a triage prompt off the machine that holds the playbook it
  * links, so the destination has to prepare its own.
@@ -365,6 +371,7 @@ export function newChatMovesTriage(
   return (
     source !== null &&
     source !== environmentId &&
+    !holdsSavedKey(`${source}:${draft.threadId}`) &&
     isTriagePrompt(readComposerDraft(`${source}:${draft.threadId}`).text)
   );
 }
@@ -405,7 +412,11 @@ export function updateNewChat(
     const toKey = nextEnvironmentId === null ? null : `${nextEnvironmentId}:${next.threadId}`;
     // Never overwrite text or attachments already present on the destination key; leave the old
     // source draft untouched in Unsent instead.
-    const shouldMoveContent = movedEnvironment && toKey !== null && !draftKeyHasContent(toKey);
+    const shouldMoveContent =
+      movedEnvironment &&
+      toKey !== null &&
+      !draftKeyHasContent(toKey) &&
+      !holdsSavedKey(`${fromEnvironmentId}:${current.threadId}`);
     if (shouldMoveContent) {
       const fromRef: ScopedThreadRef = {
         environmentId: fromEnvironmentId,
@@ -549,9 +560,8 @@ export async function startNewChat(input: {
   );
   if (project === null) return { failure: mNow(msg("This project is not loaded yet.")) };
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-  const settings = appAtomRegistry.get(
-    composerSettingsAtom({ environmentId, threadId: draft.threadId }),
-  );
+  const settingsAtom = composerSettingsAtom({ environmentId, threadId: draft.threadId });
+  const settings = appAtomRegistry.get(settingsAtom);
   const { modelSelection, runtimeMode } = resolveNewChatSettings(config, project, settings);
   if (modelSelection === null) {
     return { failure: mNow(msg("No model is available on this environment.")) };
@@ -611,6 +621,14 @@ export async function startNewChat(input: {
       discardDraft: outcome === "removed",
     };
   }
+  // The live thread reads these picks first, so one this machine could not run becomes what was sent.
+  appAtomRegistry.update(settingsAtom, (latest) => ({
+    ...latest,
+    ...(settings.modelSelection && latest.modelSelection === settings.modelSelection
+      ? { modelSelection }
+      : {}),
+    ...(settings.runtimeMode && latest.runtimeMode === settings.runtimeMode ? { runtimeMode } : {}),
+  }));
   if (!appAtomRegistry.get(unsentNewChatsReadyAtom)) void restoreUnsentNewChats();
   armLiveActivityForLocalWork({
     environmentId,
