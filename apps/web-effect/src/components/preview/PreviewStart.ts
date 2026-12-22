@@ -20,8 +20,6 @@ import {
   browserHistoryKey,
   recentEntries,
   recordsHistory,
-  recordVisit,
-  removeVisit,
   StampVisit,
   StoredBrowserHistory,
 } from "./browserHistory.ts";
@@ -152,17 +150,18 @@ export const PreviewStartNoDeps = Html.component({
     ReceivedServers: ($, { servers }) => $.evolve({ servers }),
     PressedRemoveRecent: ($, { url }) =>
       $.run(
-        StoredBrowserHistory.set(
-          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
-          removeVisit($.reads.history, url),
-        ),
+        StoredBrowserHistory.set(browserHistoryKey($.props.threadId, $.props.historyProjectKey), {
+          _tag: "Removed",
+          url,
+        }),
       ),
     StampedVisit: ($, { url, at }) =>
       $.run(
-        StoredBrowserHistory.set(
-          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
-          recordVisit($.reads.history, url, at),
-        ),
+        StoredBrowserHistory.set(browserHistoryKey($.props.threadId, $.props.historyProjectKey), {
+          _tag: "Visited",
+          url,
+          at,
+        }),
       ),
     // Incognito visits stay out of the history, as apps/web's isHistoryProfile.
     SucceededOpenPreview: ($, { snapshot }) => {
