@@ -604,6 +604,8 @@ export const make = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
   const sourceControlHost = yield* SourceControlHost.SourceControlHost;
   const process = sourceControlHost.process;
+  const ghProcess = yield* makeGhProcess;
+  const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
   const environment = yield* HostProcess.Environment;
   const git = sourceControlHost.git;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -629,6 +631,45 @@ export const make = Effect.gen(function* () {
         resolved: resolved?.exitCode === 0 ? resolved.stdout : "",
       })),
     );
+
+  const onlyGhHost = (cwd: string) =>
+    ghProcess
+      .run({
+        operation: "GitHubSourceControlProvider.onlyGhHost",
+        command: discovery.executable,
+        args: discovery.authArgs,
+        cwd,
+        env: { GH_DEBUG: "", GH_PROMPT_DISABLED: "1" },
+        allowNonZeroExit: true,
+        timeoutMs: 10_000,
+        concurrency: GH_PROCESS_CONCURRENCY,
+      })
+      .pipe(
+        Effect.map(({ stdout }) => {
+          const hosts = new Set(parseGitHubAuthStatus(stdout).accounts.map(({ host }) => host));
+          return hosts.size === 1 ? [...hosts][0]! : "github.com";
+        }),
+        Effect.orElseSucceed(() => "github.com"),
+      );
+
+  /** The host `repository` names, else gh's default: GH_HOST, the only signed-in host, github.com. */
+  const hostWithoutRemote = Effect.fn("GitHubSourceControlProvider.hostWithoutRemote")(
+    function* (input: { readonly cwd: string; readonly repository: string }) {
+      const named = parseGitHubRepositorySelector(input.repository, "")?.host;
+      if (named) return named;
+      const fromEnvironment = environment.GH_HOST?.trim().toLowerCase();
+      if (fromEnvironment) return fromEnvironment;
+      // `gh auth status` contacts every host, so ask it only when github.com has no login.
+      return yield* policy.credential("github.com").pipe(
+        Effect.as("github.com"),
+        Effect.catchTags({
+          GitHubNotSignedInError: () => onlyGhHost(input.cwd),
+          GitHubHostDisabledError: () => onlyGhHost(input.cwd),
+        }),
+        Effect.orElseSucceed(() => "github.com"),
+      );
+    },
+  );
 
   const resolveRepository = Effect.fn("GitHubSourceControlProvider.resolveRepository")(
     function* (input: {
@@ -1299,7 +1340,7 @@ export const make = Effect.gen(function* () {
           input.host ??
           (yield* resolveRepository(input).pipe(
             Effect.map((locator) => locator.host),
-            Effect.orElseSucceed(() => environment.GH_HOST ?? "github.com"),
+            Effect.catch(() => hostWithoutRemote(input)),
           ))
         ).toLowerCase();
         const bareName = input.repository.trim().replace(/\.git$/i, "");
@@ -1345,10 +1386,8 @@ export const make = Effect.gen(function* () {
     ),
     createRepository: Effect.fn("GitHubSourceControlProvider.createRepository")(
       function* (input) {
-        const locator = parseGitHubRepositorySelector(
-          input.repository,
-          (environment.GH_HOST ?? "github.com").toLowerCase(),
-        );
+        const fallbackHost = yield* hostWithoutRemote(input);
+        const locator = parseGitHubRepositorySelector(input.repository, fallbackHost);
         // An organization's repository is created by the account Settings choose for its owner.
         const asOwner = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
           locator === null
@@ -1357,7 +1396,7 @@ export const make = Effect.gen(function* () {
         const viewer = locator === null ? null : yield* asOwner(readViewerLogin(locator.host));
         const owner = locator?.owner ?? viewer;
         const name = locator?.name ?? input.repository.trim();
-        const host = locator?.host ?? (environment.GH_HOST?.trim().toLowerCase() || "github.com");
+        const host = locator?.host ?? fallbackHost;
         const isViewer = viewer !== null && owner?.toLowerCase() === viewer.toLowerCase();
         const response = yield* asOwner(
           rest(

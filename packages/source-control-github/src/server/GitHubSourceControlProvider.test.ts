@@ -697,20 +697,16 @@ describe("GitHubSourceControlProvider writes", () => {
     });
   });
 
-  // regression: #63481
-  it.effect("looks up owner/name on the only signed-in host when no remote names one", () => {
-    const requests: Array<string> = [];
-    const { layer } = harness({
+  const signedInTo = (hosts: ReadonlyArray<string>, requests: Array<string>) =>
+    harness({
       remotes: "",
       authStatus: encodeJson({
-        hosts: {
-          "github.acme.example": [
-            { state: "success", active: true, host: "github.acme.example", login: "me" },
-          ],
-        },
+        hosts: Object.fromEntries(
+          hosts.map((host) => [host, [{ state: "success", active: true, host, login: "me" }]]),
+        ),
       }),
       credential: (host) =>
-        host === "github.acme.example"
+        hosts.includes(host)
           ? Effect.succeed({
               host,
               token: Redacted.make("token"),
@@ -722,19 +718,59 @@ describe("GitHubSourceControlProvider writes", () => {
         rest: (input) =>
           Effect.sync(() => {
             requests.push(`${input.host} ${input.path}`);
-            return restResponse({
-              full_name: "acme/api",
-              html_url: `https://${input.host}/acme/api`,
-              ssh_url: `git@${input.host}:acme/api.git`,
-            });
+            return input.path === "user"
+              ? restResponse({ login: "me" })
+              : restResponse({
+                  full_name: "acme/api",
+                  html_url: `https://${input.host}/acme/api`,
+                  ssh_url: `git@${input.host}:acme/api.git`,
+                });
           }),
       },
-    });
+    }).layer;
+
+  // regression: #63481
+  it.effect("looks up owner/name on the only signed-in host when no remote names one", () => {
+    const requests: Array<string> = [];
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
       yield* gh.getRepositoryCloneUrls({ cwd: "/not-a-repo", repository: "acme/api" });
       assert.deepStrictEqual(requests, ["github.acme.example repos/acme/api"]);
-    }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
+    }).pipe(
+      Effect.provide(signedInTo(["github.acme.example"], requests)),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+  });
+
+  it.effect("creates a repository on the only signed-in host", () => {
+    const requests: Array<string> = [];
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      yield* gh.createRepository({
+        cwd: "/repo",
+        repository: "acme/api",
+        visibility: "private",
+      });
+      assert.deepStrictEqual(requests, [
+        "github.acme.example user",
+        "github.acme.example orgs/acme/repos",
+      ]);
+    }).pipe(
+      Effect.provide(signedInTo(["github.acme.example"], requests)),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+  });
+
+  it.effect("looks up owner/name on github.com when several other hosts are signed in", () => {
+    const requests: Array<string> = [];
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      yield* gh.getRepositoryCloneUrls({ cwd: "/not-a-repo", repository: "acme/api" });
+      assert.deepStrictEqual(requests, ["github.com repos/acme/api"]);
+    }).pipe(
+      Effect.provide(signedInTo(["github.acme.example", "ghe.other.example"], requests)),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
   });
 });
 
