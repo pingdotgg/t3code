@@ -7631,76 +7631,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
-  /** A queued provider switch behind a turn that waits on a subagent: free the turn, or say why not. */
-  const unblockProviderSwitch = Effect.fn("Orchestrator.unblockProviderSwitch")(function* (input: {
-    readonly command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
-    readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
-    readonly effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>;
-    readonly projection: OrchestrationV2ThreadProjection;
-    readonly target: OrchestrationV2Run;
-    readonly turn: OrchestrationV2ProviderTurn;
-    readonly modelSelection: ModelSelection;
-  }) {
-    const { command, projection, target, turn } = input;
-    // A target that cannot be planned fails when its run starts, as it would without a subagent.
-    const plan = yield* providerSwitchService
-      .plan({
-        projection: {
-          ...projection,
-          thread: { ...projection.thread, modelSelection: target.modelSelection },
-        },
-        targetModelSelection: input.modelSelection,
-      })
-      .pipe(Effect.option);
-    if (Option.isNone(plan)) return;
-    if (plan.value.transition.type === "create_with_handoff") {
-      yield* Ref.update(input.effects, (existing) => [
-        ...existing,
-        {
-          id: `effect:${command.commandId}:provider-turn.background-subagents:${target.id}`,
-          commandId: command.commandId,
-          threadId: command.threadId,
-          request: { type: "provider-turn.background-subagents", runId: target.id },
-        } satisfies PendingOrchestrationEffectV2,
-      ]);
-      return;
-    }
-    // This switch resumes the native conversation, so background work would hold its message.
-    const now = yield* DateTime.now;
-    yield* emit(
-      input.events,
-      command,
-    )({
-      type: "turn-item.updated",
-      threadId: command.threadId,
-      runId: target.id,
-      ...(target.rootNodeId === null ? {} : { nodeId: target.rootNodeId }),
-      providerInstanceId: target.providerInstanceId,
-      occurredAt: now,
-      payload: {
-        id: idAllocator.derive.runSignalTurnItem({
-          runId: target.id,
-          signal: `provider-switch-waits:${command.messageId}`,
-        }),
+  /**
+   * Tells the sender of a queued provider switch that the turn waits on a subagent. Moving the
+   * subagent to the background instead would leave its result to a session the thread has left.
+   */
+  const explainProviderSwitchWait = Effect.fn("Orchestrator.explainProviderSwitchWait")(
+    function* (input: {
+      readonly command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
+      readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+      readonly projection: OrchestrationV2ThreadProjection;
+      readonly target: OrchestrationV2Run;
+      readonly turn: OrchestrationV2ProviderTurn;
+    }) {
+      const { command, projection, target, turn } = input;
+      const now = yield* DateTime.now;
+      yield* emit(
+        input.events,
+        command,
+      )({
+        type: "turn-item.updated",
         threadId: command.threadId,
         runId: target.id,
-        nodeId: target.rootNodeId,
-        providerThreadId: target.providerThreadId,
-        providerTurnId: turn.id,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: yield* nextTurnItemOrdinal(projection),
-        type: "system_notice",
-        status: "completed",
-        title: "Message waits for the current turn",
-        message:
-          "Your message uses another account, so it starts when this turn and its subagent finish. To go on sooner, press Stop and then send the queued message, or send it on the account that is running now.",
-        startedAt: now,
-        completedAt: now,
-        updatedAt: now,
-      },
-    });
-  });
+        ...(target.rootNodeId === null ? {} : { nodeId: target.rootNodeId }),
+        providerInstanceId: target.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: idAllocator.derive.runSignalTurnItem({
+            runId: target.id,
+            signal: `provider-switch-waits:${command.messageId}`,
+          }),
+          threadId: command.threadId,
+          runId: target.id,
+          nodeId: target.rootNodeId,
+          providerThreadId: target.providerThreadId,
+          providerTurnId: turn.id,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: yield* nextTurnItemOrdinal(projection),
+          type: "system_notice",
+          status: "completed",
+          title: "Message waits for the current turn",
+          message:
+            "The message uses another provider account, so it starts when this turn and its subagent finish. To go on sooner, press Stop and then send the queued message, or send it on the account that is running now.",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      });
+    },
+  );
 
   const ensureSteeringMessage = Effect.fn("Orchestrator.ensureSteeringMessage")(function* (
     command: Extract<
@@ -9321,15 +9300,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Option.isSome(session) &&
             session.value.waitsOnSubagent?.(turn.id) === true
           ) {
-            yield* unblockProviderSwitch({
-              command,
-              events,
-              effects,
-              projection,
-              target,
-              turn,
-              modelSelection: command.modelSelection,
-            });
+            yield* explainProviderSwitchWait({ command, events, projection, target, turn });
           }
         }
       }

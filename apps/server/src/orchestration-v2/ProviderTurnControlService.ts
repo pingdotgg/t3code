@@ -8,7 +8,6 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
-  RunId,
   ThreadId,
   withMessageSenderNote,
 } from "@t3tools/contracts";
@@ -84,16 +83,6 @@ export interface ProviderTurnControlServiceV2Shape {
   readonly applyThreadTitle: (input: {
     readonly threadId: ThreadId;
     readonly title: string;
-  }) => Effect.Effect<
-    void,
-    | ProjectionStore.ProjectionStoreV2Error
-    | ProviderSessionManager.ProviderSessionManagerV2Error
-    | ProviderAdapter.ProviderAdapterError
-  >;
-  /** Best effort: a run that ended or whose provider has no such control changes nothing. */
-  readonly backgroundSubagents: (input: {
-    readonly threadId: ThreadId;
-    readonly runId: RunId;
   }) => Effect.Effect<
     void,
     | ProjectionStore.ProjectionStoreV2Error
@@ -283,26 +272,6 @@ export const layer: Layer.Layer<
         if (Option.isNone(session) || session.value.applyThreadTitle === undefined) return;
         yield* session.value.applyThreadTitle({ providerThread, title: input.title });
       }),
-      backgroundSubagents: Effect.fn("ProviderTurnControlService.backgroundSubagents")(
-        function* (input) {
-          const { run, providerThread, providerTurn } = yield* projections.getRunningTurnContext(
-            input.threadId,
-          );
-          if (
-            run?.id !== input.runId ||
-            providerThread?.providerSessionId == null ||
-            providerTurn === undefined
-          ) {
-            return;
-          }
-          const session = yield* sessions.get(providerThread.providerSessionId);
-          if (Option.isNone(session) || session.value.backgroundSubagents === undefined) return;
-          yield* session.value.backgroundSubagents({
-            providerThread,
-            providerTurnId: providerTurn.id,
-          });
-        },
-      ),
       interrupt: Effect.fn("ProviderTurnControlService.interrupt")(
         function* (input) {
           const loaded = yield* load({ ...input, operation: "interrupt" });

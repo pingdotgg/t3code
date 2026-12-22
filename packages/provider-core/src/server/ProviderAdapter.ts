@@ -1011,16 +1011,8 @@ export interface ProviderAdapterSessionRuntime {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly title: string;
   }) => Effect.Effect<void, ProviderAdapterError>;
-  /** Whether the running turn waits on a subagent that `backgroundSubagents` could move. */
+  /** Whether the running turn waits on a subagent, which can take far longer than other tools. */
   readonly waitsOnSubagent?: (providerTurnId: ProviderTurnId) => boolean;
-  /**
-   * A message that cannot join this turn waits for it to end: moves the subagents the turn waits
-   * on now to the background. Subagents it starts later are left alone.
-   */
-  readonly backgroundSubagents?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly providerTurnId: ProviderTurnId;
-  }) => Effect.Effect<void, ProviderAdapterError>;
   readonly stopTask?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly taskId: string;
