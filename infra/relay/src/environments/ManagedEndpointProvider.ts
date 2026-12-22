@@ -603,33 +603,9 @@ const make = Effect.gen(function* () {
   const dns = yield* ManagedEndpointDnsClient;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
-  // Caching only saves Cloudflare calls, so a crypto failure falls back to fetching the token.
-  const connectorTokens =
-    config.managedEndpointConnectorTokenKey === undefined
-      ? undefined
-      : yield* ManagedEndpointConnectorTokens.make(config.managedEndpointConnectorTokenKey).pipe(
-          Effect.catchTags({
-            CryptoError: (error) =>
-              Effect.logWarning("Connector token caching disabled", error).pipe(
-                Effect.as(undefined),
-              ),
-          }),
-        );
-
-  const sealConnectorToken = (
-    tunnelId: string,
-    connectorToken: string,
-  ): Effect.Effect<string | null> =>
-    connectorTokens === undefined
-      ? Effect.succeed(null)
-      : connectorTokens.seal(tunnelId, connectorToken).pipe(
-          Effect.catchTags({
-            CryptoError: (error) =>
-              Effect.logWarning("Could not seal managed endpoint connector token", error).pipe(
-                Effect.as(null),
-              ),
-          }),
-        );
+  const connectorTokens = yield* ManagedEndpointConnectorTokens.make(
+    config.managedEndpointConnectorTokenKey,
+  );
 
   const updateExistingDnsRecords = Effect.fnUntraced(function* (
     records: ReadonlyArray<{ readonly id: string }>,
@@ -747,35 +723,33 @@ const make = Effect.gen(function* () {
     if (Option.isNone(recorded) || recorded.value.deletedAt) {
       return Option.none<ManagedEndpointProvisioningResult>();
     }
-    const cachedToken =
-      connectorTokens === undefined || allocation.connectorToken === null
-        ? Option.none<string>()
-        : yield* connectorTokens.open(tunnelId, allocation.connectorToken);
-    const connectorToken = Option.isSome(cachedToken)
-      ? cachedToken.value
-      : yield* tunnels.getToken(tunnelId).pipe(
-          Effect.mapError((cause) => failed("get-tunnel-token", cause)),
-          Effect.tap((token) =>
-            sealConnectorToken(tunnelId, token).pipe(
-              Effect.flatMap((sealed) =>
-                sealed === null
-                  ? Effect.void
-                  : allocations.recordConnectorToken({
-                      userId: allocation.userId,
-                      environmentId: allocation.environmentId,
-                      tunnelId,
-                      generation: allocation.generation,
-                      connectorToken: sealed,
-                    }),
-              ),
-              // The token is already in hand; a failed cache fill only costs a fetch next time.
-              Effect.catchTags({
-                ManagedEndpointAllocationPersistenceError: (error) =>
-                  Effect.logWarning("Could not cache managed endpoint connector token", error),
-              }),
-            ),
-          ),
-        );
+    const cachedToken = yield* connectorTokens.open(tunnelId, allocation.connectorToken);
+    let connectorToken: string;
+    if (Option.isSome(cachedToken)) {
+      connectorToken = cachedToken.value;
+    } else {
+      connectorToken = yield* tunnels
+        .getToken(tunnelId)
+        .pipe(Effect.mapError((cause) => failed("get-tunnel-token", cause)));
+      const sealed = yield* connectorTokens.seal(tunnelId, connectorToken);
+      if (Option.isSome(sealed)) {
+        // The token is already in hand; a failed cache fill only costs a fetch next time.
+        yield* allocations
+          .recordConnectorToken({
+            userId: allocation.userId,
+            environmentId: allocation.environmentId,
+            tunnelId,
+            generation: allocation.generation,
+            connectorToken: sealed.value,
+          })
+          .pipe(
+            Effect.catchTags({
+              ManagedEndpointAllocationPersistenceError: (error) =>
+                Effect.logWarning("Could not cache connector token", error),
+            }),
+          );
+      }
+    }
     yield* Effect.annotateCurrentSpan({
       "relay.managed_endpoint.reused_ready_tunnel": true,
       "relay.managed_endpoint.connector_token_cached": Option.isSome(cachedToken),
@@ -1664,7 +1638,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-      const sealedConnectorToken = yield* sealConnectorToken(tunnel.id, connectorToken);
+      const sealedConnectorToken = yield* connectorTokens.seal(tunnel.id, connectorToken);
       const ready = yield* allocations
         .markReady({
           userId: input.userId,
@@ -1672,7 +1646,7 @@ const make = Effect.gen(function* () {
           tunnelId: tunnel.id,
           generation: dnsGeneration,
           origin: input.origin,
-          connectorToken: sealedConnectorToken,
+          connectorToken: Option.getOrNull(sealedConnectorToken),
         })
         .pipe(
           Effect.mapError(
