@@ -999,6 +999,7 @@ describe("PullRequestSyncReactor", () => {
           makeSyncThread("agent-heredoc", { pullRequests: [watchedLink] }),
           makeSyncThread("agent-push", { pullRequests: [watchedLink] }),
           makeSyncThread("agent-stack", { pullRequests: [watchedLink] }),
+          makeSyncThread("agent-powershell", { pullRequests: [watchedLink] }),
           makeSyncThread("unread", {
             pullRequests: [makeLink(8, { state: "open" }, { watch })],
           }),
@@ -1010,6 +1011,7 @@ describe("PullRequestSyncReactor", () => {
         const agentHeredoc = ThreadId.make("agent-heredoc");
         const agentPush = ThreadId.make("agent-push");
         const agentStack = ThreadId.make("agent-stack");
+        const agentPowerShell = ThreadId.make("agent-powershell");
         yield* Queue.offerAll(fixture.domainEvents, [
           commandRan(agentHeredoc, "git status && echo 'then git push'", undefined, "status"),
           commandRan(ThreadId.make("unread"), "git push", undefined, "unread-push"),
@@ -1019,12 +1021,19 @@ describe("PullRequestSyncReactor", () => {
             undefined,
             "heredoc",
           ),
+          commandRan(
+            agentPowerShell,
+            '"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -Command "git push -u origin feature"',
+            undefined,
+            "powershell",
+          ),
           commandRan(agentPush, "cd app && git -C . push --force-with-lease", undefined, "push"),
           commandRan(agentStack, '/bin/zsh -lc "gh stack submit --auto"', undefined, "stack"),
         ]);
         for (const [threadId, item] of [
           [ThreadId.make("unread"), "unread-push"],
           [agentHeredoc, "heredoc"],
+          [agentPowerShell, "powershell"],
           [agentPush, "push"],
           [agentStack, "stack"],
         ] as const) {
@@ -1055,6 +1064,13 @@ describe("PullRequestSyncReactor", () => {
         "remote:      https://github.com/owner/repository/pull/new/feature",
         "https://github.com/owner/repository/pull/124",
       ].join("\n"),
+      linked: [124],
+    },
+    {
+      name: "a Codex PowerShell wrapper after a push",
+      input:
+        '"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -Command "git push -u origin feature; gh pr create --fill"',
+      output: "https://github.com/owner/repository/pull/124",
       linked: [124],
     },
     {
