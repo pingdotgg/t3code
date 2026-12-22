@@ -56,11 +56,11 @@ async function openSearchApp() {
   await vi.waitFor(() => {
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${second.id}`);
   });
-  return { app: stack, first, router, search, results };
+  return { app: stack, first, second, router, search, results };
 }
 
 it("keeps the search query and results after opening a result", async () => {
-  const { app, first, router, search, results } = await openSearchApp();
+  const { app, first, second, router, search, results } = await openSearchApp();
   await using _app = app;
   await userEvent.fill(search, "search-");
   await expect.element(results.getByRole("option")).toHaveLength(2);
@@ -71,6 +71,14 @@ it("keeps the search query and results after opening a result", async () => {
   });
   await expect.element(search).toHaveValue("search-");
   await expect.element(results.getByRole("option")).toHaveLength(2);
+
+  // The mounted second row moves up, and a click on it must use its new place and query.
+  await userEvent.fill(search, "search-second");
+  await expect.element(results.getByRole("option")).toHaveLength(1);
+  await results.getByRole("option", { name: new RegExp(second.title) }).click();
+  await vi.waitFor(() => {
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${second.id}`);
+  });
 });
 
 it("widens the header icon buttons' touch targets without covering each other", async () => {

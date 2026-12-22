@@ -119,6 +119,7 @@ it("keeps focus in the search box when a click picks a search result", async () 
           isHighlighted={false}
           isRouteActive={false}
           resultId="result-0"
+          resultIndex={0}
           searchMatch={null}
           searchQuery="invoice"
           onHighlight={() => {}}
