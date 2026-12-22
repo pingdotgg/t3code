@@ -170,6 +170,7 @@ import { openComposerSecretSheet } from "./ComposerSecretSheet.tsx";
 import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
 import {
   detectPastedSecrets,
+  lonePastedSecret,
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
   secretRequestPrivacyNote,
@@ -913,13 +914,11 @@ export const Composer = memo(function Composer(props: {
     const paste = pastedSecretsInEdit(previous, next);
     if (paste === null) return;
     const key = draftKey;
-    const [only] = paste.secrets;
+    const only = lonePastedSecret(paste);
     // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
     if (
       canOperate &&
       only !== undefined &&
-      paste.secrets.length === 1 &&
-      paste.text === "" &&
       fillPendingSecretRequest(environmentId, props.threadRef.threadId, only.value, () => {
         // Taken only once the request is confirmed; a cancelled one leaves the paste as typed.
         if (latestDraftKey.current !== key || draftRef.current !== next) return;
@@ -1635,12 +1634,10 @@ export const Composer = memo(function Composer(props: {
     const paste =
       (canAddSecret || canOperate) && !securingPaste.current ? detectPastedSecrets(text) : null;
     if (paste === null) return attachOrInsertPaste(text, state);
-    const [only] = paste.secrets;
+    const only = lonePastedSecret(paste);
     if (
       canOperate &&
       only !== undefined &&
-      paste.secrets.length === 1 &&
-      paste.text === "" &&
       fillPendingSecretRequest(environmentId, props.threadRef.threadId, only.value, () => {})
     ) {
       return;

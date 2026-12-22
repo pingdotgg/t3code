@@ -493,6 +493,14 @@ export function detectPastedSecrets(text: string, formatted = text) {
   return secrets.length === 0 ? null : { secrets, text: remaining.trim() ? remaining : "" };
 }
 
+/** The key of a paste that holds nothing else, which can answer a pending secret request. */
+export function lonePastedSecret(
+  paste: Pick<NonNullable<ReturnType<typeof detectPastedSecrets>>, "secrets" | "text">,
+) {
+  const [only] = paste.secrets;
+  return paste.secrets.length === 1 && paste.text === "" ? only : undefined;
+}
+
 /** A key name must work as an env var and must not itself look like a key. */
 export function pastedSecretNameProblem(name: string, taken: readonly string[]) {
   if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) || detectPastedSecret(name)) return "invalid";

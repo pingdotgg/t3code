@@ -1,5 +1,6 @@
 import {
   detectPastedSecrets,
+  lonePastedSecret,
   pastedSecretReference,
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
@@ -127,13 +128,11 @@ export function useSecurePastedKeys(input: {
     if ((!input.canStore && !input.canFill) || offering.current) return;
     const paste = pastedSecretsInEdit(previous, next);
     if (paste === null) return;
-    const [only] = paste.secrets;
+    const only = lonePastedSecret(paste);
     // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
     if (
       input.canFill &&
       only !== undefined &&
-      paste.secrets.length === 1 &&
-      paste.text === "" &&
       fillPendingSecretRequest(input.environmentId, input.threadId, only.value)
     ) {
       const { draftKey } = input;
@@ -169,12 +168,10 @@ export function useSecurePastedKeys(input: {
     if ((!input.canStore && !input.canFill) || offering.current) return null;
     const found = detectPastedSecrets(paste.text);
     if (found === null) return null;
-    const [only] = found.secrets;
+    const only = lonePastedSecret(found);
     if (
       input.canFill &&
       only !== undefined &&
-      found.secrets.length === 1 &&
-      found.text === "" &&
       fillPendingSecretRequest(input.environmentId, input.threadId, only.value)
     ) {
       return Promise.resolve(true);

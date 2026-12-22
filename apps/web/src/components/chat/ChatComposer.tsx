@@ -86,6 +86,7 @@ import { formatComposerModelMention } from "@t3tools/client-runtime/composer-mod
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import {
   detectPastedSecrets,
+  lonePastedSecret,
   pastedSecretReference,
   pastedSecretReferenceFiles,
   secretRequestFailureMessage,
@@ -4018,17 +4019,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ): boolean => {
     const paste = detectPastedSecrets(readPastedPlainText(data), clipboard.text);
     if (!paste) return false;
-    const [first] = paste.secrets;
+    const only = lonePastedSecret(paste);
     if (
       canOperateThread &&
-      first &&
-      paste.secrets.length === 1 &&
-      !paste.text &&
-      fillPendingSecretRequest(
-        environmentId,
-        activeThreadId ?? routeThreadRef.threadId,
-        first.value,
-      )
+      only &&
+      fillPendingSecretRequest(environmentId, activeThreadId ?? routeThreadRef.threadId, only.value)
     ) {
       return true;
     }
