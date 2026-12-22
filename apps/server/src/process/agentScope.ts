@@ -123,8 +123,16 @@ const unitName = (name: string, suffix: string) =>
   `t3code-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.${suffix}`;
 
 // A job is created only once the agent runs, so a unit that is never held costs nothing.
-function makeWindows(): AgentScopeShape {
+export function makeWindows(
+  createJob: (pid: number) => WindowsKillJob | undefined = windowsKillJob,
+): AgentScopeShape {
   const jobs = new Map<string, WindowsKillJob>();
+  const stopsInFlight = new Map<string, Deferred.Deferred<void>>();
+  const stopJob = (unit: string) => {
+    const job = jobs.get(unit);
+    jobs.delete(unit);
+    job?.stop();
+  };
   return {
     ...AgentScope.defaultValue(),
     wrap: ({ command, args, name }) =>
@@ -136,16 +144,37 @@ function makeWindows(): AgentScopeShape {
           existing.add(pid);
           return;
         }
-        const job = windowsKillJob(pid);
+        const job = createJob(pid);
         if (job !== undefined) jobs.set(unit, job);
       }),
     windowsJobPids: (unit) => jobs.get(unit)?.pids() ?? [],
-    stop: (unit) =>
-      Effect.sync(() => {
-        const job = jobs.get(unit);
-        jobs.delete(unit);
-        job?.stop();
-      }),
+    stop: Effect.fn("AgentScope.stop")(function* (unit, options) {
+      while (true) {
+        const inFlight = stopsInFlight.get(unit);
+        if (inFlight !== undefined) {
+          yield* Deferred.await(inFlight);
+          continue;
+        }
+        if (!jobs.has(unit)) return;
+        if (options?.stopDelay === undefined) {
+          stopJob(unit);
+          return;
+        }
+        const stopDone = Deferred.makeUnsafe<void>();
+        stopsInFlight.set(unit, stopDone);
+        return yield* Effect.sleep(options.stopDelay).pipe(
+          Effect.andThen(Effect.sync(() => stopJob(unit))),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (stopsInFlight.get(unit) === stopDone) {
+                stopsInFlight.delete(unit);
+                Deferred.doneUnsafe(stopDone, Exit.void);
+              }
+            }),
+          ),
+        );
+      }
+    }),
   };
 }
 

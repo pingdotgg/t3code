@@ -19,7 +19,7 @@ import * as ServerConfig from "../config.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { make, ownedAgentSlice } from "./agentScope.ts";
+import { make, makeWindows, ownedAgentSlice } from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
 
@@ -858,22 +858,24 @@ describe("AgentScope service", () => {
     ),
   );
 
-  it.live("isSigkillExitCause matches real SIGKILL only", () =>
-    Effect.gen(function* () {
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const exitCause = (script: string) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const handle = yield* spawner.spawn(ChildProcess.make("/bin/sh", ["-c", script]));
-            return yield* handle.exitCode.pipe(
-              Effect.match({ onFailure: (cause) => cause, onSuccess: () => undefined }),
-            );
-          }),
-        );
-      expect(isSigkillExitCause(yield* exitCause("kill -KILL $$"))).toBe(true);
-      expect(isSigkillExitCause(yield* exitCause("kill -TERM $$"))).toBe(false);
-      expect(isSigkillExitCause(yield* exitCause("exit 137"))).toBe(false);
-    }).pipe(Effect.provide(NodeServices.layer)),
+  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "isSigkillExitCause matches real SIGKILL only",
+    () =>
+      Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const exitCause = (script: string) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const handle = yield* spawner.spawn(ChildProcess.make("/bin/sh", ["-c", script]));
+              return yield* handle.exitCode.pipe(
+                Effect.match({ onFailure: (cause) => cause, onSuccess: () => undefined }),
+              );
+            }),
+          );
+        expect(isSigkillExitCause(yield* exitCause("kill -KILL $$"))).toBe(true);
+        expect(isSigkillExitCause(yield* exitCause("kill -TERM $$"))).toBe(false);
+        expect(isSigkillExitCause(yield* exitCause("exit 137"))).toBe(false);
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("omits OOMPolicy and keeps oom-kill labeling on older systemd", () =>
@@ -1013,5 +1015,81 @@ describe("AgentScope service", () => {
         expect(yield* scope.oomKilled("a")).toBe(false);
       }),
     ),
+  );
+
+  it.effect(
+    "Windows scope honors stopDelay, serializes concurrent stops, and stops immediately without one",
+    () =>
+      Effect.gen(function* () {
+        const jobsByPid = new Map<number, { stops: number; readonly pids: number[] }>();
+        const scope = makeWindows((pid) => {
+          const entry = { stops: 0, pids: [pid] };
+          jobsByPid.set(pid, entry);
+          return {
+            add: (childPid) => {
+              entry.pids.push(childPid);
+              return true;
+            },
+            stop: () => {
+              entry.stops += 1;
+              entry.pids.length = 0;
+            },
+            pids: () => [...entry.pids],
+          };
+        });
+
+        // Unheld units return immediately even when stopDelay is set.
+        const unheld = yield* scope.wrap({ command: "claude", args: [], name: "claude" });
+        assert(unheld.unit !== undefined);
+        yield* scope.stop(unheld.unit, { stopDelay: "2 seconds" });
+
+        // Delayed stop holds the job open and serializes a concurrent stop until stopDelay elapses.
+        const delayed = yield* scope.wrap({ command: "claude", args: [], name: "claude" });
+        assert(delayed.unit !== undefined);
+        yield* scope.hold(delayed.unit, 1001);
+        const stopFiber = yield* Effect.forkChild(
+          scope.stop(delayed.unit, { stopDelay: "2 seconds" }),
+        );
+        yield* Effect.yieldNow;
+        const concurrentStop = yield* Effect.forkChild(scope.stop(delayed.unit));
+        yield* Effect.yieldNow;
+        expect(jobsByPid.get(1001)?.stops).toBe(0);
+        expect(scope.windowsJobPids?.(delayed.unit)).toEqual([1001]);
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.join(stopFiber);
+        yield* Fiber.join(concurrentStop);
+        expect(jobsByPid.get(1001)?.stops).toBe(1);
+        expect(scope.windowsJobPids?.(delayed.unit)).toEqual([]);
+
+        // Interruption leaves the job held and clears stop-in-flight so a retry terminates it.
+        const interrupted = yield* scope.wrap({ command: "claude", args: [], name: "claude" });
+        assert(interrupted.unit !== undefined);
+        yield* scope.hold(interrupted.unit, 1002);
+        const canceledStop = yield* Effect.forkChild(
+          scope.stop(interrupted.unit, { stopDelay: "2 seconds" }),
+        );
+        yield* Effect.yieldNow;
+        yield* Fiber.interrupt(canceledStop);
+        expect(jobsByPid.get(1002)?.stops).toBe(0);
+        expect(scope.windowsJobPids?.(interrupted.unit)).toEqual([1002]);
+        yield* scope.stop(interrupted.unit);
+        expect(jobsByPid.get(1002)?.stops).toBe(1);
+        expect(scope.windowsJobPids?.(interrupted.unit)).toEqual([]);
+
+        // Interrupting a delayed stop lets a concurrent waiter take over stopping the job.
+        const takeover = yield* scope.wrap({ command: "claude", args: [], name: "claude" });
+        assert(takeover.unit !== undefined);
+        yield* scope.hold(takeover.unit, 1003);
+        const first = yield* Effect.forkChild(
+          scope.stop(takeover.unit, { stopDelay: "2 seconds" }),
+        );
+        yield* Effect.yieldNow;
+        const waiter = yield* Effect.forkChild(scope.stop(takeover.unit));
+        yield* Effect.yieldNow;
+        yield* Fiber.interrupt(first);
+        yield* Fiber.join(waiter);
+        expect(jobsByPid.get(1003)?.stops).toBe(1);
+        expect(scope.windowsJobPids?.(takeover.unit)).toEqual([]);
+      }),
   );
 });
