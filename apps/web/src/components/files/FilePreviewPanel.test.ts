@@ -146,6 +146,32 @@ describe("document preview contents", () => {
       "<p data-rtf-whitespace>A<br>B<br></p>",
       "<p data-rtf-whitespace>C</p>",
     ]);
+    // \pard and \intbl can follow the lines they format.
+    const lateTableProperties = openRtf(
+      bytes(
+        String.raw`{\rtf1\trowd\cellx2000\pard A\'0aB\line C\intbl\par D\u10?E\cell\row F\'0a{\b G}\line H\pard\par}`,
+      ),
+    );
+    if (lateTableProperties.type !== "document") throw new Error("Expected document");
+    expect(lateTableProperties.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>A B C D E\t<br>F\n<strong>G</strong><br>H<br></p>",
+    );
+    // A nested group's own table state stays out of the lines around it, and a text box keeps its own.
+    const nestedTableState = openRtf(
+      bytes(
+        String.raw`{\rtf1\trowd\pard\intbl A\line B{\pard}\cell\row\pard {\shp{\*\shpinst{\shptxt\pard C\line D}}}{\intbl E\cell\row}\par}`,
+      ),
+    );
+    if (nestedTableState.type !== "document") throw new Error("Expected document");
+    expect(nestedTableState.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>A B\t<br>C<br>DE\t<br><br></p>",
+    );
+    const unfinishedParagraph = openRtf(bytes(String.raw`{\rtf1 First\page Last\line}`));
+    if (unfinishedParagraph.type !== "document") throw new Error("Expected document");
+    expect(unfinishedParagraph.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>First</p>",
+      "<p data-rtf-whitespace>Last<br></p>",
+    ]);
     const underlines = openRtf(
       bytes(
         String.raw`{\rtf1\ansi{\ul single} {\uldb double\uldb0  plain} {\ulw words} {\uld dotted} {\ulwave wave} {\ulc1 color}}`,
