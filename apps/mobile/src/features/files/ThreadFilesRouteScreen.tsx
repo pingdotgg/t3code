@@ -52,7 +52,7 @@ import { useMediaActions } from "../../state/mediaActions";
 import { type MediaActionsSource } from "../../lib/mediaActionsSource";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
-import { useFreshAssetUrl } from "../../state/assets";
+import { useFreshAssetUrl, useUnloadedAssetUrl } from "../../state/assets";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentConnection } from "../../state/presentation";
 import { projectEnvironment } from "../../state/projects";
@@ -262,6 +262,12 @@ function FileContent(props: {
   readonly onRefresh?: () => Promise<void> | void;
 }) {
   const gt = useGT();
+  // The parent remounts this for another file, Refresh and Retry.
+  const file = useUnloadedAssetUrl(props.previewUri);
+  const loadEvents = {
+    onLoad: () => file.setLoaded(true),
+    onLoadError: () => file.setLoaded(false),
+  };
   // Reopening a mutable host file must not reuse a poster from an earlier visit.
   const thumbnailInstanceId = useId();
   const barOverlap = useContentTopInset();
@@ -302,13 +308,14 @@ function FileContent(props: {
   }
 
   if (isAudioFile) {
-    return props.previewUri === null ? (
+    return file.url === null ? (
       <FilePreviewLoading message={gt`Loading file...`} />
     ) : (
       <AudioFilePreview
-        uri={props.previewUri}
+        uri={file.url}
         environmentId={props.environmentId}
         onRetry={props.onRetryPreview}
+        onLoaded={file.setLoaded}
       />
     );
   }
@@ -316,15 +323,16 @@ function FileContent(props: {
   if (isEpubFile)
     return (
       <EpubFilePreview
-        key={props.previewUri}
-        uri={props.previewUri}
+        key={file.url}
+        uri={file.url}
         name={basename(props.relativePath)}
+        {...loadEvents}
       />
     );
 
   if (props.activeMode === "preview" && isImageFile) {
     if (isSvgImagePreviewFile(props.relativePath)) {
-      return <WorkspaceFileWebPreview uri={props.previewUri} />;
+      return <WorkspaceFileWebPreview uri={file.url} {...loadEvents} />;
     }
     return (
       <WorkspaceFileImagePreview
@@ -336,7 +344,7 @@ function FileContent(props: {
   }
 
   if (props.activeMode === "preview" && isBrowserFile) {
-    return <WorkspaceFileWebPreview uri={props.previewUri} />;
+    return <WorkspaceFileWebPreview uri={file.url} {...loadEvents} />;
   }
 
   if (props.fileError && props.fileContents === null) {

@@ -5,6 +5,8 @@ import {
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
+  type OpenAssetUrl,
+  retainLoadedAssetUrl,
   retainShownAssetUrl,
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
@@ -130,18 +132,16 @@ export function useAssetUrl(
   return state._tag === "Success" ? state.url : null;
 }
 
-/**
- * The URL of an open file: one minted again, as after a reconnect, replaces it only while the file
- * has not loaded, so what is on screen does not load a second time.
- */
+/** The URL of an open file (see `retainLoadedAssetUrl`), and whether the file has loaded. */
 export function useUnloadedAssetUrl(url: string | null) {
-  const [kept, setKept] = useState(url);
-  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
-  if (url !== null && url !== kept && (kept === null || loadedUrl !== kept)) setKept(url);
+  const [open, setOpen] = useState<OpenAssetUrl>({ url, isLoaded: false });
+  const next = retainLoadedAssetUrl(open, url);
+  if (next !== open) setOpen(next);
   return {
-    url: kept,
+    url: next.url,
     /** Call with false when the file fails after all. */
-    setLoaded: (loaded: boolean) => setLoadedUrl(loaded ? kept : null),
+    setLoaded: (isLoaded: boolean) =>
+      setOpen((current) => (current.isLoaded === isLoaded ? current : { ...current, isLoaded })),
   };
 }
 

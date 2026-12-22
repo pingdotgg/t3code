@@ -1,4 +1,5 @@
 import {
+  downloadError,
   downloadWithRetry,
   filePreviewResponseSize,
   readFilePreviewSize,
@@ -205,7 +206,11 @@ function ZipArchiveSession(props: {
         void response.body?.cancel().catch(() => undefined);
         return tooLarge(knownSize);
       }
-      if (!response.ok) throw new Error(`The ZIP download failed with ${response.status}.`);
+      if (!response.ok)
+        throw downloadError(
+          response,
+          new Error(`The ZIP download failed with ${response.status}.`),
+        );
       let buffer: ArrayBuffer;
       if (response.body && typeof response.body.getReader === "function") {
         const reader = response.body.getReader();

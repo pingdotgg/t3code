@@ -1,4 +1,8 @@
-import { downloadWithRetry, filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
+import {
+  downloadError,
+  downloadWithRetry,
+  filePreviewResponseSize,
+} from "@t3tools/client-runtime/file-preview";
 import { isPreviewError, PreviewError } from "./previewFailure";
 
 interface ReadOptions {
@@ -12,30 +16,19 @@ export function readBoundedDocument(
   limit: number,
   options: ReadOptions = {},
 ) {
-  // The host's own answer, such as a file that is gone, is final; only a broken transfer is retried.
-  let refused = false;
   return downloadWithRetry(
     (_, isRetry) =>
-      readOnce(src, signal, limit, isRetry ? { ...options, cache: "reload" } : options, () => {
-        refused = true;
-      }),
+      readOnce(src, signal, limit, isRetry ? { ...options, cache: "reload" } : options),
     {
       signal,
       canRetry: (cause) =>
-        !refused &&
         !src.startsWith("blob:") &&
         (!isPreviewError(cause) || cause.code === "document-unavailable"),
     },
   );
 }
 
-async function readOnce(
-  src: string,
-  signal: AbortSignal,
-  limit: number,
-  options: ReadOptions,
-  onRefused: () => void,
-) {
+async function readOnce(src: string, signal: AbortSignal, limit: number, options: ReadOptions) {
   if (options.sizeBytes !== undefined && options.sizeBytes > limit)
     throw new PreviewError({ code: "document-too-large", sizeBytes: options.sizeBytes });
   const response = await fetch(src, { signal, cache: options.cache ?? "default" }).catch(() => {
@@ -48,9 +41,8 @@ async function readOnce(
     throw new PreviewError({ code: "document-too-large", sizeBytes });
   }
   if (!response.ok || !response.body) {
-    onRefused();
     void response.body?.cancel().catch(() => undefined);
-    throw new PreviewError({ code: "document-unavailable" });
+    throw downloadError(response, new PreviewError({ code: "document-unavailable" }));
   }
   if (limit === Infinity) return response.arrayBuffer();
   const reader = response.body.getReader();

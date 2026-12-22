@@ -1,6 +1,10 @@
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { useAtomValue } from "@effect/atom-react";
-import { downloadWithRetry, filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
+import {
+  downloadError,
+  downloadWithRetry,
+  filePreviewResponseSize,
+} from "@t3tools/client-runtime/file-preview";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -66,7 +70,10 @@ async function readText(url: string, ranged: boolean, fresh: boolean, signal: Ab
   // Android keeps the start of a cut download, and can return only that part the next time.
   const size = Math.min(filePreviewResponseSize(response) ?? 0, FILE_TEXT_PREVIEW_MAX_BYTES + 1);
   if (!response.ok || bytes.byteLength < size)
-    throw new Error(mNow(msg("The file could not be loaded. Reconnect and try again.")));
+    throw downloadError(
+      response,
+      new Error(mNow(msg("The file could not be loaded. Reconnect and try again."))),
+    );
   return decodeFilePreviewText(bytes);
 }
 

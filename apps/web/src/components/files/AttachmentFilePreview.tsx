@@ -339,8 +339,8 @@ export function AttachmentFilePreview(props: {
   useEffect(() => {
     if (props.file) return;
     // Losing or regaining the connection changes `refresh`, not the file: what is open stays, and
-    // reconnecting loads again only what has not finished. That includes every HTML page, as a
-    // frame does not tell a page that was cut or failed from a complete one.
+    // reconnecting loads again only what has not finished. That includes every HTML file, as only
+    // an HTML render tells when it is complete.
     const isOpen = openRequest.current === request;
     if (isOpen && isLoaded()) return;
     let cancelled = false;
@@ -524,6 +524,7 @@ export function AttachmentFilePreview(props: {
       // The page that loads after a reconnect replaces the open one once it is ready.
       documentId={kind === "html" ? props.name : undefined}
       reconnects={reconnects}
+      onComplete={handleViewerLoad}
       // Each mount signs or creates a new URL, so the URL cannot identify the file across visits.
       // A draft keeps its Blob key after upload, so finishing the upload does not reload the PDF.
       documentKey={

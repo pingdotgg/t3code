@@ -1,5 +1,5 @@
 import { T, useGT } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 import { WebView } from "react-native-webview";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -45,7 +45,10 @@ function DocumentWebPreview(props: LoadHandlers & { readonly uri: string }) {
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [linkedPdf, setLinkedPdf] = useState<string | null>(null);
+  // Android ends a load that failed as well.
+  const failed = useRef(false);
   const handleLoadError = (url: string, description?: string) => {
+    failed.current = true;
     setLoadProgress(0);
     setLoadError(description || gt`The file could not be rendered.`);
     // A page linked from the file can fail too, and must not reload the file.
@@ -109,10 +112,13 @@ function DocumentWebPreview(props: LoadHandlers & { readonly uri: string }) {
           }}
           onLoadStart={() => {
             cutLoad.handleLoadStart();
+            failed.current = false;
             setLoadProgress(0.05);
             setLoadError(null);
           }}
-          onLoad={(event) => void (event.nativeEvent.loading || props.onLoad?.())}
+          onLoad={(event) => {
+            if (!event.nativeEvent.loading && !failed.current) props.onLoad?.();
+          }}
           onLoadEnd={() => {
             cutLoad.handleLoadEnd();
             setLoadProgress(0);

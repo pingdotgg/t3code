@@ -1,4 +1,5 @@
 import {
+  downloadError,
   downloadWithRetry,
   filePreviewResponseSize,
   readFilePreviewSize,
@@ -267,7 +268,8 @@ function useZipArchive(input: {
           },
         });
       }
-      if (!response.ok || !response.body) throw new ZipFailureError({ failure: NETWORK });
+      if (!response.ok || !response.body)
+        throw downloadError(response, new ZipFailureError({ failure: NETWORK }));
       const bytes = await readArchiveBody(response.body, limit, (receivedBytes) =>
         setState({
           status: "loading",
