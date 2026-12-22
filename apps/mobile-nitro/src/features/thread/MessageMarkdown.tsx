@@ -1096,7 +1096,9 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       }
       if (resolved.kind === "direct-image") {
         const resource = resolved.tapResource ?? resolved.forgeResource;
-        openImageInPreview(navigation, threadRef.environmentId, gallery, href, {
+        // An upload inside of text opens alone, as on main, so it asks for no other one.
+        const page = resolved.tapResource ? "" : href;
+        openImageInPreview(navigation, threadRef.environmentId, gallery, page, {
           title: resolved.title,
           ...(resource ? { resource } : { uri: resolved.uri }),
         });
@@ -1189,12 +1191,13 @@ function ImageCaption(props: { readonly alt: string }) {
 
 function ImageUnavailableBox(props: {
   readonly width: number;
+  readonly size?: ReturnType<typeof displaySize>;
   readonly detail?: string;
   readonly alt: string;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const size = displaySize(props.width, undefined);
+  const size = props.size ?? displaySize(props.width, undefined);
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <View
@@ -1461,11 +1464,10 @@ function DirectMessageImage(props: {
   const theme = useTheme();
   const m = useMessages();
   const thumbnail = useRef<NativeView | null>(null);
-  // In full after a tap, and again for as long as the app holds the loaded image.
-  const loadedInFull = cachedImageDimensions(directImageKey(props, props.tapResource));
-  const [tapped, setTapped] = useState(loadedInFull !== undefined);
+  // An upload comes in full only after a tap, each time that it is drawn.
+  const [tappedAt, setTappedAt] = useState<number>();
   const isUpload = props.tapResource !== undefined;
-  const waits = isUpload && !tapped;
+  const waits = isUpload && tappedAt === undefined;
   const forgeResource = waits ? props.forgeResource : (props.tapResource ?? props.forgeResource);
   const forgeAsset = useAssetUrlState(props.environmentId, forgeResource ?? null);
   const resolved = forgeMediaUri(props.uri, forgeResource !== undefined, forgeAsset);
@@ -1488,13 +1490,13 @@ function DirectMessageImage(props: {
   useEffect(() => {
     if (effectiveUrl === null || knownDimensions !== undefined) return;
     let live = true;
-    const loader = props.svg
-      ? svgImageLoaderFor(effectiveUrl)
-      : imageLoaderFor(effectiveUrl, isUpload);
+    const loader = props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl);
     loader.loadImage().then(
       (loaded) => {
         const dimensions = { width: loaded.width, height: loaded.height };
-        rememberImageDimensions(cacheKey, isUpload ? { ...dimensions, loader } : dimensions);
+        rememberImageDimensions(props.uri, dimensions);
+        // Under its own key a size means that it loads without a tap.
+        if (tappedAt === undefined) rememberImageDimensions(cacheKey, dimensions);
         if (live) setMeasured({ key: cacheKey, dimensions });
       },
       () => {
@@ -1504,18 +1506,19 @@ function DirectMessageImage(props: {
     return () => {
       live = false;
     };
-  }, [cacheKey, effectiveUrl, knownDimensions, props.svg, isUpload]);
+  }, [cacheKey, effectiveUrl, knownDimensions, props.svg, props.uri, tappedAt]);
 
+  const size = displaySize(props.width, knownDimensions ?? cachedImageDimensions(props.uri));
   if (resolved.unavailable || (effectiveUrl !== null && failedUrl === effectiveUrl)) {
-    if (!waits) return <ImageUnavailableBox width={props.width} alt={props.alt} />;
+    const box = { width: props.width, size, alt: props.alt };
+    if (!waits) return <ImageUnavailableBox {...box} />;
     return (
-      <Pressable onPress={() => setTapped(true)}>
-        <ImageUnavailableBox width={props.width} alt={props.alt} detail={m(msg("Tap to load."))} />
+      <Pressable onPress={() => setTappedAt(performance.now())}>
+        <ImageUnavailableBox {...box} detail={m(msg("Tap to load."))} />
       </Pressable>
     );
   }
 
-  const size = displaySize(props.width, knownDimensions);
   if (effectiveUrl === null) {
     return (
       <View layout={IMAGE_BLOCK_LAYOUT}>
@@ -1530,14 +1533,15 @@ function DirectMessageImage(props: {
     );
   }
 
-  const loader =
-    cachedImageDimensions(cacheKey)?.loader ??
-    (props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl, isUpload));
+  const loader = props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl);
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <Pressable
         onPress={() => {
-          if (isUpload && knownDimensions === undefined) return setTapped(true);
+          // The server gives GitHub 30 s. What takes longer hangs, so the viewer tries, as on main.
+          if (isUpload && !knownDimensions && performance.now() - (tappedAt ?? Infinity) < 40_000) {
+            return setTappedAt((at) => at ?? performance.now());
+          }
           openImageInPreview(
             props.navigation,
             props.environmentId,

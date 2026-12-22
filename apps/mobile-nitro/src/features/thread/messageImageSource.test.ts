@@ -224,20 +224,15 @@ describe("buildMessageImageGallery", () => {
     expect(gallery.indexByUrl.get("https://example.com/after.png")).toBe(1);
   });
 
-  it("shows an upload in the form that has loaded, and leaves out one that waits for a tap", () => {
+  it("shows an upload in full, unless the chat already shows it without a tap", () => {
     const url = "https://github.com/user-attachments/assets/a";
     const full = { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd: baseContext.workspaceRoot, url };
     const free = { ...full, repository: FREE_MEDIA_REPOSITORY };
-    const pages = (loaded?: typeof full) =>
-      buildMessageImageGallery(
-        [{ alt: "Upload", url }],
-        baseContext,
-        (key) =>
-          loaded !== undefined && key === directImageKey({ ...baseContext, uri: url }, loaded),
-      ).items;
-    expect(pages()).toEqual([]);
-    expect(pages(free)).toEqual([{ title: "Upload", resource: free }]);
-    expect(pages(full)).toEqual([{ title: "Upload", resource: full }]);
+    const freeKey = directImageKey({ ...baseContext, uri: url }, free);
+    const pages = (hasLoaded: (key: string) => boolean) =>
+      buildMessageImageGallery([{ alt: "Upload", url }], baseContext, hasLoaded).items;
+    expect(pages(() => false)).toEqual([{ title: "Upload", resource: full }]);
+    expect(pages((key) => key === freeKey)).toEqual([{ title: "Upload", resource: free }]);
   });
 });
 

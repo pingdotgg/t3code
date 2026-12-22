@@ -38,17 +38,13 @@ function imageStyle(radius: number) {
   return style;
 }
 
-/** `limited` gives up after a minute without an answer, as an iPhone always does and Android never. */
-export async function downloadImage(url: string, limited = false): Promise<ArrayBuffer> {
-  const abort = limited ? new AbortController() : undefined;
-  const timer = abort && setTimeout(() => abort.abort(), 60_000);
-  const response = await fetch(url, abort && { signal: abort.signal });
-  if (timer !== undefined) clearTimeout(timer);
+export async function downloadImage(url: string): Promise<ArrayBuffer> {
+  const response = await fetch(url);
   if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
   return response.arrayBuffer();
 }
 
-export function imageLoaderFor(url: string, limited = false): ImageLoader {
+export function imageLoaderFor(url: string): ImageLoader {
   const cached = loaders.get(url);
   if (cached !== undefined) return cached;
   if (loaders.size >= MAX_LOADERS) loaders.delete(loaders.keys().next().value!);
@@ -61,7 +57,7 @@ export function imageLoaderFor(url: string, limited = false): ImageLoader {
         }
         return bytes;
       }
-      return downloadImage(url, limited);
+      return downloadImage(url);
     },
     { allowCaching: true },
   );
