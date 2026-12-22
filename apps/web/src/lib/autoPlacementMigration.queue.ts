@@ -87,6 +87,7 @@ export interface AutoPlacementMigrationDeps<Thread extends MigrationThreadShell>
         readonly resources: HostResourcesSnapshot | null;
         readonly receivedAt: number;
         readonly alwaysOn?: boolean | undefined;
+        readonly workingThreads?: number | undefined;
       }
     >
   >;

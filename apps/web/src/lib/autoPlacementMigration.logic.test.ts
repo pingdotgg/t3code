@@ -65,8 +65,8 @@ function sample(
       sampledAt: NOW,
       cpuUtilization,
       cpuCount,
-      availableMemoryBytes: 8,
-      totalMemoryBytes: 16,
+      availableMemoryBytes: 8e9,
+      totalMemoryBytes: 16e9,
     },
     receivedAt: NOW,
   };
