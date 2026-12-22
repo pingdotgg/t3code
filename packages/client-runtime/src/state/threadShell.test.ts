@@ -715,6 +715,22 @@ describe("v2 thread shell lists", () => {
     expect(asking.map((thread) => thread.id)).toEqual([grandchild.id]);
     expect(childThreadInputsTitle(asking)).toBe("Subagent needs approval");
 
+    // Its own background agent can ask after the helper's run ended.
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        root,
+        child,
+        {
+          ...grandchild,
+          status: "completed",
+          activityRunStatus: null,
+          pendingRuntimeRequest: approval,
+        },
+      ],
+    });
+    expect(registry.get(inputs).map((thread) => thread.id)).toEqual([grandchild.id]);
+
     // A question stops at the running reviewer and reaches the root once the reviewer stops.
     const question = {
       ...grandchild,

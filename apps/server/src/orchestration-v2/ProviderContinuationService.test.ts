@@ -530,6 +530,8 @@ describe("ProviderContinuationService", () => {
         yield* Deferred.await(blockedEntered);
         yield* Fiber.join(fastCommitted);
         dispatchedAt.set(threadId, yield* Clock.currentTimeMillis);
+        // A tool that waits for this wake's run must not be let go before the run is stored.
+        assert.isDefined(requests.settled!(blockedThreadId));
 
         yield* TestClock.adjust("10 minutes");
         yield* Fiber.join(blockedCommitted);

@@ -6240,6 +6240,12 @@ interface ActiveClaudeSubagent {
   lastAssistantMessageId: string | null;
 }
 
+/** Who asks when no turn holds the request. The root agent, or one T3 cannot name, has neither. */
+interface ClaudeSessionAsker {
+  readonly subagent: ActiveClaudeSubagent | undefined;
+  readonly name: string | undefined;
+}
+
 // A fresh CLI writes its session only after init, so exiting before then leaves nothing to resume.
 const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
   !query.resumed && !query.receivedInit;
@@ -10993,8 +10999,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         const buildApprovalRequestArtifacts = Effect.fnUntraced(function* (input: {
           readonly context: ActiveClaudeTurnContext;
-          // The background subagent that asks. Its request belongs to the session, not to a turn.
-          readonly subagent?: ActiveClaudeSubagent | undefined;
+          // Set when no turn holds the request. It belongs to the session, under the agent that asks.
+          readonly session?: ClaudeSessionAsker | undefined;
           readonly nativeItemId: string;
           readonly nativeRequestId: string;
           readonly parentNodeId?: OrchestrationV2ExecutionNode["id"];
@@ -11015,7 +11021,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
           const nodeId = idAllocator.derive.approvalNode({ requestId });
           const { runId, providerTurnId } =
-            input.subagent === undefined
+            input.session === undefined
               ? { runId: input.context.input.runId, providerTurnId: input.context.providerTurnId }
               : { runId: null, providerTurnId: null };
           const providerSessionId = input.context.input.providerThread.providerSessionId;
@@ -11040,12 +11046,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             runId,
             parentNodeId:
               input.parentNodeId ??
-              input.subagent?.task.id ??
+              input.session?.subagent?.task.id ??
               idAllocator.derive.nodeFromProviderItem({
                 driver: CLAUDE_PROVIDER,
                 nativeItemId: input.nativeItemId,
               }),
-            rootNodeId: input.subagent?.rootNodeId ?? input.context.input.rootNodeId,
+            rootNodeId: input.session?.subagent?.rootNodeId ?? input.context.input.rootNodeId,
             kind: input.questions === undefined ? "approval_request" : "user_input_request",
             status: "waiting",
             countsForRun: false,
@@ -15195,32 +15201,45 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           yield* handleRoutedSdkMessage(input);
         });
 
-        // A background subagent works on after the turn that launched it, so that turn cannot hold
-        // its approvals and no other turn owns them. It runs under the policy its process opened
-        // with; a later wake turn can carry another. Undefined leaves the request to the active turn.
-        const backgroundSubagentAsking = Effect.fnUntraced(function* (agentId: string | undefined) {
+        // Claude asks with no turn open when it starts one itself, before T3 opens its run, and when
+        // a background agent works on. The session then holds the request, so no turn's end drops it
+        // and no other turn shows it as its own. The process keeps the policy it opened with; a
+        // later wake turn can carry another.
+        const requestOwner = Effect.fnUntraced(function* (agentId: string | undefined) {
+          const active = yield* Ref.get(activeTurn);
           const live = yield* Ref.get(queryContext);
-          if (agentId === undefined || live === null || live.stopping || live.lastTurn === null) {
-            return undefined;
+          const agents = yield* Ref.get(sessionSubagentsByTaskId);
+          const subagent = agentId === undefined ? undefined : agents.get(agentId);
+          const outlivesTurn =
+            agentId !== undefined &&
+            subagent?.task.status === "running" &&
+            subagent.nativeTaskType !== CLAUDE_WORKFLOW_TASK_TYPE &&
+            live?.subagentsFromEarlierProcesses.has(subagent) !== true &&
+            (active?.providerTurnId !== subagent.providerTurnId ||
+              (yield* Ref.get(backgroundedSubagentTaskIds)).has(agentId) ||
+              (yield* isNestedSubagentTask(agentId)));
+          if (live === null || live.stopping || live.lastTurn === null) {
+            return active === null ? undefined : { context: active, session: undefined };
           }
-          const subagent = (yield* Ref.get(sessionSubagentsByTaskId)).get(agentId);
-          if (
-            subagent?.task.status !== "running" ||
-            subagent.nativeTaskType === CLAUDE_WORKFLOW_TASK_TYPE ||
-            live.subagentsFromEarlierProcesses.has(subagent)
-          ) {
-            return undefined;
-          }
-          const isForeground =
-            (yield* Ref.get(activeTurn))?.providerTurnId === subagent.providerTurnId &&
-            !(yield* Ref.get(backgroundedSubagentTaskIds)).has(agentId) &&
-            !(yield* isNestedSubagentTask(agentId));
-          if (isForeground) return undefined;
+          if (active !== null && !outlivesTurn) return { context: active, session: undefined };
           const { queryPolicy, runtimePolicy, lastTurn } = live;
-          return {
-            subagent,
-            context: { ...lastTurn, queryPolicy, input: { ...lastTurn.input, runtimePolicy } },
+          const context = {
+            ...lastTurn,
+            queryPolicy,
+            input: { ...lastTurn.input, runtimePolicy },
           };
+          if (outlivesTurn) {
+            return { context, session: { subagent, name: subagent.task.title ?? undefined } };
+          }
+          for (const workflow of agentId === undefined ? [] : agents.values()) {
+            const member = workflow.task.workflow?.agents.find(
+              (candidate) => candidate.agentId === agentId,
+            );
+            if (member !== undefined) {
+              return { context, session: { subagent: workflow, name: member.label } };
+            }
+          }
+          return { context, session: { subagent: undefined, name: undefined } };
         });
 
         const canUseToolEffect = Effect.fn("ClaudeAdapter.canUseTool")(function* (
@@ -15229,26 +15248,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           callbackOptions: Parameters<CanUseTool>[2],
           options?: { readonly startToolCall?: boolean },
         ) {
-          const background =
-            toolName === "AskUserQuestion" || toolName === "ExitPlanMode"
-              ? undefined
-              : yield* backgroundSubagentAsking(callbackOptions.agentID);
-          const context = background?.context ?? (yield* Ref.get(activeTurn));
-          if (context === null) {
+          const owner = yield* requestOwner(callbackOptions.agentID);
+          if (owner === undefined) {
             return {
               behavior: "deny",
               message: "Claude V2 adapter has no active turn for this tool request.",
               toolUseID: callbackOptions.toolUseID,
             } satisfies PermissionResult;
           }
+          const { context, session } = owner;
 
           const nativeRequestId = callbackOptions.toolUseID;
           const nativeToolInput = claudeNativeToolInputFromRecord(toolInput);
-          // The subagent's own frames show its tool calls, and it holds up no turn's prompt.
-          const heldForEcho = background === undefined && context.heldRootFrames.length > 0;
+          // Its own frames show the tool call, once a turn reads them, and it holds up no prompt.
+          const heldForEcho = session === undefined && context.heldRootFrames.length > 0;
           const startToolCall =
-            background === undefined && toolName !== "Agent" && options?.startToolCall !== false;
-          if (toolName === "Agent" && background === undefined) {
+            session === undefined && toolName !== "Agent" && options?.startToolCall !== false;
+          if (toolName === "Agent" && session === undefined) {
             rememberClaudeSubagentLaunch(
               modelCatalog,
               context,
@@ -15289,6 +15305,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const questions = claudeUserInputQuestions(nativeToolInput);
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
+              session,
               nativeItemId: nativeRequestId,
               nativeRequestId,
               // No tool node exists for a control request to hang under.
@@ -15314,11 +15331,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   driver: CLAUDE_PROVIDER,
                   node: artifacts.node,
                 }),
-                emitProviderEvent({
-                  type: "runtime_request.updated",
-                  driver: CLAUDE_PROVIDER,
-                  runtimeRequest: artifacts.request,
-                }),
+                emitRuntimeRequest(artifacts, artifacts.request),
                 emitProviderEvent({
                   type: "turn_item.updated",
                   driver: CLAUDE_PROVIDER,
@@ -15357,7 +15370,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           if (toolName === "ExitPlanMode") {
             const markdown = claudeProposedPlan(nativeToolInput);
-            if (markdown !== null && heldToolUseIds(context).has(nativeRequestId)) {
+            if (
+              markdown !== null &&
+              (session !== undefined || heldToolUseIds(context).has(nativeRequestId))
+            ) {
               heldProposedPlansByToolUseId.set(nativeRequestId, markdown);
             } else if (markdown !== null) {
               yield* emitClaudePlanProjection({
@@ -15428,14 +15444,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             summarizeClaudeToolRequest(toolName, nativeToolInput);
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
-            ...(background === undefined
-              ? {}
-              : {
-                  subagent: background.subagent,
-                  ...(background.subagent.task.title === null
-                    ? {}
-                    : { appName: background.subagent.task.title }),
-                }),
+            session,
+            ...(session?.name === undefined ? {} : { appName: session.name }),
             nativeItemId: nativeRequestId,
             nativeRequestId,
             requestKind,
@@ -15509,14 +15519,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (callbackOptions.signal.aborted)
             return { action: "cancel" } satisfies ElicitationResult;
           const acceptance = claudeMcpElicitationAcceptance(request);
-          const context = yield* Ref.get(activeTurn);
-          if (acceptance === undefined || context === null) {
+          const owner = yield* requestOwner(undefined);
+          if (acceptance === undefined || owner === undefined) {
             yield* Effect.logWarning(
               "Cancelled an MCP elicitation the approval card cannot answer.",
               {
                 serverName: request.serverName,
                 mode: request.mode,
-                activeTurn: context !== null,
+                activeTurn: owner !== undefined,
               },
             );
             // No card was shown, so the user made no choice. MCP reserves
@@ -15524,6 +15534,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // request was dismissed and may be asked another way.
             return { action: "cancel" } satisfies ElicitationResult;
           }
+          const { context, session } = owner;
           // T3's own tools leave what they ask with the thread's MCP session while they wait.
           // A request is T3's when it is one of those, whatever a server calls itself.
           const ownRequest =
@@ -15544,7 +15555,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           // The CLI waits on this answer, so a turn held for its prompt echo
           // must show its output now, as canUseTool does.
-          if (context.heldRootFrames.length > 0) {
+          if (session === undefined && context.heldRootFrames.length > 0) {
             yield* releaseHeldRootFrames(context);
           }
 
@@ -15553,6 +15564,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const nativeRequestId = `mcp-elicitation:${callbackOptions.requestId}`;
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
+            session,
             nativeItemId: nativeRequestId,
             nativeRequestId,
             requestKind: "mcp-elicitation",
@@ -15584,11 +15596,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 driver: CLAUDE_PROVIDER,
                 node: artifacts.node,
               }),
-              emitProviderEvent({
-                type: "runtime_request.updated",
-                driver: CLAUDE_PROVIDER,
-                runtimeRequest: artifacts.request,
-              }),
+              emitRuntimeRequest(artifacts, artifacts.request),
               emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
@@ -15613,27 +15621,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
           );
           if (resolved === "cancel" && callbackOptions.signal.aborted) {
-            const now = yield* DateTime.now;
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CLAUDE_PROVIDER,
-              node: { ...artifacts.node, status: "cancelled", completedAt: now },
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CLAUDE_PROVIDER,
-              turnItem: {
-                ...artifacts.turnItem,
-                status: "cancelled",
-                completedAt: now,
-                updatedAt: now,
-              },
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CLAUDE_PROVIDER,
-              runtimeRequest: { ...artifacts.request, status: "cancelled", resolvedAt: now },
-            });
+            yield* cancelWithdrawnRequest(artifacts);
           }
           // The person's answer in the app is what T3 Code's own request goes by, so it is
           // left with the request before the CLI carries a reply back.

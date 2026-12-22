@@ -2727,6 +2727,70 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         ],
       },
     },
+  ])("shows $card Claude asks in a turn T3 has no run for yet", ({ toolName, toolInput }) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
+      yield* h.startTurn("Start the build.");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+      const toolUseID = "toolu-wake-ask";
+      yield* h.claude.emitAll([
+        wakeNotification,
+        wakeTurnInit,
+        F.assistantToolUse({ id: toolUseID, name: toolName, input: toolInput }),
+      ]);
+      const answer = yield* h.claude
+        .requestToolPermission({ toolName, toolInput, toolUseID })
+        .pipe(Effect.forkScoped);
+      const request = yield* Effect.raceFirst(
+        h.harness.awaitRequest(),
+        Fiber.join(answer).pipe(Effect.map((refused) => assert.fail(JSON.stringify(refused)))),
+      );
+      assert.isNull(request.providerTurnId);
+
+      // The run opens while the user decides. It shows the call, and the request stays open.
+      yield* h.awaitContinuation(1);
+      const wake = yield* h.startWakeTurn(undefined, {
+        attemptId: RunAttemptId.make("attempt-wake"),
+      });
+      const call = yield* h.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.nativeItemRef?.nativeId === toolUseID && e.turnItem.runId !== null,
+      );
+      assert.equal(call.turnItem.runId, wake.runId);
+      yield* h.runtime.respondToRuntimeRequest({
+        requestId: request.id,
+        ...(toolName === "Bash"
+          ? { decision: "accept" as const }
+          : { answers: { "Where should this deploy?": "Staging" } }),
+      });
+      assert.equal((yield* Fiber.join(answer))?.behavior, "allow");
+      assert.lengthOf(
+        new Set(h.harness.eventsOf("runtime_request.updated").map((e) => e.runtimeRequest.id)),
+        1,
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { card: "an approval", toolName: "Bash", toolInput: { command: "echo probe" } },
+    {
+      card: "a question",
+      toolName: "AskUserQuestion",
+      toolInput: {
+        questions: [
+          {
+            header: "Target",
+            question: "Where should this deploy?",
+            options: [
+              { label: "Production", description: "Deploy to production." },
+              { label: "Staging", description: "Deploy to staging." },
+            ],
+            multiSelect: false,
+          },
+        ],
+      },
+    },
   ])("closes $card card when Claude withdraws its request", ({ toolName, toolInput }) =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
