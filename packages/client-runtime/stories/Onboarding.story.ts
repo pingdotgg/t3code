@@ -2,6 +2,7 @@ import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { presentConnectionState } from "../src/connection/presentation.ts";
 import * as ClientCapabilities from "../src/platform/capabilities.ts";
 
 import * as Story from "../testkit/story/Story.ts";
@@ -58,6 +59,44 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
     },
   );
 
+  const expectReplaced = (ref: ReturnType<typeof Story.Host.define>) =>
+    Story.do(`${ref.environmentId} is presented as replaced`, (state) =>
+      state
+        .currentState(ref.environmentId)
+        .pipe(
+          Effect.map((current) =>
+            expect(current && presentConnectionState(current)).toMatchObject({ replaced: true }),
+          ),
+        ),
+    );
+
+  it.effect(
+    "marks an environment replaced when its HTTPS address answers as another install while its tunnel is down",
+    () => {
+      const lost = Story.Host.define("env-lost-linked", {
+        label: "devbox",
+        httpBaseUrl: "https://devbox.example.test",
+      });
+      return Story.make({
+        name: "replaced-behind-dead-tunnel",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [lost],
+      })(
+        Story.Client.pair(lost),
+        Story.Relay.linkHost(lost),
+        Story.Client.registerRelay(lost),
+        Story.Client.awaitConnected(lost, { minGeneration: 1 }),
+        Auth.setIdentity(lost, "env-reinstalled-linked"),
+        Auth.setRelay(lost, { connectFault: { kind: "unavailable" } }),
+        Story.Host.dropSockets(lost),
+        Story.advance("30 seconds"),
+        Story.Client.awaitPhase(lost, "backoff", (current) => current.lastFailure !== null),
+        Connection.expectState(lost, { failure: { tag: "ConnectionTransientError" } }),
+        expectReplaced(lost),
+      );
+    },
+  );
+
   it.effect(
     "asks to replace a saved environment whose name and address a new install took, and removes it only on yes",
     () => {
@@ -92,6 +131,9 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
         Story.do("answer no", () => Effect.sync(() => void (answer = false))),
         ...reinstallAs(second, third),
         Connection.expectEntry(second, { present: true }),
+        // The kept entry was waiting out a backoff; pairing made it check its address at once.
+        Story.Client.awaitPhase(second, "blocked"),
+        expectReplaced(second),
         Story.do("asked each time", () =>
           Effect.sync(() => expect(asked).toEqual(["devbox", "devbox"])),
         ),

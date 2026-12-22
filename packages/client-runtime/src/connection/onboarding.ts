@@ -265,6 +265,9 @@ const offerReplacement = Effect.fn("clientRuntime.connection.onboarding.offerRep
     const replacedId = replaced.target.environmentId;
     // Connected over another route, so it is still there.
     if ((yield* registry.state(replacedId)).phase === "connected") return;
+    // Whatever the answer, the old entry checks its address now, not after its backoff, so a
+    // kept one is marked as replaced at once.
+    yield* registry.retryNow(replacedId);
     const confirm = yield* ClientCapabilities.ReplacedEnvironmentPrompt;
     if (yield* confirm(replaced.target.label)) yield* registry.remove(replacedId);
   },

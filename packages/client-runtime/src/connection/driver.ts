@@ -16,7 +16,7 @@ import type {
   ConnectionAttemptStage,
   PreparedConnection,
 } from "./model.ts";
-import { ConnectionTransientError } from "./model.ts";
+import { ConnectionBlockedError, ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
@@ -372,7 +372,12 @@ export const make = Effect.gen(function* () {
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
-  const checkDescriptor = (httpBaseUrl: string, environmentId: string, keepsItsHost: boolean) =>
+  const checkDescriptor = (
+    httpBaseUrl: string,
+    environmentId: string,
+    keepsItsHost: boolean,
+    onAnotherInstall?: () => void,
+  ) =>
     fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
       timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
@@ -385,20 +390,32 @@ export const make = Effect.gen(function* () {
       Effect.tap((descriptor) =>
         remote.rememberCheckedDescriptor(httpBaseUrl, descriptor, keepsItsHost),
       ),
-      Effect.map((descriptor): RouteCheck =>
-        Option.exists(descriptor, (value) => value.environmentId === environmentId)
-          ? "answered"
-          : "silent",
-      ),
+      Effect.map((descriptor): RouteCheck => {
+        if (Option.exists(descriptor, (value) => value.environmentId === environmentId)) {
+          return "answered";
+        }
+        // Only an address that cannot move to another machine says this one was replaced.
+        if (keepsItsHost && Option.isSome(descriptor)) onAnotherInstall?.();
+        return "silent";
+      }),
       // A cached descriptor would answer for a host that cannot be reached.
       Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
 
-  const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
+  const checkRoute = (
+    entry: ConnectionCatalogEntry,
+    route: ConnectionRoute,
+    onAnotherInstall?: () => void,
+  ) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
-    return checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)).pipe(
+    return checkDescriptor(
+      httpBaseUrl,
+      entry.target.environmentId,
+      routeKeepsItsHost(route),
+      onAnotherInstall,
+    ).pipe(
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
       }),
@@ -460,9 +477,12 @@ export const make = Effect.gen(function* () {
       "connection.route.count": connectionRoutes(entry).length,
     });
     yield* reportProgress({ stage: "preparing" });
+    // The attempt can end with another route's error, such as a dead tunnel's, which says
+    // nothing about the address that answered as another install.
+    let anotherInstall = false;
     return yield* connectOverRoutes(
       entry,
-      (route) => checkRoute(entry, route),
+      (route) => checkRoute(entry, route, () => void (anotherInstall = true)),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
         const prepared = yield* resolver.prepare(routeEntry(entry, route));
@@ -509,6 +529,14 @@ export const make = Effect.gen(function* () {
       }),
       routeOrder,
       options,
+    ).pipe(
+      Effect.mapError((error) =>
+        !anotherInstall || error.differentInstall === true
+          ? error
+          : error._tag === "ConnectionBlockedError"
+            ? new ConnectionBlockedError({ ...error, differentInstall: true })
+            : new ConnectionTransientError({ ...error, differentInstall: true }),
+      ),
     );
   });
 

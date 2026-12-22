@@ -29,7 +29,7 @@ export interface EnvironmentConnectionPresentation {
    * says where to approve it and shows the code, and is not a failure.
    */
   readonly awaitingApproval?: true;
-  /** Its saved address now runs another install; see `ConnectionBlockedError.differentInstall`. */
+  /** A saved address now runs another install; see `differentInstall` on the failure. */
   readonly replaced?: true;
 }
 
@@ -58,9 +58,7 @@ function failureError(
     error: failure?.message ?? null,
     ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
     traceId: failure?.traceId ?? null,
-    ...(failure?._tag === "ConnectionBlockedError" && failure.differentInstall === true
-      ? { replaced: true as const }
-      : {}),
+    ...(failure?.differentInstall === true ? { replaced: true as const } : {}),
   };
 }
 

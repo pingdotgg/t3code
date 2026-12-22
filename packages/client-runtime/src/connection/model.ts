@@ -108,6 +108,11 @@ const ConnectionFailureFields = {
   via: Schema.optionalKey(Schema.Literals(["relay", "direct"])),
   failureCause: Schema.optionalKey(ConnectionFailureCause),
   httpStatus: Schema.optionalKey(Schema.Number),
+  /**
+   * A saved address answered as another install during this attempt, so this environment is not
+   * there any more. Set whichever route's error the attempt ends with.
+   */
+  differentInstall: Schema.optionalKey(Schema.Literal(true)),
 };
 
 export class ConnectionTransientError extends Schema.TaggedError<ConnectionTransientError>()(
@@ -137,8 +142,6 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
     ...ConnectionFailureFields,
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
-    /** The saved address answered as another install, so this environment is not there any more. */
-    differentInstall: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {
   override get message(): string {
