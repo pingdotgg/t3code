@@ -567,7 +567,9 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
   dirty: false,
 });
 
-export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
+// Servers that ignore the delta must never overwrite its base.
+export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v2.json";
+export const LEGACY_ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
 const ANTIGRAVITY_CACHE_VERSION = 3 as const;
 
 type SerializedCandidate = readonly [
@@ -593,7 +595,56 @@ interface SerializedDatabaseEntry {
   readonly c?: readonly SerializedCandidate[];
 }
 
-export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): string {
+type Databases = ReadonlyMap<string, CachedDatabase>;
+
+const databaseWeight = (entry: CachedDatabase) => 1 + (entry.data?.candidates.length ?? 0);
+
+export function antigravityCacheBase(id: string, databases: Databases) {
+  // Scans replace entries. Keep their identities without pinning superseded candidates.
+  const entries = new WeakSet(databases.values());
+  const weights = new Map<string, number>();
+  let total = 0;
+  for (const [canonical, entry] of databases) {
+    const weight = databaseWeight(entry);
+    weights.set(canonical, weight);
+    total += weight;
+  }
+  return {
+    id,
+    changes(current: Databases) {
+      const changed = new Map<string, CachedDatabase>();
+      const removed: string[] = [];
+      let rows = 0;
+      for (const [canonical, entry] of current) {
+        if (entries.has(entry)) continue;
+        changed.set(canonical, entry);
+        rows += databaseWeight(entry);
+      }
+      for (const [canonical, weight] of weights) {
+        if (current.has(canonical)) continue;
+        removed.push(canonical);
+        rows += weight;
+      }
+      if (rows * 4 >= total || (changed.size + removed.length) * 4 >= weights.size)
+        return undefined;
+      return encodeChanges(id, changed, removed);
+    },
+  };
+}
+
+// A damaged JSON line must not hide another database's only surviving usage.
+function* encodeChanges(baseId: string, changed: Databases, removed: readonly string[]) {
+  for (const pair of changed) {
+    yield* encodeAntigravityUsageCache([pair], baseId);
+    yield "\n";
+  }
+  if (removed.length > 0 || changed.size === 0) yield JSON.stringify({ baseId, removed });
+}
+
+export function* encodeAntigravityUsageCache(
+  databases: Iterable<readonly [string, CachedDatabase]>,
+  baseId: string,
+): Iterable<string> {
   const strings: string[] = [];
   const indexes = new Map<string, number>();
   const intern = (value: string) => {
@@ -605,17 +656,13 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
     }
     return index;
   };
-  const databases: Record<string, SerializedDatabaseEntry> = {};
-  for (const [canonical, entry] of cache.databases) {
-    if (entry.data === null) {
-      databases[canonical] = { f: entry.fingerprint, n: true };
-      continue;
-    }
+  const serialize = (entry: CachedDatabase): SerializedDatabaseEntry => {
+    if (entry.data === null) return { f: entry.fingerprint, n: true };
     const models: Array<readonly [number, number | null]> = [];
     for (const [id, model] of entry.data.models) {
       models.push([id, model === null ? null : intern(model)]);
     }
-    databases[canonical] = {
+    return {
       f: entry.fingerprint,
       m: models,
       c: entry.data.candidates.map((candidate) => [
@@ -634,8 +681,15 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
         candidate.keys,
       ]),
     };
+  };
+  yield '{"databases":{';
+  let separator = "";
+  for (const [canonical, entry] of databases) {
+    yield `${separator}${JSON.stringify(canonical)}:${JSON.stringify(serialize(entry))}`;
+    separator = ",";
   }
-  return JSON.stringify({ version: ANTIGRAVITY_CACHE_VERSION, strings, databases });
+  const tail = JSON.stringify({ version: ANTIGRAVITY_CACHE_VERSION, baseId, strings });
+  yield `},${tail.slice(1)}`;
 }
 
 const isFiniteNumber = (value: unknown): value is number =>
