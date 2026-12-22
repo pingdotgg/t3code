@@ -89,14 +89,16 @@ const testHttpClient = HttpClient.make((request) =>
 );
 
 // Stands in for ssh starting the askpass helper with one of its prompts.
-const askpassPrompt = (url: string, token: unknown, prompt: string) =>
-  Effect.promise(() =>
+const askpassPrompt = (url: string, token: unknown, prompt: string, hint = "") =>
+  // Interrupting this ends the request, as ssh ends its helper.
+  Effect.promise((signal) =>
     // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- The tests replace HttpClient; this request has to reach the real loopback listener.
     fetch(url, {
       method: "POST",
       headers: { authorization: `Bearer ${String(token)}` },
-      body: JSON.stringify({ hint: "", prompt }),
-    }),
+      body: JSON.stringify({ hint, prompt }),
+      signal,
+    }).catch(() => undefined),
   );
 
 const hangingHttpClient = HttpClient.make(() => Effect.never);
@@ -814,18 +816,16 @@ describe("ssh tunnel scripts", () => {
   ])("$name", ({ stderr, expectedPrompts }) =>
     Effect.gen(function* () {
       const prompts: Array<string> = [];
-      const logins: Array<{ batchMode: string | undefined; live: boolean }> = [];
+      const logins: Array<string | undefined> = [];
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {
           const args = commandArgs(command);
           if (args.includes("-G")) return makeSuccessfulProcess("");
           const env = command._tag === "StandardCommand" ? (command.options.env ?? {}) : {};
           const url = env.T3_SSH_ASKPASS_URL;
-          logins.push({
-            batchMode: args.find((arg) => arg.startsWith("BatchMode=")),
-            live: url !== undefined,
-          });
-          if (typeof url !== "string") {
+          const batchMode = args.find((arg) => arg.startsWith("BatchMode="));
+          logins.push(batchMode);
+          if (typeof url !== "string" || batchMode === "BatchMode=yes") {
             return {
               ...makeSuccessfulProcess(""),
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
@@ -869,17 +869,14 @@ describe("ssh tunnel scripts", () => {
         assert.deepEqual(prompts, expectedPrompts);
         if (Result.isFailure(result)) {
           if (expectedPrompts.length === 0) {
-            assert.deepEqual(logins, [{ batchMode: "BatchMode=yes", live: false }]);
+            assert.deepEqual(logins, ["BatchMode=yes"]);
             assert.instanceOf(result.failure, SshCommandError);
             if (isSshCommandError(result.failure)) {
               assert.equal(result.failure.stderr, stderr);
             }
           } else {
-            // The first login stays a plain batch login; only its refusal starts the live helper.
-            assert.deepEqual(logins, [
-              { batchMode: "BatchMode=yes", live: false },
-              { batchMode: "BatchMode=no", live: true },
-            ]);
+            // ssh asks for secrets only once its batch login was refused.
+            assert.deepEqual(logins, ["BatchMode=yes", "BatchMode=no"]);
             assert.instanceOf(result.failure, SshPasswordPromptError);
           }
         }
@@ -887,87 +884,160 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
-  it.effect("reads the server log with the typed password when the tunnel never gets ready", () =>
+  it.effect("shows a security key touch notice on the first, batch login", () =>
     Effect.gen(function* () {
-      const tunnelSpawned = yield* Deferred.make<void>();
-      const prompts: Array<string> = [];
-      const cacheOnly: Array<{ batchMode: string | undefined; answer: unknown }> = [];
-      const passwordPrompt = "julius@devbox's password: ";
+      const noticeShown = yield* Deferred.make<SshAuth.SshPasswordRequest>();
+      const noticeDismissed = yield* Deferred.make<void>();
+      const logins: Array<string | undefined> = [];
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {
           const args = commandArgs(command);
           if (args.includes("-G")) return makeSuccessfulProcess("");
           const env = command._tag === "StandardCommand" ? (command.options.env ?? {}) : {};
-          const url = env.T3_SSH_ASKPASS_URL;
-          if (env.SSH_ASKPASS === undefined) {
-            return {
-              ...makeSuccessfulProcess(""),
-              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
-              stderr: Stream.make(
-                new TextEncoder().encode("julius@devbox: Permission denied (password).\r\n"),
-              ),
-            };
-          }
-          if (typeof url !== "string") {
-            cacheOnly.push({
-              batchMode: args.find((arg) => arg.startsWith("BatchMode=")),
-              answer:
-                env.T3_SSH_ASKPASS_PROMPT_0 === passwordPrompt ? env.T3_SSH_ASKPASS_ANSWER_0 : null,
-            });
-            return makeSuccessfulProcess("server exited\n");
-          }
-          if (env.T3_SSH_ASKPASS_PROMPT_0 !== passwordPrompt) {
-            yield* askpassPrompt(url, env.T3_SSH_ASKPASS_TOKEN, passwordPrompt);
-          }
-          if (!args.includes("-N")) return makeSuccessfulProcess('{"remotePort":3773}\n');
-          yield* Deferred.succeed(tunnelSpawned, undefined);
-          return makeRunningProcess(() => undefined);
+          logins.push(args.find((arg) => arg.startsWith("BatchMode=")));
+          // ssh waits for the touch before the server has refused anything, then ends the helper.
+          const helper = yield* Effect.forkChild(
+            askpassPrompt(
+              String(env.T3_SSH_ASKPASS_URL),
+              env.T3_SSH_ASKPASS_TOKEN,
+              "Confirm user presence for key ED25519-SK SHA256:abc",
+              "none",
+            ),
+          );
+          yield* Deferred.await(noticeShown);
+          yield* Fiber.interrupt(helper);
+          yield* Deferred.await(noticeDismissed);
+          return {
+            ...makeSuccessfulProcess(""),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+            stderr: Stream.make(new TextEncoder().encode("Connection closed by remote host\r\n")),
+          };
         }),
       );
       const layer = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Layer.succeed(HttpClient.HttpClient, hangingHttpClient),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
         Layer.succeed(NetService.NetService, testNetService),
         Layer.succeed(
           SshAuth.SshPasswordPrompt,
           SshAuth.SshPasswordPrompt.of({
             isAvailable: true,
             request: (request) =>
-              Effect.sync(() => {
-                prompts.push(request.prompt);
-                return "typed-password";
-              }),
+              Deferred.succeed(noticeShown, request).pipe(
+                Effect.andThen(Effect.never),
+                Effect.onInterrupt(() => Deferred.succeed(noticeDismissed, undefined)),
+              ),
           }),
         ),
         SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
       );
       yield* Effect.gen(function* () {
         const manager = yield* SshTunnel.SshEnvironmentManager;
-        const ensure = yield* Effect.forkChild(
-          Effect.result(
-            manager.ensureEnvironment({
-              alias: "devbox",
-              hostname: "devbox",
-              username: null,
-              port: null,
-            }),
-          ),
+        const result = yield* Effect.result(
+          manager.ensureEnvironment({
+            alias: "devbox",
+            hostname: "devbox",
+            username: null,
+            port: null,
+          }),
         );
-        yield* Deferred.await(tunnelSpawned);
-        // Just past the readiness budget, so the diagnostic's own timeout is not reached.
-        yield* TestClock.adjust(Duration.seconds(21));
-        const result = yield* Fiber.join(ensure);
         assert.isTrue(Result.isFailure(result));
-        if (Result.isFailure(result)) {
-          assert.instanceOf(result.failure, SshReadinessError);
-        }
-        // Asked once for the launch; the tunnel and the diagnostic replay the answer.
-        assert.deepEqual(prompts, ["julius@devbox's password:"]);
-        assert.deepEqual(cacheOnly, [{ batchMode: "BatchMode=no", answer: "typed-password" }]);
+        assert.deepEqual(logins, ["BatchMode=yes"]);
+        const notice = yield* Deferred.await(noticeShown);
+        assert.equal(notice.kind, "notice");
+        assert.equal(notice.prompt, "Confirm user presence for key ED25519-SK SHA256:abc");
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
+  );
+
+  // "codehost" has a word in it that marks a one-time prompt when the server writes it.
+  it.effect.each(["devbox", "codehost"])(
+    "reads the server log of %s with the typed password when the tunnel never gets ready",
+    (host) =>
+      Effect.gen(function* () {
+        const tunnelSpawned = yield* Deferred.make<void>();
+        const prompts: Array<string> = [];
+        const cacheOnly: Array<{ batchMode: string | undefined; answer: unknown }> = [];
+        const passwordPrompt = `julius@${host}'s password: `;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const args = commandArgs(command);
+            if (args.includes("-G")) return makeSuccessfulProcess("");
+            const env = command._tag === "StandardCommand" ? (command.options.env ?? {}) : {};
+            const url = env.T3_SSH_ASKPASS_URL;
+            if (args.includes("BatchMode=yes")) {
+              return {
+                ...makeSuccessfulProcess(""),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+                stderr: Stream.make(
+                  new TextEncoder().encode(`julius@${host}: Permission denied (password).\r\n`),
+                ),
+              };
+            }
+            if (typeof url !== "string") {
+              cacheOnly.push({
+                batchMode: args.find((arg) => arg.startsWith("BatchMode=")),
+                answer:
+                  env.T3_SSH_ASKPASS_PROMPT_0 === passwordPrompt
+                    ? env.T3_SSH_ASKPASS_ANSWER_0
+                    : null,
+              });
+              return makeSuccessfulProcess("server exited\n");
+            }
+            if (env.T3_SSH_ASKPASS_PROMPT_0 !== passwordPrompt) {
+              yield* askpassPrompt(url, env.T3_SSH_ASKPASS_TOKEN, passwordPrompt);
+            }
+            if (!args.includes("-N")) return makeSuccessfulProcess('{"remotePort":3773}\n');
+            yield* Deferred.succeed(tunnelSpawned, undefined);
+            return makeRunningProcess(() => undefined);
+          }),
+        );
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(HttpClient.HttpClient, hangingHttpClient),
+          Layer.succeed(NetService.NetService, testNetService),
+          Layer.succeed(
+            SshAuth.SshPasswordPrompt,
+            SshAuth.SshPasswordPrompt.of({
+              isAvailable: true,
+              request: (request) =>
+                Effect.sync(() => {
+                  prompts.push(request.prompt);
+                  return "typed-password";
+                }),
+            }),
+          ),
+          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+        );
+        yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          const ensure = yield* Effect.forkChild(
+            Effect.result(
+              manager.ensureEnvironment({
+                alias: host,
+                hostname: host,
+                username: null,
+                port: null,
+              }),
+            ),
+          );
+          yield* Deferred.await(tunnelSpawned);
+          // Just past the readiness budget, so the diagnostic's own timeout is not reached.
+          yield* TestClock.adjust(Duration.seconds(21));
+          const result = yield* Fiber.join(ensure);
+          assert.isTrue(Result.isFailure(result));
+          if (Result.isFailure(result)) {
+            assert.instanceOf(result.failure, SshReadinessError);
+          }
+          // Asked once for the launch; the tunnel and the diagnostic replay the answer.
+          assert.deepEqual(prompts, [passwordPrompt.trim()]);
+          assert.deepEqual(cacheOnly, [{ batchMode: "BatchMode=no", answer: "typed-password" }]);
+        }).pipe(Effect.provide(layer), Effect.scoped);
+      }),
   );
 
   it.effect.each(["local tunnel", "remote server"] as const)(

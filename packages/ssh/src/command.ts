@@ -15,8 +15,8 @@ import { buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
 import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
-// Time a person may take over a prompt or a key touch; sshd's default LoginGraceTime ends the
-// login after this long anyway.
+// Time a person may take to answer the prompts of an interactive login; sshd's default
+// LoginGraceTime ends the login after this long anyway.
 const SSH_LIVE_PROMPT_ALLOWANCE_MS = 120_000;
 const MAX_SSH_ERROR_OUTPUT_LENGTH = 4_000;
 
@@ -386,7 +386,9 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
   const output: SshCommandOutput = { stdout: "", stderr: "" };
   const timeoutMs =
     (input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS) +
-    (input.askpass?.endpoint === undefined ? 0 : SSH_LIVE_PROMPT_ALLOWANCE_MS);
+    (input.askpass?.endpoint !== undefined && input.batchMode === "no"
+      ? SSH_LIVE_PROMPT_ALLOWANCE_MS
+      : 0);
   return yield* Effect.scopedWith((commandScope) =>
     runSshCommandInScope(target, input, commandScope, output),
   ).pipe(

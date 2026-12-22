@@ -2166,23 +2166,33 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   });
 
   // ssh puts its own prompts and security key notices to the user through the live helper.
-  const runWithLiveSshAuth = Effect.fn("ssh/tunnel.runWithLiveSshAuth")(function* <T>(
+  const runInAskpassSession = Effect.fn("ssh/tunnel.runInAskpassSession")(function* <T>(
     input: SshAuthOperationInput<T>,
+    batchMode: "yes" | "no",
+    cached: ReadonlyMap<string, string>,
   ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const promptService = yield* SshAuth.SshPasswordPrompt;
-    const cached = authAnswers.get(input.key) ?? new Map<string, string>();
-    const result = yield* Effect.gen(function* () {
+    return yield* Effect.gen(function* () {
       const session = yield* liveAskpass.openSession({
         target: input.target,
         cached,
         prompt: promptService,
       });
       const value = yield* input
-        .operation({ batchMode: "no", askpass: session.askpass })
+        .operation({ batchMode, askpass: session.askpass })
         .pipe(Effect.raceFirst(session.cancelled));
-      authAnswers.set(input.key, session.askpass.cached);
+      if (batchMode === "no") {
+        authAnswers.set(input.key, session.askpass.cached);
+      }
       return value;
-    }).pipe(Effect.scoped, Effect.result);
+    }).pipe(Effect.scoped);
+  });
+
+  const runWithLiveSshAuth = Effect.fn("ssh/tunnel.runWithLiveSshAuth")(function* <T>(
+    input: SshAuthOperationInput<T>,
+  ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
+    const cached = authAnswers.get(input.key) ?? new Map<string, string>();
+    const result = yield* runInAskpassSession(input, "no", cached).pipe(Effect.result);
     if (Result.isSuccess(result)) {
       return result.success;
     }
@@ -2215,7 +2225,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     if (authAnswers.has(input.key)) {
       return yield* runWithLiveSshAuth(input);
     }
-    return yield* input.operation({ batchMode: "yes" }).pipe(
+    // In batch mode ssh asks for no secret, but it still waits for a security key held on disk
+    // to be touched, and says so only through the helper. So the first login has it too.
+    return yield* runInAskpassSession(input, "yes", new Map()).pipe(
       Effect.catchIf(
         (error) => SshAuth.isSshAuthFailure(error) && !SshAuth.isSshAgentSigningFailure(error),
         (error) =>

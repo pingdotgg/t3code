@@ -345,8 +345,14 @@ export function classifySshAskpassPrompt(input: {
   if (input.hint === "none") return "notice";
   // The app never answers host key questions; older ssh sends them without the confirm hint.
   if (/\(yes\/no(?:\/\[fingerprint\])?\)|please type 'yes'/iu.test(input.prompt)) return "reject";
-  return /(?:password|passphrase)[^:]*:\s*$/iu.test(input.prompt) &&
-    !/one[- ]?time|otp|verification|code|token|\bpin\b/iu.test(input.prompt)
+  // ssh's own password and passphrase prompts carry a user, host or key path, which say nothing
+  // about what is asked for.
+  if (/^[^\n]*@[^\n]*'s password:\s*$/u.test(input.prompt)) return "cacheable-secret";
+  if (/^Enter passphrase for key '[^\n]*':\s*$/u.test(input.prompt)) return "cacheable-secret";
+  // Anything else is the server's wording, after the "(user@host) " ssh may put in front of it.
+  const wording = input.prompt.replace(/^\([^)\n]*@[^)\n]*\)\s*/u, "");
+  return /(?:password|passphrase)[^:]*:\s*$/iu.test(wording) &&
+    !/one[- ]?time|otp|verification|code|token|\bpin\b/iu.test(wording)
     ? "cacheable-secret"
     : "one-time-secret";
 }

@@ -40,6 +40,14 @@ describe("ssh auth", () => {
     Effect.sync(() => {
       const kind = (prompt: string, hint = "") => classifySshAskpassPrompt({ hint, prompt });
       assert.equal(kind("julius@devbox's password: "), "cacheable-secret");
+      // Words in a user, host or key path say nothing about the prompt.
+      assert.equal(kind("coder@otp-token-host's password: "), "cacheable-secret");
+      assert.equal(
+        kind("Enter passphrase for key '/home/j/.ssh/gitlab_token': "),
+        "cacheable-secret",
+      );
+      assert.equal(kind("(coder@codehost) Password: "), "cacheable-secret");
+      assert.equal(kind("(coder@codehost) Verification code: "), "one-time-secret");
       assert.equal(
         kind("Enter passphrase for key '/home/julius/.ssh/id_ed25519_sk': "),
         "cacheable-secret",
