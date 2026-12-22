@@ -273,7 +273,7 @@ describe("thread execution presentation", () => {
     );
   });
 
-  it("offers to resume a run that failed on provider capacity so another model can take over", () => {
+  it("offers to resume a run that failed on provider capacity or a dropped connection", () => {
     const failed = {
       ...run("capacity", 1, "failed"),
       rootNodeId: NodeId.make("root"),
@@ -304,6 +304,20 @@ describe("thread execution presentation", () => {
     };
     const capacity = { ...v2Projection, runs: [failed], turnItems: [item] };
     expect(deriveResumableRunId(capacity, deriveThreadRuntime(capacity))).toBe(failed.id);
+    const rateLimited = {
+      ...capacity,
+      turnItems: [
+        {
+          ...item,
+          failure: {
+            ...item.failure,
+            message: "exceeded retry limit, last status: 429 Too Many Requests",
+            code: "responseStreamDisconnected",
+          },
+        },
+      ],
+    };
+    expect(deriveResumableRunId(rateLimited, deriveThreadRuntime(rateLimited))).toBe(failed.id);
     const other = {
       ...capacity,
       turnItems: [{ ...item, failure: { ...item.failure, code: "other" } }],
