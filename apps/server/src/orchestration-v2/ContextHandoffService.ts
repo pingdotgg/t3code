@@ -32,7 +32,11 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
-import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
+import type {
+  HandoffHistoryItem,
+  ProjectionStoreV2Shape,
+  ProviderSwitchHistoryItem,
+} from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -152,7 +156,7 @@ export function visibleConversationItems(
 
 type ForkHistoryStore = Pick<
   ProjectionStoreV2Shape,
-  "getThreadRecords" | "getForkSourceRunIds" | "getHandoffItems"
+  "getThreadRecords" | "getForkSourceRunIds" | "getBoundedHandoffItems"
 >;
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
 
@@ -175,17 +179,30 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
             }
           : run,
       );
-    const turnItems = yield* projectionStore.getHandoffItems(source.thread.id, [
+    const items = yield* projectionStore.getBoundedHandoffItems(source.thread.id, [
       ...throughRuns.map((run) => run.id),
       ...(source.thread.historyOrigin === "v1_import" ? [null] : []),
     ]);
-    const bounded = turnItemsSinceContextBoundary({ runs: throughRuns, turnItems });
+    const { boundary, turnItems } = turnItemsSinceContextBoundary({
+      runs: throughRuns,
+      turnItems: items.flatMap((item) => ("unread" in item ? [] : [item])),
+    });
+    const visible = new Set<HandoffHistoryItem>(
+      visibleConversationItems({ runs: throughRuns, attempts: source.attempts }, turnItems),
+    );
+    const clearedRunIds = new Set(
+      throughRuns.filter((run) => run.ordinal < boundary).map((run) => run.id),
+    );
     return {
-      items: visibleConversationItems(
-        { runs: throughRuns, attempts: source.attempts },
-        bounded.turnItems,
+      // Tool rows are hidden only with their run, and no run here is rolled back.
+      items: items.filter((item) =>
+        "unread" in item
+          ? item.runId === null
+            ? boundary === 0
+            : !clearedRunIds.has(item.runId)
+          : visible.has(item),
       ),
-      cleared: bounded.boundary > 0,
+      cleared: boundary > 0,
     };
   },
 );
@@ -194,7 +211,7 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
 export const readInheritedHandoffItems = Effect.fn(
   "orchestrationV2.contextHandoff.readInheritedHandoffItems",
 )(function* (projectionStore: ForkHistoryStore, thread: OrchestrationV2AppThread) {
-  const segments: Array<ReadonlyArray<OrchestrationV2TurnItem>> = [];
+  const segments: Array<ReadonlyArray<HandoffHistoryItem>> = [];
   const seen = new Set([thread.id]);
   let current = thread;
   while (current.forkedFrom?.type === "run" && !seen.has(current.forkedFrom.threadId)) {
@@ -643,13 +660,18 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ),
         );
       const runsById = new Map(input.runs?.map((run) => [run.id, run]));
+      const unread = input.items.filter((item) => "unread" in item);
+      // Items come oldest first, so the last one of a run sets how far its unread rows reach.
+      const omittedRuns = new Map(
+        unread.flatMap((item) => (item.runId === null ? [] : [[item.runId, item.ordinal]])),
+      );
       const coverage = handoffCoverage({
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
       });
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
-          if ("skipped" in item) return [];
+          if ("skipped" in item || "unread" in item) return [];
           const message = historicalMessage(limitCommandOutput(withContextSources(item)));
           if (message === null) return [];
           const run = item.runId === null ? undefined : runsById.get(item.runId);
@@ -667,6 +689,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ];
         }),
         coverage,
+        omittedItems: unread.length,
         budget: historyBudget,
       });
       observe?.("handoff", input.items, selected.messages);
@@ -687,6 +710,14 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coverage,
           omittedItems: selected.omittedItems,
           omittedItemIds: selected.omittedItemIds,
+          ...(omittedRuns.size === 0
+            ? {}
+            : {
+                omittedRuns: Array.from(omittedRuns, ([runId, throughOrdinal]) => ({
+                  runId,
+                  throughOrdinal,
+                })),
+              }),
         },
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,
