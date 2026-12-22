@@ -1,3 +1,4 @@
+import { PRODUCT_MOBILE_APP_IDS } from "@t3tools/shared/productIdentity";
 import { expect } from "e2e";
 
 import { MOBILE } from "../e2e.config.ts";
@@ -17,7 +18,7 @@ test(
       environmentId(`http://${MOBILE.host}:${MOBILE.serverPort}`),
     );
     await device.openLink(`t3code-dev://threads/${environment}/${threadId}/terminal`, {
-      app: "com.t3tools.t3code.dev",
+      app: PRODUCT_MOBILE_APP_IDS.development,
     });
     await device.alert("accept").catch(() => {});
 

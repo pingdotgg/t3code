@@ -8,6 +8,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeWS from "@effect/platform-node/NodeWS";
+import { PRODUCT_MOBILE_APP_IDS } from "@t3tools/shared/productIdentity";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -30,7 +31,7 @@ export class DeviceError extends Schema.TaggedError<DeviceError>()("DeviceError"
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-export const APP_ID = "com.t3tools.t3code.dev";
+export const APP_ID = PRODUCT_MOBILE_APP_IDS.development;
 export const SCHEME = "t3code-dev";
 
 export interface ProbeState {
