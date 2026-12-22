@@ -1,4 +1,10 @@
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  SourceControlProviderKind,
+  ThreadId,
+} from "@t3tools/contracts";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
@@ -150,10 +156,12 @@ vi.mock(import("../localApi"), async (original) => {
   };
 });
 const threadWorktrees = vi.hoisted(() => new Map<string, string>());
+const registeredProjects = vi.hoisted(() => ({ value: [] as unknown[] }));
 vi.mock(import("../state/entities"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    useProjects: (() => registeredProjects.value) as never,
     readThreadShell: ((ref: { threadId: string }) => {
       const worktreePath = threadWorktrees.get(ref.threadId);
       return worktreePath === undefined ? actual.readThreadShell(ref as never) : { worktreePath };
@@ -242,6 +250,7 @@ vi.mock(import("../speech/readAloud"), async () => {
 
 import ChatMarkdown from "./ChatMarkdown";
 import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
+import { pullRequestMarkdownExtensions } from "./pullRequest/pullRequestMarkdown.logic";
 import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
@@ -584,6 +593,7 @@ function setup() {
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
   threadWorktrees.clear();
+  registeredProjects.value = [];
   contextMenuChoice.value = null;
   workspaceSearch.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
@@ -2100,4 +2110,43 @@ it("follows a link to a heading in a separate reply in the same pop-out", async 
   doc.querySelector("a")!.click();
   expect(popoutScroll).toHaveBeenCalledOnce();
   expect(mainScroll).not.toHaveBeenCalled();
+});
+
+it("checks whether a bare #number is a pull request when only a sibling repository is a project", async () => {
+  setup();
+  const environmentId = EnvironmentId.make("host-linux");
+  const github = SourceControlProviderKind.make("github");
+  const url = "https://github.com/org/repo-a/pull/1";
+  const projectId = ProjectId.make("workbench");
+  registeredProjects.value = [
+    {
+      id: projectId,
+      environmentId,
+      repositoryIdentity: {
+        canonicalKey: "github.com/user/workbench",
+        provider: github,
+        displayName: "user/workbench",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "https://github.com/user/workbench",
+        },
+      },
+    },
+  ];
+  await using screen = await renderText("Follows #123", {
+    environmentId,
+    extensions: pullRequestMarkdownExtensions({ provider: github, url }),
+  });
+  // Keeps the test page from following the link; React's handlers run before this.
+  const stopNavigation = (event: Event) => event.preventDefault();
+  window.addEventListener("click", stopNavigation);
+  onTestFinished(() => window.removeEventListener("click", stopNavigation));
+
+  await userEvent.click(screen.getByRole("link", { name: "#123" }));
+
+  expect(workspaceSearch).toHaveBeenCalledWith({
+    environmentId,
+    input: { projectId, host: "github.com", repository: "org/repo-a", number: 123 },
+  });
 });
