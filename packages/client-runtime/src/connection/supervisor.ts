@@ -1422,6 +1422,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ]);
         if (probeEvent._tag === "ReplacementDue") {
           replacementDue = undefined;
+          // A better route connected meanwhile and takes over instead.
+          if (replacement !== undefined) continue;
           yield* Ref.set(replacementSynchronizedRoutes, 0);
           replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
           continue;

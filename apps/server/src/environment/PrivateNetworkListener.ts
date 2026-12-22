@@ -39,43 +39,45 @@ export const make = Effect.fn("PrivateNetworkListener.make")(function* (server: 
         socket.once("close", () => sockets.delete(socket));
         server.emit("connection", socket);
       });
-      listener.on("error", (cause) => {
-        open.delete(address);
-        resume(Effect.fail(cause));
-      });
+      // A failed accept, such as EMFILE, also lands here and leaves the listener working.
+      listener.on("error", (cause) => resume(Effect.fail(cause)));
       listener.listen(port, address, () => resume(Effect.succeed({ listener, sockets })));
-      return Effect.sync(() => listener.close());
     });
 
   const listen: PrivateNetworkListener["Service"]["listen"] = Effect.fn(
     "PrivateNetworkListener.listen",
-  )(function* (addresses) {
-    const bound = server.address();
-    if (typeof bound !== "object" || bound === null) return new Set<string>();
-    for (const [address, { listener, sockets }] of open) {
-      if (addresses.includes(address)) continue;
-      open.delete(address);
-      listener.close();
-      for (const socket of sockets) socket.destroy();
-    }
-    for (const address of addresses) {
-      if (open.has(address)) continue;
-      yield* openOn(address, bound.port).pipe(
-        Effect.tap((opened) =>
-          Effect.sync(() => {
-            open.set(address, opened);
-            failed.delete(address);
+  )(
+    function* (addresses) {
+      const bound = server.address();
+      if (typeof bound !== "object" || bound === null) return new Set<string>();
+      for (const [address, { listener, sockets }] of open) {
+        if (addresses.includes(address)) continue;
+        open.delete(address);
+        listener.close();
+        for (const socket of sockets) socket.destroy();
+      }
+      for (const address of addresses) {
+        if (open.has(address)) continue;
+        yield* openOn(address, bound.port).pipe(
+          Effect.tap((opened) =>
+            Effect.sync(() => {
+              open.set(address, opened);
+              failed.delete(address);
+            }),
+          ),
+          Effect.catch((cause) => {
+            if (failed.has(address)) return Effect.void;
+            failed.add(address);
+            return Effect.logWarning("Could not listen for direct connections", { address, cause });
           }),
-        ),
-        Effect.catch((cause) => {
-          if (failed.has(address)) return Effect.void;
-          failed.add(address);
-          return Effect.logWarning("Could not listen for direct connections", { address, cause });
-        }),
-      );
-    }
-    return new Set(open.keys());
-  }, lock.withPermits(1));
+        );
+      }
+      return new Set(open.keys());
+    },
+    // Callers race this against other discovery, and a loser must not strand a bound listener.
+    Effect.uninterruptible,
+    lock.withPermits(1),
+  );
 
   // Handed-off sockets belong to `server`, which ends them in its own shutdown.
   yield* Effect.addFinalizer(() =>

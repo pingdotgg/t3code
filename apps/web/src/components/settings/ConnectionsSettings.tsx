@@ -1236,7 +1236,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             }
           />
         ) : desktopServerExposureState ? (
-          gt`Only this machine and your T3 Connect devices can connect.`
+          gt`Only this machine can connect, plus your own devices when T3 Connect is on.`
         ) : (
           gt`Loading…`
         )
