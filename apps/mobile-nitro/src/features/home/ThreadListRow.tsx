@@ -65,6 +65,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
+import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
@@ -1247,10 +1248,13 @@ function ThreadGroupRail(props: {
 export interface ThreadRowData {
   readonly item: ThreadListThreadRow;
   readonly context: ThreadRowContext;
+  /** The thread jump shortcut, while its modifier is held. */
+  readonly jumpHint?: string | undefined;
 }
 
 export function threadRowsEqual(left: ThreadRowData, right: ThreadRowData): boolean {
   return (
+    left.jumpHint === right.jumpHint &&
     threadListRowsAreEqual(left.item, right.item) &&
     threadRowContextsEqual(left.context, right.context)
   );
@@ -1874,6 +1878,7 @@ function ThreadListRowView(props: ThreadRowData) {
       !sidebarPane ? (
         <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
       ) : null}
+      {props.jumpHint ? <ThreadJumpHintBadge label={props.jumpHint} /> : null}
     </>
   );
   if (selectionMode) {
