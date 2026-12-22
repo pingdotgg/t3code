@@ -4,6 +4,7 @@ import {
   swarmLinks,
   swarmLook,
   swarmMapLayout,
+  swarmMember,
 } from "@t3tools/client-runtime/swarm";
 import type { ScopedThreadRef, SwarmDetails, SwarmMessage } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
@@ -151,7 +152,7 @@ export function SwarmMap({
         )}
         {members.map((name) => {
           const place = places.get(name)!;
-          const peer = details.peers.find((candidate) => candidate.name === name);
+          const member = swarmMember(details, threadRef.environmentId, name);
           const body = (
             <>
               {name === SWARM_USER ? (
@@ -168,11 +169,11 @@ export function SwarmMap({
           );
           const className = "absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center";
           const style = { left: percent(place.x), top: percent(place.y) };
-          return peer ? (
+          return member ? (
             <SwarmAgentTrigger
               key={name}
               panelRef={threadRef}
-              peer={peer}
+              peer={member}
               className={cn(className, "rounded-md")}
               style={style}
               onPointerEnter={() => onHighlight(name)}

@@ -1,4 +1,5 @@
 import type {
+  EnvironmentId,
   OrchestrationV2ThreadShell,
   SwarmDetails,
   SwarmMessage,
@@ -65,6 +66,17 @@ export function swarmAgentState(
   if (peer.state === "working") return "working";
   if (peer.state === "error") return "failed";
   return swarm.status === "settled" ? "finished" : "waiting";
+}
+
+/** Whose thread a name stands for; null for the person using the app and for names no one has. */
+export function swarmMember(
+  details: Pick<SwarmDetails, "swarm" | "peers">,
+  environmentId: EnvironmentId,
+  name: string,
+): Pick<SwarmPeer, "name" | "environmentId" | "threadId"> | null {
+  return name === SWARM_COORDINATOR
+    ? { name, environmentId, threadId: details.swarm.coordinatorThreadId }
+    : (details.peers.find((peer) => peer.name === name) ?? null);
 }
 
 /** Who a message reached, by name; its author is never among them. */
@@ -243,15 +255,26 @@ export function swarmMapLayout(
   return places;
 }
 
+const MENTION = /(?<![a-z0-9_@-])@([a-z0-9_-]{1,24})(?![a-z0-9_-])/gi;
+
+/** Every `@name` in `text`, whether or not someone has that name. */
+export function swarmMentions(text: string): ReadonlyArray<{
+  readonly name: string;
+  readonly index: number;
+  readonly text: string;
+}> {
+  return Array.from(text.matchAll(MENTION), (match) => ({
+    name: match[1]!.toLowerCase(),
+    index: match.index,
+    text: match[0],
+  }));
+}
+
 /** The members a draft names with `@`, among `members`. */
 export function swarmDraftMentions(
   text: string,
   members: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
-  const named = new Set(
-    Array.from(text.matchAll(/(?<![a-z0-9_@-])@([a-z0-9_-]{1,24})(?![a-z0-9_-])/gi), (match) =>
-      match[1]!.toLowerCase(),
-    ),
-  );
+  const named = new Set(swarmMentions(text).map((mention) => mention.name));
   return named.has(SWARM_EVERYONE) ? members : members.filter((name) => named.has(name));
 }

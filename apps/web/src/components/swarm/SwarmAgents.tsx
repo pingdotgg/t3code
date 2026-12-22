@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   SWARM_COORDINATOR,
@@ -11,20 +10,20 @@ import {
 import type { ScopedThreadRef, SwarmDetails, SwarmMessage, SwarmPeer } from "@t3tools/contracts";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import * as DateTime from "effect/DateTime";
-import { T, useGT, useLocale, useMessages, Var } from "gt-react";
+import { T, useGT, useLocale, Var } from "gt-react";
 import { ChevronDownIcon, SquareIcon } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
-import { providersIgnoringCheckedAtAtom } from "~/state/server";
 import { environmentThreadShells } from "~/state/threads";
-import ChatMarkdown from "../ChatMarkdown";
 import { AgentElapsed } from "../chat/AgentElapsed";
 import { Button } from "../ui/button";
 import { SwarmAgentStateLabel, isResting } from "./SwarmAgentState";
 import { SwarmAgentTrigger } from "./SwarmAgentTrigger";
 import { SwarmAvatar } from "./SwarmAvatar";
+import { SwarmMarkdown } from "./SwarmText";
+import { useSwarmModel } from "./useSwarmModel";
 
 const selectLatestReply = (shell: EnvironmentThreadShell | null) => {
   const message = shell?.source.latestVisibleMessage;
@@ -81,17 +80,6 @@ function AgentRow({
   );
 }
 
-function useModelLabel(peer: Pick<SwarmPeer, "environmentId" | "providerInstanceId" | "model">) {
-  const m = useMessages();
-  const provider = useAtomValue(providersIgnoringCheckedAtAtom(peer.environmentId), (providers) =>
-    providers?.find((entry) => entry.instanceId === peer.providerInstanceId),
-  );
-  return {
-    model: resolveSubagentMetadata({ model: peer.model, provider }, m).modelLabel,
-    account: provider?.displayName ?? peer.providerInstanceId,
-  };
-}
-
 function CoordinatorRow({
   threadRef,
   lastMessage,
@@ -102,23 +90,25 @@ function CoordinatorRow({
   const gt = useGT();
   const shell = useQuietThreadShell(threadRef);
   const working = shell?.source.activityRunStatus != null;
-  const { model } = useModelLabel({
-    environmentId: threadRef.environmentId,
-    providerInstanceId: shell?.modelSelection.instanceId ?? ("" as SwarmPeer["providerInstanceId"]),
-    model: shell?.modelSelection.model ?? "",
-  });
+  const label = useSwarmModel(threadRef, undefined);
   return (
-    <li className={cn(ROW_CLASS, "pr-10")}>
-      <AgentRow
-        avatar={
-          <SwarmAvatar look={swarmLook([], SWARM_COORDINATOR)} size="medium" asleep={!working} />
-        }
-        name={SWARM_COORDINATOR}
-        model={shell === null ? null : model}
-        state={<SwarmAgentStateLabel state={working ? "working" : "waiting"} />}
-        job={gt`Leads the others from this chat`}
-        line={lastMessage ? swarmSnippet(lastMessage.text) : null}
-      />
+    <li className="flex hover:bg-accent/60">
+      <SwarmAgentTrigger
+        panelRef={threadRef}
+        peer={{ name: SWARM_COORDINATOR, ...threadRef }}
+        className={cn(ROW_CLASS, "pr-10")}
+      >
+        <AgentRow
+          avatar={
+            <SwarmAvatar look={swarmLook([], SWARM_COORDINATOR)} size="medium" asleep={!working} />
+          }
+          name={SWARM_COORDINATOR}
+          model={label?.model ?? null}
+          state={<SwarmAgentStateLabel state={working ? "working" : "waiting"} />}
+          job={gt`Leads the others from this chat`}
+          line={lastMessage ? swarmSnippet(lastMessage.text) : null}
+        />
+      </SwarmAgentTrigger>
     </li>
   );
 }
@@ -126,12 +116,14 @@ function CoordinatorRow({
 function PeerDetails({
   peer,
   account,
+  details,
   threadRef,
   stop,
   stopDisabled,
 }: {
   peer: SwarmPeer;
   account: string;
+  details: SwarmDetails;
   threadRef: ScopedThreadRef;
   stop: (() => void) | null;
   stopDisabled: boolean;
@@ -170,14 +162,7 @@ function PeerDetails({
   return (
     <div className="pr-3 pb-3 pl-15 text-sm">
       <div className="max-h-60 overflow-y-auto select-text">
-        <ChatMarkdown
-          text={peer.brief}
-          cwd={peer.worktreePath ?? undefined}
-          environmentId={peer.environmentId}
-          threadRef={threadRef}
-          headingLevelOffset={3}
-          lineBreaks
-        />
+        <SwarmMarkdown text={peer.brief} author={peer} details={details} threadRef={threadRef} />
       </div>
       <dl className="mt-3 grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 wrap-anywhere">
         {facts.map(([label, value]) => (
@@ -223,7 +208,7 @@ function PeerRow({
   const gt = useGT();
   const detailsId = useId();
   const [expanded, setExpanded] = useState(false);
-  const { model, account } = useModelLabel(peer);
+  const label = useSwarmModel(peer, peer);
   const shell = useQuietThreadShell(peer);
   const latestReply = useAtomValue(
     environmentThreadShells.threadShellAtom(peer),
@@ -250,7 +235,7 @@ function PeerRow({
               />
             }
             name={name}
-            model={model}
+            model={label?.model ?? null}
             state={<SwarmAgentStateLabel state={state} />}
             time={
               state === "working" && startedAt ? (
@@ -292,7 +277,8 @@ function PeerRow({
         {expanded ? (
           <PeerDetails
             peer={peer}
-            account={account}
+            account={label?.account ?? peer.providerInstanceId}
+            details={details}
             threadRef={threadRef}
             stop={stop !== null && peer.state !== "killed" ? () => stop(name) : null}
             stopDisabled={stopDisabled}

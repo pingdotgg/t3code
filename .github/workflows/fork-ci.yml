@@ -105,6 +105,8 @@ jobs:
         apps/web/src/components/swarm/SwarmMessages.tsx
         apps/web/src/components/swarm/SwarmPanel.tsx
         apps/web/src/components/swarm/swarmSprites.ts
+        apps/web/src/components/swarm/SwarmText.tsx
+        apps/web/src/components/swarm/useSwarmModel.ts
         apps/web/src/components/swarm/useSwarmMessages.ts
         apps/web/src/routeTree.gen.ts
         apps/web/src/state/swarmAgents.ts

@@ -53,6 +53,8 @@ export interface MarkdownExtensions {
     readonly repositoryUrl: string;
     readonly autolinks: ((text: string) => ReadonlyArray<ReferenceAutolink>) | null;
   };
+  /** Links what it finds in prose outside code and links, such as the `@names` of a swarm. */
+  readonly autolinks?: (text: string) => ReadonlyArray<ReferenceAutolink>;
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
   /**
@@ -862,7 +864,7 @@ const link = (href: string, label: string, properties: Element["properties"] = {
   children: [{ type: "text", value: label }],
 });
 
-/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
+/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then the message's autolinks. */
 function linkText(value: string, walk: Walk): ElementContent[] | null {
   let parts: ElementContent[] = [];
   let offset = 0;
@@ -878,7 +880,8 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
     offset = index + path.length;
   }
   if (offset < value.length) parts.push({ type: "text", value: value.slice(offset) });
-  const autolinks = walk.options.extensions.changeRequest?.autolinks;
+  const { extensions } = walk.options;
+  const autolinks = extensions.changeRequest?.autolinks ?? extensions.autolinks;
   if (autolinks) {
     parts = parts.flatMap((part) => {
       if (part.type !== "text") return [part];

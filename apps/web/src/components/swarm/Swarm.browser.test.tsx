@@ -19,6 +19,11 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession } from "~/state/session";
 import { act, render } from "../../../test/render";
@@ -71,7 +76,7 @@ function setup({
     spawnedBy: "coordinator",
     providerInstanceId: ProviderInstanceId.make("codex"),
     model: "gpt-5.5",
-    options: [],
+    options: [{ id: "reasoningEffort", value: "high" }],
     environmentId,
     workspaceMode: "worktree",
     worktreePath: `/work/${name}`,
@@ -200,6 +205,7 @@ function setup({
         </div>
       </RegistryContext.Provider>
     ),
+    panelRef: { environmentId, threadId: coordinatorThreadId },
     allowed,
     append,
     control,
@@ -266,6 +272,47 @@ it("sends to everyone at once, and keeps a failed draft with the agents picked f
   await capture("messages");
   await screen.rerender(fixture.panel(1400));
   await capture("wide");
+});
+
+it("shows what each author runs and opens an agent's chat from its mention", async () => {
+  const report = "@coordinator The detour works. @review can check it, not `@map` or @nobody.";
+  using fixture = setup({
+    initial: [
+      { ...message(1, "routing", report), wake: ["coordinator", "review"] },
+      message(2, "routing", `${report}\n\n${"The crossing holds. ".repeat(30)}`),
+    ],
+  });
+  await using screen = await render(fixture.panel());
+  await screen.getByRole("button", { name: /^Messages/ }).click();
+  const rows = screen.getByRole("list", { name: "Messages" }).getByRole("listitem");
+  await expect.element(rows.nth(0).getByText("GPT-5.5 high")).toBeVisible();
+  await capture("mentions");
+  const mentionsIn = (row: number) =>
+    rows
+      .nth(row)
+      .getByRole("button")
+      .elements()
+      .map((button) => button.textContent)
+      .filter((text) => text?.startsWith("@"));
+  expect(mentionsIn(0)).toEqual(["@coordinator", "@review"]);
+  // The second message is long, so it opens shortened, as plain text.
+  expect(mentionsIn(1)).toEqual(["@coordinator", "@review", "@map"]);
+  await rows.nth(1).getByRole("button", { name: "Read all" }).click();
+  await vi.waitFor(() => expect(mentionsIn(1)).toEqual(["@coordinator", "@review"]));
+
+  await rows.nth(0).getByText("@review").click();
+  const { panelRef } = fixture;
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelRef),
+  ).toMatchObject({
+    kind: "thread",
+    threadId: "thread-review",
+  });
+  useRightPanelStore.getState().setMaximized(panelRef, true);
+  await rows.nth(0).getByText("@coordinator").click();
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panelRef).maximized,
+  ).not.toBe(true);
 });
 
 it("stops only the named agent and ends over unfinished work only when told to", async () => {

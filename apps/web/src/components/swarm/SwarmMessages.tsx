@@ -4,6 +4,7 @@ import {
   swarmEvent,
   swarmFailure,
   swarmLook,
+  swarmMember,
   swarmMessagePreview,
   swarmRecipients,
 } from "@t3tools/client-runtime/swarm";
@@ -12,22 +13,23 @@ import type {
   ScopedThreadRef,
   SwarmDetails,
   SwarmMessage,
+  SwarmPeer,
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
-import { T, useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { GitCommitHorizontalIcon, UserIcon } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { formatFullTimestamp, formatShortTimestamp } from "~/timestampFormat";
-import ChatMarkdown from "../ChatMarkdown";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Button, InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SwarmAgentTrigger } from "./SwarmAgentTrigger";
 import { SwarmAvatar } from "./SwarmAvatar";
 import { SwarmImage } from "./SwarmImage";
+import { SwarmMarkdown, SwarmMemberLink, SwarmPlainText } from "./SwarmText";
+import { joinedWith, useModelLabel, useSwarmModel } from "./useSwarmModel";
 import type { SwarmHistory } from "./useSwarmMessages";
 
 function MessageTime({ createdAt }: { createdAt: string }) {
@@ -47,13 +49,27 @@ function MessageTime({ createdAt }: { createdAt: string }) {
   );
 }
 
-function EventRow({ message }: { message: SwarmMessage }) {
+function EventRow({
+  message,
+  details,
+  threadRef,
+}: {
+  message: SwarmMessage;
+  details: SwarmDetails;
+  threadRef: ScopedThreadRef;
+}) {
   const gt = useGT();
   const event = swarmEvent(message);
+  const joined =
+    event.type === "joined" ? details.peers.find((peer) => peer.name === event.name) : undefined;
+  const joinedModel = useModelLabel(
+    joined?.environmentId ?? threadRef.environmentId,
+    joined ? joinedWith(joined) : null,
+  );
   const text = () => {
     switch (event.type) {
       case "joined":
-        return gt`${{ name: event.name }} joined, running ${{ model: formatModelSlugName(event.model) }}`;
+        return gt`${{ name: event.name }} joined, running ${{ model: joinedModel?.model ?? formatModelSlugName(event.model) }}`;
       case "stopped":
         return gt`${{ name: event.name }} was stopped`;
       case "ended":
@@ -124,6 +140,11 @@ function Attachments({
   );
 }
 
+function AuthorModel({ member, peer }: { member: ScopedThreadRef; peer: SwarmPeer | undefined }) {
+  const label = useSwarmModel(member, peer);
+  return label && <span className="text-xs text-secondary-label">{label.model}</span>;
+}
+
 function MessageRow({
   message,
   details,
@@ -138,10 +159,17 @@ function MessageRow({
   const failure = message.kind === "error" ? swarmFailure(message) : null;
   const author = failure?.name ?? message.author;
   const peer = details.peers.find((candidate) => candidate.name === author);
+  const member = swarmMember(details, threadRef.environmentId, author);
   const recipients = swarmRecipients(message);
-  const names = recipients
-    .map((name) => (name === SWARM_USER ? gt({ context: "message recipient" })`you` : name))
-    .join(", ");
+  const scope = { details, threadRef };
+  const recipientLinks = recipients.map((name, index) => (
+    <Fragment key={name}>
+      {index === 0 ? null : ", "}
+      <SwarmMemberLink {...scope} name={name}>
+        {name === SWARM_USER ? gt({ context: "message recipient" })`you` : name}
+      </SwarmMemberLink>
+    </Fragment>
+  ));
   const text = failure?.error ?? message.text;
   const preview = swarmMessagePreview(text);
   return (
@@ -152,49 +180,37 @@ function MessageRow({
         <SwarmAvatar look={swarmLook(details.peers, author)} size="small" />
       )}
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-baseline gap-1.5">
-          {author === SWARM_USER ? (
-            <span className="shrink-0 font-medium">
-              <T>You</T>
-            </span>
-          ) : peer ? (
-            <SwarmAgentTrigger
-              panelRef={threadRef}
-              peer={peer}
-              className="shrink-0 rounded-sm font-medium hover:underline"
-            >
-              {author}
-            </SwarmAgentTrigger>
-          ) : (
-            <span className="shrink-0 font-medium">{author}</span>
-          )}
-          {failure !== null ? (
-            <span className="shrink-0 text-destructive-foreground">
-              {gt({ context: "agent status" })`Failed`}
-            </span>
-          ) : recipients.length === 0 ? null : (
-            <span className="min-w-0 truncate text-secondary-label">
-              {reachesEveryone(message, recipients, details.peers)
-                ? gt`to everyone`
-                : gt`to ${{ names }}`}
-            </span>
-          )}
+        <div className="flex items-baseline gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5">
+            <SwarmMemberLink {...scope} name={author} className="font-medium">
+              {author === SWARM_USER ? <T>You</T> : author}
+            </SwarmMemberLink>
+            {member && <AuthorModel member={member} peer={peer} />}
+            {failure !== null ? (
+              <span className="text-destructive-foreground">
+                {gt({ context: "agent status" })`Failed`}
+              </span>
+            ) : recipients.length === 0 ? null : (
+              <span className="min-w-0 text-secondary-label">
+                {reachesEveryone(message, recipients, details.peers) ? (
+                  gt`to everyone`
+                ) : (
+                  <T>
+                    to <Var>{recipientLinks}</Var>
+                  </T>
+                )}
+              </span>
+            )}
+          </div>
           <MessageTime createdAt={message.createdAt} />
         </div>
         {failure !== null && (preview === null || expanded) ? (
           <p className="mt-0.5 leading-relaxed whitespace-pre-line text-destructive-foreground wrap-anywhere select-text">
-            {text}
+            <SwarmPlainText {...scope} text={text} />
           </p>
         ) : preview === null || expanded ? (
           <div className="mt-0.5 select-text">
-            <ChatMarkdown
-              text={text}
-              cwd={peer?.worktreePath ?? undefined}
-              environmentId={peer?.environmentId ?? threadRef.environmentId}
-              threadRef={threadRef}
-              headingLevelOffset={3}
-              lineBreaks
-            />
+            <SwarmMarkdown {...scope} text={text} author={peer} />
           </div>
         ) : (
           <p
@@ -203,7 +219,7 @@ function MessageRow({
               failure !== null && "text-destructive-foreground",
             )}
           >
-            {preview}
+            <SwarmPlainText {...scope} text={preview} />
           </p>
         )}
         {preview === null ? null : (
@@ -254,7 +270,12 @@ export function SwarmMessages({
         >
           {history.messages.map((message) =>
             message.kind === "system" ? (
-              <EventRow key={message.id} message={message} />
+              <EventRow
+                key={message.id}
+                message={message}
+                details={details}
+                threadRef={threadRef}
+              />
             ) : (
               <MessageRow
                 key={message.id}

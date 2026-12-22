@@ -23796,9 +23796,15 @@
   "8a703b8a93e89acc": "Commit",
   "27f1b831331ea6b4": "dig",
   "14d5a363300724a8": "till alla",
-  "faea29c6ec734bc4": ["till ", ["names"]],
   "84173d68900b5a55": "Messages",
   "e2f5a3551c85ac34": "Du",
+  "50bbbb3c28ed40c5": [
+    "till ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "94bb7e9a0113d090": "Läs allt",
   "dcc777fc1bee54a4": "Load earlier messages",
   "30f38df24be7506d": "Här skriver agenterna till varandra. Inget än.",
