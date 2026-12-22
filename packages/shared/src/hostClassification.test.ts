@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isPublicFaviconHost } from "./hostClassification.ts";
+import { isPrivateNetworkHost, isPublicFaviconHost } from "./hostClassification.ts";
 
 describe("isPublicFaviconHost", () => {
   it("treats public hosts as public", () => {
@@ -57,5 +57,13 @@ describe("isPublicFaviconHost", () => {
     ]) {
       expect(isPublicFaviconHost(host), host).toBe(false);
     }
+  });
+});
+
+describe("isPrivateNetworkHost", () => {
+  it("treats .lan hosts as private without matching non-.lan domains", () => {
+    expect(isPrivateNetworkHost("nas.lan.")).toBe(true);
+    expect(isPrivateNetworkHost("foo.wlan")).toBe(false);
+    expect(isPrivateNetworkHost("lan.example.com")).toBe(false);
   });
 });

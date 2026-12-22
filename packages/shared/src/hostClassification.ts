@@ -105,6 +105,7 @@ export const isPrivateNetworkHost = (host: string): boolean => {
     isLocalLoopbackHost(normalized) ||
     normalized.endsWith(".localhost") ||
     normalized.endsWith(".local") ||
+    normalized.endsWith(".lan") ||
     normalized === "home.arpa" ||
     normalized.endsWith(".home.arpa") ||
     (!normalized.includes(".") && !normalized.includes(":"))
