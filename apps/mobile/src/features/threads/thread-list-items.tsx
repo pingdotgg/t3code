@@ -173,6 +173,7 @@ import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
   resolveSidebarRowLines,
   type SidebarRowLayout,
+  threadRowBranchLabel,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
 
@@ -2331,7 +2332,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ),
     project: props.project,
     projectIconFallbacks,
-    branch: thread.branch,
+    branch: threadRowBranchLabel(thread),
     isWorktree: Boolean(thread.worktreePath?.trim()),
     issues: thread.issues,
     issueAction:

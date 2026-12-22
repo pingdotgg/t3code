@@ -9,6 +9,7 @@ import {
   type SidebarRowLine,
   type StoredSidebarRowLayout,
 } from "@t3tools/shared/sidebarRowLayout";
+import { fileBasename } from "@t3tools/shared/path";
 import type { ServerSettings } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 
@@ -261,6 +262,16 @@ export function withoutSidebarRowItem(
   id: SidebarRowItemId,
 ): SidebarRowLayout {
   return moveSidebarRowToken(layout, id, "hidden", Number.POSITIVE_INFINITY);
+}
+
+/** What the branch item says. A worktree on a detached HEAD has no branch, so its folder names it. */
+export function threadRowBranchLabel(thread: {
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+}): string | null {
+  if (thread.branch) return thread.branch;
+  const worktreePath = thread.worktreePath?.trim();
+  return worktreePath ? fileBasename(worktreePath) : null;
 }
 
 export type SidebarRowVisibleLine = Exclude<SidebarRowLine, "hidden">;

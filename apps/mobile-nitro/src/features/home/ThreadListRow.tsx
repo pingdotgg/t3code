@@ -48,6 +48,7 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   isDefaultSidebarRowLayout,
   MOBILE_DEFAULT_STORED_LAYOUT,
+  threadRowBranchLabel,
   type SidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
@@ -859,7 +860,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
                 projectIcon: project.projectIcon,
               },
         projectIconFallbacks: context.projectIconFallbacks,
-        branch: thread.branch,
+        branch: threadRowBranchLabel(thread),
         isWorktree: Boolean(thread.worktreePath?.trim()),
         issues: thread.issues,
         issueAction: live?.onOpenIssues,
