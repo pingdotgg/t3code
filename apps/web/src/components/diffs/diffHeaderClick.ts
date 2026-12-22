@@ -1,3 +1,5 @@
+import { isShadowRootOfAnyWindow } from "~/lib/ownerWindow";
+
 export function getDiffHeaderClickAction(event: MouseEvent) {
   const path = event.composedPath();
   // Controls own their actions; handling the chevron here too would toggle twice.
@@ -20,7 +22,7 @@ export function getDiffHeaderClickAction(event: MouseEvent) {
 export function getDiffHeaderFileKey(header: HTMLElement) {
   const root = header.getRootNode();
   // Pierre renders the prefix through a slot; its React controls live on the shadow host.
-  return root instanceof ShadowRoot
+  return isShadowRootOfAnyWindow(root)
     ? (root.host.querySelector("[data-diff-file-key]")?.getAttribute("data-diff-file-key") ?? null)
     : null;
 }
