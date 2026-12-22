@@ -116,7 +116,8 @@ const check = (
           ? backendValue
           : Redacted.value(backendValue);
       invoked.push({ args, backend, cwd: standard?.options.cwd });
-      const output = args === "--version" ? "fx 0.0.15\n" : outputs[`${backend ?? ""} ${args}`];
+      const output =
+        outputs[`${backend ?? ""} ${args}`] ?? (args === "--version" ? "fx 0.0.15\n" : undefined);
       const resolved =
         typeof output === "string"
           ? { stdout: output, stderr: "", code: 0 }
@@ -318,7 +319,7 @@ describe("checkFxProviderStatus", () => {
     }),
   );
 
-  it.effect("offers Full access only when `fx status` lists that mode", () =>
+  it.effect("offers Full access unless the installed fx is known to lack it", () =>
     Effect.gen(function* () {
       const backends = {
         "gateway status --json": status("fx login"),
@@ -342,8 +343,7 @@ describe("checkFxProviderStatus", () => {
         "auto",
         "full-access",
       ]);
-      // Before the probe completes (or when `fx status --json` cannot be parsed),
-      // keep full-access so restart-continuation does not silently downgrade it.
+      // A run resumed before the first check, or while the status is unreadable, keeps Full access.
       const initial = yield* buildInitialFxProviderSnapshot(settings);
       assert.deepEqual(initial.supportedRuntimeModes, ["approval-required", "auto", "full-access"]);
       const unreadableStatus = yield* check({ ...backends, " status --json": "not json" });
@@ -352,6 +352,12 @@ describe("checkFxProviderStatus", () => {
         "auto",
         "full-access",
       ]);
+      const unreadableOldFx = yield* check({
+        ...backends,
+        " --version": "fx 0.0.13\n",
+        " status --json": "not json",
+      });
+      assert.deepEqual(unreadableOldFx.draft.supportedRuntimeModes, ["approval-required", "auto"]);
     }),
   );
 

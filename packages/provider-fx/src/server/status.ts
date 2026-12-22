@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import type { FxSettings } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -132,8 +133,8 @@ const snapshot = (
   probe: ProviderProbeResult,
   defaultModel?: string,
   backends: ReadonlyArray<FxBackendProbe> = [],
-  // Assume full-access until `fx status --json` proves an older CLI lacks it,
-  // so startup recovery does not downgrade full-access threads before probing.
+  // Until fx is probed, a run resumed at startup must keep its thread's Full access:
+  // Supervised would leave it waiting for an approval nobody is there to give.
   fullAccess = true,
 ): ServerProviderDraft => ({
   ...buildServerProvider({
@@ -463,7 +464,7 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     defaultModelLabel,
     backends,
     status === undefined
-      ? true
+      ? version === null || !satisfiesSemverRange(version, "<0.0.14")
       : (status.modes?.some((mode) => mode.id === FX_FULL_ACCESS_MODE_ID) ?? false),
   );
 });

@@ -96,9 +96,6 @@ export const hydrateCachedProvider = (input: {
     // Not from a probe of this run. An older build can have saved it without an endpoint marker,
     // so analytics does not trust its model names. The first probe replaces it.
     modelsIncomplete: true,
-    ...(input.cachedProvider.supportedRuntimeModes === undefined
-      ? {}
-      : { supportedRuntimeModes: input.cachedProvider.supportedRuntimeModes }),
   };
 
   return input.cachedProvider.message
