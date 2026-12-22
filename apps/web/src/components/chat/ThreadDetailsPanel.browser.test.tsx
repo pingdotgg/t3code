@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   AuthSourceControlWriteScope,
@@ -26,6 +28,7 @@ const state = vi.hoisted(() => ({
   folder: "",
   branch: null as string | null,
   workspace: null as unknown,
+  workspaceConfig: undefined as unknown,
   pullRequests: [] as unknown[],
   issues: [] as unknown[],
   configLoaded: true,
@@ -103,6 +106,9 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
             title: state.workspaceRoot === SCRATCH_ROOT ? "No project" : "plain",
             workspaceRoot: state.workspaceRoot,
             scripts: [],
+            ...(state.workspaceConfig !== undefined
+              ? { workspaceConfig: state.workspaceConfig }
+              : {}),
           }) as never,
     useProjects: (() => []) as never,
     useQuietThreadShell: threadShell as never,
@@ -241,6 +247,7 @@ function setup(input: {
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
   state.workspace = null;
+  state.workspaceConfig = undefined;
   state.pullRequests = input.pullRequests ?? [];
   state.branch = input.repo?.currentBranch ?? null;
   state.issues = input.issues ?? [];
@@ -606,4 +613,66 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
+});
+
+it("stacks multi-repository summary above the machine and scripts row without horizontal overflow", async () => {
+  const draftId = DraftId.make("multi-repo-draft");
+  using fixture = setup({
+    workspaceRoot: "/work/beidou-dcim",
+    folder: "/work/beidou-dcim",
+    hasServerThread: false,
+    repo: {
+      currentBranch: "master",
+      refs: [{ name: "master", current: true, isDefault: true, worktreePath: "/work/beidou-dcim" }],
+    },
+    draftId,
+  });
+  state.workspaceConfig = {
+    version: 1,
+    primaryRootId: "beidou",
+    roots: [
+      { id: "beidou", alias: "beidou-dcim", path: "/work/beidou-dcim", defaultSelected: true },
+      {
+        id: "power",
+        alias: "power-dcim-static",
+        path: "/work/power-dcim-static",
+        defaultSelected: true,
+      },
+    ],
+  };
+
+  await using screen = await render(
+    <Panel
+      fixture={fixture}
+      draftId={draftId}
+      draftEnvMode="worktree"
+      worktreePath={null}
+      isGitRepo
+      offersWorkspaceModes
+      onMachines
+      withScripts
+    />,
+  );
+
+  const summary = screen.getByText("beidou-dcim · power-dcim-static");
+  const scripts = screen.getByRole("button", { name: "Project scripts" });
+  const card = screen.container.querySelector<HTMLElement>("[data-thread-details-card]")!;
+  const viewport = card.querySelector<HTMLElement>("[data-slot='scroll-area-viewport']")!;
+  const machine = card.querySelector<HTMLElement>("[data-composer-shortcut*='composer.host']")!;
+
+  await expect.element(summary).toBeVisible();
+  await expect.element(scripts).toBeVisible();
+  expect(machine).not.toBeNull();
+
+  const cardRect = card.getBoundingClientRect();
+  const summaryRect = summary.element().parentElement!.getBoundingClientRect();
+  const machineRect = machine.getBoundingClientRect();
+  const scriptsRect = scripts.element().getBoundingClientRect();
+
+  expect(machineRect.top).toBeGreaterThanOrEqual(summaryRect.bottom);
+  expect(Math.abs(scriptsRect.top - machineRect.top)).toBeLessThanOrEqual(6);
+  expect(machineRect.right).toBeLessThanOrEqual(scriptsRect.left + 1);
+  expect(scriptsRect.right).toBeLessThanOrEqual(cardRect.right);
+  expect(machineRect.width).toBeGreaterThan(100);
+  expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth);
 });

@@ -339,15 +339,26 @@ function ThreadDetailsPanelContents(props: ThreadDetailsPanelProps) {
               }
             />
           ) : null;
+        const showMultiRepoSummary =
+          !workspace && configuredRoots !== undefined && configuredRoots.length > 1;
+        const showEnvironmentRow =
+          Boolean(workspace && props.activeProjectName) ||
+          show.environment ||
+          Boolean(scripts) ||
+          Boolean(editorInMachineRow && editor);
         const blocks: Record<ThreadDetailsBlockId, ReactNode> = {
           environment:
-            scripts ||
-            show.environment ||
-            (!workspace && configuredRoots && configuredRoots.length > 1) ? (
-              <div className="flex min-w-0 flex-wrap items-center pe-1">
-                {!workspace && configuredRoots && configuredRoots.length > 1 ? (
-                  <div className="w-full border-b border-border px-4 py-3 text-xs text-muted-foreground">
-                    <p className="font-medium text-foreground">
+            showMultiRepoSummary || showEnvironmentRow ? (
+              <div className="flex min-w-0 flex-col">
+                {showMultiRepoSummary ? (
+                  <div
+                    className={cn(
+                      "min-w-0 px-2.5 pt-1.5 pb-2 text-xs/5 text-muted-foreground",
+                      (showEnvironmentRow || showWorkspace) &&
+                        "mb-1 border-b border-border/65 pb-2.5",
+                    )}
+                  >
+                    <p data-privacy="project" className="break-words font-medium text-foreground">
                       {configuredRoots.map((root) => root.alias).join(" · ")}
                     </p>
                     <p className="mt-1">
@@ -359,26 +370,35 @@ function ThreadDetailsPanelContents(props: ThreadDetailsPanelProps) {
                     </p>
                   </div>
                 ) : null}
-                {workspace && props.activeProjectName ? (
-                  <div className="flex min-w-0 flex-1 items-center gap-2 ps-2.5 text-sm font-semibold">
-                    <LayersIcon className="size-4 shrink-0" aria-hidden />
-                    <span className="truncate">
-                      <ProjectLabel name={props.activeProjectName} />
-                    </span>
+                {showEnvironmentRow ? (
+                  <div className="flex min-w-0 items-center pe-1">
+                    {workspace && props.activeProjectName ? (
+                      <div className="flex min-w-0 flex-1 items-center gap-2 ps-2.5 text-sm font-semibold">
+                        <LayersIcon className="size-4 shrink-0" aria-hidden />
+                        <span className="truncate">
+                          <ProjectLabel name={props.activeProjectName} />
+                        </span>
+                      </div>
+                    ) : null}
+                    {show.environment ? (
+                      <div
+                        className={cn(
+                          "min-w-0",
+                          workspace && props.activeProjectName ? "max-w-[45%]" : "flex-1",
+                        )}
+                      >
+                        <BranchToolbar
+                          {...runContextProps}
+                          panelSection="machine"
+                          panelMenuAlign={workspace ? "end" : "start"}
+                          badgeWorkspaceMode={!showWorkspace}
+                        />
+                      </div>
+                    ) : null}
+                    {scripts}
+                    {editorInMachineRow ? editor : null}
                   </div>
                 ) : null}
-                {show.environment ? (
-                  <div className={cn("min-w-0", workspace ? "max-w-[45%]" : "flex-1")}>
-                    <BranchToolbar
-                      {...runContextProps}
-                      panelSection="machine"
-                      panelMenuAlign={workspace ? "end" : "start"}
-                      badgeWorkspaceMode={!showWorkspace}
-                    />
-                  </div>
-                ) : null}
-                {scripts}
-                {editorInMachineRow ? editor : null}
               </div>
             ) : null,
           workspace: showWorkspace ? (
