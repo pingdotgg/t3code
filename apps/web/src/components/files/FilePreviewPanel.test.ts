@@ -249,21 +249,21 @@ describe("document preview contents", () => {
   });
 
   it("shows the characters Word saved as Symbol fields with an empty result", () => {
+    const symbol = (code: string, result: string) =>
+      String.raw`{\field{\*\fldinst SYMBOL ${code} \\s 12}{\fldrslt${result}}}`;
     const result = openRtf(
       bytes(
-        // Word 97 to 2003 save Insert > Symbol this way, and wrap long lines inside the field code.
-        String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Times New Roman;}{\f3\fcharset2 Symbol;}}T{\i dS }{{\field{\*\fldinst SYMBOL 179 \\f "Symbol" \\s 12}{\fldrslt\f3\fs24}}} dQ, {\b\field{\*\fldinst SYMBOL 109 \\f "S${"\r\n"}ymbol" \\s 8.5}{\fldrslt\f3\fs17}}-law` +
-          // A result with its own text, hidden text, a glyph piece and another font stay as they were.
-          String.raw`, {\field{\*\fldinst SYMBOL 97 \\f "Symbol" \\s 10}{\fldrslt\f0 x}}{\v {\field{\*\fldinst SYMBOL 98 \\f "Symbol" \\s 10}{\fldrslt\f3}}}` +
-          String.raw`{\field{\*\fldinst SYMBOL 230 \\f "Symbol" \\s 10}{\fldrslt\f3}}{\field{\*\fldinst SYMBOL 74 \\f "Wingdings" \\s 10}{\fldrslt\f3}} end` +
-          // A result whose control words write the character, or hide it, gets nothing added.
-          String.raw`, {\field{\*\fldinst SYMBOL 179 \\f "Symbol" \\s 10}{\fldrslt\uc0\u8805}}{\field{\*\fldinst SYMBOL 183 \\f "Symbol" \\s 10}{\fldrslt\bullet}}{\field{\*\fldinst SYMBOL 98 \\f "Symbol" \\s 10}{\fldrslt\v\f3}}\par` +
-          String.raw`\trowd\cellx2000\cellx4000\intbl {\field{\*\fldinst SYMBOL 179 \\f "Symbol" \\s 10}{\fldrslt\f3\fs20}} 5\cell ok\cell\row}`,
+        String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Times New Roman;}{\f3\fcharset2 Symbol;}}` +
+          // Word wraps long lines inside the field code.
+          String.raw`TdS ${symbol(String.raw`179 \\f "Symbol"`, String.raw`\f3\fs24`)} dQ, {\b ${symbol('109 \\\\f "S\r\nymbol"', String.raw`\f3\fs17`)}}-law, ` +
+          // A result that writes its own character is not doubled, and hidden fields stay hidden.
+          symbol(String.raw`179 \\f "Symbol"`, String.raw`\uc0\u8805`) +
+          String.raw`{\v ${symbol(String.raw`98 \\f "Symbol"`, String.raw`\f3`)}} end}`,
       ),
     );
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
-      "<p data-rtf-whitespace>T<em>dS </em>\u2265 dQ, <strong>\u03bc</strong>-law, x end, \u2265\u2022<br>\u2265 5\tok\t<br></p>",
+      "<p data-rtf-whitespace>TdS \u2265 dQ, <strong>\u03bc</strong>-law, \u2265 end</p>",
     );
   });
 

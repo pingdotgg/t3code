@@ -10,6 +10,7 @@ import {
   rtfStyleFlag,
   closeRtfParagraph,
   isRtfTableParagraph,
+  rtfSymbolField,
   symbolGlyph,
   symbolText,
   type RtfCharacterStyle,
@@ -1087,9 +1088,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
   const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
   const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
-  // Word saves Insert > Symbol as `SYMBOL 97 \\f "Symbol"` with a result that holds only its font.
-  // Any other control word there may write or hide the character, so such a field is left alone.
-  const symbolField = /^ *SYMBOL +(\d+) +\\\\f *"Symbol"[^{}]*\}\{\\fldrslt ?(?:\\fs?\d+ ?)*\}/i;
   // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
   const macroButtonHeader =
     /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
@@ -1233,8 +1231,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           i += button[0].length;
         } else if (field && !hidden(field)) {
           shownEntry = dropDownChoice(i);
-          const symbol = symbolField.exec(source.slice(i, i + 256).replaceAll(/[\r\n]/g, ""));
-          const glyph = symbol && symbolGlyph(0xf000 + Number(symbol[1]));
+          const glyph = rtfSymbolField(source, i);
           if (glyph) emit(glyph, false);
         }
       } else if (word === "ffl" && i === shownEntry) {
