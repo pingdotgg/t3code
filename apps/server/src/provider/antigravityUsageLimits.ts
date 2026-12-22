@@ -27,6 +27,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import {
+  antigravityLoginFiles,
   antigravityUsageEnvironment,
   resolveAntigravityCaBundle,
 } from "./antigravityAuthSupport.ts";
@@ -149,17 +150,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const platform = yield* HostProcess.Platform;
   const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
   const profile = path.join(input.profileDirectory, "antigravity-acp");
-  const legacy = "antigravity-oauth-token";
-  const unified = `${legacy}-unified`;
-  const marker = `${unified}-session`;
-  const allowUnified = ["", "1", "true", "on"].includes(
-    (input.environment.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase(),
+  const { legacy, unified, marker, activeToken } = yield* antigravityLoginFiles(
+    profile,
+    input.environment,
   );
-  // agy 1.5.30 can keep both accounts. Only the session marker selects the unified one.
-  const activeToken = Effect.gen(function* () {
-    if (allowUnified && (yield* fs.exists(path.join(profile, marker)))) return unified;
-    return (yield* fs.exists(path.join(profile, legacy))) ? legacy : undefined;
-  });
   const tokenIdentity = Effect.fn("AntigravityUsage.tokenIdentity")(function* (file: string) {
     const text = yield* fs.readFileString(file);
     // The CLI can report an address absent from the file. Keep it only for these exact contents.

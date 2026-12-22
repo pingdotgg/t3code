@@ -407,6 +407,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`suggest next prompt`,
             msg({ context: "settings search keyword" })`tab complete`,
             msg({ context: "settings search keyword" })`autocomplete`,
+            "antigravity",
             msg({ context: "settings search keyword" })`auto-settle`,
           ],
           open: serverPage("threads"),

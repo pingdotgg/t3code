@@ -17,7 +17,9 @@ import {
   ProviderSessionId,
   RunId,
   type RuntimeMode,
+  ScheduledTaskId,
   ThreadId,
+  TextGenerationError,
 } from "@t3tools/contracts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { makeAcpAdapter, type AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
@@ -374,6 +376,7 @@ interface OpenAgyOptions {
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
   readonly onSessionEvent?: AntigravityAdapterOptions["onSessionEvent"];
   readonly flavorOverrides?: Partial<AcpAdapterFlavor>;
+  readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly enableContinuation?: boolean;
   readonly ensureThread?: boolean;
   readonly runtime?:
@@ -496,6 +499,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     runtimeMode: options.runtimeMode ?? "full-access",
     interactionMode: options.interactionMode ?? "default",
     ...(options.cwd ? { cwd: options.cwd } : {}),
+    ...(options.promptSuggestions ? { promptSuggestions: options.promptSuggestions } : {}),
     ...(options.runtimePolicy ? { runtimePolicy: options.runtimePolicy } : {}),
     ...(options.initialNativeThreadId
       ? { initialNativeThreadId: options.initialNativeThreadId }
@@ -1342,6 +1346,136 @@ describe("AntigravityAdapter workspace changes", () => {
       assert.equal(yield* read(replacement.file), outside(replacement.file));
       assert.equal(yield* read(primary.file), "from primary");
     }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapter prompt suggestions", () => {
+  const reply: FakeAcpRuntimeOptions = {
+    onPrompt: (_request, _options, controller) =>
+      controller.emitSessionUpdate(u.msg("Done.")).pipe(Effect.as(END_TURN)),
+  };
+
+  it.effect(
+    "offers a prediction on its own run and drops attachment echoes and helper errors",
+    () =>
+      Effect.gen(function* () {
+        const sampled = yield* Queue.unbounded<Fiber.Fiber<unknown, unknown>>();
+        const agy = yield* openAgyHarness({
+          promptSuggestions: Effect.succeed(true),
+          runtime: reply,
+          flavorOverrides: {
+            samplePromptSuggestion: (selection, user, assistant) =>
+              Effect.gen(function* () {
+                yield* Queue.offer(sampled, yield* Effect.fiber);
+                if (user === "Retry")
+                  return yield* new TextGenerationError({
+                    operation: "suggestPrompt",
+                    detail: "helper failed",
+                  });
+                return user === "Summarize"
+                  ? "  SUMMARIZE "
+                  : `  ${selection.model}: ${assistant}  `;
+              }),
+          },
+        });
+        const file = ChatFileAttachment.make({
+          type: "file",
+          id: "summary",
+          name: "notes.txt",
+          mimeType: "text/plain",
+          sizeBytes: 1,
+        });
+        const host = yield* ProviderHost.ProviderHost;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(host.resolveAttachmentPath(file)!, "x");
+        yield* agy.thread.turn("Context: Summarize", {
+          inlineContextLength: 9,
+          attachments: [file],
+        });
+        yield* Fiber.await(yield* Queue.take(sampled));
+        const retry = yield* agy.thread.turn("Retry");
+        yield* Fiber.await(yield* Queue.take(sampled));
+        assert.equal(retry.terminal.status, "completed");
+        assert.equal(agy.harness.assistantText(retry.turn), "Done.");
+        const { turn } = yield* agy.thread.turn("Next");
+        const suggestion = yield* agy.harness.awaitEventOf("prompt_suggestion.updated");
+        assert.equal(suggestion.runId, turn.runId);
+        assert.equal(suggestion.threadId, agy.threadId);
+        assert.equal(suggestion.text, "gemini-test-low: Done.");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("skips disabled, scheduled and failed turns before sampling a mobile prompt", () =>
+    Effect.gen(function* () {
+      const enabled = yield* Ref.make(false);
+      const fail = yield* Ref.make(false);
+      const sampled: string[] = [];
+      const agy = yield* openAgyHarness({
+        promptSuggestions: Ref.get(enabled),
+        runtime: {
+          onPrompt: (request, options, controller) =>
+            Ref.get(fail).pipe(
+              Effect.flatMap((shouldFail) =>
+                shouldFail
+                  ? Effect.fail(acpRequestError({ code: -32603, message: "failed" }))
+                  : reply.onPrompt!(request, options, controller),
+              ),
+            ),
+        },
+        flavorOverrides: {
+          samplePromptSuggestion: (_model, user) =>
+            Effect.sync(() => {
+              sampled.push(user);
+              return "more";
+            }),
+        },
+      });
+      yield* agy.thread.turn("disabled");
+      yield* Ref.set(enabled, true);
+      yield* agy.thread.turn("scheduled", { scheduledTaskId: ScheduledTaskId.make("check-ci") });
+      yield* Ref.set(fail, true);
+      const failed = yield* agy.thread.turn("failed");
+      assert.equal(failed.terminal.status, "failed");
+      yield* Ref.set(fail, false);
+      yield* agy.thread.turn("human", { creationSource: "mobile" });
+      yield* agy.harness.awaitEventOf("prompt_suggestion.updated");
+      assert.deepEqual(sampled, ["human"]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each(["continuation", "rollback", "termination", "interrupt", "close"] as const)(
+    "interrupts an outstanding prediction on %s",
+    (action) =>
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const interrupted = yield* Deferred.make<void>();
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const agy = yield* openAgyHarness({
+              promptSuggestions: Effect.succeed(true),
+              runtime: reply,
+              flavorOverrides: {
+                samplePromptSuggestion: () =>
+                  Deferred.succeed(entered, undefined).pipe(
+                    Effect.andThen(Effect.never),
+                    Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+                  ),
+              },
+            });
+            const { turn } = yield* agy.thread.turn("Start");
+            yield* Deferred.await(entered);
+            if (action === "close") return;
+            if (action === "continuation") yield* agy.thread.turn("Continue", agy.continuation);
+            if (action === "rollback") yield* agy.thread.rollback();
+            if (action === "termination")
+              yield* agy.controller().terminate(acpTransportError("agent exited"));
+            if (action === "interrupt") yield* turn.interrupt().pipe(Effect.ignore);
+            yield* Deferred.await(interrupted);
+            assert.isEmpty(agy.harness.eventsOf("prompt_suggestion.updated"));
+          }),
+        );
+        assert.isTrue(yield* Deferred.isDone(interrupted));
+      }).pipe(Effect.provide(layerSession)),
   );
 });
 

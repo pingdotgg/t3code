@@ -617,12 +617,34 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   },
 );
 
+export const antigravityLoginFiles = Effect.fn("antigravityLoginFiles")(function* (
+  profile: string,
+  environment: NodeJS.ProcessEnv,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const legacy = "antigravity-oauth-token";
+  const unified = `${legacy}-unified`;
+  const marker = `${unified}-session`;
+  const allowUnified = ["", "1", "true", "on"].includes(
+    (environment.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase(),
+  );
+  // agy 1.5.30 can keep both accounts. Only the session marker selects the unified one.
+  const activeToken = Effect.gen(function* () {
+    if (allowUnified && (yield* fs.exists(path.join(profile, marker)))) return unified;
+    return (yield* fs.exists(path.join(profile, legacy))) ? legacy : undefined;
+  });
+  return { legacy, unified, marker, activeToken };
+});
+
 export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(function* (input: {
   readonly profileDirectory: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly runtimeExecutablePath?: string;
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
+  /** A fresh prediction profile inherits only this instance's sign-in. */
+  readonly suggestionSourceProfile?: string;
   readonly userHome?: string;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
@@ -740,6 +762,34 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
+  if (input.suggestionSourceProfile !== undefined) {
+    const source = input.suggestionSourceProfile;
+    yield* Effect.gen(function* () {
+      // agy can migrate global config before the first ACP permission request.
+      const config = path.join(geminiHome, "config");
+      yield* fs.makeDirectory(config);
+      yield* fs.writeFileString(path.join(config, ".migrated"), "");
+      yield* fs.writeFileString(path.join(config, "hooks.json"), '{"hooks":{}}');
+      yield* fs.writeFileString(path.join(config, "mcp_config.json"), '{"mcpServers":{}}');
+      if (antigravityAuthUsesBrowser(auth.authMethod)) {
+        const data = path.join(source, "antigravity-acp");
+        const { activeToken, unified, marker } = yield* antigravityLoginFiles(
+          data,
+          input.baseEnv ?? process.env,
+        );
+        const file = (yield* activeToken) ?? "acp_token.json";
+        const copy = path.join(acpDirectory, file);
+        yield* fs.copyFile(path.join(data, file), copy);
+        if (platform !== "win32") yield* fs.chmod(copy, 0o600);
+        if (file === unified) yield* fs.writeFileString(path.join(acpDirectory, marker), "");
+      }
+    }).pipe(
+      Effect.mapError(() =>
+        authSupportError("Could not isolate the Antigravity suggestion profile."),
+      ),
+    );
+    return profile;
+  }
   const skillsSync = yield* syncAntigravityUserSkillsConfig({
     profileDirectory: geminiHome,
     userHome,

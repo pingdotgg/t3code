@@ -626,6 +626,7 @@ export const AntigravityDriver: ProviderDriver<
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
+      suggestionProfile?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -655,7 +656,8 @@ export const AntigravityDriver: ProviderDriver<
         ),
       );
       const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
+        profileDirectory: suggestionProfile ?? profileDirectory,
+        ...(suggestionProfile === undefined ? {} : { suggestionSourceProfile: profileDirectory }),
         baseEnv: processEnvironment,
         auth,
         userHome,
@@ -676,7 +678,7 @@ export const AntigravityDriver: ProviderDriver<
       );
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
-      const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+      const profileMcpNames = yield* readAntigravityProfileMcpNames(profile.geminiHome).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
@@ -757,6 +759,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
+      suggestionProfile?: string,
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       AcpErrors.AcpError | ProviderSetupError,
@@ -771,6 +774,7 @@ export const AntigravityDriver: ProviderDriver<
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
+        suggestionProfile,
       );
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
       const runtime = yield* makeAntigravityAcpRuntime({
@@ -782,7 +786,10 @@ export const AntigravityDriver: ProviderDriver<
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
-        const observeVersion = executable.version === null && threadEnvironment === undefined;
+        const observeVersion =
+          suggestionProfile === undefined &&
+          executable.version === null &&
+          threadEnvironment === undefined;
         const attempt = observeVersion ? ++nextExternalAttempt : 0;
         const identity = observeVersion
           ? yield* externalExecutableIdentity(executable.executablePath)
@@ -810,6 +817,7 @@ export const AntigravityDriver: ProviderDriver<
         start: () =>
           startCompatible().pipe(
             Effect.tapError((cause): Effect.Effect<void> =>
+              suggestionProfile === undefined &&
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
                 ? provider.onAuthRequired
@@ -1198,6 +1206,13 @@ export const AntigravityDriver: ProviderDriver<
         (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
       ),
     );
+    const textOptions = {
+      profileDirectory,
+      defaultModel,
+      withProcess: authFlow.withProcess,
+      makeRuntime: (cwd: string, suggestionProfile?: string) =>
+        makeRuntime({ cwd, mcpServers: [] }, suggestionProfile),
+    };
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER,
@@ -1217,16 +1232,19 @@ export const AntigravityDriver: ProviderDriver<
         Promise.all([
           import("../../orchestration-v2/Adapters/AntigravityAdapter.ts"),
           import("@t3tools/provider-acp/server/nativeLogging"),
+          import("../../textGeneration/AntigravityTextGeneration.ts"),
         ]),
       create: Effect.fn("AntigravityDriver.createAdapter")(function* ([
         { makeAntigravityAdapter },
         { makeAcpNativeLoggerFactory },
+        { makeAntigravityPromptSampler },
       ]) {
         const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
         return yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation,
           makeRuntime,
+          samplePromptSuggestion: yield* makeAntigravityPromptSampler(textOptions),
           withProcess: authFlow.withProcess,
           defaultModel,
           models: Effect.map(provider.snapshot.getSnapshot, (snapshot) => snapshot.models),
@@ -1258,16 +1276,7 @@ export const AntigravityDriver: ProviderDriver<
       driver: DRIVER,
       load: Effect.promise(() => import("../../textGeneration/AntigravityTextGeneration.ts")).pipe(
         Effect.flatMap(({ makeAntigravityTextGeneration }) =>
-          makeAntigravityTextGeneration({
-            profileDirectory,
-            defaultModel,
-            withProcess: authFlow.withProcess,
-            makeRuntime: (cwd) =>
-              makeRuntime({
-                cwd,
-                mcpServers: [],
-              }),
-          }),
+          makeAntigravityTextGeneration(textOptions),
         ),
       ),
     });
