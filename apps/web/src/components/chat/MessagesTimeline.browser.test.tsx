@@ -1369,7 +1369,10 @@ describe("MessagesTimeline messages", () => {
           viewport.scrollTop += header().getBoundingClientRect().bottom - (visibleBottom() - 8);
           viewport.dispatchEvent(new Event("scroll"));
         });
-        expect(resolveTimelineIsAtEnd(props.listRef.current!.getState())).toBe(false);
+        // Wait for the list to measure rows at the new offset before recording the baseline.
+        const state = props.listRef.current!.getState();
+        expect(Math.abs(state.scroll - viewport.scrollTop)).toBeLessThanOrEqual(1);
+        expect(resolveTimelineIsAtEnd(state)).toBe(false);
         expect(header().getBoundingClientRect().bottom).toBeLessThanOrEqual(visibleBottom());
         expect(header().getBoundingClientRect().top).toBeGreaterThan(
           viewport.getBoundingClientRect().top,
