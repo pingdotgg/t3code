@@ -1,6 +1,9 @@
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { deriveSubagentElapsedMs, formatDuration } from "./orchestrationTiming.ts";
+import { formatLiveDuration } from "./orchestrationTimingCopy.ts";
+import "./testing/i18n.ts";
 
 describe("formatDuration", () => {
   it.each([
@@ -8,6 +11,13 @@ describe("formatDuration", () => {
     [3_660_000, "1h 1m 0s"],
   ])("formats %i milliseconds as %s", (durationMs, expected) => {
     expect(formatDuration(durationMs)).toBe(expected);
+  });
+});
+
+describe("formatLiveDuration", () => {
+  it("keeps the locale's digits from ten seconds on", () => {
+    expect(formatLiveDuration(9_000, mSource, "ar-EG")).toBe("٩٫٠s");
+    expect(formatLiveDuration(12_000, mSource, "ar-EG")).toBe("١٢s");
   });
 });
 
