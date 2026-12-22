@@ -29,7 +29,14 @@ export {
   type ComposerTrigger,
   type ComposerTriggerKind,
 } from "@t3tools/shared/composerTrigger";
-export type ComposerSlashCommand = "model" | "secret" | "side" | "btw" | "clear" | "fork";
+export type ComposerSlashCommand =
+  | "model"
+  | "secret"
+  | "side"
+  | "btw"
+  | "clear"
+  | "fork"
+  | "wrapped";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
 export function isPathSuggestionCurrent(

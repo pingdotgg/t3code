@@ -420,6 +420,13 @@ export function openAppLink(link: AppLink): void {
         );
       }
       return;
+    case "wrapped":
+      pushInTab(
+        hasTab("UsageTab") ? "UsageTab" : "SettingsTab",
+        [{ name: "Wrapped" }],
+        (route) => route.name === "Wrapped",
+      );
+      return;
     case "workflows":
       selectForgeList("workflows");
       container.navigate("Tabs", {

@@ -2687,6 +2687,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
+      if (item.command === "wrapped") {
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          focusEditorAfterReplace: false,
+        });
+        if (applied) {
+          setComposerHighlightedItemId(null);
+          void navigate({ to: "/wrapped" });
+        }
+        return;
+      }
       if (item.command === "secret") {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
@@ -3081,6 +3092,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event?.preventDefault();
       if (isSendBusy || environmentUnavailable !== null) return false;
       onResume();
+      return true;
+    }
+    // Intercept literal `/wrapped` so pressing Enter launches Wrapped directly.
+    if (
+      !activePendingProgress &&
+      !isEditingQueuedMessage &&
+      promptRef.current.trim().toLowerCase() === "/wrapped"
+    ) {
+      event?.preventDefault();
+      applyPromptReplacement(0, promptRef.current.length, "", {
+        focusEditorAfterReplace: false,
+      });
+      setComposerHighlightedItemId(null);
+      void navigate({ to: "/wrapped" });
       return true;
     }
     const submission = submitComposerDraft({
