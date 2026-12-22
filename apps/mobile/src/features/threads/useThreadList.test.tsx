@@ -12,7 +12,10 @@ import { createThreadListEnvironmentsAtom } from "../../state/thread-list-enviro
 import { olderSettledThreads } from "../../state/threads";
 import { makeRawThreadShell } from "../../test-fixtures";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
-import { buildThreadListRowItems, threadListRowsAreEqual } from "./threadList";
+import {
+  buildThreadListRowItems,
+  threadListRowsAreEqual,
+} from "@t3tools/client-runtime/state/thread-list";
 import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
 import { useThreadList, useThreadListSnoozePresets } from "./useThreadList";
 
