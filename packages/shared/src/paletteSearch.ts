@@ -1398,21 +1398,19 @@ function messagePhraseFinder(query: string) {
   const phrase = wordsTogether(words, exact);
   // Accents typed or left out still read as written together: "cafe open"
   // in "Café open".
-  const foldedWords = words.map((word) => stripCombiningAccents(foldInPlace(word)));
-  const foldedPhrase = wordsTogether(foldedWords, exact);
-  let voicedPhrase: RegExp | null | undefined;
+  const foldedPhrase = wordsTogether(
+    words.map((word) => stripCombiningAccents(foldInPlace(word))),
+    exact,
+    true,
+  );
   const queryNonAscii = NON_ASCII.test(query);
   // Apostrophes are straight in the query, and straightening keeps offsets.
   const straight = (value: string) => value.replace(CURLY_APOSTROPHES, "'");
-  return (text: string, plain: string, folded: () => string): SearchRange | null => {
-    const match = phrase && findPhrase(text, straight(plain), phrase);
-    if (match) return match;
-    if (!foldedPhrase || !(queryNonAscii || NON_ASCII.test(text))) return null;
-    const pattern = KANA_VOICING_MARK.test(text)
-      ? (voicedPhrase ??= wordsTogether(foldedWords, exact, true))
-      : foldedPhrase;
-    return pattern ? findPhrase(text, straight(folded()), pattern) : null;
-  };
+  return (text: string, plain: string, folded: () => string): SearchRange | null =>
+    (phrase && findPhrase(text, straight(plain), phrase)) ??
+    (foldedPhrase && (queryNonAscii || NON_ASCII.test(text))
+      ? findPhrase(text, straight(folded()), foldedPhrase)
+      : null);
 }
 
 // "İ" lowercases to two units, which would shift every offset after it.

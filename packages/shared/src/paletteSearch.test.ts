@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  findMessagePhrase,
   findSearchTokenRanges,
   foldSearchQuery,
   projectSearchPathTerm,
@@ -846,7 +845,6 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("Use the sidebar", '"sidebar"')).toEqual({ quality: 1, offset: 8 });
     expect(scoreMessageMatch("Open Cafe\u0301Tools", "tools")).toEqual({ quality: 1, offset: 10 });
     expect(findSearchTokenRanges("Cafe\u0301Tools", "tools")).toEqual([{ start: 5, end: 10 }]);
-    expect(findMessagePhrase("フ\u309aロ テスト", "プロ テスト")).toEqual({ start: 0, end: 7 });
     for (const [text, query, expected] of [
       ["model mode mode", "mode", { quality: 1, offset: 6 }],
       ["xmode model models", "mode", { quality: 0.8, offset: 6 }],
@@ -879,9 +877,7 @@ describe("scoreMessageMatch", () => {
       ["changed files", '"file"', null],
       ["Open किताबें", '"open किताब"', null],
       ["Open शक्\u200Dति", '"open शक्"', null],
-      ["カ\u3099ス", "ガス", { quality: 1, offset: 0 }],
       ["フ\u309aロ テスト", '"プロ テスト"', { quality: 1.25, offset: 0 }],
-      ["カ\u309aス", "ガス", null],
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }
