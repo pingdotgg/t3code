@@ -4,8 +4,11 @@ import type { ProviderReplayTranscript } from "@t3tools/contracts";
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
   assertAllRuntimeRequestsResolved,
+  assertAssistantTextIncludes,
   assertBaseProjection,
+  assertReplayLabelPrefixCount,
   assertRuntimeRequestCounts,
+  assertRuntimeRequestKinds,
   assertSemanticProjectionIntegrity,
   assertUserMessagesInclude,
   assertVisibleTurnItemsMirrorLocalTurnItems,
@@ -13,7 +16,7 @@ import {
 } from "../shared.ts";
 import { TOOL_CALL_DENIED_WRITE_PROMPT } from "./input.ts";
 
-export function assertToolCallDeniedWriteFxOutput(
+export function assertToolCallDeniedWriteOutput(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,
 ) {
@@ -23,17 +26,21 @@ export function assertToolCallDeniedWriteFxOutput(
   assertSemanticProjectionIntegrity(projection);
   assertVisibleTurnItemsMirrorLocalTurnItems(projection);
   assertUserMessagesInclude(projection, [TOOL_CALL_DENIED_WRITE_PROMPT]);
+  assertAssistantTextIncludes(projection, "write permission denied");
 
   assertRuntimeRequestCounts(projection, { total: 1, resolved: 1 });
+  assertRuntimeRequestKinds(projection, ["file-change"]);
   assertAllRuntimeRequestsResolved(projection);
   assert.deepEqual(
     projection.runtimeRequests.map((request) => request.decision),
     ["decline"],
   );
+  if (transcript.provider === "claudeAgent") {
+    assertReplayLabelPrefixCount(transcript, "permission.request:", 1);
+    assertReplayLabelPrefixCount(transcript, "permission.response:", 1);
+  }
 
   const writes = projection.turnItems.filter((item) => item.type === "file_change");
-  assert.deepEqual(
-    writes.map((item) => item.status),
-    ["failed"],
-  );
+  assert.lengthOf(writes, 1);
+  assert.equal(writes[0]?.status, "failed");
 }
