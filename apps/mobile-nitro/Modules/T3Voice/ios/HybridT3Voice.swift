@@ -20,12 +20,14 @@ final class HybridT3Voice: HybridT3VoiceSpec {
     return .async { await AVAudioApplication.requestRecordPermission() }
   }
 
-  func configureRecordingSession(allowBluetooth: Bool) throws -> any Promise<Void> {
+  func configureRecordingSession(allowBluetooth: Bool, keepOtherAudio: Bool) throws
+    -> any Promise<Void>
+  {
     return .async {
       let session = AVAudioSession.sharedInstance()
       // Omitting .mixWithOthers adds ~800 ms to setActive(true) on iOS even when idle.
       var options: AVAudioSession.CategoryOptions = [.defaultToSpeaker]
-      if !session.isOtherAudioPlaying {
+      if keepOtherAudio || !session.isOtherAudioPlaying {
         options.insert(.mixWithOthers)
       }
       if allowBluetooth {
