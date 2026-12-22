@@ -100,4 +100,19 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       },
     );
   });
+
+  it("preserves cached supportedRuntimeModes over fallback defaults", () => {
+    const cachedFx = makeProvider(ProviderDriverKind.make("fx"), {
+      supportedRuntimeModes: ["approval-required", "auto", "full-access"],
+    });
+    const fallbackFx = makeProvider(ProviderDriverKind.make("fx"), {
+      supportedRuntimeModes: ["approval-required", "auto"],
+    });
+
+    assert.deepStrictEqual(
+      hydrateCachedProvider({ cachedProvider: cachedFx, fallbackProvider: fallbackFx })
+        .supportedRuntimeModes,
+      ["approval-required", "auto", "full-access"],
+    );
+  });
 });

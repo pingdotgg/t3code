@@ -15,7 +15,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import { FxSettings } from "../settings.ts";
-import { checkFxProviderStatus, readFxDefaultChoice } from "./status.ts";
+import {
+  buildInitialFxProviderSnapshot,
+  checkFxProviderStatus,
+  readFxDefaultChoice,
+} from "./status.ts";
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(FxSettings)({ enabled: true });
@@ -334,6 +338,16 @@ describe("checkFxProviderStatus", () => {
         }),
       });
       assert.deepEqual(withModes.draft.supportedRuntimeModes, [
+        "approval-required",
+        "auto",
+        "full-access",
+      ]);
+      // Before the probe completes (or when `fx status --json` cannot be parsed),
+      // keep full-access so restart-continuation does not silently downgrade it.
+      const initial = yield* buildInitialFxProviderSnapshot(settings);
+      assert.deepEqual(initial.supportedRuntimeModes, ["approval-required", "auto", "full-access"]);
+      const unreadableStatus = yield* check({ ...backends, " status --json": "not json" });
+      assert.deepEqual(unreadableStatus.draft.supportedRuntimeModes, [
         "approval-required",
         "auto",
         "full-access",

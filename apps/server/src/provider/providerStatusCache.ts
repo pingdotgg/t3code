@@ -93,6 +93,9 @@ export const hydrateCachedProvider = (input: {
     checkedAt: input.cachedProvider.checkedAt,
     slashCommands: input.cachedProvider.slashCommands,
     skills: input.cachedProvider.skills,
+    ...(input.cachedProvider.supportedRuntimeModes === undefined
+      ? {}
+      : { supportedRuntimeModes: input.cachedProvider.supportedRuntimeModes }),
   };
 
   return input.cachedProvider.message

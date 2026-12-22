@@ -132,7 +132,9 @@ const snapshot = (
   probe: ProviderProbeResult,
   defaultModel?: string,
   backends: ReadonlyArray<FxBackendProbe> = [],
-  fullAccess = false,
+  // Assume full-access until `fx status --json` proves an older CLI lacks it,
+  // so startup recovery does not downgrade full-access threads before probing.
+  fullAccess = true,
 ): ServerProviderDraft => ({
   ...buildServerProvider({
     driver: FX_DRIVER_KIND,
@@ -460,7 +462,9 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     { installed: true, version, auth, ...probe },
     defaultModelLabel,
     backends,
-    status?.modes?.some((mode) => mode.id === FX_FULL_ACCESS_MODE_ID) ?? false,
+    status === undefined
+      ? true
+      : (status.modes?.some((mode) => mode.id === FX_FULL_ACCESS_MODE_ID) ?? false),
   );
 });
 
