@@ -153,6 +153,8 @@ let deviceRegistrationGeneration = 0;
 // permit from read to send keeps an older read from reaching the relay after a newer one.
 let deviceRegistrationSendLock = Semaphore.makeUnsafe(1);
 let deviceRegistrationActive = false;
+let pendingLiveActivityChoice: { readonly generation: number; readonly enabled: boolean } | null =
+  null;
 let pendingDeviceRegistration: {
   readonly input: DeviceRegistrationInput;
   readonly context: string;
@@ -166,6 +168,26 @@ interface RegisterDeviceInput extends DeviceRegistrationInput {
   readonly preferencesOverride?: Partial<Preferences>;
   /** Send even when the saved record matches, because the relay reported the device missing. */
   readonly force?: boolean;
+}
+
+// Live Activity settings update the relay before saving locally. A foreground
+// refresh in that window must not restore the old stored choice.
+export function withPendingLiveActivityPreference<A, E, R>(
+  enabled: boolean,
+  update: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> {
+  return Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const choice = { generation: deviceRegistrationGeneration, enabled };
+      pendingLiveActivityChoice = choice;
+      return choice;
+    }),
+    () => update,
+    (choice) =>
+      Effect.sync(() => {
+        if (pendingLiveActivityChoice === choice) pendingLiveActivityChoice = null;
+      }),
+  );
 }
 
 function mergeAgentAwarenessRegistrationPreferences(
@@ -211,10 +233,6 @@ export function setAgentAwarenessRelayTokenProvider(
     if (relayTokenProviderIdentity && identity !== relayTokenProviderIdentity) {
       clearAndroidAgentNotifications();
     }
-    if (provider) {
-      setRegistrationStatus("pending", false);
-      publishWidget({ kind: "loading" });
-    }
     androidDeviceReplayedAt = null;
     deviceRegistrationGeneration++;
     deviceRegistrationActive = false;
@@ -241,6 +259,10 @@ export function setAgentAwarenessRelayTokenProvider(
       logRegistrationError("clear registration record on sign-out failed", error);
     });
     return;
+  }
+  if (!isExistingIdentity) {
+    setRegistrationStatus("pending", false);
+    publishWidget({ kind: "loading" });
   }
   ensurePushTokenListener();
   ensureAppStateListener();
@@ -654,10 +676,10 @@ function startPendingDeviceRegistration(): void {
   const next = pendingDeviceRegistration;
   pendingDeviceRegistration = null;
   const generation = deviceRegistrationGeneration;
+  deviceRegistrationActive = true;
   if (registrationStatus !== "registered") {
     setRegistrationStatus("pending");
   }
-  deviceRegistrationActive = true;
   void (async () => {
     const result = await settleAsyncResult(() =>
       runtime.runPromiseExit(registerDevice(next.input, generation)),
@@ -730,6 +752,7 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
       const pushTokenRegistration = latestNativeRegistration.value;
       const pushToken =
         pushTokenRegistration.pushToken === null ? null : lastNativePushToken?.token;
+      const choice = pendingLiveActivityChoice;
       const storedPreferences = yield* preferencesStore.load.pipe(
         Effect.mapError(
           (cause) =>
@@ -741,7 +764,9 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
       );
       const preferences = mergeAgentAwarenessRegistrationPreferences(
         storedPreferences,
-        input.preferencesOverride,
+        choice && choice.generation === expectedGeneration
+          ? { liveActivitiesEnabled: choice.enabled, ...input.preferencesOverride }
+          : input.preferencesOverride,
       );
       if (expectedGeneration !== deviceRegistrationGeneration) return;
       if (relayTokenProvider && relayTokenProviderIdentity) {
@@ -904,6 +929,7 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   deviceRegistrationSendLock = Semaphore.makeUnsafe(1);
   deviceRegistrationActive = false;
   pendingDeviceRegistration = null;
+  pendingLiveActivityChoice = null;
   registrationStatus = "unknown";
   registeredWithPushToken = false;
   androidDeviceReplayedAt = null;
