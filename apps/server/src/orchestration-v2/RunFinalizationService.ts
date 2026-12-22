@@ -133,7 +133,7 @@ export const layerObserver = Layer.effect(
     const projects = yield* ProjectService.ProjectService;
     const enrichment = yield* ProjectEnrichment.ProjectEnrichmentService;
     const pullRequestLookups = yield* FiberMap.make<string>();
-    const repositoryRefreshes = yield* FiberMap.make<ThreadId>();
+    const repositoryRefreshes = yield* FiberSet.make<void>();
     const identityRefreshes = yield* FiberMap.make<ProjectId>();
     // A turn can add the first remote (`git remote add`, `gh repo create --push`), which the
     // enrichment and resolver caches would otherwise keep reporting as missing for a minute.
@@ -160,7 +160,7 @@ export const layerObserver = Layer.effect(
     return {
       refreshAfterTurn: pullRequests.refreshAfterTurn,
       // A project can track dozens of repositories, so the next turn must not wait for them all.
-      // A newer turn's refresh replaces a running one.
+      // Never replaced by a newer one: VcsStatusBroadcaster coalesces queued reads per repo.
       refreshRepositories: Effect.fn("RunFinalizationService.refreshRepositories")(function* ({
         threadId,
         cwds,
@@ -178,7 +178,7 @@ export const layerObserver = Layer.effect(
               ),
             ),
           { concurrency: REPOSITORY_REFRESH_CONCURRENCY, discard: true },
-        ).pipe(FiberMap.run(repositoryRefreshes, threadId));
+        ).pipe(FiberSet.run(repositoryRefreshes));
       }),
       refresh: Effect.fn("RunFinalizationService.refresh")(
         function* ({ cwd, threadId, runId }) {
