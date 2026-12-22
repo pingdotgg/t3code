@@ -10,9 +10,9 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import {
   PullRequestMedia,
   PullRequestMediaContext,
-  usePullRequestImageSource,
   usePullRequestMediaUrl,
 } from "./PullRequestMedia";
+import { usePullRequestImageSource } from "./usePullRequestImageSource";
 import { createContext, useContext, useMemo, useState } from "react";
 import {
   changeRequestReferenceAutolinker,
