@@ -3195,6 +3195,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         };
         const sharedName = yield* userMcpServerName(instanceId, sharedServer);
         assert.equal(yield* userMcpServerName(instanceId, reorderedServer), sharedName);
+        assert.notEqual(
+          yield* userMcpServerName(ProviderInstanceId.make("other"), sharedServer),
+          sharedName,
+        );
         assert.match(sharedName, /^t3u-[0-9a-f]{8}-proxy-cli$/);
         // Distinct server names sharing the exact same endpoint stay on distinct prefixes.
         const docsA = yield* userMcpServerName(instanceId, {
@@ -3225,6 +3229,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const thread2RulesWritten = yield* Deferred.make<void>();
         const promptSessions: Array<string> = [];
         let session2Calls = 0;
+        let removals = 0;
         const harness = yield* openHarness(
           [
             ...opening,
@@ -3308,8 +3313,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 promptSessions.push(String(input.sessionID));
               }
             },
-            beforeResponse: (path) => {
+            beforeResponse: (path, method) => {
               if (path === `/api/experimental/mcp/${sharedName}`) {
+                if (method === "DELETE") {
+                  removals++;
+                  return Effect.void;
+                }
                 return Deferred.succeed(addStarted, undefined).pipe(
                   Effect.andThen(Deferred.await(releaseAdd)),
                 );
@@ -3366,9 +3375,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* Deferred.await(addStarted);
         const turn2Fiber = yield* thread2.startTurn("hi 2").pipe(Effect.forkScoped);
         yield* Deferred.await(thread2RulesWritten);
-        yield* Effect.yieldNow;
+        // The reload crosses the five-second startup deadline for both owners.
+        yield* TestClock.adjust("4980 millis");
         yield* Deferred.succeed(releaseAdd, undefined);
-        yield* Effect.yieldNow;
         // Both leader and joiner wait for the < 2.2.6 250ms MCP tool reload settle before prompting.
         yield* TestClock.adjust("249 millis");
         assert.lengthOf(promptSessions, 0);
@@ -3378,8 +3387,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.deepEqual([...promptSessions].toSorted(), [SESSION, SESSION_2].toSorted());
         // Unload thread 1 first: shared server stays live for thread 2.
         yield* harness.session.unloadThread!({ providerThread: thread1.currentProviderThread() });
+        assert.equal(removals, 0);
         // Unload thread 2 last: shared server is removed once.
         yield* harness.session.unloadThread!({ providerThread: thread2.currentProviderThread() });
+        assert.equal(removals, 1);
       }),
   );
 

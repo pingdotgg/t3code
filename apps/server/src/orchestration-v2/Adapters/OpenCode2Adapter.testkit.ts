@@ -165,7 +165,7 @@ const replayHttpClient = (
   controller: OpenCodeReplayController,
   replayGate: ProviderReplayGate | undefined,
   onPrompt: ((input: unknown) => void) | undefined,
-  beforeResponse: ((path: string) => Effect.Effect<void>) | undefined,
+  beforeResponse: ((path: string, method: string) => Effect.Effect<void>) | undefined,
 ) =>
   HttpClient.make((request, url) =>
     Effect.tryPromise({
@@ -230,7 +230,7 @@ const replayHttpClient = (
         }),
     }).pipe(
       Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
-      Effect.tap(() => beforeResponse?.(url.pathname) ?? Effect.void),
+      Effect.tap(() => beforeResponse?.(url.pathname, request.method) ?? Effect.void),
     ),
   );
 
@@ -239,7 +239,7 @@ export const replayServer = (
   options?: {
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
-    readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly beforeResponse?: (path: string, method: string) => Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
@@ -298,7 +298,7 @@ const makeReplayAdapter = (
   options?: {
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
-    readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly beforeResponse?: (path: string, method: string) => Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
@@ -355,7 +355,7 @@ export const openCode2ReplayAdapter = (
   options?: {
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
-    readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly beforeResponse?: (path: string, method: string) => Effect.Effect<void>;
     readonly version?: string;
     readonly onPrompt?: (input: unknown) => void;
     readonly borrowers?: { current: number };

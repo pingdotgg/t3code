@@ -262,7 +262,7 @@ interface OpenBlock {
 
 interface UserMcpStart {
   readonly fiber: Fiber.Fiber<boolean>;
-  readonly wait: Fiber.Fiber<boolean | void>;
+  readonly wait: Fiber.Fiber<"ready" | "failed" | "pending">;
 }
 
 interface UserMcpRegistration {
@@ -4903,16 +4903,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
 
     const removeSharedUserMcp = (entry: UserMcpRegistration) =>
-      entry.gate.withPermit(
-        Effect.gen(function* () {
-          if (userMcpRegistry.get(entry.key) !== entry || entry.owners.size !== 0) return;
-          // An owner arriving during DELETE waits on the gate, then starts from scratch.
-          const removed = yield* removeMcp(entry);
-          entry.start = undefined;
-          entry.settled = false;
-          if (removed && entry.owners.size === 0) userMcpRegistry.delete(entry.key);
-        }),
-      );
+      entry.gate
+        .withPermit(
+          Effect.gen(function* () {
+            if (userMcpRegistry.get(entry.key) !== entry || entry.owners.size !== 0) return;
+            // An owner arriving during DELETE waits on the gate, then starts from scratch.
+            const removed = yield* removeMcp(entry);
+            entry.start = undefined;
+            entry.settled = false;
+            if (removed && entry.owners.size === 0) userMcpRegistry.delete(entry.key);
+          }),
+        )
+        .pipe(
+          // Cancelling an unload must not release the gate while its DELETE is in flight.
+          Effect.forkIn(sessionScope, { startImmediately: true }),
+          Effect.flatMap(Fiber.join),
+        );
 
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
@@ -4952,7 +4958,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.forkIn(sessionScope, { startImmediately: true }),
       );
       // All owners share the prompt deadline, including late joiners. A successful
-      // start on older versions needs the full reload delay *after* that deadline.
+      // start on older versions needs the full reload delay even if it crosses that deadline.
       const wait = yield* Fiber.join(fiber).pipe(
         Effect.timeoutOrElse({
           duration: INVENTORY_TIMEOUT,
@@ -4961,14 +4967,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               server: server.name,
             }),
         }),
-        Effect.tap((started) =>
-          started && !entry.settled && compareSemverVersions(connection.version, "2.2.6") < 0
-            ? Effect.sleep(MCP_TOOL_RELOAD_SETTLE)
-            : Effect.void,
-        ),
-        Effect.tap((started) =>
-          Effect.sync(() => {
-            if (started) entry.settled = true;
+        Effect.flatMap(
+          Effect.fnUntraced(function* (started) {
+            if (started === undefined) return "pending" as const;
+            if (!started) return "failed" as const;
+            if (!entry.settled && compareSemverVersions(connection.version, "2.2.6") < 0) {
+              yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
+            }
+            entry.settled = true;
+            return "ready" as const;
           }),
         ),
         Effect.forkIn(sessionScope, { startImmediately: true }),
@@ -4997,11 +5004,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             const start = yield* startUserMcp(entry, server);
             entry.start = start;
             return { start, joined: false };
-          }),
+          }).pipe(Effect.uninterruptible),
         );
       const { start, joined } = yield* acquire();
       const result = yield* Fiber.join(start.wait);
-      if (result === false && joined) {
+      if (result === "failed" && joined) {
         // Only one waiter retries a failed attempt. A timeout leaves the original connect running.
         const retry = yield* acquire(start);
         yield* Fiber.join(retry.start.wait);
@@ -5038,13 +5045,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         entry.owners.add(state);
         return { server, entry };
       });
-      state.userMcp = toAdd.map(({ entry }) => entry);
+      state.userMcp = [...toAdd.map(({ entry }) => entry), ...dropped];
       yield* Effect.forEach(dropped, removeSharedUserMcp, { concurrency: 8, discard: true });
       // Only this thread retries its failed removals. Other workspaces never pay for them.
-      for (const entry of dropped) {
-        if (entry.owners.size === 0 && userMcpRegistry.get(entry.key) === entry)
-          state.userMcp.push(entry);
-      }
+      state.userMcp = state.userMcp.filter(
+        (entry) =>
+          entry.owners.has(state) ||
+          (entry.owners.size === 0 && userMcpRegistry.get(entry.key) === entry),
+      );
       // Re-register every turn: OpenCode may have evicted the idle Location.
       yield* Effect.forEach(toAdd, ({ entry, server }) => ensureUserMcp(entry, server), {
         concurrency: "unbounded",
