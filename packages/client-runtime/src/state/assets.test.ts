@@ -29,12 +29,14 @@ import type * as RpcSession from "../rpc/session.ts";
 import * as Story from "../../testkit/story/Story.ts";
 import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
 import {
+  assetUrlStateFromResult,
   AssetUrlMinter,
   createAssetEnvironmentAtoms,
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
   retainShownAssetUrl,
+  thumbnailAssetUrl,
 } from "./assets.ts";
 
 describe("project favicon URLs", () => {
@@ -446,6 +448,28 @@ function setup(initial: MintResult) {
   };
   return { mount, settle, url, mints: () => mints };
 }
+
+describe("thumbnailAssetUrl", () => {
+  it("gives a tile the thumbnail that the server offers, under a revision of its own", () => {
+    const tileFor = (offer: Pick<AssetCreateUrlResult, "thumbnail">) => {
+      const result = { relativeUrl: "/api/assets/t/a.png", expiresAt: 1, fileRevision: "1" };
+      const imageDimensions = { width: 3024, height: 1964 };
+      const state = assetUrlStateFromResult(
+        AsyncResult.success({ ...result, imageDimensions, ...offer }),
+        "https://host",
+      );
+      return state._tag === "Success" ? thumbnailAssetUrl(state) : state;
+    };
+    expect(tileFor({})).toMatchObject({
+      url: "https://host/api/assets/t/a.png",
+      fileRevision: "1",
+    });
+    expect(tileFor({ thumbnail: true })).toMatchObject({
+      url: "https://host/api/assets/t/a.png?thumbnail",
+      fileRevision: "1:thumbnail",
+    });
+  });
+});
 
 describe("makeRevisionedAssetUrlFamily", () => {
   it("re-mints a settled URL on first read and on each new revision, not on remount", () => {

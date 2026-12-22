@@ -1,7 +1,10 @@
+import * as NodeZlib from "node:zlib";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import {
+  ASSET_THUMBNAIL_PARAM,
   AssetAccessError,
   AssetCreateUrlInput,
   AssetCreateUrlResult,
@@ -16,9 +19,11 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { readImageDimensions } from "@t3tools/shared/imageDimensions";
 import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon";
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
+import { PhotonImage } from "@silvia-odwyer/photon-node";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -30,6 +35,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http";
 
 import * as AssetSigner from "./AssetSigner.ts";
+import * as ImageThumbnails from "./ImageThumbnails.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -220,6 +226,7 @@ const layerTest = Layer.mergeAll(
     Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
   ),
   WorkspacePreviewRevisions.layer,
+  ImageThumbnails.layer,
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) => {
@@ -2030,6 +2037,87 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         expect(yield* Effect.promise(() => unchanged.text())).toBe("");
       }),
     ),
+  );
+
+  it.effect("offers a thumbnail on request, and sends the image itself where there is none", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const shared = yield* Layer.build(
+          Layer.mergeAll(layerTest, Layer.succeed(Orchestrator.OrchestratorV2, orchestrator)),
+        );
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-image-thumbnail-" });
+        const file = path.join(yield* fs.realPath(directory), "screen.png");
+        const { handler, dispose } = HttpRouter.toWebHandler(
+          layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+          { disableLogger: true },
+        );
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const resource = {
+          _tag: "media-file" as const,
+          threadId: ThreadId.make("thread-1"),
+          path: file,
+        };
+        const issue = (offerThumbnail: boolean) =>
+          issueAssetUrl({ resource, offerThumbnail }).pipe(Effect.provide(shared));
+        const get = (relativeUrl: string) =>
+          Effect.promise(() => {
+            const url = `http://localhost${relativeUrl}?${ASSET_THUMBNAIL_PARAM}`;
+            return handler(new Request(url));
+          });
+        const askForThumbnail = Effect.fn(function* (image: Uint8Array) {
+          yield* fs.writeFile(file, Buffer.concat([image, Buffer.alloc(500_000)]));
+          const { relativeUrl, thumbnail } = yield* issue(true);
+          expect(thumbnail).toBe(true);
+          return yield* get(relativeUrl);
+        });
+        const screenshot = (alpha: number) => {
+          const pixels = new Uint8Array(1512 * 900 * 4);
+          for (let at = 0; at < pixels.length; at += 4) pixels.set([90, 40, 200, alpha], at);
+          return new PhotonImage(pixels, 1512, 900).get_bytes();
+        };
+        const withChunk = (name: string, data: Uint8Array) => {
+          const image = screenshot(255);
+          const chunk = Buffer.concat([Buffer.alloc(4), Buffer.from(name), data, Buffer.alloc(4)]);
+          chunk.writeUInt32BE(data.length);
+          chunk.writeUInt32BE(NodeZlib.crc32(chunk.subarray(4, -4)), chunk.length - 4);
+          return Buffer.concat([image.subarray(0, 33), chunk, image.subarray(33)]);
+        };
+
+        // Most screenshots from a Mac have a colour profile.
+        const profile = Buffer.from("RGB ".padStart(20).padEnd(200));
+        const zipped = Buffer.concat([Buffer.from("P3\0\0"), NodeZlib.deflateSync(profile)]);
+        const response = yield* askForThumbnail(withChunk("iCCP", zipped));
+        expect(response.headers.get("content-type")).toBe("image/jpeg");
+        const thumbnail = new Uint8Array(yield* Effect.promise(() => response.arrayBuffer()));
+        expect(readImageDimensions(thumbnail)).toEqual({ width: 710, height: 423 });
+        const [red, green, blue] = PhotonImage.new_from_byteslice(thumbnail).get_raw_pixels();
+        expect([red! - 90, green! - 40, blue! - 200].every((off) => Math.abs(off) < 4)).toBe(true);
+        expect(Buffer.from(thumbnail).includes(profile)).toBe(true);
+
+        const turned = Buffer.from("4d4d002a00000008000101120003000000010003000000000000", "hex");
+        const broken = screenshot(255).slice(0, 5000);
+        const jpeg = PhotonImage.new_from_byteslice(screenshot(255)).get_bytes_jpeg(90);
+        const withLostProfile = Buffer.concat([jpeg, Buffer.from("ICC_PROFILE")]);
+        const images = [broken, withLostProfile, screenshot(128), withChunk("eXIf", turned)];
+        for (const image of images) {
+          const redirect = yield* askForThumbnail(image);
+          expect(redirect.status).toBe(302);
+          expect(redirect.headers.get("location")).toBe("./screen.png");
+        }
+        const download = yield* issueAssetUrl({
+          resource: { ...resource, disposition: "attachment" },
+        }).pipe(Effect.provide(shared));
+        const attachment = yield* get(download.relativeUrl);
+        expect(attachment.headers.get("content-disposition")).toContain("attachment");
+        // A direct connection gets the same answer as from a server without thumbnails.
+        expect(yield* issue(false)).not.toHaveProperty("thumbnail");
+        yield* fs.writeFile(file, screenshot(255));
+        expect(yield* issue(true)).not.toHaveProperty("thumbnail");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect(

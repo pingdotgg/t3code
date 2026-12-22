@@ -1,4 +1,5 @@
 import {
+  ASSET_THUMBNAIL_PARAM,
   type AssetCreateUrlInput,
   type AssetCreateUrlResult,
   type AssetImageDimensions,
@@ -42,6 +43,11 @@ export const EMPTY_ASSET_URL_ATOM = Atom.make(AsyncResult.initial<never, never>(
   Atom.withLabel("asset-url:empty"),
 );
 
+/** A small copy of an image, with the size of the image itself. */
+export interface AssetThumbnail extends AssetImageDimensions {
+  readonly src: string;
+}
+
 export type AssetUrlState =
   | { readonly _tag: "Loading" }
   | {
@@ -55,6 +61,7 @@ export type AssetUrlState =
       readonly sourcePath?: string;
       readonly imageDimensions?: AssetImageDimensions;
       readonly fileRevision?: string;
+      readonly thumbnail?: AssetThumbnail;
       readonly mcpAppDocumentProof?: string;
     };
 
@@ -99,6 +106,9 @@ export function assetUrlStateFromResult(
       ? { imageDimensions: result.value.imageDimensions }
       : {}),
     ...(result.value.fileRevision !== undefined ? { fileRevision: result.value.fileRevision } : {}),
+    ...(result.value.thumbnail && result.value.imageDimensions
+      ? { thumbnail: { ...result.value.imageDimensions, src: `${url}?${ASSET_THUMBNAIL_PARAM}` } }
+      : {}),
     ...(result.value.mcpAppDocumentProof !== undefined
       ? { mcpAppDocumentProof: result.value.mcpAppDocumentProof }
       : {}),
@@ -106,6 +116,13 @@ export function assetUrlStateFromResult(
 }
 
 type ResolvedAssetUrl = Extract<AssetUrlState, { readonly _tag: "Success" }>;
+
+/** For a tile. A saved thumbnail has its own revision, so it never shows where the image belongs. */
+export function thumbnailAssetUrl(state: ResolvedAssetUrl): ResolvedAssetUrl {
+  if (!state.thumbnail) return state;
+  const revision = state.fileRevision && { fileRevision: `${state.fileRevision}:thumbnail` };
+  return { ...state, url: state.thumbnail.src, ...revision };
+}
 
 export interface ShownAssetUrl {
   readonly key: string;

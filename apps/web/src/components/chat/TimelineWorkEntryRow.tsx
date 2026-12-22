@@ -401,6 +401,7 @@ export function ViewedImagesTimelineRow({
             srcFragment={image.srcFragment}
             workspaceRoot={workspaceRoot}
             maxHeightRem={10}
+            thumbnail
             onImageExpand={onImageExpand}
           />
         ) : null;

@@ -57,6 +57,7 @@ import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
+import { canHaveThumbnail } from "./ImageThumbnails.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { extractIcnsPng } from "./icns.ts";
@@ -469,6 +470,7 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
                 identity: { device: file.info.dev.toString(), inode: file.info.ino.toString() },
                 fileRevision: mediaFileRevision(file.info),
                 dimensions,
+                thumbnail: !download && canHaveThumbnail(canonicalFile, file.info.size, dimensions),
               }),
             ),
       ),
@@ -495,6 +497,7 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
       fileName: path.basename(canonicalFile),
       fileRevision: opened.fileRevision,
       imageDimensions: opened.dimensions,
+      thumbnail: opened.thumbnail,
     };
   },
 );
@@ -629,6 +632,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   readonly projectFaviconPath?: string;
   /** Where a cloned project's checkout stands, while the clone tracker still knows it. */
   readonly projectCheckout?: "pending" | "cloned";
+  readonly offerThumbnail?: boolean;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -639,6 +643,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   let sourcePath: string | undefined;
   let imageDimensions: ImageDimensions | null = null;
   let fileRevision: string | undefined;
+  let thumbnail = false;
 
   switch (input.resource._tag) {
     case "media-file": {
@@ -670,6 +675,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileName = finalized.fileName;
       imageDimensions = finalized.imageDimensions;
       fileRevision = finalized.fileRevision;
+      thumbnail = input.offerThumbnail === true && finalized.thumbnail;
       break;
     }
     case "workspace-file": {
@@ -1003,6 +1009,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
     ...(sourcePath !== undefined ? { sourcePath } : {}),
     ...(imageDimensions !== null ? { imageDimensions } : {}),
     ...(fileRevision !== undefined ? { fileRevision } : {}),
+    ...(thumbnail ? { thumbnail } : {}),
     ...(mcpAppDocumentProof !== undefined ? { mcpAppDocumentProof } : {}),
   };
 });

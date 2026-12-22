@@ -3,6 +3,7 @@ import * as NodeZlib from "node:zlib";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as Mime from "effect/http/Mime";
 import {
+  ASSET_THUMBNAIL_PARAM,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
@@ -62,6 +63,7 @@ import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
+import * as ImageThumbnails from "./assets/ImageThumbnails.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -901,6 +903,19 @@ export const layerAssetRoute = HttpRouter.add(
           }),
         ),
       );
+    }
+    const wantsThumbnail = url.value.searchParams.has(ASSET_THUMBNAIL_PARAM);
+    if (wantsThumbnail && "file" in asset && asset.file && !("download" in asset)) {
+      const thumbnails = yield* ImageThumbnails.ImageThumbnails;
+      const thumbnail = yield* thumbnails.get(asset.path, asset.file);
+      if (thumbnail === null) {
+        // The browser then has the image under its own URL, which the viewer asks for.
+        return HttpServerResponse.redirect(`./${suffix.slice(separatorIndex + 1)}`, {
+          headers: { "cache-control": "private, max-age=60" },
+        });
+      }
+      const headers = assetResponseHeaders(asset.path, { mimeType: "image/jpeg" });
+      return bytesOrHeadResponse(thumbnail, headers, request.method === "HEAD" ? "HEAD" : "GET");
     }
     return yield* assetFileResponse(
       { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },

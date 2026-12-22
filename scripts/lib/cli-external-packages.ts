@@ -16,6 +16,8 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   // The dictation cleanup worker requires it from disk and it loads per-platform binaries.
   "onnxruntime-node",
   "onnxruntime-common",
+  // The image thumbnail worker requires it from disk, where it finds its WebAssembly file.
+  "@silvia-odwyer/photon-node",
   // The local speech worker imports it from disk to encode MP3 off the server's thread.
   "@breezystack/lamejs",
   // Speech Rule Engine reads its rule files from beside its module, and requires these.

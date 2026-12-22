@@ -1,4 +1,5 @@
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
+import type { AssetThumbnail } from "@t3tools/client-runtime/state/assets";
 import type {
   AssetImageDimensions,
   AssetResource,
@@ -236,6 +237,8 @@ const CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME = cn(
  */
 export function ChatMarkdownImage(props: {
   readonly src: string | null;
+  /** Drawn here in place of `src`, which everything else still takes. */
+  readonly thumbnail?: AssetThumbnail | undefined;
   readonly sourceFailed?: boolean | undefined;
   readonly unavailableDetail?: string | undefined;
   readonly alt: string;
@@ -256,7 +259,7 @@ export function ChatMarkdownImage(props: {
   const m = useMessages();
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const src = props.src ?? loadedSrc;
+  const src = props.thumbnail?.src ?? props.src ?? loadedSrc;
   const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
   const settled = src !== null && !failed && (!props.standalone || loadedSrc !== null);
   // Cached images are complete before `onLoad` can fire.
@@ -264,7 +267,8 @@ export function ChatMarkdownImage(props: {
     if (!image) return;
     if (image.complete && image.naturalWidth > 0) setLoadedSrc(image.currentSrc || image.src);
     markdownImageItems.set(image, {
-      src,
+      src: props.src ?? src,
+      ...(props.thumbnail ? { thumbnail: props.thumbnail } : {}),
       name: props.alt.trim() || "image",
       actionsSource: props.actionsSource,
       ...(props.originalUrl ? { originalUrl: props.originalUrl } : {}),
@@ -299,6 +303,13 @@ export function ChatMarkdownImage(props: {
             props.onImageExpand && "cursor-zoom-in",
           )}
           style={props.style}
+          onDragStart={(event) => {
+            if (!props.thumbnail || !props.src) return;
+            // Chromium prefers this to the file that it would drag out, which is the thumbnail.
+            const type = /\.png(#|$)/i.test(props.src) ? "png" : "jpeg";
+            const name = props.alt.replaceAll(":", "_");
+            event.dataTransfer.setData("DownloadURL", `image/${type}:${name}:${props.src}`);
+          }}
           {...expandableMarkdownImageProps(props.onImageExpand, props.alt, m)}
           {...imageEvents(src)}
         />
@@ -495,6 +506,8 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   readonly srcFragment?: string;
   readonly standalone?: boolean | undefined;
   readonly maxHeightRem?: number | undefined;
+  /** Draw the server's small copy if it has one. For images up to 10rem tall. */
+  readonly thumbnail?: boolean | undefined;
   readonly style?: CSSProperties | undefined;
   /** The image's size known before its asset URL arrives, such as one its message recorded. */
   readonly knownSize?: AssetImageDimensions | undefined;
@@ -589,6 +602,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     <ChatMarkdownImage
       key={JSON.stringify([props.environmentId, props.resource, props.srcFragment])}
       src={src}
+      thumbnail={props.thumbnail && assetUrl._tag === "Success" ? assetUrl.thumbnail : undefined}
       sourceFailed={unavailable}
       unavailableDetail={unavailableDetail}
       alt={props.alt}

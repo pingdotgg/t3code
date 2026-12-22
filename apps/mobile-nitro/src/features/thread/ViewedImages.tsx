@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { thumbnailAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { fileBasename } from "@t3tools/shared/path";
@@ -78,7 +79,8 @@ export function ViewedImage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const state = useAssetUrlState(props.environmentId, props.asset.resource);
+  const imageUrl = useAssetUrlState(props.environmentId, props.asset.resource);
+  const state = imageUrl._tag === "Success" ? thumbnailAssetUrl(imageUrl) : imageUrl;
   const svg = /\.svg$/i.test(props.asset.resource.path);
   const bitmap = useAssetImageLoader(props.environmentId, props.asset.resource, svg ? null : state);
   const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;

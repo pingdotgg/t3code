@@ -13,7 +13,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { getMessages, msg } from "gt-react";
 
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { type AssetThumbnail, resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -26,6 +26,7 @@ import type { EditedImage, ImageAnnotationTarget } from "./ImageAnnotationOverla
 
 export interface ExpandedImageItem {
   src: string | null;
+  thumbnail?: AssetThumbnail;
   name: string;
   mimeType?: string;
   type?: "video";

@@ -1,3 +1,5 @@
+import type { AssetThumbnail } from "@t3tools/client-runtime/state/assets";
+import type { AssetImageDimensions } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   createContext,
@@ -58,6 +60,7 @@ export interface ZoomableImageHandle {
 
 export function ZoomableImage({
   src,
+  thumbnail,
   name,
   mimeType,
   onError,
@@ -65,6 +68,8 @@ export function ZoomableImage({
   ref,
 }: {
   src: string;
+  /** Shown until the image has loaded. */
+  thumbnail?: AssetThumbnail | undefined;
   name: string;
   mimeType?: string | undefined;
   onError: () => void;
@@ -75,7 +80,8 @@ export function ZoomableImage({
   const gt = useGT();
   const viewportRef = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(false);
-  const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
+  const [loadedSize, setNaturalSize] = useState<AssetImageDimensions>();
+  const naturalSize = loadedSize ?? thumbnail ?? { width: 0, height: 0 };
   const view = useOwnerWindow();
   const viewerSize = useSyncExternalStore(
     (onChange) => subscribeViewerSize(view, onChange),
@@ -279,9 +285,14 @@ export function ZoomableImage({
           alt={name}
           draggable={false}
           className="block max-w-none select-none"
-          style={
-            naturalSize.width ? { width, height } : { maxWidth: "var(--media-width)", maxHeight }
-          }
+          style={{
+            ...(naturalSize.width
+              ? { width, height }
+              : { maxWidth: "var(--media-width)", maxHeight }),
+            ...(thumbnail && !loadedSize
+              ? { background: `url("${thumbnail.src}") 0 0 / 100% 100%` }
+              : {}),
+          }}
           onLoad={(event) => {
             setNaturalSize({
               width: event.currentTarget.naturalWidth,

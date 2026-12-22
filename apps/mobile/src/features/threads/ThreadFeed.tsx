@@ -234,6 +234,7 @@ import {
   SelectableMarkdownText,
   type MarkdownFileContextMenu,
   type MarkdownImageRenderer,
+  type MarkdownImageRequest,
   type MarkdownImageSourceResolver,
   type MarkdownLinkCustomization,
   type NativeMarkdownTextStyle,
@@ -2347,7 +2348,7 @@ function renderFeedEntry(
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
     readonly renderMarkdownImage: MarkdownImageRenderer;
-    readonly renderViewedImage: MarkdownImageRenderer;
+    readonly renderViewedImage: (image: MarkdownImageRequest, thumbnail?: boolean) => ReactNode;
     readonly renderReasoning: RenderReasoning;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
     readonly replyActionSize: { readonly button: number; readonly icon: number };
@@ -2546,7 +2547,7 @@ function renderFeedEntry(
                 onPressPreview={props.onPressPreview}
               />
             ) : (
-              props.renderViewedImage({ href: path, alt: null, title: null })
+              props.renderViewedImage({ href: path, alt: null, title: null }, true)
             )}
           </View>
         ))}
@@ -4431,7 +4432,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       />
     );
   };
-  const renderViewedImage: MarkdownImageRenderer = (image) => {
+  const renderViewedImage = (image: MarkdownImageRequest, thumbnail?: boolean) => {
     const viewedImage = resolveViewedImageAsset(image.href, {
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
@@ -4451,6 +4452,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         resource={viewedImage.resource}
         alt={viewedImage.alt}
         srcFragment={viewedImage.srcFragment}
+        thumbnail={thumbnail}
         actionsSource={
           actionsSource && "resource" in actionsSource
             ? { ...actionsSource, resource: viewedImage.resource }

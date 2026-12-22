@@ -92,6 +92,8 @@ export const AssetImageDimensions = Schema.Struct({
 });
 export type AssetImageDimensions = typeof AssetImageDimensions.Type;
 
+export const ASSET_THUMBNAIL_PARAM = "thumbnail";
+
 export const AssetCreateUrlResult = Schema.Struct({
   // The signed token carries the workspace root and path, base64-encoded.
   relativeUrl: TrimmedNonEmptyString.check(
@@ -105,6 +107,8 @@ export const AssetCreateUrlResult = Schema.Struct({
   imageDimensions: Schema.optional(AssetImageDimensions),
   /** Changes only when the file's contents or identity change, unlike `relativeUrl`, which is re-signed on every mint. */
   fileRevision: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  /** With `ASSET_THUMBNAIL_PARAM` in its query, the URL gives a small copy of the image. */
+  thumbnail: Schema.optionalKey(Schema.Literal(true)),
   mcpAppDocumentProof: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type AssetCreateUrlResult = typeof AssetCreateUrlResult.Type;

@@ -4738,6 +4738,8 @@ const layerWsRpc = (
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (input) {
               const path = yield* Path.Path;
+              // Only over a tunnel or from a public address: nearby, the image itself is as fast.
+              const offerThumbnail = directFileAttachments === undefined;
               if (
                 input.resource._tag === "attachment" ||
                 input.resource._tag === "native-app-icon" ||
@@ -4749,7 +4751,7 @@ const layerWsRpc = (
                   path.isAbsolute(input.resource.path) &&
                   !isNetworkPath(input.resource.path))
               ) {
-                return yield* issueAssetUrl({ resource: input.resource });
+                return yield* issueAssetUrl({ resource: input.resource, offerThumbnail });
               }
               if (input.resource._tag === "draft-workspace-file") {
                 return yield* issueAssetUrl({
@@ -4814,6 +4816,7 @@ const layerWsRpc = (
               return yield* issueAssetUrl({
                 resource: input.resource,
                 workspaceRoot: thread.thread.worktreePath ?? project.value.workspaceRoot,
+                offerThumbnail,
               });
             }),
           [WS_METHODS.assetsPersistChatAttachments]: (input) =>
