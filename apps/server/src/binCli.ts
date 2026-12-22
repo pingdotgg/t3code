@@ -444,6 +444,10 @@ export function runCli() {
     terminated = true;
   };
   process.on("SIGTERM", onSigterm);
+  // A closed terminal or dropped SSH session sends SIGHUP, which runMain does not handle. Without
+  // this it skips finalizers, such as `t3 doctor` restarting the background service it stopped.
+  const onSighup = () => void process.emit("SIGTERM");
+  process.on("SIGHUP", onSighup);
 
   maybeOfferInstall.pipe(
     // The offer handles its own errors; even an unexpected defect must not stop the command.
@@ -469,6 +473,7 @@ export function runCli() {
       disableErrorReporting: true,
       teardown: (exit, onExit) => {
         process.removeListener("SIGTERM", onSigterm);
+        process.removeListener("SIGHUP", onSighup);
         if (
           terminated &&
           isServerRunning() &&
