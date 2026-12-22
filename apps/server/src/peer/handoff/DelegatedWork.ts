@@ -215,7 +215,8 @@ const make = Effect.gen(function* () {
           allowNonZeroExit: stdin !== undefined,
           ...(stdin === undefined ? {} : { stdin }),
         });
-      if ((yield* run(["status", "--porcelain"])).stdout !== "") return false;
+      const status = ["status", "--porcelain", "--untracked-files=normal"];
+      if ((yield* run([...status, "--ignore-submodules=none"])).stdout !== "") return false;
       // A project in a folder of its repository would be elsewhere in the copy.
       if ((yield* run(["rev-parse", "--show-prefix"])).stdout.trim() !== "") return false;
       const named = task
@@ -227,7 +228,9 @@ const make = Effect.gen(function* () {
         // Exits 1 when it ignores none of them.
         if (Number(ignored.exitCode) !== 1) return false;
       }
-      const words = new Set(task.split(/[^\w./-]+|\.{2,}/).map((word) => word.replace(/\.$/, "")));
+      const words = new Set(
+        task.split(/[^\w./-]+|\.{2,}/).map((word) => word.replace(/^refs\/heads\/|\.$/g, "")),
+      );
       const branches = (yield* driver.listLocalBranchNames(cwd)).filter((name) => words.has(name));
       const revisions = [
         ...branches.map((name) => `refs/heads/${name}`),

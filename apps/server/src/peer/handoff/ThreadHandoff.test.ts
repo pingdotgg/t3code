@@ -3187,9 +3187,11 @@ it.effect("Auto sends a review to the idle box in a copy of its parent's checkou
 
       // A copy would lack each of these.
       expect(yield* review("Review origin/main...t3/other.")).toBeNull();
+      expect(yield* review("Review origin/main...refs/heads/t3/other.")).toBeNull();
       expect(yield* review(`Review commit ${other}.`)).toBeNull();
       expect(yield* review(`Check it against ${laptopRepo}/notes/plan.md.`)).toBeNull();
       const draft = path.join(laptopRepo, "draft.ts");
+      yield* git(laptopRepo, ["config", "status.showUntrackedFiles", "no"]);
       yield* fileSystem.writeFileString(draft, "export {};\n");
       expect(yield* review("Review the change.")).toBeNull();
       yield* fileSystem.remove(draft);
