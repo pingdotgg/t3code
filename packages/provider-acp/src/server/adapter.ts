@@ -836,6 +836,11 @@ export interface AcpAdapterFlavor {
   readonly postSettleCommandHold?: {
     readonly timeout: Duration.Input;
     readonly isCommand: (toolCall: AcpToolCallState) => boolean;
+    /**
+     * A timer detaches from an open prompt like a command, but is silent until it fires, so
+     * `timeout` never releases it.
+     */
+    readonly isTimer?: (toolCall: AcpToolCallState) => boolean;
   };
   readonly isProviderWakeNotification?: (
     notification: EffectAcpSchema.SessionNotification,
@@ -3587,9 +3592,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const unassignedEndedDetachedAwaitedIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         // Ended detached awaited command ids owned by the currently offered continuation wake.
         const activeContinuationEndedAwaitedIds = yield* Ref.make<ReadonlySet<string>>(new Set());
+        const isAgentTimer = (tool: AcpToolCallState) =>
+          flavor.postSettleCommandHold?.isTimer?.(tool) === true;
         const isDetachableOpenPromptCommand = (tool: AcpToolCallState) =>
           toolStatus(tool.status) === "running" &&
-          flavor.postSettleCommandHold?.isCommand(tool) === true;
+          (flavor.postSettleCommandHold?.isCommand(tool) === true || isAgentTimer(tool));
         const hasRunningDetachedOutlivingCommands = Effect.fnUntraced(function* (
           sessionId: string | null,
           options?: { readonly excludeHoldExpired?: boolean },
@@ -3622,7 +3629,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const description = tool.command?.trim() || tool.title?.trim() || undefined;
             tasks.push({
               taskId: toolCallId,
-              kind: "command",
+              kind: isAgentTimer(tool) ? "background_task" : "command",
               ...(description === undefined ? {} : { description }),
               awaited: true,
             });
@@ -12052,9 +12059,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   context.unsettledReplyVerifyFiber = undefined;
                   if (detachableCommands.length > 0) {
                     const newlyAwaited: Array<string> = [];
+                    const newlyAwaitedCommands: Array<string> = [];
                     for (const tool of detachableCommands) {
                       if (!context.unawaitedToolCallIds.has(tool.toolCallId)) {
                         newlyAwaited.push(tool.toolCallId);
+                        if (!isAgentTimer(tool)) newlyAwaitedCommands.push(tool.toolCallId);
                         context.unawaitedToolCallIds.add(tool.toolCallId);
                       }
                     }
@@ -12065,7 +12074,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         for (const toolCallId of newlyAwaited) next.set(toolCallId, awaitedAt);
                         return next;
                       });
-                      yield* releaseSilentDetachedAwaitedCommands(newlyAwaited).pipe(
+                      yield* releaseSilentDetachedAwaitedCommands(newlyAwaitedCommands).pipe(
                         Effect.forkIn(sessionScope),
                       );
                     }
