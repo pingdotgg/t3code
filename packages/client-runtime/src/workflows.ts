@@ -21,7 +21,7 @@ import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { graphemeCutIndex } from "@t3tools/shared/String";
-import { parseUrl } from "@t3tools/shared/url";
+import { isWebUrl, parseUrl } from "@t3tools/shared/url";
 
 export interface WorkflowQuestionChoice {
   readonly value: string;
@@ -51,11 +51,6 @@ function field(value: unknown, key: string): unknown {
 
 const text = (value: unknown): string | null =>
   typeof value === "string" && value.trim() !== "" ? value : null;
-
-const isWebUrl = (url: string) => {
-  const protocol = parseUrl(url)?.protocol;
-  return protocol === "https:" || protocol === "http:";
-};
 
 /**
  * What a question shows. `request` is whatever the workflow handed `ask`, so a part that is
