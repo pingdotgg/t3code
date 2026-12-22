@@ -1,3 +1,5 @@
+import * as NodeWorkerThreads from "node:worker_threads";
+
 import {
   CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS,
   PREVIEW_URL_MAX_LENGTH,
@@ -13,6 +15,7 @@ import { isLoopbackHost, LSOF_LOCAL_HOST_TOKENS } from "@t3tools/shared/preview"
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -20,7 +23,9 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
+import * as RcRef from "effect/RcRef";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -31,6 +36,7 @@ import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { rawAsset } from "../rawAsset.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 
 export const ProcessGroupSignaler = Context.Reference<
@@ -131,6 +137,30 @@ const LSOF_PROBE = {
 const SHELL_COMMAND_NOT_FOUND = 127;
 const PROC_FD_WALK_LIMIT = 50_000;
 const SOCKET_OWNER_ATTEMPTS = 3;
+// Larger process tables are walked in a worker; small ones keep the Effect walk.
+const PROC_FD_WORKER_MIN_PIDS = 128;
+const PROC_FD_WORKER_IDLE = Duration.minutes(1);
+
+const ProcFdWalk = Schema.Struct({
+  owners: Schema.Array(
+    Schema.Tuple([
+      Schema.String,
+      Schema.Struct({ pid: Schema.Number, processName: Schema.NullOr(Schema.String) }),
+    ]),
+  ),
+  budget: Schema.Number,
+});
+const decodeProcFdWalk = Schema.decodeUnknownOption(ProcFdWalk);
+
+class ProcFdWorkerStartError extends Schema.TaggedError<ProcFdWorkerStartError>()(
+  "ProcFdWorkerStartError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Failed to start the socket owner worker.";
+  }
+}
+
 const WINDOWS_LISTENER_TIMEOUT_MS = 5_000;
 const WEB_PROBE_TIMEOUT = Duration.seconds(1);
 const WEB_PROBE_CACHE_TTL_MS = Duration.toMillis(Duration.seconds(15));
@@ -659,6 +689,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   });
   const webProbeCacheRef = yield* Ref.make<ReadonlyMap<string, WebProbeCacheEntry>>(new Map());
   const scanSemaphore = yield* Semaphore.make(1);
+  const lsofSemaphore = yield* Semaphore.make(1);
   const lsofMissingRef = yield* Ref.make(false);
   const windowsProcessNamesRef = yield* Ref.make<
     ReadonlyMap<number, { readonly name: string | null; readonly expiresAtMillis: number }>
@@ -886,13 +917,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     return owners;
   });
 
-  const findSocketOwners = Effect.fn("PortDiscovery.findSocketOwners")(function* (
+  const walkProcFds = Effect.fnUntraced(function* (
+    pids: ReadonlyArray<string>,
     inodes: ReadonlySet<string>,
   ) {
     const owners = new Map<string, { pid: number; processName: string | null }>();
-    const entries = yield* fileSystem.readDirectory("/proc").pipe(Effect.option);
-    if (Option.isNone(entries)) return null;
-    const pids = entries.value.filter((entry) => /^\d+$/.test(entry));
     let budget = PROC_FD_WALK_LIMIT;
     for (const pidText of pids) {
       if (owners.size === inodes.size || budget <= 0) break;
@@ -916,6 +945,69 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       );
       for (const inode of matched) owners.set(inode, { pid: Number(pidText), processName });
     }
+    return { owners, budget };
+  });
+
+  const procFdWorkerRef = yield* RcRef.make({
+    acquire: Effect.acquireRelease(
+      Effect.try({
+        try: () => {
+          const worker = new NodeWorkerThreads.Worker(
+            rawAsset("preview/procSocketOwners.raw.cjs"),
+            {
+              eval: true,
+            },
+          );
+          // A worker can die between walks, when no walk is listening for it.
+          const exited = Deferred.makeUnsafe<null>();
+          worker.on("error", () => {});
+          worker.once("exit", () => Deferred.doneUnsafe(exited, Effect.succeed(null)));
+          worker.unref();
+          return { worker, exited };
+        },
+        catch: (cause) => new ProcFdWorkerStartError({ cause }),
+      }),
+      ({ worker }) =>
+        Effect.sync(() => {
+          void worker.terminate().catch(() => {});
+        }),
+    ),
+    idleTimeToLive: PROC_FD_WORKER_IDLE,
+  });
+
+  // Null when the worker failed. Scans are serialized, so a worker has one walk at a time.
+  const walkProcFdsInWorker = Effect.fnUntraced(
+    function* (pids: ReadonlyArray<string>, inodes: ReadonlySet<string>) {
+      const { worker, exited } = yield* RcRef.get(procFdWorkerRef);
+      const walk = yield* Effect.callback<typeof ProcFdWalk.Type | null>((resume) => {
+        worker.once("message", (reply) =>
+          resume(Effect.succeed(Option.getOrNull(decodeProcFdWalk(reply)))),
+        );
+        worker.postMessage({ pids, inodes, budget: PROC_FD_WALK_LIMIT }, []);
+      }).pipe(
+        Effect.raceFirst(Deferred.await(exited)),
+        // A walk cannot be cancelled; drop its worker so the next walk never reads a late reply.
+        Effect.onInterrupt(() => RcRef.invalidate(procFdWorkerRef)),
+      );
+      if (walk === null) {
+        yield* RcRef.invalidate(procFdWorkerRef);
+        return null;
+      }
+      return { owners: new Map(walk.owners), budget: walk.budget };
+    },
+    Effect.scoped,
+    Effect.catchTags({ ProcFdWorkerStartError: () => Effect.succeed(null) }),
+  );
+
+  const findSocketOwners = Effect.fn("PortDiscovery.findSocketOwners")(function* (
+    inodes: ReadonlySet<string>,
+  ) {
+    const entries = yield* fileSystem.readDirectory("/proc").pipe(Effect.option);
+    if (Option.isNone(entries)) return null;
+    const pids = entries.value.filter((entry) => /^\d+$/.test(entry));
+    const { owners, budget } =
+      (pids.length >= PROC_FD_WORKER_MIN_PIDS ? yield* walkProcFdsInWorker(pids, inodes) : null) ??
+      (yield* walkProcFds(pids, inodes));
     const lsofMissing = yield* Ref.get(lsofMissingRef);
     return budget <= 0 && owners.size < inodes.size && !lsofMissing ? null : owners;
   });
@@ -1176,6 +1268,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const lsofResult = yield* processRunner
       .run({
         ...LSOF_PROBE,
+        pollSemaphore: lsofSemaphore,
         timeout: Duration.millis(LSOF_TIMEOUT_MS),
         // Partial output could hide another app's listener on an owned port.
         maxOutputBytes: 1024 * 1024,

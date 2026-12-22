@@ -3518,6 +3518,69 @@ it.effect("deletes a thread without reading its finished runs' history", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a send to a thread with an unused fork does not read its finished runs' history", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:unused-fork-source");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-unused-fork-source"),
+      threadId,
+      projectId: ProjectId.make("project:unused-fork"),
+      title: "Fork source",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const send = (name: string) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send-${name}`),
+        threadId,
+        messageId: MessageId.make(`message:${name}`),
+        text: name,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    yield* send("before-fork");
+    const run = (yield* projections.getThreadProjection(threadId)).runs[0]!;
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("unused-fork-source:completed"),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("fork-unused"),
+      sourceThreadId: threadId,
+      targetThreadId: ThreadId.make("thread:unused-fork"),
+      sourcePoint: { type: "run", runId: run.id },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // An attempt of a long-finished run; reading it fails, so a bounded send never does.
+    yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
+      (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+        provider_thread_id, status, payload_json)
+      VALUES ('obsolete-attempt', ${threadId}, 'old-run', 1, 'old-node', 'codex',
+        'old-provider-thread', 'completed', '{"obsolete":true}')`;
+    const exit = yield* Effect.exit(send("after-fork"));
+    assert.isTrue(Exit.isSuccess(exit), String(exit));
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("starts an agent pull request watch without reading runs Stop cannot have reached", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3682,6 +3745,182 @@ it.effect(
       yield* quiescence.awaitIdle;
       assert.equal(markerReads, 2);
       assert.deepEqual(warnings, []);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect.each(["cancels", "settles"] as const)(
+  "keeps a parent run completed while its delivery %s",
+  (step) => {
+    const quiescence = Quiescence.makeController();
+    const parentRead = Deferred.makeUnsafe<void>();
+    const releaseRead = Deferred.makeUnsafe<void>();
+    const threadId = ThreadId.make("thread:delivery-settlement-race");
+    let deliveryRunId: RunId | undefined;
+    const layer = makeTestLayer((store) => ({
+      ...store,
+      getThreadRecords: (id, fields, filter) =>
+        store
+          .getThreadRecords(id, fields, filter)
+          .pipe(
+            Effect.tap(() =>
+              deliveryRunId !== undefined &&
+              (step === "cancels" ? filter?.messageRunIds : filter?.runIds)?.includes(
+                deliveryRunId,
+              ) &&
+              fields.some((field) => field === "subagents")
+                ? Deferred.succeed(parentRead, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseRead)),
+                  )
+                : Effect.void,
+            ),
+          ),
+    })).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker)));
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const completedAt = DateTime.add(now, { seconds: 5 });
+      const modes = { runtimeMode: "full-access", interactionMode: "default" } as const;
+      const user = { createdBy: "user", creationSource: "web" } as const;
+      const message = { type: "message.dispatch", threadId, attachments: [] } as const;
+      const runFor = (messageId: MessageId) =>
+        projections
+          .getThreadRecords(threadId, ["runs"])
+          .pipe(Effect.map(({ runs }) => runs.find((run) => run.userMessageId === messageId)!));
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:delivery-settlement-race"),
+        threadId,
+        projectId: ProjectId.make("project:delivery-settlement-race"),
+        title: "Parent",
+        modelSelection,
+        branch: null,
+        worktreePath: null,
+        ...modes,
+        ...user,
+      });
+      const parentMessageId = MessageId.make("message:delivery-settlement-race:parent");
+      yield* orchestrator.dispatch({
+        ...message,
+        ...user,
+        commandId: CommandId.make("send:delivery-settlement-race:parent"),
+        messageId: parentMessageId,
+        text: "Delegate this",
+        dispatchMode: { type: "start_immediately" },
+      });
+      const parent = yield* runFor(parentMessageId);
+      // The second task keeps the cohort open after the first one's wake is cancelled.
+      for (const name of ["finished", "running"]) {
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make(`delegate:delivery-settlement-race:${name}`),
+          parentThreadId: threadId,
+          parentRunId: parent.id,
+          parentNodeId: parent.rootNodeId!,
+          task: name,
+          modelSelection,
+          createdBy: "agent",
+          creationSource: "mcp",
+          ...modes,
+        });
+      }
+      const { subagents } = yield* projections.getThreadRecords(threadId, ["subagents"]);
+      const task = subagents.find((candidate) => candidate.prompt === "finished")!;
+      const deliveryMessageId = MessageId.make("message:delivery-settlement-race:delivery");
+      const cohort = {
+        disposition: "open",
+        nextGeneration: 2,
+        delivery: { generation: 1, messageId: deliveryMessageId, taskIds: [task.id] },
+      } as const;
+      const { delegatedCompletion: _, ...parentLifecycle } = parent;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:delivery-settlement-race:running"),
+            type: "run.updated",
+            threadId,
+            runId: parent.id,
+            occurredAt: now,
+            payload: {
+              ...parentLifecycle,
+              status: "running",
+              startedAt: now,
+              delegatedCompletion: cohort,
+            },
+          },
+          {
+            id: EventId.make("event:delivery-settlement-race:task"),
+            type: "subagent.updated",
+            threadId,
+            runId: parent.id,
+            nodeId: task.id,
+            driver: task.driver,
+            occurredAt: now,
+            payload: {
+              ...task,
+              status: "completed",
+              result: "Done",
+              completedAt: now,
+              completionDelivery: { state: "claimed", observedByRunId: null },
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        ...message,
+        commandId: CommandId.make("send:delivery-settlement-race:delivery"),
+        messageId: deliveryMessageId,
+        text: "Task finished",
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: { parentRunId: parent.id, generation: 1, taskIds: [task.id] },
+      });
+      deliveryRunId = (yield* runFor(deliveryMessageId)).id;
+      const cancel = yield* orchestrator
+        .dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cancel:delivery-settlement-race"),
+          threadId,
+          runId: deliveryRunId,
+        })
+        .pipe(Effect.forkChild);
+
+      yield* Deferred.await(parentRead);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:delivery-settlement-race:completed"),
+            type: "run.updated",
+            threadId,
+            runId: parent.id,
+            occurredAt: completedAt,
+            payload: { ...parentLifecycle, status: "completed", startedAt: now, completedAt },
+          },
+        ],
+      });
+      yield* Deferred.succeed(releaseRead, undefined);
+      yield* Fiber.join(cancel);
+      yield* quiescence.awaitIdle;
+
+      const settled = yield* runFor(parentMessageId);
+      assert.equal(settled.status, "completed");
+      assert.deepEqual(settled.completedAt, completedAt);
+      assert.deepEqual(settled.delegatedCompletion, { ...cohort, delivery: null });
+
+      const nextMessageId = MessageId.make("message:delivery-settlement-race:next");
+      yield* orchestrator.dispatch({
+        ...message,
+        ...user,
+        commandId: CommandId.make("send:delivery-settlement-race:next"),
+        messageId: nextMessageId,
+        text: "Next message",
+        dispatchMode: { type: "queue_after_active" },
+      });
+      assert.notEqual((yield* runFor(nextMessageId)).status, "queued");
     }).pipe(Effect.provide(layer));
   },
 );
