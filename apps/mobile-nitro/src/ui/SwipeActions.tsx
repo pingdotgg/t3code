@@ -109,11 +109,14 @@ export function SwipeActions(
     /** The row's background, drawn behind the actions. */
     readonly background: string;
     readonly onAction: (id: string) => void | Promise<boolean>;
+    /** Multiplies the length of the animation that dismisses the row. */
+    readonly dismissScale?: (id: string) => number;
     readonly children?: ReactNode;
   },
 ) {
   const theme = useTheme();
   const lazy = typeof props.actions === "function";
+  const { dismissScale } = props;
   const stateRef = useRef({ onAction: props.onAction, actions: props.actions, theme });
   useLayoutEffect(() => {
     stateRef.current = { onAction: props.onAction, actions: props.actions, theme };
@@ -137,12 +140,14 @@ export function SwipeActions(
           return toNativeActions(typeof actions === "function" ? actions() : actions, currentTheme);
         });
       }
+      view.setDismissScale(dismissScale);
       return () => {
+        view.setDismissScale(undefined);
         if (lazy) view.setActionProvider(undefined);
         view.setOnAction(undefined);
       };
     },
-    [lazy],
+    [lazy, dismissScale],
   );
   return (
     <NativeSwipeActions

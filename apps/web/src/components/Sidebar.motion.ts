@@ -1,4 +1,4 @@
-const motionTiming = { duration: 150, easing: "ease-out" };
+const MOTION_MS = 150;
 const rowTravel = (height: number) => Math.min(height, 40);
 // Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
 const MAX_FADED_ROWS_PER_UPDATE = 40;
@@ -26,6 +26,7 @@ function progress(animation: Animation) {
 export function createSidebarListMotion(parent: HTMLUListElement) {
   let positions: Map<HTMLElement, RowPosition> | null = null;
   let disposed = false;
+  let motionTiming = { duration: MOTION_MS, easing: "ease-out" };
   const reducedMotion = parent.ownerDocument.defaultView?.matchMedia(
     "(prefers-reduced-motion: reduce)",
   );
@@ -155,8 +156,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   };
 
   return {
-    update(animate: boolean) {
+    /** `scale` shortens this update's motion; 0 moves every row at once. */
+    update(animate: boolean, scale = 1) {
       if (disposed) return;
+      motionTiming = { ...motionTiming, duration: MOTION_MS * scale };
       // A hidden list (the closed narrow sheet stays mounted) reports zero
       // offsets, which would make the first pass after it opens animate every row.
       if (parent.getClientRects().length === 0) {
@@ -203,6 +206,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       const kept = (node: HTMLElement) => next.has(node) && !crossed.has(node);
       const shouldAnimate =
         animate &&
+        scale > 0 &&
         positions !== null &&
         !reducedMotion?.matches &&
         fadeCount <= MAX_FADED_ROWS_PER_UPDATE;

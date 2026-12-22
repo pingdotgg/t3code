@@ -3,9 +3,11 @@ interface ThreadDismissal {
   readonly restore: () => void;
 }
 
-const rows = new Map<string, Set<() => ThreadDismissal>>();
+type Dismiss = (motionScale: number) => ThreadDismissal;
 
-export function registerThreadDismissal(key: string, dismiss: () => ThreadDismissal) {
+const rows = new Map<string, Set<Dismiss>>();
+
+export function registerThreadDismissal(key: string, dismiss: Dismiss) {
   const registrations = rows.get(key) ?? new Set();
   registrations.add(dismiss);
   rows.set(key, registrations);
@@ -19,8 +21,9 @@ export async function withThreadDismissal<T>(
   key: string,
   action: () => Promise<T>,
   succeeded: (result: T) => boolean,
+  motionScale = 1,
 ): Promise<T> {
-  const dismissals = Array.from(rows.get(key) ?? [], (dismiss) => dismiss());
+  const dismissals = Array.from(rows.get(key) ?? [], (dismiss) => dismiss(motionScale));
   let committed = false;
   try {
     await Promise.all(dismissals.map(({ finished }) => finished));

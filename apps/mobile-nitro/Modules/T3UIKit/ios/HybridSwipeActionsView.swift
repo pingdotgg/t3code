@@ -42,6 +42,10 @@ final class HybridSwipeActionsView: HybridSwipeActionsViewSpec {
     view.actionProvider = provider
   }
 
+  func setDismissScale(provider: (any Callback<(String), Double>)?) throws {
+    view.dismissScale = provider
+  }
+
   func setOnAction(listener: (any Callback<(String), Void>)?) throws {
     view.onAction = listener
   }
@@ -103,6 +107,7 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     didSet { for button in buttons { button.label.textColor = labelColor } }
   }
   var onAction: (any Callback<(String), Void>)?
+  var dismissScale: (any Callback<(String), Double>)?
 
   private let actionsView = UIView()
   /// Covers the content while open, so a tap closes the row instead of reaching the row's own tap.
@@ -489,21 +494,31 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     dismissed = true
     if Self.openRow === self { Self.openRow = nil }
     reveal = max(reveal, bounds.width)
+    let scale = (try? dismissScale?.callSync(action.id)) ?? 1
+    let finish = { [weak self] in
+      guard let self else { return }
+      self.animator = nil
+      self.apply()
+      guard self.dismissed else { return }
+      if scale > 0 {
+        self.gapClose = SwipeGapClose.start(after: self, scale: scale) { [weak self] in self?.close() }
+      }
+      self.onAction?.callAndForget(action.id)
+    }
+    // UIKit runs a zero-duration animator at its default length.
+    guard scale > 0 else {
+      actionsView.alpha = 0
+      finish()
+      return
+    }
     let animator = UIViewPropertyAnimator(
-      duration: 0.22, controlPoint1: CGPoint(x: 0.215, y: 0.61), controlPoint2: CGPoint(x: 0.355, y: 1))
+      duration: 0.22 * scale, controlPoint1: CGPoint(x: 0.215, y: 0.61), controlPoint2: CGPoint(x: 0.355, y: 1))
     animator.addAnimations { [weak self] in
       guard let self else { return }
       for view in self.contentViews { view.transform = CGAffineTransform(translationX: -self.reveal, y: 0) }
       self.actionsView.alpha = 0
     }
-    animator.addCompletion { [weak self] _ in
-      guard let self else { return }
-      self.animator = nil
-      self.apply()
-      guard self.dismissed else { return }
-      self.gapClose = SwipeGapClose.start(after: self) { [weak self] in self?.close() }
-      self.onAction?.callAndForget(action.id)
-    }
+    animator.addCompletion { _ in finish() }
     self.animator = animator
     animator.startAnimation()
   }
@@ -581,7 +596,7 @@ func cssColor(_ value: String) -> UIColor? {
  * transform and lays out its content view, so the rows move by the cell layer's sublayer transform.
  */
 private final class SwipeGapClose: NSObject {
-  private static let duration: CFTimeInterval = 0.3
+  private static let fullDuration: CFTimeInterval = 0.3
   private static let giveUpAfter: TimeInterval = 4
 
   private struct Row {
@@ -592,6 +607,7 @@ private final class SwipeGapClose: NSObject {
   private weak var list: UICollectionView?
   private var rows: [Row]
   private let height: CGFloat
+  private var duration: CFTimeInterval
   private var progress: CGFloat = 0
   private var from: CGFloat = 0
   private var to: CGFloat = 1
@@ -602,7 +618,9 @@ private final class SwipeGapClose: NSObject {
   private let giveUp: () -> Void
   private var giveUpTimer: Timer?
 
-  static func start(after host: SwipeActionsHostView, giveUp: @escaping () -> Void) -> SwipeGapClose? {
+  static func start(
+    after host: SwipeActionsHostView, scale: Double, giveUp: @escaping () -> Void
+  ) -> SwipeGapClose? {
     var cell: UIView? = host
     while let view = cell, !(view is UICollectionViewCell) { cell = view.superview }
     guard let cell = cell as? UICollectionViewCell else { return nil }
@@ -613,15 +631,19 @@ private final class SwipeGapClose: NSObject {
       .filter { $0 !== cell && $0.frame.minY >= cell.frame.maxY - 0.5 }
       .map { Row(cell: $0, top: $0.frame.minY) }
     guard !rows.isEmpty else { return nil }
-    let gap = SwipeGapClose(list: list, rows: rows, height: cell.frame.height, giveUp: giveUp)
+    let gap = SwipeGapClose(list: list, rows: rows, height: cell.frame.height, duration: fullDuration * scale, giveUp: giveUp)
     gap.animate(to: 1)
     return gap
   }
 
-  private init(list: UICollectionView, rows: [Row], height: CGFloat, giveUp: @escaping () -> Void) {
+  private init(
+    list: UICollectionView, rows: [Row], height: CGFloat, duration: CFTimeInterval,
+    giveUp: @escaping () -> Void
+  ) {
     self.list = list
     self.rows = rows
     self.height = height
+    self.duration = duration
     self.giveUp = giveUp
     super.init()
     // An action that never removes the row (the list kept it) shows it again.
@@ -635,6 +657,7 @@ private final class SwipeGapClose: NSObject {
   /// Back down to where the rows were, for a row that comes back.
   func reopen() {
     giveUpTimer?.invalidate()
+    duration = Self.fullDuration
     animate(to: 0)
   }
 
@@ -650,7 +673,7 @@ private final class SwipeGapClose: NSObject {
   }
 
   @objc private func step() {
-    let t = min(1, (CACurrentMediaTime() - startedAt) / Self.duration)
+    let t = min(1, (CACurrentMediaTime() - startedAt) / duration)
     progress = from + (to - from) * Self.standard(CGFloat(t))
     rows.removeAll { row in
       guard let cell = row.cell, cell.superview === list else { return true }

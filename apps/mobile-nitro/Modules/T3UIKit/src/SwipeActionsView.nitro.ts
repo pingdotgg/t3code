@@ -42,5 +42,7 @@ export declare class SwipeActionsView extends View {
   resetKey: string;
   close(): void;
   setActionProvider(provider: (() => SwipeAction[]) | undefined): void;
+  /** Asked as a full swipe dismisses the row: multiplies its animation length, 0 for none. */
+  setDismissScale(provider: ((id: string) => number) | undefined): void;
   setOnAction(listener: ((id: string) => void) | undefined): void;
 }

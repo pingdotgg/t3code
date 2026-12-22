@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { recordSettleMotion } from "@t3tools/client-runtime/settle-motion";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
@@ -226,6 +227,7 @@ function useThreadActionExecutor(
                 input: { threadId: thread.id },
               }),
         (result) => result._tag === "Success",
+        action === "settle" ? recordSettleMotion() : 1,
       );
       if (result._tag === "Failure") {
         Dialog.alert(actionFailureTitle(m, action), actionFailureMessage(action, result.cause, m));

@@ -49,6 +49,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { setListScrolling } from "../../lib/list-scroll-activity";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { SwipeRowActivationContext, type SwipeRowActivation } from "./swipe-row-activation";
+import { scaleThreadListRowLayout } from "../threads/threadListAnimations";
 import { registerThreadDismissal } from "./thread-dismissal";
 
 const ACTION_ITEM_WIDTH = 58;
@@ -386,12 +387,12 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   }, [actionsFor, props.dormant, restoreRow]);
 
   const dismiss = useCallback(
-    (translation: SharedValue<number>, id: number) => {
+    (translation: SharedValue<number>, id: number, motionScale: number) => {
       "worklet";
       if (dismissing.value) return;
       dismissing.set(true);
       const timing = {
-        duration: 220,
+        duration: 220 * motionScale,
         easing: Easing.out(Easing.cubic),
         reduceMotion: ReduceMotion.System,
       };
@@ -402,11 +403,12 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
           // LegendList re-measures rows only on React commits, so a UI-thread height animation
           // reaches it in late jumps. Collapse through React and let its transition move rows.
           if (listAnimatesLayout) {
+            scaleThreadListRowLayout(motionScale);
             runOnJS(collapseInList)(id);
             return;
           }
           collapse.set(
-            withTiming(1, { ...timing, duration: 180 }, (collapsed) => {
+            withTiming(1, { ...timing, duration: 180 * motionScale }, (collapsed) => {
               if (collapsed) runOnJS(finishDismiss)(id);
             }),
           );
@@ -428,7 +430,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     () =>
       props.dormant
         ? undefined
-        : registerThreadDismissal(props.threadKey, () => {
+        : registerThreadDismissal(props.threadKey, (motionScale) => {
             if (dismissalRef.current) return dismissalRef.current;
             const id = ++dismissalIdRef.current;
             const finished = new Promise<void>((resolve) => {
@@ -436,7 +438,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             });
             setIsDismissing(true);
             if (swipeableRef.current) onSwipeableClose?.(swipeableRef.current);
-            runOnUI(dismiss)(activeTranslationRef.current ?? fallbackTranslation, id);
+            runOnUI(dismiss)(activeTranslationRef.current ?? fallbackTranslation, id, motionScale);
             const dismissal = {
               finished,
               restore: () => {

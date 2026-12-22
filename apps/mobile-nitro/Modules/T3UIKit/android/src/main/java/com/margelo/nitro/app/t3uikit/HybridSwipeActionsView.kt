@@ -95,6 +95,10 @@ private constructor(
     hostView.actionProvider = provider
   }
 
+  override fun setDismissScale(provider: Callback<(id: String) -> Double>?) {
+    hostView.dismissScale = provider
+  }
+
   override fun setOnAction(listener: Callback<(id: String) -> Unit>?) {
     hostView.onAction = listener
   }
@@ -139,6 +143,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       actionsLoaded = false
     }
   var onAction: Callback<(id: String) -> Unit>? = null
+  var dismissScale: Callback<(id: String) -> Double>? = null
 
   /** The children's horizontal shift: negative reveals the right edge (first action). */
   private var offsetPx = 0f
@@ -219,7 +224,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
    * at: when the update moves it up, its translation takes the move back in the same frame, so the
    * slide carries on without a jump however soon or late the update lands.
    */
-  private inner class GapClose(private val list: ViewGroup, cell: View) : ViewTreeObserver.OnGlobalLayoutListener {
+  private inner class GapClose(private val list: ViewGroup, cell: View, scale: Double) : ViewTreeObserver.OnGlobalLayoutListener {
     private val rows = ArrayList<Pair<View, Int>>()
     private val height = cell.height.toFloat()
     private var progress = 0f
@@ -233,15 +238,15 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
         val row = list.getChildAt(i)
         if (row !== cell && row.top >= cell.bottom) rows += row to row.top
       }
-      slide = animateProgress(1f) { if (landed) release(restore = false) }
+      slide = animateProgress(1f, (GAP_CLOSE_MS * scale).toLong()) { if (landed) release(restore = false) }
       list.viewTreeObserver.addOnGlobalLayoutListener(this)
       // An action that never removes the row (the list kept it) shows it again.
       list.postDelayed(giveUp, GAP_GIVE_UP_MS)
     }
 
-    private fun animateProgress(to: Float, onEnd: () -> Unit): ValueAnimator =
+    private fun animateProgress(to: Float, durationMs: Long, onEnd: () -> Unit): ValueAnimator =
       ValueAnimator.ofFloat(progress, to).apply {
-        duration = GAP_CLOSE_MS
+        duration = durationMs
         interpolator = STANDARD_EASING
         addUpdateListener {
           progress = it.animatedValue as Float
@@ -299,7 +304,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     }
   }
 
-  private fun closeGap() {
+  private fun closeGap(scale: Double) {
     var cell: View = this
     var list = parent as? ViewGroup
     while (list != null && !list.javaClass.name.endsWith("RecyclerView")) {
@@ -308,7 +313,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     }
     if (list == null) return
     gapClose?.release(restore = false)
-    gapClose = GapClose(list, cell)
+    gapClose = GapClose(list, cell, scale)
   }
 
   private fun setOffset(next: Float) {
@@ -351,13 +356,13 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   }
 
   // Off the edge it came from, keeping the finger's speed, then the action runs.
-  private fun flyOff(direction: Float, velocity: Float, onEnd: () -> Unit) {
+  private fun flyOff(direction: Float, velocity: Float, scale: Double, onEnd: () -> Unit) {
     springAnim?.cancel()
     val target = direction * width
     val distance = abs(target - offsetPx)
     val speed = max(abs(velocity), 2400f * density)
     val anim = ValueAnimator.ofFloat(offsetPx, target).apply {
-      duration = (distance / speed * 1000f).toLong().coerceIn(120L, 260L)
+      duration = (distance / speed * 1000f).toLong().coerceIn(120L, 260L).times(scale).toLong()
       interpolator = DecelerateInterpolator()
       addUpdateListener { setOffset(it.animatedValue as Float) }
       addListener(object : AnimatorListenerAdapter() {
@@ -539,10 +544,11 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
         gravity = if (direction < 0f) Gravity.END else Gravity.START,
       ) { id -> onAction?.callAndForget(id) }
     } else if (action.fullSwipe == "dismiss") {
-      flyOff(direction, velocity) {
+      val scale = runCatching { dismissScale?.callSync(action.id) }.getOrNull() ?: 1.0
+      flyOff(direction, velocity, scale) {
         gone = true
         invalidate()
-        closeGap()
+        if (scale > 0) closeGap(scale)
         onAction?.callAndForget(action.id)
       }
     } else {

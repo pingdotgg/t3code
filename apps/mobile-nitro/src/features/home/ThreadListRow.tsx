@@ -1,6 +1,7 @@
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { nextSettleMotionScale, recordSettleMotion } from "@t3tools/client-runtime/settle-motion";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
   formatWorkingDurationLabel,
@@ -1327,6 +1328,7 @@ function ThreadListRowView(props: ThreadRowData) {
         copyText(thread.id);
         return;
       case "settle":
+        recordSettleMotion();
         return Actions.settleThread(thread);
       case "unsettle":
         return Actions.unsettleThread(thread);
@@ -1902,6 +1904,7 @@ function ThreadListRowView(props: ThreadRowData) {
         // A full swipe slides the row offscreen. Only the triage actions remove it.
         return handleAction(id) ?? Promise.resolve(false);
       }}
+      dismissScale={swipeDismissScale}
     >
       <ContextMenu items={menuItems} onSelect={(id) => void handleAction(id)}>
         {row}
@@ -1911,6 +1914,8 @@ function ThreadListRowView(props: ThreadRowData) {
 }
 
 export const ThreadListRow = memo(ThreadListRowView, threadRowsEqual);
+
+const swipeDismissScale = (id: string) => (id === "settle" ? nextSettleMotionScale() : 1);
 
 const SWIPE_BUTTONS = {
   snooze: {

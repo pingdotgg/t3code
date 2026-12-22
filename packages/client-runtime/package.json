@@ -64,6 +64,10 @@
       "types": "./src/relativeTime.ts",
       "default": "./src/relativeTime.ts"
     },
+    "./settle-motion": {
+      "types": "./src/settleMotion.ts",
+      "default": "./src/settleMotion.ts"
+    },
     "./weekday-label": {
       "types": "./src/weekdayLabel.ts",
       "default": "./src/weekdayLabel.ts"
