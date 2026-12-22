@@ -20,7 +20,7 @@ const UNSEEN_MS = 60_000;
 
 /** An absolute or home path, or an address only this machine answers. */
 const LOCAL_REFERENCE =
-  /(?:^|[\s"'`(<[=:])(?:~\/|\/(?:Users|Applications|Library|Volumes|home|root|tmp|private|var|opt|mnt|srv|etc|usr|nix|data|media|run)\/|[A-Za-z]:\\)|\blocalhost\b|\b127\.0\.0\.1\b|\[::1\]/;
+  /(?:^|[\s"'`(<[=:])(?:~\/|\/(?:Users|Applications|Library|Volumes|home|root|tmp|private|var|opt|mnt|srv|etc|usr|nix|data|media|run)\/|[A-Za-z]:[\\/])|\blocalhost\b|\b127\.0\.0\.1\b|\[::1\]/;
 const MAC_WORK = /\b(?:xcode|xcodebuild|xcrun|simctl|simulators?|ios|ipados|macos)\b/i;
 
 /** The agent that wrote `task` was not told it could run elsewhere, so what it names decides. */

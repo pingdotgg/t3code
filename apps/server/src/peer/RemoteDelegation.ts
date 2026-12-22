@@ -32,6 +32,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -55,6 +56,7 @@ import {
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { stoppedRemoteWork } from "../orchestration-v2/remoteTaskWork.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -70,7 +72,7 @@ import {
   remoteQuestionPrefix,
 } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
-import { PeerCallNotSent } from "./PeerMcpClient.ts";
+import { PeerCallNotSent, transportFailure } from "./PeerMcpClient.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -81,9 +83,14 @@ const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 const FOLLOW_MAX_DEFECTS = 3;
 /** An answer waits for its work at most this many tries, then comes without it. */
 const COLLECT_MAX_RETRIES = 4;
+const COLLECT_TIMEOUT = Duration.minutes(5);
+/** A launch there answers before it prepares anything, so by then its reply is lost. */
+const LAUNCH_TIMEOUT = Duration.minutes(2);
+/** Auto sends no more tasks to a machine for this long after one failed there. */
+const FAILED_THERE_MS = 30 * 60_000;
 /** A machine Auto picked that is not ready by then leaves the task here. */
 const PLACED_PREPARE_TIMEOUT = Duration.seconds(60);
-/** How many choices of Auto are kept for a caller that repeats its request. */
+/** How many choices of Auto are kept for a caller that repeats its request, beside unsure launches. */
 const MAX_REMEMBERED_PLACEMENTS = 200;
 /** How a follower retries; tests step it by hand. */
 export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
@@ -363,7 +370,9 @@ const make = Effect.gen(function* () {
   ) {
     const supported = yield* links.resolve(environmentId).pipe(
       Effect.map((peer) => peer.capabilities.delegatedWork === true),
-      Effect.orElseSucceed(() => false),
+      Effect.mapError(
+        (error) => new PeerCallNotSent({ code: "orchestration_error", message: error.message }),
+      ),
     );
     const cwd = supported ? yield* checkoutOf(parent) : undefined;
     if (cwd === undefined) return undefined;
@@ -379,7 +388,10 @@ const make = Effect.gen(function* () {
       : { branch: DelegatedWork.delegatedBranch(workId), worktreePath };
   });
 
-  /** Removes what `prepareCheckout` made there. The other side keeps one a thread works in. */
+  /**
+   * Removes what `prepareCheckout` made there. The other side keeps one a thread works in. A
+   * retry could reuse it, so this waits a moment, but not for a machine that does not answer.
+   */
   const discardCheckout = (
     scope: ThreadScope,
     environmentId: EnvironmentId,
@@ -392,7 +404,13 @@ const make = Effect.gen(function* () {
         projectId,
         workId,
       })
-      .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(followers), Effect.asVoid);
+      .pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(followers),
+        Effect.flatMap(Fiber.join),
+        Effect.timeoutOption(Duration.seconds(5)),
+        Effect.asVoid,
+      );
 
   /**
    * Brings the commits of a task's thread there onto its branch here, and says so for the
@@ -407,16 +425,18 @@ const make = Effect.gen(function* () {
   ) {
     if (remote.returnBranch === undefined) return undefined;
     const cwd = yield* checkoutOf(parent);
-    if (cwd === undefined) return undefined;
     const workId = DelegatedWork.workIdOf(remote.returnBranch);
+    const failed = (message: string) =>
+      new OrchestratorMcpFailure({ code: "orchestration_error", message });
     return yield* Effect.gen(function* () {
+      if (cwd === undefined) return yield* failed("This thread's project could not be read.");
       const { work } = yield* forwarding.call(
         scope,
         ProjectToolkit.tools.t3_delegated_work,
         remote.environmentId,
         { action: "collect", threadId: remote.threadId, runId, workId },
       );
-      if (work === undefined) return undefined;
+      if (work === undefined) return yield* failed("It offered no work.");
       const { branch, uncommitted } = yield* delegatedWork
         .receive(remote.environmentId, { cwd, workId, work })
         .pipe(
@@ -425,7 +445,7 @@ const make = Effect.gen(function* () {
               .call(scope, AttachmentToolkit.tools.t3_attachment_discard, remote.environmentId, {
                 attachmentId: work.attachmentId,
               })
-              .pipe(Effect.ignore),
+              .pipe(Effect.ignore, Effect.forkIn(followers)),
           ),
         );
       if (branch === null) return undefined;
@@ -437,6 +457,10 @@ const make = Effect.gen(function* () {
         schedule: followRetry,
         times: COLLECT_MAX_RETRIES,
         while: (error) => error.code === "orchestration_error",
+      }),
+      Effect.timeoutOrElse({
+        duration: COLLECT_TIMEOUT,
+        orElse: () => Effect.fail(failed("The transfer took too long.")),
       }),
       Effect.catch((error) =>
         Effect.succeed(
@@ -600,7 +624,10 @@ const make = Effect.gen(function* () {
     };
   });
 
-  /** Launches what `prepareLaunch` made ready, records the task here and follows it. */
+  /**
+   * Launches what `prepareLaunch` made ready, records the task here and follows it. A caller
+   * that goes away in between must not leave a thread there that nothing here knows of.
+   */
   const launchPrepared = Effect.fn("RemoteDelegation.launchPrepared")(function* (
     scope: ThreadScope,
     input: OrchestratorMcpDelegateTaskInput & { readonly target: RemoteTarget },
@@ -644,7 +671,8 @@ const make = Effect.gen(function* () {
               ? { type: "worktree" as const, startFromOrigin: true }
               : { type: "root" as const },
         message: task,
-        clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
+        // Not the key itself, which with a prefix could be longer than one may be.
+        clientRequestId: `delegate:${workIdFor(scope, key)}`,
         // The thread there shows it is this thread's subagent, with a way back.
         delegatedFrom: {
           environmentId: hereId,
@@ -653,6 +681,11 @@ const make = Effect.gen(function* () {
         },
       })
       .pipe(
+        Effect.interruptible,
+        Effect.timeoutOrElse({
+          duration: LAUNCH_TIMEOUT,
+          orElse: () => Effect.fail(transportFailure.replyLost),
+        }),
         Effect.catchIf(
           (error) =>
             input.isolation === "worktree" &&
@@ -739,13 +772,14 @@ const make = Effect.gen(function* () {
     }
     yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
     return { taskId };
-  });
+  }, Effect.uninterruptible);
 
   const accepted: RemoteDelegation["Service"]["accepted"] = Effect.fn("RemoteDelegation.accepted")(
     function* (scope, clientRequestId) {
       if (clientRequestId === undefined) return null;
       const commandId = remoteDelegateCommandId(scope, clientRequestId);
-      return (yield* threads.hasReceipt(commandId))
+      // A rejected request made no task; repeating it hears the rejection again.
+      return (yield* threads.hasAcceptedReceipt(commandId))
         ? { taskId: IdAllocator.derive.delegatedTaskNode({ commandId }) }
         : null;
     },
@@ -816,21 +850,28 @@ const make = Effect.gen(function* () {
     } | null
   >();
 
+  /** When a task last failed on each machine, as one whose setup or account is broken fails them all. */
+  const failedThere = new Map<EnvironmentId, number>();
+
   const delegateToLeastBusy: RemoteDelegation["Service"]["delegateToLeastBusy"] = Effect.fn(
     "RemoteDelegation.delegateToLeastBusy",
   )(function* (scope, input, run) {
-    // Below full access the subagent stops for approvals, which are not shown here.
-    if (run.runtimeMode !== "full-access") return null;
     const key = input.clientRequestId ?? (yield* random.uuidV4());
     const commandId = remoteDelegateCommandId(scope, key);
     const remember = (placed: (ReturnType<typeof placements.get> & {}) | null) => {
       if (input.clientRequestId === undefined) return;
       placements.delete(commandId);
       placements.set(commandId, placed);
-      if (placements.size > MAX_REMEMBERED_PLACEMENTS)
-        placements.delete(placements.keys().next().value!);
+      if (placements.size <= MAX_REMEMBERED_PLACEMENTS) return;
+      for (const [oldest, kept] of placements) {
+        if (kept?.launching === true) continue;
+        placements.delete(oldest);
+        return;
+      }
     };
     const choose = Effect.gen(function* () {
+      // Below full access the subagent stops for approvals, which are not shown here.
+      if (run.runtimeMode !== "full-access") return null;
       const { thread } = yield* threads
         .getThreadRecords(scope.thread.threadId, [])
         .pipe(
@@ -843,6 +884,16 @@ const make = Effect.gen(function* () {
         scope,
         taskPrompt(input),
         Effect.fnUntraced(function* (environmentId) {
+          const failed = failedThere.get(environmentId);
+          if (
+            failed !== undefined &&
+            DateTime.toEpochMillis(yield* DateTime.now) - failed < FAILED_THERE_MS
+          ) {
+            return yield* new OrchestratorMcpFailure({
+              code: "provider_unavailable",
+              message: "A task failed there a short while ago.",
+            });
+          }
           const [projectId, canRun] = yield* Effect.all(
             [
               resolveRemoteProject(scope, environmentId, thread.projectId, undefined),
@@ -895,6 +946,11 @@ const make = Effect.gen(function* () {
         const launchedBefore = placed.launching;
         placed.launching = true;
         return yield* launchPrepared(scope, request, key, prepared.success).pipe(
+          Effect.tap(() => {
+            // It counts among the working threads there from now on, and its receipt answers a retry.
+            placements.delete(commandId);
+            return placed.release;
+          }),
           Effect.catchIf(
             (error) => !launchedBefore && !mayHaveLaunched(error),
             (error) => runHere(error.message),
@@ -1516,6 +1572,8 @@ const make = Effect.gen(function* () {
     // through the first commit so late followers (including after restart) can reuse it.
     const { environmentId, threadId } = remote;
     const { runId, status } = resultRun;
+    if (status === "failed" && remote.returnBranch !== undefined)
+      failedThere.set(environmentId, DateTime.toEpochMillis(yield* DateTime.now));
     yield* resultLocks.withLock(
       canonicalJsonDigest([parentThreadId, environmentId, threadId, runId]),
       Effect.gen(function* () {
@@ -1660,11 +1718,7 @@ const make = Effect.gen(function* () {
         task.id,
         "cancelled",
         unstopped === undefined
-          ? `${cancelled}${
-              remote.returnBranch === undefined
-                ? ""
-                : ` Any work it did is still in ${remote.label}, in the checkout of thread ${remote.threadId}.`
-            }`
+          ? `${cancelled}${stoppedRemoteWork(remote)}`
           : `${cancelled} It could not be stopped in ${remote.label} and may still run there: ${unstopped}`,
         unstopped === undefined ? "stopped" : undefined,
         remote.stopCount,
