@@ -50,8 +50,8 @@ interface Harness {
   readonly policy?: ManagedPolicyDocument;
   /** Fork: telemetry is opt-in, so the harness saves a Minimal choice unless told otherwise. */
   readonly settings?: Partial<Pick<Settings, "telemetryTier" | "telemetryTierUpdatedAt">>;
-  /** The destination the user named. `undefined` names none. */
-  readonly host?: string | undefined;
+  /** The destination the user named. `null` names none. */
+  readonly host?: string | null;
   /** The status the endpoint answers each send with, in order; the last one repeats. */
   readonly statuses?: ReadonlyArray<number>;
   /** The first send waits for this before the endpoint answers it. */
@@ -91,7 +91,7 @@ const sentBy = <E>(
               ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-" }),
               ConfigProvider.layer(
                 ConfigProvider.fromUnknown({
-                  ...(host === undefined ? {} : { T3CODE_TELEMETRY_HOST: host }),
+                  ...(host === null ? {} : { T3CODE_TELEMETRY_HOST: host }),
                   // A name its user chose; only the family may leave the machine.
                   WSL_DISTRO_NAME: "Acme-Client-Secret-Ubuntu",
                 }),
@@ -486,7 +486,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           analytics
             .record("feature.used", { feature: "terminal.open" })
             .pipe(Effect.andThen(analytics.flush)),
-        { host: undefined, env: { T3CODE_TELEMETRY_ENABLED: "true" } },
+        { host: null, env: { T3CODE_TELEMETRY_ENABLED: "true" } },
       );
       assert.deepEqual(batches, []);
     }),
