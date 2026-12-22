@@ -67,8 +67,9 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
 const JSDOC_DECLARATION = /^[ \t]*\*[ \t]+(?:import|export)\b[ \t]*[{*"'\w]/gm;
 const MODULE_CANDIDATE = /\b(?:(?:import|from)\s*(?=["'/])|(?:import|require)\s*(?=[(/]))/g;
 
-// Git can omit the beginning of a template literal.
+// Git can omit the beginning of a template literal or a named import.
 const TEMPLATE_END = /^(?:[^`=;({]*\n)?[ \t]*\w*`[ \t]*(?:;|\r?\n)/;
+const BINDING_LIST_END = /^[^{}();=]*\}/;
 
 function isTrivia(type: string) {
   return type === "WhiteSpace" || type === "LineTerminatorSequence" || type.endsWith("Comment");
@@ -96,6 +97,17 @@ function maskTypeParameter(head: string) {
   return head;
 }
 
+// Only a default binding, namespace or named list can introduce a module's `from` clause.
+function nextModuleClause(clause: string, value: string, identifier: boolean) {
+  if (clause === "{") return value === "}" ? "binding" : "{";
+  if (identifier && (value === "import" || value === "export")) return value;
+  if (!clause) return "";
+  if (clause === "binding") return value === "," ? "," : "";
+  if (clause === "*") return value === "as" ? "as" : "";
+  if (value === "{" || value === "*" || value === "type") return value;
+  return clause !== "export" && identifier ? "binding" : "";
+}
+
 function* moduleSpecifiers(hunk: string, path: string, partial: boolean) {
   // Most hunks have no imports, and in large ones they usually end near the top.
   if (!hunk.includes("from") && !hunk.includes("import") && !hunk.includes("require")) return;
@@ -114,6 +126,7 @@ function* moduleSpecifiers(hunk: string, path: string, partial: boolean) {
   let member = false;
   let keyword = "";
   let inCall = false;
+  let clause = partial && BINDING_LIST_END.test(source) ? "{" : "";
   for (const token of jsTokens(code, { jsx })) {
     if (offset > lastCandidate && !keyword) break;
     offset += token.value.length;
@@ -122,6 +135,7 @@ function* moduleSpecifiers(hunk: string, path: string, partial: boolean) {
     const { value } = token;
     if (!inCall && value === "(" && (keyword === "require" || keyword === "import")) {
       inCall = true;
+      clause = "";
       continue;
     }
     if (
@@ -135,12 +149,10 @@ function* moduleSpecifiers(hunk: string, path: string, partial: boolean) {
         isRequire: keyword === "require",
       };
     }
-    keyword =
-      !member &&
-      token.type === "IdentifierName" &&
-      (value === "from" || value === "import" || value === "require")
-        ? value
-        : "";
+    const identifier = !member && token.type === "IdentifierName";
+    const from = value === "from" && (clause === "binding" || clause === "*" || clause === "type");
+    keyword = identifier && (from || value === "import" || value === "require") ? value : "";
+    clause = nextModuleClause(clause, value, identifier);
     member = value === "." || value === "?.";
     inCall = false;
   }
