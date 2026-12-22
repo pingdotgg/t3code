@@ -1816,7 +1816,11 @@ const make = Effect.gen(function* () {
           });
         }
         const shell = yield* threads.getThreadShell(input.threadId).pipe(Effect.mapError(notFound));
-        if (activeRun === undefined || (shell?.runningSubagentCount ?? 0) > 0) {
+        if (
+          activeRun === undefined ||
+          (shell?.runningSubagentCount ?? 0) > 0 ||
+          (shell?.pendingBackgroundTasks?.length ?? 0) > 0
+        ) {
           return yield* new ThreadHandoffError({
             reason: "refused",
             message: "This thread has no turn of its own to move now.",
@@ -1874,7 +1878,13 @@ const make = Effect.gen(function* () {
           // It moves once the turn ends, as a model picked mid-turn applies from the next one.
           const pending: OrchestrationV2ThreadHandoff =
             request === undefined
-              ? { state: "pending", ...base, ...autoPlaced, idle: true }
+              ? {
+                  state: "pending",
+                  ...base,
+                  ...autoPlaced,
+                  idle: true,
+                  ...(input.midTurn === true ? { midTurn: true as const } : {}),
+                }
               : { state: "pending", ...base, acceptedAt: DateTime.formatIso(yield* DateTime.now) };
           const sequence = yield* threads
             .getThreadEventSequence(input.threadId)
@@ -1995,6 +2005,15 @@ const make = Effect.gen(function* () {
         const handoff = records.thread.handoff;
         if (handoff?.state !== "pending") return;
         if (records.runs.some(ThreadManagement.isActiveRun)) return;
+        const drop = setHandoff(threadId, "pending", null, "turn-over", handoff.handoffId);
+        // A mid-turn move takes load off this machine while its turn runs, so it never outlasts that
+        // turn: left open, it would hold up every other move and later carry off an idle thread.
+        const hold =
+          handoff.midTurn === true
+            ? drop
+            : Effect.sync(() => {
+                heldByWork.set(threadId, null);
+              });
         // Someone wrote after the user accepted, steered into the turn or queued
         // after it: new instructions win. That is the user, or an agent the
         // user works through, such as an orchestrator.
@@ -2039,7 +2058,7 @@ const make = Effect.gen(function* () {
         // A wake queued for the work it waited out runs here first; see startNextQueuedRun. The
         // queue may hold it only after this read, so the move checks again.
         if (records.runs.some((run) => run.status === "queued" && wakes.has(run.userMessageId))) {
-          heldByWork.set(threadId, null);
+          yield* hold;
           return;
         }
         // The turn ended before the agent read a message sent into it. The queue takes it next, or
@@ -2056,11 +2075,14 @@ const make = Effect.gen(function* () {
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
           )
         ) {
-          heldByWork.set(threadId, null);
+          yield* hold;
           return;
         }
-        if (yield* waitsOnWork(threadId)) return;
-        const { acceptedAt: _accepted, ...pending } = handoff;
+        if (yield* waitsOnWork(threadId)) {
+          if (handoff.midTurn === true) yield* drop;
+          return;
+        }
+        const { acceptedAt: _accepted, midTurn, ...pending } = handoff;
         const moving = { ...pending, state: "departing" as const };
         const leave = setHandoff(threadId, "pending", moving, "departing");
         if (moving.autoPlaced === true && moving.idle === true) {
@@ -2068,7 +2090,7 @@ const make = Effect.gen(function* () {
           // Queued messages go along instead and start the next turn there themselves.
           const { idle: _idle, ...goingOn } = moving;
           yield* setHandoff(threadId, "pending", goingOn, "departing-to-go-on").pipe(
-            Effect.catch(() => leave),
+            Effect.catch(() => (midTurn === true ? drop : leave)),
           );
         } else {
           yield* leave;

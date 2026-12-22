@@ -69,6 +69,10 @@ describe("pickRebalanceMove", () => {
     ],
     ["its subagents still run", { threads: [thread("t1", { runningSubagentCount: 1 })] }],
     [
+      "a command runs in its background",
+      { threads: [thread("t1", { pendingBackgroundTasks: [{ kind: "command" }] as never })] },
+    ],
+    [
       "its last move failed",
       { threads: [thread("t1", { handoff: { state: "failed" } as never })] },
     ],

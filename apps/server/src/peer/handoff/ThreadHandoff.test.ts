@@ -774,7 +774,7 @@ it.live.each([
 
 it.live.each([
   { name: "Auto moves a thread mid-turn, and its agent goes on there", ending: "tool" },
-  { name: "a turn the user stops before Auto does moves idle", ending: "user-stop" },
+  { name: "a turn the user stops before Auto does keeps its thread here", ending: "user-stop" },
   { name: "an agent Auto stopped goes on here when the move fails", ending: "refused" },
 ] as const)("$name", ({ ending }) =>
   Effect.scoped(
@@ -909,7 +909,10 @@ it.live.each([
       const settled = yield* until(a.orchestrator, threadId, (projection) =>
         ending === "refused"
           ? projection.runs.length > 2
-          : projection.thread.handoff?.state === "departed",
+          : ending === "user-stop"
+            ? projection.runs[0]?.status === "interrupted" &&
+              projection.thread.handoff === undefined
+            : projection.thread.handoff?.state === "departed",
       ).pipe(Effect.forkScoped({ startImmediately: true }));
       if (ending === "user-stop") {
         yield* a.threads.interruptThread({
@@ -931,6 +934,10 @@ it.live.each([
           DateTime.toEpochMillis(built.completedAt!),
         );
       }
+      if (ending === "user-stop") {
+        expect(yield* Ref.get(boxTurns)).toHaveLength(0);
+        return;
+      }
       if (ending === "refused") {
         expect(here.thread.handoff?.state).toBe("failed");
         expect(yield* Ref.get(boxTurns)).toHaveLength(0);
@@ -940,7 +947,7 @@ it.live.each([
       if (moved?.state !== "departed") return yield* Effect.die("The thread did not move.");
       const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
       expect(there.thread.autoPlaced).toBe(true);
-      expect(there.runs).toHaveLength(ending === "tool" ? 1 : 0);
+      expect(there.runs).toHaveLength(1);
       expect(yield* Ref.get(laptopTurns)).toHaveLength(1);
     }),
   ).pipe(Effect.provide(layerTestHost)),
