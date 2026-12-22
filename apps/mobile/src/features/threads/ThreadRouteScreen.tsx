@@ -841,11 +841,16 @@ function ThreadRouteContent(
           input: { threadId: selectedThread.id },
         });
       },
-      onLoadThrough: (throughEntryId: string, runId: RunId | null) => {
+      onLoadThrough: (throughEntryId: string, commandRunId: RunId | null) => {
         void loadEarlierHistory({
           environmentId: selectedThread.environmentId,
           // The feed draws gaps, so a message far back loads as the page around it.
-          input: { threadId: selectedThread.id, throughEntryId, detach: true, runId },
+          input: {
+            threadId: selectedThread.id,
+            throughEntryId,
+            detach: true,
+            ...(commandRunId === null ? {} : { runId: commandRunId, commands: true }),
+          },
         });
       },
     };

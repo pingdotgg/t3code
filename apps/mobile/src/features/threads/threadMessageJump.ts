@@ -52,10 +52,10 @@ export function pendingThreadMessageJump(threadKey: string): ThreadMessageJump |
     : null;
 }
 
-/** The jump's command cannot load, so the thread opens at the message before it. */
+/** The jump's command cannot load, so the thread opens at the message before it, if any. */
 export function dropThreadJumpCommand(threadKey: string): void {
   if (pending?.threadKey !== threadKey) return;
-  pending = { ...pending, command: null };
+  pending = pending.messageId === pending.command?.id ? null : { ...pending, command: null };
   notify();
 }
 

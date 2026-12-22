@@ -61,6 +61,9 @@ export interface CommandHit {
   readonly findQuery?: undefined;
 }
 
+const FIRST_WORD = /^([^\p{L}\p{N}]*[\p{L}\p{N}\p{M}]+)(.*[\p{L}\p{N}].*)$/su;
+const quoted = (text: string) => `"${text.replaceAll('"', '""')}"`;
+
 /**
  * FTS5 splits each quoted word as it split the commands, so "check:changed" asks for two words in
  * a row, as an exact query does for all of its words. The last letters typed may start a longer
@@ -68,8 +71,18 @@ export interface CommandHit {
  */
 const commandIndexMatch = ({ words, exact }: ReturnType<typeof messageSearchTokens>) =>
   (exact ? [words.join(" ")] : words)
-    .map((phrase) => `"${phrase.replaceAll('"', '""')}" *`)
-    .join(" ");
+    .filter((phrase) => /[\p{L}\p{N}]/u.test(phrase))
+    .map((phrase) => {
+      const together = `${quoted(phrase)} *`;
+      const [, first, rest] = FIRST_WORD.exec(phrase) ?? [];
+      if (first === undefined || rest === undefined) return `(${together})`;
+      // "timeline.tsx" in "MessagesTimeline.tsx": only the split column has its first word, and
+      // only the plain one has the rest as typed. These hits can have the two apart, so commands
+      // with the first word on its own are left out: "git status" would list every git command
+      // with a status anywhere, and the real ones would be past the read limit.
+      return `(${together} OR ((words : ${quoted(first)} AND text : ${quoted(rest)} *) NOT text : ${quoted(first)}))`;
+    })
+    .join(" AND ");
 
 /** Threads whose agents ran a matching command, for the threads no message match was found in. */
 export const makeCommandSearch = <E>(
@@ -115,7 +128,8 @@ export const makeCommandSearch = <E>(
   }) {
     const best = new Map<ThreadId, CommandHit>();
     const tokens = messageSearchTokens(input.query);
-    if (tokens.long.length === 0) return { best, hasMore: false };
+    const indexMatch = commandIndexMatch(tokens);
+    if (indexMatch === "") return { best, hasMore: false };
     const threads = SqlSchema.findAll({
       Request: Schema.String,
       Result: CommandThreadRow,
@@ -166,7 +180,7 @@ export const makeCommandSearch = <E>(
     });
     const rows = yield* read(
       Effect.gen(function* () {
-        return (yield* hasCommandSearch(sql)) ? yield* threads(commandIndexMatch(tokens)) : [];
+        return (yield* hasCommandSearch(sql)) ? yield* threads(indexMatch) : [];
       }),
     );
     const byThread = Map.groupBy(rows, (row) => row.threadId);

@@ -1253,12 +1253,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const allDeferredTurnAnchors =
       jumping && !alreadyLoaded && gapSeamItemId === undefined
         ? current.data.value.visibleTurnItems
-            .filter(({ item }) =>
-              // Work without the mark holds only commands, and there can be some in every run, so
-              // only a jump that knows its run opens it.
-              targetRunId === null
-                ? item.deferredWork?.deferredTurn === true
-                : item.deferredWork !== undefined && item.runId === targetRunId,
+            .filter(
+              ({ item }) =>
+                // Work without the mark holds only commands.
+                (item.deferredWork?.deferredTurn === true ||
+                  (item.deferredWork !== undefined &&
+                    range?.commands === true &&
+                    targetRunId !== null)) &&
+                (targetRunId === null || item.runId === targetRunId),
             )
             .map((row) => String(row.sourceItemId))
             .reverse()
@@ -1982,6 +1984,7 @@ export class EnvironmentThreads extends Context.Service<
         readonly detach?: boolean | undefined;
         readonly gapSeamItemId?: string | undefined;
         readonly runId?: RunId | null | undefined;
+        readonly commands?: boolean | undefined;
         readonly throughStart?: boolean | undefined;
       },
     ) => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
@@ -2105,6 +2108,7 @@ const make = Effect.gen(function* () {
         options?.detach === undefined &&
           options?.gapSeamItemId === undefined &&
           options?.runId === undefined &&
+          options?.commands === undefined &&
           options?.throughStart === undefined
           ? undefined
           : {
@@ -2113,6 +2117,7 @@ const make = Effect.gen(function* () {
                 ? {}
                 : { gapSeamItemId: options.gapSeamItemId }),
               ...(options.runId === undefined ? {} : { runId: options.runId }),
+              ...(options.commands === undefined ? {} : { commands: options.commands }),
               ...(options.throughStart === undefined ? {} : { throughStart: options.throughStart }),
             },
       );

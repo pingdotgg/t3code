@@ -262,9 +262,15 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
           ],
         }),
 
+        // Work that holds only commands opens for a command, not for a message find looks for.
         Thread.loadEarlier(box, THREAD_ID, {
           throughEntryId: "item-commands-2",
           range: { detach: true, runId: commandsRunId },
+          expect: "noop",
+        }),
+        Thread.loadEarlier(box, THREAD_ID, {
+          throughEntryId: "item-commands-2",
+          range: { detach: true, runId: commandsRunId, commands: true },
           expect: "loaded",
         }),
         Thread.expect(box, THREAD_ID, { expandedItems: ["item-commands-1", "item-commands-2"] }),

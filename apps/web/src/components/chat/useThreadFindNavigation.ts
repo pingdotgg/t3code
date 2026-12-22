@@ -218,7 +218,7 @@ export function useThreadFindNavigation({
         readonly gaps?: ReadonlyArray<unknown>;
         readonly loading: boolean;
         readonly error: string | null;
-        readonly onLoadEarlier: (throughEntryId?: string, runId?: ThreadFindMatch["runId"]) => void;
+        readonly onLoadEarlier: (match?: ThreadFindMatch) => void;
       }
     | undefined;
   deferredTurnKey?: string | null;
@@ -300,7 +300,7 @@ export function useThreadFindNavigation({
     }
     requestedPagesRef.current.pages.add(cursor);
 
-    historyControls.onLoadEarlier(match.entryId, match.runId);
+    historyControls.onLoadEarlier(match);
   }, [deferredTurnKey, entries, historyControls, listReady, match, matchKey, rowIndex]);
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
     revealThreadFindMatch(range, inputs, {

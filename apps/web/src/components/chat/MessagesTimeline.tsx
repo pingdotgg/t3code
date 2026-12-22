@@ -258,7 +258,8 @@ export interface MessagesTimelineHistoryControls {
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
   readonly error: string | null;
-  readonly onLoadEarlier: (throughEntryId?: string, runId?: RunId | null) => void;
+  /** Loads the page above, or the ones that hold the match. */
+  readonly onLoadEarlier: (match?: ThreadFindMatch) => void;
   readonly gaps?: ReadonlyArray<ThreadHistoryGapSeam>;
   readonly onLoadGap?: (seamItemId: string) => Promise<unknown>;
 }
@@ -1776,10 +1777,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
           .flatMap((entry) => {
             if (entry.kind !== "work") return [];
             const deferredWork = entry.entry.projectedItem?.item.deferredWork;
+            const { runId, command } = activeFindMatch;
             const mayHoldMatch =
-              activeFindMatch.runId === null
-                ? deferredWork?.deferredTurn === true
-                : entry.entry.runId === activeFindMatch.runId;
+              (deferredWork?.deferredTurn === true || (command === true && runId !== null)) &&
+              (runId === null || entry.entry.runId === runId);
             return deferredWork && mayHoldMatch ? [deferredWork.cursor] : [];
           })
           .join("\n") || null;

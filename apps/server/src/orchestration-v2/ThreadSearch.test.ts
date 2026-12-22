@@ -1787,6 +1787,9 @@ it.layer(layerTest)("ThreadSearch commands", (it) => {
           command(id("ran"), "ran-running", 4, "sleep 90210", { status: "running" }),
           command(id("ran"), "ran-setup", 5, "Preparing workspace"),
           command(id("ran"), "ran-camel", 6, "vp test run ThreadSearch.test.ts"),
+          command(id("ran"), "ran-camels", 7, "wc -l MessagesTimeline.tsx useThreadFind.ts"),
+          command(id("ran"), "ran-camel-end", 8, "rg -n foo ProjectionStore commandSearch.ts"),
+          command(id("ran"), "ran-short", 9, "gh pr view 12"),
         ],
         projections.apply,
         { discard: true },
@@ -1820,6 +1823,16 @@ it.layer(layerTest)("ThreadSearch commands", (it) => {
       });
       // Words inside a name are found, and a command is only found once it has finished.
       assert.deepEqual(yield* found("search.test"), [[id("ran"), undefined, "ran-camel"]]);
+      for (const [query, item] of [
+        ['"Timeline.tsx useThreadFind"', "ran-camels"],
+        ['"store commandSearch"', "ran-camel-end"],
+        ['"search.test.ts"', "ran-camel"],
+        ["gh pr", "ran-short"],
+        ['"gh pr"', "ran-short"],
+      ] as const)
+        assert.deepEqual(yield* found(query), [[id("ran"), undefined, item]], query);
+      assert.deepEqual(yield* found('"sages useThreadFind"'), []);
+      assert.deepEqual(yield* found("-- ."), []);
       assert.deepEqual(yield* found("90210"), []);
       yield* projections.apply(command(id("ran"), "ran-running", 4, "sleep 90210"));
       assert.deepEqual(yield* found("90210"), [[id("ran"), undefined, "ran-running"]]);
@@ -1857,7 +1870,7 @@ it.layer(layerTest)("ThreadSearch commands", (it) => {
       ).pipe(Effect.exit);
       const rest = yield* fillCommandSearch(sql, Effect.void);
       assert.isAbove(rest, 0);
-      assert.isBelow(rest, 8);
+      assert.isBelow(rest, 11);
       assert.deepEqual(yield* found('"wrangler deploy"'), [said, ran, delegated]);
       yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'child-1'`;
       assert.deepEqual(yield* found('"wrangler deploy"'), [said, ran]);

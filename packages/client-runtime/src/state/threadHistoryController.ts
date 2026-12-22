@@ -20,8 +20,10 @@ export type ThreadHistoryRangeRequest = {
   readonly detach?: boolean;
   /** Load the newest unloaded rows of the gap before this row. */
   readonly gapSeamItemId?: string;
-  /** With a target: open only this run's deferred work, commands included. */
+  /** With a target: open only this run's deferred turn. */
   readonly runId?: RunId | null;
+  /** With a run: the target is a command, so also open the run's work that holds only commands. */
+  readonly commands?: boolean;
 };
 
 export type ThreadHistoryHandler = {
