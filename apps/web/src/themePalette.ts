@@ -489,22 +489,22 @@ const CONTEXT_CHIP_CONTRAST = 5;
 const CONTEXT_CHIP_MESSAGE_VARIABLE = "--context-chip-message";
 const CONTEXT_CHIP_INVALID_VARIABLE = "--context-chip-invalid";
 
-/** The canvas, and a painter that composites a theme color onto it. */
-function themeCanvas(colors: ThemeColors) {
-  // CSS paints surfaces from their unrounded OKLCH, so measure them unrounded.
-  const parsedCanvas = parseThemeColor(colors.canvas);
-  const canvas = parsedCanvas ? themeOklchToRgb(parsedCanvas.color, false) : THEME_WHITE_FOREGROUND;
-  const onCanvas = (value: string) => {
-    const parsed = parseThemeColor(value);
-    return parsed
-      ? mixThemeRgbColors(canvas, themeOklchToRgb(parsed.color, false), parsed.alpha)
-      : canvas;
-  };
-  return { canvas, onCanvas };
+// CSS paints surfaces from their unrounded OKLCH, so measure them unrounded.
+function themeCanvas(colors: ThemeColors): ThemeRgbColor {
+  const parsed = parseThemeColor(colors.canvas);
+  return parsed ? themeOklchToRgb(parsed.color, false) : THEME_WHITE_FOREGROUND;
+}
+
+function paintThemeColor(value: string, backdrop: ThemeRgbColor): ThemeRgbColor {
+  const parsed = parseThemeColor(value);
+  return parsed
+    ? mixThemeRgbColors(backdrop, themeOklchToRgb(parsed.color, false), parsed.alpha)
+    : backdrop;
 }
 
 function contextChipVariables(colors: ThemeColors): Readonly<Record<string, string>> {
-  const { canvas, onCanvas } = themeCanvas(colors);
+  const canvas = themeCanvas(colors);
+  const onCanvas = (value: string) => paintThemeColor(value, canvas);
   const isDark = (color: ThemeRgbColor) => themeRelativeLuminance(color) < 0.179;
   const messageMatchesCanvas = isDark(onCanvas(colors.messageSurface)) === isDark(canvas);
   const surfaces = [canvas, onCanvas(colors.surface), onCanvas(colors.surfaceRaised)];
@@ -546,33 +546,50 @@ const BROADCAST_MASK_VARIABLE = "--broadcast-mask";
 const BROADCAST_MASK_GRAY: ThemeRgbColor = { r: 128, g: 128, b: 128 };
 // Below this the mask reads as a blank gap. Every built-in theme clears it with the default gray.
 const BROADCAST_MASK_MIN_CONTRAST = 1.5;
-const BROADCAST_MASK_SURFACES = [
+const BROADCAST_MASK_PANELS = [
   "canvas",
   "chrome",
   "toolbar",
-  "toolbarControl",
   "surface",
   "surfaceRaised",
   "surfaceOverlay",
+  "messageSurface",
+] as const satisfies ReadonlyArray<ThemeColorRole>;
+const BROADCAST_MASK_PANEL_FILLS = [
+  "toolbarControl",
   "secondary",
   "muted",
   "accentSurface",
   "errorSurface",
   "warningSurface",
   "updateSurface",
-  "messageSurface",
   "codeBackground",
-  "sidebar",
+] as const satisfies ReadonlyArray<ThemeColorRole>;
+const BROADCAST_MASK_SIDEBAR_FILLS = [
   "sidebarControlSurface",
   "sidebarRowHover",
   "sidebarRowActive",
   "sidebarRowSelected",
 ] as const satisfies ReadonlyArray<ThemeColorRole>;
 
+/** Every color masked text can sit on. Fills may be translucent, so each is painted on its panel. */
+function broadcastMaskSurfaces(colors: ThemeColors): ReadonlyArray<ThemeRgbColor> {
+  const canvas = themeCanvas(colors);
+  const withFills = (panel: ThemeRgbColor, fills: ReadonlyArray<ThemeColorRole>) => [
+    panel,
+    ...fills.map((role) => paintThemeColor(colors[role], panel)),
+  ];
+  return [
+    ...BROADCAST_MASK_PANELS.flatMap((role) =>
+      withFills(paintThemeColor(colors[role], canvas), BROADCAST_MASK_PANEL_FILLS),
+    ),
+    ...withFills(paintThemeColor(colors.sidebar, canvas), BROADCAST_MASK_SIDEBAR_FILLS),
+  ];
+}
+
 /** Replaces the default gray only when it would vanish into one of the theme's surfaces. */
 function applyBroadcastMask(root: HTMLElement, colors: ThemeColors): void {
-  const { onCanvas } = themeCanvas(colors);
-  const surfaces = BROADCAST_MASK_SURFACES.map((role) => onCanvas(colors[role]));
+  const surfaces = broadcastMaskSurfaces(colors);
   const contrastOnSurfaces = (color: ThemeRgbColor) =>
     Math.min(...surfaces.map((surface) => themeContrastRatio(color, surface)));
   if (contrastOnSurfaces(BROADCAST_MASK_GRAY) >= BROADCAST_MASK_MIN_CONTRAST) {

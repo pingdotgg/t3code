@@ -81,5 +81,10 @@ it("changes the mask only when the gray would vanish into a theme surface", () =
   expect(maskWith({ messageSurface: "#202020", mutedForeground: "#202020" })).toBe(gray);
   // The darkest and lightest masks would vanish into the bubble and the canvas.
   expect(maskWith({ messageSurface: "#202020", surface: "#808080" })).toBe("rgb(85, 85, 85)");
+  // A translucent row paints #555555 on this sidebar, not on the white canvas.
+  const translucentRow = { sidebar: "#202020", sidebarRowActive: "#ffffff3d" };
+  expect(maskWith({ ...translucentRow, canvas: "#ffffff", surface: "#808080" })).toBe(
+    "rgb(170, 170, 170)",
+  );
   expect(maskWith({})).toBe(gray);
 });
