@@ -9,6 +9,7 @@ import { AppNoDeps, appHostLayer } from "../App.ts";
 import { AppRoute } from "../../routes.ts";
 import { project, thread } from "../../../testkit/FakeServer.ts";
 import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
+import { initialMemoryIssues } from "../../../testkit/fixtures/SourceControl.ts";
 
 const projectId = ProjectId.make("proj-local");
 
@@ -25,10 +26,17 @@ const issue: ThreadIssueLink = {
   title: "Rate limit the relay",
 };
 
+// The tracker holds the linked issue, whose state the row reads as it shows.
+const [hostedIssue] = initialMemoryIssues();
+const held = {
+  detail: { ...hostedIssue!.detail, ...issue, state: { category: "open", name: "Open" } },
+} as const;
+
 const layer = Layer.merge(
   makeBrowserApp({
     url: "/",
     primary: {
+      issues: { hosted: [held] },
       shell: {
         projects: [project({ id: projectId, title: "t3code", workspaceRoot: "/workspace/t3code" })],
         threads: [
