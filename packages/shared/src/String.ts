@@ -1,5 +1,7 @@
 import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@t3tools/contracts";
 
+import { endsInJoinedLetter } from "./graphemes.ts";
+
 // Thai/Lao AM vowels (U+0E33, U+0EB3) are Lo letters with SpacingMark grapheme-break class.
 const EXTENDER = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u0e33\u0eb3]/u;
 const EMOJI_EXTENDER = /[\p{Grapheme_Extend}\p{Emoji_Modifier}]/u;
@@ -79,7 +81,12 @@ export function graphemeCutIndex(characters: readonly string[], end: number): nu
   if (characters[end - 1] === "\r" && characters[end] === "\n") return end - 1;
   if (isBreakControl(characters[end] ?? "")) return end;
   // GB9: a joiner always belongs to the character before it.
-  while (end > 0 && (EXTENDER.test(characters[end] ?? "") || characters[end] === ZWJ)) {
+  while (
+    end > 0 &&
+    (EXTENDER.test(characters[end] ?? "") ||
+      characters[end] === ZWJ ||
+      endsInJoinedLetter(characters.slice(Math.max(0, end - 2), end + 1).join("")))
+  ) {
     if (isBreakControl(characters[end - 1] ?? "")) break;
     end -= 1;
   }

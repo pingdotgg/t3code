@@ -6,6 +6,47 @@ export function graphemeSegmenter(): Intl.Segmenter {
   return (segmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" }));
 }
 
+// UAX #29 breaks inside these letters: Sinhala conjuncts joined by ZWJ, and Thai/Lao AM vowels
+// spelled as two characters, with or without a tone mark.
+const JOINED_LETTER_END =
+  /(?:(?:\u0DCA\u200D|\u200D\u0DCA)[\u0D9A-\u0DC6]|\u0E4D[\u0E48-\u0E4B]?\u0E32|\u0ECD[\u0EC8-\u0ECB]?\u0EB2)$/;
+
+/** Whether the last character of `text` continues the letter before it. Three characters are enough. */
+export const endsInJoinedLetter = (text: string) => JOINED_LETTER_END.test(text);
+
+/** Where the letter, flag or emoji containing `text[index]` starts. Pass `segments` to reuse them. */
+export function graphemeStart(
+  text: string,
+  index: number,
+  segments = graphemeSegmenter().segment(text),
+): number {
+  if (index >= text.length) return text.length;
+  let start = segments.containing(index)!.index;
+  // Segmenter can put a dependent vowel sign (Myanmar ါ) in its own cluster.
+  while (
+    start > 0 &&
+    (/^\p{M}/u.test(text.slice(start, start + 2)) ||
+      endsInJoinedLetter(text.slice(Math.max(0, start - 2), start + 1)))
+  ) {
+    start = segments.containing(start - 1)!.index;
+  }
+  return start;
+}
+
+/** Where the letter, flag or emoji containing `text[index]` ends. */
+export function graphemeEnd(
+  text: string,
+  index: number,
+  segments = graphemeSegmenter().segment(text),
+): number {
+  let end = index;
+  do {
+    const cluster = segments.containing(end)!;
+    end = cluster.index + cluster.segment.length;
+  } while (end < text.length && graphemeStart(text, end, segments) < end);
+  return end;
+}
+
 /**
  * Up to `limit` UTF-16 units of `text` without splitting a flag, joined emoji or accented letter.
  * A first cluster longer than `limit` is cut between code points so some text is always kept.
@@ -25,12 +66,7 @@ export function graphemePrefix(text: string, limit: number): string {
   }
 
   // Include the code point at the cut without copying a potentially huge tail into ICU.
-  const segments = graphemeSegmenter().segment(text.slice(0, limit + 2));
-  let end = segments.containing(limit)!.index;
-  // Segmenter can put a dependent vowel sign (Myanmar ါ) in its own cluster.
-  while (end > 0 && /^\p{M}/u.test(text.slice(end, end + 2))) {
-    end = segments.containing(end - 1)!.index;
-  }
+  const end = graphemeStart(text.slice(0, limit + 2), limit);
   return end > 0 ? text.slice(0, end) : text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "");
 }
 

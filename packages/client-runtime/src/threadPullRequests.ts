@@ -1,5 +1,5 @@
 import type { PullRequestSummary, ThreadPullRequestLink } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { graphemeCutIndex } from "@t3tools/shared/String";
 import {
   makeThreadPullRequests,
   pullRequestListLines,
@@ -216,21 +216,12 @@ export function linkedPullRequestMenuTitle(link: ThreadPullRequestLink): string 
   return `${shortLabel} #${link.number}`;
 }
 
-const REGIONAL_INDICATOR = /^\p{RI}$/u;
-const EMOJI_SEQUENCE =
-  /\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*(?:\u200d\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*)*/gu;
-
-// Regional indicators pair into flags from the start of their run, so an odd
-// count before the offset means it falls inside a flag.
-function splitsFlag(value: string, offset: number): boolean {
-  let before = 0;
-  while (
-    offset - 2 * before >= 2 &&
-    REGIONAL_INDICATOR.test(value.slice(offset - 2 * before - 2, offset - 2 * before))
-  ) {
-    before += 1;
-  }
-  return before % 2 === 1 && REGIONAL_INDICATOR.test(value.slice(offset, offset + 2));
+/** How many leading `characters` fit in `limit` UTF-16 units. */
+function charactersWithin(characters: readonly string[], limit: number): number {
+  let count = 0;
+  let units = 0;
+  while (count < characters.length && (units += characters[count]!.length) <= limit) count += 1;
+  return count;
 }
 
 export function truncateEnd(value: string, maxLength: number): string {
@@ -240,19 +231,18 @@ export function truncateEnd(value: string, maxLength: number): string {
   if (maxLength <= 0) {
     return "";
   }
-  const limit = maxLength - 1;
-  let end = splitsSurrogatePair(value, limit) ? limit - 1 : limit;
-  for (const match of value.matchAll(EMOJI_SEQUENCE)) {
-    const start = match.index;
-    if (start >= limit) break;
-    if (start < limit && limit < start + match[0].length) {
-      end = start;
-      break;
-    }
-  }
-  if (/^\p{M}/u.test(value.slice(end))) {
-    end = value.slice(0, end).search(/\P{M}?\p{M}*$/u);
-  }
-  if (splitsFlag(value, end)) end -= 2;
-  return `${value.slice(0, Math.max(0, end)).trimEnd()}…`;
+  const characters = Array.from(value);
+  const end = graphemeCutIndex(characters, charactersWithin(characters, maxLength - 1));
+  return `${characters.slice(0, end).join("").trimEnd()}…`;
+}
+
+/** Keeps the start and end of `value`, in at most `maxLength` UTF-16 units. */
+export function truncateMiddle(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  const characters = Array.from(value);
+  const kept = Math.floor((maxLength - 1) / 2);
+  const head = graphemeCutIndex(characters, charactersWithin(characters, maxLength - 1 - kept));
+  let tail = characters.length - charactersWithin([...characters].reverse(), kept);
+  while (tail < characters.length && graphemeCutIndex(characters, tail) !== tail) tail += 1;
+  return `${characters.slice(0, head).join("")}…${characters.slice(tail).join("")}`;
 }
