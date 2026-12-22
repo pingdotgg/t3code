@@ -536,6 +536,35 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
+  it.effect("keeps the seed title when the first message does not reveal the subject", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        generateTitle: () =>
+          Effect.succeed({ title: "Unspecified issue fix", needsRefinement: true }),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:vague:create",
+          thread: "thread:title:vague",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:vague:message",
+          threadId,
+          text: "fix this",
+        });
+        const requestId = yield* armRegeneration({ command: "command:title:vague", threadId });
+        const messageId = MessageId.make("command:title:vague:message:message");
+
+        yield* service.execute({ threadId, requestId, kind: { type: "initial", messageId } });
+
+        const { thread } = yield* threads.getThreadRecords(threadId, []);
+        assert.equal(thread.title, "Seed title");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("retries an initial title after a transient failure", () =>
     Effect.gen(function* () {
       const harness = makeHarness({
