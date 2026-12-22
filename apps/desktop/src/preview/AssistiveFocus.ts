@@ -21,24 +21,36 @@ let watching = false;
 let shown = false;
 let timer: ReturnType<typeof setInterval> | undefined;
 let wasActivated = false;
+let lastFocused: Element | null = null;
+// The element that had focus when the keyboard left the page, while its focus is taken away.
+let parked: HTMLElement | null = null;
 let inputSinceCheck = false;
 let inputInFlight = false;
 let scriptOnStack = true;
 
 const settled = (): boolean => performance.now() >= LOAD_MS;
 
-// A page without focus fires no focus events, and focusing the focused element again fires none
-// anywhere, so only a new activation shows those. A script's focus() gives none, and an agent's
-// input arrives as input events. Nothing but a timer can see an activation begin.
+// A page without focus fires no focus events, so nothing but a timer can see a screen reader
+// enter it. The entry gives the page an activation, which a script's focus() does not, and an
+// agent's input arrives as input events. While an earlier activation lasts, only the focus having
+// moved shows the entry, which a script can do as well: the main process weighs that one.
 const check = (): void => {
   const activated = navigator.userActivation.isActive;
-  const entered = activated && !wasActivated && !inputSinceCheck;
-  wasActivated = activated;
-  inputSinceCheck = false;
-  if (!entered || !settled()) return;
   const focused = document.activeElement;
+  const signal =
+    !activated || inputSinceCheck
+      ? null
+      : !wasActivated
+        ? "activation"
+        : focused !== lastFocused && !document.hasFocus()
+          ? "moved"
+          : null;
+  wasActivated = activated;
+  lastFocused = focused;
+  inputSinceCheck = false;
+  if (signal === null || !settled()) return;
   if (focused === null || focused === document.body) return;
-  ipcRenderer.send(ASSISTIVE_FOCUS_CHANNEL, false);
+  ipcRenderer.send(ASSISTIVE_FOCUS_CHANNEL, signal);
 };
 
 const syncPolling = (): void => {
@@ -48,6 +60,7 @@ const syncPolling = (): void => {
   timer = undefined;
   if (!poll) return;
   wasActivated = navigator.userActivation.isActive;
+  lastFocused = document.activeElement;
   inputSinceCheck = false;
   timer = setInterval(check, POLL_MS);
 };
@@ -63,7 +76,27 @@ const markInput = (event: Event): void => {
 };
 // The page gaining focus as a whole repeats the focus events of its focused element.
 const pageFocused = (event: FocusEvent): void => {
-  if (event.target === window) markInFlight();
+  if (event.target !== window) return;
+  markInFlight();
+  const element = parked;
+  parked = null;
+  // After this event, so the page gets the element's focus event once.
+  setTimeout(() => {
+    if (element?.isConnected && (document.activeElement ?? document.body) === document.body)
+      element.focus({ preventScroll: true });
+  });
+};
+// Focusing the element that already has focus changes nothing a page can see. So while the
+// keyboard is away the element gives its focus up, which a page without focus gets no event for,
+// and has it back when the keyboard returns by any way other than a screen reader's entry.
+const pageBlurred = (event: FocusEvent): void => {
+  if (event.target !== window) return;
+  const element = document.activeElement;
+  if (!(element instanceof HTMLElement) || element === document.body) return;
+  element.blur();
+  if (document.activeElement === element) return;
+  parked = element;
+  lastFocused = document.activeElement;
 };
 // Microtasks run between two listeners only when no page script is on the stack.
 const markScript = (): void => {
@@ -77,7 +110,7 @@ const reportFocus = (): void => {
   if (scriptOnStack || inputInFlight) return;
   setTimeout(() => {
     if (navigator.userActivation.isActive && settled())
-      ipcRenderer.send(ASSISTIVE_FOCUS_CHANNEL, true);
+      ipcRenderer.send(ASSISTIVE_FOCUS_CHANNEL, "focus");
   });
 };
 
@@ -87,6 +120,7 @@ const WINDOW_LISTENERS = [
   ["click", markInput],
   ["keydown", markInput],
   ["focus", pageFocused],
+  ["blur", pageBlurred],
   ["focusin", markScript],
   ["focusin", reportFocus],
 ] as const;

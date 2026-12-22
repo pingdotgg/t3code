@@ -541,6 +541,9 @@ const isPreviewEditingShortcut = (input: Electron.Input, platform: NodeJS.Platfo
 };
 
 const HOST_TYPING_MS = 1_000;
+// A report trails the entry by a check of the guest and the IPC, and the first letters meant for
+// the field reach the app in that time.
+const HOST_TYPING_GRACE_MS = 300;
 // NVDA can focus an element twice on one entry, tens of milliseconds apart.
 const ASSISTIVE_REFOCUS_MS = 300;
 
@@ -661,7 +664,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   /** Guests this window's toolbar, shortcut or mouse buttons are leaving, until the navigation starts or the page blocks it. */
   const leavingGuests = new Set<number>();
   // Shared by every tab: a listener per tab would pass Node's limit on the one host and app.
-  const hostTypedAt = new WeakMap<Electron.WebContents, number>();
+  const hostTyping = new WeakMap<Electron.WebContents, { startedAt: number; lastAt: number }>();
   const assistiveFocusWatchers = new Set<() => void>();
   const accessibilityChanged = (): void => {
     for (const watch of assistiveFocusWatchers) watch();
@@ -1756,11 +1759,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       host.send(MENU_ACTION_CHANNEL, forwarded.command);
     };
     const trackHostTyping = (host: Electron.WebContents): void => {
-      if (hostTypedAt.has(host)) return;
-      hostTypedAt.set(host, Number.NEGATIVE_INFINITY);
+      if (hostTyping.has(host)) return;
+      const typing = { startedAt: Number.NEGATIVE_INFINITY, lastAt: Number.NEGATIVE_INFINITY };
+      hostTyping.set(host, typing);
       host.on("before-input-event", (_event, input) => {
-        if (input.type === "keyDown" && input.key.length === 1)
-          hostTypedAt.set(host, performance.now());
+        if (input.type !== "keyDown" || input.key.length !== 1) return;
+        const now = performance.now();
+        if (now - typing.lastAt >= HOST_TYPING_MS) typing.startedAt = now;
+        typing.lastAt = now;
       });
     };
     const watchAssistiveFocus = (): void => {
@@ -1772,16 +1778,24 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     };
     let handedOverAt = Number.NEGATIVE_INFINITY;
     // A screen reader focused something in the page while the app holds the keyboard.
-    const assistiveFocus = (_event: unknown, certain?: unknown): void => {
+    const assistiveFocus = (_event: unknown, signal?: unknown): void => {
       const host = wc.hostWebContents;
       if (!host || host.isDestroyed() || !host.isFocused() || holdsKeyboardFocus(wc)) return;
-      // An agent's script activates the page as a screen reader does, with no input event.
-      if (certain !== true && browserHost.agentJustRan(wc)) return;
-      // A screen reader keeps browse mode letters to itself, so one that reached the host means
-      // the person is typing in the app.
+      // An agent's script activates the page as a screen reader does, with no input event, and
+      // the page's own scripts move focus in answer to what an agent did.
+      if (signal === "activation" && browserHost.agentJustRan(wc)) return;
+      if (signal === "moved" && browserHost.agentLedPage(wc)) return;
+      // A screen reader keeps browse mode letters to itself, so letters that reached the host mean
+      // the person is typing in the app, unless they only began as the report was on its way.
       const now = performance.now();
-      const typedAt = hostTypedAt.get(host) ?? Number.NEGATIVE_INFINITY;
-      if (now - typedAt < HOST_TYPING_MS || now - handedOverAt < ASSISTIVE_REFOCUS_MS) return;
+      const typing = hostTyping.get(host);
+      if (
+        typing &&
+        now - typing.lastAt < HOST_TYPING_MS &&
+        now - typing.startedAt > HOST_TYPING_GRACE_MS
+      )
+        return;
+      if (now - handedOverAt < ASSISTIVE_REFOCUS_MS) return;
       handedOverAt = now;
       // Only the host's own <webview> element can give its guest the keyboard: wc.focus() does not.
       host
