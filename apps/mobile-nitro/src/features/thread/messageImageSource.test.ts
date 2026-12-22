@@ -121,6 +121,9 @@ describe("resolveMessageMedia", () => {
     expect(inFile).not.toHaveProperty("tapResource");
     const oldUpload = resolveMessageMedia("https://github.com/o/r/assets/1/a", "", baseContext);
     expect("tapResource" in oldUpload && !("forgeResource" in oldUpload)).toBe(true);
+    const gitLabUrl = `https://gitlab.com/o/r/uploads/${"a".repeat(32)}/shot.png`;
+    const gitLab = resolveMessageMedia(gitLabUrl, "", baseContext);
+    expect("forgeResource" in gitLab && !("tapResource" in gitLab)).toBe(true);
   });
 
   it("resolves inline data:image raster and SVG URIs while blocking non-media data URIs", () => {

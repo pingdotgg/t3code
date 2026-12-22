@@ -50,12 +50,12 @@ export interface ResolveMediaSourceInput {
   readonly imageEmbed?: boolean | undefined;
 }
 
-/** Its URL names the repository for the API request, so an older server makes one in any form. */
-const OLD_GITHUB_UPLOAD = /^https:\/\/github\.com\/[^/]+\/[^/]+\/assets\//;
-
-/** What a server can fetch without an API request; undefined when that is only the URL itself. */
+/** What a server gets without a GitHub API request; undefined when that is only the URL itself. */
 export function freeMediaResource(resource: AssetResource): AssetResource | undefined {
-  return "url" in resource && !OLD_GITHUB_UPLOAD.test(resource.url)
+  // Only an upload can cost one, and only uploads are fetched from this host.
+  if (!("url" in resource) || !resource.url.startsWith("https://github.com/")) return resource;
+  // An old upload names the repository for the request, so an older server makes one in any form.
+  return resource.url.startsWith("https://github.com/user-attachments/")
     ? { ...resource, repository: FREE_MEDIA_REPOSITORY }
     : undefined;
 }

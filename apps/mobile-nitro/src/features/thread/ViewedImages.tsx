@@ -5,6 +5,7 @@ import { fileBasename } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
+import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -28,6 +29,8 @@ const MAX_CACHED_DIMENSIONS = 300;
 export interface ImageDimensions {
   readonly width: number;
   readonly height: number;
+  /** The loaded image, where loading it again could cost an API request. */
+  readonly loader?: ImageLoader;
 }
 
 // Cached pixel sizes across scroll recycles so images draw at their final aspect ratio immediately.

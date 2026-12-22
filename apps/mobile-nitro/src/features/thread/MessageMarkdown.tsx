@@ -1461,15 +1461,16 @@ function DirectMessageImage(props: {
   const theme = useTheme();
   const m = useMessages();
   const thumbnail = useRef<NativeView | null>(null);
-  // In full after a tap, and once that has loaded, also when it is drawn again.
+  // In full after a tap, and again for as long as the app holds the loaded image.
   const loadedInFull = cachedImageDimensions(directImageKey(props, props.tapResource));
   const [tapped, setTapped] = useState(loadedInFull !== undefined);
-  const waits = props.tapResource !== undefined && !tapped;
+  const isUpload = props.tapResource !== undefined;
+  const waits = isUpload && !tapped;
   const forgeResource = waits ? props.forgeResource : (props.tapResource ?? props.forgeResource);
   const forgeAsset = useAssetUrlState(props.environmentId, forgeResource ?? null);
   const resolved = forgeMediaUri(props.uri, forgeResource !== undefined, forgeAsset);
   const effectiveUrl = resolved.uri;
-  const cacheKey = directImageKey(props, forgeResource);
+  const cacheKey = isUpload ? directImageKey(props, forgeResource) : props.uri;
   if (forgeAsset._tag === "Success" && forgeAsset.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, forgeAsset.imageDimensions);
   }
@@ -1491,7 +1492,7 @@ function DirectMessageImage(props: {
     loader.loadImage().then(
       (loaded) => {
         const dimensions = { width: loaded.width, height: loaded.height };
-        rememberImageDimensions(cacheKey, dimensions);
+        rememberImageDimensions(cacheKey, isUpload ? { ...dimensions, loader } : dimensions);
         if (live) setMeasured({ key: cacheKey, dimensions });
       },
       () => {
@@ -1501,7 +1502,7 @@ function DirectMessageImage(props: {
     return () => {
       live = false;
     };
-  }, [cacheKey, effectiveUrl, knownDimensions, props.svg]);
+  }, [cacheKey, effectiveUrl, knownDimensions, props.svg, isUpload]);
 
   if (resolved.unavailable || (effectiveUrl !== null && failedUrl === effectiveUrl)) {
     if (!waits) return <ImageUnavailableBox width={props.width} alt={props.alt} />;
@@ -1527,12 +1528,14 @@ function DirectMessageImage(props: {
     );
   }
 
-  const loader = props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl);
+  const loader =
+    cachedImageDimensions(cacheKey)?.loader ??
+    (props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl));
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <Pressable
         onPress={() => {
-          if (waits && knownDimensions === undefined) return setTapped(true);
+          if (isUpload && knownDimensions === undefined) return setTapped(true);
           openImageInPreview(
             props.navigation,
             props.environmentId,
