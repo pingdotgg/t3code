@@ -150,10 +150,14 @@ export function createSpeechAudio(config: {
     samples: () => length,
     take(final = false): Float32Array[] {
       const samples = Math.min(length, probs.length * frame);
-      // Preserve a very short utterance or syllable stopped before onset confirms.
-      // The flush pads the last frame with silence, which can reset an onset one frame earlier.
-      if (final && (onsetCount > 0 || (!inSpeech && (probs[probs.length - 2] ?? 0) > 0.3)))
-        for (let i = Math.max(0, probs.length - 1 - prefill); i < probs.length; i++) keep[i] = true;
+      // Preserve a very short utterance or syllable stopped before onset confirms. Clients record
+      // VOICE_INPUT_TAIL_MS past Stop, so it can sit anywhere in the prefill window, not just last.
+      if (final && !inSpeech) {
+        const from = Math.max(0, probs.length - prefill);
+        const voiced = probs.slice(from).findIndex((probability) => probability > 0.3);
+        if (voiced >= 0)
+          for (let i = Math.max(0, from + voiced - prefill); i < probs.length; i++) keep[i] = true;
+      }
       if (config.nativeStreaming) {
         const output = read(streamAt, samples);
         let lastKept = streamAt;

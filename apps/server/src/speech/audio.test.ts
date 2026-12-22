@@ -57,16 +57,22 @@ it("plans at pauses while recording and preserves ordered audio and final tails"
   expect(chunks.at(-1)!.length).toBeGreaterThanOrEqual(5 * 16000);
 });
 
-it("keeps a last syllable whose onset is still unconfirmed when the padded final frame is quiet", () => {
-  for (const nativeStreaming of [false, true]) {
-    const audio = make({ nativeStreaming });
-    const pcm = frames(100);
-    audio.append(pcm);
-    audio.score(
-      0,
-      Array.from({ length: 100 }, (_, i) => (i === 98 ? 0.9 : 0)),
-    );
-    const retained = audio.take(true).flatMap((chunk) => [...chunk]);
-    expect(retained).toEqual(expect.arrayContaining([pcm[98 * frame]]));
+it("keeps a last syllable whose onset is still unconfirmed when quiet audio follows it", () => {
+  // Quiet frames after the syllable: none, the padded final frame, and the clients' 400 ms tail.
+  for (const quiet of [0, 1, 13]) {
+    for (const nativeStreaming of [false, true]) {
+      const audio = make({ nativeStreaming });
+      const pcm = frames(100 + quiet);
+      const chunks: Float32Array[] = [];
+      for (let i = 0; i < 100 + quiet; i++) {
+        audio.append(pcm.subarray(i * frame, (i + 1) * frame));
+        audio.score(i, [(i >= 10 && i < 20) || i === 99 ? 0.9 : 0]);
+        chunks.push(...audio.take());
+      }
+      chunks.push(...audio.take(true));
+      const retained = chunks.flatMap((chunk) => [...chunk]);
+      const syllable = pcm[99 * frame];
+      expect(retained.filter((sample) => sample === syllable)).toHaveLength(frame);
+    }
   }
 });
