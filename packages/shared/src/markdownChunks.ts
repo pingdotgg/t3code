@@ -1150,6 +1150,7 @@ function splitMarkdownBlocks(
   let footnoteCapExceeded = false;
   let openWrappers = 0;
   let wrappersBeforeHtml = 0;
+  let htmlWrappers = 0;
   let itemStartsHtml = false;
   let heldCut = 0;
   let inFootnoteDef = false;
@@ -1774,6 +1775,7 @@ function splitMarkdownBlocks(
           if (closes === closesAtBlankLine) {
             blockIndent = fenceIndent;
             wrappersBeforeHtml = openWrappers;
+            htmlWrappers = 0;
           }
           if (knownLines && !ambiguousHtml && openWrappers === 0 && dedented && closes === null) {
             // An ordered list can interrupt a paragraph only when it starts at 1.
@@ -1924,8 +1926,12 @@ function splitMarkdownBlocks(
 
     if (closes === closesAtBlankLine) {
       const opened = openedWrappers(line);
-      // Wrappers opened in HTML that starts on an item's marker line never hold a cut.
-      openWrappers = Math.max(0, openWrappers + (itemStartsHtml ? Math.min(0, opened) : opened));
+      htmlWrappers += opened;
+      // HTML that starts on an item's marker line can close outer wrappers but never holds a cut.
+      openWrappers = Math.max(
+        0,
+        itemStartsHtml ? wrappersBeforeHtml + Math.min(0, htmlWrappers) : openWrappers + opened,
+      );
     }
     first = false;
     // A piece too large to render goes back to the last cut a wrapper held.
@@ -1936,6 +1942,7 @@ function splitMarkdownBlocks(
     ) {
       flush(heldCut);
       openWrappers = 0;
+      wrappersBeforeHtml = 0;
     }
     afterBlankLine = blank;
     afterClosedBlock = closedBlock;
