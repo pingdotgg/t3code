@@ -15,5 +15,6 @@ export const HARNESSES = [
   },
   { id: "grok", name: "Grok Build", icon: "/harnesses/grok-build-light.svg", login: "@cursor/sdk" },
   { id: "muse", name: "Muse Code", icon: "/harnesses/meta.svg", login: "muse login" },
-  { id: "antigravity", name: "Antigravity", icon: "/harnesses/antigravity.svg", login: null },
+  // An image, because Safari can paint the blurred colors of the SVG before it applies the mask.
+  { id: "antigravity", name: "Antigravity", icon: "/harnesses/antigravity.webp", login: null },
 ] as const;

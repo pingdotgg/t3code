@@ -52,7 +52,7 @@ import { HARNESSES } from "./harnesses";
     from { opacity: 0; transform: translateY(28px) rotate(20deg) scale(0.6); }
   }
 
-  @media (max-width: 1080px) {
+  @media (max-width: 560px) {
     .hero-float { container-type: inline-size; }
     .hero-float::before { content: ""; display: block; height: 38cqw; }
     [data-harness="claude"]      { --x: -3cqw; --y: 3cqw;  --s: 31cqw; --rot: -14deg; }
@@ -63,7 +63,25 @@ import { HARNESSES } from "./harnesses";
     [data-harness="antigravity"] { --x: 75cqw; --y: 14cqw; --s: 24cqw; --rot: 13deg; }
   }
 
-  @media (min-width: 1081px) {
+  /* Foldables and tablets: one row across the page, above the headline and the phone. */
+  @media (min-width: 561px) and (max-width: 900px) {
+    .hero-float { max-width: none; height: calc(var(--v) * 176); }
+
+    .hero-float-mark {
+      left: calc(var(--v) * var(--x));
+      top: calc(var(--v) * var(--y));
+      width: calc(var(--v) * var(--s));
+      height: calc(var(--v) * var(--s));
+    }
+    [data-harness="claude"]      { --x: -10; --y: -4; --s: 158; --rot: -14deg; }
+    [data-harness="codex"]       { --x: 134; --y: 50; --s: 118; --rot: 9deg; }
+    [data-harness="opencode"]    { --x: 262; --y: -6; --s: 66;  --rot: 16deg; }
+    [data-harness="muse"]        { --x: 276; --y: 92; --s: 62;  --rot: -8deg; }
+    [data-harness="grok"]        { --x: 364; --y: 38; --s: 62;  --rot: 10deg; }
+    [data-harness="antigravity"] { --x: 510; --y: -8; --s: 118; --rot: 12deg; }
+  }
+
+  @media (min-width: 901px) {
     .hero-float {
       position: absolute;
       inset: 0;
@@ -84,6 +102,12 @@ import { HARNESSES } from "./harnesses";
     /* The two small ones hold on to the left edge of the window. */
     [data-harness="grok"]        { --x: -114; --y: 318; --s: 62;  --rot: -9deg; }
     [data-harness="muse"]        { --x: -116; --y: 640; --s: 70;  --rot: 12deg; }
+  }
+
+  /* The copy is wider next to the smaller window, so they move onto the window. */
+  @media (min-width: 901px) and (max-width: 1080px) {
+    [data-harness="grok"] { --x: -36; --y: 304; }
+    [data-harness="muse"] { --x: -64; --y: 660; }
   }
 
   .hero-float--keys {

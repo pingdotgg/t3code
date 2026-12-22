@@ -4,7 +4,7 @@
   padding-inline: var(--gutter);
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 900px) {
   .home section {
     --gutter: 20px;
   }

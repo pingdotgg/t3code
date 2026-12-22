@@ -6,7 +6,9 @@ const STEP = 1000 / 120;
 const LOGO = 0b0010;
 const THING = 0b0100;
 const EDGE = 0b1000;
-const SOLID = LOGO | THING | EDGE;
+/** The headline the logos land on. A logo still inside something above it must not sink into it. */
+const LANDING = 0b10000;
+const SOLID = LOGO | THING | EDGE | LANDING;
 /** A logo that starts inside something falls through it instead of being shot out. */
 const GHOST = LOGO | EDGE;
 
@@ -88,6 +90,7 @@ export function startLogoPhysics() {
   let logos: Logo[] = [];
   let hung: Hung[] = [];
   let things: Matter.Body[] = [];
+  let ledges: Matter.Body[] = [];
   let floor: Matter.Body;
   let floorTop = 0;
   /** The landing heading: logos drift over it while they fall, so none lands beside it. */
@@ -144,13 +147,13 @@ export function startLogoPhysics() {
     shelf = { ...letterRange, bottom: baseline + scrollY };
     floorTop = Math.min(floorTop || scrollY + innerHeight, shelf.bottom);
 
-    const solid = (rect: DOMRect) =>
+    const solid = (category: number) => (rect: DOMRect) =>
       Bodies.rectangle(
         rect.left + rect.width / 2,
         rect.top + scrollY + rect.height / 2,
         rect.width,
         rect.height,
-        { isStatic: true, friction: 0.6, collisionFilter: { category: THING, mask: LOGO } },
+        { isStatic: true, friction: 0.6, collisionFilter: { category, mask: LOGO } },
       );
     const letters = [...document.querySelectorAll<HTMLElement>("h1, .byo h2")].flatMap(letterBoxes);
     carryEnd = Math.max(heroBottom, ...letters.map((box) => box.bottom + scrollY));
@@ -159,9 +162,8 @@ export function startLogoPhysics() {
         ".hero .dl-btn, .hero .source, .hero .award, .hero-copy p, .byo > p, .byo li strong, .byo li code",
       ),
     ].map((el) => el.getBoundingClientRect());
-    const statics = [...letters, ...landingLetters, ...blocks]
-      .filter((rect) => rect.width > 0)
-      .map(solid);
+    const statics = [...letters, ...blocks].filter((rect) => rect.width > 0).map(solid(THING));
+    ledges = landingLetters.filter((rect) => rect.width > 0).map(solid(LANDING));
 
     hung = [...document.querySelectorAll<HTMLElement>(".hero-stage > .tilt, .tile")].map((el) => {
       const rect = el.getBoundingClientRect();
@@ -202,7 +204,7 @@ export function startLogoPhysics() {
       friction: 0.7,
       collisionFilter: { category: EDGE, mask: LOGO },
     });
-    Composite.add(engine.world, [...things, floor, wall(-190), wall(width + 190)]);
+    Composite.add(engine.world, [...things, ...ledges, floor, wall(-190), wall(width + 190)]);
 
     // On a rebuild the logos keep their place, so a resize does not restart the fall.
     const previous = new Map(logos.map((logo) => [logo.el, logo.body]));
@@ -284,9 +286,17 @@ export function startLogoPhysics() {
     const { x, y } = body.position;
     // One that stayed on something in the hero drops through it once the reader has moved on.
     const leftBehind = y < scrollY - size && y < heroBottom;
-    const inside = Query.collides(body, things);
-    const wasSolid = Boolean((body.collisionFilter.mask ?? 0) & THING);
-    body.collisionFilter.mask = (wasSolid || inside.length === 0) && !leftBehind ? SOLID : GHOST;
+    const mask = body.collisionFilter.mask ?? 0;
+    const inThings = Query.collides(body, things);
+    const inLedges = Query.collides(body, ledges);
+    // Each kind turns solid once the logo is clear of it, and stays solid from then on.
+    const meets = (kind: number, inside: Matter.Collision[]) =>
+      !leftBehind && (mask & kind || inside.length === 0) ? kind : 0;
+    body.collisionFilter.mask = GHOST | meets(THING, inThings) | meets(LANDING, inLedges);
+    const inside = [
+      ...(body.collisionFilter.mask & THING ? [] : inThings),
+      ...(body.collisionFilter.mask & LANDING ? [] : inLedges),
+    ];
 
     // Came to rest inside something: slide out sideways instead of covering it.
     if (body.collisionFilter.mask === SOLID || leftBehind) logo.slide = 0;

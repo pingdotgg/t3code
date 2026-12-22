@@ -93,10 +93,14 @@ const t = messagesFor(locale).home;
   .byo li:nth-child(6) { --s: 120px; --r: 10deg; margin-top: 44px; }
 
   @media (max-width: 1080px) {
+    .byo > p { width: 250px; font-size: 15px; }
+  }
+
+  @media (max-width: 900px) {
     .byo { padding-top: 56px; }
     .byo h2 { font-size: calc(18.4vw * var(--fit)); }
     .byo h2 span + span { margin-left: 0.62em; }
-    .byo > p { position: static; width: auto; max-width: 480px; margin: 28px 0 0 14%; }
+    .byo > p { position: static; width: auto; max-width: 480px; font-size: 16px; margin: 28px 0 0 14%; }
     .byo ul { display: grid; grid-template-columns: repeat(3, auto); gap: 20px 12px; margin: 36px 0 0; }
   }
 
