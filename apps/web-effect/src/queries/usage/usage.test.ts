@@ -4,13 +4,12 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { Query } from "effect/ui";
 
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
-import * as T3ServerFixtures from "../../services/T3Server.test-fixtures.ts";
+import { makePlayApp } from "../../../testkit/PlayApp.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { LiveUsageSummary } from "./LiveUsageSummary.ts";
 
 const environmentId = LOCAL_ENVIRONMENT_ID;
-const memory = LayersFixtures.layerMemory.pipe(Layer.provideMerge(T3ServerFixtures.makeMemory()));
+const memory = makePlayApp();
 
 it.effect("LiveUsageSummary repeats its last answer as settled once the read is over", () =>
   Effect.gen(function* () {

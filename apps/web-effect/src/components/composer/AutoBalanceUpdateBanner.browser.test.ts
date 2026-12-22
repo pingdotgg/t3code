@@ -1,7 +1,7 @@
 import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import { HtmlLocator, HtmlPlay, TestHtmlHost } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -10,11 +10,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
-import * as ComposerApiFixtures from "../../services/ComposerApi.test-fixtures.ts";
+import { ComposerApi } from "../../services/ComposerApi.ts";
 import * as DesktopHost from "../../services/DesktopHost.ts";
 import * as UpdateEverything from "../../services/desktop/UpdateEverything.ts";
 import * as UpdateFleet from "../../services/desktop/UpdateFleet.ts";
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
+import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
@@ -91,25 +91,34 @@ const behindFleet = (updated: Array<string>, selfUpdates = true) =>
       }),
   });
 
+// The page's ComposerApi, reporting `notices` for every machine.
+const withNotices = (notices: ReturnType<ComposerApi["Service"]["notices"]>) =>
+  Layer.effect(
+    ComposerApi,
+    Effect.map(Effect.service(ComposerApi), (api) =>
+      ComposerApi.of({ ...api, notices: () => notices }),
+    ),
+  );
+
 const withFleet = (
   updated: Array<string>,
-  notices = ComposerApiFixtures.makeMemory({}),
+  notices: Layer.Layer<never> | ReturnType<typeof withNotices> = Layer.empty,
   selfUpdates = true,
 ) =>
   Effect.provide(
-    LayersFixtures.makeTestWith(
-      { url: "/new" },
-      Layer.mergeAll(
-        notices,
-        UpdateEverything.layerFor(behindFleet(updated, selfUpdates), DesktopHost.layerUnavailable),
-        // The memory fixture has no clipboard; copying always works here.
-        Layer.effect(
-          SettingsAgentsApi.SettingsAgentsApi,
-          Effect.map(Effect.service(SettingsAgentsApi.SettingsAgentsApi), (api) =>
-            SettingsAgentsApi.SettingsAgentsApi.of({ ...api, copyText: () => Effect.void }),
-          ),
+    Layer.mergeAll(
+      notices,
+      UpdateEverything.layerFor(behindFleet(updated, selfUpdates), DesktopHost.layerUnavailable),
+      // Copying always works here.
+      Layer.effect(
+        SettingsAgentsApi.SettingsAgentsApi,
+        Effect.map(Effect.service(SettingsAgentsApi.SettingsAgentsApi), (api) =>
+          SettingsAgentsApi.SettingsAgentsApi.of({ ...api, copyText: () => Effect.void }),
         ),
       ),
+    ).pipe(
+      Layer.provideMerge(makeBrowserApp({ url: "/new" })),
+      Layer.provideMerge(Layer.merge(TestHost.layer(), TestHtmlHost.layer())),
     ),
   );
 
@@ -172,8 +181,8 @@ it.effect("the update notice comes last among the machine's notices, as apps/web
     Effect.scoped,
     withFleet(
       [],
-      ComposerApiFixtures.makeMemory({
-        notices: Stream.make({
+      withNotices(
+        Stream.make({
           connection: {
             environmentId: LOCAL_ENVIRONMENT_ID,
             label: "Local",
@@ -185,7 +194,7 @@ it.effect("the update notice comes last among the machine's notices, as apps/web
           },
           serverUpdate: null,
         }).pipe(Stream.concat(Stream.never)),
-      }),
+      ),
     ),
   ),
 );
@@ -222,7 +231,7 @@ it.effect("an update notice's machine action names the machine by its own label,
     const play = yield* HtmlPlay.make(HostedAction, {});
     yield* play.click(HtmlLocator.role("button", { name: "Copy relaunch command" }));
     yield* play.expect(Locator.text("Stop t3 on Studio, then relaunch")).toExist();
-  }).pipe(Effect.scoped, withFleet([], ComposerApiFixtures.makeMemory({}), false)),
+  }).pipe(Effect.scoped, withFleet([], Layer.empty, false)),
 );
 
 it.effect("the notice's manual machine is named by its own label in its toasts", () =>
@@ -234,5 +243,5 @@ it.effect("the notice's manual machine is named by its own label in its toasts",
     );
     yield* play.click(HtmlLocator.role("button", { name: "Copy relaunch command" }));
     yield* play.expect(Locator.text("Stop t3 on Studio, then relaunch")).toExist();
-  }).pipe(Effect.scoped, withFleet([], ComposerApiFixtures.makeMemory({}), false)),
+  }).pipe(Effect.scoped, withFleet([], Layer.empty, false)),
 );
