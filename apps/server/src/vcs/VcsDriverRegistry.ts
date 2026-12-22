@@ -108,19 +108,20 @@ const make = Effect.gen(function* () {
   });
 
   // Symlinks can put cwd outside root; then inspect cwd alone.
-  const foldersBelowRoot = (cwd: string, rootPath: string) => {
+  const foldersThroughRoot = (cwd: string, rootPath: string) => {
     const relative = path.relative(path.resolve(rootPath), path.resolve(cwd));
     if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
       return [cwd];
     }
-    return Array.from({ length: relative.split(path.sep).length }, (_, levelsUp) =>
+    const depth = relative === "" ? 0 : relative.split(path.sep).length;
+    return Array.from({ length: depth + 1 }, (_, levelsUp) =>
       path.resolve(cwd, ...Array<string>(levelsUp).fill("..")),
     );
   };
 
   const readDiskState = (cwd: string, repository: VcsRepositoryIdentity) =>
     Effect.all({
-      gitEntries: Effect.forEach(foldersBelowRoot(cwd, repository.rootPath), (folder) =>
+      gitEntries: Effect.forEach(foldersThroughRoot(cwd, repository.rootPath), (folder) =>
         fileSystem.exists(path.join(folder, ".git")),
       ),
       repositoryOnDisk: Effect.forEach(
