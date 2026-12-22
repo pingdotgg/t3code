@@ -9,13 +9,17 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { stripT3PromptInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  splitLearnings,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
+import { CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES } from "../provider/CodexDeveloperInstructions.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as LearningRecall from "./LearningRecall.ts";
 import * as LearningStore from "./LearningStore.ts";
@@ -77,11 +81,11 @@ const learn = Effect.fnUntraced(function* (
   });
 });
 
-it.effect("keeps to the byte cap by leaving out whole learnings", () =>
+it.effect("keeps to the byte cap, and splits for Codex, by whole learnings", () =>
   Effect.gen(function* () {
     const recall = yield* LearningRecall.LearningRecall;
     const store = yield* LearningStore.LearningStore;
-    // Three bytes a character, so this one alone is over the cap.
+    // Three bytes a character, so the longest a learning can be.
     yield* learn(
       {
         kind: "preference",
@@ -89,7 +93,7 @@ it.effect("keeps to the byte cap by leaving out whole learnings", () =>
         guidance: "語".repeat(LEARNING_TEXT_MAX_LENGTH.guidance),
         reason: "語".repeat(LEARNING_TEXT_MAX_LENGTH.reason),
       },
-      ...Array.from({ length: 30 }, (_, index) => ({
+      ...Array.from({ length: 150 }, (_, index) => ({
         guidance: `Rule ${index} ${"é".repeat(150)} end`,
       })),
     );
@@ -97,11 +101,24 @@ it.effect("keeps to the byte cap by leaving out whole learnings", () =>
     const bytes = Buffer.byteLength(block, "utf8");
     assert.isAtMost(bytes, LearningRecall.MAX_BLOCK_BYTES);
     const lines = block.split("\n").filter((line) => line.startsWith("- "));
-    assert.isAbove(lines.length, 3);
-    assert.isTrue(lines.every((line) => /\| Do: Rule \d+ é{150} end \| Why: r$/.test(line)));
-    assert.isAbove(bytes + Buffer.byteLength(lines[0]!), LearningRecall.MAX_BLOCK_BYTES);
+    const longest = `| Why: ${"語".repeat(LEARNING_TEXT_MAX_LENGTH.reason)}`;
+    assert.lengthOf(
+      lines.filter((line) => line.endsWith(longest)),
+      1,
+    );
+    const rules = lines.filter((line) => /\| Do: Rule \d+ é{150} end \| Why: r$/.test(line));
+    assert.lengthOf(rules, lines.length - 1);
+    assert.isAbove(bytes + Buffer.byteLength(rules[0]!), LearningRecall.MAX_BLOCK_BYTES);
     const delivered = yield* store.getDelivery(newThread.threadId);
     assert.lengthOf(delivered!.learningIds, lines.length);
+
+    const inner = (text: string) =>
+      /^<past_learnings>\n([^<]*)\n<\/past_learnings>$/.exec(text)?.[1]?.split("\n");
+    const parts = splitLearnings(block, CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES);
+    for (const part of parts) {
+      assert.isAtMost(Buffer.byteLength(part), CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES);
+    }
+    assert.deepStrictEqual(parts.flatMap(inner), inner(block));
   }).pipe(Effect.provide(layer)),
 );
 

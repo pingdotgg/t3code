@@ -8,7 +8,10 @@ import {
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 
-/** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
+/**
+ * Codex before 0.174 silently truncates additionalContext values over 1,000 tokens, counted as
+ * UTF-8 bytes / 4. Later versions take ten times that in untrusted values.
+ */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
 
 export interface T3CodeToolAvailability {

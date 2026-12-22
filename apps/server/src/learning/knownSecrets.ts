@@ -10,7 +10,8 @@ import * as Schema from "effect/Schema";
 
 import { mapSettingsSecretValues } from "../settingsSecrets.ts";
 
-const SECRET_VARIABLE = /PASSWORD|PASSWD|SECRET|TOKEN|CREDENTIAL|API_?KEY|ACCESS_KEY|PRIVATE_KEY/iu;
+const SECRET_VARIABLE =
+  /PASSWORD|PASSWD|(?:^|_)PASS$|SECRET|TOKEN|CREDENTIAL|API_?KEY|ACCESS_KEY|PRIVATE_KEY/iu;
 /** Shorter values, such as `true`, would mask ordinary words. */
 const MIN_VARIABLE_CHARS = 8;
 

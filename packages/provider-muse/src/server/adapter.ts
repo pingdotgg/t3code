@@ -269,7 +269,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       let hasT3Mcp = false;
       let hasBrowserTools = false;
       // Turn text stays in the conversation, so the learnings go in once until it is compacted.
-      let learningsSent = false;
+      // Undefined until this runtime sends or loses them; `learningsDelivered` then tells.
+      let learningsSent: boolean | undefined;
       let active: ActiveTurn | undefined;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let latestSubscriptionUsage: MuseSubscriptionUsage | undefined;
@@ -2157,8 +2158,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               turnInput.runtimePolicy.workspace?.extraRoots ?? [],
               (root) => museCanonicalPath(root).pipe(Effect.flatMap(museWorkspaceRoot)),
             );
-            const learnings = learningsSent ? undefined : turnInput.learnings;
-            learningsSent = turnInput.learnings !== undefined;
+            const learnings =
+              (learningsSent ?? turnInput.learningsDelivered) ? undefined : turnInput.learnings;
+            if (learnings !== undefined) learningsSent = true;
             const result = yield* request(
               "turn/start",
               {

@@ -1623,7 +1623,10 @@ describe("AcpAdapter", () => {
           },
         });
         for (const value of ["high", "high", "medium", "auto"]) {
-          yield* acp.thread.turn("next", { modelSelection: pick(value) });
+          yield* acp.thread.turn("next", {
+            modelSelection: pick(value),
+            learnings: "Run the tests first",
+          });
         }
         assert.deepEqual(
           prompts.map((text) =>
@@ -1633,7 +1636,42 @@ describe("AcpAdapter", () => {
           ),
           ["high", undefined, "medium", "unnamed"],
         );
+        assert.deepEqual(
+          prompts.map((text) => text.includes("Run the tests first")),
+          [true, false, false, false],
+        );
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("gives a native session its learnings once, and again after compaction", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-learnings");
+      const learnings = "<past_learnings>\nRun the tests first\n</past_learnings>";
+      const run = Effect.fn("learnings.run")(function* (
+        acp: Effect.Success<ReturnType<typeof openAcpHarness>>,
+        text: string,
+        learningsDelivered = false,
+      ) {
+        yield* acp.thread.turn(text, {
+          learnings,
+          learningsDelivered,
+        });
+        return promptText(acp.controller().prompts().at(-1));
+      });
+      const fresh = yield* openAcpHarness({ instanceId, flavor: { supportsCompaction: true } });
+      assert.notInclude(yield* run(fresh, "/repro-skill"), learnings);
+      assert.include(yield* run(fresh, "Start", true), learnings);
+      yield* run(fresh, "/compact");
+      assert.include(yield* run(fresh, "Continue"), learnings);
+      assert.notInclude(yield* run(fresh, "Finish"), learnings);
+
+      const resumed = yield* openAcpHarness({
+        instanceId,
+        initialNativeThreadId: "persisted-session",
+        runtime: { sessionId: "persisted-session" },
+      });
+      assert.notInclude(yield* run(resumed, "Go on", true), learnings);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   type ScriptedTextStep = EffectAcpSchema.SessionUpdate | { readonly advance: Duration.Input };

@@ -268,7 +268,10 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3CodeOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  splitLearnings,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   extractStreamedToolField,
   mcpToolPresentation,
@@ -2868,7 +2871,12 @@ Text you write before a tool call may reach the user only as a one-line summary.
 // Claude reads a CLAUDE.md that names a missing browser CLI as the user asking for it, and installs it.
 const CLAUDE_BROWSER_INSTRUCTIONS = `${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()} A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.`;
 
-// Native subagents start from their task, not this session's system prompt.
+// Claude Code saves a longer text from one hook to a file and shows the subagent only its start.
+// It counts characters, which are never more than the bytes.
+const CLAUDE_HOOK_CONTEXT_MAX_BYTES = 10_000;
+
+// Native subagents start from their task, not this session's system prompt. The hooks must resolve
+// at once: Claude Code puts their texts in the order they finish.
 const subagentInstructions =
   (additionalContext: string): HookCallback =>
   () =>
@@ -3019,10 +3027,12 @@ export function makeClaudeQueryOptions(input: {
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
   // Claude's subagents do not get the system prompt below.
   const subagentContext = [
-    ...(browserInstructions ? [CLAUDE_BROWSER_INSTRUCTIONS] : []),
-    ...(deviceInstructions ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH] : []),
-    ...(input.learnings === undefined ? [] : [input.learnings]),
-  ].join("\n\n");
+    [
+      ...(browserInstructions ? [CLAUDE_BROWSER_INSTRUCTIONS] : []),
+      ...(deviceInstructions ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH] : []),
+    ].join("\n\n"),
+    ...splitLearnings(input.learnings ?? "", CLAUDE_HOOK_CONTEXT_MAX_BYTES),
+  ].filter((text) => text !== "");
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -3096,12 +3106,12 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(subagentContext !== "" || input.onStop !== undefined
+    ...(subagentContext.length > 0 || input.onStop !== undefined
       ? {
           hooks: {
-            ...(subagentContext === ""
+            ...(subagentContext.length === 0
               ? {}
-              : { SubagentStart: [{ hooks: [subagentInstructions(subagentContext)] }] }),
+              : { SubagentStart: [{ hooks: subagentContext.map(subagentInstructions) }] }),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
           },
         }

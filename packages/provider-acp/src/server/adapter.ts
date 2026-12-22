@@ -3255,6 +3255,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         >(null);
         const promptInstructionStates = yield* Ref.make(new Map<string, T3AcpInstructionState>());
         const promptRuntimeInstructions = yield* Ref.make(new Map<string, string>());
+        // Whether each session's history holds the learnings. A session without an entry goes by
+        // `learningsDelivered`. Kept when the runtime restarts, as the agent keeps that history.
+        const learningsInHistory = yield* Ref.make(new Map<string, boolean>());
         const deliveredAppContext = yield* Ref.make(new Map<string, ReadonlyMap<string, string>>());
         // Unique markers keep delayed prompt completions from clearing later compactions.
         const compactionMarkers = yield* Ref.make(new Map<string, symbol>());
@@ -3277,6 +3280,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           yield* Ref.update(compactionMarkers, (current) =>
             new Map(current).set(sessionId, Symbol()),
+          );
+          yield* Ref.update(learningsInHistory, (current) =>
+            new Map(current).set(sessionId, false),
           );
           yield* Ref.update(deliveredAppContext, (current) => {
             if (!current.has(sessionId)) return current;
@@ -12542,15 +12548,26 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             reasoningEffort:
               thoughtLevel?.type === "select" ? thoughtLevel.currentValue : undefined,
             runtimePolicy: turnInput.runtimePolicy,
-            learnings: turnInput.learnings,
             pullRequestLinking:
               sessionSetup === null ||
               flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
           });
+          const missingLearnings =
+            ((yield* Ref.get(learningsInHistory)).get(sessionId) ?? turnInput.learningsDelivered)
+              ? undefined
+              : turnInput.learnings;
+          if (missingLearnings !== undefined) {
+            // Still missing until the agent accepts a prompt with them, which a command never has.
+            yield* Ref.update(learningsInHistory, (current) =>
+              new Map(current).set(sessionId, false),
+            );
+          }
+          const learnings = isNativeSlashCommand ? undefined : missingLearnings;
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
             !isNativeSlashCommand &&
             (compactionMarker !== undefined ||
+              learnings !== undefined ||
               (yield* Ref.get(promptRuntimeInstructions)).get(sessionId) !== runtimeInstructions);
           const promptText = flavor.buildAttachmentPrompt ? trimMessageText(text) : text;
           const prompt: Array<EffectAcpSchema.ContentBlock> =
@@ -12571,12 +12588,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
           }
           if (sendRuntimeInstructions) {
-            prompt.push({ type: "text", text: runtimeInstructions });
+            prompt.push({
+              type: "text",
+              text: [runtimeInstructions, learnings ?? []].flat().join("\n\n"),
+            });
           }
           return {
             prompt,
             instructionState: text === messageText ? undefined : instructionState,
             runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
+            hasLearnings: learnings !== undefined,
             appContextEntries,
             compactionMarker,
           };
@@ -12726,6 +12747,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       updated.set(context.nativeThreadId, promptParts.runtimeInstructions);
                       return updated;
                     });
+                    // A compaction while the prompt ran may have dropped them again.
+                    if (
+                      promptParts?.hasLearnings === true &&
+                      (yield* Ref.get(compactionMarkers)).get(context.nativeThreadId) ===
+                        promptParts.compactionMarker
+                    ) {
+                      yield* Ref.update(learningsInHistory, (current) =>
+                        new Map(current).set(context.nativeThreadId, true),
+                      );
+                    }
                     if (
                       !context.interrupted &&
                       !(context.finalized && context.finalizedStatus !== "completed")

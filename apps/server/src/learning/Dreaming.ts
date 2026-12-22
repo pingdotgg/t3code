@@ -50,9 +50,10 @@ import { readKnownSecrets } from "./knownSecrets.ts";
 import * as LearningStore from "./LearningStore.ts";
 
 const RECENT_RUNS = 20;
-/** Together about 35,000 tokens, which every model that generates text has room for. */
+/** Together about 40,000 tokens, which every model that generates text has room for. */
 const MAX_TRANSCRIPT_CHARS = 100_000;
-const MAX_LEARNINGS_CHARS = 30_000;
+/** Holds all that one thread can be given, which is longer here than in its block. */
+const MAX_LEARNINGS_CHARS = 60_000;
 const RANKED_PER_THREAD = 40;
 /** This many failures in a row mean the provider is down, not that it cannot read those threads. */
 const MAX_FAILURES_IN_A_ROW = 3;
@@ -231,15 +232,17 @@ const make = Effect.gen(function* () {
         }
         calledModel = modelSelection;
         yield* fs.makeDirectory(cwd, { recursive: true });
-        const inactive = yield* Effect.forEach(["disabled", "archived"] as const, (status) =>
-          store.list({ status }).pipe(Effect.map(({ learnings }) => learnings)),
-        );
+        const { learnings: disabled } = yield* store.list({ status: "disabled" });
+        const { learnings: archived } = yield* store.list({ status: "archived" });
         const batches = isolateFailures
           ? reviewed.flatMap((rendered) => batchThreads([rendered], MAX_TRANSCRIPT_CHARS))
           : batchThreads(reviewed, MAX_TRANSCRIPT_CHARS);
         const failed = new Set<ThreadId>();
+        let answered = false;
         let failuresInARow = 0;
         for (const batch of batches) {
+          // The rest of a thread that failed: it counts once, however long it is.
+          if (batch.every(({ thread }) => failed.has(thread.id))) continue;
           const relevant = yield* Effect.forEach(batch, ({ thread, said }) =>
             store.rankForThread({
               projectId: thread.projectId,
@@ -247,10 +250,13 @@ const make = Effect.gen(function* () {
               limit: RANKED_PER_THREAD,
             }),
           );
+          // Most important first, as several threads' learnings can exceed the room. Without the
+          // disabled ones in view, the model would make again what the user turned off.
           const ids = new Set([
-            ...batch.flatMap(({ thread }) => delivered.get(thread.id) ?? []),
             ...ledger.changedIds(),
-            ...[...relevant, ...inactive].flat().map(ledger.addLearning),
+            ...disabled.map(ledger.addLearning),
+            ...batch.flatMap(({ thread }) => delivered.get(thread.id) ?? []),
+            ...[...relevant, archived].flat().map(ledger.addLearning),
           ]);
           let room = MAX_LEARNINGS_CHARS;
           const learnings = [...ids].map(ledger.describeLearning).filter((line) => {
@@ -270,13 +276,14 @@ const make = Effect.gen(function* () {
           counts.estimatedInputTokens += Math.ceil(prompt.length / 4);
           const reply = yield* Effect.result(generate({ cwd, prompt, modelSelection }));
           if (Result.isSuccess(reply)) {
+            answered = true;
             failuresInARow = 0;
             ledger.review(reply.success.learnings);
             counts.rejectedCount = ledger.result().rejectedCount;
             continue;
           }
           failuresInARow += 1;
-          const allFailed = failuresInARow === batches.length;
+          const allFailed = !answered && failuresInARow === reviewed.length;
           if (!isolateFailures || allFailed || failuresInARow === MAX_FAILURES_IN_A_ROW) {
             return yield* reply.failure;
           }

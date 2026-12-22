@@ -607,23 +607,51 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.agentFeedback.mode),
             Effect.orElseSucceed(() => "off" as const),
           );
+      /** Whether a conversation that had learnings still has them: a compaction drops them. */
+      const learningsDelivered = (
+        input: Pick<ProviderAdapter.ProviderAdapterTurnInput, "threadId" | "providerThread">,
+      ) =>
+        projectionStore
+          .getThreadRecords(input.threadId, ["providerTurns", "turnItems"], {
+            providerTurnThreadIds: [input.providerThread.id],
+            latestProviderTurnOnly: true,
+            turnItemTypes: ["compaction"],
+            turnItemStatuses: ["completed"],
+          })
+          .pipe(
+            // The turn after an earlier compaction has already given them again.
+            Effect.map(
+              ({ providerTurns: [latest], turnItems }) =>
+                latest === undefined ||
+                !turnItems.some((item) => item.providerTurnId === latest.id),
+            ),
+            Effect.orElseSucceed(() => true),
+          );
       /** `firstMessage` is null when the agent has worked already, so it keeps what it had. */
       const withLearnings = <
-        Input extends Pick<ProviderAdapter.ProviderAdapterTurnInput, "threadId" | "appThread">,
+        Input extends Pick<
+          ProviderAdapter.ProviderAdapterTurnInput,
+          "threadId" | "appThread" | "providerThread"
+        >,
       >(
         input: Input,
         firstMessage: string | null,
       ): Effect.Effect<Input> =>
         Option.isNone(learningRecall)
           ? Effect.succeed(input)
-          : Effect.map(
-              learningRecall.value.blockForThread({
+          : Effect.gen(function* () {
+              const learnings = yield* learningRecall.value.blockForThread({
                 threadId: input.threadId,
                 projectId: input.appThread.projectId,
                 firstMessage,
-              }),
-              (learnings) => (learnings === "" ? input : { ...input, learnings }),
-            );
+              });
+              if (learnings === "") return input;
+              return {
+                ...input,
+                learnings,
+                learningsDelivered: firstMessage === null && (yield* learningsDelivered(input)),
+              };
+            });
       const mcpProjectFor = (settings: ServerSettingsValue, thread: OrchestrationV2AppThread) => ({
         id: thread.projectId,
         servers: new Set(

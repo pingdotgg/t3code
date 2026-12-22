@@ -8,7 +8,7 @@ import { cases, type Outcome } from "./cases.ts";
 import { arms, instructions, layer, remember } from "./memory.ts";
 
 // Live, because the ranking depends on which note is newer.
-it.live.each(cases)("$id: the block holds its note only when it should", (fixture) =>
+it.live.each(cases)("$id: each block holds its note only when it should", (fixture) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const given = (withNote: boolean) =>
@@ -17,14 +17,18 @@ it.live.each(cases)("$id: the block holds its note only when it should", (fixtur
         return yield* remember(fixture, withNote).pipe(Effect.provide(layer(directory)));
       });
     const memory = yield* given(true);
-    const text = memory.block;
-    const holds = fixture.note !== undefined && text.includes(fixture.note.guidance);
-    assert.strictEqual(holds, fixture.note !== undefined && fixture.inBlock !== false);
+    const holds = (text: string) =>
+      fixture.note !== undefined && text.includes(fixture.note.guidance);
+    assert.strictEqual(holds(memory.block), fixture.note !== undefined);
+    assert.strictEqual(
+      holds(memory.small),
+      fixture.note !== undefined && fixture.inSmallBlock !== false,
+    );
     assert.notInclude((yield* given(false)).block, fixture.note?.guidance ?? "no note");
-    assert.include(instructions(arms.shipped, memory), text);
+    assert.include(instructions(arms.shipped, memory), memory.block);
     assert.notInclude(instructions(arms.nothing, memory), "past_learnings");
     assert.include(instructions(arms["when-hint"], memory), "when a project command fails");
-    if (fixture.inBlock === false) {
+    if (fixture.inSmallBlock === false) {
       for (const arm of [arms.index, arms.mixed]) {
         assert.include(instructions(arm, memory), fixture.note!.situation);
         assert.notInclude(instructions(arm, memory), fixture.note!.guidance);

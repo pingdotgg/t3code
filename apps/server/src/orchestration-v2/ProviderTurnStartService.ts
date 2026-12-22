@@ -3577,7 +3577,11 @@ export const layer: Layer.Layer<
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: yield* prepareRetryHandoff(freshContext),
           };
-          yield* startWithHandoffs({ ...turnInput, providerThread: recoveredThread });
+          yield* startWithHandoffs({
+            ...turnInput,
+            providerThread: recoveredThread,
+            nativeThreadHasTurns: false,
+          });
           return recoveredThread;
         },
         Effect.mapError((cause) =>

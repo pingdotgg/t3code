@@ -936,6 +936,12 @@ interface ActiveCursorTextStream {
   nextSegment: number;
 }
 
+/** `text` without the learnings, which are sent after it and must not follow its changes. */
+interface SentRuntimeInstructions {
+  readonly text: string;
+  readonly learnings: boolean;
+}
+
 interface ActiveCursorTurn {
   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   readonly run: CursorAgentSdk.CursorAgentSdkRun;
@@ -951,7 +957,7 @@ interface ActiveCursorTurn {
   /** The user text this run sent, before runtime instructions; absent for /compress and resume. */
   readonly prompt: string | undefined;
   readonly message: string | SDKUserMessage;
-  readonly runtimeInstructions: string | undefined;
+  readonly runtimeInstructions: SentRuntimeInstructions | undefined;
   compacted: boolean;
   interrupted: boolean;
   finalized: boolean;
@@ -1099,6 +1105,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           readonly device: boolean;
           readonly browser: boolean;
           readonly backgroundWait: boolean;
+          readonly learnings: boolean;
           readonly runtime: string | undefined;
         } | null>(null);
         // Servers the team MCP policy rejected, left out of later turns so they skip the failed start.
@@ -1109,7 +1116,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           readonly runId: string;
           readonly text: string;
           readonly message: string | SDKUserMessage;
-          readonly runtimeInstructions: string | undefined;
+          readonly runtimeInstructions: SentRuntimeInstructions | undefined;
         } | null>(null);
         // A native resume's own run may stop before it checkpoints; the request is still in history.
         const resumedAgent = yield* Ref.make<string | null>(null);
@@ -2629,6 +2636,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   device: false,
                   browser: false,
                   backgroundWait: false,
+                  learnings: false,
                   runtime: undefined,
                 });
                 yield* Ref.update(interruptedPrompt, (current) =>
@@ -2834,13 +2842,17 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 },
           );
           if (input.context.runtimeInstructions !== undefined) {
-            const deliveredRuntime =
+            const delivered =
               input.status === "completed" && !input.context.compacted
                 ? input.context.runtimeInstructions
                 : undefined;
             yield* Ref.update(told, (current) =>
               current?.agent === input.context.run.agentId
-                ? { ...current, runtime: deliveredRuntime }
+                ? {
+                    ...current,
+                    learnings: current.learnings || delivered?.learnings === true,
+                    runtime: delivered?.text,
+                  }
                 : current,
             );
           }
@@ -3039,6 +3051,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             readonly device: boolean;
             readonly browser: boolean;
             readonly backgroundWait: boolean;
+            readonly learnings: boolean;
             readonly runtime: string | undefined;
           },
           interrupted: string | undefined,
@@ -3113,19 +3126,24 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               cursorSdkModelSelection(turnInput.modelSelection, adapterOptions.getModels?.() ?? []),
             ),
             runtimePolicy: turnInput.runtimePolicy,
-            learnings: turnInput.learnings,
           });
           // Resend only on a new/compacted/rewound conversation or when the instructions change.
-          const sendRuntimeInstructions = delivered.runtime !== runtimeInstructions;
-          const text = sendRuntimeInstructions
-            ? userText.length === 0
-              ? runtimeInstructions
-              : `${userText}\n\n${runtimeInstructions}`
-            : userText;
+          const learnings = delivered.learnings ? undefined : turnInput.learnings;
+          const sendRuntimeInstructions =
+            learnings !== undefined || delivered.runtime !== runtimeInstructions;
+          const text = [
+            userText,
+            sendRuntimeInstructions ? runtimeInstructions : "",
+            learnings ?? "",
+          ]
+            .filter((section) => section !== "")
+            .join("\n\n");
           return {
             message: images.length === 0 ? text : ({ text, images } satisfies SDKUserMessage),
             prompt: userText,
-            runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
+            runtimeInstructions: sendRuntimeInstructions
+              ? { text: runtimeInstructions, learnings: learnings !== undefined }
+              : undefined,
           };
         });
 
@@ -3160,6 +3178,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     device: false,
                     browser: false,
                     backgroundWait: false,
+                    learnings: turnInput.learningsDelivered === true,
                     runtime: undefined,
                   };
             const interrupted = yield* Ref.get(interruptedPrompt);
@@ -3322,6 +3341,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 browser: !compacted && hasBrowserTools,
                 backgroundWait:
                   !compacted && (delivered.backgroundWait || mcpServers !== undefined),
+                learnings: !compacted && delivered.learnings,
                 runtime: compacted ? undefined : delivered.runtime,
               });
             }
@@ -3887,6 +3907,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     device: false,
                     browser: false,
                     backgroundWait: false,
+                    learnings: false,
                     runtime: undefined,
                   }),
                   Ref.set(interruptedPrompt, null),

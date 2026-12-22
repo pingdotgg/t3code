@@ -22,7 +22,12 @@
     },
     "evals": {
       // The grader loads these answers by path, as the server loads a definitions file.
-      "entry": ["workflow-authoring/fixtures/*.ts"],
+      // learning-use/run.ts starts its MCP server and hook by path.
+      "entry": [
+        "workflow-authoring/fixtures/*.ts",
+        "learning-use/momentHook.ts",
+        "learning-use/searchServer.ts",
+      ],
     },
     "scripts": {
       // Knip loads its preprocessor through a CLI option; native verification and

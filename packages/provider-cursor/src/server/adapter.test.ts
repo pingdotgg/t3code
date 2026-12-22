@@ -671,6 +671,8 @@ describe("CursorAdapter", () => {
         nextSummaryCompleted = options?.summaryCompleted;
         const turnOptions = {
           runOrdinal,
+          learnings: "Run the tests first",
+          learningsDelivered: true,
           ...(nativeThreadHasTurns === undefined ? {} : { nativeThreadHasTurns }),
           ...(options?.model
             ? { modelSelection: { instanceId: CURSOR_INSTANCE, model: options.model } }
@@ -693,11 +695,15 @@ describe("CursorAdapter", () => {
       const told = (orch: boolean, dev: boolean, runtime: boolean) =>
         [orch, dev, dev, runtime] as const;
 
+      const sentLearnings = () => sentMessages.at(-1)!.includes("Run the tests first");
+
       yield* setDeviceAccess(true);
       assert.deepEqual(yield* send(), told(false, true, true));
+      assert.isFalse(sentLearnings(), "the resumed conversation already has the learnings");
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* send(true);
       assert.deepEqual(yield* send(), told(true, true, true), "compaction drops instructions");
+      assert.isTrue(sentLearnings(), "compaction drops the learnings");
       yield* setDeviceAccess(false);
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* setDeviceAccess(true);
@@ -709,6 +715,7 @@ describe("CursorAdapter", () => {
         told(false, false, true),
         "a model change resends runtime instructions",
       );
+      assert.isFalse(sentLearnings(), "a model change does not resend the learnings");
       assert.deepEqual(
         yield* send(),
         told(false, false, true),

@@ -18,6 +18,26 @@ If available, call link_issue for each issue you take on or file, even via CLI; 
 /** The element around a thread's learnings, whose text cannot contain `<`. */
 export const LEARNINGS_TAG = "past_learnings";
 
+/**
+ * A thread's learnings as parts of at most `maxBytes`, for a provider that caps a text. Each part
+ * has its own wrapper, so all of them read as background, and no learning spans two parts.
+ */
+export function splitLearnings(learnings: string, maxBytes: number): ReadonlyArray<string> {
+  if (byteLength(learnings) <= maxBytes) return [learnings];
+  const open = `<${LEARNINGS_TAG}>`;
+  const close = `\n</${LEARNINGS_TAG}>`;
+  const parts: Array<string> = [];
+  let part = open;
+  for (const line of learnings.split("\n").slice(1, -1)) {
+    if (part !== open && byteLength(`${part}\n${line}${close}`) > maxBytes) {
+      parts.push(part + close);
+      part = open;
+    }
+    part += `\n${line}`;
+  }
+  return [...parts, part + close];
+}
+
 /** Omit model and effort when the harness can change them without resending this text. */
 export function buildRuntimeInstructions(runtime: {
   readonly harness: string;

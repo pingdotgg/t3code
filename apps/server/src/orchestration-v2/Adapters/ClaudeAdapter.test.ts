@@ -1187,20 +1187,21 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       }),
       [],
     );
+    // Claude Code hides most of a hook's text over 10,000 characters.
+    const wrapped = (...lines: ReadonlyArray<string>) =>
+      ["<past_learnings>", ...lines, "</past_learnings>"].join("\n");
+    const [first, second] = ["a".repeat(6_000), "b".repeat(6_000)] as const;
     assert.deepEqual(
       await subagentContext({
-        mcp: false,
-        deviceToolsAvailable: false,
-        learnings: "Run the tests first",
+        mcp: true,
+        deviceToolsAvailable: true,
+        learnings: wrapped(first, second),
       }),
-      [
-        {
-          hookSpecificOutput: {
-            hookEventName: "SubagentStart",
-            additionalContext: "Run the tests first",
-          },
-        },
-      ],
+      [T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH, wrapped(first), wrapped(second)].map(
+        (additionalContext) => ({
+          hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext },
+        }),
+      ),
     );
     assert.notInclude(
       encodeJsonString(

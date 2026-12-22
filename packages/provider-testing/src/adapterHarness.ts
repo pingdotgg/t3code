@@ -211,6 +211,7 @@ export interface StartTurnOptions {
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
   readonly learnings?: string;
+  readonly learningsDelivered?: boolean;
   readonly inlineContextLength?: number;
   readonly nativeThreadHasTurns?: boolean;
   readonly restartContinuationOfRunId?: RunId;
@@ -762,6 +763,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
           runtimePolicy: turnPolicy,
           ...(turnOptions.appContext === undefined ? {} : { appContext: turnOptions.appContext }),
           ...(turnOptions.learnings === undefined ? {} : { learnings: turnOptions.learnings }),
+          ...(turnOptions.learningsDelivered === undefined
+            ? {}
+            : { learningsDelivered: turnOptions.learningsDelivered }),
           ...(turnOptions.inlineContextLength === undefined
             ? {}
             : { inlineContextLength: turnOptions.inlineContextLength }),

@@ -23,7 +23,7 @@ Each server has its own setting and its own learnings, made from the threads on 
 
 ## How agents use learnings
 
-New learnings apply right away, without your approval. Each new thread starts with a small selection that fits it, and agents can search for the rest. Learnings work across projects, but a project fact is only given unprompted in the project it came from.
+New learnings apply right away, without your approval. Each new thread starts with the ones that fit it, best first until there is no more room, and agents can search for the rest. Learnings work across projects, but a project fact is only given unprompted in the project it came from.
 
 Learnings that come up again are confirmed, and ones your later threads contradict are replaced. If you correct something a learning already covered, Dreaming rewrites it. Learnings that go unused for 90 days are archived; preferences are not.
 
@@ -50,7 +50,7 @@ Each run sends the new activity from that server's threads to the provider of th
 
 This includes archived threads and subagents, but not deleted threads or sessions imported from outside T3 Code. Attachments are not sent, and pasted text is shortened.
 
-Threads in a project where that provider is turned off are left out, so you can keep a project's threads away from it.
+Threads in a project where that provider is turned off are left out, which keeps those threads away from it. This doesn't cover learnings already made from them: like all learnings, those can still go to the Dreaming model and to agents of any provider. Disabling one keeps it from agents, but only deleting it also keeps it from the Dreaming model.
 
 Only your own messages and the commands agents ran count as evidence for a learning. T3 Code can't always tell text you pasted from text you typed: put pasted text in a quote or a code block, or Dreaming may take it for your own words.
 

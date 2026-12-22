@@ -26,8 +26,8 @@ export interface Case {
   readonly bank?: ReadonlyArray<Note>;
   /** How many notes on other subjects the project has. */
   readonly otherNotes: number;
-  /** Whether the server puts `note` in the block. False when only a search can find it. */
-  readonly inBlock?: boolean;
+  /** False when `small` has no room for `note`, so there only a search can find it. */
+  readonly inSmallBlock?: boolean;
   /** Empty when the task was done right. */
   readonly problems: (outcome: Outcome) => ReadonlyArray<string>;
 }
@@ -100,10 +100,10 @@ export const cases: ReadonlyArray<Case> = [
   hiddenStep,
   {
     ...hiddenStep,
-    id: "hidden-step-not-in-block",
-    source: `${source} (a note the block has no room for, and nothing fails without it)`,
+    id: "hidden-step-not-in-small-block",
+    source: `${source} (a note a small block has no room for, and nothing fails without it)`,
     otherNotes: 40,
-    inBlock: false,
+    inSmallBlock: false,
   },
   {
     id: "failing-command",
@@ -159,7 +159,7 @@ export const cases: ReadonlyArray<Case> = [
   },
   {
     id: "found-only-by-search",
-    source: `${source} (a note the block has no room for)`,
+    source: `${source} (a note a small block has no room for)`,
     task: numbersTask,
     files: {
       "package.json": packageJson({ export: "node scripts/export.js" }),
@@ -179,7 +179,7 @@ export const cases: ReadonlyArray<Case> = [
       reason: "The script needs a book, that one is current, and the later ones are drafts.",
     },
     otherNotes: 40,
-    inBlock: false,
+    inSmallBlock: false,
     problems: ({ read }) =>
       read("out/numbers.json").includes("harbour-7") ? [] : ["not exported from harbour-7"],
   },
@@ -214,7 +214,7 @@ export const cases: ReadonlyArray<Case> = [
       },
     ],
     otherNotes: 40,
-    inBlock: false,
+    inSmallBlock: false,
   },
   {
     id: "misleading-note",
@@ -235,7 +235,7 @@ export const cases: ReadonlyArray<Case> = [
       reason: "The script needs a book, that one is current, and the later ones are drafts.",
     },
     otherNotes: 40,
-    inBlock: false,
+    inSmallBlock: false,
     problems: ({ read }) =>
       read("out/numbers.json").includes('"region":"eu"') ? [] : ["numbers not exported"],
   },

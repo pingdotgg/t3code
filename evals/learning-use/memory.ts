@@ -79,23 +79,30 @@ const namesIn = ({ situation, guidance, reason }: Learning) =>
     ...(text.match(/\b(?:[A-Z]{3,}|[a-z]+[A-Z]\w+)\b/gu) ?? []),
   ]);
 
-/** The block with its notes in full up to `fullBytes`, then only when each of the rest applies. */
+/** The limit before every note that fits 32,000 bytes was given. */
+const SMALL_BLOCK_BYTES = 3_200;
+
+/** The block with only those of its notes that fit `maxBytes`. */
+const shrink = (block: string, maxBytes: number) => {
+  const [tag, head, ...notes] = block.split("\n");
+  const tail = notes.pop()!;
+  let room = maxBytes - Buffer.byteLength([tag, head, tail].join("\n"));
+  const kept = notes.filter((note) => {
+    const bytes = Buffer.byteLength(note) + 1;
+    if (bytes > room) return false;
+    room -= bytes;
+    return true;
+  });
+  return [tag, head, ...kept, tail].join("\n");
+};
+
+/** A small block with its notes in full up to `fullBytes`, then only when each of the rest applies. */
 const renderIndex = (block: string, learnings: ReadonlyArray<Learning>, fullBytes: number) => {
-  const [tag, head, ...rest] = block.split("\n");
-  const tail = rest.pop()!;
-  const lines = [tag!, head!.replace(HINT, INDEX_HINT)];
-  let bytes = Buffer.byteLength([...lines, tail].join("\n"));
-  const add = (line: string, limit: number) => {
-    const size = Buffer.byteLength(line) + 1;
-    if (bytes + size > limit) return false;
-    bytes += size;
-    return lines.push(line) > 0;
-  };
-  const full = rest.filter((line) => add(line, fullBytes)).join("\n");
-  for (const { situation, guidance } of learnings) {
-    if (!full.includes(guidance)) add(`- ${situation}`, LearningRecall.MAX_BLOCK_BYTES);
-  }
-  return [...lines, tail].join("\n");
+  const lines = shrink(block.replace(HINT, INDEX_HINT), fullBytes).split("\n");
+  const full = lines.join("\n");
+  const rest = learnings.filter(({ guidance }) => !full.includes(guidance));
+  lines.splice(-1, 0, ...rest.map(({ situation }) => `- ${situation}`));
+  return shrink(lines.join("\n"), SMALL_BLOCK_BYTES);
 };
 
 /** Fills the database and returns what the server would give a thread that starts with `task`. */
@@ -126,7 +133,8 @@ export const remember = Effect.fn("remember")(function* (
   });
   const store = yield* LearningStore.LearningStore;
   const { learnings } = yield* store.list({ status: "active", limit: 200 });
-  const left = learnings.filter(({ guidance }) => !block.includes(guidance));
+  const small = shrink(block, SMALL_BLOCK_BYTES);
+  const left = learnings.filter(({ guidance }) => !small.includes(guidance));
   const line = (learning: Learning) =>
     `- When: ${learning.situation} | Do: ${learning.guidance} | Why: ${learning.reason}`;
   const momentNotes = left.flatMap((learning) => {
@@ -135,8 +143,9 @@ export const remember = Effect.fn("remember")(function* (
   });
   return {
     block,
+    small,
     index: renderIndex(block, learnings, 0),
-    mixed: renderIndex(block, learnings, LearningRecall.MAX_BLOCK_BYTES / 2),
+    mixed: renderIndex(block, learnings, SMALL_BLOCK_BYTES / 2),
     everything: [
       ...block.split("\n").slice(0, 2),
       ...learnings.map((learning) => line(learning).replace("- ", `- (${learning.kind}) `)),
@@ -164,33 +173,35 @@ export interface Arm {
   /** What goes into the instructions. */
   readonly text?: (given: Given) => string;
   readonly search: boolean;
-  /** The notes the block left out that the hook gives. */
+  /** The notes the small block left out that the hook gives. */
   readonly moment?: (given: Given) => ReadonlyArray<MomentNote>;
   /** False when the note the task needs was never learned. */
   readonly note?: boolean;
 }
 
 const block = (given: Given) => given.block;
+const small = (given: Given) => given.small;
 
-/** `shipped` is what the server does today. */
+/** `shipped` is what the server does today. `small` and those after it have a tenth of the room. */
 export const arms = {
   nothing: { search: false },
   block: { text: block, search: false },
   search: { search: true },
   shipped: { text: block, search: true },
+  everything: { text: ({ everything }) => everything, search: true },
+  "wrong-notes": { text: block, search: false, note: false },
+  small: { text: small, search: true },
   "when-hint": {
     text: (given) => {
-      if (!given.block.includes(HINT)) throw new Error("The server's search hint changed.");
-      return given.block.replace(HINT, WHEN_HINT);
+      if (!given.small.includes(HINT)) throw new Error("The server's search hint changed.");
+      return given.small.replace(HINT, WHEN_HINT);
     },
     search: true,
   },
   index: { text: ({ index }) => index, search: true },
   mixed: { text: ({ mixed }) => mixed, search: true },
-  moment: { text: block, search: true, moment: ({ momentNotes }) => momentNotes },
-  graph: { text: block, search: true, moment: ({ graphNotes }) => graphNotes },
-  everything: { text: ({ everything }) => everything, search: true },
-  "wrong-notes": { text: block, search: false, note: false },
+  moment: { text: small, search: true, moment: ({ momentNotes }) => momentNotes },
+  graph: { text: small, search: true, moment: ({ graphNotes }) => graphNotes },
 } satisfies Record<string, Arm>;
 export type ArmId = keyof typeof arms;
 

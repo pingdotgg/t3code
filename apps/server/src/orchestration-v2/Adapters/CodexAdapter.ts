@@ -155,7 +155,10 @@ import {
   codexDecodedAudioBytes,
   isCodexAudio,
 } from "../../provider/CodexAudio.ts";
-import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+} from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
   persistableCodexMcpTool,
@@ -211,7 +214,10 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildWorkspaceInstructions,
+  splitLearnings,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
   CODEX_DRIVER_KIND,
@@ -1056,7 +1062,14 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     const learningsContext =
       input.learnings === undefined
         ? undefined
-        : { t3_code_learnings: { kind: "untrusted" as const, value: input.learnings } };
+        : Object.fromEntries(
+            splitLearnings(input.learnings, CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES).map(
+              (value, index) => [
+                `t3_code_learnings_${String(index + 1).padStart(2, "0")}`,
+                { kind: "untrusted" as const, value },
+              ],
+            ),
+          );
     const additionalContext =
       t3Context === undefined &&
       workspaceContext === undefined &&

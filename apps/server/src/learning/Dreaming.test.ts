@@ -425,6 +425,8 @@ describe("Dreaming", () => {
         `{"password":"${HELD_ELSEWHERE}"}`,
         `password: ${HELD_ELSEWHERE}`,
         `db_password=${HELD_ELSEWHERE}`,
+        `DB_PASS=${HELD_ELSEWHERE} npm run migrate`,
+        `SMTP_PASS: '${HELD_ELSEWHERE}'`,
         `Authorization: Basic ${HELD_ELSEWHERE}`,
         `curl -s -u admin:${HELD_ELSEWHERE} https://api.test`,
       ];
@@ -442,7 +444,7 @@ describe("Dreaming", () => {
       assert.notInclude(prompts[0], token);
       assert.notInclude(prompts[0], HELD_SECRET);
       assert.notInclude(prompts[0], HELD_ELSEWHERE);
-      assert.strictEqual(recentRuns[0]?.rejectedCount, 8);
+      assert.strictEqual(recentRuns[0]?.rejectedCount, 10);
       assert.deepStrictEqual(yield* learned, []);
 
       yield* work.user(at(3, 9), "Another day");
@@ -545,12 +547,15 @@ describe("Dreaming", () => {
         assert.strictEqual((yield* tick).recentRuns[0]?.error, "Out of usage");
         assert.lengthOf(prompts, index + 1);
       }
-      // One thread the model always fails on cannot hold back the others for good.
+      // One thread the model always fails on cannot hold back the others for good, however long.
+      yield* Effect.forEach(Array.from({ length: 60 }), () =>
+        work.user(at(2, 10), "long ".repeat(1_100)),
+      );
       const later = yield* thread("later", at(3, 9));
       yield* later.user(at(3, 9), "Said on the third");
       const refusal = model.reply;
       model.reply = (idOf, prompt) =>
-        prompt.includes("Said on the third") ? refusal(idOf, prompt) : [];
+        prompt.includes("Said on the third") ? [] : refusal(idOf, prompt);
       yield* goTo(at(3, 21, 59));
       yield* tick;
       assert.lengthOf(prompts, triesAt.length);
@@ -561,6 +566,7 @@ describe("Dreaming", () => {
       assert.strictEqual(last?.windowStart, DateTime.formatIso(at(2, 0)));
       assert.deepInclude(last, { threadCount: 1, skippedThreadCount: 1 });
       assert.include(prompts.at(-2), "Said on the second");
+      assert.include(prompts.at(-1), "Said on the third");
     }).pipe(Effect.provide(layer));
   });
 
@@ -606,6 +612,52 @@ describe("Dreaming", () => {
       assert.lengthOf(prompts, 1);
       assert.include(prompts[0], "Fine to send");
       assert.notInclude(prompts[0], "Not for that provider");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("shows the model what the user turned off, even beside a full block", () => {
+    const { layer, prompts, thread, tick } = harness();
+    return Effect.gen(function* () {
+      const store = yield* LearningStore.LearningStore;
+      const work = yield* thread("work", at(2, 9));
+      const rules = Array.from({ length: 100 }, (_, index) => `Rule ${index} ${"x".repeat(220)}`);
+      yield* goTo(at(1, 22));
+      const { changes } = yield* store.applyRun({
+        id: DreamRunId.make("earlier"),
+        trigger: "scheduled",
+        windowStart: DateTime.formatIso(at(1, 0)),
+        windowEnd: DateTime.formatIso(at(1, 22)),
+        startedAt: DateTime.formatIso(at(1, 22)),
+        modelSelection: null,
+        threadCount: 0,
+        estimatedInputTokens: 0,
+        rejectedCount: 0,
+        clippedCount: 0,
+        skippedThreadCount: 0,
+        operations: ["Turned off", ...rules].map((guidance) => ({
+          type: "create" as const,
+          kind: "preference" as const,
+          text: { situation: "Always", guidance, reason: "The user said so" },
+          projectId: project,
+          evidence: [
+            {
+              threadId: work.threadId,
+              sourceKind: "user_message" as const,
+              sourceId: "earlier",
+              quote: "do it",
+              observedAt: DateTime.formatIso(at(1, 9)),
+            },
+          ] as const,
+          supersedes: null,
+        })),
+      });
+      const [off, ...given] = changes.map(({ learningId }) => learningId);
+      yield* store.setStatus({ id: off!, status: "disabled" });
+      yield* store.recordDelivery({ threadId: work.threadId, block: "", learningIds: given });
+      yield* work.user(at(2, 9), "Hello");
+      yield* goTo(at(2, 22));
+      yield* tick;
+      for (const guidance of ["Turned off", ...rules]) assert.include(prompts[0], guidance);
     }).pipe(Effect.provide(layer));
   });
 

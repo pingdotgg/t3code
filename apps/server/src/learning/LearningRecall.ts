@@ -13,9 +13,10 @@ import * as Layer from "effect/Layer";
 import * as ServerSettings from "../serverSettings.ts";
 import * as LearningStore from "./LearningStore.ts";
 
-/** Includes the wrapper. About 800 tokens, and Codex truncates a context entry over 4,000 bytes. */
-export const MAX_BLOCK_BYTES = 3_200;
-const MAX_CANDIDATES = 50;
+/** Includes the wrapper. About 8,000 tokens. An adapter whose provider caps a text splits it. */
+export const MAX_BLOCK_BYTES = 32_000;
+/** More learnings than ever fit, so only the size limits the block. */
+const MAX_CANDIDATES = 1_000;
 
 export class LearningRecall extends Context.Service<
   LearningRecall,

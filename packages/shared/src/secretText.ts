@@ -13,10 +13,10 @@ const PRIVATE_KEY =
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/giu;
 // A placeholder such as `<key>` or `$KEY` is not a value.
 const ENV_ASSIGNMENT =
-  /\b[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_KEY|PRIVATE_KEY)[A-Z0-9_]*=["']?(?![<$[{])[^\s"']{8,}/gu;
+  /\b(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_KEY|PRIVATE_KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?PASS)=["']?(?![<$[{])[^\s"']{8,}/gu;
 
 const SECRET_NAME =
-  "(?:password|passwd|passphrase|secret|token|credentials?|(?:api|access|private|secret)[_-]?key)";
+  "(?:password|passwd|[_-]pass|passphrase|secret|token|credentials?|(?:api|access|private|secret)[_-]?key)";
 const NOT_PLACEHOLDER = String.raw`(?!["']?[<$[{(])`;
 // Prose and code follow a name with a plain word, a call or a member: `token: string`.
 const UNQUOTED_VALUE = String.raw`(?=[A-Za-z]*[^A-Za-z\s"'\x60,;.()\\])[^\s"'\x60,;\\]{8,}`;

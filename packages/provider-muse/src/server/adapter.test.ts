@@ -172,14 +172,21 @@ describe("MuseAdapter", () => {
 
   it.effect("adds learnings to the conversation once, and again after compaction", () =>
     Effect.gen(function* () {
+      const learnings = "Run the tests first";
+      const saved = yield* makeMuse();
+      const resumed = yield* openMuse(saved, { initialNativeThreadId: "saved-session" });
+      yield* resumed.thread.startTurn("Hello again", { learnings, learningsDelivered: true });
+      const { params: resumedParams } = yield* saved.takeCall("turn/start");
+      assert.notInclude(JSON.stringify(resumedParams.input), learnings);
+
       const fake = yield* makeMuse();
       const { thread } = yield* openMuse(fake);
       const sent = Effect.fnUntraced(function* () {
-        const turn = yield* thread.startTurn("Hello Muse", { learnings: "Run the tests first" });
+        const turn = yield* thread.startTurn("Hello Muse", { learnings });
         const { commandId, params } = yield* fake.takeCall("turn/start");
         yield* fake.emit("turn/completed", { turnId: commandId, terminal: "completed" });
         yield* turn.awaitTerminal();
-        return JSON.stringify(params.input).includes("Run the tests first");
+        return JSON.stringify(params.input).includes(learnings);
       });
       assert.isTrue(yield* sent());
       assert.isFalse(yield* sent());

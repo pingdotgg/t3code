@@ -650,6 +650,11 @@ export interface ProviderAdapterTurnInput {
   readonly agentFeedback?: AgentFeedbackMode;
   /** Learnings from earlier work, the same text on every turn of a thread. */
   readonly learnings?: string;
+  /**
+   * An earlier turn gave `learnings` to this native conversation, and no compaction since dropped
+   * them. For adapters that add them to a turn's text, and so must not repeat them on resume.
+   */
+  readonly learningsDelivered?: boolean;
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;
   readonly runId: RunId;
