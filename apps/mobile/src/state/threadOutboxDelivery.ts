@@ -874,7 +874,7 @@ export function createThreadOutboxDelivery(): {
 
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
-    thread: EnvironmentThreadShell,
+    snapshot: EnvironmentThreadShell,
   ) {
     const initialMessages = yield* Effect.promise(() => getMessages());
     const hasAccess = () =>
@@ -884,6 +884,14 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!serverConfig) return yield* retryDelivery;
+    // The thread can change while confirming the queued write or uploading attachments.
+    const inheritsModel = queuedMessage.dispatchMode === "queue" && !queuedMessage.modelSelection;
+    const readThread = () =>
+      inheritsModel
+        ? findThread(appAtomRegistry.get(environmentThreadShells.threadShellsAtom), queuedMessage)
+        : snapshot;
+    const thread = readThread();
+    if (!thread) return yield* retryDelivery;
     const settings = resolveQueuedThreadSettings(queuedMessage, thread, serverConfig.providers);
     if (isModelSelectionUnavailable(serverConfig, settings.modelSelection, thread.projectId)) {
       const { title, detail } = describeUnavailableModelSelection(
@@ -981,20 +989,29 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!currentConfig) return yield* retryDelivery;
-    if (isModelSelectionUnavailable(currentConfig, settings.modelSelection, thread.projectId)) {
+    const currentThread = readThread();
+    if (!currentThread) return yield* retryDelivery;
+    const sendSettings = resolveQueuedThreadSettings(
+      queuedMessage,
+      currentThread,
+      currentConfig.providers,
+    );
+    if (
+      isModelSelectionUnavailable(
+        currentConfig,
+        sendSettings.modelSelection,
+        currentThread.projectId,
+      )
+    ) {
       const { title, detail } = describeUnavailableModelSelection(
         currentConfig,
-        settings.modelSelection,
-        thread.projectId,
+        sendSettings.modelSelection,
+        currentThread.projectId,
         m,
       );
       return yield* restoreQueuedMessage(persistedMessage, `${title}. ${detail}`);
     }
-    const sendSettings = resolveQueuedThreadSettings(
-      queuedMessage,
-      settings,
-      currentConfig.providers,
-    );
+    const modelOverride = inheritsModel ? {} : { modelSelection: sendSettings.modelSelection };
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1011,7 +1028,7 @@ export function createThreadOutboxDelivery(): {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          modelSelection: sendSettings.modelSelection,
+          ...modelOverride,
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           createdAt: queuedMessage.createdAt,
@@ -1052,7 +1069,7 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        modelSelection: sendSettings.modelSelection,
+        ...modelOverride,
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,

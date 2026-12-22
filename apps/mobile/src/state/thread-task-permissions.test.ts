@@ -380,7 +380,20 @@ describe("mobile task permissions", () => {
     expect(composer.compactBeforeSend?.tokens).toBe(248_000);
     await composer.onSendMessage();
     expect(state.enqueue).toHaveBeenLastCalledWith(
-      expect.objectContaining({ compactBeforeSend: true }),
+      expect.objectContaining({ compactBeforeSend: true, dispatchMode: "queue" }),
+    );
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ modelSelection: expect.anything() }),
+    );
+
+    // An explicit choice stays pinned even when compaction queues the message.
+    state.draft.modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    await composer.onSendMessage();
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        compactBeforeSend: true,
+        modelSelection: state.draft.modelSelection,
+      }),
     );
     // A model picked after the last render still decides the send.
     state.draft = {

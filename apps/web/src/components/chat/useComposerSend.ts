@@ -1736,7 +1736,12 @@ export function useComposerSend(input: ComposerSendInput) {
               ),
             }),
           },
-          modelSelection: ctxSelectedModelSelection,
+          // An explicit selection pins the queued run. Leave inherited picks for the server to resolve at start.
+          ...(turnDispatchMode === "queue" &&
+          !bootstrap &&
+          !draftBeforePreparation?.modelSelectionExplicit
+            ? {}
+            : { modelSelection: ctxSelectedModelSelection }),
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
