@@ -200,6 +200,8 @@ interface ActiveTurn {
     string,
     Extract<ProviderAdapter.ProviderAdapterEvent, { type: "steer.updated" }>
   >;
+  /** Steers whose prompt OpenCode answered; the others may still be rejected. */
+  readonly acceptedSteers: Set<string>;
   readonly settledInbox: Set<string>;
   // Reconnects replay finished tools, so each nested html_render / send_to_user takes its record only once.
   readonly takenPages: Set<string>;
@@ -1002,6 +1004,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn.settledInbox.add(id);
       return steer;
     };
+    // Only an accepted steer can be read by the step that backgrounding releases.
+    const backgroundForSteers = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
+      if (
+        state.active !== turn ||
+        turn.interrupted ||
+        ![...turn.steers.keys()].some((id) => turn.acceptedSteers.has(id)) ||
+        ![...turn.tools.values()].some((tool) => tool.canBackground)
+      )
+        return;
+      yield* client.session
+        .background({ sessionID: Session.ID.make(state.sessionId) })
+        .pipe(
+          Effect.ignore({ log: true }),
+          Effect.forkIn(sessionScope, { startImmediately: true }),
+        );
+    });
     const ownerOf = (sessionId: string) => childOwners.get(sessionId) ?? threads.get(sessionId);
     const markUnsettled = (state: ThreadState) => {
       state.unsettled = true;
@@ -1858,6 +1876,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       interruptConfirmed: false,
       unsent: false,
       steers: new Map(),
+      acceptedSteers: new Set(),
       settledInbox: new Set(),
       takenPages: new Set(),
       takenSentMessages: new Map(),
@@ -3148,17 +3167,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             return yield* emitSubagent(call);
           }
           const tool = turn.tools.get(event.data.id);
-          if (tool !== undefined) {
-            tool.input = event.data.input;
-            tool.canBackground = tool.name === "shell" && tool.input["background"] !== true;
-          }
+          if (tool !== undefined) tool.input = event.data.input;
           return yield* emitTool(state, turn, event.data.id, "running");
         }
         case "session.tool.progress": {
           const tool = turn.tools.get(event.data.id);
-          // Only Code Mode scripts running as jobs can move to the background.
-          if (tool?.name === "execute")
-            tool.canBackground = event.data.metadata["background"] === true;
+          // OpenCode ignores a move requested before the job exists, which this event announces.
+          if (tool?.name === "shell" || tool?.name === "execute") {
+            const { metadata } = event.data;
+            const started =
+              tool.name === "shell"
+                ? tool.input["background"] !== true &&
+                  stringField(metadata, "shellID") !== undefined
+                : metadata["background"] === true && tool.canBackground !== true;
+            if (tool.name === "execute") tool.canBackground = metadata["background"] === true;
+            else if (started) tool.canBackground = true;
+            if (started) yield* backgroundForSteers(state, turn);
+          }
           const call = state.calls.get(event.data.id);
           const childId = stringField(event.data.metadata, "sessionID");
           if (call !== undefined && childId !== undefined) yield* attachChild(call, childId);
@@ -4051,6 +4076,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
             }
           }
+          // The dropped events may have included the start of a command a steer is waiting on.
+          yield* backgroundForSteers(state, turn);
           return idle === undefined ? undefined : { outcome: idle.outcome };
         }),
       );
@@ -5864,21 +5891,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 ),
               ),
             );
-          // Admit the steer first so the step released by backgrounding can read it.
+          turn.acceptedSteers.add(inboxID);
           // A failed move must never cause a retry of the accepted prompt.
-          if (
-            state.active === turn &&
-            !turn.interrupted &&
-            turn.steers.has(inboxID) &&
-            [...turn.tools.values()].some((tool) => tool.canBackground)
-          ) {
-            yield* client.session
-              .background({ sessionID: Session.ID.make(sessionId) })
-              .pipe(
-                Effect.ignore({ log: true }),
-                Effect.forkIn(sessionScope, { startImmediately: true }),
-              );
-          }
+          yield* backgroundForSteers(state, turn);
         },
         (effect, steerInput) =>
           effect.pipe(
