@@ -51,9 +51,20 @@ async function assertExpandedSize(path: string) {
 
 export async function extractOfficeText(path: string, extension: keyof typeof engines) {
   await assertExpandedSize(path);
-  const { markdown, truncated } = await engines[extension](await NodeFSP.readFile(path));
-  // The markers address blocks for BetterOffice's editing API.
-  const text = markdown.replaceAll(/<!-- (?:docx|xlsx|pptx)-(?:export|story)[^>]*-->\n*/gu, "");
+  const { markdown, truncated, diagnostics } = await engines[extension](
+    await NodeFSP.readFile(path),
+  );
+  // These markers address blocks for BetterOffice's editing API. The other stories keep theirs,
+  // which tells a reviewer's comment or a footnote from the document's own text.
+  const text = markdown.replaceAll(
+    /<!-- (?:(?:docx|xlsx|pptx)-export|docx-story: body)[^>]*-->\n*/gu,
+    "",
+  );
   if (!text.trim()) throw new Error("No text extracted");
-  return truncated ? `${text.trimEnd()}\n\n[Extracted text truncated.]` : text;
+  const notes = [
+    diagnostics.some(({ code }) => code === "formula-result-missing") &&
+      "[Some formulas have no saved result and appear as empty cells.]",
+    truncated && "[Extracted text truncated.]",
+  ].filter(Boolean);
+  return [text.trimEnd(), ...notes].join("\n\n");
 }
