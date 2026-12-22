@@ -5,22 +5,9 @@ import { useMessages } from "gt-react-native";
 import {
   EnvironmentId,
   ThreadId,
-  type OrchestrationV2ThreadShell,
   type ScopedProjectRef,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import type {
-  EnvironmentThreadStructure,
-  ThreadStructure,
-} from "@t3tools/client-runtime/state/models";
-import {
-  presentThreadShell,
-  type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
-import {
-  deriveLatestThreadRun,
-  deriveThreadStructureRuntime,
-} from "@t3tools/client-runtime/state/thread-execution";
 import { Atom } from "effect/reactivity";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -48,82 +35,7 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
   return first === undefined || first.trim().length === 0 ? null : first;
 }
 
-const EMPTY_QUIET_THREAD_ATOM = Atom.make<EnvironmentThreadStructure | null>(null).pipe(
-  Atom.withLabel("mobile-thread-selection-quiet:empty"),
-);
-
-function latestUserMessageAt(
-  projection: ThreadStructure,
-): OrchestrationV2ThreadShell["latestUserMessageAt"] {
-  for (let index = projection.messages.length - 1; index >= 0; index -= 1) {
-    const message = projection.messages[index];
-    if (message?.role === "user") {
-      return message.createdAt;
-    }
-  }
-
-  return null;
-}
-
-function threadDetailToShell(
-  environmentId: EnvironmentId,
-  projection: ThreadStructure,
-): EnvironmentThreadShell {
-  const thread = projection.thread;
-  const latestRun = deriveLatestThreadRun(projection);
-  const runtime = deriveThreadStructureRuntime(projection);
-  const pendingRequest =
-    projection.runtimeRequests.find((request) => request.status === "pending") ?? null;
-  const latestRunRecord = projection.runs.at(-1);
-  return presentThreadShell(environmentId, {
-    id: thread.id,
-    projectId: thread.projectId,
-    title: thread.title,
-    providerInstanceId: thread.providerInstanceId,
-    modelSelection: thread.modelSelection,
-    runtimeMode: thread.runtimeMode,
-    interactionMode: thread.interactionMode,
-    branch: thread.branch,
-    worktreePath: thread.worktreePath,
-    linkedPullRequest: thread.linkedPullRequest ?? null,
-    pullRequests: thread.pullRequests,
-    branchPullRequest: thread.branchPullRequest ?? null,
-    activeProviderThreadId: thread.activeProviderThreadId,
-    lineage: thread.lineage,
-    forkedFrom: thread.forkedFrom,
-    createdBy: thread.createdBy,
-    creationSource: thread.creationSource,
-    latestRunId: latestRun?.runId ?? null,
-    activeRunId: runtime?.activeRunId ?? null,
-    status: runtime?.status ?? "idle",
-    pendingRuntimeRequest:
-      pendingRequest === null
-        ? null
-        : { id: pendingRequest.id, kind: pendingRequest.kind, createdAt: pendingRequest.createdAt },
-    latestVisibleMessage: null,
-    latestUserMessageAt: latestUserMessageAt(projection),
-    hasActionableProposedPlan: false,
-    itemCount: projection.turnItems.length,
-    visibleItemCount: projection.visibleTurnItems.length,
-    createdAt: thread.createdAt,
-    updatedAt:
-      latestRunRecord?.completedAt ??
-      latestRunRecord?.startedAt ??
-      latestRunRecord?.requestedAt ??
-      thread.createdAt,
-    archivedAt: thread.archivedAt,
-    settledOverride: thread.settledOverride,
-    settledAt: thread.settledAt,
-    unsettledAt: thread.unsettledAt,
-    activeOrderKey: thread.activeOrderKey,
-    autoSettleDisabledAt: thread.autoSettleDisabledAt,
-    pinnedAt: thread.pinnedAt,
-    pinOrderKey: thread.pinOrderKey,
-    snoozedUntil: thread.snoozedUntil ?? null,
-    snoozedAt: thread.snoozedAt ?? null,
-    deletedAt: thread.deletedAt,
-  });
-}
+const NO_DETAIL_ATOM = Atom.make(null).pipe(Atom.withLabel("mobile-thread-selection-detail:empty"));
 
 function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefined) {
   const resolve = useMessages();
@@ -167,26 +79,27 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
     outcomes: creationOutcome,
   });
   const [previousCreation, setPreviousCreation] = useState<PendingThreadCreation | null>(null);
-  const needsDetail =
-    selectedThreadShell === null || pendingCreation !== null || previousCreation !== null;
-  const selectedThreadDetail =
-    useAtomValue(
-      needsDetail && selectedThreadDetailRef !== null
-        ? environmentThreadDetails.quietThreadAtom(selectedThreadDetailRef)
-        : EMPTY_QUIET_THREAD_ATOM,
-    )?.projection ?? null;
+  const detailShell = useAtomValue(
+    selectedThreadShell === null && selectedThreadDetailRef !== null
+      ? environmentThreadDetails.detailShellAtom(selectedThreadDetailRef)
+      : NO_DETAIL_ATOM,
+  );
+  const creationDetail = useAtomValue(
+    (pendingCreation !== null || previousCreation !== null) && selectedThreadDetailRef !== null
+      ? environmentThreadDetails.controlsAtom(selectedThreadDetailRef)
+      : NO_DETAIL_ATOM,
+  );
   const selectedThread =
     selectedThreadShell ??
-    (selectedThreadRef !== null && selectedThreadDetail !== null
-      ? threadDetailToShell(selectedThreadRef.environmentId, selectedThreadDetail)
-      : pendingCreation !== null
-        ? pendingThreadCreationShell(pendingCreation.message, resolve)
-        : null);
+    detailShell ??
+    (pendingCreation !== null
+      ? pendingThreadCreationShell(pendingCreation.message, resolve)
+      : null);
   const resolvedCreation = resolvePendingThreadCreation({
     threadKey: selectedThreadKey,
     pending: pendingCreation,
     previous: previousCreation,
-    detail: selectedThreadDetail,
+    detail: creationDetail,
   });
   // Compare pendingCreation contents; new render-time objects would otherwise continually set state.
   const creationUnchanged =

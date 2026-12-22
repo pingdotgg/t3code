@@ -1137,6 +1137,8 @@ it("holds thread controls through tool calls and matches fresh ones at every tra
   registry.mount(details.controlsAtom(ref));
   registry.mount(details.hasCompactableUserMessageAtom(ref));
   registry.mount(details.messageLoadedAtom(ref, "Fix it"));
+  registry.mount(details.detailShellAtom(ref));
+  const shell = () => registry.get(details.detailShellAtom(ref));
   let projection = initial;
   const show = (next: OrchestrationV2ThreadProjection | null) => {
     registry.set(stateAtom, state(next));
@@ -1164,9 +1166,12 @@ it("holds thread controls through tool calls and matches fresh ones at every tra
   });
   const working = update(tool("a", "running"));
   expect(working?.activity?.starting).toBeNull();
+  const workingShell = shell();
+  expect(workingShell?.runtime?.status).toBe("running");
   expect(update(tool("a", "completed"))).toBe(working);
   expect(update(tool("b", "running"))).toBe(working);
   expect(update(tool("b", "completed"))).toBe(working);
+  expect(shell()).toBe(workingShell);
 
   expect(
     update(item("compaction", { type: "compaction", status: "running", ordinal: 3 }))?.compaction,
@@ -1200,8 +1205,13 @@ it("holds thread controls through tool calls and matches fresh ones at every tra
     ],
   } as unknown as OrchestrationV2ThreadProjection;
   expect(show(interrupted)?.canRetryWorkspacePreparation).toBe(false);
+  expect(shell()).toMatchObject({
+    latestRun: { status: "interrupted" },
+    itemCount: interrupted.turnItems.length,
+  });
   expect(show(replaceItem(interrupted, setup))?.canRetryWorkspacePreparation).toBe(true);
   expect(show(null)).toBeNull();
+  expect(shell()).toBeNull();
   expect(show(initial)?.runtime?.status).toBe("running");
   registry.dispose();
 });

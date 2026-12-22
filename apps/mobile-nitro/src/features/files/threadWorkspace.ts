@@ -17,18 +17,19 @@ import {
  * NewTaskFiles browses it.
  */
 export function useThreadWorkspace(threadRef: ScopedThreadRef) {
-  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
+  const detailProjectId = useAtomValue(
+    environmentThreadDetails.quietThreadAtom(threadRef),
+    (thread) => thread?.projection.thread.projectId,
+  );
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
   const draftProjectId = useAtomValue(newChatDraftAtom, (draft) =>
     draft?.threadId === threadRef.threadId ? draft.projectId : null,
   );
-  const projectId =
-    shell?.projectId ?? thread?.projection.thread.projectId ?? draftProjectId ?? null;
+  const projectId = shell?.projectId ?? detailProjectId ?? draftProjectId ?? null;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, projectId));
   const m = useMessages();
   return {
-    thread,
     cwd: worktreePath ?? project?.workspaceRoot ?? null,
     projectName: project?.title ?? m(msg("Files")),
   };

@@ -73,7 +73,7 @@ export function useComposerLocalCommands(
 ) {
   const m = useMessages();
   const shell = useAtomValue(
-    hasThread ? environmentThreadShells.threadShellAtom(threadRef) : NO_SHELL,
+    hasThread ? environmentThreadShells.quietThreadShellAtom(threadRef) : NO_SHELL,
   );
   const worktreePending = useAtomValue(
     hasThread ? environmentThreadDetails.threadAtom(threadRef) : NO_SHELL,

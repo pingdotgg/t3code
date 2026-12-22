@@ -42,14 +42,17 @@ import {
   type ThreadCheckpointSummary,
 } from "./threadCheckpoints.ts";
 import {
+  presentThreadShell,
   threadRuntimeIsActive,
   type EnvironmentThread,
+  type EnvironmentThreadShell,
   type EnvironmentThreadStructure,
   type ThreadStructure,
   type ThreadStructureThread,
   type ThreadStructureTurnItem,
   type ThreadStructureVisibleTurnItem,
 } from "./models.ts";
+import { sameQuietThread } from "./threadShell.ts";
 import { workspacePreparationRetryRunIds } from "./turnItemPresentation.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
 import {
@@ -651,6 +654,67 @@ export function makeThreadControlsSelector() {
   };
 }
 
+function threadDetailToShell(
+  environmentId: ScopedThreadRef["environmentId"],
+  projection: ThreadStructure,
+): EnvironmentThreadShell {
+  const thread = projection.thread;
+  const latestRun = deriveLatestThreadRun(projection);
+  const runtime = deriveThreadStructureRuntime(projection);
+  const pendingRequest =
+    projection.runtimeRequests.find((request) => request.status === "pending") ?? null;
+  const latestRunRecord = projection.runs.at(-1);
+  return presentThreadShell(environmentId, {
+    id: thread.id,
+    projectId: thread.projectId,
+    title: thread.title,
+    providerInstanceId: thread.providerInstanceId,
+    modelSelection: thread.modelSelection,
+    runtimeMode: thread.runtimeMode,
+    interactionMode: thread.interactionMode,
+    branch: thread.branch,
+    worktreePath: thread.worktreePath,
+    linkedPullRequest: thread.linkedPullRequest ?? null,
+    pullRequests: thread.pullRequests,
+    branchPullRequest: thread.branchPullRequest ?? null,
+    activeProviderThreadId: thread.activeProviderThreadId,
+    lineage: thread.lineage,
+    forkedFrom: thread.forkedFrom,
+    createdBy: thread.createdBy,
+    creationSource: thread.creationSource,
+    latestRunId: latestRun?.runId ?? null,
+    activeRunId: runtime?.activeRunId ?? null,
+    status: runtime?.status ?? "idle",
+    pendingRuntimeRequest:
+      pendingRequest === null
+        ? null
+        : { id: pendingRequest.id, kind: pendingRequest.kind, createdAt: pendingRequest.createdAt },
+    latestVisibleMessage: null,
+    latestUserMessageAt:
+      projection.messages.findLast((message) => message.role === "user")?.createdAt ?? null,
+    hasActionableProposedPlan: false,
+    itemCount: projection.turnItems.length,
+    visibleItemCount: projection.visibleTurnItems.length,
+    createdAt: thread.createdAt,
+    updatedAt:
+      latestRunRecord?.completedAt ??
+      latestRunRecord?.startedAt ??
+      latestRunRecord?.requestedAt ??
+      thread.createdAt,
+    archivedAt: thread.archivedAt,
+    settledOverride: thread.settledOverride,
+    settledAt: thread.settledAt,
+    unsettledAt: thread.unsettledAt,
+    activeOrderKey: thread.activeOrderKey,
+    autoSettleDisabledAt: thread.autoSettleDisabledAt,
+    pinnedAt: thread.pinnedAt,
+    pinOrderKey: thread.pinOrderKey,
+    snoozedUntil: thread.snoozedUntil ?? null,
+    snoozedAt: thread.snoozedAt ?? null,
+    deletedAt: thread.deletedAt,
+  });
+}
+
 /** @public */
 export function makeRunStopSelector() {
   let previous: Pick<ThreadStructure, "runs" | "turnItems"> | null = null;
@@ -1018,6 +1082,22 @@ export function createEnvironmentThreadDetailAtoms<E>(
     "environment-thread-controls",
     makeThreadControlsSelector,
   );
+  const detailShellAtomFamily = Atom.family((key: string) => {
+    let previous: EnvironmentThreadShell | null = null;
+    return Atom.make((get) => {
+      const thread = get(quietThreadAtomFamily(key));
+      const next =
+        thread === null ? null : threadDetailToShell(thread.environmentId, thread.projection);
+      if (
+        previous === null ||
+        next === null ||
+        !sameQuietThread(previous.source, next.source, threadRuntimeIsActive(next.runtime))
+      ) {
+        previous = next;
+      }
+      return previous;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-detail-shell:${key}`));
+  });
   // Whether the conversation holds anything for `/compact` to summarize besides `/compact` itself.
   const hasCompactableUserMessageAtomFamily = Atom.family((key: string) =>
     Atom.make((get) =>
@@ -1133,6 +1213,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     controlsAtom: (ref: ScopedThreadRef) => controlsAtomFamily(threadKey(ref)),
+    /** The row to show while the shell snapshot lacks the thread; quiet like quietThreadShellAtom. */
+    detailShellAtom: (ref: ScopedThreadRef) => detailShellAtomFamily(threadKey(ref)),
     hasCompactableUserMessageAtom: (ref: ScopedThreadRef) =>
       hasCompactableUserMessageAtomFamily(threadKey(ref)),
     /** Whether the timeline holds the message, or the proposed plan, with this id. */
