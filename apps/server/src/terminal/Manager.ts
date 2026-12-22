@@ -478,6 +478,7 @@ function terminalWireLabel(session: TerminalSessionState): string {
 function snapshot(
   session: TerminalSessionState,
   supportsSnapshotSequenceState = false,
+  maxHistoryBytes?: number,
 ): TerminalSessionSnapshot {
   return {
     threadId: session.threadId,
@@ -487,7 +488,7 @@ function snapshot(
     status: session.status,
     pid: session.pid,
     supportsConditionalWrites: true,
-    ...snapshotHistory(session, supportsSnapshotSequenceState),
+    ...snapshotHistory(session, supportsSnapshotSequenceState, maxHistoryBytes),
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
     label: terminalWireLabel(session),
@@ -568,7 +569,7 @@ function snapshotForAttach(
     input.maxHistoryBytes,
   );
   if (delta === null) {
-    return snapshot(session, input.supportsSnapshotSequenceState);
+    return snapshot(session, input.supportsSnapshotSequenceState, input.maxHistoryBytes);
   }
   return {
     threadId: session.threadId,
@@ -1428,13 +1429,42 @@ export class BoundedTerminalHistory {
     };
   }
 
-  value(): string {
-    if (this.cachedValue !== null) return this.cachedValue;
-    this.cachedValue = this.chunks
-      .slice(this.start)
+  private joinChunks(start: number): string {
+    return this.chunks
+      .slice(start)
       .map((chunk) => chunk!.data)
       .join("");
-    return this.cachedValue;
+  }
+
+  value(): string {
+    return (this.cachedValue ??= this.joinChunks(this.start));
+  }
+
+  // The stream caps bytes after appending any unfinished control sequence. Build just the
+  // suffix it can keep, plus one UTF-16 unit so a split surrogate falls outside the cap.
+  valueForSnapshot(maxBytes?: number): string {
+    if (maxBytes === undefined || this.cachedValue !== null || this.byteLength <= maxBytes) {
+      return this.value();
+    }
+
+    let start = this.chunks.length;
+    let length = 0;
+    while (start > this.start && length <= maxBytes) {
+      start -= 1;
+      length += this.chunks[start]!.data.length;
+    }
+
+    // ESC resets every parser state. Include its chunk if the retained part could begin
+    // inside a control string, so retainTerminalSnapshotHistory sees the same parser state.
+    for (let i = start - 1; i >= this.start; i -= 1) {
+      const data = this.chunks[i]!.data;
+      if (!data.includes("\u001b")) continue;
+      if (terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, data) !== TERMINAL_SEQUENCE_GROUND) {
+        start = i;
+      }
+      break;
+    }
+    return this.joinChunks(start);
   }
 }
 
@@ -1704,8 +1734,12 @@ function unfinishedSequenceReplay(held: string): string {
   return introducer + tail;
 }
 
-function snapshotHistory(session: TerminalSessionState, supportsSnapshotSequenceState: boolean) {
-  const history = session.history.value();
+function snapshotHistory(
+  session: TerminalSessionState,
+  supportsSnapshotSequenceState: boolean,
+  maxHistoryBytes?: number,
+) {
+  const history = session.history.valueForSnapshot(maxHistoryBytes);
   const held = String(session.pendingHistoryControlSequence);
   const oversized = held.startsWith(OVERSIZED_SEQUENCE);
   // A long CSI compacts into a faithful replay, so only strings and oversized prefixes are omitted.
@@ -4543,7 +4577,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       getSession(input.threadId, input.terminalId).pipe(
         Effect.map((session) =>
           Option.isSome(session)
-            ? snapshot(session.value, input.supportsSnapshotSequenceState)
+            ? snapshot(session.value, input.supportsSnapshotSequenceState, input.maxHistoryBytes)
             : null,
         ),
       ),
