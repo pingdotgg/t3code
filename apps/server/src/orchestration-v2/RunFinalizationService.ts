@@ -1,6 +1,7 @@
 import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import type * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
@@ -133,8 +134,11 @@ export const layerObserver = Layer.effect(
     const projects = yield* ProjectService.ProjectService;
     const enrichment = yield* ProjectEnrichment.ProjectEnrichmentService;
     const pullRequestLookups = yield* FiberMap.make<string>();
-    const repositoryRefreshes = yield* FiberSet.make<void>();
-    const queuedRepositories = new Set<string>();
+    const repositoryRefreshes = yield* FiberMap.make<ThreadId>();
+    const repositoryBatches = new WeakMap<
+      Fiber.Fiber<unknown, unknown>,
+      { readonly cwds: ReadonlyArray<string>; readonly finished: Set<string> }
+    >();
     const identityRefreshes = yield* FiberMap.make<ProjectId>();
     // A turn can add the first remote (`git remote add`, `gh repo create --push`), which the
     // enrichment and resolver caches would otherwise keep reporting as missing for a minute.
@@ -161,19 +165,24 @@ export const layerObserver = Layer.effect(
     return {
       refreshAfterTurn: pullRequests.refreshAfterTurn,
       // A project can track dozens of repositories, so the next turn must not wait for them all.
-      // Never replaced by a newer one, which may cover other repositories. A read that has not
-      // started yet will also see this turn's changes, so it is not queued twice.
+      // A newer turn's refresh replaces a running one, so an older read cannot publish last, and
+      // takes over the repositories it had not finished.
       refreshRepositories: Effect.fn("RunFinalizationService.refreshRepositories")(function* ({
         threadId,
         cwds,
       }) {
-        const unqueued = cwds.filter((cwd) => !queuedRepositories.has(cwd));
-        for (const cwd of unqueued) queuedRepositories.add(cwd);
-        yield* Effect.forEach(
-          unqueued,
+        const running = yield* FiberMap.get(repositoryRefreshes, threadId);
+        const replaced = Option.isSome(running) ? repositoryBatches.get(running.value) : undefined;
+        const unfinished =
+          replaced?.cwds.filter((cwd) => !replaced.finished.has(cwd) && !cwds.includes(cwd)) ?? [];
+        const batch = {
+          cwds: unfinished.length === 0 ? cwds : [...cwds, ...unfinished],
+          finished: new Set<string>(),
+        };
+        const fiber = yield* Effect.forEach(
+          batch.cwds,
           (cwd) =>
-            Effect.sync(() => queuedRepositories.delete(cwd)).pipe(
-              Effect.andThen(vcsStatus.refreshLocalStatus(cwd)),
+            vcsStatus.refreshLocalStatus(cwd).pipe(
               Effect.catch((error) =>
                 Effect.logWarning("failed to refresh repository status after run completion", {
                   threadId,
@@ -181,9 +190,11 @@ export const layerObserver = Layer.effect(
                   detail: error.message,
                 }),
               ),
+              Effect.andThen(Effect.sync(() => batch.finished.add(cwd))),
             ),
           { concurrency: REPOSITORY_REFRESH_CONCURRENCY, discard: true },
-        ).pipe(FiberSet.run(repositoryRefreshes));
+        ).pipe(FiberMap.run(repositoryRefreshes, threadId));
+        repositoryBatches.set(fiber, batch);
       }),
       refresh: Effect.fn("RunFinalizationService.refresh")(
         function* ({ cwd, threadId, runId }) {
