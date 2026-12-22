@@ -379,6 +379,29 @@ describe("Spec: Environment Shell Synchronization", () => {
     );
   });
 
+  it.effect("reloads a cache saved before idle workflow steps were left out", () => {
+    const relay = Shell.familyBox("env-cache-with-steps");
+    const { omitIdleWorkflowSteps: _unknownThen, ...olderOrigin } = FAMILY_ORIGIN;
+    return Story.make({
+      name: "shell-cache-before-workflow-step-omission",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [relay],
+      seedStorage: (storage) => Shell.seedCache(storage, relay, CACHED_SEQUENCE, olderOrigin),
+    })(
+      Shell.setClock(NOW),
+      Shell.open(relay, { transport: "relay", http: "snapshot" }),
+      Shell.acceptSub(relay, {
+        match: { afterSequence: HTTP_SEQUENCE, ...FAMILY_FLAGS },
+        without: ["httpSnapshotFallback"],
+      }),
+      Shell.expectHttpQueries(relay, [{ ...FAMILY_FLAGS, resumeFrom: undefined }]),
+      Shell.push(relay, Shell.synced()),
+      Shell.expectLive(relay, { sequence: HTTP_SEQUENCE }),
+      Story.advance("500 millis"),
+      Shell.expectDiskCache(relay, { sequence: HTTP_SEQUENCE, origin: FAMILY_FLAGS }),
+    );
+  });
+
   it.effect("reloads over HTTP when a valid cache crosses 12h expiry mid-handshake", () => {
     const relay = Shell.familyBox("env-early-expiring");
     return Story.make({
@@ -434,14 +457,19 @@ describe("Spec: Environment Shell Synchronization", () => {
         Shell.releaseConfig(relay, { awaitPhase: "connected" }),
         Shell.acceptSub(relay, {
           match: { afterSequence: HTTP_SEQUENCE + 1, knownProjectIdentities: "identities-2" },
-          without: ["omitIdleSubagents", "omitOlderSettled"],
+          without: ["omitIdleSubagents", "omitOlderSettled", "omitIdleWorkflowSteps"],
         }),
         Shell.push(relay, Shell.synced()),
         Shell.expectLive(relay, { sequence: HTTP_SEQUENCE + 1 }),
         Story.advance("500 millis"),
         Shell.expectHttpQueries(relay, [
           { ...FAMILY_FLAGS, resumeFrom: undefined },
-          { omitIdleSubagents: false, omitOlderSettled: false, resumeFrom: undefined },
+          {
+            omitIdleSubagents: false,
+            omitOlderSettled: false,
+            omitIdleWorkflowSteps: false,
+            resumeFrom: undefined,
+          },
         ]),
         Shell.expectDiskCache(relay, {
           sequence: HTTP_SEQUENCE + 1,

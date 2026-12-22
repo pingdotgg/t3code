@@ -23,6 +23,7 @@ import {
 export interface ShellSnapshotOptions {
   readonly omitIdleSubagents?: boolean;
   readonly omitOlderSettled?: boolean;
+  readonly omitIdleWorkflowSteps?: boolean;
   /** The cursor of held rows loaded with these omissions; the server may answer `resumable`. */
   readonly resumeFrom?: number;
   readonly compactShell?: boolean;
@@ -57,6 +58,7 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
     query: {
       ...(input.omitIdleSubagents === true ? { omitIdleSubagents: "1" } : {}),
       ...(input.omitOlderSettled === true ? { omitOlderSettled: "1" } : {}),
+      ...(input.omitIdleWorkflowSteps === true ? { omitIdleWorkflowSteps: "1" } : {}),
       ...(input.resumeFrom === undefined ? {} : { resumeFrom: String(input.resumeFrom) }),
       ...(input.compactShell === false ? {} : { compactShell: "1" }),
       ...(input.compactIds === false ? {} : { compactIds: "1" }),

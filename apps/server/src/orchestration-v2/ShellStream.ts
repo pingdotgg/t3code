@@ -399,28 +399,6 @@ export function omitOlderSettledShells(input: {
   return omitOlderSettledShellsWith(input, shellTrimFacts(input.threads));
 }
 
-/**
- * A workflow step has no list row; clients open one from its run and read it from its family. It
- * stays while live, the parent of a linked environment's task, or above a kept subagent or side
- * chat, whose walk ends at it.
- */
-function omitIdleWorkflowStepShells(
-  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
-  facts: Pick<ShellTrimFacts, "remoteTaskParentIds">,
-): ReadonlyArray<OrchestrationV2ThreadShell> {
-  // A step is its own root, so its own lineage must not keep it.
-  const ancestorIds = hiddenChildAncestorIds(
-    threads.filter((thread) => thread.lineage.workflowStep !== true),
-  );
-  return threads.filter(
-    (thread) =>
-      thread.lineage.workflowStep !== true ||
-      isLiveSubagentShell(thread) ||
-      facts.remoteTaskParentIds.has(thread.id) ||
-      ancestorIds.has(thread.id),
-  );
-}
-
 interface ShellSubscriberOptions {
   readonly omitIdleSubagents: boolean;
   readonly omitOlderSettled: boolean;
@@ -432,12 +410,9 @@ function trimShellSnapshot(
   facts: ShellTrimFacts,
   options: ShellSubscriberOptions & { readonly now: DateTime.Utc },
 ): OrchestrationV2ShellSnapshot {
-  const withoutSubagents = options.omitIdleSubagents
+  const threads = options.omitIdleSubagents
     ? omitIdleSubagentShellsWith(base.threads, facts)
     : base.threads;
-  const threads = options.omitIdleWorkflowSteps
-    ? omitIdleWorkflowStepShells(withoutSubagents, facts)
-    : withoutSubagents;
   if (!options.omitOlderSettled) return { ...base, threads };
   const older = omitOlderSettledShellsWith(
     { threads, snapshotSequence: base.snapshotSequence, now: options.now },
@@ -474,6 +449,8 @@ function selectSubscriberThreads(
     const cutMs = entry.lineage.workflowStep === true ? stepBeforeMs : beforeMs;
     return cutMs !== undefined && isOlderSettledThreadShell(asListed(entry), cutMs);
   };
+  // Steps have no list row, so clients read idle ones from their family. Only this selection drops
+  // them: the few the index calls live but their shell does not are sent, not checked again.
   const isIdleStep = (entry: ActiveShellIndexEntry) =>
     entry.lineage.workflowStep === true &&
     !(entry.mayBeLive || entry.hasRemoteTasks || ancestorIds.has(entry.id));

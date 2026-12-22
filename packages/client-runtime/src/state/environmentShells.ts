@@ -203,6 +203,8 @@ function shellIdentity(
     databaseMigration: environment.databaseMigration ?? null,
     omitIdleSubagents,
     omitOlderSettled: flags.shellOlderSettled === true && omitIdleSubagents,
+    // Families serve steps too. A server that does not know the flag sends them, and lists hide them.
+    omitIdleWorkflowSteps: omitIdleSubagents,
   };
 }
 
@@ -224,7 +226,9 @@ function sameShellIdentity(left: ShellOriginIdentity, right: ShellOriginIdentity
     left.serverVersion === right.serverVersion &&
     left.databaseMigration === right.databaseMigration &&
     left.omitIdleSubagents === right.omitIdleSubagents &&
-    left.omitOlderSettled === right.omitOlderSettled
+    left.omitOlderSettled === right.omitOlderSettled &&
+    // Absent in caches from before the flag, whose rows can hold every idle step.
+    (left.omitIdleWorkflowSteps === true) === (right.omitIdleWorkflowSteps === true)
   );
 }
 
@@ -915,6 +919,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const answer = yield* snapshotLoader.load(prepared, {
       omitIdleSubagents: identity?.omitIdleSubagents === true,
       omitOlderSettled: identity?.omitOlderSettled === true,
+      omitIdleWorkflowSteps: identity?.omitIdleWorkflowSteps === true,
       ...(resumeFrom === undefined ? {} : { resumeFrom }),
     });
     if (Option.isNone(answer)) return { kind: "failed" } satisfies HttpShellOutcome;
@@ -1143,9 +1148,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             }
           }
         }
-        const { omitIdleSubagents, omitOlderSettled } = identity ?? {
+        const { omitIdleSubagents, omitOlderSettled, omitIdleWorkflowSteps } = identity ?? {
           omitIdleSubagents: false,
           omitOlderSettled: false,
+          omitIdleWorkflowSteps: false,
         };
         // Rows the descriptor's flags or build loaded are not kept when the live config differs:
         // their origin then cannot resume, so the load below replaces them.
@@ -1183,6 +1189,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         const omission = {
           ...(omitIdleSubagents ? { omitIdleSubagents: true as const } : {}),
           ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
+          ...(omitIdleWorkflowSteps ? { omitIdleWorkflowSteps: true as const } : {}),
           compactShell: true as const,
           compactIds: true as const,
           acceptShellDeltas: true as const,

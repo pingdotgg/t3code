@@ -70,10 +70,10 @@ function threadFamilyRowsMissingFromShell(input: {
 }
 
 /**
- * Shells with `omitIdleSubagents` or `omitOlderSettled` leave rows to on-demand reads: a family is
- * every active thread sharing a `lineage.rootThreadId`, read once per shell generation; shelf pages
- * and search rows mount through `mountRows`. All merge behind shell rows, which win (deltas carry
- * every change), and are never persisted.
+ * Shells with `omitIdleSubagents`, `omitIdleWorkflowSteps` or `omitOlderSettled` leave rows to
+ * on-demand reads: a family is every active thread sharing a `lineage.rootThreadId`, read once per
+ * shell generation; shelf pages and search rows mount through `mountRows`. All merge behind shell
+ * rows, which win (deltas carry every change), and are never persisted.
  */
 export function createThreadFamilyAtoms<R, ER, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
