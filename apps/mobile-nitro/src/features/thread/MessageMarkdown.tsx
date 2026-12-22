@@ -788,6 +788,7 @@ interface InlineAssetEntry {
   readonly href: string;
   readonly resource: AssetResource;
   readonly srcFragment: string;
+  readonly waits?: boolean;
 }
 
 /**
@@ -809,7 +810,7 @@ function InlineResolvedMarkdown(props: {
   readonly onImagePress: (url: string) => void;
   readonly renderImage: (image: MarkdownImage, index: number) => React.ReactNode;
 }) {
-  const { onImagePress } = props;
+  const { inlineAssets, onImagePress, renderImage } = props;
   const [signedByHref, setSignedByHref] = useState<ReadonlyMap<string, string>>(() => new Map());
   const onResolved = useCallback((href: string, signedUrl: string | null) => {
     setSignedByHref((prev) => {
@@ -830,10 +831,13 @@ function InlineResolvedMarkdown(props: {
     () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
     [props.text, signedByHref],
   );
+  // What waits for a tap in a chat needs its own URL again, also where it stands by itself.
+  const ownUrl = (url: string) =>
+    inlineAssets.find((entry) => entry.waits && signedByHref.get(entry.href) === url)?.href ?? url;
 
   return (
     <>
-      {props.inlineAssets.map((entry) => (
+      {inlineAssets.map((entry) => (
         <InlineImageAssetResolver
           key={entry.href}
           environmentId={props.environmentId}
@@ -853,11 +857,8 @@ function InlineResolvedMarkdown(props: {
         linksJson={props.linksJson}
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
-        // The native view knows an image by its signed URL.
-        onImagePress={(url) =>
-          onImagePress([...signedByHref].find(([, signed]) => signed === url)?.[0] ?? url)
-        }
-        renderImage={props.renderImage}
+        onImagePress={(url) => onImagePress(ownUrl(url))}
+        renderImage={(image, index) => renderImage({ ...image, url: ownUrl(image.url) }, index)}
       />
     </>
   );
@@ -1009,6 +1010,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
               href,
               resource: resolved.forgeResource,
               srcFragment: "",
+              waits: resolved.tapResource !== undefined,
             });
           }
           if (resolved.kind === "environment-image" || resolved.kind === "direct-image") {
