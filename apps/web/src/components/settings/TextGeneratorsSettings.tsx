@@ -9,6 +9,7 @@ import {
   type TextGeneratorUpdate,
 } from "@t3tools/contracts";
 import { pickModelSelection } from "@t3tools/shared/model";
+import { foldSearchText } from "@t3tools/shared/path";
 import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -682,11 +683,11 @@ function TextGeneratorModelList({
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   const shown = needle
     ? models.filter(
         (model) =>
-          model.id.toLowerCase().includes(needle) || model.name.toLowerCase().includes(needle),
+          foldSearchText(model.id).includes(needle) || foldSearchText(model.name).includes(needle),
       )
     : models;
   return (
