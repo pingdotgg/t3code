@@ -383,7 +383,7 @@ describe("providerMaintenanceRunner", () => {
         Ref.getAndUpdate(eligibilityReads, (reads) => reads + 1),
         Ref.get(busyFromRead),
       ]).pipe(Effect.map(([busy, read, busyFrom]) => busy || read >= busyFrom));
-      const sweep = ProviderAutoUpdate.sweep(machineBusy, new Map()).pipe(
+      const sweep = ProviderAutoUpdate.sweep(machineBusy).pipe(
         Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
       );
@@ -487,6 +487,46 @@ describe("providerMaintenanceRunner", () => {
           layerMockSpawner((command) => {
             installed.push(command);
             return { exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)) };
+          }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("a release's one-day wait survives a server restart", () => {
+    const installed: string[] = [];
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry({
+        ...baseNativeCliProvider,
+        versionAdvisory: createProviderVersionAdvisory({
+          driver: NATIVE_CLI_DRIVER,
+          currentVersion: baseNativeCliProvider.version,
+          latestVersion: "1.0.0",
+          maintenanceCapabilities: lifecycleFor(NATIVE_CLI_DRIVER),
+        }),
+      });
+      const runner = yield* makeTestRunner(registry);
+      // A sweep keeps nothing in memory, so each one stands for a newly started server's first.
+      const firstSweepAfterStart = ProviderAutoUpdate.sweep(Effect.succeed(false)).pipe(
+        Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
+        Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
+      );
+      yield* firstSweepAfterStart;
+      assert.deepStrictEqual(installed, []);
+      yield* TestClock.adjust("1 day");
+      yield* firstSweepAfterStart;
+      assert.deepStrictEqual(installed, ["native-agent"]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          Settings.ServerSettingsService.layerTest({ autoUpdateProviders: true }),
+          ProviderInstallationGate.layer,
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner((command) => {
+            installed.push(command);
+            return { stdout: "updated" };
           }),
         ),
       ),

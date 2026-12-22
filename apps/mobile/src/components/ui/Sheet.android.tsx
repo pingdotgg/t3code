@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import { FormSheet } from "react-native-screens";
@@ -13,33 +14,43 @@ export type { SheetProps } from "./Sheet.types";
 
 export function Sheet(props: SheetProps) {
   const containerStyle = useResolveClassNames("bg-header");
+  const gt = useGT();
   const [isOpen, setIsOpen] = useState(true);
   const open = isOpen && props.open !== false;
   const { height } = useWindowDimensions();
-  const appBar = (
+  const { confirm, page } = props;
+  const close = props.dismissDisabled ? undefined : () => setIsOpen(false);
+  const appBar = page ? (
+    <AppBar sheet title={page.title} onBack={page.onBack} hideBottomBorder />
+  ) : (
     <AppBar
       sheet
       title={props.title}
-      onBack={props.dismissDisabled || props.closeLabel ? undefined : () => setIsOpen(false)}
-      trailing={
-        props.closeLabel ? (
-          <Button
-            label={props.closeLabel}
-            tone="text"
-            disabled={props.dismissDisabled}
-            onPress={() => setIsOpen(false)}
-          />
-        ) : undefined
-      }
       hideBottomBorder
+      {...(confirm
+        ? { confirm, onClose: close, closeAccessibilityLabel: gt`Cancel` }
+        : props.closeLabel
+          ? {
+              trailing: (
+                <Button
+                  label={props.closeLabel}
+                  tone="text"
+                  disabled={props.dismissDisabled}
+                  onPress={() => setIsOpen(false)}
+                />
+              ),
+            }
+          : { onBack: close })}
     />
   );
   return (
     <FormSheet
       isOpen={open}
-      detents={props.fitToContents ? "fitToContents" : [0.5, 0.9]}
+      detents={props.fitToContents ? "fitToContents" : props.fullHeight ? [0.9] : [0.5, 0.9]}
       prefersGrabberVisible={false}
-      preventNativeDismiss={props.dismissDisabled}
+      // Back and a swipe leave the pushed page first.
+      preventNativeDismiss={props.dismissDisabled || page !== undefined}
+      onNativeDismissPrevented={page?.onBack}
       nativeContainerStyle={containerStyle}
       onDidAppear={props.onDidAppear}
       onDismiss={props.onClose}
@@ -64,8 +75,14 @@ export function Sheet(props: SheetProps) {
             // Android FormSheet does not bound flex children.
             <View collapsable={false} className="absolute inset-0 bg-header">
               {appBar}
-              <ScreenContent>
-                <SheetOpenContext value={open}>{props.children}</SheetOpenContext>
+              <ScreenContent avoidsKeyboard={confirm !== undefined}>
+                <SheetOpenContext value={open}>
+                  {/* Stays mounted under a page, so the form keeps its scroll position. */}
+                  <View collapsable={false} className={page ? "hidden" : "flex-1"}>
+                    {props.children}
+                  </View>
+                  {page?.children}
+                </SheetOpenContext>
               </ScreenContent>
               <SheetGrabber />
             </View>

@@ -19,6 +19,7 @@ import {
   pullRequestHostAnswer,
   type PullRequestPendingEdit,
 } from "@t3tools/client-runtime/state/pull-requests";
+import { isAwaitingAnswer } from "@t3tools/client-runtime/state/runtime";
 
 export { newestPullRequestSummary };
 import {
@@ -236,6 +237,11 @@ const observedMetadataAtom = Atom.family((key: string) =>
   Atom.make((get) => get(pullRequestObservationsAtom(key)).metadata?.summary),
 );
 
+const observedMergeabilityRows = new WeakMap<
+  PullRequestListEntry,
+  WeakMap<PullRequestSummary, PullRequestListEntry>
+>();
+
 // A detail read can settle a conflict while the page still holds an older list or continuation.
 export function withObservedMergeability<Entry extends PullRequestListEntry>(
   get: <A>(atom: Atom.Atom<A>) => A,
@@ -247,9 +253,21 @@ export function withObservedMergeability<Entry extends PullRequestListEntry>(
     ? entry
     : pullRequestObservationReference(entry, projectRepositoryIdentity(get, environmentId, entry));
   const summary = get(observedMetadataAtom(pullRequestSummaryKey(environmentId, reference)));
-  return summary?.mergeability === undefined || !acceptsObservedMergeability(entry, summary)
-    ? entry
-    : { ...entry, mergeability: summary.mergeability };
+  if (summary?.mergeability === undefined || !acceptsObservedMergeability(entry, summary)) {
+    return entry;
+  }
+  // The same row for the same observation, so list readers can compare rows by identity.
+  let bySummary = observedMergeabilityRows.get(entry);
+  if (bySummary === undefined) {
+    bySummary = new WeakMap();
+    observedMergeabilityRows.set(entry, bySummary);
+  }
+  let row = bySummary.get(summary) as Entry | undefined;
+  if (row === undefined) {
+    row = { ...entry, mergeability: summary.mergeability };
+    bySummary.set(summary, row);
+  }
+  return row;
 }
 
 export function observePullRequestChecks(
@@ -937,6 +955,8 @@ interface MergedEnvironmentQueryView<Input, A> {
   /** Targets whose latest read failed, even when an earlier answer is still shown. */
   readonly failed: ReadonlyArray<EnvironmentQueryTarget<Input>>;
   readonly isPending: boolean;
+  /** A target is reading and has not failed; a retry after a failure is pending but not this. */
+  readonly awaitingFirstAnswer: boolean;
 }
 
 const failedListObservedAt = new WeakMap<object, number>();
@@ -978,9 +998,11 @@ function createMergedEnvironmentQuery<Input, A>(
       const failed: Array<EnvironmentQueryTarget<Input>> = [];
       let error: MergedEnvironmentQueryView<Input, A>["error"] = null;
       let isPending = false;
+      let awaitingFirstAnswer = false;
       for (const target of targets) {
         const result = get(atomFor(target));
         isPending ||= result.waiting;
+        awaitingFirstAnswer ||= isAwaitingAnswer(result);
         if (result.waiting) pendingEnvironments.add(target.environmentId);
         if (result._tag === "Failure" && error === null) {
           error = {
@@ -1005,6 +1027,7 @@ function createMergedEnvironmentQuery<Input, A>(
         error,
         failed,
         isPending,
+        awaitingFirstAnswer,
         // Another batch can still find a readable checkout on this environment.
         observations: observations.filter(
           ([environmentId]) => !pendingEnvironments.has(environmentId),
@@ -1018,6 +1041,7 @@ function createMergedEnvironmentQuery<Input, A>(
     error: null,
     failed: [],
     isPending: false,
+    awaitingFirstAnswer: false,
   }).pipe(Atom.withLabel(`${label}:empty`));
   return function useMergedQuery(targets: ReadonlyArray<EnvironmentQueryTarget<Input>>) {
     const key = JSON.stringify(targets);
@@ -1105,6 +1129,7 @@ export interface MergedPullRequestListView {
   readonly error: EnvironmentQueryError | null;
   readonly failed: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>;
   readonly isPending: boolean;
+  readonly awaitingFirstAnswer: boolean;
   readonly observations: ReadonlyArray<readonly [EnvironmentId, PullRequestListResult, number]>;
   readonly refresh: (targets?: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>) => void;
   readonly retry: () => void;
@@ -1122,6 +1147,7 @@ export function usePullRequestList(
     error: query.error,
     failed: query.failed,
     isPending: query.isPending,
+    awaitingFirstAnswer: query.awaitingFirstAnswer,
     observations: query.observations,
     refresh: query.refresh,
     retry: query.retry,
@@ -1138,6 +1164,7 @@ export function usePullRequestHostList(
     error: query.error,
     failed: query.failed,
     isPending: query.isPending,
+    awaitingFirstAnswer: query.awaitingFirstAnswer,
     observations: query.observations,
     refresh: query.refresh,
     retry: query.retry,
