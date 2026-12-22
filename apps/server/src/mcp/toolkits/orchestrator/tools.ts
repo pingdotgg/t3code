@@ -77,10 +77,18 @@ const threadMetadataDependencies = [
   ThreadMetadataMcpService.ThreadMetadataMcpService,
 ];
 
+// `projectId` is only read when a linked environment forwards a call without a calling thread.
+const OrchestratorCapabilitiesToolParameters = Schema.Struct({
+  ...OrchestratorMcpCapabilitiesInput.fields,
+  projectId: OrchestratorMcpCapabilitiesInput.fields.projectId.annotateKey({
+    hideFromAdvertisedSchema: true,
+  }),
+});
+
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
     "List providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works.",
-  parameters: OrchestratorMcpCapabilitiesInput,
+  parameters: OrchestratorCapabilitiesToolParameters,
   success: OrchestratorMcpCapabilitiesResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",

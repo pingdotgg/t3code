@@ -1661,6 +1661,7 @@ it.effect("a listing narrowed to some projects is its own cache entry", () =>
 it.effect("a finished turn leaves another project's cached listing in place", () =>
   Effect.gen(function* () {
     const reads: string[] = [];
+    let forgotten = 0;
     const service = yield* makeService({
       projects: [
         project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
@@ -1672,6 +1673,7 @@ it.effect("a finished turn leaves another project's cached listing in place", ()
             reads.push(repository);
             return Effect.succeed({ items: [], truncated: false, continues: false });
           },
+          forgetListedChangeRequests: Effect.sync(() => void forgotten++),
         }),
       ],
     });
@@ -1689,6 +1691,11 @@ it.effect("a finished turn leaves another project's cached listing in place", ()
     yield* service.refreshAfterTurn("p2" as ProjectId, { pushed: true });
     yield* service.list(everyListing);
     assert.deepStrictEqual(reads.toSorted(), ["acme/api", "acme/web"]);
+
+    // Only somebody who refreshes makes the provider ask for rows again that did not move.
+    assert.strictEqual(forgotten, 0);
+    yield* service.invalidate({});
+    assert.strictEqual(forgotten, 1);
   }),
 );
 
@@ -2308,6 +2315,68 @@ it.effect("preserves check observation time on cache hits and advances it on ref
     yield* TestClock.adjust("15 seconds");
     expect(yield* service.checks(reference)).toMatchObject({ observedAt: 17_000 });
     expect(reads).toBe(2);
+  }),
+);
+
+it.effect("takes the checks of a detail read that runs, unless it fails or is too old", () =>
+  Effect.gen(function* () {
+    let checksReads = 0;
+    let failing = false;
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const check = { name: "Test", status: "success" as const, description: null, url: null };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sleep("1 second").pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  failing
+                    ? Effect.fail(requestFailed)
+                    : Effect.succeed({ ...hostedChangeRequest("Body"), checks: [check] }),
+                ),
+              ),
+            ),
+          getChangeRequestChecks: () =>
+            Effect.sync(() => {
+              checksReads += 1;
+              return { state: "open" as const, checks: [] };
+            }),
+        }),
+      ],
+    });
+    const startDetail = Effect.gen(function* () {
+      yield* Effect.forkChild(Effect.exit(service.detail({ ...reference, allowStale: false })));
+      yield* TestClock.adjust("500 millis");
+    });
+    const checksMeanwhile = Effect.gen(function* () {
+      yield* startDetail;
+      const checks = yield* Effect.forkChild(service.checks(reference));
+      yield* TestClock.adjust("500 millis");
+      return yield* Fiber.join(checks);
+    });
+
+    // They are from 0 s, when the detail read started, so a newer answer still wins over them.
+    expect(yield* checksMeanwhile).toMatchObject({ checks: [check], observedAt: 0 });
+    // Asked for at 0.5 s, they last until 15.5 s, like checks that were read then.
+    yield* TestClock.adjust("14400 millis");
+    yield* service.checks(reference);
+    expect(checksReads).toBe(0);
+    yield* TestClock.adjust("200 millis");
+    yield* service.checks(reference);
+    expect(checksReads).toBe(1);
+
+    yield* service.invalidate({ reference });
+    failing = true;
+    expect(yield* checksMeanwhile).toMatchObject({ checks: [] });
+    expect(checksReads).toBe(2);
+
+    yield* service.invalidate({ reference });
+    yield* startDetail;
+    yield* service.invalidate({ reference });
+    yield* service.checks(reference);
+    expect(checksReads).toBe(3);
   }),
 );
 

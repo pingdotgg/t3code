@@ -1294,28 +1294,29 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         const register = Effect.fn("register")(function* (suffix: string, owned: boolean) {
           const added: Array<string> = [];
           yield* setUserTools(ThreadId.make(`thread-opencode-${suffix}`), {
-            servers: [
-              {
-                name: "reports",
-                transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
-              },
-            ],
+            servers: ["hangs", "reports"].map((name) => ({
+              name,
+              transport: { type: "stdio" as const, command: `${name}-mcp`, args: [], env: [] },
+            })),
           });
-          yield* openHarness({
+          const opened = yield* openHarness({
             suffix,
             ...(owned ? { exitCode: Effect.never } : {}),
             sdk: {
               mcp: {
-                add: async ({ name }: { name: string }) => (
-                  added.push(name),
-                  ok({ [name]: { status: "connected" } })
-                ),
+                add: async ({ name }: { name: string }) => {
+                  added.push(name);
+                  if (name === "hangs") await new Promise<never>(() => {});
+                  return ok({ [name]: { status: "connected" } });
+                },
               },
             },
-          });
+          }).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("10 seconds");
+          yield* Fiber.join(opened);
           return added;
         });
-        assert.deepEqual(yield* register("mcp-owned", true), ["t3-code", "reports"]);
+        assert.deepEqual(yield* register("mcp-owned", true), ["t3-code", "hangs", "reports"]);
         assert.deepEqual(yield* register("mcp-ext", false), []);
 
         const enabled = yield* Ref.make(true);

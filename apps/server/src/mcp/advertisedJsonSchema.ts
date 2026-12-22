@@ -7,6 +7,8 @@ declare module "effect/Schema" {
     interface Annotations {
       /** On an optional tool parameter: `null` means something other than omitting it, so advertise it. */
       readonly advertiseNull?: boolean | undefined;
+      /** Omit an internal/peer-only optional parameter from the advertised tool schema while still decoding it. */
+      readonly hideFromAdvertisedSchema?: boolean | undefined;
     }
   }
 }
@@ -105,6 +107,7 @@ const compact = (
   schema: Json,
   optional: boolean,
   keepsNull: ReadonlySet<string> = new Set(),
+  hidden: ReadonlySet<string> = new Set(),
 ): Json => {
   if (Array.isArray(schema)) return schema.map((item) => compact(item, false));
   if (!Predicate.isObject(schema)) return schema;
@@ -117,10 +120,12 @@ const compact = (
     result[key] =
       key === "properties" && Predicate.isObject(value)
         ? Object.fromEntries(
-            Object.entries(value).map(([name, property]) => [
-              name,
-              compact(property, !required.has(name) && !keepsNull.has(name)),
-            ]),
+            Object.entries(value)
+              .filter(([name]) => !hidden.has(name))
+              .map(([name, property]) => [
+                name,
+                compact(property, !required.has(name) && !keepsNull.has(name)),
+              ]),
           )
         : compact(value, false);
   }
@@ -149,14 +154,18 @@ const compact = (
  */
 export const advertisedJsonSchema = (tool: Tool.Any) => {
   const parameters = tool.parametersSchema.ast;
+  const signatures = SchemaAST.isObjects(parameters) ? parameters.propertySignatures : [];
   const keepsNull = new Set(
-    SchemaAST.isObjects(parameters)
-      ? parameters.propertySignatures
-          .filter((property) => property.type.context?.annotations?.advertiseNull === true)
-          .map((property) => String(property.name))
-      : [],
+    signatures
+      .filter((property) => property.type.context?.annotations?.advertiseNull === true)
+      .map((property) => String(property.name)),
   );
-  return compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
+  const hidden = new Set(
+    signatures
+      .filter((property) => property.type.context?.annotations?.hideFromAdvertisedSchema === true)
+      .map((property) => String(property.name)),
+  );
+  return compact(Tool.getJsonSchema(tool), false, keepsNull, hidden) as ReturnType<
     typeof Tool.getJsonSchema
   >;
 };
