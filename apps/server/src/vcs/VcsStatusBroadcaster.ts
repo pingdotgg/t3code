@@ -1327,12 +1327,14 @@ export const make = Effect.gen(function* () {
   // are read again when their merge base is no longer the current one.
   const refreshMovedBaseTotals = Effect.fn("VcsStatusBroadcaster.refreshMovedBaseTotals")(
     function* (cwd: string) {
-      const local = (yield* getCachedStatus(cwd))?.local?.value;
-      if (!local?.branchChanges) return;
-      const base = yield* workflow.readMergeBase(cwd, local.refName);
+      const cached = (yield* getCachedStatus(cwd))?.local;
+      if (!cached?.includesBranchChanges) return;
+      const { value: local } = cached;
+      // Requested totals are missing when their comparison failed, which a moved base can fix.
+      const base = local.branchChanges ? yield* workflow.readMergeBase(cwd, local.refName) : null;
       if (
         base === null ||
-        base.baseRef !== local.branchChanges.baseRef ||
+        base.baseRef !== local.branchChanges?.baseRef ||
         base.mergeBase !== GitManager.localStatusReads.get(local)?.mergeBase
       ) {
         yield* refreshLocalStatusCore(cwd);

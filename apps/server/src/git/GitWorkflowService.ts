@@ -410,8 +410,6 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       if (!(yield* detectGitRepositoryForStatus("GitWorkflowService.currentBranch", cwd))) {
         return null;
       }
-      const branch = yield* git.readCurrentBranchFromMetadata(cwd);
-      if (branch !== undefined) return branch;
       const result = yield* git.execute({
         operation: "GitWorkflowService.currentBranch",
         cwd,

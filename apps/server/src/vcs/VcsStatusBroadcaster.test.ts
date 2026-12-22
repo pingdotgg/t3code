@@ -1850,6 +1850,22 @@ describe("VcsStatusBroadcaster", () => {
           { _tag: "localUpdated", local: rebased },
         ]);
 
+        // A comparison that failed before the lookup can succeed after it.
+        const uncompared = withInsertions(1, "feature");
+        const compared = withTotals(2);
+        state.currentLocalStatus = uncompared;
+        state.beforeRemoteStatus = Effect.sync(() => {
+          state.currentLocalStatus = compared;
+          state.beforeRemoteStatus = Effect.void;
+        });
+        yield* Queue.offer(events, indexWritten);
+        const recovered = [...(yield* next)];
+        while (recovered.length < 2) recovered.push(...(yield* next));
+        assert.deepStrictEqual(recovered, [
+          { _tag: "localUpdated", local: uncompared },
+          { _tag: "localUpdated", local: compared },
+        ]);
+
         const reads = state.localStatusCalls;
         state.currentLocalStatus = withTotals(3);
         state.currentRemoteStatus = remoteStatusWithPr;

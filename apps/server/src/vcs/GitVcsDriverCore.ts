@@ -12129,19 +12129,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       },
       Effect.orElseSucceed(() => null),
     ),
-    // Only a layout already in the cache: reading one would cost the process this saves.
-    readCurrentBranchFromMetadata: Effect.fnUntraced(
-      function* (cwd) {
-        const repository = yield* Cache.getOption(
-          repositoryPathsCache,
-          normalizeRepositoryPathsCacheKey(cwd),
-        );
-        return Option.isSome(repository) && repository.value !== null
-          ? yield* readCurrentBranchFromMetadata(cwd, repository.value)
-          : undefined;
-      },
-      Effect.orElseSucceed(() => undefined),
-    ),
     readCurrentBranch: Effect.fnUntraced(function* (cwd) {
       return yield* readCurrentBranch("GitVcsDriver.readCurrentBranch", cwd);
     }),

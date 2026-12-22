@@ -452,8 +452,6 @@ export class GitVcsDriver extends Context.Service<
     readonly status: (input: VcsStatusInput) => Effect.Effect<VcsStatusResult, GitCommandError>;
     readonly readNonDefaultBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
     readonly readCurrentBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
-    /** The checked-out branch without starting Git, or undefined when only Git can tell. */
-    readonly readCurrentBranchFromMetadata: (cwd: string) => Effect.Effect<string | undefined>;
     /** What Changes totals compare with now; null when it cannot be read. */
     readonly readMergeBase: (
       cwd: string,
