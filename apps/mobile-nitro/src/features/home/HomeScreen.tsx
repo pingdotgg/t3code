@@ -174,7 +174,7 @@ import {
   threadJumpIndex,
   useHardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands.ts";
-import { PendingTaskRow } from "./PendingTaskRow.tsx";
+import { openPendingTask, PendingTaskRow } from "./PendingTaskRow.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
 import {
   HomeEmptyState,
@@ -225,6 +225,7 @@ type Rows = {
     readonly machine: EnvironmentMachineKind | undefined;
     readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
     readonly sidebarPane: boolean;
+    readonly jumpHint: string | undefined;
   };
   projectFolder: {
     readonly scope: HomeProjectScope;
@@ -278,6 +279,7 @@ const chatRenderers: ListRenderers<Rows> = {
       machine={item.data.machine}
       projectIconFallbacks={item.data.projectIconFallbacks}
       sidebarPane={item.data.sidebarPane}
+      jumpHint={item.data.jumpHint}
     />
   ),
   projectFolder: ({ item }) => {
@@ -404,6 +406,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   threadSlim: sameThreadRow,
   pending: (left, right) =>
     left.data.task === right.data.task &&
+    left.data.jumpHint === right.data.jumpHint &&
     left.data.showDivider === right.data.showDivider &&
     left.data.environmentLabel === right.data.environmentLabel &&
     left.data.machine === right.data.machine &&
@@ -1027,7 +1030,7 @@ function ChatsContent() {
     ],
   );
   const jumpRows = useMemo(
-    () => items.filter((entry): entry is ThreadListThreadRow => entry.type === "list-thread"),
+    () => items.filter((entry) => entry.type === "list-thread" || entry.type === "list-pending"),
     [items],
   );
   const jumpHintsVisible = useSyncExternalStore(
@@ -1481,6 +1484,7 @@ function ChatsContent() {
             projectIconFallbacks: projectIconFallbacksByKey.get(
               `${environmentId}:${entry.pendingTask.projectId}`,
             ),
+            jumpHint: jumpHintByKey?.get(entry.key),
           },
         });
       } else if (entry.type === "list-project-folder") {
@@ -1647,6 +1651,14 @@ function ChatsContent() {
     const entry = jumpRows.find((row) => row.key === key);
     if (entry === undefined) return false;
     if (selectionMode) cancelSelection();
+    if (entry.type === "list-pending") {
+      const { pendingTask } = entry;
+      void openPendingTask(
+        pendingTask,
+        environmentCount > 1 ? (labelByEnvironmentId.get(pendingTask.environmentId) ?? null) : null,
+      );
+      return true;
+    }
     rememberActiveThreadSearch();
     openAppLink({
       kind: "thread",

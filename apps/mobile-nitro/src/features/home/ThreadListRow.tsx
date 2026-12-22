@@ -1878,6 +1878,7 @@ function ThreadListRowView(props: ThreadRowData) {
       !sidebarPane ? (
         <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
       ) : null}
+      {props.jumpHint ? <ThreadJumpHintBadge label={props.jumpHint} /> : null}
     </>
   );
   if (selectionMode) {
@@ -1900,7 +1901,6 @@ function ThreadListRowView(props: ThreadRowData) {
   const row = (
     <Pressable onPress={openThread} style={background}>
       {rowContent}
-      {props.jumpHint ? <ThreadJumpHintBadge label={props.jumpHint} /> : null}
     </Pressable>
   );
 
