@@ -62,6 +62,52 @@ const DAEMON_READY_TIMEOUT_MS = 30_000;
 const DAEMON_POLL_MS = 100;
 const HUB_RESTART_STABLE_UPTIME_MS = 60_000;
 const HUB_RESTART_MAX_DELAY_MS = 30_000;
+const IOS_FIRST_LAUNCH_CACHE_TTL_MS = 10_000;
+const POSIX_LSTART_PATTERN =
+  /^[A-Za-z]{3} ([A-Za-z]{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+const POSIX_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+const parsePosixLstart = (value: string): string | null => {
+  const match = POSIX_LSTART_PATTERN.exec(value.trim());
+  if (!match) return null;
+  const month = POSIX_MONTHS.indexOf(match[1] as (typeof POSIX_MONTHS)[number]);
+  if (month < 0) return null;
+  const [day, hour, minute, second, year] = match.slice(2).map(Number);
+  if (
+    day === undefined ||
+    hour === undefined ||
+    minute === undefined ||
+    second === undefined ||
+    year === undefined
+  ) {
+    return null;
+  }
+  return `posix:${Date.UTC(year, month, day, hour, minute, second)}`;
+};
+
+const parseLinuxProcStartTime = (bootId: string, stat: string): string | null => {
+  const trimmedBootId = bootId.trim();
+  const endOfComm = stat.lastIndexOf(")");
+  if (!trimmedBootId || endOfComm < 0) return null;
+  const ticks = stat
+    .slice(endOfComm + 1)
+    .trim()
+    .split(/\s+/)[19];
+  return ticks && /^\d+$/.test(ticks) ? `linux:${trimmedBootId}:${ticks}` : null;
+};
 
 // Persist hub state so restarts without finalizers can clean up orphaned loopback listeners.
 const HubStateFile = Schema.Struct({
@@ -117,17 +163,31 @@ const isSpawnNotFound = (error: ProcessRunner.ProcessRunError) =>
   error.cause instanceof PlatformError.PlatformError &&
   error.cause.reason._tag === "NotFound";
 
-const platformReason = Effect.fn("LocalDeviceHost.platformReason")(function* (
-  platform: DevicePlatform,
-): Effect.fn.Return<
-  string | null,
-  never,
-  FileSystem.FileSystem | Path.Path | ProcessRunner.ProcessRunner
-> {
-  const hostPlatform = yield* HostProcess.Platform;
-  if (platform === "ios") {
-    if (hostPlatform !== "darwin") return "iOS Simulators need macOS with Xcode.";
-    if (!(yield* isCommandAvailable("xcrun"))) return "Xcode command line tools were not found.";
+type XcodeFirstLaunchProbe =
+  | { readonly available: true; readonly reason: null; readonly indeterminate: false }
+  | { readonly available: false; readonly reason: string; readonly indeterminate: boolean };
+
+const probeXcodeFirstLaunch = Effect.fn("LocalDeviceHost.probeXcodeFirstLaunch")(
+  function* (): Effect.fn.Return<
+    XcodeFirstLaunchProbe,
+    never,
+    FileSystem.FileSystem | Path.Path | ProcessRunner.ProcessRunner
+  > {
+    const hostPlatform = yield* HostProcess.Platform;
+    if (hostPlatform !== "darwin") {
+      return {
+        available: false,
+        reason: "iOS Simulators need macOS with Xcode.",
+        indeterminate: false,
+      };
+    }
+    if (!(yield* isCommandAvailable("xcrun"))) {
+      return {
+        available: false,
+        reason: "Xcode command line tools were not found.",
+        indeterminate: false,
+      };
+    }
     const runner = yield* ProcessRunner.ProcessRunner;
     const environment = yield* HostProcess.Environment;
     // Check first-launch status before any simctl/agent-device call so macOS does not spawn
@@ -143,20 +203,56 @@ const platformReason = Effect.fn("LocalDeviceHost.platformReason")(function* (
       .pipe(Effect.result);
     if (firstLaunch._tag === "Failure") {
       return isSpawnNotFound(firstLaunch.failure)
-        ? "Xcode is required for iOS Simulators."
-        : "Could not check Xcode setup status. Open Xcode or run `sudo xcodebuild -runFirstLaunch`, then retry.";
+        ? {
+            available: false,
+            reason: "Xcode is required for iOS Simulators.",
+            indeterminate: false,
+          }
+        : {
+            available: false,
+            reason:
+              "Could not check Xcode setup status. Open Xcode or run `sudo xcodebuild -runFirstLaunch`, then retry.",
+            indeterminate: true,
+          };
     }
     if (firstLaunch.success.timedOut) {
-      return "Checking Xcode setup (`xcodebuild -checkFirstLaunchStatus`) timed out. Open Xcode or run `sudo xcodebuild -runFirstLaunch`, then retry.";
+      return {
+        available: false,
+        reason:
+          "Checking Xcode setup (`xcodebuild -checkFirstLaunchStatus`) timed out. Open Xcode or run `sudo xcodebuild -runFirstLaunch`, then retry.",
+        indeterminate: true,
+      };
     }
     if (firstLaunch.success.code !== 0) {
       const output = `${firstLaunch.success.stdout}\n${firstLaunch.success.stderr}`.toLowerCase();
       if (output.includes("requires xcode") || output.includes("command line tools")) {
-        return "Xcode is required for iOS Simulators. Install Xcode and select it with `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`.";
+        return {
+          available: false,
+          reason:
+            "Xcode is required for iOS Simulators. Install Xcode and select it with `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`.",
+          indeterminate: false,
+        };
       }
-      return "Xcode setup is unfinished. Run `sudo xcodebuild -runFirstLaunch` (or open Xcode) to complete it, then retry.";
+      return {
+        available: false,
+        reason:
+          "Xcode setup is unfinished. Run `sudo xcodebuild -runFirstLaunch` (or open Xcode) to complete it, then retry.",
+        indeterminate: false,
+      };
     }
-    return null;
+    return { available: true, reason: null, indeterminate: false };
+  },
+);
+
+const platformReason = Effect.fn("LocalDeviceHost.platformReason")(function* (
+  platform: DevicePlatform,
+): Effect.fn.Return<
+  string | null,
+  never,
+  FileSystem.FileSystem | Path.Path | ProcessRunner.ProcessRunner
+> {
+  if (platform === "ios") {
+    return (yield* probeXcodeFirstLaunch()).reason;
   }
   const sdk = yield* androidSdk;
   if (!sdk.root)
@@ -330,11 +426,36 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const startLock = yield* Semaphore.make(1);
   const runningRef = yield* Ref.make<RunningHost | null>(null);
   const restartDelayRef = yield* Ref.make(0);
+  const iosProbeCacheRef = yield* Ref.make<{
+    readonly checkedAtMillis: number;
+    readonly probe: XcodeFirstLaunchProbe;
+  } | null>(null);
   const hostId = LOCAL_DEVICE_HOST_ID;
+
+  const cachedIosProbe = Effect.fn("LocalDeviceHost.cachedIosProbe")(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const cached = yield* Ref.get(iosProbeCacheRef);
+    if (cached && now - cached.checkedAtMillis < IOS_FIRST_LAUNCH_CACHE_TTL_MS) {
+      return cached.probe;
+    }
+    const probe = yield* probeXcodeFirstLaunch().pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ProcessRunner.ProcessRunner, runner),
+    );
+    yield* Ref.set(iosProbeCacheRef, { checkedAtMillis: now, probe });
+    return probe;
+  });
 
   const platformAvailability = Effect.fn("LocalDeviceHost.platformAvailability")(function* (
     platform: DevicePlatform,
   ): Effect.fn.Return<DevicePlatformAvailability> {
+    if (platform === "ios") {
+      const probe = yield* cachedIosProbe();
+      return probe.available
+        ? { platform, available: true }
+        : { platform, available: false, reason: probe.reason };
+    }
     const reason = yield* platformReason(platform).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
@@ -821,15 +942,40 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     const recordedStartTime = Option.isSome(recorded)
       ? recorded.value.processStartTime?.trim()
       : undefined;
+    const readDaemonStartTime = Effect.fn("LocalDeviceHost.readDaemonStartTime")(function* (
+      pid: number,
+    ) {
+      if (hostPlatform === "linux") {
+        const linuxToken = yield* Effect.all([
+          fs.readFileString("/proc/sys/kernel/random/boot_id"),
+          fs.readFileString(`/proc/${pid}/stat`),
+        ]).pipe(
+          Effect.map(([bootId, stat]) => parseLinuxProcStartTime(bootId, stat)),
+          Effect.orElseSucceed(() => null),
+        );
+        if (linuxToken !== null) return linuxToken;
+      }
+      return yield* runner
+        .run({
+          command: "ps",
+          args: ["-o", "lstart=", "-p", String(pid)],
+          env: { ...hostEnvironment, LC_ALL: "C", TZ: "UTC" },
+          timeout: Duration.seconds(5),
+          timeoutBehavior: "timedOutResult",
+        })
+        .pipe(
+          Effect.map((result) => {
+            const raw = result.stdout.trim();
+            if (!raw) return null;
+            return parsePosixLstart(raw) ?? raw;
+          }),
+          Effect.orElseSucceed(() => null),
+        );
+    });
     const daemonPid =
       hostPlatform !== "win32" && Option.isSome(recorded) && recorded.value.pid && recordedStartTime
         ? yield* Effect.all([
-            runner.run({
-              command: "ps",
-              args: ["-o", "lstart=", "-p", String(recorded.value.pid)],
-              timeout: Duration.seconds(5),
-              timeoutBehavior: "timedOutResult",
-            }),
+            readDaemonStartTime(recorded.value.pid),
             runner.run({
               command: "ps",
               args: ["-o", "pgid=,command=", "-p", String(recorded.value.pid)],
@@ -837,8 +983,8 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
               timeoutBehavior: "timedOutResult",
             }),
           ]).pipe(
-            Effect.map(([startResult, procResult]) => {
-              if (startResult.stdout.trim() !== recordedStartTime) return undefined;
+            Effect.map(([liveStartTime, procResult]) => {
+              if (liveStartTime !== recordedStartTime) return undefined;
               const match = /^\s*(\d+)\s+(.*)$/s.exec(procResult.stdout);
               if (!match) return undefined;
               const [, pgid, command] = match;
@@ -883,8 +1029,11 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     onPhase: (phase: "installing" | "starting", detail?: string) => Effect.Effect<void>,
   ): Effect.fn.Return<RunningHost, DeviceHost.DeviceHostError | NodeRuntimeUnavailableError> {
     const running = yield* Ref.get(runningRef);
+    const iosProbe = hostPlatform === "darwin" ? yield* cachedIosProbe() : null;
     const iosAvailable =
-      hostPlatform === "darwin" ? (yield* platformAvailability("ios")).available : false;
+      running && iosProbe?.indeterminate
+        ? running.hub.iosAvailable
+        : (iosProbe?.available ?? false);
     let env: NodeJS.ProcessEnv | undefined;
     // A dead hub's record stays until a replacement is published: the agent
     // daemon outlives the hub, and close needs its endpoint if the restart fails.
