@@ -25,6 +25,8 @@ import { useComposerHandleContext } from "~/composerHandleContext";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
+import { useStartNativeFileDrag } from "~/useNativeFileDrag";
+import { trackNativeMentionDrag } from "~/components/chat/composerMentionDrag";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
 import { readLocalApi } from "~/localApi";
@@ -343,6 +345,7 @@ export default function FileBrowserPanel({
   const dragMention = createFileTreeDragMentionController(
     hostFolder ? { mentionPath: hostEntryPath } : {},
   );
+  const startNativeDrag = useStartNativeFileDrag(environmentId);
   const { model } = useFileTree({
     composition: {
       contextMenu: {
@@ -667,7 +670,17 @@ export default function FileBrowserPanel({
         };
       }}
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
-      onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
+      onDragStartCapture={(event) => {
+        const drag = startNativeDrag && dragMention.resolveDrag(event.nativeEvent);
+        if (!drag) {
+          dragMention.handleDragStart(event.nativeEvent);
+          return;
+        }
+        trackNativeMentionDrag(drag.mention, view);
+        startNativeDrag(event, () =>
+          drag.paths.map((path) => joinHostPath(cwd, path.replace(/\/+$/, ""))),
+        );
+      }}
       onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
       onWheel={stopFollowingReveal}
       onPointerDown={stopFollowingReveal}

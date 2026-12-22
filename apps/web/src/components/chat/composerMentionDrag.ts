@@ -19,9 +19,43 @@ export function composerMentionFromTreePath(treePath: string): string | null {
   return serializeComposerFileLink(relativePath);
 }
 
+let nativeMention: string | null = null;
+
+/**
+ * A native drag of explorer rows carries only files, so its mention is kept here until the drag
+ * ends. No `dragend` follows such a drag; the first pointer event without a button marks the end.
+ */
+export function trackNativeMentionDrag(mention: string, view: Window): void {
+  nativeMention = mention;
+  const tracking = new AbortController();
+  const end = () => {
+    tracking.abort();
+    nativeMention = null;
+  };
+  const endWhenReleased = (event: PointerEvent) => {
+    if (event.buttons === 0) end();
+  };
+  for (const target of new Set([window, view])) {
+    const options = { capture: true, signal: tracking.signal };
+    target.addEventListener("pointermove", endWhenReleased, options);
+    target.addEventListener("pointerup", endWhenReleased, options);
+    target.addEventListener("blur", end, options);
+  }
+}
+
+const isNativeMentionDrag = (types: ReadonlyArray<string>): boolean =>
+  nativeMention !== null && types.includes("Files");
+
+/** Files dragged in from outside the app; rows from the file explorer are mentions instead. */
+export function dataTransferHasExternalFiles(types: ReadonlyArray<string>): boolean {
+  return types.includes("Files") && !isNativeMentionDrag(types);
+}
+
 export function dataTransferHasComposerMention(types: ReadonlyArray<string>): boolean {
   return (
-    types.includes(COMPOSER_MENTION_DRAG_TYPE) || types.includes(COMPOSER_PULL_REQUEST_DRAG_TYPE)
+    types.includes(COMPOSER_MENTION_DRAG_TYPE) ||
+    types.includes(COMPOSER_PULL_REQUEST_DRAG_TYPE) ||
+    isNativeMentionDrag(types)
   );
 }
 
@@ -75,8 +109,11 @@ export function makeComposerMentionDragHandlers(
       if (!claim(event)) {
         return;
       }
-      // Tree drags allow only "move"; other drop effects cancel delivery.
-      event.dataTransfer.dropEffect = "move";
+      // HTML tree drags allow only "move" and native ones on Windows only "copy"; any other drop
+      // effect cancels delivery.
+      event.dataTransfer.dropEffect = isNativeMentionDrag(event.dataTransfer.types)
+        ? "copy"
+        : "move";
       host.setDragActive(true);
     },
     onDrop(event) {
@@ -93,7 +130,9 @@ export function makeComposerMentionDragHandlers(
         }
         return;
       }
-      const mention = event.dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE);
+      const mention =
+        (isNativeMentionDrag(event.dataTransfer.types) ? nativeMention : null) ??
+        event.dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE);
       if (mention.length === 0) {
         return;
       }

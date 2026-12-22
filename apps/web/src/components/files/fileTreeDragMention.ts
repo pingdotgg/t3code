@@ -17,7 +17,14 @@ export interface FileTreeDragMentionHost {
   mentionPath?(treePath: string): string;
 }
 
+interface FileTreeDrag {
+  /** Tree paths of the dragged rows; folders end in a slash. */
+  readonly paths: ReadonlyArray<string>;
+  readonly mention: string;
+}
+
 export interface FileTreeDragMentionController {
+  resolveDrag(event: Pick<FileTreeDragStartEvent, "composedPath">): FileTreeDrag | null;
   isDragInProgress(): boolean;
   handleSelectionChange(selectedPaths: ReadonlyArray<string>): void;
   handleDragStart(event: FileTreeDragStartEvent): void;
@@ -37,40 +44,47 @@ export function createFileTreeDragMentionController(
 ): FileTreeDragMentionController {
   let selection: ReadonlyArray<string> = [];
   let draggedPaths: ReadonlyArray<string> = [];
+  const resolveDrag = (
+    event: Pick<FileTreeDragStartEvent, "composedPath">,
+  ): FileTreeDrag | null => {
+    // Require a tree-row origin; text/plain fallback would misclassify selected panel text as a mention.
+    let itemPath: string | null = null;
+    for (const node of event.composedPath()) {
+      itemPath = itemPathOf(node);
+      if (itemPath !== null) {
+        break;
+      }
+    }
+    if (itemPath === null) {
+      return null;
+    }
+    const paths = selection.includes(itemPath) ? selection : [itemPath];
+    const mentions = paths
+      .map((path) => {
+        const treePath = path.replace(/\/+$/, "");
+        return composerMentionFromTreePath(
+          treePath && host.mentionPath ? host.mentionPath(treePath) : path,
+        );
+      })
+      .filter((mention): mention is string => mention !== null);
+    return mentions.length === 0 ? null : { paths, mention: mentions.join(" ") };
+  };
   return {
     isDragInProgress: () => draggedPaths.length > 0,
     handleSelectionChange(selectedPaths) {
       selection = selectedPaths;
     },
+    resolveDrag,
     handleDragStart(event) {
       if (event.dataTransfer === null) {
         return;
       }
-      // Require a tree-row origin; text/plain fallback would misclassify selected panel text as a mention.
-      let itemPath: string | null = null;
-      for (const node of event.composedPath()) {
-        itemPath = itemPathOf(node);
-        if (itemPath !== null) {
-          break;
-        }
-      }
-      if (itemPath === null) {
+      const drag = resolveDrag(event);
+      if (drag === null) {
         return;
       }
-      const dragged = selection.includes(itemPath) ? selection : [itemPath];
-      const mentions = dragged
-        .map((path) => {
-          const treePath = path.replace(/\/+$/, "");
-          return composerMentionFromTreePath(
-            treePath && host.mentionPath ? host.mentionPath(treePath) : path,
-          );
-        })
-        .filter((mention): mention is string => mention !== null);
-      if (mentions.length === 0) {
-        return;
-      }
-      draggedPaths = dragged;
-      event.dataTransfer.setData(COMPOSER_MENTION_DRAG_TYPE, mentions.join(" "));
+      draggedPaths = drag.paths;
+      event.dataTransfer.setData(COMPOSER_MENTION_DRAG_TYPE, drag.mention);
     },
     handleDragEnd(deselect) {
       if (draggedPaths.length === 0) {

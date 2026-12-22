@@ -1,3 +1,5 @@
+import { dataTransferHasExternalFiles } from "./composerMentionDrag";
+
 interface WorkspaceFileDragEvent {
   readonly dataTransfer: {
     readonly types: ReadonlyArray<string>;
@@ -25,7 +27,7 @@ interface WorkspaceFileDropHost {
 }
 
 function isFileDrag(event: WorkspaceFileDragEvent): boolean {
-  return event.dataTransfer.types.includes("Files");
+  return dataTransferHasExternalFiles(event.dataTransfer.types);
 }
 
 function movedWithinDropTarget(event: WorkspaceFileDragEvent): boolean {

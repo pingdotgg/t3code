@@ -9,6 +9,7 @@ import { useState, type DragEvent, type ReactNode } from "react";
 
 import { useOpenLocalWorkspace } from "../../hooks/useOpenLocalWorkspace";
 import { randomUUID } from "../../lib/utils";
+import { dataTransferHasExternalFiles } from "../chat/composerMentionDrag";
 import { resolveLocalFilePath } from "../chat/folderDrop";
 import { splitTransferredFiles } from "../chat/workspaceFileDrop";
 import { setFileDragActive } from "../Sidebar.logic";
@@ -21,7 +22,8 @@ const isActivationPlatform = Schema.is(DesktopAppActivationPlatform);
 // even though they sit outside it on screen, so only count drags over the sidebar.
 function isFileDrag(event: DragEvent) {
   return (
-    event.dataTransfer.types.includes("Files") && event.currentTarget.contains(event.target as Node)
+    dataTransferHasExternalFiles(event.dataTransfer.types) &&
+    event.currentTarget.contains(event.target as Node)
   );
 }
 

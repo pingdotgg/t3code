@@ -2,7 +2,11 @@ import { EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
+import {
+  COMPOSER_MENTION_DRAG_TYPE,
+  makeComposerMentionDragHandlers,
+} from "~/components/chat/composerMentionDrag";
+import { makeWorkspaceFileDropHandlers } from "~/components/chat/workspaceFileDrop";
 import { isMacPlatform } from "~/lib/utils";
 import { render } from "../../../test/render";
 import FileBrowserPanel from "./FileBrowserPanel";
@@ -57,6 +61,8 @@ vi.mock("~/localApi", async (importOriginal) => {
         : ({ contextMenu: { show: async () => contextMenuChoice.value } } as never),
   };
 });
+const nativeDragStart = vi.hoisted(() => ({ value: null as ReturnType<typeof vi.fn> | null }));
+vi.mock("~/useNativeFileDrag", () => ({ useStartNativeFileDrag: () => nativeDragStart.value }));
 vi.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: () => {} }));
 
 function findTreeRow(path: string): HTMLElement | null {
@@ -131,6 +137,73 @@ describe("FileBrowserPanel", () => {
     // The selection stays put, so reopening the selected file must not depend on a selection change.
     row.click();
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(2));
+  });
+
+  it("dragging a row on the desktop app drags the file, and the composer still gets a mention", async () => {
+    const startDrag = vi.fn((event: React.DragEvent, _paths: () => readonly string[]) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    nativeDragStart.value = startDrag;
+    using _native = { [Symbol.dispose]: () => (nativeDragStart.value = null) };
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+    findTreeRow("README.md")!.dispatchEvent(
+      new DragEvent("dragstart", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        dataTransfer: new DataTransfer(),
+      }),
+    );
+    expect(startDrag.mock.calls[0]?.[1]()).toEqual(["/repo/README.md"]);
+
+    const insertMentionAtEnd = vi.fn(() => true);
+    const composer = makeComposerMentionDragHandlers({
+      insertMentionAtEnd,
+      insertPullRequestAtEnd: () => true,
+      setDragActive: () => {},
+      onInsertRejected: () => {},
+    });
+    const addFiles = vi.fn();
+    const chat = makeWorkspaceFileDropHandlers({
+      setDragActive: () => {},
+      addFiles,
+      addFolders: () => {},
+    });
+    const dropFile = () => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["readme"], "README.md"));
+      const event = {
+        dataTransfer,
+        nativeEvent: { stopPropagation: () => {} },
+        relatedTarget: null,
+        currentTarget: document.body,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      };
+      composer.onDrop(event);
+      chat.onDrop(event);
+    };
+    dropFile();
+    expect(insertMentionAtEnd).toHaveBeenCalledExactlyOnceWith("[README.md](README.md) ");
+    expect(addFiles).not.toHaveBeenCalled();
+
+    // The drag is over once the pointer moves without a button; the next files come from outside.
+    window.dispatchEvent(new PointerEvent("pointermove", { buttons: 0 }));
+    dropFile();
+    expect(insertMentionAtEnd).toHaveBeenCalledTimes(1);
+    expect(addFiles).toHaveBeenCalledTimes(1);
   });
 
   it("opens a file under a folder literally named ~ as a workspace-relative path", async () => {

@@ -24,29 +24,41 @@ it.effect("only drags existing absolute paths from the host environment and app 
     const stateDir = yield* fs.makeTempDirectoryScoped();
     const filePath = path.join(stateDir, "file with spaces.txt");
     yield* fs.writeFileString(filePath, "file");
+    const secondPath = path.join(stateDir, "second.txt");
+    yield* fs.writeFileString(secondPath, "second");
     yield* fs.writeFileString(path.join(stateDir, "environment-id"), "host\n");
-    const run = (environmentId: string, target: string, platform = "darwin", sender = 1) =>
-      startFileDrag.handler({ environmentId, path: target }, { sender: { id: sender } }).pipe(
-        Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
-          path,
-          stateDir,
-          platform,
-        } as DesktopEnvironment.DesktopEnvironment["Service"]),
-        Effect.provideService(ElectronWindow.ElectronWindow, {
-          main: Effect.succeedSome({ webContents: { id: 1, startDrag } }),
-        } as unknown as ElectronWindow.ElectronWindow["Service"]),
-      );
+    const run = (
+      environmentId: string,
+      target: string | string[],
+      platform = "darwin",
+      sender = 1,
+    ) =>
+      startFileDrag
+        .handler({ environmentId, paths: [target].flat() }, { sender: { id: sender } })
+        .pipe(
+          Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
+            path,
+            stateDir,
+            platform,
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+          Effect.provideService(ElectronWindow.ElectronWindow, {
+            main: Effect.succeedSome({ webContents: { id: 1, startDrag } }),
+          } as unknown as ElectronWindow.ElectronWindow["Service"]),
+        );
     assert.isFalse(yield* run("remote", filePath));
     assert.isFalse(yield* run("host", "relative.txt"));
     assert.isFalse(yield* run("host", `${filePath}:12`));
+    assert.isFalse(yield* run("host", []));
+    assert.isFalse(yield* run("host", [filePath, `${secondPath}.missing`]));
+    assert.isFalse(yield* run("host", [filePath, "relative.txt"]));
     assert.isFalse(yield* run("host", filePath, "linux"));
     assert.isFalse(yield* run("host", filePath, "darwin", 2));
     assert.strictEqual(startDrag.mock.calls.length, 0);
     assert.isTrue(yield* run("host", filePath));
-    assert.isTrue(yield* run("host", filePath, "win32"));
+    assert.isTrue(yield* run("host", [filePath, secondPath], "win32"));
     assert.deepEqual(startDrag.mock.calls, [
-      [{ file: filePath, icon: "file-icon" }],
-      [{ file: filePath, icon: "file-icon" }],
+      [{ file: filePath, files: [filePath], icon: "file-icon" }],
+      [{ file: filePath, files: [filePath, secondPath], icon: "file-icon" }],
     ]);
     yield* fs.remove(path.join(stateDir, "environment-id"));
     assert.isFalse(yield* run("host", filePath));
