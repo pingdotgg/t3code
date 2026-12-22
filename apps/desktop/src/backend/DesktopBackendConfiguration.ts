@@ -94,6 +94,7 @@ const WSL_FORWARDED_ENV_NAMES = [
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "T3CODE_TELEMETRY_ENABLED",
+  "T3CODE_TELEMETRY_TIER",
   "DO_NOT_TRACK",
   "T3CODE_FEATURE_FLAGS",
   // Otherwise the WSL server keeps exporting to endpoints from the bootstrap.
@@ -341,15 +342,6 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
   const wslEnv = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const wslServerTree = yield* DesktopWslServerTree.DesktopWslServerTree;
   const fileSystem = yield* FileSystem.FileSystem;
-
-  const wslAvailable = yield* wslEnv.isAvailable;
-  if (!wslAvailable) {
-    return {
-      _tag: "Failed",
-      reason: "WSL is not available on this system",
-      fatal: false,
-    } as const;
-  }
 
   const distroProbe = yield* wslEnv.probeDistros.pipe(
     Effect.map((distros) => ({ _tag: "Success", distros }) as const),
@@ -657,18 +649,26 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     );
   }
 
-  const preflight = yield* runWslPreflight({
-    distro: input.distro,
-    runtimeArchive:
-      archiveHash === null
-        ? null
-        : {
-            windowsPath: archivePath,
-            runtimeId: `sha256-${archiveHash}`,
-            sha256: archiveHash,
-          },
-    allowBuild: !environment.isPackaged,
-  });
+  // Rechecked on every start: each step below runs wsl.exe, which prompts to install a missing WSL.
+  const wslAvailable = yield* wslEnvironment.recheckAvailability;
+  const preflight = wslAvailable
+    ? yield* runWslPreflight({
+        distro: input.distro,
+        runtimeArchive:
+          archiveHash === null
+            ? null
+            : {
+                windowsPath: archivePath,
+                runtimeId: `sha256-${archiveHash}`,
+                sha256: archiveHash,
+              },
+        allowBuild: !environment.isPackaged,
+      })
+    : ({
+        _tag: "Failed",
+        reason: "WSL is not available on this system",
+        fatal: false,
+      } satisfies WslPreflightFailure);
 
   // Pin the preflight distro so a default change cannot race backend startup.
   const runningDistro = preflight._tag === "Ready" ? preflight.runningDistro : null;
@@ -676,7 +676,10 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
 
   // wslhost loopback forwarding fails on some Windows hosts and the distro IP is blocked on others.
   const httpBaseUrl = new URL(`http://127.0.0.1:${input.port}`);
-  const fallbackHttpBaseUrl = (yield* wslEnvironment.getDistroIp(distroForConfig)).pipe(
+  const distroIp = wslAvailable
+    ? yield* wslEnvironment.getDistroIp(distroForConfig)
+    : Option.none<string>();
+  const fallbackHttpBaseUrl = distroIp.pipe(
     Option.filter((ip) => !isLocalHostIpv4(ip)),
     Option.map((ip) => new URL(`http://${ip}:${input.port}`)),
   );
@@ -767,7 +770,10 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       "--cd",
       "~",
       "--exec",
+      // Older wsl.exe builds set SHELL to the exec'd program (env); unset it so the server reads the account's shell.
       "env",
+      "-u",
+      "SHELL",
       `PATH=${launchPath}`,
       ...(preflight.t3Home === null ? [] : [`T3CODE_HOME=${preflight.t3Home}`]),
       ...command,
@@ -854,7 +860,9 @@ export const make = Effect.gen(function* () {
     const backendExposure = yield* serverExposure.backendConfig;
     const persistedSettings = yield* settings.get;
     const shared = yield* sharedInputs;
-    yield* wslEnvironment.preWarm(persistedSettings.wslDistro);
+    if (yield* wslEnvironment.recheckAvailability) {
+      yield* wslEnvironment.preWarm(persistedSettings.wslDistro);
+    }
     return yield* resolveWslStartConfig({
       ...shared,
       port: backendExposure.port,

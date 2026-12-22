@@ -98,7 +98,9 @@ vi.mock("expo-image-manipulator", () => ({
 vi.mock("./uuid", () => ({ uuidv4: () => "attachment-id" }));
 
 import {
+  convertPastedFilesToAttachments,
   isComposerImageAttachment,
+  isPastedFileUri,
   pickComposerFiles,
   pickComposerImages,
   pickComposerMedia,
@@ -728,5 +730,23 @@ describe("composer file attachments", () => {
     expect(mocks.delete.mock.calls).toEqual([
       [`${mocks.documentUri}/t3-composer-attachments/${fileName}`],
     ]);
+  });
+});
+
+describe("pasted files", () => {
+  it("attaches a file staged by the iOS composer under its original name", async () => {
+    sizeOtherFilesAs(5);
+    const directory = "file:///tmp/t3-composer-paste";
+    const id = "0F4C2A52-9A31-4F0E-8C55-1B2D3E4F5A6B";
+    const uri = `${directory}/${id}-Q3%20report%20100%25.pdf`;
+    expect([uri, `${directory}/${id}.png`].map(isPastedFileUri)).toEqual([true, false]);
+
+    const result = await convertPastedFilesToAttachments({ uris: [uri], maxBytes: 10 });
+
+    expect(result).toMatchObject({
+      attachments: [{ type: "file", name: "Q3 report 100%.pdf", sizeBytes: 5 }],
+      error: null,
+    });
+    expect(mocks.delete).toHaveBeenCalledWith(uri);
   });
 });

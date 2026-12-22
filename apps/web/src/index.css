@@ -1,9 +1,34 @@
 /* Clerk injects its component styles into the clerk layer (clerkAppearance.cssLayerName). */
 @layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
+/* The terminal surface builds its DOM with utility classes from the shared package. */
+@source "../../../packages/terminal-ghostty/src";
 
 /* Resizing changes this value every frame. Only width consumers opt into inheriting it. */
 @property --resizable-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* Base UI writes these on every scroll step. It stops their inheritance in other engines, but in
+   WebKit each step restyled all content. Only the viewport itself reads them. */
+@property --scroll-area-overflow-x-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scroll-area-overflow-x-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scroll-area-overflow-y-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scroll-area-overflow-y-end {
   syntax: "<length>";
   inherits: false;
   initial-value: 0px;
@@ -249,6 +274,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-step-in: step-in 180ms ease-out;
   --animate-step-ping: step-ping 520ms ease-out;
   --animate-check-draw: check-draw 200ms ease-out;
+  /* The voice level's bars grow in once when its capsule appears. */
+  --animate-voice-level-in: voice-level-in 240ms ease-out;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -384,6 +411,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       stroke-dashoffset: 12;
     }
   }
+  @keyframes voice-level-in {
+    from {
+      opacity: 0;
+      scale: 1 0.2;
+    }
+  }
   @keyframes status-ping {
     /* Burst first (immediate feedback for click ripples), then hold
        invisible for the rest of the cycle. Mirrors animate-ping's
@@ -401,10 +434,42 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Cut-off text runs in the direction of its first letter, so a right-to-left title keeps its
+   opening words. A `dir` on the element or above it decides instead. Code and monospace text, such
+   as paths and commands, stay left to right. Firefox needs an ellipsis for each side; the other
+   browsers do not know that syntax and skip it. */
+@utility truncate {
+  &:not([dir], code, pre, .font-mono, body :is([dir], code, pre, .font-mono) *) {
+    unicode-bidi: plaintext;
+    text-overflow: ellipsis ellipsis;
+  }
+}
+@layer base {
+  [class*="line-clamp-"]:not(
+    [dir],
+    code,
+    pre,
+    .font-mono,
+    body :is([dir], code, pre, .font-mono) *
+  ) {
+    unicode-bidi: plaintext;
+  }
+}
+
+@utility glass-backdrop {
+  -webkit-backdrop-filter: var(
+    --glass-backdrop-filter,
+    blur(var(--glass-blur)) saturate(var(--glass-saturation))
+  );
+  backdrop-filter: var(
+    --glass-backdrop-filter,
+    blur(var(--glass-blur)) saturate(var(--glass-saturation))
+  );
+}
+
 @utility surface-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  @apply glass-backdrop;
 
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
     background: var(--background) !important;
@@ -419,8 +484,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       color-mix(in srgb, var(--alert-glass-tint) 4%, transparent)
     ),
     color-mix(in srgb, var(--background) var(--glass-opacity), transparent) !important;
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  @apply glass-backdrop;
 
   &[data-variant="error"] {
     --alert-glass-tint: var(--destructive);
@@ -500,8 +564,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility dialog-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  @apply glass-backdrop;
   border-color: color-mix(
     in srgb,
     color-mix(in srgb, var(--contrast-foreground) 10%, transparent),
@@ -527,8 +590,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility dialog-backdrop {
   background: color-mix(in srgb, var(--background) 60%, transparent);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: var(--glass-backdrop-filter, blur(4px));
+  backdrop-filter: var(--glass-backdrop-filter, blur(4px));
 
   @variant dark {
     background: color-mix(in srgb, var(--background) 64%, transparent);
@@ -545,8 +608,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     var(--dropdown-glass-surface) 18%,
     color-mix(in srgb, var(--dropdown-glass-surface) var(--glass-opacity), transparent)
   );
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: var(--glass-backdrop-filter, blur(var(--glass-blur)));
+  backdrop-filter: var(--glass-backdrop-filter, blur(var(--glass-blur)));
   border: 1px solid
     color-mix(
       in srgb,
@@ -674,39 +737,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   animation: var(--animate-spin);
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
-}
-
-@keyframes minimap-wave {
-  to {
-    transform: translateY(-96px);
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  [data-system-audio]:not(:hover, :focus-within) [data-minimap-strip] {
-    scale: var(--beat) 1;
-    transition: scale 60ms ease-out;
-  }
-
-  /* Without an audio stream, a single striped layer follows playback state. */
-  :root:is([data-music-playing], [data-audible], :has(audio:playing:not(:muted, :buffering)))
-    [data-persistent-gutter="true"]:not(:hover, :focus-within)
-    button:not([data-system-audio])
-    > .minimap-wave[data-in-view] {
-    mask-image: linear-gradient(black 2px, transparent 2px);
-    &::before {
-      content: "";
-      position: absolute;
-      inset: 0 0 -96px;
-      background:
-        radial-gradient(ellipse 6px 14px at left 16px, currentColor 95%, transparent),
-        radial-gradient(ellipse 12px 20px at left 48px, currentColor 95%, transparent),
-        radial-gradient(ellipse 4px 10px at left 80px, currentColor 95%, transparent);
-      background-size: 100% 96px;
-      color: color-mix(in oklab, var(--muted-foreground) 25%, transparent);
-      animation: minimap-wave 2.4s steps(12) infinite;
-    }
-  }
 }
 
 @keyframes live-activity-focus {
@@ -1906,12 +1936,24 @@ body {
   :where(svg.lucide[stroke-width="2"]) {
     stroke-width: 1.75;
   }
+
+  /* Chromium 151-153 reshapes edited text from a reused prefix, so ligatures
+     like `->` lose their shaft once a space follows. Non-zero word-spacing
+     forces a full reshape; see .composer-tiptap.ProseMirror. */
+  :where(input, textarea) {
+    word-spacing: 0.01px;
+  }
 }
 
 html,
 body {
   min-height: calc(100svh + env(safe-area-inset-top));
   overscroll-behavior: none;
+}
+
+/* Chromium applies the root overscroll policy to nested scroll bounce. */
+html.electron {
+  overscroll-behavior-y: contain;
 }
 
 body {
@@ -2043,6 +2085,12 @@ code {
 }
 
 .drag-region [data-drag-region-clipped-no-drag] * {
+  -webkit-app-region: initial;
+}
+
+/* A fullscreen window cannot move, and drag regions there trigger stray pointermove
+   events on no-drag controls (electron/electron#55100). */
+[data-window-fullscreen] .drag-region {
   -webkit-app-region: initial;
 }
 

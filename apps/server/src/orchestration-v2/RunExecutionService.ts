@@ -49,12 +49,14 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import { ThreadViewers } from "./ThreadViewers.ts";
 import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
+import { shouldPrepareBackgroundCompaction } from "./BackgroundCompaction.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import { readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
+import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -779,6 +781,7 @@ export class RunExecutionServiceV2 extends Context.Service<
 export const layer: Layer.Layer<
   RunExecutionServiceV2,
   never,
+  | DelegateLaunches.DelegateLaunches
   | CheckpointService.CheckpointServiceV2
   | ThreadViewers
   | EventSink.EventSinkV2
@@ -796,6 +799,7 @@ export const layer: Layer.Layer<
   RunExecutionServiceV2,
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
+    const launches = yield* DelegateLaunches.DelegateLaunches;
     const checkpointService = yield* CheckpointService.CheckpointServiceV2;
     const viewers = yield* ThreadViewers;
     const eventSink = yield* EventSink.EventSinkV2;
@@ -816,8 +820,14 @@ export const layer: Layer.Layer<
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
     // A stalled read (an unresponsive mount) must not hold the run's event stream.
-    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
-      readMessageMediaSizes(markdown, workspaceRoot).pipe(
+    const readWithinDeadline = <A, E>(
+      read: Effect.Effect<
+        A,
+        E,
+        Path.Path | ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
+      >,
+    ) =>
+      read.pipe(
         Effect.provideService(Path.Path, path),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -833,6 +843,8 @@ export const layer: Layer.Layer<
         ),
         Effect.map(Option.getOrUndefined),
       );
+    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
+      readWithinDeadline(readMessageMediaSizes(markdown, workspaceRoot));
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -1202,6 +1214,12 @@ export const layer: Layer.Layer<
           status: input.terminal.status,
           completedAt,
           childrenRunning: hasOpenSubagentProjection && cascadedSubagentEvents.length === 0,
+          ...(input.terminal.failure == null
+            ? {}
+            : {
+                failureClass: input.terminal.failure.class,
+                failureCode: input.terminal.failure.code,
+              }),
         });
         yield* input.refreshAfterTurn;
         return true;
@@ -1429,6 +1447,8 @@ export const layer: Layer.Layer<
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
         const usage = makeTurnUsageCheckpoints();
+        // The turn and threshold whose background compaction trigger was last stored at once.
+        let compactionTrigger: string | undefined;
         const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
@@ -1881,6 +1901,20 @@ export const layer: Layer.Layer<
               ? event
               : { ...event, turnItem: { ...event.turnItem, mediaSizes } };
           }
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.status === "completed" &&
+            event.turnItem.viewedImagePath !== undefined &&
+            event.turnItem.viewedImageDimensions === undefined
+          ) {
+            const viewedImageDimensions = yield* readWithinDeadline(
+              readViewedImageSize(event.turnItem.viewedImagePath, input.checkpointScope.cwd),
+            );
+            return viewedImageDimensions
+              ? { ...event, turnItem: { ...event.turnItem, viewedImageDimensions } }
+              : event;
+          }
           return event;
         });
         const routeEvent = Effect.fnUntraced(function* (
@@ -1962,6 +1996,7 @@ export const layer: Layer.Layer<
           }
           return { event, accepted };
         });
+        const timedRetries = new Map<string, number>();
         // Per-event ingestion avoids adding a span for every provider snapshot.
         const ingestDelivered = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
@@ -2022,6 +2057,38 @@ export const layer: Layer.Layer<
                   }
               : {}),
           });
+          if (
+            event.type === "turn.terminal" ||
+            (event.type === "turn_item.updated" && event.turnItem.type === "error")
+          ) {
+            for (const { event: stored } of storedEvents) {
+              if (stored.type === "turn-item.updated" && stored.payload.type === "error") {
+                const cooldown = "modelCooldown" in event ? event.modelCooldown : undefined;
+                // The ingestor fills a missing reset from the hub's routes for this model.
+                const hubReset =
+                  event.type === "turn.terminal" &&
+                  event.status === "failed" &&
+                  !event.failure.resetAt
+                    ? stored.payload.failure.resetAt
+                    : undefined;
+                const modelCooldown =
+                  hubReset && (!cooldown?.resetAt || hubReset > cooldown.resetAt)
+                    ? { resetAt: hubReset, accountResetAt: cooldown?.accountResetAt }
+                    : cooldown;
+                yield* launches.observe(input.run.providerInstanceId, stored.payload, {
+                  timedRetries,
+                  isUsageLoginCurrent: input.session.isUsageLoginCurrent,
+                  model:
+                    (event.type === "turn_item.updated" && event.retryModel) ||
+                    input.run.modelSelection.model,
+                  rateLimited: "rateLimited" in event && event.rateLimited === true,
+                  modelCooldown: modelCooldown
+                    ? { ...modelCooldown, model: input.run.modelSelection.model }
+                    : undefined,
+                });
+              }
+            }
+          }
           if (isRootProviderThreadUpdate && rootTerminalAlreadySeen && storedEvents.length === 0) {
             yield* Ref.set(providerThreadOwnerLost, true);
           }
@@ -2141,12 +2208,28 @@ export const layer: Layer.Layer<
             yield* Ref.set(latestRootProviderTurn, event.providerTurn);
             // BackgroundCompactionService starts from committed running-turn usage. A held
             // threshold crossing could otherwise go unseen until the turn has ended.
-            const immediate =
-              viewers.isViewed(input.run.threadId) ||
-              (input.session.prepareCompaction !== undefined &&
-                event.providerTurn.status === "running" &&
-                event.providerTurn.tokenUsage !== undefined &&
-                (yield* backgroundCompactionEnabled));
+            const tokenUsage = event.providerTurn.tokenUsage;
+            let crossesCompactionTrigger = false;
+            if (
+              input.session.prepareCompaction !== undefined &&
+              event.providerTurn.status === "running" &&
+              tokenUsage !== undefined &&
+              (yield* backgroundCompactionEnabled)
+            ) {
+              const nativeThreadId = (yield* Ref.get(latestProviderThread)).nativeThreadRef
+                ?.nativeId;
+              const threshold =
+                tokenUsage.autoCompactThreshold ??
+                (nativeThreadId == null
+                  ? undefined
+                  : yield* input.session.compactionThreshold?.(nativeThreadId) ?? Effect.undefined);
+              const trigger = shouldPrepareBackgroundCompaction(tokenUsage, threshold)
+                ? `${event.providerTurn.id}:${threshold}`
+                : undefined;
+              crossesCompactionTrigger = trigger !== undefined && trigger !== compactionTrigger;
+              compactionTrigger = trigger;
+            }
+            const immediate = viewers.isViewed(input.run.threadId) || crossesCompactionTrigger;
             const { flush, hold } = usage.offer(event, now, immediate);
             if (flush) yield* flushUsage(flush);
             if (hold) return yield* scheduleIdleFlush;
@@ -2241,6 +2324,7 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
+            yield* launches.finish(input.attempt.id, event.status === "completed");
             yield* finalizeRootRun(event);
           }
           if (event.type === "background_work.updated") {
@@ -2329,6 +2413,7 @@ export const layer: Layer.Layer<
               (cause) => !Cause.hasInterruptsOnly(cause),
               (cause) =>
                 Effect.gen(function* () {
+                  yield* launches.finish(input.attempt.id, false);
                   const completedAt = yield* DateTime.now;
                   const routing = yield* Ref.get(eventRouting);
                   const latestTurn = yield* Ref.get(latestRootProviderTurn);
@@ -2656,6 +2741,7 @@ export const layer: Layer.Layer<
                     ),
                   );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
+          Effect.tap(() => launches.accepted(input.attempt.id)),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>
@@ -2669,6 +2755,7 @@ export const layer: Layer.Layer<
               runId: input.run.id,
               cause,
             }).pipe(
+              Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
               Effect.andThen(Ref.get(latestProviderThread)),
               Effect.flatMap((providerThread) =>

@@ -1,5 +1,6 @@
 import * as Brand from "effect/Brand";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -385,31 +386,73 @@ const closeRun = (
   );
 };
 
-const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 // Windows takes about a second to fail a refused connection to a non-loopback address such as a
 // WSL distro IP, so one sequential poller notices readiness up to a second late.
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const STAGGERED_READINESS_POLLERS = 4;
 const READINESS_POLLER_STAGGER = Duration.millis(250);
+// A backend that answers before it is ready answers fast, which would have every poller retry on
+// the short interval. While it answers, the pollers share one probe per this interval instead.
+const ANSWERING_READINESS_INTERVAL = Duration.millis(500);
+// Each poller stops sharing this long before its own deadline, so near the deadline the pollers
+// retry staggered and on the short interval again.
+const UNPACED_READINESS_TAIL = Duration.times(DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT, 2);
+// Sharing shifts when each poller probes, by less than one retry and probe. That much past its
+// deadline keeps a backend that turned ready in time from being reported as failed.
+const SHARED_READINESS_GRACE = Duration.sum(
+  DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT,
+  DEFAULT_BACKEND_READINESS_INTERVAL,
+);
 
 interface HttpReadinessOptions extends BackendProcessContext {
   readonly timeout: Duration.Duration;
   readonly readinessProbe?: Effect.Effect<BackendReadinessProbe>;
+  /** A WSL loopback route shares the paced pollers, so it does not retry 10 times a second. */
+  readonly hasFallbackRoute?: boolean;
 }
 
-const waitForHttpReady = (
+const waitForHttpReady = Effect.fnUntraced(function* (
   options: HttpReadinessOptions,
-): Effect.Effect<void, BackendReadinessTimeoutError, HttpClient.HttpClient> => {
-  const poll = pollHttpReady(options);
-  if (LOOPBACK_HOSTNAMES.has(options.httpBaseUrl.hostname)) return poll;
-  return Effect.raceAll(
+): Effect.fn.Return<void, BackendReadinessTimeoutError, HttpClient.HttpClient> {
+  if (!options.hasFallbackRoute && LOOPBACK_HOSTNAMES.has(options.httpBaseUrl.hostname)) {
+    return yield* pollHttpReady(options);
+  }
+  const client = yield* HttpClient.HttpClient;
+  const interval = Duration.toMillis(ANSWERING_READINESS_INTERVAL);
+  const paced = Duration.toMillis(options.timeout) - Duration.toMillis(UNPACED_READINESS_TAIL);
+  const quietUntil = yield* Ref.make(0);
+  const noteAnswer = Clock.currentTimeMillis.pipe(
+    Effect.flatMap((now) => Ref.update(quietUntil, (until) => Math.max(until, now + interval))),
+  );
+  const awaitTurn = (pacedUntil: number) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.flatMap((now) =>
+        Ref.modify(quietUntil, (until) =>
+          until > now && pacedUntil > now
+            ? [Math.min(until, pacedUntil) - now, until + interval]
+            : [0, until],
+        ),
+      ),
+      Effect.flatMap((wait) => (wait > 0 ? Effect.sleep(Duration.millis(wait)) : Effect.void)),
+    );
+  return yield* Effect.raceAll(
     Array.from({ length: STAGGERED_READINESS_POLLERS }, (_, index) =>
-      Effect.sleep(Duration.times(READINESS_POLLER_STAGGER, index)).pipe(Effect.andThen(poll)),
+      Effect.sleep(Duration.times(READINESS_POLLER_STAGGER, index)).pipe(
+        Effect.andThen(Clock.currentTimeMillis),
+        Effect.flatMap((startedAt) => pollHttpReady(options, awaitTurn(startedAt + paced))),
+      ),
+    ),
+  ).pipe(
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.tap(client, () => noteAnswer),
     ),
   );
-};
+});
 
 const pollHttpReady = Effect.fnUntraced(function* (
   options: HttpReadinessOptions,
+  beforeProbe?: Effect.Effect<void>,
 ): Effect.fn.Return<void, BackendReadinessTimeoutError, HttpClient.HttpClient> {
   const probe = options.readinessProbe === undefined ? undefined : yield* options.readinessProbe;
   const path = probe?.path ?? BACKEND_READINESS_PATH;
@@ -418,7 +461,10 @@ const pollHttpReady = Effect.fnUntraced(function* (
     baseUrl: options.httpBaseUrl.href,
     path,
     ...(probe === undefined ? {} : { accept: probe.accept }),
-    timeoutMs: Duration.toMillis(options.timeout),
+    ...(beforeProbe === undefined ? {} : { beforeProbe }),
+    timeoutMs:
+      Duration.toMillis(options.timeout) +
+      (beforeProbe === undefined ? 0 : Duration.toMillis(SHARED_READINESS_GRACE)),
     intervalMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_INTERVAL),
     probeTimeoutMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT),
     makeError: ({ cause }) =>
@@ -655,6 +701,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
       ...readinessContext,
       httpBaseUrl,
       timeout: readinessTimeout,
+      hasFallbackRoute: options.fallbackHttpBaseUrl !== undefined,
       ...(options.readinessProbe === undefined ? {} : { readinessProbe: options.readinessProbe }),
     }).pipe(Effect.as(httpBaseUrl));
   const fallbackHttpBaseUrl = options.fallbackHttpBaseUrl;
@@ -1143,38 +1190,52 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 exitObserved: true,
               })),
             onReady: Effect.fn("desktop.backendInstance.onReady")(function* (readyUrl, pid) {
-              const isCurrentRun = yield* SubscriptionRef.modify(state, (latest) => {
-                const activeRun = Option.getOrUndefined(latest.active);
-                if (activeRun?.id !== runId) {
-                  return [false, latest] as const;
-                }
+              // Hold mutex across spec.onReady so stop/finalizeRun cannot run onShutdown before it fires.
+              const becameReady = yield* mutex.withPermits(1)(
+                Effect.gen(function* () {
+                  const isCurrentRun = yield* SubscriptionRef.modify(state, (latest) => {
+                    const activeRun = Option.getOrUndefined(latest.active);
+                    if (
+                      activeRun?.id !== runId ||
+                      !latest.desiredRunning ||
+                      activeRun.stopRequested ||
+                      activeRun.exitObserved
+                    ) {
+                      return [false, latest] as const;
+                    }
 
-                return [
-                  true,
-                  {
-                    ...latest,
-                    restartAttempt: 0,
-                    ready: true,
-                    config: Option.map(latest.config, (current) => ({
-                      ...current,
-                      httpBaseUrl: readyUrl,
-                    })),
-                  },
-                ] as const;
-              });
-              if (!isCurrentRun) {
+                    return [
+                      true,
+                      {
+                        ...latest,
+                        restartAttempt: 0,
+                        ready: true,
+                        config: Option.map(latest.config, (current) => ({
+                          ...current,
+                          httpBaseUrl: readyUrl,
+                        })),
+                      },
+                    ] as const;
+                  });
+                  if (!isCurrentRun) {
+                    return false;
+                  }
+
+                  yield* Ref.set(migrationProgress, null);
+                  yield* spec.onMigrationProgress?.(null) ?? Effect.void;
+                  if (readyUrl.href !== config.value.httpBaseUrl.href) {
+                    yield* logInstanceWarning("backend answered only on its fallback route", {
+                      httpBaseUrl: config.value.httpBaseUrl.href,
+                      fallbackHttpBaseUrl: readyUrl.href,
+                    });
+                  }
+                  yield* spec.onReady?.(readyUrl, pid) ?? Effect.void;
+                  return true;
+                }),
+              );
+              if (!becameReady) {
                 return;
               }
-
-              yield* Ref.set(migrationProgress, null);
-              yield* spec.onMigrationProgress?.(null) ?? Effect.void;
-              if (readyUrl.href !== config.value.httpBaseUrl.href) {
-                yield* logInstanceWarning("backend answered only on its fallback route", {
-                  httpBaseUrl: config.value.httpBaseUrl.href,
-                  fallbackHttpBaseUrl: readyUrl.href,
-                });
-              }
-              yield* spec.onReady?.(readyUrl, pid) ?? Effect.void;
               if (
                 config.value.runningDistro !== undefined &&
                 config.value.wslRuntimeId !== undefined

@@ -24,14 +24,16 @@ export function parsePullRequestReference(input: string): string | null {
   if (
     sourceControlClients.definitions.some((definition) =>
       definition.isChangeRequestReference(normalizedInput),
-    )
+    ) &&
+    sourceControlClients.parseChangeRequestUrl(normalizedInput) !== null
   ) {
     return normalizedInput;
   }
 
   const numberMatch = PULL_REQUEST_NUMBER_PATTERN.exec(normalizedInput);
   if (numberMatch?.[1]) {
-    return numberMatch[1];
+    const number = Number(numberMatch[1]);
+    return Number.isSafeInteger(number) && number > 0 ? numberMatch[1] : null;
   }
 
   return null;
