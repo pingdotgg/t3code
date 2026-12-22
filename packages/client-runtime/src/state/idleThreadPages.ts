@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 
 import { threadKey } from "./entities.ts";
@@ -6,8 +6,9 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import { isThreadRunWorking } from "./threadInbox.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 
-// A reconnect after a long absence can report many finished threads at once.
-const MAX_IDLE_PAGES_PER_UPDATE = 8;
+// A phone that wakes can find many finished threads. People rarely open one past the newest 24,
+// and 24 pages take about 25 seconds on slow 3G.
+const MAX_WAITING_PAGES = 24;
 
 type ListedThread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "settledOverride"> &
   Parameters<typeof isThreadRunWorking>[0] &
@@ -20,13 +21,15 @@ interface SeenThread {
 }
 
 /**
- * The listed threads that stopped working since `seen`, newest first, and the next `seen`.
+ * The listed threads whose page to save, newest first, and the next `seen`: those that stopped
+ * working since `seen`, and those still `waiting` that have not started again.
  * A thread seen for the first time is never returned: at launch that is every row.
  */
 export function threadsThatWentIdle(
   seen: ReadonlyMap<string, SeenThread>,
   threads: ReadonlyArray<ListedThread>,
   now: string,
+  waiting: ReadonlySet<string> = new Set(),
 ): {
   readonly seen: ReadonlyMap<string, SeenThread>;
   readonly idle: ReadonlyArray<ScopedThreadRef>;
@@ -43,7 +46,9 @@ export function threadsThatWentIdle(
     next.set(key, { working, runId, finished });
     if (previous === undefined || working) continue;
     // A run can start, or resume from a pause, and finish between two updates.
-    if (!previous.working && previous.runId === runId && previous.finished === finished) continue;
+    const unchanged =
+      !previous.working && previous.runId === runId && previous.finished === finished;
+    if (unchanged && !waiting.has(key)) continue;
     if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) continue;
     idle.push(thread);
   }
@@ -52,27 +57,48 @@ export function threadsThatWentIdle(
     seen: next,
     idle: idle
       .sort((left, right) => finishedAt(right).localeCompare(finishedAt(left)))
-      .slice(0, MAX_IDLE_PAGES_PER_UPDATE)
+      .slice(0, MAX_WAITING_PAGES)
       .map((thread) => ({ environmentId: thread.environmentId, threadId: thread.id })),
   };
 }
 
 /**
  * Calls `save` for each listed thread as it stops working, whatever screen shows, so its latest
- * page is on the device before the user opens it. Returns the stop.
+ * page is on the device before the user opens it. Each environment saves one page at a time and
+ * takes its newest finished thread next. Returns the stop.
  */
 export function startIdleThreadPageSaver(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   /** The rows a thread list can show: no archived rows and no subagents shown under a parent. */
   readonly threadsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
-  readonly save: (ref: ScopedThreadRef) => void;
+  /** Settles once the page is saved or given up. */
+  readonly save: (ref: ScopedThreadRef) => Promise<unknown>;
 }): () => void {
   let seen: ReadonlyMap<string, SeenThread> = new Map();
+  let waiting: ReadonlyArray<ScopedThreadRef> = [];
+  const saving = new Set<EnvironmentId>();
+  const saveNext = () => {
+    for (const ref of waiting) {
+      if (saving.has(ref.environmentId)) continue;
+      saving.add(ref.environmentId);
+      waiting = waiting.filter((other) => other !== ref);
+      void input.save(ref).finally(() => {
+        saving.delete(ref.environmentId);
+        saveNext();
+      });
+    }
+  };
   const update = (threads: ReadonlyArray<EnvironmentThreadShell>) => {
     // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
-    const result = threadsThatWentIdle(seen, threads, new Date().toISOString());
+    const now = new Date().toISOString();
+    const result = threadsThatWentIdle(seen, threads, now, new Set(waiting.map(threadKey)));
     seen = result.seen;
-    for (const ref of result.idle) input.save(ref);
+    waiting = result.idle;
+    saveNext();
   };
-  return input.registry.subscribe(input.threadsAtom, update, { immediate: true });
+  const stop = input.registry.subscribe(input.threadsAtom, update, { immediate: true });
+  return () => {
+    stop();
+    waiting = [];
+  };
 }

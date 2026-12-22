@@ -1977,6 +1977,14 @@ const make = Effect.gen(function* () {
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
+  const openingKeys = new Set<string>();
+  const anyOpening = yield* SubscriptionRef.make(false);
+  const setOpening = (key: string, opening: boolean) =>
+    Effect.suspend(() => {
+      if (openingKeys.has(key) === opening) return Effect.void;
+      openingKeys[opening ? "add" : "delete"](key);
+      return SubscriptionRef.set(anyOpening, openingKeys.size > 0);
+    });
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2023,8 +2031,9 @@ const make = Effect.gen(function* () {
       const resume = yield* RcMap.get(resumes, key);
       activeStateKeys.add(key);
       yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           activeStateKeys.delete(key);
+          return setOpening(key, false);
         }),
       );
       const state = yield* SubscriptionRef.make(
@@ -2047,7 +2056,11 @@ const make = Effect.gen(function* () {
           ),
         },
       ).pipe(
-        Stream.runForEach((next) => SubscriptionRef.set(state, next)),
+        Stream.runForEach((next) =>
+          SubscriptionRef.set(state, next).pipe(
+            Effect.andThen(setOpening(key, next.status === "synchronizing")),
+          ),
+        ),
         Effect.forkScoped,
       );
       return state;
@@ -2092,12 +2105,28 @@ const make = Effect.gen(function* () {
         SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
       // Without the history controller a client cannot page past a saved bounded window.
       if (Option.isNone(historyController) || !unheld()) return;
+      const save = Effect.suspend(() =>
+        unheld()
+          ? saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap })
+          : Effect.void,
+      );
+      // Waits for a connection and for opening threads, and starts over if either interrupts it.
+      const saveWhenClear = Effect.map(EnvironmentSupervisor.EnvironmentSupervisor, ({ session }) =>
+        Stream.zipLatestWith(
+          SubscriptionRef.changes(session),
+          SubscriptionRef.changes(anyOpening),
+          (current, opening) => Option.isSome(current) && !opening,
+        ).pipe(
+          Stream.changes,
+          Stream.switchMap((clear) => (clear ? Stream.fromEffect(save) : Stream.empty)),
+        ),
+      );
       yield* registry
-        .run(
-          ref.environmentId,
-          saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap }),
-        )
+        .followStream(ref.environmentId, Stream.unwrap(saveWhenClear), {
+          onRemoved: Stream.succeed(undefined),
+        })
         .pipe(
+          Stream.runHead,
           Effect.catch((error) =>
             Effect.logWarning("Could not save the thread's latest page.").pipe(
               Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
