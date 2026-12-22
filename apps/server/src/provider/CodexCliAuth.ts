@@ -2,11 +2,13 @@ import {
   ProviderSetupError,
   type ProviderAuthMethod,
   type ProviderInstanceId,
+  type ServerProviderAuth,
 } from "@t3tools/contracts";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as CodexClient from "effect-codex-app-server/client";
@@ -39,6 +41,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
   readonly instanceId: ProviderInstanceId;
   /** Instances that share this key share one Codex home, so one sign-in affects all of them. */
   readonly credentialKey: string;
+  readonly getAuth: Effect.Effect<ServerProviderAuth>;
   readonly launch: {
     readonly binaryPath: string;
     readonly homePath?: string | undefined;
@@ -101,6 +104,16 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     client: CodexClient.CodexAppServerClient["Service"],
     context: ProviderAuthFlow.ProviderAuthFlowContext,
   ) {
+    // A cached signed-out snapshot may predate an existing login. Never let that login
+    // complete an account switch, even if the provider probe catches up during sign-in.
+    const readAccount = client.request("account/read", { refreshToken: false });
+    const signedOut =
+      (yield* options.getAuth).status === "unauthenticated" &&
+      (yield* readAccount.pipe(
+        Effect.map(({ account, requiresOpenaiAuth }) => account === null && requiresOpenaiAuth),
+        Effect.timeout("3 seconds"),
+        Effect.orElseSucceed(() => false),
+      ));
     // Register before starting: Codex may report completion before the start response is read.
     const completions = yield* Queue.unbounded<LoginCompleted>();
     yield* client.handleServerNotification("account/login/completed", (notification) =>
@@ -154,7 +167,29 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
         if (notification.loginId === loginId) return notification;
       }
     });
-    const completed = yield* Effect.raceFirst(awaitCompletion, stopped(client));
+    // The home watcher can verify a new login even when the matching notification never
+    // arrives. Sample only the cached status until it has a ChatGPT identity to confirm.
+    const verifiedLogin = options.getAuth.pipe(
+      Effect.flatMap((auth) =>
+        auth.status === "authenticated" && auth.type === "chatgpt" && auth.email
+          ? readAccount.pipe(
+              Effect.map(
+                ({ account }) => account?.type === "chatgpt" && account.email === auth.email,
+              ),
+              Effect.orElseSucceed(() => false),
+            )
+          : Effect.succeed(false),
+      ),
+      Effect.repeat({ until: Boolean, schedule: Schedule.spaced("1 second") }),
+      Effect.asVoid,
+    );
+    const completion = Effect.raceFirst(awaitCompletion, stopped(client));
+    const completed = yield* signedOut ? Effect.raceFirst(completion, verifiedLogin) : completion;
+    // Leave pending set so the scope retires the outstanding login before releasing the gate.
+    if (!completed) {
+      yield* context.verifying;
+      return yield* options.onChanged;
+    }
     pending = false;
     if (!completed.success) return yield* loginFailure(completed.error, completed.error);
     yield* confirm(client, context);

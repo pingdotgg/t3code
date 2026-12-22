@@ -1,7 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, type ProviderAuthState } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  type ProviderAuthState,
+  type ServerProviderAuth,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -24,8 +28,17 @@ const isAlive = (pid: number) => {
 };
 
 const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
-  scenario: "complete" | "hang" | "deviceCodeDisabled" | "rejectApiKey",
-  options: { readonly missingBinary?: boolean } = {},
+  scenario:
+    | "complete"
+    | "missingCompletion"
+    | "alreadySignedIn"
+    | "hang"
+    | "deviceCodeDisabled"
+    | "rejectApiKey",
+  options: {
+    readonly missingBinary?: boolean;
+    readonly getAuth?: Effect.Effect<ServerProviderAuth>;
+  } = {},
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -41,6 +54,7 @@ const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
   let changed = 0;
   const controller = yield* makeCodexCliAuth({
     instanceId,
+    getAuth: options.getAuth ?? Effect.succeed({ status: "unauthenticated" }),
     credentialKey: "codex:test",
     launch: {
       binaryPath: options.missingBinary ? path.join(dir, "missing-codex") : binaryPath,
@@ -79,8 +93,62 @@ it.live("completes ChatGPT browser sign-in on the matching login notification", 
     assert.strictEqual(done.credentialOwner, "provider");
     assert.strictEqual(h.changed(), 1);
     const methods = (yield* h.requests).map((request) => request.method);
-    assert.deepEqual(methods.slice(1), ["initialized", "account/login/start", "account/read"]);
-    assert.deepEqual((yield* h.requests)[2]!.params, { type: "chatgpt" });
+    assert.deepEqual(methods.slice(1), [
+      "initialized",
+      "account/read",
+      "account/login/start",
+      "account/read",
+    ]);
+    assert.deepEqual((yield* h.requests)[3]!.params, { type: "chatgpt" });
+  }).pipe(Effect.scoped, provide),
+);
+
+it.live("recovers a missing completion only once the new ChatGPT accounts agree", () =>
+  Effect.gen(function* () {
+    let probes = 0;
+    const h = yield* makeHarness("missingCompletion", {
+      getAuth: Effect.sync((): ServerProviderAuth => {
+        if (++probes === 1) return { status: "unauthenticated" };
+        return {
+          status: "authenticated",
+          type: "chatgpt",
+          email: probes === 2 ? "other@example.com" : "a@example.com",
+        };
+      }),
+    });
+    yield* h.controller.start("owner", undefined, "chatgpt", undefined, "server");
+    yield* h.phase("waiting");
+    assert.isTrue(yield* h.controller.isChangingCredentials!);
+    yield* h.phase("succeeded");
+    yield* h.controller.withAccess!(Effect.void);
+    assert.isFalse(yield* h.controller.isChangingCredentials!);
+    assert.strictEqual(probes, 3);
+    assert.deepEqual(
+      (yield* h.requests).slice(-3).map((request) => request.method),
+      ["account/read", "account/read", "account/login/cancel"],
+    );
+  }).pipe(Effect.scoped, provide),
+);
+
+it.live("does not use an existing login when the signed-out snapshot is stale", () =>
+  Effect.gen(function* () {
+    let probes = 0;
+    const h = yield* makeHarness("alreadySignedIn", {
+      getAuth: Effect.sync((): ServerProviderAuth =>
+        ++probes === 1
+          ? { status: "unauthenticated" }
+          : { status: "authenticated", type: "chatgpt", email: "a@example.com" },
+      ),
+    });
+    const started = yield* h.controller.start("owner", undefined, "chatgpt", undefined, "server");
+    yield* h.phase("waiting");
+    yield* h.controller.cancel("owner", started.flowId!);
+    assert.strictEqual(probes, 1);
+    assert.strictEqual(h.changed(), 0);
+    assert.deepEqual(
+      (yield* h.requests).slice(-3).map((request) => request.method),
+      ["account/read", "account/login/start", "account/login/cancel"],
+    );
   }).pipe(Effect.scoped, provide),
 );
 

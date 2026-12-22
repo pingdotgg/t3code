@@ -401,6 +401,7 @@ export const CodexDriver: ProviderDriver<
     // conflate them with shared homes.
     const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
     const auth = yield* makeCodexCliAuth({
+      getAuth: snapshot.getSnapshot.pipe(Effect.map((provider) => provider.auth)),
       instanceId,
       credentialKey: `codex:${accountKey}`,
       launch: {

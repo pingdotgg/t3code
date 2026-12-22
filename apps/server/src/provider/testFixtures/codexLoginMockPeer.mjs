@@ -1,6 +1,6 @@
 // Mock `codex app-server` for Codex CLI sign-in tests. It ignores its arguments, appends each
 // request to $T3_CODEX_LOGIN_LOG, writes its PID to $T3_CODEX_LOGIN_LOG.pid, and follows
-// $T3_CODEX_LOGIN_SCENARIO: "complete" (default), "hang", "deviceCodeDisabled", "rejectApiKey".
+// $T3_CODEX_LOGIN_SCENARIO: "complete" (default), "missingCompletion", "alreadySignedIn", "hang", "deviceCodeDisabled", "rejectApiKey".
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
@@ -8,7 +8,7 @@ const log = process.env.T3_CODEX_LOGIN_LOG;
 const scenario = process.env.T3_CODEX_LOGIN_SCENARIO ?? "complete";
 NodeFS.writeFileSync(`${log}.pid`, String(process.pid));
 
-let signedIn = false;
+let signedIn = scenario === "alreadySignedIn";
 const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const complete = (loginId) => {
   // A completion for another login comes first; the client must ignore it.
@@ -54,6 +54,7 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
             authUrl: "https://auth.openai.com/oauth/authorize?state=s",
           },
         });
+        if (scenario === "missingCompletion") signedIn = true;
         if (scenario === "complete") complete("login-browser");
         return;
       }
