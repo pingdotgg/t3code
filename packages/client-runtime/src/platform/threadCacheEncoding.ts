@@ -50,35 +50,9 @@ class InvalidThreadCache extends Schema.TaggedError<InvalidThreadCache>()(
   {},
 ) {}
 
-// The forward-compatible item arrays validate every decoded row a second time after dropping
-// unknown tags. Rows that are all known decode in one pass; otherwise the original codec runs.
-const KnownItemsFirstProjection = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
-  ...fields,
-  turnItems: Schema.Union([Schema.Array(OrchestrationV2TurnItemJson), fields.turnItems]),
-  visibleTurnItems: Schema.Union([
-    Schema.Array(OrchestrationV2ProjectedTurnItemJson),
-    fields.visibleTurnItems,
-  ]),
-}));
-
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeCompatible = Schema.decodeUnknownEffect(
-  Schema.Union([
-    StoredCompactThreadSnapshot.mapFields((fields) => ({
-      ...fields,
-      snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-        ...snapshotFields,
-        projection: KnownItemsFirstProjection,
-      })),
-    })),
-    StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
-      ...fields,
-      snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-        ...snapshotFields,
-        projection: KnownItemsFirstProjection,
-      })),
-    })),
-  ]),
+  Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
 );
 
 const hasReadableRows = Schema.is(
@@ -102,9 +76,11 @@ const hasReadableRows = Schema.is(
 );
 const readTurnItem = makeJsonRowReader(OrchestrationV2TurnItemJson);
 const readVisibleRow = makeJsonRowReader(OrchestrationV2ProjectedTurnItemJson);
-const decodeTurnItems = Schema.decodeUnknownOption(KnownItemsFirstProjection.fields.turnItems);
+const decodeTurnItems = Schema.decodeUnknownOption(
+  OrchestrationV2ThreadProjectionJson.fields.turnItems,
+);
 const decodeVisibleRows = Schema.decodeUnknownOption(
-  KnownItemsFirstProjection.fields.visibleTurnItems,
+  OrchestrationV2ThreadProjectionJson.fields.visibleTurnItems,
 );
 // The other tables that grow with a thread's turns. A run's model selection needs the codec.
 const { attempts, nodes, providerTurns, messages, checkpoints } =
