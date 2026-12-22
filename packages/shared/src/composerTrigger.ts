@@ -165,7 +165,9 @@ function detectComposerPathTrigger(token: string, tokenStart: number, cursor: nu
   const query = match[1] ?? "";
   if (isLineReferenceQuery(query)) return null;
   // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
-  if (token.startsWith("(@") && query.split(")").length > query.split("(").length) return null;
+  if (token[match.index - 1] === "(" && query.split(")").length > query.split("(").length) {
+    return null;
+  }
   return {
     kind: "path" as const,
     query,
