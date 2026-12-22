@@ -432,8 +432,18 @@ export interface ProjectionInheritedBackgroundTurnItem {
   readonly runId: RunId;
 }
 
-export type ProviderSwitchHistoryItem =
+/** `unread` marks history that cannot fit in a handoff, so its payload was never read. */
+export type HandoffHistoryItem =
   | OrchestrationV2TurnItem
+  | {
+      readonly id: TurnItemId;
+      readonly runId: RunId | null;
+      readonly ordinal: number;
+      readonly unread: true;
+    };
+
+export type ProviderSwitchHistoryItem =
+  | HandoffHistoryItem
   | { readonly id: TurnItemId; readonly skipped: true };
 
 const HANDOFF_HISTORY_ITEM_TYPES = [
@@ -449,6 +459,34 @@ const HANDOFF_HISTORY_ITEM_TYPES = [
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
 const HANDOFF_HISTORY_ITEM_TYPES_LIST = `(${HANDOFF_HISTORY_ITEM_TYPES.map((type) => `'${type}'`).join(",")})`;
+
+const HANDOFF_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set([
+  "command_execution",
+  "dynamic_tool",
+  "web_search",
+  "file_change",
+] satisfies ReadonlyArray<(typeof HANDOFF_HISTORY_ITEM_TYPES)[number]>);
+
+// A handoff holds at most 64 KB and a message's IDs and labels alone cost over 250 bytes, so the
+// newest rows of one type can fill it. An older row could at best use leftover bytes, and reading
+// them all loads gigabytes in a long thread.
+const HANDOFF_TOOL_ITEMS_READ = 256;
+
+/** The tool rows of `rows` (oldest first) that are too old to fit in a handoff. */
+function toolRowsPastHandoff<Row extends { readonly type: string }>(
+  rows: ReadonlyArray<Row>,
+): ReadonlySet<Row> {
+  const past = new Set<Row>();
+  const read = new Map<string, number>();
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index]!;
+    if (!HANDOFF_TOOL_ITEM_TYPES.has(row.type)) continue;
+    const count = read.get(row.type) ?? 0;
+    if (count >= HANDOFF_TOOL_ITEMS_READ) past.add(row);
+    else read.set(row.type, count + 1);
+  }
+  return past;
+}
 
 // Whole inputs of a long thread can exceed the heap before the handoff budget picks any.
 const HANDOFF_COMMAND_INPUT_CHARS = 2_000;
@@ -1069,6 +1107,7 @@ export interface ProjectionStoreV2Shape {
   /**
    * A thread's visible items as the full projection shows them, with payloads only for handoff
    * history rows (compacted as for a turn start). Builds a pull request's thread digest.
+   * `unreadItems` counts the tool rows left out of `history` because they are too old to fit.
    */
   readonly getPullRequestThreadContext: (threadId: ThreadId) => Effect.Effect<
     {
@@ -1076,6 +1115,7 @@ export interface ProjectionStoreV2Shape {
       readonly runs: OrchestrationV2ThreadProjection["runs"];
       readonly visibleItems: ReadonlyArray<Pick<OrchestrationV2TurnItem, "threadId" | "runId">>;
       readonly history: ReadonlyArray<OrchestrationV2TurnItem>;
+      readonly unreadItems: number;
     },
     ProjectionStoreV2Error
   >;
@@ -1084,6 +1124,11 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId | null>,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
+  /** `getHandoffItems` with tool rows too old to fit in a handoff left unread. */
+  readonly getBoundedHandoffItems: (
+    threadId: ThreadId,
+    runIds?: ReadonlyArray<RunId | null>,
+  ) => Effect.Effect<ReadonlyArray<HandoffHistoryItem>, ProjectionStoreV2Error>;
   /** Native occupancy counts full outputs, even when the next handoff only sends their tails. */
   readonly sumTurnStartHistory: (
     threadId: ThreadId,
@@ -1097,9 +1142,10 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<Extract<OrchestrationV2TurnItem, { readonly type: "error" }>>,
     ProjectionStoreV2Error
   >;
+  /** `null` selects imported rows. */
   readonly getProviderSwitchHistory: (
     threadId: ThreadId,
-    runIds?: ReadonlyArray<RunId>,
+    runIds?: ReadonlyArray<RunId | null>,
   ) => Effect.Effect<ReadonlyArray<ProviderSwitchHistoryItem>, ProjectionStoreV2Error>;
   /** One page of a thread's items in `runIds`, newest first; `null` selects imported rows. */
   readonly getTurnItemTail: (
@@ -8138,7 +8184,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         runIds: ReadonlyArray<RunId | null> | undefined,
         options:
           | { readonly mode: "turn-start" | "all" }
-          | { readonly mode: "switch"; readonly skip: (id: TurnItemId) => void },
+          | {
+              readonly mode: "switch" | "bounded";
+              readonly leaveOut: (
+                item: Exclude<ProviderSwitchHistoryItem, OrchestrationV2TurnItem>,
+              ) => void;
+            },
         visit: (item: OrchestrationV2TurnItem) => void,
       ) {
         const { mode } = options;
@@ -8152,9 +8203,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const keys = yield* sql<{
           readonly rowid: number;
           readonly turn_item_id: string;
+          readonly run_id: string | null;
+          readonly type: string;
+          readonly ordinal: number;
           readonly bytes: number | null;
         }>`
-          SELECT rowid, turn_item_id,
+          SELECT rowid, turn_item_id, run_id, type, ordinal,
             ${mode === "switch" ? sql`CASE WHEN ${eligible} THEN octet_length(payload_json) END` : sql`octet_length(payload_json)`} AS bytes
           FROM orchestration_v2_projection_turn_items
             ${mode === "turn-start" && runIds !== undefined ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx` : sql``}
@@ -8163,10 +8217,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${runIds === undefined ? sql`` : turnItemRunIdsMatch(threadId, runIds)}
           ORDER BY ${runIds === undefined ? sql`ordinal` : sql`+ordinal`} ASC, turn_item_id ASC
         `;
-        yield* visitPayloadPages(keys, (key, payload) =>
-          key.bytes === null && options.mode === "switch"
-            ? Effect.sync(() => options.skip(TurnItemId.make(key.turn_item_id)))
-            : decodeTurnItemPayload(payload).pipe(Effect.map(visit)),
+        if (!("leaveOut" in options)) {
+          return yield* visitPayloadPages(keys, (_key, payload) =>
+            decodeTurnItemPayload(payload).pipe(Effect.map(visit)),
+          );
+        }
+        const past = toolRowsPastHandoff(keys);
+        yield* visitPayloadPages(
+          keys.map((key) => (past.has(key) ? { ...key, bytes: null, unread: true } : key)),
+          (key, payload) => {
+            if (key.bytes !== null) return decodeTurnItemPayload(payload).pipe(Effect.map(visit));
+            const id = TurnItemId.make(key.turn_item_id);
+            return Effect.sync(() =>
+              options.leaveOut(
+                "unread" in key
+                  ? {
+                      id,
+                      runId: key.run_id === null ? null : RunId.make(key.run_id),
+                      ordinal: key.ordinal,
+                      unread: true,
+                    }
+                  : { id, skipped: true },
+              ),
+            );
+          },
         );
       },
       (effect, threadId) =>
@@ -8189,6 +8263,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const items: OrchestrationV2TurnItem[] = [];
       yield* visitHistory(threadId, runIds, { mode: "all" }, (item) =>
         items.push(compactHandoffItem(item)),
+      );
+      return items;
+    });
+
+    const getBoundedHandoffItems: ProjectionStoreV2Shape["getBoundedHandoffItems"] = Effect.fn(
+      "ProjectionStore.getBoundedHandoffItems",
+    )(function* (threadId, runIds) {
+      const items: HandoffHistoryItem[] = [];
+      yield* visitHistory(
+        threadId,
+        runIds,
+        {
+          mode: "bounded",
+          leaveOut: (item) => {
+            if ("unread" in item) items.push(item);
+          },
+        },
+        (item) => items.push(compactHandoffItem(item)),
       );
       return items;
     });
@@ -8228,7 +8320,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       yield* visitHistory(
         threadId,
         runIds,
-        { mode: "switch", skip: (id) => items.push({ id, skipped: true }) },
+        { mode: "switch", leaveOut: (item) => items.push(item) },
         (item) => items.push(compactHandoffItem(item)),
       );
       return items;
@@ -8419,7 +8511,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   (node.run_id IS NULL AND node.kind = 'root_turn')
                   OR node.node_id IN (
                     SELECT node_id FROM orchestration_v2_projection_runtime_requests
-                    WHERE thread_id = ${threadId} AND status = 'pending' AND kind = 'user_input'
+                    WHERE thread_id = ${threadId} AND status = 'pending'
                   )
                   OR node.run_id IN (
                     SELECT run_id FROM orchestration_v2_projection_runs
@@ -8616,10 +8708,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                   OR item.type IN ('command_execution', 'dynamic_tool', 'subagent')
                   OR (
-                    item.type = 'user_input_request'
+                    item.type IN ('approval_request', 'user_input_request')
                     AND json_extract(item.payload_json, '$.requestId') IN (
                       SELECT runtime_request_id FROM orchestration_v2_projection_runtime_requests
-                      WHERE thread_id = ${threadId} AND status = 'pending' AND kind = 'user_input'
+                      WHERE thread_id = ${threadId} AND status = 'pending'
                     )
                   )
                   OR (
@@ -9635,15 +9727,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         SELECT CASE
           WHEN (SELECT COALESCE(SUM(octet_length(payload_json)), 0) FROM tool_rows) <= ${limit}
             THEN 0
-          ELSE (
-            -- json_valid is false past SQLite's nesting limit, where json_tree would fail.
-            SELECT COALESCE(SUM(CASE WHEN json_valid(payload_json) THEN (
-              SELECT COALESCE(SUM(octet_length(leaf.value)), 0)
-              FROM json_tree(tool_rows.payload_json, '$.output') AS leaf
-              WHERE leaf.type = 'text'
-            ) ELSE 0 END), 0)
-            FROM tool_rows
-          )
+          -- A running total stops at the row that passes the limit instead of parsing every output.
+          ELSE COALESCE((
+            SELECT total FROM (
+              SELECT SUM(bytes) OVER (ROWS UNBOUNDED PRECEDING) AS total FROM (
+                -- json_valid is false past SQLite's nesting limit, where json_tree would fail.
+                SELECT CASE WHEN json_valid(payload_json) THEN (
+                  SELECT COALESCE(SUM(octet_length(leaf.value)), 0)
+                  FROM json_tree(tool_rows.payload_json, '$.output') AS leaf
+                  WHERE leaf.type = 'text'
+                ) ELSE 0 END AS bytes
+                FROM tool_rows
+              )
+            )
+            WHERE total > ${limit}
+            LIMIT 1
+          ), 0)
         END AS bytes
       `.pipe(
         Effect.map((rows) => rows[0]?.bytes ?? 0),
@@ -9815,9 +9914,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       from: number,
       through: number,
     ) {
-      const hasRenderMarker = sql`(item.payload_json LIKE '%htmlRender%'
-        OR item.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
-        OR item.payload_json LIKE '%preview_recording_stop%')`;
+      // Every rendered page and MCP app sets inline_work_output. A stopped recording does not, but
+      // its result is a few short fields. Other tool outputs, gigabytes in a long thread, stay unread.
+      const hasRenderMarker = sql`CASE
+        WHEN item.inline_work_output = 1 THEN item.payload_json LIKE '%htmlRender%'
+          OR item.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
+          OR item.payload_json LIKE '%preview_recording_stop%'
+        WHEN octet_length(item.payload_json) <= 65536
+          THEN item.payload_json LIKE '%preview_recording_stop%'
+        ELSE 0 END`;
       const itemInRuns = runOrdinalBetween("item.run_id", from, through);
       // A window that skips early runs is usually a few runs, so check the run first and
       // skip reading the other runs' large tool outputs. CASE keeps SQLite to that order.
@@ -10437,11 +10542,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         function* (threadId) {
           const index = yield* readTimelineIndex(threadId, new Set());
           const eligible = new Set<string>(HANDOFF_HISTORY_ITEM_TYPES);
-          const rowids = index.visible.flatMap(({ item, synthetic }) =>
+          const rows = index.visible.flatMap(({ item, synthetic }) =>
             synthetic === undefined && item.rowid !== undefined && eligible.has(item.type)
-              ? [item.rowid]
+              ? [{ rowid: item.rowid, type: item.type }]
               : [],
           );
+          const past = toolRowsPastHandoff(rows);
+          const rowids = rows.flatMap((row) => (past.has(row) ? [] : [row.rowid]));
           const sizes =
             rowids.length === 0
               ? []
@@ -10468,6 +10575,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               runId: item.runId,
             })),
             history,
+            unreadItems: past.size,
           };
         },
         (effect, threadId) =>
@@ -14340,6 +14448,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getHandoffItems: readOnReader(getHandoffItems),
+      getBoundedHandoffItems: readOnReader(getBoundedHandoffItems),
       getPullRequestThreadContext: readOnReader(getPullRequestThreadContext),
       sumTurnStartHistory: readOnReader(sumTurnStartHistory),
       getTurnStartHistory: readOnReader(getTurnStartHistory),
