@@ -118,6 +118,8 @@ export const FileBrowserModel = Schema.Struct({
    */
   opening: Schema.Record(Schema.String, Schema.Number),
   tooltip: OpenTooltip,
+  /** Downloads still reading; one past a short wait shows the progress toast. */
+  downloads: Schema.Number,
 });
 export type FileBrowserModel = typeof FileBrowserModel.Type;
 
@@ -146,6 +148,7 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
   PressedEscapeInSearch: { repeat: Schema.Boolean },
   FailedDownload: { message: Schema.String },
   SucceededDownload: {},
+  ElapsedDownloadWait: {},
   PressedFindShortcut: {},
   OpenedRowMenu: {
     path: Schema.String,
@@ -184,6 +187,11 @@ export const FileBrowserEvents = UiSchema.TaggedEnum({
 export type FileBrowserEvents = typeof FileBrowserEvents.Type;
 
 const DOWNLOAD_TOAST = "file-tree-download";
+
+// apps/web: a quick download finishes without flashing the progress toast.
+const WaitBeforeDownloadToast = Command.make("t3/files/WaitBeforeDownloadToast", {}, () =>
+  Effect.sleep("300 millis").pipe(Effect.as(FileBrowserMessage.ElapsedDownloadWait())),
+);
 
 const SearchInput = Html.ref("FileBrowserSearch", "input");
 const TreeRow = Html.ref("FileBrowserRow", "button");
@@ -590,6 +598,7 @@ export const FileBrowserNoDeps = Html.component({
       expandAll: false,
       opening: {},
       tooltip: null,
+      downloads: 0,
     });
   },
   update: {
@@ -723,11 +732,26 @@ export const FileBrowserNoDeps = Html.component({
       $.model.search.length > 0 || repeat
         ? $.evolve({ search: "" })
         : $.run(HtmlCommand.Blur.make({ ref: SearchInput }).pipe(Command.asNoop)),
-    SucceededDownload: ($) => $.send(Toast.Owner, Toast.close(DOWNLOAD_TOAST)),
+    ElapsedDownloadWait: ($) =>
+      $.model.downloads === 0
+        ? $
+        : $.send(
+            Toast.Owner,
+            Toast.add({
+              id: DOWNLOAD_TOAST,
+              variant: "loading",
+              title: messagesFor($.reads.i18n.locale)(msg("Preparing file download…")),
+            }),
+          ),
+    SucceededDownload: ($) =>
+      $.evolve({ downloads: (downloads) => Math.max(0, downloads - 1) }).send(
+        Toast.Owner,
+        Toast.close(DOWNLOAD_TOAST),
+      ),
     // Same id as the pending toast: the error takes its place, or shows again if it was dismissed.
     FailedDownload: ($, { message }) => {
       const m = messagesFor($.reads.i18n.locale);
-      return $.send(
+      return $.evolve({ downloads: (downloads) => Math.max(0, downloads - 1) }).send(
         Toast.Owner,
         Toast.add({
           id: DOWNLOAD_TOAST,
@@ -792,25 +816,16 @@ export const FileBrowserNoDeps = Html.component({
         return step.emit(FileBrowserEvents.RequestedOpenPreview({ path: menu.path }));
       if (value === "download") {
         // apps/web: the whole file is read into memory before the browser saves it.
-        const m = messagesFor($.reads.i18n.locale);
-        return step
-          .send(
-            Toast.Owner,
-            Toast.add({
-              id: DOWNLOAD_TOAST,
-              variant: "loading",
-              title: m(msg("Preparing file download…")),
+        return step.evolve({ downloads: (downloads) => downloads + 1 }).run(
+          WaitBeforeDownloadToast.make({}),
+          DownloadWorkspaceFile.make({ cwd: $.props.cwd, relativePath: menu.path }).pipe(
+            Command.match({
+              onSuccess: () => FileBrowserMessage.SucceededDownload(),
+              onFailure: (error) =>
+                FileBrowserMessage.FailedDownload({ message: FilesApi.filesErrorText(error) }),
             }),
-          )
-          .run(
-            DownloadWorkspaceFile.make({ cwd: $.props.cwd, relativePath: menu.path }).pipe(
-              Command.match({
-                onSuccess: () => FileBrowserMessage.SucceededDownload(),
-                onFailure: (error) =>
-                  FileBrowserMessage.FailedDownload({ message: FilesApi.filesErrorText(error) }),
-              }),
-            ),
-          );
+          ),
+        );
       }
       if (value === "copy-mention" || value === "copy-path") {
         return step.evolve({ notice: messagesFor($.reads.i18n.locale)(msg("Copied")) }).run(
