@@ -635,30 +635,30 @@ export const make = Effect.gen(function* () {
       })),
     );
 
-  /** Like gh: GH_HOST, then the only host signed in to, then github.com. */
-  const defaultHost = Effect.fn("GitHubSourceControlProvider.defaultHost")(function* (input: {
-    readonly cwd: string;
-  }) {
-    const configured = environment.GH_HOST?.trim().toLowerCase();
-    if (configured) return configured;
-    const settings = yield* sourceControlHost.settings
-      .getWithSecrets(GitHubClient.definition.kind)
-      .pipe(
-        Effect.map((current) => current.sourceControlHosts[GitHubClient.definition.kind]),
-        Effect.orElseSucceed(() => undefined),
-        Effect.map((stored) => readSourceControlHostSettings(GitHubClient.settings, stored)),
+  /**
+   * Like gh: GH_HOST, then the only host signed in to, then github.com. Unreadable settings or gh
+   * logins also mean github.com: a host that merely looks like the only one must not be picked.
+   */
+  const defaultHost = Effect.fn("GitHubSourceControlProvider.defaultHost")(
+    function* (input: { readonly cwd: string }) {
+      const configured = environment.GH_HOST?.trim().toLowerCase();
+      if (configured) return configured;
+      const settings = yield* sourceControlHost.settings
+        .getWithSecrets(GitHubClient.definition.kind)
+        .pipe(
+          Effect.map((current) => current.sourceControlHosts[GitHubClient.definition.kind]),
+          Effect.map((stored) => readSourceControlHostSettings(GitHubClient.settings, stored)),
+        );
+      const isOn = (host: string) => settings.hosts[host]?.enabled !== false;
+      const hosts = new Set(
+        [...Object.entries(settings.tokens), ...Object.entries(settings.signIns)]
+          .filter(([, secret]) => secret !== "")
+          .map(([host]) => host),
       );
-    const isOn = (host: string) => settings.hosts[host]?.enabled !== false;
-    const hosts = new Set(
-      [...Object.entries(settings.tokens), ...Object.entries(settings.signIns)]
-        .filter(([, secret]) => secret !== "")
-        .map(([host]) => host),
-    );
-    if (environmentToken("github.com", environment) !== null) hosts.add("github.com");
-    // Signed in to github.com, it is the default whatever else gh lists.
-    if (hosts.has("github.com") && isOn("github.com")) return "github.com";
-    const status = yield* gh
-      .run({
+      if (environmentToken("github.com", environment) !== null) hosts.add("github.com");
+      // Signed in to github.com, it is the default whatever else gh lists.
+      if (hosts.has("github.com") && isOn("github.com")) return "github.com";
+      const output = yield* gh.run({
         operation: "GitHubSourceControlProvider.defaultHost",
         command: discovery.executable,
         args: discovery.authArgs,
@@ -666,17 +666,17 @@ export const make = Effect.gen(function* () {
         allowNonZeroExit: true,
         timeoutMs: 10_000,
         concurrency: GH_PROCESS_CONCURRENCY,
-      })
-      .pipe(
-        Effect.map((output) => output.stdout),
-        Effect.orElseSucceed(() => ""),
-      );
-    // A login gh could not verify still counts: an unreachable github.com must not make an
-    // Enterprise host look like the only one.
-    for (const account of parseGitHubAuthStatus(status).accounts) hosts.add(account.host);
-    const [only, ...others] = [...hosts].filter(isOn);
-    return only !== undefined && others.length === 0 ? only : "github.com";
-  });
+      });
+      const status = parseGitHubAuthStatus(output.stdout);
+      if (!status.parsed) return "github.com";
+      // A login gh could not verify still counts: an unreachable github.com must not make an
+      // Enterprise host look like the only one.
+      for (const account of status.accounts) hosts.add(account.host);
+      const [only, ...others] = [...hosts].filter(isOn);
+      return only !== undefined && others.length === 0 ? only : "github.com";
+    },
+    Effect.orElseSucceed(() => "github.com"),
+  );
 
   const resolveRepository = Effect.fn("GitHubSourceControlProvider.resolveRepository")(
     function* (input: {

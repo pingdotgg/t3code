@@ -1,5 +1,11 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettings,
+  SourceControlProviderKind,
+  VcsProcessTimeoutError,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -166,6 +172,7 @@ function harness(input: {
   readonly gitFailure?: unknown;
   readonly originUrls?: string;
   readonly ghAuthStatus?: unknown;
+  readonly settings?: ServerSettings;
 }) {
   const git: Array<readonly [string, unknown]> = [];
   const graphqlCalls: Array<GraphQlCall> = [];
@@ -204,15 +211,25 @@ function harness(input: {
   };
   const host = TestSourceControlHost.layer({
     git: hostGit,
+    ...(input.settings === undefined ? {} : { settings: input.settings }),
     process: {
       run: (args) =>
-        Effect.succeed(
-          args.command === "gh" && args.args[0] === "auth" && input.ghAuthStatus !== undefined
-            ? processOutput(encodeJson(input.ghAuthStatus))
-            : args.args[0] === "remote"
-              ? processOutput(input.remotes)
-              : processOutput(input.resolved ?? "", input.resolved ? 0 : 1),
-        ),
+        args.command === "gh" && input.ghAuthStatus === "timeout"
+          ? Effect.fail(
+              new VcsProcessTimeoutError({
+                operation: args.operation,
+                command: "gh",
+                cwd: args.cwd,
+                timeoutMs: 10_000,
+              }),
+            )
+          : Effect.succeed(
+              args.command === "gh" && args.args[0] === "auth" && input.ghAuthStatus !== undefined
+                ? processOutput(encodeJson(input.ghAuthStatus))
+                : args.args[0] === "remote"
+                  ? processOutput(input.remotes)
+                  : processOutput(input.resolved ?? "", input.resolved ? 0 : 1),
+            ),
     },
   });
   const graphql =
@@ -686,6 +703,20 @@ describe("GitHubSourceControlProvider writes", () => {
         "github.acme.example GET user",
         "github.acme.example POST orgs/acme/repos",
       ]);
+    }).pipe(Effect.provideService(HostProcess.Environment, {}), Effect.provide(layer));
+  });
+
+  it.effect("publishes to github.com when gh cannot say which hosts it is signed in to", () => {
+    const { layer } = harness({
+      remotes: "",
+      ghAuthStatus: "timeout",
+      settings: applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+        sourceControlHosts: { github: { tokens: { "github.acme.example": "saved" } } },
+      }),
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      assert.strictEqual(yield* gh.publishHost!({ cwd: "/repo" }), "github.com");
     }).pipe(Effect.provideService(HostProcess.Environment, {}), Effect.provide(layer));
   });
 
