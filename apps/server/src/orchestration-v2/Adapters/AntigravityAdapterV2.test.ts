@@ -3939,6 +3939,20 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           content: { type: "text", text: steerAnswer },
         });
         yield* send(usage);
+        // A background subagent's approved tool call must not reopen the finished reply.
+        yield* opened.requestPermission(
+          {
+            sessionId: "mock-session-1",
+            toolCall: {
+              toolCallId: "11111111-1111-4111-8111-111111111111:call_read",
+              kind: "read",
+              title: "Read config.yaml",
+              status: "pending",
+            },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          },
+          { requestId: "subagent-read", method: "session/request_permission" },
+        );
         // A second steer while the prompt is still open must not mistake the first answer
         // for unfinished work, or its own answer would be taken for a pre-steer reply.
         const secondSteerId = MessageId.make("message-antigravity-wait-steer-2");
