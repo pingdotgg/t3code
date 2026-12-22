@@ -122,18 +122,25 @@ function foldCharacter(character: string): string {
     .replace(/[łøđðħı]/, (letter) => STROKE_LETTERS[letter]!);
 }
 
+// Needs no limit: keys are single UTF-16 units, so it cannot outgrow the BMP.
+const foldedUnitCache = new Map<string, string>();
+
+function foldUnit(character: string): string {
+  const cached = foldedUnitCache.get(character);
+  if (cached !== undefined) return cached;
+  const folded = foldCharacter(character);
+  const unit = folded.length === 1 ? folded : character;
+  foldedUnitCache.set(character, unit);
+  return unit;
+}
+
 /**
  * `text` with case and accents folded one UTF-16 unit at a time, so offsets
  * and word starts still read from `text` and highlights need no mapping. A
  * letter that folds to more or less than one unit ("ß", "ﬁ") stays as it is.
  */
 function foldInPlace(text: string): string {
-  return text
-    .replace(/[\u0080-\uffff]/g, (character) => {
-      const folded = foldCharacter(character);
-      return folded.length === 1 ? folded : character;
-    })
-    .toLowerCase();
+  return text.replace(/[\u0080-\uffff]/g, foldUnit).toLowerCase();
 }
 
 function stripCombiningAccents(word: string): string {
@@ -1401,6 +1408,7 @@ function messagePhraseFinder(query: string) {
   const foldedPhrase = wordsTogether(
     words.map((word) => stripCombiningAccents(foldInPlace(word))),
     exact,
+    true,
   );
   const queryNonAscii = NON_ASCII.test(query);
   // Apostrophes are straight in the query, and straightening keeps offsets.
@@ -1648,7 +1656,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
     return {
       token,
       folded,
-      accented: new RegExp(accentedWordPattern(folded), "gu"),
+      accented: new RegExp(accentedWordPattern(folded, true), "gu"),
       nonAscii: NON_ASCII.test(token),
       mustStartWord: Array.from(token).length < MESSAGE_WORD_START_LENGTH,
       // Too short to search, so it only narrows: grading by it would reorder
@@ -1677,8 +1685,10 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
         const foldedFound = findMessageToken(
           text,
           (folded ??= foldInPlace(text)),
-          // oxlint-disable-next-line eslint/no-cond-assign -- memoizes the decomposed-accent test per text, the first time a token needs it, like the folded text on the line above
-          (decomposed ??= DROPPED_ACCENT.test(text)) ? accented : foldedToken,
+          // oxlint-disable-next-line eslint/no-cond-assign -- memoizes the decomposed-accent or kana-voicing-mark test per text, the first time a token needs it, like the folded text on the line above
+          (decomposed ??= DROPPED_ACCENT.test(text) || KANA_VOICING_MARK.test(text))
+            ? accented
+            : foldedToken,
           tokens.length === 1,
         );
         if (foldedFound !== null && (found === null || foldedFound.quality >= found.quality)) {

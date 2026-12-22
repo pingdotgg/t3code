@@ -6,7 +6,7 @@ import {
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 
-import { resolveTimelineMinimapPreview } from "./timelineMinimapItems";
+import { markdownPlainText, resolveTimelineMinimapPreview } from "./timelineMinimapItems";
 
 describe("resolveTimelineMinimapPreview", () => {
   it("previews a quote, a context chip and a file link in the user's message as their text", () => {
@@ -55,6 +55,7 @@ describe("resolveTimelineMinimapPreview", () => {
     });
     expect(preview?.userText).toBe("Run the tests first.");
     expect(preview?.assistantText).toBe("Done. The cache is cold. [!TIP] Keep this.");
+    expect(markdownPlainText("> \\[!NOTE\\]\n> Literal.")).toBe("[!NOTE] Literal.");
   });
   it("runs the text inside inline HTML together, as the reply shows it", () => {
     const preview = resolveTimelineMinimapPreview({

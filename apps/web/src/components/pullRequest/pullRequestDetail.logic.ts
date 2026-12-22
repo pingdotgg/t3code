@@ -8,7 +8,7 @@ import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-e
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
-import { scriptNumber } from "@t3tools/shared/markdownClipboard";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
@@ -18,7 +18,12 @@ import {
   type PullRequestActionSubject,
 } from "@t3tools/client-runtime/pull-request-actions";
 
-import { isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
+import {
+  isEscapedAlertQuote,
+  isMarkdownHardBreak,
+  markdownHtmlComments,
+  markdownTree,
+} from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import {
@@ -807,6 +812,7 @@ function markdownExcerpt(
         const marker = GITHUB_ALERT_MARKER.exec(first.value);
         if (
           marker &&
+          !isEscapedAlertQuote(node) &&
           (/[\r\n]$/.test(marker[0]) ||
             paragraph?.children.length === 1 ||
             isMarkdownHardBreak(paragraph?.children[1]))
@@ -874,10 +880,9 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
-    // The comment renders GitHub's emoji shortcodes, so its excerpt does too.
     ...markdownExcerpt(
       found.body,
-      sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "github",
+      sourceControlClients.parseChangeRequestUrl(url)?.definition.githubEmoji ?? false,
     ),
   };
 }
