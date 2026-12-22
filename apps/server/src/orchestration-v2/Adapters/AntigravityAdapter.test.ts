@@ -1830,7 +1830,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
   );
 
   it.effect(
-    "cancels a detached permission request and drops buffered wake state when its continuation is cleared",
+    "cancels a detached permission request and drops buffered wake state when its continuation is retired",
     () =>
       Effect.gen(function* () {
         const agy = yield* openRunningCommand(
@@ -1858,7 +1858,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
           })
           .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* agy.offers[0]!.clearIfCurrent!();
+        yield* agy.offers[0]!.retireIfCurrent!();
         assert.deepEqual(yield* Fiber.join(permFiber), {
           outcome: { outcome: "cancelled" },
         });

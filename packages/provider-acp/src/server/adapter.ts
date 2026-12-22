@@ -7882,13 +7882,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const clearOwner = Effect.gen(function* () {
             if ((yield* Ref.get(continuationGeneration)) !== generation) return;
             yield* Ref.set(continuationRequested, false);
-            yield* Ref.update(wakeBuffer, (current) =>
-              current.filter((notification) => notification.sessionId !== sessionId),
-            );
-            yield* Ref.update(wakeReports, ({ reports, offered }) => ({
-              reports: new Map([...reports].filter(([key]) => !offered.has(key))),
-              offered: noWakeReports.offered,
-            }));
             const ownedEndedIds = yield* Ref.getAndSet(
               activeContinuationEndedAwaitedIds,
               new Set(),
@@ -7896,9 +7889,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (!(yield* Ref.get(stoppedRunQuarantine))) {
               yield* reconcileSettledDetachedAwaitedTasks(sessionId, ownedEndedIds);
             }
-            yield* resolveTurnAttached(false);
           });
           const clearIfCurrent = () => continuationPermit.withPermit(clearOwner);
+          const retireIfCurrent = () =>
+            continuationPermit.withPermit(
+              Effect.gen(function* () {
+                if ((yield* Ref.get(continuationGeneration)) !== generation) return;
+                yield* Ref.update(wakeBuffer, (current) =>
+                  current.filter((notification) => notification.sessionId !== sessionId),
+                );
+                yield* Ref.update(wakeReports, ({ reports, offered }) => ({
+                  reports: new Map([...reports].filter(([key]) => !offered.has(key))),
+                  offered: noWakeReports.offered,
+                }));
+                yield* clearOwner;
+                yield* resolveTurnAttached(false);
+              }),
+            );
           yield* continuationRequests.offer({
             threadId: route.threadId,
             providerThreadId: route.providerThreadId,
@@ -7906,6 +7913,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             detail: null,
             ...(notification === null ? {} : { notification }),
             clearIfCurrent,
+            retireIfCurrent,
             onRunEndedWithoutStarting: clearIfCurrent,
             dispatchIfCurrent: (effect) =>
               continuationPermit.withPermit(
@@ -8358,7 +8366,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (yield* Ref.get(stoppedRunQuarantine)) return false;
                 if ((yield* Ref.get(activeTurn)) !== null) return null;
                 const sessionId = yield* Ref.get(activeSessionId);
-                // Clearing the offered wake replaces turnAttached, so take the waiter first.
+                // Retiring the offered wake replaces turnAttached, so take the waiter first.
                 const attached = turnAttached;
                 if (sessionId !== null) yield* offerContinuationRun(sessionId);
                 return attached;

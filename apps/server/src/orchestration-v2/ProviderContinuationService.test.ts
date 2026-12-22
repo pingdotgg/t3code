@@ -563,7 +563,7 @@ describe("ProviderContinuationService", () => {
   );
 
   it.effect(
-    "after a provider switch, retires a buffered wake but still delivers message_text wakes",
+    "after a provider switch, retires only wakes that can drop their output without stopping work",
     () =>
       Effect.gen(function* () {
         const replacement = {
@@ -624,21 +624,24 @@ describe("ProviderContinuationService", () => {
             modelSelection: replacement,
           });
 
-          const cleared = yield* Deferred.make<void>();
+          const retired = yield* Deferred.make<void>();
           let guardedDispatchCalled = false;
+          let cleared = false;
+          const clearIfCurrent = () => Effect.sync(() => void (cleared = true));
           const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
           yield* requests.offer({
             threadId,
             providerThreadId,
             driver,
             detail: null,
-            clearIfCurrent: () => Deferred.succeed(cleared, undefined),
+            clearIfCurrent,
+            retireIfCurrent: () => Deferred.succeed(retired, undefined),
             dispatchIfCurrent: (effect) =>
               Effect.sync(() => {
                 guardedDispatchCalled = true;
               }).pipe(Effect.andThen(Effect.asSome(effect))),
           });
-          yield* Deferred.await(cleared);
+          yield* Deferred.await(retired);
 
           const textCommitted = yield* awaitEvent(
             (event) =>
@@ -652,11 +655,13 @@ describe("ProviderContinuationService", () => {
             driver,
             detail: "Command exited with code 0.",
             delivery: "message_text",
+            clearIfCurrent,
           });
           yield* Fiber.join(textCommitted);
 
           const projection = yield* orchestrator.getThreadProjection(threadId);
           assert.isFalse(guardedDispatchCalled);
+          assert.isFalse(cleared, "clearing can stop the old provider's background work");
           assert.deepEqual(
             projection.messages.map((message) => [message.text, message.creationSource]),
             [["Command exited with code 0.", "server"]],

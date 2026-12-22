@@ -79,16 +79,16 @@ export const layer = Layer.effectDiscard(
       });
 
     // A continuation cancelled while queued, or run by another provider after a switch, never reaches
-    // the adapter that buffered the wake; only the request can release that adapter's wake latch.
+    // the adapter that offered the wake; only the request can release that adapter's wake latch.
     const releaseIfNeverReached = Effect.fn("ProviderContinuationService.releaseIfNeverReached")(
       function* (
         request: ProviderContinuationRequests.ProviderContinuationRequest,
         messageId: MessageId,
-        bufferedOnInstanceId: ProviderInstanceId | undefined,
+        originInstanceId: ProviderInstanceId | undefined,
         dispatched: Orchestrator.OrchestratorV2DispatchResult,
       ) {
-        const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
-        if (onRunEndedWithoutStarting === undefined) return;
+        const { onRunEndedWithoutStarting, retireIfCurrent } = request;
+        if (onRunEndedWithoutStarting === undefined && retireIfCurrent === undefined) return;
         const runId = dispatched.storedEvents.flatMap(({ event }) =>
           event.type === "run.created" && event.payload.userMessageId === messageId
             ? [event.payload.id]
@@ -109,15 +109,22 @@ export const layer = Layer.effectDiscard(
                 ThreadManagementService.isTerminalRunStatus(event.payload.status),
             ),
             Stream.runHead,
-            Effect.flatMap((ended) =>
-              Option.isSome(ended) &&
-              ended.value.event.type === "run.updated" &&
-              (ended.value.event.payload.startedAt === null ||
-                (bufferedOnInstanceId !== undefined &&
-                  ended.value.event.payload.providerInstanceId !== bufferedOnInstanceId))
+            Effect.flatMap((ended) => {
+              if (Option.isNone(ended) || ended.value.event.type !== "run.updated") {
+                return Effect.void;
+              }
+              const run = ended.value.event.payload;
+              if (
+                retireIfCurrent !== undefined &&
+                originInstanceId !== undefined &&
+                run.providerInstanceId !== originInstanceId
+              ) {
+                return retireIfCurrent();
+              }
+              return run.startedAt === null && onRunEndedWithoutStarting !== undefined
                 ? onRunEndedWithoutStarting()
-                : Effect.void,
-            ),
+                : Effect.void;
+            }),
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.provider-continuation.run-watch-failed", {
                 threadId: request.threadId,
@@ -152,13 +159,6 @@ export const layer = Layer.effectDiscard(
       );
     });
 
-    const retireWake = (request: ProviderContinuationRequests.ProviderContinuationRequest) =>
-      request.clearIfCurrent !== undefined
-        ? request.clearIfCurrent()
-        : request.dispatchIfCurrent !== undefined
-          ? request.dispatchIfCurrent(Effect.void)
-          : Effect.void;
-
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
         const projection = yield* readContinuation(request);
@@ -172,7 +172,11 @@ export const layer = Layer.effectDiscard(
               delegatedCompletionRetryKey(request, request.delegatedCompletion),
             );
           }
-          yield* retireWake(request);
+          if (request.clearIfCurrent !== undefined) {
+            yield* request.clearIfCurrent();
+          } else if (request.dispatchIfCurrent !== undefined) {
+            yield* request.dispatchIfCurrent(Effect.void);
+          }
           return;
         }
         if (request.delegatedCompletion !== undefined) {
@@ -265,31 +269,35 @@ export const layer = Layer.effectDiscard(
                         { discard: true },
                       ),
                     ),
-                    Effect.andThen(retireWake(request)),
+                    Effect.andThen(
+                      request.clearIfCurrent !== undefined
+                        ? request.clearIfCurrent()
+                        : request.dispatchIfCurrent !== undefined
+                          ? request.dispatchIfCurrent(Effect.void)
+                          : Effect.void,
+                    ),
                   ),
               }),
             );
           yield* clearRetryAttempt(retryKey);
           return;
         }
-        // Buffered output lives in the session that offered the wake; another provider would run it empty.
+        // Another provider would run the origin session's buffered output as an empty turn.
         // activeProviderThreadId can't tell: any late update from the old provider moves it back.
-        const bufferedOnInstanceId =
-          request.delivery === "message_text"
-            ? undefined
-            : projection.providerThreads.find(
-                (candidate) => candidate.id === request.providerThreadId,
-              )?.providerInstanceId;
+        const originInstanceId = projection.providerThreads.find(
+          (candidate) => candidate.id === request.providerThreadId,
+        )?.providerInstanceId;
         if (
-          bufferedOnInstanceId !== undefined &&
-          bufferedOnInstanceId !== projection.thread.providerInstanceId
+          request.retireIfCurrent !== undefined &&
+          originInstanceId !== undefined &&
+          originInstanceId !== projection.thread.providerInstanceId
         ) {
           yield* Effect.logInfo("orchestration-v2.provider-continuation.provider-switched", {
             threadId: request.threadId,
             providerThreadId: request.providerThreadId,
             providerInstanceId: projection.thread.providerInstanceId,
           });
-          yield* retireWake(request);
+          yield* request.retireIfCurrent();
           return;
         }
         const messageId =
@@ -319,7 +327,7 @@ export const layer = Layer.effectDiscard(
           })
           .pipe(
             Effect.tap((dispatched) =>
-              releaseIfNeverReached(request, messageId, bufferedOnInstanceId, dispatched),
+              releaseIfNeverReached(request, messageId, originInstanceId, dispatched),
             ),
           );
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
