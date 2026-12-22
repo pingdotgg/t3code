@@ -146,6 +146,10 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
   );
   return {
     ...actual,
+    useEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
+      scope === AuthSourceControlWriteScope,
+    readEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
+      scope === AuthSourceControlWriteScope,
     environmentSession: {
       ...actual.environmentSession,
       sessionStateAtom: (() => session) as never,
@@ -238,7 +242,13 @@ function setup(input: {
   issues?: ThreadIssueLink[];
   configLoaded?: boolean;
   hasServerThread?: boolean;
-  repo?: { currentBranch: string; refs: readonly VcsRef[]; github?: boolean; pr?: number };
+  repo?: {
+    currentBranch: string;
+    refs: readonly VcsRef[];
+    github?: boolean;
+    pr?: number;
+    prState?: "open" | "merged";
+  };
   workingTree?: { insertions: number; deletions: number };
   draftId?: DraftId;
 }) {
@@ -274,9 +284,9 @@ function setup(input: {
           aheadOfDefaultCount: 0,
           pr: input.repo.pr
             ? {
-                state: "open",
+                state: input.repo.prState ?? "open",
                 number: input.repo.pr,
-                title: "Update panel",
+                title: "Update panel with full width pull request row",
                 headRef: input.repo.currentBranch,
                 baseRef: "main",
                 url: `https://github.com/org/web/pull/${input.repo.pr}`,
@@ -675,4 +685,42 @@ it("stacks multi-repository summary above the machine and scripts row without ho
   expect(scriptsRect.right).toBeLessThanOrEqual(cardRect.right);
   expect(machineRect.width).toBeGreaterThan(100);
   expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth);
+});
+
+it("gives pull request rows full width beneath inline git actions and keeps actions when branch is hidden", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/web",
+    folder: "/work/web",
+    repo: { currentBranch: "lg/sync-upstream-p1-wave2", refs: [], pr: 602, prState: "merged" },
+    workingTree: { insertions: 42, deletions: 5 },
+  });
+
+  await using screen = await render(<Panel fixture={fixture} isGitRepo />);
+  const repo = screen.getByRole("region", { name: "plain" });
+  const branch = repo.getByRole("combobox");
+  const createPr = repo.getByRole("button", { name: /Create PR/ });
+  const prRow = repo.getByRole("button", { name: /#602/ });
+
+  await expect.element(createPr).toBeVisible();
+  await expect.element(prRow).toBeVisible();
+
+  const branchRect = branch.element().getBoundingClientRect();
+  const createPrRect = createPr.element().getBoundingClientRect();
+  const prRect = prRow.element().getBoundingClientRect();
+
+  expect(branchRect.right).toBeLessThanOrEqual(createPrRect.left + 1);
+  expect(prRect.top).toBeGreaterThanOrEqual(branchRect.bottom - 1);
+  expect(prRect.right).toBeGreaterThan(createPrRect.left + 20);
+  expect(Math.abs(prRect.right - createPrRect.right)).toBeLessThanOrEqual(8);
+
+  await screen.unmount();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    uiLanguage: "en",
+    threadDetailsItems: { branch: false },
+  });
+  await using hiddenBranch = await render(<Panel fixture={fixture} isGitRepo />);
+  const hiddenRepo = hiddenBranch.getByRole("region", { name: "plain" });
+  await expect.element(hiddenRepo.getByRole("combobox")).not.toBeInTheDocument();
+  await expect.element(hiddenRepo.getByRole("button", { name: /Create PR/ })).toBeVisible();
 });

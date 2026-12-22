@@ -117,6 +117,8 @@ interface BranchToolbarProps {
   panelSection?: "all" | "machine" | "workspace" | "branch";
   /** Alignment for panel menus when a section sits on the trailing side of a header row. */
   panelMenuAlign?: "start" | "end";
+  /** Inline actions rendered beside only the branch row in panel layout. */
+  panelBranchActions?: ReactNode;
   /** Marks the machine row's icon with local checkout or worktree, for when no workspace row shows. */
   badgeWorkspaceMode?: boolean;
   /** The machine row is hidden, so the workspace row shows even for a folder with no worktrees. */
@@ -785,6 +787,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   layout = "composer",
   panelSection = "all",
   panelMenuAlign = "start",
+  panelBranchActions,
   badgeWorkspaceMode = false,
   machineRowHidden = false,
   forceNewWorktree = false,
@@ -996,6 +999,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             {...(onActiveThreadBranchOverrideChange ? { onActiveThreadBranchOverrideChange } : {})}
             startFromOrigin={startFromOrigin}
             onStartFromOriginChange={onStartFromOriginChange}
+            panelActions={panelBranchActions}
             {...(onCheckoutPullRequestRequest ? { onCheckoutPullRequestRequest } : {})}
             {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
           />

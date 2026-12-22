@@ -303,40 +303,52 @@ function ThreadDetailsPanelContents(props: ThreadDetailsPanelProps) {
               }
             />
           ) : null;
-        const summary =
+        const showSummary =
           !workspace &&
           offersGit &&
           folderIsRepo &&
-          props.gitCwd &&
-          (show.branch || show.git || editor) ? (
+          props.gitCwd !== null &&
+          (show.branch || show.git || Boolean(editor));
+        const summaryGit =
+          showSummary && show.git
+            ? {
+                showActions: visible.gitActions,
+                showChanges: visible.changes,
+                gitCwd: props.gitCwd,
+                name: props.activeProjectName ?? "",
+                workspaceMutationId: props.workspaceMutationId,
+                activeThreadRef,
+                ...(props.draftId ? { draftId: props.draftId } : {}),
+                ...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {}),
+              }
+            : null;
+        const summaryActions = summaryGit?.showActions ? (
+          <GitActionsControl {...summaryGit} inlinePart="actions" />
+        ) : null;
+        const summary =
+          showSummary && props.gitCwd !== null ? (
             <RepositorySummary
               name={props.activeProjectName ?? project?.title ?? props.gitCwd}
               path={props.gitCwd}
-              editor={editor}
-              branch={
-                show.branch ? (
-                  <BranchToolbar
-                    layout="panel"
-                    panelSection="branch"
-                    {...(props.branchToolbarRef ? { ref: props.branchToolbarRef } : {})}
-                    {...branchToolbarProps}
-                  />
+              changes={
+                summaryGit?.showChanges ? (
+                  <GitActionsControl {...summaryGit} inlinePart="changes" />
                 ) : null
               }
-              git={
-                show.git
-                  ? {
-                      showActions: visible.gitActions,
-                      showChanges: visible.changes,
-                      gitCwd: props.gitCwd,
-                      name: props.activeProjectName ?? "",
-                      workspaceMutationId: props.workspaceMutationId,
-                      activeThreadRef,
-                      ...(props.draftId ? { draftId: props.draftId } : {}),
-                      ...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {}),
-                    }
-                  : null
-              }
+              editor={editor}
+              {...(show.branch
+                ? {
+                    branch: (
+                      <BranchToolbar
+                        layout="panel"
+                        panelSection="branch"
+                        panelBranchActions={summaryActions}
+                        {...(props.branchToolbarRef ? { ref: props.branchToolbarRef } : {})}
+                        {...branchToolbarProps}
+                      />
+                    ),
+                  }
+                : { actions: summaryActions })}
             />
           ) : null;
         const showMultiRepoSummary =

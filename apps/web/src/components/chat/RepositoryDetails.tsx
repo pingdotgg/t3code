@@ -14,24 +14,30 @@ import { FolderGit2Icon } from "lucide-react";
 import { BranchToolbarBranchSelector } from "../BranchToolbarBranchSelector";
 import GitActionsControl from "../GitActionsControl";
 import { ProjectLabel } from "../ProjectLabel";
+import { cn } from "../../lib/utils";
 import { BranchIssuesPanel } from "./BranchIssuesPanel";
 import { resolveThreadDetailsVisibility } from "./threadDetailsItems";
+import { THREAD_DETAILS_PANEL_INLINE_ACTIONS_CLASS } from "./threadDetailsPanelStyles";
+
+type RepositorySummaryBodyProps =
+  | { branch: ReactNode; actions?: never }
+  | { branch?: null | undefined; actions?: ReactNode };
 
 export function RepositorySummary({
   name,
   path,
-  git,
+  changes,
   editor,
   branch,
+  actions,
   showIcon = true,
 }: {
   name: string;
   path: string;
-  git: ComponentProps<typeof GitActionsControl> | null;
+  changes?: ReactNode;
   editor: ReactNode;
-  branch: ReactNode;
   showIcon?: boolean;
-}) {
+} & RepositorySummaryBodyProps) {
   return (
     <section
       aria-label={name}
@@ -53,17 +59,13 @@ export function RepositorySummary({
             <span data-privacy="project">{path}</span>
           </TooltipPopup>
         </Tooltip>
-        {git?.showChanges ? <GitActionsControl {...git} inlinePart="changes" /> : null}
+        {changes}
         {editor}
       </div>
-      <div className="flex min-w-0 items-start empty:hidden">
-        {branch ? <div className="min-w-0 flex-1">{branch}</div> : null}
-        {git?.showActions ? (
-          <div className="ms-auto flex max-w-[48%] shrink-0 items-center self-start py-1 pe-1 empty:hidden">
-            <GitActionsControl {...git} inlinePart="actions" />
-          </div>
-        ) : null}
-      </div>
+      {branch ??
+        (actions ? (
+          <div className={cn("w-fit", THREAD_DETAILS_PANEL_INLINE_ACTIONS_CLASS)}>{actions}</div>
+        ) : null)}
     </section>
   );
 }
@@ -108,21 +110,23 @@ export function RepositoryDetails({
       .filter((binding) => binding.resourceId === resource.id)
       .map((binding) => binding.alias)
       .join(" / ") || resource.name;
+  const git = {
+    name: resource.name,
+    gitCwd: resource.checkoutRoot,
+    activeThreadRef: { environmentId, threadId },
+    repositoryTarget: target,
+    showActions,
+    showChanges,
+    onOpenChanges,
+  };
+  const actions = showActions ? <GitActionsControl {...git} inlinePart="actions" /> : null;
   return (
     <>
       <RepositorySummary
         name={name}
         path={resource.checkoutRoot}
         showIcon={showIcon}
-        git={{
-          name: resource.name,
-          gitCwd: resource.checkoutRoot,
-          activeThreadRef: { environmentId, threadId },
-          repositoryTarget: target,
-          showActions,
-          showChanges,
-          onOpenChanges,
-        }}
+        changes={showChanges ? <GitActionsControl {...git} inlinePart="changes" /> : null}
         editor={
           showOpenInPicker || showTerminalButton ? (
             <OpenInPicker
@@ -153,20 +157,23 @@ export function RepositoryDetails({
             />
           ) : null
         }
-        branch={
-          showBranch ? (
-            <BranchToolbarBranchSelector
-              repository={{ target, cwd: resource.checkoutRoot }}
-              environmentId={environmentId}
-              threadId={threadId}
-              displayMode="panel"
-              envLocked
-              effectiveEnvModeOverride="worktree"
-              startFromOrigin={false}
-              onStartFromOriginChange={() => {}}
-            />
-          ) : null
-        }
+        {...(showBranch
+          ? {
+              branch: (
+                <BranchToolbarBranchSelector
+                  repository={{ target, cwd: resource.checkoutRoot }}
+                  environmentId={environmentId}
+                  threadId={threadId}
+                  displayMode="panel"
+                  envLocked
+                  effectiveEnvModeOverride="worktree"
+                  startFromOrigin={false}
+                  onStartFromOriginChange={() => {}}
+                  panelActions={actions}
+                />
+              ),
+            }
+          : { actions })}
       />
       {showIssues ? (
         <BranchIssuesPanel environmentId={environmentId} cwd={resource.checkoutRoot} />
