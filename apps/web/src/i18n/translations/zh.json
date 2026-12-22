@@ -5424,7 +5424,7 @@
   "6e4e458bf87aab2f": "请回到提供商并重试。",
   "6201064c845571c1": "请重新连接环境后重试。",
   "8d7d4c2cb1e435e6": ["正在重试提供商（", ["progress"], "）"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
@@ -5433,7 +5433,7 @@
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
@@ -5442,7 +5442,7 @@
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
