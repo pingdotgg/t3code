@@ -247,6 +247,11 @@ export function wrappedCommand(
     let targetIndex = index + 1;
     while (true) {
       const option = tokens[targetIndex];
+      const redirection = SHELL_REDIRECTION_OPERATOR.exec(option ?? "");
+      if (redirection) {
+        targetIndex += redirection[2] ? 1 : 2;
+        continue;
+      }
       if (option === "--") return tokens[targetIndex + 1] ? targetIndex + 1 : null;
       if (!option?.startsWith("-")) return option ? targetIndex : null;
       if (/^(?:-[ahlpqv]*[fo]|--(?:format|output))$/u.test(option)) targetIndex += 2;
