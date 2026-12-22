@@ -357,7 +357,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "theme",
     title: msg("Themes"),
     to: "/settings/appearance",
-    searchTerms: [msg("appearance colors palette custom import")],
+    searchTerms: [msg("Colors & themes"), msg("appearance colors palette custom import")],
     targetId: "appearance",
   },
   {
