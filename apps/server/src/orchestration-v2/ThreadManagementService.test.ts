@@ -493,8 +493,8 @@ it.effect(
   },
 );
 
-/** A named wait on a queued message that Send now moved into the running turn. */
-const waitForPromotedMessage = Effect.fnUntraced(function* (untilDelegatedWorkSettled = false) {
+/** A queued message that Send now moved into the running turn, and named waits on it. */
+const promotedMessage = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const sink = yield* EventSink.EventSinkV2;
   const now = yield* DateTime.now;
@@ -542,16 +542,24 @@ const waitForPromotedMessage = Effect.fnUntraced(function* (untilDelegatedWorkSe
       turnItemUpdatedEvent("steer", steer),
     ],
   });
-  const waiter = yield* threads
-    .waitForThread({
-      threadId: thread.id,
-      projectId: thread.projectId,
-      runId: original.id,
-      untilDelegatedWorkSettled,
-      timeoutMs: 15_000,
-    })
-    .pipe(Effect.forkChild);
-  yield* TestClock.adjust(0);
+  const wait = Effect.fnUntraced(function* (
+    options: Pick<
+      Parameters<typeof threads.waitForThread>[0],
+      "questionCursor" | "untilDelegatedWorkSettled" | "untilStarted"
+    > = {},
+  ) {
+    const waiter = yield* threads
+      .waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        runId: original.id,
+        timeoutMs: 15_000,
+        ...options,
+      })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust(0);
+    return waiter;
+  });
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const hasUnreadSteer = orchestrator.hasUnreadSteer;
   const sawUnread = yield* Deferred.make<void>();
@@ -594,10 +602,9 @@ const waitForPromotedMessage = Effect.fnUntraced(function* (untilDelegatedWorkSe
   return {
     sink,
     now,
-    projectId: thread.projectId,
     active,
     steer,
-    waiter,
+    wait,
     retry,
     requeue,
     endHost,
@@ -606,73 +613,36 @@ const waitForPromotedMessage = Effect.fnUntraced(function* (untilDelegatedWorkSe
   };
 });
 
-it.effect("waitForThread follows an unread promoted message after its host turn ends", () =>
+it.effect.each([
+  { label: "", options: {} },
+  { label: " when its question cursor changed", options: { questionCursor: "answered" } },
+])("waitForThread holds an ended host for its unread promoted message$label", ({ options }) =>
   Effect.gen(function* () {
-    const { waiter, retry, requeue, endHost, endRetry, sawUnread } =
-      yield* waitForPromotedMessage();
+    const { wait, retry, requeue, endHost, endRetry, sawUnread } = yield* promotedMessage;
     yield* endHost;
+    const waiter = yield* wait(options);
     const premature = yield* Effect.raceFirst(Fiber.join(waiter), sawUnread);
-    expect(premature?.run?.id).toBeUndefined();
+    expect(premature).toBeUndefined();
     yield* requeue;
     yield* endRetry;
     expect(yield* Fiber.join(waiter)).toMatchObject({ timedOut: false, run: { id: retry.id } });
   }).pipe(Effect.provide(makeLayer())),
 );
 
-it.effect(
-  "waitForThread untilStarted settles on an ended host with an unread promoted message",
-  () =>
-    Effect.gen(function* () {
-      const { projectId, active, endHost } = yield* waitForPromotedMessage();
-      yield* endHost;
-      const threads = yield* ThreadManagementService.ThreadManagementService;
-      const started = yield* threads
-        .waitForThread({
-          threadId: active.threadId,
-          projectId,
-          runId: RunId.make("original"),
-          untilStarted: true,
-          timeoutMs: 1_000,
-        })
-        .pipe(Effect.forkChild);
-      yield* TestClock.adjust(1_000);
-      expect(yield* Fiber.join(started)).toMatchObject({ timedOut: false, run: { id: active.id } });
-    }).pipe(Effect.provide(makeLayer())),
-);
-
-it.effect("waitForThread holds an unread promoted message when its question cursor changed", () =>
+it.effect("waitForThread untilStarted settles on an ended host with an unread message", () =>
   Effect.gen(function* () {
-    const { projectId, active, retry, requeue, endHost, endRetry, sawUnread } =
-      yield* waitForPromotedMessage();
+    const { wait, active, endHost } = yield* promotedMessage;
     yield* endHost;
-    yield* sawUnread;
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    vi.mocked(orchestrator.hasUnreadSteer).mockRestore();
-    const hasUnreadSteer = orchestrator.hasUnreadSteer;
-    const checked = yield* Deferred.make<void>();
-    vi.spyOn(orchestrator, "hasUnreadSteer").mockImplementation((...args) =>
-      hasUnreadSteer(...args).pipe(Effect.tap(() => Deferred.succeed(checked, undefined))),
-    );
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    const waiter = yield* threads
-      .waitForThread({
-        threadId: active.threadId,
-        projectId,
-        runId: RunId.make("original"),
-        questionCursor: "answered",
-        timeoutMs: 15_000,
-      })
-      .pipe(Effect.forkChild);
-    yield* Deferred.await(checked);
-    yield* requeue;
-    yield* endRetry;
-    expect(yield* Fiber.join(waiter)).toMatchObject({ timedOut: false, run: { id: retry.id } });
+    const waiter = yield* wait({ untilStarted: true });
+    yield* TestClock.adjust(15_000);
+    expect(yield* Fiber.join(waiter)).toMatchObject({ timedOut: false, run: { id: active.id } });
   }).pipe(Effect.provide(makeLayer())),
 );
 
 it.effect("waitForThread sees a declined promoted message cancelled while its host runs", () =>
   Effect.gen(function* () {
-    const { sink, now, waiter, retry, requeue } = yield* waitForPromotedMessage();
+    const { sink, now, wait, retry, requeue } = yield* promotedMessage;
+    const waiter = yield* wait();
     yield* requeue;
     yield* sink.write({
       events: [
@@ -694,7 +664,8 @@ it.effect(
   "waitForThread follows a promoted message back to the queue when steering is declined",
   () =>
     Effect.gen(function* () {
-      const { waiter, retry, requeue, endHost, endRetry } = yield* waitForPromotedMessage(true);
+      const { wait, retry, requeue, endHost, endRetry } = yield* promotedMessage;
+      const waiter = yield* wait({ untilDelegatedWorkSettled: true });
       yield* requeue;
       yield* endHost;
       yield* endRetry;
@@ -706,7 +677,8 @@ it.effect(
 
 it.effect("waitForThread settles once Stop discards the promoted message's unread steer", () =>
   Effect.gen(function* () {
-    const { sink, now, active, steer, waiter, sawUnread } = yield* waitForPromotedMessage(true);
+    const { sink, now, active, steer, wait, sawUnread } = yield* promotedMessage;
+    const waiter = yield* wait({ untilDelegatedWorkSettled: true });
     yield* sink.write({
       events: [
         runEvent("active-stopped", "run.updated", {

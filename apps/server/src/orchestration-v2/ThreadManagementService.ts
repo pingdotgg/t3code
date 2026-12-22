@@ -1321,6 +1321,7 @@ const make = Effect.gen(function* () {
     let targetRunId = selectedRun.id;
     // Work counts from the run that answers, so sends queued after it are left out.
     let anchorRun = selectedRun;
+    const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     const outcome = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
       const requestedId = input.runId ?? targetRunId;
       const found = runs.find((candidate) => candidate.id === requestedId);
@@ -1353,7 +1354,7 @@ const make = Effect.gen(function* () {
       // a requeue committed during the delivery check cannot pass for a read steer.
       if (
         terminal &&
-        (input.untilStarted !== true || input.untilDelegatedWorkSettled === true) &&
+        (input.untilStarted !== true || untilDelegatedWorkSettled) &&
         input.runId !== undefined &&
         anchorRun.userMessageId !== selectedRun.userMessageId
       ) {
@@ -1385,7 +1386,6 @@ const make = Effect.gen(function* () {
           (input.untilStarted === true && run.status !== "queued"),
       };
     });
-    const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     const delegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
       // A named run removed before it started has no work; another run's reply is not its answer.
       if (input.runId !== undefined && neverStarted(run)) return { resultRun: run, runs: [] };
