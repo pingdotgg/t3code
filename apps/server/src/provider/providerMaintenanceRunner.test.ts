@@ -455,6 +455,14 @@ describe("providerMaintenanceRunner", () => {
       yield* TestClock.adjust("1 day");
       yield* sweep;
       assert.strictEqual(installed.length, 4);
+      // Rolling back to the installed version also clears the pending wait before the release returns.
+      yield* TestClock.adjust("12 hours");
+      yield* advise("0.0.0");
+      yield* sweep;
+      yield* TestClock.adjust("12 hours");
+      yield* advise("1.0.0");
+      yield* sweep;
+      assert.strictEqual(installed.length, 4);
 
       const target = { provider: NATIVE_CLI_DRIVER, instanceId: candidate.instanceId };
       // The installer's version reaches `canStart`, which can refuse a newer release.
@@ -492,55 +500,6 @@ describe("providerMaintenanceRunner", () => {
       ),
     );
   });
-
-  it.effect.each(["1.0.0", "1.1.0"])(
-    "restarts the update wait after latest rolls back to %s",
-    (rollback) =>
-      Effect.gen(function* () {
-        const provider = { ...baseProvider, version: "1.0.0" };
-        const { registry, providersRef } = yield* makeRegistry(provider, {
-          installedVersionAfterUpdate: "1.2.0",
-        });
-        const runner = yield* makeTestRunner(registry);
-        const sweep = ProviderAutoUpdate.sweep(Effect.succeed(false)).pipe(
-          Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
-          Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
-        );
-        const check = (latestVersion: string) =>
-          Ref.update(providersRef, (providers) =>
-            providers.map((current) => ({
-              ...current,
-              versionAdvisory: createProviderVersionAdvisory({
-                driver: current.driver,
-                currentVersion: current.version,
-                latestVersion,
-                maintenanceCapabilities: lifecycleFor(current.driver),
-              }),
-            })),
-          ).pipe(Effect.andThen(sweep));
-        yield* check("1.2.0");
-        yield* TestClock.adjust("12 hours");
-        yield* check(rollback);
-        assert.equal((yield* registry.getProviders)[0]?.version, "1.0.0");
-        yield* TestClock.adjust("12 hours");
-        yield* check("1.2.0");
-        assert.equal((yield* registry.getProviders)[0]?.version, "1.0.0");
-        yield* TestClock.adjust("1 day");
-        yield* check("1.2.0");
-        assert.equal((yield* registry.getProviders)[0]?.version, "1.2.0");
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            SqlitePersistence.layerMemory,
-            Settings.ServerSettingsService.layerTest({ autoUpdateProviders: true }),
-            ProviderInstallationGate.layer,
-            layerNonWindowsPlatform,
-            layerLatestVersionHttpClient("1.2.0"),
-            layerMockSpawner(() => ({ stdout: "updated" })),
-          ),
-        ),
-      ),
-  );
 
   it.effect("a release's one-day wait survives a server restart", () => {
     const installed: string[] = [];

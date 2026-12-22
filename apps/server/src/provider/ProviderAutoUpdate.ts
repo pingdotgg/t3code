@@ -44,7 +44,8 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     if (
       !next?.enabled ||
       !advisory?.canUpdate ||
-      (advisory.status !== "current" && (advisory.status !== "behind_latest" || !latest))
+      !latest ||
+      (advisory.status !== "behind_latest" && advisory.status !== "current")
     )
       continue;
     // Accounts sharing one CLI share its record; separate CLIs of one provider each have their own.
@@ -55,7 +56,6 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       ) ?? instanceId;
     if (
       advisory.status === "current" ||
-      !latest ||
       compatibility === "broken" ||
       compatibility === "unsupported"
     ) {
