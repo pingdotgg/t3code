@@ -1886,6 +1886,29 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       expected: ["-  return a - b;", "+  return a + b;"],
     },
     {
+      // Only new_string ends with a line break: b stays context, the extra break shows.
+      case: "Edit adding lines at the end",
+      toolName: "Edit",
+      toolInput: { file_path: "/workspace/list.txt", old_string: "a\nb", new_string: "a\nb\nc\n" },
+      expected: [" a\n b\n+c\n+\n"],
+    },
+    {
+      case: "CRLF Edit adding a line",
+      toolName: "Edit",
+      toolInput: {
+        file_path: "/workspace/list.txt",
+        old_string: "a\r\nb",
+        new_string: "a\r\nb\r\nc",
+      },
+      expected: [" a\r\n b\r\n+c\r\n"],
+    },
+    {
+      case: "Edit adding only a line break",
+      toolName: "Edit",
+      toolInput: { file_path: "/workspace/list.txt", old_string: "foo", new_string: "foo\n" },
+      expected: [" foo\n+\n"],
+    },
+    {
       case: "Write",
       toolName: "Write",
       toolInput: { file_path: "/workspace/notes.md", content: "# Notes\nSome body.\n" },

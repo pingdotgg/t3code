@@ -4942,13 +4942,33 @@ function claudeFileChangeApprovalPrompt(
   }
   const decoded = decodeClaudeFileEditApprovalInput(value);
   if (Option.isNone(decoded)) return undefined;
-  const { file_path, old_string, new_string, replace_all } = decoded.value;
+  const { file_path, replace_all } = decoded.value;
   const scope = replace_all === true ? "Every occurrence of the removed text is replaced.\n" : "";
-  const patch = structuredPatch(
-    file_path,
-    file_path,
-    old_string,
-    new_string,
+  const patch = claudeEditPatch(decoded.value);
+  if (patch === undefined) {
+    return bound(
+      `${scope}Edit changes ${file_path}:\n… preview unavailable because the change is too large to show`,
+    );
+  }
+  if (patch.hunks.length === 0) return undefined;
+  return bound(`${scope}${formatPatch(patch, FILE_HEADERS_ONLY)}`);
+}
+
+// Edit's old_string and new_string are fragments, not whole files. Diff them as if a line break
+// followed each, as it usually does in the file: an unchanged last line stays context, and a
+// line break the edit adds or removes still shows.
+function claudeEditPatch(edit: {
+  readonly file_path: string;
+  readonly old_string: string;
+  readonly new_string: string;
+}) {
+  const eol = `${edit.old_string}${edit.new_string}`.includes("\r\n") ? "\r\n" : "\n";
+  const lines = (text: string) => (text.length === 0 ? text : `${text}${eol}`);
+  return structuredPatch(
+    edit.file_path,
+    edit.file_path,
+    lines(edit.old_string),
+    lines(edit.new_string),
     undefined,
     undefined,
     {
@@ -4956,21 +4976,21 @@ function claudeFileChangeApprovalPrompt(
       timeout: MAX_FILE_CHANGE_APPROVAL_DIFF_TIME_MS,
     },
   );
-  if (patch === undefined) {
-    return bound(
-      `${scope}Edit changes ${file_path}:\n… preview unavailable because the change is too large to show`,
-    );
-  }
-  if (patch.hunks.length === 0) return undefined;
-  dropEndOfFileMarkers(patch);
-  return bound(`${scope}${formatPatch(patch, FILE_HEADERS_ONLY)}`);
 }
 
-// Edit's old_string and new_string are fragments: their last line is not the end of the file.
-function dropEndOfFileMarkers(patch: { readonly hunks: ReadonlyArray<{ lines: string[] }> }) {
-  for (const hunk of patch.hunks) {
-    hunk.lines = hunk.lines.filter((line) => !line.startsWith("\\"));
+// Every line of a Write's body is added, so the patch needs no diff.
+function claudeWritePatch(filePath: string, content: string): string | undefined {
+  if (content.length === 0 || content.length > MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH) {
+    return undefined;
   }
+  const lines = content.split("\n");
+  const endsWithNewline = lines.at(-1) === "";
+  if (endsWithNewline) lines.pop();
+  const body = lines.map((line) => `+${line}\n`).join("");
+  const text = `--- ${filePath}\n+++ ${filePath}\n@@ -0,0 +1,${lines.length} @@\n${body}${
+    endsWithNewline ? "" : "\\ No newline at end of file\n"
+  }`;
+  return text.length <= MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH ? text : undefined;
 }
 
 // Before the tool runs, Open diff has only the tool input: give the Diff panel the proposed change.
@@ -4979,29 +4999,19 @@ function claudePendingFileChangeDiff(
   input: ClaudeNativeToolInput,
 ): string | undefined {
   const normalizedName = classifyClaudeNativeTool(toolName).normalizedName;
-  if (normalizedName !== "edit" && normalizedName !== "write") return undefined;
   if (input.type !== "record") return undefined;
-  const change =
-    normalizedName === "write"
-      ? Option.map(decodeClaudeFileWriteApprovalInput(input.value), (write) => ({
-          filePath: write.file_path,
-          // The current file is not read here, so a Write shows its new body as added lines.
-          before: "",
-          after: write.content,
-        }))
-      : Option.map(decodeClaudeFileEditApprovalInput(input.value), (edit) => ({
-          filePath: edit.file_path,
-          before: edit.old_string,
-          after: edit.new_string,
-        }));
-  if (Option.isNone(change)) return undefined;
-  const { filePath, before, after } = change.value;
-  const patch = structuredPatch(filePath, filePath, before, after, undefined, undefined, {
-    maxEditLength: MAX_FILE_CHANGE_APPROVAL_DIFF_EDIT_LENGTH,
-    timeout: MAX_FILE_CHANGE_APPROVAL_DIFF_TIME_MS,
-  });
+  if (normalizedName === "write") {
+    const write = decodeClaudeFileWriteApprovalInput(input.value);
+    // The current file is not read here, so a Write shows its new body as added lines.
+    return Option.isSome(write)
+      ? claudeWritePatch(write.value.file_path, write.value.content)
+      : undefined;
+  }
+  if (normalizedName !== "edit") return undefined;
+  const edit = decodeClaudeFileEditApprovalInput(input.value);
+  if (Option.isNone(edit)) return undefined;
+  const patch = claudeEditPatch(edit.value);
   if (patch === undefined || patch.hunks.length === 0) return undefined;
-  if (normalizedName === "edit") dropEndOfFileMarkers(patch);
   const text = formatPatch(patch, FILE_HEADERS_ONLY);
   return text.length <= MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH ? text : undefined;
 }
