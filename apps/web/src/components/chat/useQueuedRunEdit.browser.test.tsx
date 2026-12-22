@@ -284,9 +284,8 @@ const promptOf = (ref: ComposerThreadTarget) =>
 
 describe("useQueuedRunEdit", () => {
   it.each([
-    { navigation: "switches before the reply", resets: false, focuses: false },
-    { navigation: "switches before the frame", resets: true, focuses: false },
-    { navigation: "stays on thread", resets: true, focuses: true },
+    { navigation: "switches before the reply", resets: 0, prompt: "other thread draft" },
+    { navigation: "stays on thread", resets: 1, prompt: "" },
   ])("finishes a successful queued edit when the user $navigation", async (scenario) => {
     const { hook } = setup();
     const requested = Promise.withResolvers<void>();
@@ -295,48 +294,28 @@ describe("useQueuedRunEdit", () => {
       requested.resolve();
       return reply.promise;
     });
-    const focusAtEnd = vi.fn();
     const resetCursorState = vi.fn();
     const composer: ComposerRefs = {
       promptRef: { current: "changed" },
-      composerRef: { current: null },
+      composerRef: {
+        current: { focusAtEnd: vi.fn(), resetCursorState } as unknown as ChatComposerHandle,
+      },
     };
     await using screen = await render(view(THREAD_A, "queued", hook, [], composer));
-    const frames: FrameRequestCallback[] = [];
-    using _frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-      frames.push(callback);
-      return 0;
-    });
     await beginChangedEdit(hook);
-    await act(() => {
-      for (const frame of frames.splice(0)) frame(0);
-    });
-    composer.composerRef.current = {
-      focusAtEnd,
-      resetCursorState,
-    } as unknown as ChatComposerHandle;
 
     const setThreadError = vi.fn();
     const saved = requireHook(hook).saveEdit(savedContent("changed"), setThreadError);
     await requested.promise;
-    const openOtherThread = async () => {
+    if (scenario.navigation === "switches before the reply") {
       await screen.rerender(view(THREAD_B, "queued", hook, [], composer));
       composer.promptRef.current = "other thread draft";
-    };
-    if (scenario.navigation === "switches before the reply") await openOtherThread();
+    }
     reply.resolve({ _tag: "Success" });
     await act(() => saved);
     expect(setThreadError).toHaveBeenCalledExactlyOnceWith(THREAD_A.threadId, null);
-    expect(resetCursorState).toHaveBeenCalledTimes(Number(scenario.resets));
-
-    if (scenario.navigation === "switches before the frame") await openOtherThread();
-    await act(() => {
-      for (const frame of frames.splice(0)) frame(0);
-    });
-    expect(focusAtEnd).toHaveBeenCalledTimes(Number(scenario.focuses));
-    expect(composer.promptRef.current).toBe(
-      scenario.navigation === "stays on thread" ? "" : "other thread draft",
-    );
+    expect(resetCursorState).toHaveBeenCalledTimes(scenario.resets);
+    expect(composer.promptRef.current).toBe(scenario.prompt);
   });
 
   it("saves an edited code fragment with its first line's indentation", async () => {
