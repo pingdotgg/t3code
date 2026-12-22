@@ -181,6 +181,8 @@ export type ClaudeAgentSdkQueryOptions = Omit<
 } & ClaudeAgentSdkThreadIdentity;
 
 export interface ClaudeAgentSdkQueryOpenInput {
+  readonly forgetMcpTimeouts?: () => void;
+  readonly retryMcpInBackground?: (name: string) => boolean;
   readonly mcpSession?: McpProviderSessionConfig | undefined;
   readonly resume?: true;
   /** A helper process beside the thread's agent: Force stop and OOM reports keep the agent's. */
@@ -211,6 +213,7 @@ export interface ClaudeAgentSdkQuerySession {
     toolUseId: string,
   ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
   readonly lostStdioRoute?: () => boolean;
+  readonly retriedMcpServers?: ReadonlyArray<string>;
   readonly failedStdio?: () => ReadonlyArray<string>;
   readonly mcpServerStatus: Effect.Effect<
     ReadonlyArray<ClaudeMcpServerStatus>,
