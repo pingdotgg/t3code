@@ -45,13 +45,13 @@ it.effect.each([false, true])("returns freed pages online without losing data (f
     yield* sql`CREATE TABLE retained (value TEXT)`;
     yield* sql`INSERT INTO retained VALUES ('keep')`;
     yield* sql`CREATE TABLE discarded (value BLOB)`;
-    yield* sql`INSERT INTO discarded VALUES (zeroblob(6291456))`;
+    yield* sql`INSERT INTO discarded VALUES (zeroblob(10485760))`;
     yield* sql`DROP TABLE discarded`;
     const initial = yield* freePages;
     assert.lengthOf(yield* sql`PRAGMA incremental_vacuum(8)`, 8);
     const before = yield* freePages;
     assert.equal(initial - before, 8);
-    assert.isAbove(before, 1024);
+    assert.isAbove(before, 2048);
     const spans: Array<Tracer.NativeSpan> = [];
     const tracer = Tracer.make({
       span(options) {
@@ -73,8 +73,16 @@ it.effect.each([false, true])("returns freed pages online without losing data (f
     );
     assert.equal(spans[0]?.attributes.get("db.reclaimed_pages"), 1024);
     yield* reclaim;
-    assert.equal(yield* freePages, 0);
-    assert.equal(spans[1]?.attributes.get("db.reclaimed_pages"), before - 1024);
+    assert.equal(yield* freePages, 1024);
+    assert.equal(spans[1]?.attributes.get("db.reclaimed_pages"), before - 2048);
+    // The next writes reuse the pages kept free instead of growing the file again.
+    const size = yield* sql`PRAGMA page_count`;
+    yield* sql`CREATE TABLE added (value BLOB)`;
+    for (let row = 0; row < 4; row++) yield* sql`INSERT INTO added VALUES (zeroblob(4000))`;
+    assert.isBelow(yield* freePages, 1024);
+    yield* reclaim;
+    assert.equal(spans[2]?.attributes.get("db.reclaimed_pages"), 0);
+    assert.deepEqual(yield* sql`PRAGMA page_count`, size);
     assert.deepEqual(yield* sql`SELECT value FROM retained`, [{ value: "keep" }]);
   }).pipe(Effect.provide(storageLayer(file))),
 );

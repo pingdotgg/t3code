@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -54,12 +55,14 @@ const decodeSnapshot = (document: unknown) => {
     readonly baseId?: unknown;
     readonly databases?: unknown;
     readonly order?: unknown;
+    readonly importedLegacy?: unknown;
   } | null;
   return {
     found: saved !== null,
     files: decodeAntigravityUsageCache(document),
     paths: Object.keys(saved?.databases ?? {}),
     order: saved?.order,
+    importedLegacy: saved?.importedLegacy,
     id: typeof saved?.baseId === "string" ? saved.baseId : undefined,
   };
 };
@@ -92,7 +95,8 @@ const make = Effect.gen(function* () {
 
   const changesPath = `${cachePath}.changes`;
   const legacyPath = path.join(host.paths.stateDir, LEGACY_ANTIGRAVITY_CACHE_FILE_NAME);
-  let legacyMerged = false;
+  /** Size and mtime of the older server's file whose usage this cache already holds. */
+  let importedLegacy: unknown;
   let base: ReturnType<typeof cacheBase> | undefined;
 
   const readSnapshot = (filePath: string) =>
@@ -105,13 +109,23 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const snapshot = yield* readSnapshot(cachePath);
       let databases = snapshot.files;
+      importedLegacy = snapshot.importedLegacy;
       if (snapshot.id !== undefined) {
         if (snapshot.paths.length === databases.size) base = cacheBase(snapshot.id, databases);
         const changes = yield* readSnapshot(changesPath);
-        if (changes.id === snapshot.id) databases = applySnapshotChanges(snapshot, changes);
+        if (changes.id === snapshot.id) {
+          databases = applySnapshotChanges(snapshot, changes);
+          importedLegacy = changes.importedLegacy;
+        }
       }
       for (const [canonical, entry] of databases) cache.databases.set(canonical, entry);
       // An older server sharing this directory may hold the only usage of a database deleted since.
+      // Its file stays, because it reads no other.
+      const legacyVersion = yield* fileSystem.stat(legacyPath).pipe(
+        Effect.map((info) => `${info.size}:${Option.getOrUndefined(info.mtime)?.getTime()}`),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (legacyVersion === undefined || legacyVersion === importedLegacy) return;
       const legacy = yield* readSnapshot(legacyPath);
       if (!legacy.found) return;
       for (const [canonical, entry] of legacy.files) {
@@ -119,7 +133,7 @@ const make = Effect.gen(function* () {
         if (known === undefined || usageRows(entry) > usageRows(known))
           cache.databases.set(canonical, entry);
       }
-      legacyMerged = true;
+      importedLegacy = legacyVersion;
       cache.dirty = true;
     }),
   );
@@ -133,7 +147,7 @@ const make = Effect.gen(function* () {
         changes === undefined ? cacheBase(NodeCrypto.randomUUID(), cache.databases) : base!;
       const contents = encodeAntigravityUsageCache(
         { databases: changes?.files ?? cache.databases },
-        { baseId: snapshot.id, order: changes?.order },
+        { baseId: snapshot.id, order: changes?.order, importedLegacy },
       );
       yield* writeFileStringAtomically({
         filePath: changes === undefined ? cachePath : changesPath,
@@ -141,10 +155,6 @@ const make = Effect.gen(function* () {
       });
       base = snapshot;
       if (changes === undefined) yield* fileSystem.remove(changesPath).pipe(Effect.ignore);
-      if (legacyMerged) {
-        legacyMerged = false;
-        yield* fileSystem.remove(legacyPath).pipe(Effect.ignore);
-      }
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),

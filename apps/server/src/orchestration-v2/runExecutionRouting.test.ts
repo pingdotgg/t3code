@@ -23,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import {
   makeProviderEventRoutingState,
   makeProviderSnapshotFilter,
+  pairToolTransitions,
   type ProviderEventRouteIdentity,
   type ProviderEventRoutingState,
   routeProviderEvent,
@@ -693,5 +694,80 @@ describe("RunExecutionService provider event routing", () => {
       { id: TurnItemId.make("turn-item:selection:failed"), runId: failed.id },
       { id: TurnItemId.make("turn-item:selection:cancelled"), runId: cancelled.id },
     ]);
+  });
+});
+
+describe("pairToolTransitions", () => {
+  const { threadId, runId, providerThreadId } = identityFor("pairs");
+  const base = {
+    threadId,
+    runId,
+    providerThreadId,
+    providerTurnId: null,
+    nativeItemRef: null,
+    startedAt: at,
+    completedAt: null,
+  };
+  const nodeId = NodeId.make("node:pairs:tool");
+  const node: Event = {
+    type: "node.updated",
+    driver,
+    node: {
+      ...base,
+      id: nodeId,
+      parentNodeId: null,
+      rootNodeId: NodeId.make("node:pairs:root"),
+      kind: "tool_call",
+      status: "running",
+      countsForRun: true,
+      runtimeRequestId: null,
+      checkpointScopeId: null,
+    },
+  };
+  const itemBase = {
+    ...base,
+    id: TurnItemId.make("turn-item:pairs:tool"),
+    nodeId,
+    parentItemId: null,
+    ordinal: 1,
+    title: null,
+    updatedAt: at,
+  };
+  const item = (turnItem: OrchestrationV2TurnItem): Event => ({
+    type: "turn_item.updated",
+    driver,
+    turnItem,
+  });
+  const image = (status: "running" | "failed" | "completed") =>
+    item({
+      ...itemBase,
+      status,
+      type: "dynamic_tool",
+      toolName: "read",
+      input: {},
+      viewedImagePath: "screenshot.png",
+    });
+
+  it.each([
+    ["an edit", item({ ...itemBase, status: "running", type: "file_change", fileName: "a" }), true],
+    ["a started image view", image("running"), true],
+    ["a failed image view", image("failed"), true],
+    ["a finished image view, whose size is read first", image("completed"), false],
+    [
+      "another call's item",
+      item({
+        ...itemBase,
+        nodeId: NodeId.make("node:pairs:other"),
+        status: "running",
+        type: "file_change",
+        fileName: "a",
+      }),
+      false,
+    ],
+  ] as const)("%s", (_label, event, paired) => {
+    assert.deepEqual(
+      pairToolTransitions([node, event]),
+      paired ? [{ type: "tool_transition", node, item: event }] : [node, event],
+    );
   });
 });

@@ -24,6 +24,8 @@ import { forkParked } from "../serverActivation.ts";
 const RECLAIM_PAGES_PER_PASS = 1024;
 // Each batch is one commit that rewrites shared bookkeeping pages; a larger one blocks writers longer.
 const RECLAIM_BATCH_SIZE = 16;
+// Kept free for the next writes; giving these pages back makes the file grow again right away.
+const RECLAIM_RESERVE_PAGES = 1024;
 const COMPACTION_INTERVAL = Duration.hours(6);
 
 export class DatabaseStorage extends Context.Service<
@@ -139,7 +141,10 @@ const make = Effect.gen(function* () {
     return Effect.gen(function* () {
       if (!(yield* readLayout).incrementalVacuum) return;
       const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-      const limit = Math.min(free[0]?.freelist_count ?? 0, RECLAIM_PAGES_PER_PASS);
+      const limit = Math.min(
+        (free[0]?.freelist_count ?? 0) - RECLAIM_RESERVE_PAGES,
+        RECLAIM_PAGES_PER_PASS,
+      );
       while (reclaimed < limit) {
         // Immediately rejoining the writer queue increases foreground write latency.
         if (reclaimed > 0) yield* Effect.sleep(2);

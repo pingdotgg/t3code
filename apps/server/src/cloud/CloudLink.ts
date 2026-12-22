@@ -108,6 +108,7 @@ import {
   shouldRetryRelayRequest,
 } from "./relayResponse.ts";
 import {
+  CLOUD_PROOF_CLOCK_SKEW_SECONDS,
   hasBoundedCloudProofLifetime,
   hasExactScope,
   isLoopbackEndpointOrigin,
@@ -120,13 +121,12 @@ import { desktopUpdateRestartPending, pendingUpdateHandoffExists } from "./updat
 
 const CLOUD_MINT_NONCE_PREFIX = "cloud-mint-nonce-";
 const CLOUD_MINT_JTI_PREFIX = "cloud-mint-jti-";
-const CLOUD_HEALTH_NONCE_PREFIX = "cloud-health-nonce-";
-const CLOUD_HEALTH_JTI_PREFIX = "cloud-health-jti-";
 export const CLOUD_REPLAY_MARKER_PREFIXES = [
   CLOUD_MINT_NONCE_PREFIX,
   CLOUD_MINT_JTI_PREFIX,
-  CLOUD_HEALTH_NONCE_PREFIX,
-  CLOUD_HEALTH_JTI_PREFIX,
+  // Left by versions that saved a marker per health proof.
+  "cloud-health-nonce-",
+  "cloud-health-jti-",
 ] as const;
 const MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT = Duration.minutes(2);
 const RELAY_CONFIG_FIELD_MESSAGES = {
@@ -329,12 +329,11 @@ export function consumeCloudReplayGuards(input: {
   readonly secrets: ServerSecretStore.ServerSecretStore["Service"];
   readonly names: ReadonlyArray<string>;
   readonly value: Uint8Array;
-  readonly sync?: boolean;
 }) {
   return Effect.forEach(
     input.names,
     (name) =>
-      input.secrets.create(name, input.value, { sync: input.sync ?? true }).pipe(
+      input.secrets.create(name, input.value).pipe(
         Effect.as(true),
         Effect.catchIf(ServerSecretStore.isSecretStoreError, (error) =>
           ServerSecretStore.isSecretAlreadyExistsError(error)
@@ -345,6 +344,24 @@ export function consumeCloudReplayGuards(input: {
     { concurrency: input.names.length },
   ).pipe(Effect.map((created) => created.every(Boolean)));
 }
+
+/**
+ * Accepts each health proof once. The relay sends one every few minutes all day, so these stay in
+ * memory: after a restart a repeat only signs again the status the server already publishes.
+ */
+export const makeHealthReplayGuard = () => {
+  const usedUntil = new Map<string, number>();
+  return (
+    proof: { readonly jti: string; readonly nonce: string; readonly exp: number },
+    nowSeconds: number,
+  ): boolean => {
+    for (const [id, until] of usedUntil) if (until < nowSeconds) usedUntil.delete(id);
+    const ids = [`jti:${proof.jti}`, `nonce:${proof.nonce}`];
+    if (ids.some((id) => usedUntil.has(id))) return false;
+    for (const id of ids) usedUntil.set(id, proof.exp + CLOUD_PROOF_CLOCK_SKEW_SECONDS);
+    return true;
+  };
+};
 
 function validateCloudMintPublicKey(
   publicKey: string,
@@ -1661,6 +1678,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     ),
   );
 
+  const acceptHealthProof = makeHealthReplayGuard();
   const answerHealthRequest = Effect.fn("environment.cloud.health")(
     function* (request: RelayCloudEnvironmentHealthRequest) {
       const relayIssuer = yield* secrets
@@ -1707,17 +1725,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       }
       const proof = proofOption.value;
 
-      const jtiSecretName = yield* replayMarkerName(CLOUD_HEALTH_JTI_PREFIX, proof.jti);
-      const nonceSecretName = yield* replayMarkerName(CLOUD_HEALTH_NONCE_PREFIX, proof.nonce);
-      const consumedReplayGuards = yield* consumeCloudReplayGuards({
-        secrets,
-        names: [jtiSecretName, nonceSecretName],
-        value: stringToBytes(DateTime.formatIso(now)),
-        // The relay checks health all day. A power cut could already lose a marker, whose directory
-        // is never synced, and a health proof repeated after one only reads the status again.
-        sync: false,
-      });
-      if (!consumedReplayGuards) {
+      if (!acceptHealthProof(proof, nowSeconds)) {
         return yield* new CloudLinkProofReplayedError({ request: "health" });
       }
 

@@ -3058,12 +3058,21 @@ describe("UsageService", () => {
         assert.strictEqual(yield* total, 7);
         yield* Effect.promise(() => NodeFSP.rename(`${legacyPath}.saved`, legacyPath));
 
+        const legacy = yield* Effect.promise(() => NodeFSP.readFile(legacyPath, "utf8"));
+
         assert.strictEqual(yield* total, 14);
+        const merged = yield* Effect.promise(() => NodeFSP.stat(cachePath));
+        assert.strictEqual(yield* total, 14);
+        // The older server still finds its own history, and an unchanged file is not imported again.
+        assert.strictEqual(
+          yield* Effect.promise(() => NodeFSP.readFile(legacyPath, "utf8")),
+          legacy,
+        );
+        assert.strictEqual((yield* Effect.promise(() => NodeFSP.stat(cachePath))).ino, merged.ino);
         assert.notInclude(
           yield* Effect.promise(() => NodeFSP.readdir(stateDir)),
-          LEGACY_ANTIGRAVITY_CACHE_FILE_NAME,
+          `${ANTIGRAVITY_CACHE_FILE_NAME}.changes`,
         );
-        assert.strictEqual(yield* total, 14);
       }).pipe(
         Effect.scoped,
         Effect.provide(

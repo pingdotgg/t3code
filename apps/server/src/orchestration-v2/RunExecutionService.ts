@@ -183,18 +183,19 @@ interface ToolTransition {
   readonly item: ProviderAdapter.ProviderAdapterEvent;
 }
 
-/** Streamed text can be held back, and a viewed image's size is read first; a node waits for neither. */
+/** Streamed text can be held back, and a finished image view reads its size; a node waits for neither. */
 const commitsWithItsNode = (item: OrchestrationV2TurnItem) =>
   item.type !== "assistant_message" &&
   item.type !== "reasoning" &&
   !(
     item.type === "dynamic_tool" &&
+    item.status === "completed" &&
     item.viewedImagePath !== undefined &&
     item.viewedImageDimensions === undefined
   );
 
 /** Pairs only events that already arrived together, so a lone node never waits for its item. */
-const pairToolTransitions = (
+export const pairToolTransitions = (
   events: Arr.NonEmptyReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
 ): Arr.NonEmptyReadonlyArray<ProviderAdapter.ProviderAdapterEvent | ToolTransition> => {
   const paired: Array<ProviderAdapter.ProviderAdapterEvent | ToolTransition> = [];

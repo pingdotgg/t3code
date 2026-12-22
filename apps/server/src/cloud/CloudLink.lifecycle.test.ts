@@ -44,7 +44,7 @@ import {
 } from "./config.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
-import { consumeCloudReplayGuards } from "./CloudLink.ts";
+import { consumeCloudReplayGuards, makeHealthReplayGuard } from "./CloudLink.ts";
 import { managedTunnelStartupAction } from "./managedTunnelStartup.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -82,6 +82,19 @@ describe("consumeCloudReplayGuards", () => {
       ),
     ),
   );
+});
+
+describe("makeHealthReplayGuard", () => {
+  it("rejects a repeated jti or nonce for as long as the proof could still verify", () => {
+    const accept = makeHealthReplayGuard();
+    const proof = { jti: "jti-1", nonce: "nonce-1", exp: 300 };
+    expect(accept(proof, 0)).toBe(true);
+    expect(accept(proof, 1)).toBe(false);
+    expect(accept({ ...proof, nonce: "nonce-2" }, 1)).toBe(false);
+    expect(accept({ ...proof, jti: "jti-2" }, 1)).toBe(false);
+    expect(accept({ jti: "jti-3", nonce: "nonce-3", exp: 900 }, 330)).toBe(true);
+    expect(accept(proof, 330)).toBe(false);
+  });
 });
 
 describe("releaseManagedTunnelOnShutdown", () => {
