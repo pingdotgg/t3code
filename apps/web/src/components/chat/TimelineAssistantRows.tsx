@@ -64,6 +64,7 @@ function useSmoothText(text: string, active: boolean) {
       queue.push({ at: performance.now(), size: text.length - previous.length });
     }
     if (!queue.length) return;
+    const segments = graphemes.segment(text);
     let visible = 0;
     let frame: number;
     function draw() {
@@ -73,7 +74,7 @@ function useSmoothText(text: string, active: boolean) {
       for (const part of queue) pending += part.size * (1 - (now - part.at) / REVEAL_MS);
       const count = text.length - Math.floor(pending);
       if (count > visible) {
-        const last = graphemes.segment(text).containing(count - 1);
+        const last = segments.containing(count - 1);
         visible = last ? last.index + last.segment.length : count;
         setShown(text.slice(0, visible));
       }
