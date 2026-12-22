@@ -325,6 +325,8 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`queue`,
             msg({ context: "settings search keyword" })`steer`,
             msg({ context: "settings search keyword" })`while the agent is running`,
+            msg("Opening threads"),
+            msg("Open threads at your last message"),
             msg({ context: "settings search keyword" })`attachments`,
             msg({ context: "settings search keyword" })`resize image attachments`,
             msg({ context: "settings search keyword" })`image resizing`,

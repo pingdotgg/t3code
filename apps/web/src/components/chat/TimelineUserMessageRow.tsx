@@ -439,7 +439,9 @@ function ThreadMovedRow(props: {
   const endpoint = (kind: EnvironmentMachineKind, label: string) => (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <EnvironmentMachineIcon kind={kind} className="size-3 shrink-0" />
-      <span className="truncate font-medium">{label}</span>
+      <span dir="auto" className="truncate font-medium">
+        {label}
+      </span>
     </span>
   );
   const showDestination =
