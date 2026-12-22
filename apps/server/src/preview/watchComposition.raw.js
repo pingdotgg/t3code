@@ -40,14 +40,15 @@ function watchComposition() {
   if (!start) return null;
   return {
     // What the page kept of `typed`, or null when the text around it is no longer the same.
+    // `seen` is false when the field does not show it.
     kept(typed) {
       const now = focused() === element ? around(element) : null;
       if (!now) return null;
       // Code editors type into a hidden field they empty. Nothing before the caret can be lost.
-      if (now[0] === "") return typed;
+      if (now[0] === "") return { text: typed, seen: false };
       const length = start[0].length;
       return same(now[0].slice(0, length), start[0]) && same(now[1], start[1])
-        ? now[0].slice(length)
+        ? { text: now[0].slice(length), seen: true }
         : null;
     },
   };

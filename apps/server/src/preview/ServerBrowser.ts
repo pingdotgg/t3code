@@ -3467,7 +3467,10 @@ const make = Effect.gen(function* () {
         : await session
             .send("Runtime.evaluate", { expression: `(${WATCH_COMPOSITION_SCRIPT})()` })
             .catch(() => null);
-      viewer.composition = { typed: "", objectId: watched?.result.objectId ?? null };
+      viewer.composition = {
+        typed: "",
+        objectId: (!watched?.exceptionDetails && watched?.result.objectId) || null,
+      };
     }
     const { typed, objectId } = viewer.composition;
     viewer.composition.typed = next;
@@ -3482,16 +3485,16 @@ const make = Effect.gen(function* () {
           returnByValue: true,
         })
         .catch(() => null);
-      const kept: unknown = answer?.result.value;
-      if (typeof kept !== "string") return;
-      const keptUnits = kept.match(BACKSPACE_UNITS) ?? [];
+      const kept = answer?.result.value as { text: string; seen: boolean } | null | undefined;
+      if (!kept) return;
+      // A page that only changed the case kept the word, so compare what the keyboard asked for.
+      const recased = kept.text.toLowerCase() === typed.toLowerCase();
+      const shown = !kept.seen ? "" : recased ? typed : kept.text;
+      const shownUnits = shown.match(BACKSPACE_UNITS) ?? [];
+      const keptUnits = kept.text.match(BACKSPACE_UNITS) ?? [];
       const nextUnits = next.match(BACKSPACE_UNITS) ?? [];
       let shared = 0;
-      while (
-        shared < nextUnits.length &&
-        nextUnits[shared]!.toLowerCase() === keptUnits[shared]?.toLowerCase()
-      )
-        shared += 1;
+      while (shared < nextUnits.length && nextUnits[shared] === shownUnits[shared]) shared += 1;
       for (let index = keptUnits.length; index > shared; index -= 1) {
         for (const action of ["down", "up"])
           await dispatchViewerInput(tab, session, viewer, { type: "key", action, ...BACKSPACE });

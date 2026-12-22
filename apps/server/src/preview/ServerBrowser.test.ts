@@ -4316,6 +4316,7 @@ it.live("a composed word never deletes text the page already had", () =>
         [input(`value="hello" maxlength="6"`), corrected, "hellot"],
         [input(`value="123" ${digits}`), hangul, "123"],
         [input(`value="ab" ${upper}`), corrected, "ABTHE"],
+        [input(`value="ab"`), ["i", "I"], "abI"],
       ] as const)
         expect.soft([field, yield* compose(field, words)]).toEqual([field, expected]);
     }),
