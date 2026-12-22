@@ -340,6 +340,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               )}
             >
               <span
+                dir="ltr"
                 className="me-auto truncate text-sm font-medium text-white/90"
                 aria-live="polite"
                 aria-atomic="true"

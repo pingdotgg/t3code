@@ -412,7 +412,11 @@ function ProcessDiagnosticsTable({
                 </td>
                 <td className="px-3 py-2 align-middle text-muted-foreground">
                   <SharedTooltipTrigger
-                    render={<span className="block truncate">{process.command}</span>}
+                    render={
+                      <span dir="ltr" className="block truncate">
+                        {process.command}
+                      </span>
+                    }
                     label={process.command}
                     variant="code"
                   />
@@ -653,7 +657,11 @@ function ProcessResourceHistoryTable({
                 </td>
                 <td className="px-3 py-2 align-middle text-muted-foreground">
                   <SharedTooltipTrigger
-                    render={<span className="block truncate">{process.command}</span>}
+                    render={
+                      <span dir="ltr" className="block truncate">
+                        {process.command}
+                      </span>
+                    }
                     label={process.command}
                     variant="code"
                   />

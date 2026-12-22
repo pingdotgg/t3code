@@ -211,7 +211,10 @@ export function GuideStop({
                             <TooltipPath>{file.path}</TooltipPath>
                           </span>
                           {file.note !== undefined && file.note.trim() !== "" ? (
-                            <span className="ml-auto min-w-0 truncate text-muted-foreground group-data-panel-open:order-last group-data-panel-open:basis-full group-data-panel-open:pl-11 group-data-panel-open:whitespace-normal group-data-panel-open:wrap-anywhere @max-[30rem]/guide:not-group-data-panel-open:hidden">
+                            <span
+                              dir="auto"
+                              className="ml-auto min-w-0 truncate text-muted-foreground group-data-panel-open:order-last group-data-panel-open:basis-full group-data-panel-open:pl-11 group-data-panel-open:whitespace-normal group-data-panel-open:wrap-anywhere @max-[30rem]/guide:not-group-data-panel-open:hidden"
+                            >
                               <GuideProse text={file.note} plain />
                             </span>
                           ) : null}

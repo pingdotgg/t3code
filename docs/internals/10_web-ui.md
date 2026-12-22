@@ -28,8 +28,13 @@ Style with Tailwind classes in the component that renders the element.
 
 Names, titles and comments can be right to left in any interface language. `truncate`,
 `line-clamp-*`, tooltips, `Input` and `Textarea` already follow the first letter of their text, so a
-call site needs nothing. Do not add `dir` only to repeat that. Monospace inputs stay left to right;
-set `dir="ltr"` on any other field that holds a path.
+call site is readable without a `dir`. Code and monospace text stay left to right.
+
+- Set `dir="ltr"` on a path, file name, command or branch that is not monospace, in a field or cut
+  off on screen. Otherwise a right-to-left folder name moves the file name in front of it.
+- Set `dir="auto"` on cut-off text that people or agents write. The default is only a fallback
+  there: on right-to-left text Safari draws its ellipsis over the first letters and Firefox shows
+  none. A wrapped tooltip has no ellipsis and needs nothing, nor do `Input` and `Textarea`.
 
 Set `dir={textDirection(text)}` where the first letter is a poor guide or the default does not reach:
 
@@ -42,9 +47,6 @@ Set `dir={textDirection(text)}` where the first letter is a poor guide or the de
 A `dir` on the element or an ancestor below `<body>` turns the default off; `Input`, `Textarea` and
 `TooltipPopup` only look at their own. A field's own side padding flips with its text, so space
 reserved for an icon beside it uses `pl`/`pr`, not `ps`/`pe`.
-
-Firefox and Safari follow the default too, but on right-to-left text Firefox shows no ellipsis and
-Safari draws it over the first letters. With `dir` both are right.
 
 ## Composition
 

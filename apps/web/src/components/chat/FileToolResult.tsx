@@ -17,6 +17,7 @@ export function FileToolResultPath(props: {
   const slash = props.path.lastIndexOf("/");
   return (
     <span
+      dir="ltr"
       className={cn(
         props.keepFileName && "flex min-w-0 items-baseline overflow-hidden",
         props.className,
