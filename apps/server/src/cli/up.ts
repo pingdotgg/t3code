@@ -13,7 +13,11 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
-import { CLOUD_ENDPOINT_RUNTIME_CONFIG, CLOUD_LINK_REVOKED } from "../cloud/config.ts";
+import {
+  CLOUD_DIRECT_ACCESS,
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_LINK_REVOKED,
+} from "../cloud/config.ts";
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
 import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
@@ -67,17 +71,18 @@ interface Setup {
 }
 
 /**
- * T3 Connect is on when this CLI asked for a managed link, or when the desktop or
- * web app made one: that saves the tunnel config but no CLI marker. Revoked is off.
+ * T3 Connect is on when this CLI asked for a link that lets devices in, or when the desktop or
+ * web app made one: that leaves no CLI marker. Revoked is off.
  */
 export const connectEnabled = (link: {
   readonly cliDesired: boolean;
   readonly cliMode: CliState.CliDesiredLinkMode;
-  readonly managedTunnel: boolean;
+  /** The desktop or web app linked this machine for access, with or without a tunnel. */
+  readonly access: boolean;
   readonly revoked: boolean;
 }) =>
-  // The server starts no tunnel for a CLI publish-only link, even with an old tunnel config.
-  !link.revoked && (link.cliDesired ? link.cliMode === "managed" : link.managedTunnel);
+  // The server lets no devices in for a CLI publish-only link, even with an old tunnel config.
+  !link.revoked && (link.cliDesired ? link.cliMode !== "publish_only" : link.access);
 
 const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const { baseDir } = yield* ServerConfig.ServerConfig;
@@ -94,7 +99,9 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
     ? connectEnabled({
         cliDesired: yield* CliState.readCliDesiredCloudLink,
         cliMode: yield* CliState.readCliDesiredLinkMode,
-        managedTunnel: Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)),
+        access:
+          Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)) ||
+          Option.isSome(yield* secrets.get(CLOUD_DIRECT_ACCESS)),
         revoked: connectRevoked,
       })
     : null;

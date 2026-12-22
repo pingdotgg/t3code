@@ -1,0 +1,63 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "8c6f90ad-559a-438a-aa79-a05a51b5255b",
+  "prevIds": ["3eba2a90-0b4f-475b-8d2f-9b7319f89202"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_environment_links", "direct_access_enabled"],
+      "writes": [
+        "s|col|public.relay_environment_links.direct_access_enabled",
+        "n|col|public.relay_environment_links.direct_access_enabled",
+        "e|col|public.relay_environment_links.direct_access_enabled"
+      ],
+      "reads": ["n|tbl|public.relay_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_environment_links", "routes"],
+      "writes": [
+        "s|col|public.relay_environment_links.routes",
+        "n|col|public.relay_environment_links.routes",
+        "e|col|public.relay_environment_links.routes"
+      ],
+      "reads": ["n|tbl|public.relay_environment_links", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_environment_links",
+        "name": "direct_access_enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_environment_links",
+        "name": "routes",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

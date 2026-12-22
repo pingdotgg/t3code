@@ -73,7 +73,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       options?: {
         readonly portFreed?: boolean;
         readonly command?: "unlink" | "status";
-        readonly linkMode?: "managed" | "publish_only";
+        readonly linkMode?: "managed" | "direct" | "publish_only";
         /** Linked from desktop, web, or mobile: no CLI-desired link is stored. */
         readonly linkedByApp?: boolean;
       },

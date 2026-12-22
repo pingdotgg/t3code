@@ -1,17 +1,30 @@
-import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
+import type {
+  RelayEnvironmentRoute,
+  RelayManagedEndpointRuntimeConfig,
+} from "@t3tools/contracts/relay";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import { isRelayUnavailable, relayRetryAfterMillis } from "./relayResponse.ts";
 
 // Relinking revoked environments is the user's choice; startup takes no action.
 export type ManagedTunnelRegistrationResult =
-  | { readonly status: "not_linked" | "ready" | "unavailable" | "superseded" | "revoked" }
+  | {
+      readonly status:
+        | "not_linked"
+        | "ready"
+        | "unavailable"
+        | "superseded"
+        | "revoked"
+        | "tunnel_off";
+    }
   | {
       readonly status: "recovery_required";
       readonly config: RelayManagedEndpointRuntimeConfig;
@@ -164,7 +177,37 @@ function nextManagedTunnelRecoveryCooldown(input: {
 // Existing hosts register on their first boot after an upgrade, and desktop
 // auto-update delivers that boot to many hosts at once. Spread the first
 // registration so the relay and Cloudflare see a ramp instead of a spike.
-export const MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER = Duration.seconds(30);
+const MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER = Duration.seconds(30);
+export const firstRegistrationJitter = Random.nextIntBetween(
+  0,
+  Duration.toMillis(MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER),
+).pipe(Effect.map((millis) => Duration.millis(millis)));
+
+const DIRECT_ROUTES_CHECK_INTERVAL = Duration.minutes(1);
+// The full lookup asks the Tailscale CLI and probes its HTTPS address, which rarely changes.
+const DIRECT_ROUTES_FULL_LOOKUP_EVERY = 10;
+
+/** Keeps T3 Connect told of this machine's addresses for as long as devices may connect. */
+export const publishDirectRoutes = Effect.fn("DirectRoutes.publish")(function* (options: {
+  readonly accessWanted: Stream.Stream<boolean>;
+  readonly startAfter: Duration.Duration;
+  readonly resolve: Effect.Effect<ReadonlyArray<RelayEnvironmentRoute>>;
+  readonly resolveAvailable: Effect.Effect<ReadonlyArray<RelayEnvironmentRoute>>;
+  readonly publish: (routes: ReadonlyArray<RelayEnvironmentRoute>) => Effect.Effect<void>;
+}) {
+  yield* Effect.sleep(options.startAfter);
+  yield* options.accessWanted.pipe(
+    Stream.switchMap((wanted) =>
+      wanted ? Stream.tick(DIRECT_ROUTES_CHECK_INTERVAL).pipe(Stream.zipWithIndex) : Stream.empty,
+    ),
+    Stream.runForEach(([, index]) =>
+      (index % DIRECT_ROUTES_FULL_LOOKUP_EVERY === 0
+        ? options.resolve
+        : options.resolveAvailable
+      ).pipe(Effect.flatMap(options.publish)),
+    ),
+  );
+});
 
 /**
  * Runs one recovery per request, one at a time: waits out the current

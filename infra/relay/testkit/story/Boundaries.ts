@@ -8,7 +8,6 @@ import {
   RELAY_HEALTH_REQUEST_TYP,
   RELAY_HEALTH_RESPONSE_TYP,
   RELAY_MINT_REQUEST_TYP,
-  RELAY_MINT_RESPONSE_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 import * as Clock from "effect/Clock";
@@ -654,29 +653,16 @@ const makeFakeExternalHttp = (
           if (Result.isFailure(verified)) {
             return jsonResponse({ error: "invalid_relay_jwt" }, 401);
           }
-          const credential = `boot-${NodeCrypto.randomUUID()}`;
-          const expSeconds = now + 300;
-          const expiresAt = DateTime.formatIso(DateTime.makeUnsafe(expSeconds * 1_000));
-          const body = options?.overrideMintResponse ?? {
-            credential,
-            expiresAt,
-            proof: yield* signer.signJwt(
-              {
-                iss: `t3-env:${host.environmentId}`,
-                sub: host.environmentId,
-                aud: Crypto.TEST_RELAY_ISSUER,
-                jti: NodeCrypto.randomUUID(),
-                iat: now,
-                exp: expSeconds,
-                environmentId: host.environmentId,
+          return jsonResponse(
+            options?.overrideMintResponse ??
+              (yield* Crypto.signMintResponse({
+                host,
+                signer,
+                nowSeconds: now,
                 clientProofKeyThumbprint: verified.success.clientProofKeyThumbprint,
                 requestNonce: verified.success.nonce,
-                credential,
-              },
-              { typ: RELAY_MINT_RESPONSE_TYP },
-            ),
-          };
-          return jsonResponse(body);
+              })),
+          );
         }
         return new Response("Not Found", { status: 404 });
       }),

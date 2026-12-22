@@ -720,6 +720,7 @@ function decodeSettingsFile(
           continueThreadsAfterServerUpdate: false,
           usageHistoryRetentionDays: "unlimited",
           requireConnectDeviceApproval: true,
+          shareConnectAddresses: false,
           enablePreviewTunnel: false,
           enableAgentBrowserAccess: false,
           defaultRuntimeMode: "approval-required",

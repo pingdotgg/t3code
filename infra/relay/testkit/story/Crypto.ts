@@ -11,8 +11,10 @@ import {
   RELAY_HOST_REQUEST_TYP,
   RELAY_LINK_PROOF_TYP,
   RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
+  RELAY_MINT_RESPONSE_TYP,
   signRelayJwt,
 } from "@t3tools/shared/relayJwt";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 
@@ -194,6 +196,7 @@ export const signLinkProof = (input: {
   readonly notificationsEnabled?: boolean;
   readonly liveActivitiesEnabled?: boolean;
   readonly managedTunnelsEnabled?: boolean;
+  readonly directAccessEnabled?: boolean;
   readonly origin?: RelayManagedEndpointOrigin;
   readonly endpoint?: {
     readonly httpBaseUrl: string;
@@ -207,6 +210,7 @@ export const signLinkProof = (input: {
   const scopes: Array<RelayEnvironmentLinkScope> = [];
   if (notificationsEnabled || liveActivitiesEnabled) scopes.push("agent_activity_notifications");
   if (managedTunnelsEnabled) scopes.push("managed_tunnels");
+  if (input.directAccessEnabled) scopes.push("direct_access");
   const signer = input.signer ?? input.host;
   return signer.signJwt(
     {
@@ -294,6 +298,36 @@ export const signHostActionProof = (input: {
     },
     { typ: RELAY_HOST_REQUEST_TYP },
   );
+
+export const signMintResponse = Effect.fnUntraced(function* (input: {
+  readonly host: TestHostIdentity;
+  readonly signer?: TestHostIdentity;
+  readonly nowSeconds: number;
+  readonly clientProofKeyThumbprint: string;
+  readonly requestNonce: string;
+}) {
+  const credential = `boot-${NodeCrypto.randomUUID()}`;
+  const exp = input.nowSeconds + 300;
+  return {
+    credential,
+    expiresAt: DateTime.formatIso(DateTime.makeUnsafe(exp * 1_000)),
+    proof: yield* (input.signer ?? input.host).signJwt(
+      {
+        iss: `t3-env:${input.host.environmentId}`,
+        sub: input.host.environmentId,
+        aud: TEST_RELAY_ISSUER,
+        jti: NodeCrypto.randomUUID(),
+        iat: input.nowSeconds,
+        exp,
+        environmentId: input.host.environmentId,
+        clientProofKeyThumbprint: input.clientProofKeyThumbprint,
+        requestNonce: input.requestNonce,
+        credential,
+      },
+      { typ: RELAY_MINT_RESPONSE_TYP },
+    ),
+  };
+});
 
 export const signRecoveryProof = (input: {
   readonly host: TestHostIdentity;

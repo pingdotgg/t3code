@@ -34,6 +34,7 @@ import {
   RelayManagedEndpointRecoveryRegistrationRequest,
 } from "@t3tools/contracts/relay";
 import {
+  CLOUD_DIRECT_ACCESS,
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
@@ -131,6 +132,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     readonly address?: HttpServer.HttpServer["Service"]["address"];
     readonly respondEffect?: Effect.Effect<Response>;
     readonly forgetAwarenessLink?: Effect.Effect<void>;
+    readonly settings?: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0];
   }
 
   const writeLauncherState = (update: ServiceUpdateRecord) =>
@@ -192,7 +194,8 @@ describe("releaseManagedTunnelOnShutdown", () => {
           requestRecovery: () => Effect.void,
           restartConnector: () => Effect.succeed(false),
           tunnelConnected: Stream.empty,
-          tunnelWanted: Stream.empty,
+          accessWanted: Stream.empty,
+          setAccessWanted: () => Effect.void,
           inspectConnector: Effect.succeed(null),
           readinessChanged: Stream.empty,
           withLinkStateLock: (effect) => effect,
@@ -235,7 +238,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       ).pipe(
         Layer.provide(EnvironmentKeys.layer),
         Layer.provide(layerManagedPolicy),
-        Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+        Layer.provide(ServerSettings.ServerSettingsService.layerTest(harness.settings)),
         Layer.provide(ConnectReachability.layer),
         Layer.provide(CliTokenManager.layer),
         Layer.provide(ExternalLauncher.layer),
@@ -849,6 +852,161 @@ describe("releaseManagedTunnelOnShutdown", () => {
           }),
       }),
     );
+  });
+
+  const linkSecrets = [
+    [RELAY_URL_SECRET, "https://relay.example.test"],
+    [CLOUD_LINKED_USER_ID, "user-123"],
+    [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "environment-credential"],
+  ] as const;
+  const manualEndpoint = {
+    httpBaseUrl: "https://environment.example.test/",
+    wsBaseUrl: "wss://environment.example.test/ws",
+    providerKind: "manual",
+  };
+
+  it.effect("keeps the link when its tunnel was turned off elsewhere", () => {
+    const { store, values } = makeMemorySecretStore([
+      ...linkSecrets,
+      [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
+      [
+        CLOUD_ENDPOINT_RUNTIME_CONFIG,
+        '{"providerKind":"cloudflare_tunnel","connectorToken":"token","tunnelId":"tunnel"}',
+      ],
+    ]);
+    const applyConfigCalls: Array<unknown> = [];
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.recoverManagedTunnel("http://127.0.0.1:3773")).toBe(false);
+      expect(applyConfigCalls).toEqual([null]);
+      expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(false);
+      expect(yield* link.linkState()).toMatchObject({
+        linked: true,
+        linkRevoked: false,
+        directAccess: true,
+        managedTunnelActive: false,
+      });
+      expect(yield* link.resumeDirectAccess()).toBe(true);
+      // The next start must not ask for the tunnel back.
+      expect(new TextDecoder().decode(values.get(CLOUD_CLI_DESIRED_LINK_SECRET))).toBe("direct");
+    }).pipe(
+      provideReleaseHarness({
+        store,
+        applyConfigCalls,
+        requests: [],
+        respond: () => Response.json({ endpoint: manualEndpoint, endpointRuntime: null }),
+      }),
+    );
+  });
+
+  it.effect("turns a tunnel on only when the account has one left", () => {
+    const { store, values } = makeMemorySecretStore([
+      ...linkSecrets,
+      [CLOUD_DIRECT_ACCESS, "true"],
+    ]);
+    const applyConfigCalls: Array<unknown> = [];
+    const endpointRuntime = {
+      providerKind: "cloudflare_tunnel",
+      connectorToken: "token",
+      tunnelId: "tunnel",
+    };
+    let respond = () =>
+      Response.json(
+        {
+          _tag: "RelayEnvironmentLinkLimitExceededError",
+          code: "environment_link_limit_exceeded",
+          maxTunnels: 3,
+          traceId: "trace",
+        },
+        { status: 403 },
+      );
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.setTunnel(true)).toMatchObject({
+        tunnelLimitReached: 3,
+        linkState: { linked: true, directAccess: true, managedTunnelActive: false },
+      });
+      expect(applyConfigCalls).toEqual([]);
+
+      respond = () =>
+        Response.json({
+          endpoint: { ...manualEndpoint, providerKind: "cloudflare_tunnel" },
+          endpointRuntime,
+        });
+      expect(yield* link.setTunnel(true)).toMatchObject({
+        linkState: { managedTunnelActive: true },
+      });
+      expect(applyConfigCalls).toEqual([endpointRuntime]);
+      expect(values.has(CLOUD_ENDPOINT_CONFIRMED_ORIGIN)).toBe(true);
+    }).pipe(
+      provideReleaseHarness({ store, applyConfigCalls, requests: [], respond: () => respond() }),
+    );
+  });
+
+  it.effect.each([
+    { shared: true, routes: [{ kind: "lan", httpBaseUrl: "http://192.168.1.4:3773/" }] },
+    { shared: false, routes: [] },
+  ])(
+    "publishes addresses once and stops at a removed link (shared: $shared)",
+    ({ shared, routes }) => {
+      const { store, values } = makeMemorySecretStore([
+        ...linkSecrets,
+        [CLOUD_DIRECT_ACCESS, "true"],
+      ]);
+      const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+      const address = { kind: "lan", httpBaseUrl: "http://192.168.1.4:3773/" };
+      let respond = () => Response.json({ ok: true });
+      const sent = () =>
+        requests.map(({ body }) =>
+          body._tag === "Uint8Array" ? JSON.parse(new TextDecoder().decode(body.body)) : null,
+        );
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        yield* link.publishRoutes([address]);
+        yield* link.publishRoutes([address]);
+        expect(sent()).toEqual([{ routes }]);
+
+        respond = () =>
+          Response.json(
+            {
+              _tag: "RelayAuthInvalidError",
+              code: "auth_invalid",
+              reason: "not_authorized",
+              traceId: "trace",
+            },
+            { status: 401 },
+          );
+        yield* TestClock.adjust("7 hours");
+        yield* link.publishRoutes([address]);
+        yield* TestClock.adjust("7 hours");
+        yield* link.publishRoutes([address]);
+        expect(requests).toHaveLength(2);
+        expect(values.has(CLOUD_LINK_REVOKED)).toBe(true);
+      }).pipe(
+        provideReleaseHarness({
+          store,
+          applyConfigCalls: [],
+          requests,
+          respond: () => respond(),
+          settings: { shareConnectAddresses: shared },
+        }),
+      );
+    },
+  );
+
+  it.effect("does not let devices in for a link that only publishes activity", () => {
+    const { store } = makeMemorySecretStore([
+      ...linkSecrets,
+      [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"],
+      [CLOUD_ENDPOINT_RUNTIME_CONFIG, "{}"],
+    ]);
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.resumeDirectAccess()).toBe(false);
+    }).pipe(provideReleaseHarness({ store, applyConfigCalls: [], requests: [] }));
   });
 
   it.effect("ignores recovery requests for a tunnel that has already been replaced", () => {

@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   EnvironmentHttpBadRequestError,
   EnvironmentHttpConflictError,
   EnvironmentHttpForbiddenError,
@@ -15,9 +16,11 @@ import {
   RelayCloudMintCredentialProofPayload,
   RelayEnvironmentConnectNotAuthorizedReason,
   RelayEnvironmentEndpointFailure,
+  type RelayEnvironmentConnectGrantResponse,
   type RelayEnvironmentConnectResponse,
   type RelayEnvironmentStatusResponse,
   type RelayManagedEndpoint,
+  type RelayVerifyConnectGrantRequest,
 } from "@t3tools/contracts/relay";
 import {
   normalizeRelayIssuer,
@@ -135,15 +138,30 @@ export type EnvironmentConnectorError =
 const ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS = 10_000;
 const ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS = 60 * 1_000;
 
+interface EnvironmentConnectInput {
+  readonly userId: string;
+  readonly environmentId: string;
+  readonly clientProofKeyThumbprint: string;
+  readonly deviceId?: string;
+}
+
 export class EnvironmentConnector extends Context.Service<
   EnvironmentConnector,
   {
-    readonly connect: (input: {
+    readonly connect: (
+      input: EnvironmentConnectInput,
+    ) => Effect.Effect<RelayEnvironmentConnectResponse, EnvironmentConnectorError>;
+    /** Signs the request `connect` would send through the tunnel, for the client to deliver itself. */
+    readonly grant: (
+      input: EnvironmentConnectInput,
+    ) => Effect.Effect<RelayEnvironmentConnectGrantResponse, EnvironmentConnectorError>;
+    /** Fails unless the linked environment signed this answer to this client's grant. */
+    readonly verifyGrant: (input: {
       readonly userId: string;
       readonly environmentId: string;
       readonly clientProofKeyThumbprint: string;
-      readonly deviceId?: string;
-    }) => Effect.Effect<RelayEnvironmentConnectResponse, EnvironmentConnectorError>;
+      readonly answer: RelayVerifyConnectGrantRequest;
+    }) => Effect.Effect<void, EnvironmentConnectorError>;
     readonly status: (input: {
       readonly userId: string;
       readonly environmentId: string;
@@ -406,7 +424,103 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const signMintRequest = Effect.fnUntraced(function* (input: EnvironmentConnectInput) {
+    const mintRequestFailed = (cause: unknown) =>
+      new EnvironmentMintRequestFailed({
+        environmentId: input.environmentId,
+        operation: "connect",
+        cause,
+      });
+    const now = yield* DateTime.now;
+    const nonce = yield* random.uuidV4().pipe(Effect.mapError(mintRequestFailed));
+    const payload = {
+      iss: relayIssuer,
+      aud: `t3-env:${input.environmentId}`,
+      sub: input.userId,
+      jti: yield* random.uuidV4().pipe(Effect.mapError(mintRequestFailed)),
+      iat: Math.floor(now.epochMilliseconds / 1_000),
+      exp: Math.floor(DateTime.add(now, { minutes: 2 }).epochMilliseconds / 1_000),
+      environmentId: EnvironmentId.make(input.environmentId),
+      clientProofKeyThumbprint: input.clientProofKeyThumbprint,
+      cnf: { jkt: input.clientProofKeyThumbprint },
+      ...(input.deviceId ? { deviceId: input.deviceId } : {}),
+      nonce,
+      scope: ["environment:connect"],
+    } satisfies RelayCloudMintCredentialProofPayload;
+    const proof = yield* mint
+      .sign({ typ: RELAY_MINT_REQUEST_TYP, payload })
+      .pipe(Effect.mapError(mintRequestFailed));
+    return { proof, nonce };
+  });
+
+  const requireThumbprint = (input: EnvironmentConnectInput) =>
+    input.clientProofKeyThumbprint.trim().length === 0
+      ? Effect.fail(
+          new EnvironmentConnectNotAuthorized({
+            environmentId: input.environmentId,
+            operation: "connect",
+            reason: "client_proof_key_thumbprint_missing",
+          }),
+        )
+      : Effect.void;
+
+  const linkNotFound = (environmentId: string) =>
+    new EnvironmentConnectNotAuthorized({
+      environmentId,
+      operation: "connect",
+      reason: "environment_link_not_found",
+    });
+
   return EnvironmentConnector.of({
+    grant: Effect.fn("relay.environment_connector.grant")(function* (input) {
+      yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
+      yield* requireThumbprint(input);
+      const link = yield* links.getForUser(input);
+      if (!link) return yield* linkNotFound(input.environmentId);
+      // A link with neither only publishes agent activity.
+      if (link.endpoint.providerKind !== "cloudflare_tunnel" && !link.directAccess) {
+        return yield* new EnvironmentConnectNotAuthorized({
+          environmentId: input.environmentId,
+          operation: "connect",
+          reason: "endpoint_provider_not_managed",
+        });
+      }
+      const { proof } = yield* signMintRequest(input);
+      return { environmentId: link.environmentId, endpoint: link.endpoint, grant: proof };
+    }),
+    verifyGrant: Effect.fn("relay.environment_connector.verify_grant")(function* (input) {
+      yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
+      const invalid = new EnvironmentMintResponseInvalid({
+        environmentId: input.environmentId,
+        operation: "connect",
+      });
+      const grant = yield* mint
+        .verify(RelayCloudMintCredentialProofPayload, {
+          token: input.answer.grant,
+          typ: RELAY_MINT_REQUEST_TYP,
+          issuer: relayIssuer,
+          audience: `t3-env:${input.environmentId}`,
+        })
+        .pipe(Effect.mapError(() => invalid));
+      if (
+        grant.sub !== input.userId ||
+        grant.environmentId !== input.environmentId ||
+        grant.clientProofKeyThumbprint !== input.clientProofKeyThumbprint
+      ) {
+        return yield* invalid;
+      }
+      const link = yield* links.getForUser(input);
+      if (!link) return yield* linkNotFound(input.environmentId);
+      const verified = yield* verifyEnvironmentResponse({
+        response: input.answer,
+        environmentId: input.environmentId,
+        requestNonce: grant.nonce,
+        clientProofKeyThumbprint: input.clientProofKeyThumbprint,
+        environmentPublicKeys: [link.environmentPublicKey],
+        relayIssuer,
+      }).pipe(Effect.provideService(Signature.Signature, signature));
+      if (!verified) return yield* invalid;
+    }),
     status: Effect.fn("relay.environment_connector.status")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": input.environmentId,
@@ -568,13 +682,7 @@ const make = Effect.gen(function* () {
         "relay.connect.has_device_id": input.deviceId !== undefined,
         ...(input.deviceId ? { "relay.mobile.device_id": input.deviceId } : {}),
       });
-      if (input.clientProofKeyThumbprint.trim().length === 0) {
-        return yield* new EnvironmentConnectNotAuthorized({
-          environmentId: input.environmentId,
-          operation: "connect",
-          reason: "client_proof_key_thumbprint_missing",
-        });
-      }
+      yield* requireThumbprint(input);
       const { link, allocation } = yield* Effect.all(
         {
           link: links.getForUser(input),
@@ -582,68 +690,13 @@ const make = Effect.gen(function* () {
         },
         { concurrency: 2 },
       );
-      if (!link) {
-        return yield* new EnvironmentConnectNotAuthorized({
-          environmentId: input.environmentId,
-          operation: "connect",
-          reason: "environment_link_not_found",
-        });
-      }
+      if (!link) return yield* linkNotFound(input.environmentId);
       const endpoint = yield* resolveManagedEndpoint({
         operation: "connect",
         link,
         allocation,
       });
-      const now = yield* DateTime.now;
-      const expiresAt = DateTime.add(now, { minutes: 2 });
-      const nonce = yield* random.uuidV4().pipe(
-        Effect.mapError(
-          (cause) =>
-            new EnvironmentMintRequestFailed({
-              environmentId: input.environmentId,
-              operation: "connect",
-              cause,
-            }),
-        ),
-      );
-      const payload = {
-        iss: relayIssuer,
-        aud: `t3-env:${link.environmentId}`,
-        sub: input.userId,
-        jti: yield* random.uuidV4().pipe(
-          Effect.mapError(
-            (cause) =>
-              new EnvironmentMintRequestFailed({
-                environmentId: input.environmentId,
-                operation: "connect",
-                cause,
-              }),
-          ),
-        ),
-        iat: Math.floor(now.epochMilliseconds / 1_000),
-        exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
-        environmentId: link.environmentId,
-        clientProofKeyThumbprint: input.clientProofKeyThumbprint,
-        cnf: { jkt: input.clientProofKeyThumbprint },
-        ...(input.deviceId ? { deviceId: input.deviceId } : {}),
-        nonce,
-        scope: ["environment:connect"],
-      } satisfies RelayCloudMintCredentialProofPayload;
-      const proof = yield* mint
-        .sign({
-          typ: RELAY_MINT_REQUEST_TYP,
-          payload,
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new EnvironmentMintRequestFailed({
-                environmentId: input.environmentId,
-                operation: "connect",
-                cause,
-              }),
-          ),
-        );
+      const { proof, nonce } = yield* signMintRequest(input);
       const environmentClient = yield* makeEnvironmentClient(endpoint.httpBaseUrl);
       const decoded = yield* environmentClient.connect
         .t3MintCredential({ payload: { proof } })

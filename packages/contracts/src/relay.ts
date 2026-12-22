@@ -215,22 +215,57 @@ export type RelayManagedEndpointRecoveryRegistrationRequest =
   typeof RelayManagedEndpointRecoveryRegistrationRequest.Type;
 
 export const RelayManagedEndpointRecoveryRegistrationResponse = Schema.Struct({
-  status: Schema.Literals(["ready", "recovery_required"]),
+  // "tunnel_off" goes only to hosts that accept devices without a tunnel.
+  status: Schema.Literals(["ready", "recovery_required", "tunnel_off"]),
 });
 export type RelayManagedEndpointRecoveryRegistrationResponse =
   typeof RelayManagedEndpointRecoveryRegistrationResponse.Type;
 
 export const RelayManagedEndpointRecoveryResponse = Schema.Struct({
   endpoint: RelayManagedEndpoint,
-  endpointRuntime: RelayManagedEndpointRuntimeConfig,
+  /** Null when the tunnel was turned off, which happens only to hosts that work without one. */
+  endpointRuntime: Schema.NullOr(RelayManagedEndpointRuntimeConfig),
 });
 export type RelayManagedEndpointRecoveryResponse = typeof RelayManagedEndpointRecoveryResponse.Type;
+
+/** An address where the host itself answers. `kind` is open so old clients keep reading new kinds. */
+export const RelayEnvironmentRoute = Schema.Struct({
+  kind: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
+  httpBaseUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+});
+export type RelayEnvironmentRoute = typeof RelayEnvironmentRoute.Type;
+
+export const RELAY_ENVIRONMENT_ROUTE_LIMIT = 16;
+
+export const RelayPublishRoutesRequest = Schema.Struct({
+  routes: Schema.Array(RelayEnvironmentRoute).check(
+    Schema.isMaxLength(RELAY_ENVIRONMENT_ROUTE_LIMIT),
+  ),
+});
+export type RelayPublishRoutesRequest = typeof RelayPublishRoutesRequest.Type;
+
+/** The host turns its own tunnel on or off. `proof` is the signed "recover" proof for `origin`. */
+export const RelaySetTunnelRequest = Schema.Struct({
+  cloudUserId: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+  origin: RelayManagedEndpointOrigin,
+  proof: TrimmedNonEmptyString,
+});
+export type RelaySetTunnelRequest = typeof RelaySetTunnelRequest.Type;
+
+export const RelaySetTunnelResponse = Schema.Struct({
+  endpoint: RelayManagedEndpoint,
+  endpointRuntime: Schema.NullOr(RelayManagedEndpointRuntimeConfig),
+});
+export type RelaySetTunnelResponse = typeof RelaySetTunnelResponse.Type;
 
 export const RelayLinkProofRequest = Schema.Struct({
   challenge: Schema.String,
   relayIssuer: Schema.String,
   endpoint: RelayManagedEndpoint,
   origin: RelayManagedEndpointOrigin,
+  /** Whether signed-in devices may connect without a tunnel. A tunnel link always allows it. */
+  directAccess: Schema.optional(Schema.Boolean),
 });
 export type RelayLinkProofRequest = typeof RelayLinkProofRequest.Type;
 
@@ -241,6 +276,8 @@ export const RelayEnvironmentConfigRequest = Schema.Struct({
   environmentCredential: Schema.String,
   cloudMintPublicKey: Schema.String,
   endpointRuntime: Schema.NullOr(RelayManagedEndpointRuntimeConfig),
+  /** Tells a link without a tunnel apart from one that only publishes agent activity. */
+  directAccess: Schema.optional(Schema.Boolean),
 });
 export type RelayEnvironmentConfigRequest = typeof RelayEnvironmentConfigRequest.Type;
 
@@ -295,6 +332,7 @@ export type RelayAgentActivityPublishRequest = typeof RelayAgentActivityPublishR
 export const RelayEnvironmentLinkScope = Schema.Literals([
   "agent_activity_notifications",
   "managed_tunnels",
+  "direct_access",
 ]);
 export type RelayEnvironmentLinkScope = typeof RelayEnvironmentLinkScope.Type;
 
@@ -345,6 +383,12 @@ export const RelayEnvironmentLinkRequest = Schema.Struct({
   notificationsEnabled: Schema.Boolean,
   liveActivitiesEnabled: Schema.Boolean,
   managedTunnelsEnabled: Schema.Boolean,
+  directAccessEnabled: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Whether signed-in devices may connect without a tunnel. With managedTunnelsEnabled, the link succeeds without a tunnel when the account has none left.",
+    }),
+  ),
 }).annotate({ description: "Links an authenticated cloud user to a T3 environment." });
 export type RelayEnvironmentLinkRequest = typeof RelayEnvironmentLinkRequest.Type;
 
@@ -357,6 +401,9 @@ export const RelayEnvironmentLinkResponse = Schema.Struct({
   relayIssuer: TrimmedNonEmptyString,
   environmentCredential: TrimmedNonEmptyString,
   cloudMintPublicKey: TrimmedNonEmptyString,
+  directAccess: Schema.optional(Schema.Boolean),
+  /** The account's tunnel limit, present when the link was saved without the tunnel it asked for. */
+  tunnelLimitReached: Schema.optional(Schema.Number),
 });
 export type RelayEnvironmentLinkResponse = typeof RelayEnvironmentLinkResponse.Type;
 
@@ -376,6 +423,7 @@ export const RelayEnvironmentLinkFailedReason = Schema.Literals([
   "link_persistence_failed",
   "credential_persistence_failed",
   "replay_persistence_failed",
+  "too_many_environments",
   "internal_error",
 ]);
 export type RelayEnvironmentLinkFailedReason = typeof RelayEnvironmentLinkFailedReason.Type;
@@ -770,11 +818,20 @@ export class RelayDpopClientAuth extends HttpApiMiddleware.Service<
   security: { relayDpop: RelayDpopAuthorization },
 }) {}
 
-export const RelayClientEnvironmentRecord = Schema.Struct({
+const RelayClientEnvironmentRecordV1 = Schema.Struct({
   environmentId: EnvironmentId,
   label: TrimmedNonEmptyString,
   endpoint: RelayManagedEndpoint,
   linkedAt: TrimmedNonEmptyString,
+});
+
+export const RelayClientEnvironmentRecord = Schema.Struct({
+  ...RelayClientEnvironmentRecordV1.fields,
+  /** Whether signed-in devices may connect without a tunnel. False for hosts that need an update. */
+  directAccess: Schema.Boolean,
+  /** Whether it holds one of the account's tunnels now. A tunnel that is on is released while its host is offline. */
+  tunnelActive: Schema.Boolean,
+  routes: Schema.Array(RelayEnvironmentRoute),
 });
 export type RelayClientEnvironmentRecord = typeof RelayClientEnvironmentRecord.Type;
 
@@ -782,6 +839,11 @@ export const RelayListEnvironmentsResponse = Schema.Struct({
   environments: Schema.Array(RelayClientEnvironmentRecord),
 });
 export type RelayListEnvironmentsResponse = typeof RelayListEnvironmentsResponse.Type;
+
+/** Omits machines without a tunnel: clients that read this list can only connect through one. */
+export const RelayListEnvironmentsResponseV1 = Schema.Struct({
+  environments: Schema.Array(RelayClientEnvironmentRecordV1),
+});
 
 export const RelayEnvironmentConnectRequest = Schema.Struct({
   deviceId: Schema.optional(
@@ -891,6 +953,29 @@ export const RelayEnvironmentConnectResponse = Schema.Struct({
   expiresAt: TrimmedNonEmptyString,
 });
 export type RelayEnvironmentConnectResponse = typeof RelayEnvironmentConnectResponse.Type;
+
+/**
+ * A relay-signed mint request the client delivers to the host itself, so signing in needs no
+ * tunnel. It is bound to the client's DPoP key and useless to anyone else on the way.
+ */
+export const RelayEnvironmentConnectGrantResponse = Schema.Struct({
+  environmentId: EnvironmentId,
+  endpoint: RelayManagedEndpoint,
+  grant: TrimmedNonEmptyString,
+});
+export type RelayEnvironmentConnectGrantResponse = typeof RelayEnvironmentConnectGrantResponse.Type;
+
+/**
+ * The host's signed answer to a grant. The relay checks the signature because mobile clients have
+ * no fast Ed25519.
+ */
+export const RelayVerifyConnectGrantRequest = Schema.Struct({
+  grant: TrimmedNonEmptyString,
+  credential: TrimmedNonEmptyString,
+  expiresAt: TrimmedNonEmptyString,
+  proof: TrimmedNonEmptyString,
+});
+export type RelayVerifyConnectGrantRequest = typeof RelayVerifyConnectGrantRequest.Type;
 
 export const RelayEnvironmentStatusValue = Schema.Literals(["online", "offline"]);
 export type RelayEnvironmentStatusValue = typeof RelayEnvironmentStatusValue.Type;
@@ -1026,6 +1111,9 @@ export type RelayT3ChatPlan = typeof RelayT3ChatPlan.Type;
 
 export const DEFAULT_MANAGED_TUNNEL_LIMIT = 3;
 
+/** Guards against abuse, so it sits far above what an account needs. */
+export const ENVIRONMENT_LINK_LIMIT = 100;
+
 // A linked paid T3 Chat plan raises the default managed tunnel cap.
 export const T3CHAT_PLAN_TUNNEL_LIMITS = { pro: 10, premier: 100 } as const;
 
@@ -1143,9 +1231,14 @@ const RelayClientGroup = HttpApiGroup.make("client")
   .add(
     HttpApiEndpoint.get("listEnvironments", "/v1/environments", {
       headers: RelayBearerRequestHeaders,
+      success: RelayListEnvironmentsResponseV1,
+      error: RelayAuthAndInternalErrors,
+    }).annotate(OpenApi.Summary, "List environments reachable through a tunnel (legacy clients)"),
+    HttpApiEndpoint.get("listEnvironmentsV2", "/v2/environments", {
+      headers: RelayBearerRequestHeaders,
       success: RelayListEnvironmentsResponse,
       error: RelayAuthAndInternalErrors,
-    }).annotate(OpenApi.Summary, "List linked environments"),
+    }).annotate(OpenApi.Summary, "List linked environments with their routes"),
     HttpApiEndpoint.get("listDevices", "/v1/client/devices", {
       headers: RelayBearerRequestHeaders,
       success: RelayListDevicesResponseV1,
@@ -1192,6 +1285,21 @@ const RelayClientGroup = HttpApiGroup.make("client")
       .annotate(
         OpenApi.Description,
         "Deletes the provisioned Cloudflare tunnel while keeping the environment link and its hostname reservation, so a later link re-provisions the tunnel under the same URL. Environments call this when they shut down; Cloudflare bills per provisioned tunnel, so idle tunnels should not outlive their environment.",
+      ),
+    HttpApiEndpoint.post(
+      "turnOffEnvironmentTunnel",
+      "/v1/client/environment-links/:environmentId/tunnel/off",
+      {
+        headers: RelayBearerRequestHeaders,
+        params: RelayEnvironmentUnlinkParams,
+        success: RelayOkResponse,
+        error: RelayAuthAndInternalErrors,
+      },
+    )
+      .annotate(OpenApi.Summary, "Turn an environment's managed tunnel off")
+      .annotate(
+        OpenApi.Description,
+        "Frees the tunnel for another environment and keeps the link, so devices still sign in over LAN or Tailscale. Returns ok: false for a host that would become unreachable because it does not accept devices without a tunnel.",
       ),
     HttpApiEndpoint.get("listHostRequests", "/v1/client/host-requests", {
       headers: RelayBearerRequestHeaders,
@@ -1267,6 +1375,30 @@ export const RelayConnectEnvironmentEndpoint = HttpApiEndpoint.post(
   },
 ).annotate(OpenApi.Summary, "Connect to an environment");
 
+export const RelayConnectGrantEndpoint = HttpApiEndpoint.post(
+  "createConnectGrant",
+  "/v1/environments/:environmentId/connect-grant",
+  {
+    headers: RelayDpopRequestHeaders,
+    params: Schema.Struct({ environmentId: EnvironmentId }),
+    payload: RelayEnvironmentConnectRequest,
+    success: RelayEnvironmentConnectGrantResponse,
+    error: RelayEnvironmentConnectErrors,
+  },
+).annotate(OpenApi.Summary, "Get a signed request the client delivers to the environment itself");
+
+export const RelayVerifyConnectGrantEndpoint = HttpApiEndpoint.post(
+  "verifyConnectGrant",
+  "/v1/environments/:environmentId/connect-grant/verify",
+  {
+    headers: RelayDpopRequestHeaders,
+    params: Schema.Struct({ environmentId: EnvironmentId }),
+    payload: RelayVerifyConnectGrantRequest,
+    success: RelayOkResponse,
+    error: RelayEnvironmentConnectErrors,
+  },
+).annotate(OpenApi.Summary, "Check that the linked environment signed the answer to a grant");
+
 export const RelayGetEnvironmentStatusEndpoint = HttpApiEndpoint.post(
   "getEnvironmentStatus",
   "/v1/environments/:environmentId/status",
@@ -1281,7 +1413,12 @@ export const RelayGetEnvironmentStatusEndpoint = HttpApiEndpoint.post(
 ).annotate(OpenApi.Summary, "Check environment status");
 
 const RelayDpopClientGroup = HttpApiGroup.make("dpopClient")
-  .add(RelayConnectEnvironmentEndpoint, RelayGetEnvironmentStatusEndpoint)
+  .add(
+    RelayConnectEnvironmentEndpoint,
+    RelayConnectGrantEndpoint,
+    RelayVerifyConnectGrantEndpoint,
+    RelayGetEnvironmentStatusEndpoint,
+  )
   .annotate(OpenApi.Description, "DPoP-authenticated client access to linked environments.")
   .middleware(RelayDpopClientAuth);
 
@@ -1318,6 +1455,18 @@ const RelayServerGroup = HttpApiGroup.make("server")
       success: RelayManagedEndpointRecoveryResponse,
       error: RelayAuthAndInternalErrors,
     }).annotate(OpenApi.Summary, "Recover an environment's managed tunnel"),
+    HttpApiEndpoint.put("setTunnel", "/v1/environments/:environmentId/tunnel", {
+      params: Schema.Struct({ environmentId: EnvironmentId }),
+      payload: RelaySetTunnelRequest,
+      success: RelaySetTunnelResponse,
+      error: [...RelayAuthAndInternalErrors, RelayEnvironmentLinkLimitExceededError],
+    }).annotate(OpenApi.Summary, "Turn an environment's managed tunnel on or off"),
+    HttpApiEndpoint.put("publishRoutes", "/v1/environments/:environmentId/routes", {
+      params: Schema.Struct({ environmentId: EnvironmentId }),
+      payload: RelayPublishRoutesRequest,
+      success: RelayOkResponse,
+      error: RelayAuthAndInternalErrors,
+    }).annotate(OpenApi.Summary, "Replace the addresses where the environment itself answers"),
     HttpApiEndpoint.post(
       "publishAgentActivity",
       "/v1/environments/:environmentId/threads/:threadId/agent-activity",

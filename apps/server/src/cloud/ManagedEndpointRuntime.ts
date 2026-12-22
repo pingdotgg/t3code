@@ -87,8 +87,12 @@ export class CloudManagedEndpointRuntime extends Context.Service<
       stillDead: Effect.Effect<boolean>,
     ) => Effect.Effect<boolean>;
     readonly tunnelConnected: Stream.Stream<void>;
-    /** Whether T3 Connect serves this machine, even while its connector is down; current first. */
-    readonly tunnelWanted: Stream.Stream<boolean>;
+    /**
+     * Whether signed-in devices may connect here, through a tunnel or directly; current first.
+     * Emits again on every relink, so followers can report to the new link at once.
+     */
+    readonly accessWanted: Stream.Stream<boolean>;
+    readonly setAccessWanted: (wanted: boolean) => Effect.Effect<void>;
     readonly withLinkStateLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }
 >()("t3/cloud/ManagedEndpointRuntime/CloudManagedEndpointRuntime") {}
@@ -268,7 +272,7 @@ export const make = Effect.gen(function* () {
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
   const activeRef = yield* Ref.make<ActiveConnector | null>(null);
   const desiredConfigRef = yield* Ref.make<RelayManagedEndpointRuntimeConfig | null>(null);
-  const tunnelWanted = yield* SubscriptionRef.make(false);
+  const accessWanted = yield* SubscriptionRef.make(false);
   const recoveryRequests = yield* Queue.sliding<RelayManagedEndpointRuntimeConfig>(1);
   const tunnelConnections = yield* Queue.sliding<void>(1);
   const readinessChanges = yield* Queue.sliding<void>(1);
@@ -1200,7 +1204,6 @@ export const make = Effect.gen(function* () {
             yield* Ref.set(restartDelayRef, 0);
           }
           yield* Ref.set(desiredConfigRef, config);
-          yield* SubscriptionRef.set(tunnelWanted, config !== null);
           return yield* reconcileConfig(config);
         }),
       ),
@@ -1278,7 +1281,10 @@ export const make = Effect.gen(function* () {
     }),
     restartConnector,
     tunnelConnected: Stream.fromQueue(tunnelConnections),
-    tunnelWanted: SubscriptionRef.changes(tunnelWanted),
+    accessWanted: SubscriptionRef.changes(accessWanted),
+    setAccessWanted: Effect.fn("CloudManagedEndpointRuntime.setAccessWanted")((wanted) =>
+      SubscriptionRef.set(accessWanted, connectAllowed && wanted),
+    ),
     withLinkStateLock: linkStateSemaphore.withPermits(1),
   });
 

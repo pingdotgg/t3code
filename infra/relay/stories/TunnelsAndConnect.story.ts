@@ -289,6 +289,109 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
   );
 
   it.effect(
+    "links past the tunnel limit, signs in without a tunnel, and moves a tunnel between machines",
+    () => {
+      const alice = Story.User.ref("user_routes");
+      const direct = { directAccessEnabled: true };
+      const [first, second, third, fourth] = ["one", "two", "three", "four"].map((name) =>
+        Story.Host.ref(`env-routes-${name}`),
+      ) as [Story.HostRef, Story.HostRef, Story.HostRef, Story.HostRef];
+      const oldHost = Story.Host.ref("env-routes-old");
+      const activityOnly = Story.Host.ref("env-routes-activity");
+      const tailnet = { kind: "tailnet", httpBaseUrl: "http://100.64.0.4:3773/" };
+      const listed = (environmentId: string, fields: Record<string, unknown>) =>
+        Story.response(`${environmentId} is listed as ${JSON.stringify(fields)}`, (res) => {
+          const { environments } = res.body as {
+            readonly environments: ReadonlyArray<{ readonly environmentId: string }>;
+          };
+          expect(environments.find((row) => row.environmentId === environmentId)).toMatchObject(
+            fields,
+          );
+        });
+
+      return story(
+        Story.User.link(alice, first, direct),
+        Story.User.link(alice, second, direct),
+        Story.User.link(alice, third, direct),
+        Story.User.link(alice, fourth, direct),
+        Story.ok({
+          endpointRuntime: null,
+          endpoint: { providerKind: "manual" },
+          directAccess: true,
+          tunnelLimitReached: 3,
+        }),
+
+        // Clients that can only use a tunnel never see the fourth machine.
+        Story.User.listEnvironments(alice),
+        Story.response("the old list has only the tunnels", (res) => {
+          expect(
+            (res.body as { readonly environments: ReadonlyArray<unknown> }).environments,
+          ).toHaveLength(3);
+        }),
+        Story.Host.publishRoutes(fourth, [tailnet]),
+        Story.ok({ ok: true }),
+        Story.User.listEnvironments(alice, { version: 2 }),
+        listed(fourth.id, { directAccess: true, tunnelActive: false, routes: [tailnet] }),
+        listed(first.id, { directAccess: true, tunnelActive: true, routes: [] }),
+
+        // The relay vouches only for an answer the linked host signed.
+        Story.User.connectDirectly(alice, fourth),
+        Story.ok({ ok: true }),
+        Story.User.connectDirectly(alice, fourth, { answeredBy: first }),
+        Story.status(502),
+
+        // Freeing one machine's tunnel makes room for another.
+        Story.Host.setTunnel(fourth, true),
+        Story.status(403, { maxTunnels: 3 }),
+        Story.Cloudflare.setConnections(first, 2),
+        Story.User.turnOffTunnel(alice, first),
+        Story.ok({ ok: true }),
+        Story.Host.setTunnel(fourth, true),
+        Story.ok({ endpoint: { providerKind: "cloudflare_tunnel" } }),
+        Story.User.listEnvironments(alice, { version: 2 }),
+        listed(fourth.id, { tunnelActive: true, routes: [tailnet] }),
+        listed(first.id, { tunnelActive: false, endpoint: { providerKind: "manual" } }),
+
+        // The first host learns its tunnel is off, which must not read as a revoked link.
+        Story.Host.registerRecovery(first),
+        Story.ok({ status: "tunnel_off" }),
+        Story.Host.recoverTunnel(first),
+        Story.ok({ endpointRuntime: null }),
+        Story.User.connectDirectly(alice, first),
+        Story.ok({ ok: true }),
+
+        // Unlinking forgets the machine's private addresses.
+        Story.User.unlink(alice, fourth),
+        Story.ok(),
+        Story.expect("no routes kept for a revoked link", ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db
+              .select({ routes: RelaySchema.relayEnvironmentLinks.routes })
+              .from(RelaySchema.relayEnvironmentLinks)
+              .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, fourth.id)),
+          ).pipe(Effect.map((rows) => expect(rows).toEqual([{ routes: null }]))),
+        ),
+
+        // A host too old to work without its tunnel keeps it.
+        Story.User.link(alice, oldHost),
+        Story.User.turnOffTunnel(alice, oldHost),
+        Story.ok({ ok: false }),
+        Story.Host.registerRecovery(oldHost),
+        Story.ok({ status: "ready" }),
+
+        // Publishing agent activity never lets devices in.
+        Story.User.link(alice, activityOnly, { managedTunnelsEnabled: false }),
+        Story.Host.publishRoutes(activityOnly, [tailnet]),
+        Story.ok({ ok: false }),
+        Story.User.connectDirectly(alice, activityOnly),
+        Story.status(403, { reason: "endpoint_provider_not_managed" }),
+        Story.Host.setTunnel(activityOnly, true),
+        Story.status(401),
+      );
+    },
+  );
+
+  it.effect(
     "enforces managed tunnel limits under concurrency, raises caps via T3 Chat plans, and honors manual DB overrides",
     () => {
       const alice = Story.User.ref("user_limits", { email: "limits@example.test" });

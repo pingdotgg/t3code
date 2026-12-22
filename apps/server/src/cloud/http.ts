@@ -153,6 +153,14 @@ export const layer = HttpApiBuilder.group(
           Effect.andThen(toHttpError(cloudLink.updatePreferences(payload))),
         ),
       )
+      .handle("tunnel", ({ payload }) =>
+        Effect.gen(function* () {
+          yield* requireEnvironmentScope(AuthRelayWriteScope);
+          // Publishing this machine needs more than changing its preferences does.
+          if (payload.enabled) yield* requireEnvironmentScope(AuthRelayConfigureScope);
+          return yield* toHttpErrorOrUnavailable(cloudLink.setTunnel(payload.enabled));
+        }),
+      )
       .handle("liveActivityPreference", ({ payload }) =>
         requireEnvironmentScope(AuthRelayWriteScope).pipe(
           Effect.andThen(

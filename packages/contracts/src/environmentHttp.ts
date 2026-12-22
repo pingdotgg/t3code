@@ -587,6 +587,11 @@ export const EnvironmentCloudLinkStateResult = Schema.Struct({
   relayUrl: Schema.NullOr(Schema.String),
   relayIssuer: Schema.NullOr(Schema.String),
   managedTunnelActive: Schema.optional(Schema.Boolean),
+  /**
+   * Whether signed-in devices may connect here, with or without a tunnel. Servers that omit it
+   * need a tunnel for that.
+   */
+  directAccess: Schema.optional(Schema.Boolean),
   publishAgentActivity: Schema.Boolean,
   holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
   linkRevoked: Schema.optional(Schema.Boolean),
@@ -598,6 +603,13 @@ export const EnvironmentCloudLinkStateResult = Schema.Struct({
   linkableHere: Schema.optional(Schema.Boolean),
 });
 export type EnvironmentCloudLinkStateResult = typeof EnvironmentCloudLinkStateResult.Type;
+
+export const EnvironmentCloudTunnelResult = Schema.Struct({
+  linkState: EnvironmentCloudLinkStateResult,
+  /** The account's tunnel limit, present when that is why the tunnel stayed off. */
+  tunnelLimitReached: Schema.optional(Schema.Number),
+});
+export type EnvironmentCloudTunnelResult = typeof EnvironmentCloudTunnelResult.Type;
 
 export const EnvironmentCloudPreferencesRequest = Schema.Struct({
   publishAgentActivity: Schema.Boolean,
@@ -1239,6 +1251,14 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
       payload: EnvironmentCloudPreferencesRequest,
       success: EnvironmentCloudLinkStateResult,
       error: EnvironmentHttpCloudErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("tunnel", "/api/connect/tunnel", {
+      headers: OptionalBearerHeaders,
+      payload: Schema.Struct({ enabled: Schema.Boolean }),
+      success: EnvironmentCloudTunnelResult,
+      error: [...EnvironmentHttpCloudErrors, EnvironmentCloudEndpointUnavailableError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
