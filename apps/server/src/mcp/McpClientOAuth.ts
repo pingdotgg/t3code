@@ -19,6 +19,7 @@ import * as Stream from "effect/Stream";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { transportErrorCode, UNTRUSTED_CERTIFICATE_CODES } from "../httpClientErrors.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 
 /** Safe to show: never carries a URL with a code, a token or a secret. */
@@ -257,7 +258,9 @@ export class McpClientOAuth extends Context.Service<
      */
     readonly status: (
       server: ResolvedMcpServer,
-    ) => Effect.Effect<"signedIn" | "signedOut" | "noSignIn" | "unreachable" | undefined>;
+    ) => Effect.Effect<
+      "signedIn" | "signedOut" | "noSignIn" | "unreachable" | "untrustedCertificate" | undefined
+    >;
     /** A fresh access token; undefined when T3 holds no usable sign-in for the server's URL. */
     readonly accessToken: (
       server: ResolvedMcpServer,
@@ -789,29 +792,29 @@ const make = Effect.gen(function* () {
     }
   });
 
-  /**
-   * Whether anything answers at the server's address, whatever the status. HEAD, since a GET to
-   * an MCP endpoint may open an event stream nobody reads; even a 405 is an answer.
-   */
-  const answers = (url: string) =>
-    http.execute(HttpClientRequest.head(url)).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-      Effect.timeout(REQUEST_TIMEOUT),
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
-    );
-
   const status = Effect.fn("McpClientOAuth.status")(function* (server: ResolvedMcpServer) {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
     if ((yield* discover(url)) !== null) return "signedOut" as const;
-    if (yield* answers(url)) return "noSignIn" as const;
-    // Asked again next time, rather than reporting a server that's back as having no sign-in.
-    discovered.delete(url);
-    return "unreachable" as const;
+    // GET may open an event stream. Any HEAD response, even a 405, confirms the server answered.
+    return yield* http.execute(HttpClientRequest.head(url)).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      Effect.timeout(REQUEST_TIMEOUT),
+      Effect.match({
+        onSuccess: () => "noSignIn" as const,
+        onFailure: (error) => {
+          // Retry discovery on the next check in case the server comes back with OAuth.
+          discovered.delete(url);
+          const code = transportErrorCode(error);
+          return code !== undefined && UNTRUSTED_CERTIFICATE_CODES.has(code)
+            ? ("untrustedCertificate" as const)
+            : ("unreachable" as const);
+        },
+      }),
+    );
   });
 
   /** A token a request can carry now; one the upstream just refused is refreshed first. */
