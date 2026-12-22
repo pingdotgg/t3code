@@ -81,7 +81,7 @@ function applyMarkdownEdits(markdown: string, edits: MarkdownEdit[]): string {
 
 function headingBody(text: string): string {
   return text
-    .replace(/[ \t]*(?:\r\n?|\n)[ \t]*/g, " ")
+    .replace(/(?:[ \t]*(?:\r\n?|\n))+[ \t]*/g, " ")
     .trim()
     .replace(/(^|[ \t])(#+)$/, "$1\\$2");
 }
@@ -337,7 +337,9 @@ export function markdownHtmlContent(
     /** Where the source continues after `content`. */
     readonly following?: { text: string; index: number };
     readonly inTableCell?: boolean;
+    readonly inLink?: boolean;
     readonly inline?: boolean;
+    readonly blockBreak?: string;
     /** `markdownHtmlTags(content)`, when the caller already has it. */
     readonly tags?: readonly RegExpExecArray[];
   } = {},
@@ -432,7 +434,11 @@ function htmlTagMarkdown(
   tag: string,
   anchors: AnchorState,
   ruby: TagReplacements,
-  options: { readonly inTableCell?: boolean },
+  options: {
+    readonly inTableCell?: boolean;
+    readonly inLink?: boolean;
+    readonly blockBreak?: string;
+  },
 ): string {
   if (tag.startsWith("<!--")) return "";
   if (RUBY_TAG.test(tag)) return nextReplacement(ruby);
@@ -451,7 +457,12 @@ function htmlTagMarkdown(
   // A raw newline would end the table row; both parsers decode this reference to one inside the cell.
   const cellBreak = "&#10;";
   // A blank line inside an open link label would end the paragraph before its "]".
-  const blockBreak = anchors.open > 0 ? " " : options.inTableCell ? cellBreak : "\n\n";
+  const blockBreak =
+    anchors.open > 0 || options.inLink
+      ? " "
+      : options.inTableCell
+        ? cellBreak
+        : (options.blockBreak ?? "\n\n");
   if (/^<summary\b/i.test(tag)) return `${blockBreak}**`;
   if (/^<\/summary\s*>/i.test(tag)) return `**${blockBreak}`;
   // An HTML parser reads `</br>` as `<br>`.
@@ -580,6 +591,24 @@ function stripQuoteContinuationPrefixes(
   return lines.join("");
 }
 
+function hasVisibleFollowingSibling(children: readonly MarkdownNode[], fromIndex: number): boolean {
+  for (let i = fromIndex; i < children.length; i += 1) {
+    const sibling = children[i]!;
+    if (sibling.type === "text") {
+      if (sibling.value.trim().length > 0) return true;
+    } else if (sibling.type === "html") {
+      if (/^<img\b/i.test(sibling.value)) {
+        if (attribute(sibling.value, "src")) return true;
+      } else if (/^<\/?summary\b/i.test(sibling.value)) {
+        return true;
+      }
+    } else if (sibling.type !== "break") {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function markdownWithHtml(markdown: string): string {
   if (!MAY_HOLD_HTML.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
@@ -590,9 +619,11 @@ export function markdownWithHtml(markdown: string): string {
     inLink: boolean,
     containerPrefix: string,
     inInlineHeading = false,
+    inMarkdownLink = false,
   ) => {
     if (!("children" in node)) return;
     inTableCell ||= node.type === "tableCell";
+    inMarkdownLink ||= node.type === "link" || node.type === "linkReference";
     const children: readonly MarkdownNode[] = node.children;
     // Inline HTML arrives one tag per node, so anchors and ruby parts pair across phrasing siblings.
     const phrasing = !(
@@ -620,14 +651,30 @@ export function markdownWithHtml(markdown: string): string {
       ? `\n${containerPrefix.trimEnd()}\n${containerPrefix}`
       : "\n\n";
     const quoteCount = containerPrefix ? (containerPrefix.match(/>/g)?.length ?? 0) : 0;
-    const nodeStart = node.position?.start.offset ?? 0;
     const nodeEnd = node.position?.end.offset ?? source.length;
+    const consumeBreakContinuation = (from: number) => {
+      let next = from + /^[ \t]*/.exec(source.slice(from, nodeEnd))![0].length;
+      const br = /^(?:\r\n|\r|\n)/.exec(source.slice(next, nodeEnd));
+      if (br) {
+        const afterBr = next + br[0].length;
+        const nextLine = source.slice(afterBr, nodeEnd);
+        const strip =
+          quoteCount > 0
+            ? new RegExp(`^(?:[ \\t]*>){0,${quoteCount}}[ \\t]*`).exec(nextLine)![0]
+            : /^[ \t]*/.exec(nextLine)![0];
+        next = afterBr + strip.length;
+      }
+      return next;
+    };
+    let hasVisibleBefore = node.type !== "paragraph";
+    let justEmittedBreak = false;
     let openHeading:
       | {
           readonly level: number;
           readonly start: number;
           readonly bodyStart: number;
           readonly editIndex: number;
+          readonly needsLeadingBreak: boolean;
         }
       | undefined;
     const closeInlineHeading = (closeStart: number, closeEnd: number, hasTrailing: boolean) => {
@@ -645,33 +692,22 @@ export function markdownWithHtml(markdown: string): string {
             : undefined,
         ),
       );
-      const leadingBreak = openHeading.start > nodeStart ? blockBreak : "";
+      const leadingBreak = openHeading.needsLeadingBreak ? blockBreak : "";
       const closingBreak = hasTrailing ? blockBreak : "";
       const content = body
         ? `${leadingBreak}${"#".repeat(openHeading.level)} ${body}${closingBreak}`
-        : leadingBreak;
-      let end = closeEnd;
-      if (hasTrailing && content.endsWith(blockBreak)) {
-        end += /^[ \t]*/.exec(source.slice(end, nodeEnd))![0].length;
-        if (containerPrefix) {
-          const br = /^(?:\r\n|\r|\n)/.exec(source.slice(end, nodeEnd));
-          if (br) {
-            const nextLine = source.slice(end + br[0].length, nodeEnd);
-            const hasPrefix =
-              quoteCount > 0
-                ? new RegExp(`^(?:[ \\t]*>){${quoteCount}}`).test(nextLine)
-                : nextLine.startsWith(containerPrefix);
-            if (!hasPrefix) {
-              const strip =
-                quoteCount > 0
-                  ? /^(?:[ \t]*>)*[ \t]*/.exec(nextLine)![0]
-                  : /^[ \t]*/.exec(nextLine)![0];
-              end += br[0].length + strip.length;
-            }
-          }
-        }
-      }
+        : hasTrailing
+          ? leadingBreak
+          : "";
+      const end =
+        hasTrailing && content.endsWith(blockBreak) ? consumeBreakContinuation(closeEnd) : closeEnd;
       edits.push({ start: openHeading.start, end, content });
+      if (body) {
+        hasVisibleBefore = true;
+        justEmittedBreak = content.endsWith(blockBreak);
+      } else if (content.endsWith(blockBreak)) {
+        justEmittedBreak = true;
+      }
       openHeading = undefined;
     };
     for (let index = 0; index < children.length; index += 1) {
@@ -681,6 +717,10 @@ export function markdownWithHtml(markdown: string): string {
       const linkLabel = inLink || (anchors?.open ?? 0) > 0;
       const inHeading = inInlineHeading || openHeading !== undefined;
       if (child.type === "text") {
+        if (child.value.trim().length > 0) {
+          hasVisibleBefore = true;
+          justEmittedBreak = false;
+        }
         if (linkLabel && start !== undefined && end !== undefined) {
           const raw = source.slice(start, end);
           const text =
@@ -699,6 +739,10 @@ export function markdownWithHtml(markdown: string): string {
       }
       if (child.type !== "html") {
         if (anchors) anchors.lineEnd = child.type === "break";
+        if (child.type !== "break") {
+          hasVisibleBefore = true;
+          justEmittedBreak = false;
+        }
         let childPrefix = containerPrefix;
         if (child.type === "blockquote") {
           childPrefix = `${containerPrefix}> `;
@@ -711,7 +755,7 @@ export function markdownWithHtml(markdown: string): string {
         } else if (child.type === "footnoteDefinition") {
           childPrefix = `${containerPrefix}    `;
         }
-        visit(child, inTableCell, linkLabel, childPrefix, inHeading);
+        visit(child, inTableCell, linkLabel, childPrefix, inHeading, inMarkdownLink);
         continue;
       }
       const tags = childTags.get(child);
@@ -731,11 +775,12 @@ export function markdownWithHtml(markdown: string): string {
             start,
             bodyStart: end,
             editIndex: edits.length,
+            needsLeadingBreak: hasVisibleBefore && !justEmittedBreak,
           };
           continue;
         }
         if (openHeading && /^<\/h[1-6][\s>]/i.test(rawTag)) {
-          closeInlineHeading(start, end, index < children.length - 1);
+          closeInlineHeading(start, end, hasVisibleFollowingSibling(children, index + 1));
           continue;
         }
       }
@@ -744,16 +789,50 @@ export function markdownWithHtml(markdown: string): string {
         anchors,
         ruby,
         inTableCell,
+        inLink: linkLabel || inMarkdownLink,
         inline: phrasing,
+        blockBreak: phrasing ? (inHeading ? "\n" : blockBreak) : undefined,
         following,
         tags,
       });
-      const content = !phrasing ? prefixContainerLines(rawContent, containerPrefix) : rawContent;
+      let content = !phrasing
+        ? prefixContainerLines(
+            containerPrefix
+              ? rawContent.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/(?:\r?\n[ \t]*)+$/, "")
+              : rawContent,
+            containerPrefix,
+          )
+        : rawContent;
       if (start === undefined || end === undefined) continue;
+      let editEnd = end;
+      if (phrasing && !inTableCell && !linkLabel && !inMarkdownLink && !inHeading) {
+        const hasTrailing =
+          node.type !== "paragraph" || hasVisibleFollowingSibling(children, index + 1);
+        if (content === blockBreak) {
+          if (!hasVisibleBefore || justEmittedBreak || !hasTrailing) content = "";
+        } else {
+          if ((!hasVisibleBefore || justEmittedBreak) && content.startsWith(blockBreak)) {
+            content = content.slice(blockBreak.length);
+          }
+          if (!hasTrailing && content.endsWith(blockBreak)) {
+            content = content.slice(0, -blockBreak.length);
+          }
+        }
+        if (content.endsWith(blockBreak)) {
+          if (content !== blockBreak) hasVisibleBefore = true;
+          justEmittedBreak = true;
+          editEnd = consumeBreakContinuation(editEnd);
+        } else if (content.length > 0) {
+          hasVisibleBefore = true;
+          justEmittedBreak = false;
+        } else if (justEmittedBreak || (!hasVisibleBefore && rawContent === blockBreak)) {
+          editEnd = consumeBreakContinuation(editEnd);
+        }
+      }
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))
         edits.push({ start: start - 1, end: start, content: "\\!" });
-      edits.push({ start, end, content });
+      edits.push({ start, end: editEnd, content });
     }
     if (openHeading) {
       if (node.position?.end.offset !== undefined) closeInlineHeading(nodeEnd, nodeEnd, false);
