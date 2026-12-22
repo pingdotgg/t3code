@@ -27,6 +27,8 @@ interface FakeUnit {
   result: string;
   oomPolicy?: string;
   controlGroup?: string;
+  fragmentPath?: string;
+  dropInPaths?: ReadonlyArray<string>;
 }
 
 const withFakeSystemd = <A, E>(
@@ -46,10 +48,16 @@ const withFakeSystemd = <A, E>(
     oomPolicy = true,
     leftovers = false,
     liveOwner = false,
+    setupUnits,
   }: {
     readonly oomPolicy?: boolean;
     readonly leftovers?: boolean;
     readonly liveOwner?: boolean;
+    readonly setupUnits?: (input: {
+      readonly units: Map<string, FakeUnit>;
+      readonly root: string;
+      readonly runtimeDir: string;
+    }) => void;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -58,6 +66,7 @@ const withFakeSystemd = <A, E>(
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
+    const runtimeDir = NodePath.join(bin, "runtime");
     const units = new Map<string, FakeUnit>();
     const calls: Array<ReadonlyArray<string>> = [];
     const failingVerbs = new Set<string>();
@@ -92,7 +101,9 @@ const withFakeSystemd = <A, E>(
             state === undefined
               ? "LoadState=not-found\nActiveState=inactive\nResult=success\n"
               : `LoadState=loaded\nActiveState=${state.activeState}\nResult=${state.result}\n` +
-                  `OOMPolicy=${state.oomPolicy ?? ""}\nControlGroup=${state.controlGroup ?? ""}\n`,
+                  `OOMPolicy=${state.oomPolicy ?? ""}\nControlGroup=${state.controlGroup ?? ""}\n` +
+                  `FragmentPath=${state.fragmentPath ?? ""}\n` +
+                  `DropInPaths=${(state.dropInPaths ?? []).join(" ")}\n`,
           );
         }),
     });
@@ -101,6 +112,7 @@ const withFakeSystemd = <A, E>(
     if (leftovers) {
       units.set(ownedAgentSlice(stateDir), { activeState: "active", result: "success" });
     }
+    setupUnits?.({ units, root: bin, runtimeDir });
     const scope = yield* make.pipe(
       Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
@@ -108,7 +120,7 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(HostProcess.TotalMemoryBytes, () => memory.total),
       Effect.provideService(HostProcess.Environment, {
         PATH: bin,
-        XDG_RUNTIME_DIR: "/run/user/1",
+        XDG_RUNTIME_DIR: runtimeDir,
       }),
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
@@ -474,6 +486,114 @@ describe("AgentScope service", () => {
         expect(memoryLimits().at(-1)).toEqual(["MemoryHigh=infinity", `MemoryMax=${18 * GiB}`]);
       }),
     ),
+  );
+
+  it.effect("preserves host-configured slice properties while keeping defaults for the rest", () =>
+    Effect.gen(function* () {
+      const propertiesFor = (calls: ReadonlyArray<ReadonlyArray<string>>, slice: string) =>
+        calls
+          .filter(([, verb, , target]) => verb === "set-property" && target === slice)
+          .map((args) => args.slice(4));
+
+      yield* withFakeSystemd(
+        ({ scope, calls, failingVerbs, memory }) =>
+          Effect.gen(function* () {
+            expect(propertiesFor(calls, "app-t3code.slice")).toEqual([
+              ["IOWeight=10", "TasksMax=25%"],
+            ]);
+            expect(propertiesFor(calls, "app-t3code-agents.slice")).toEqual([
+              [`MemoryMax=${12 * GiB}`],
+            ]);
+
+            // Failed discovery skips writing defaults and retries on the next launch.
+            memory.total = 22 * GiB;
+            memory.swapKb = 0;
+            failingVerbs.add("show");
+            yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+            expect(propertiesFor(calls, "app-t3code-agents.slice")).toEqual([
+              [`MemoryMax=${12 * GiB}`],
+            ]);
+
+            // Live RAM/swap updates still skip host-configured MemoryHigh while updating MemoryMax.
+            failingVerbs.delete("show");
+            yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+            expect(propertiesFor(calls, "app-t3code-agents.slice")).toEqual([
+              [`MemoryMax=${12 * GiB}`],
+              [`MemoryMax=${18 * GiB}`],
+            ]);
+          }),
+        {
+          setupUnits: ({ units, root, runtimeDir }) => {
+            const writeFile = (filePath: string, content: string) => {
+              NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
+              NodeFS.writeFileSync(filePath, content);
+              return filePath;
+            };
+            const runtimeParentDropIn = writeFile(
+              NodePath.join(
+                runtimeDir,
+                "systemd",
+                "user.control",
+                "app-t3code.slice.d",
+                "50-IOWeight.conf",
+              ),
+              "[Slice]\nIOWeight=10\n",
+            );
+            const parentDropIn = writeFile(
+              NodePath.join(root, "my slice", "background.conf"),
+              "[Unit]\nTasksMax=5%\n[Slice]\n# host override\nCPUWeight\\\n=idle\n",
+            );
+            units.set("app-t3code.slice", {
+              activeState: "active",
+              result: "success",
+              dropInPaths: [runtimeParentDropIn, `"${parentDropIn}"`],
+            });
+
+            const agentsFragment = writeFile(
+              NodePath.join(root, "app-t3code-agents.slice"),
+              "[Slice]\nMemoryHigh=\n",
+            );
+            const runtimeAgentsDropIn = writeFile(
+              NodePath.join(
+                runtimeDir,
+                "systemd",
+                "user.control",
+                "app-t3code-agents.slice.d",
+                "50-MemoryMax.conf",
+              ),
+              "[Slice]\nMemoryMax=1\n",
+            );
+            units.set("app-t3code-agents.slice", {
+              activeState: "active",
+              result: "success",
+              fragmentPath: agentsFragment,
+              dropInPaths: [runtimeAgentsDropIn],
+            });
+          },
+        },
+      );
+
+      yield* withFakeSystemd(
+        ({ scope, calls, memory }) =>
+          Effect.gen(function* () {
+            expect(propertiesFor(calls, "app-t3code-agents.slice")).toEqual([]);
+            memory.total = 22 * GiB;
+            yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+            expect(propertiesFor(calls, "app-t3code-agents.slice")).toEqual([]);
+          }),
+        {
+          setupUnits: ({ units, root }) => {
+            const dropIn = NodePath.join(root, "override.conf");
+            NodeFS.writeFileSync(dropIn, "[Slice]\nMemoryLimit=8G\n");
+            units.set("app-t3code-agents.slice", {
+              activeState: "active",
+              result: "success",
+              dropInPaths: [dropIn],
+            });
+          },
+        },
+      );
+    }),
   );
 
   it.effect("stops agents a killed server left before startup completes", () =>
