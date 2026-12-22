@@ -5231,6 +5231,8 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         .pipe(Effect.flip);
       assert.instanceOf(direct, Orchestrator.OrchestratorDispatchError);
       assert.equal(direct.cause, refused.message);
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      yield* tracker.failWorkspace(threadId, "Worktree creation failed.");
       const moved = yield* workspace.moveWorkspace({ threadId, target });
       assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
@@ -5404,7 +5406,10 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         const error = Option.getOrThrow(Result.getFailure(result));
         assert.match(error.message, /saving a checkpoint/);
       });
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      yield* tracker.failWorkspace(failed, "Worktree creation failed.");
       yield* assertBlocked(failed);
+      assert.equal(yield* tracker.workspaceFailure(failed), "Worktree creation failed.");
       yield* assertBlocked(idle);
       assert.equal((yield* session)?.status, "ready");
 
@@ -5430,6 +5435,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         cwd: replacement,
       });
       assert.equal((yield* root).workspaceRoot, replacement);
+      assert.isNull(yield* tracker.workspaceFailure(failed));
       assert.isUndefined(yield* session);
     }).pipe(Effect.scoped),
   );
