@@ -698,6 +698,24 @@ export const make = Effect.gen(function* () {
         relativePath: input.relativePath,
       });
     }
+    const replacesFile = yield* fileSystem
+      .exists(realTargetPath)
+      .pipe(Effect.orElseSucceed(() => false));
+    if (replacesFile) {
+      yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorkspaceFileSystemOperationError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: realTargetPath,
+              operationPath: path.dirname(realTargetPath),
+              operation: "make-directory",
+              cause,
+            }),
+        ),
+      );
+    }
     const changedError = () =>
       new WorkspaceFileChangedError({
         workspaceRoot: input.cwd,
