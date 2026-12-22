@@ -183,13 +183,19 @@ it("follows the selected command across edits only while it remains eligible", a
   const onOpenModelPicker = vi.fn();
   const onFreshSession = vi.fn();
   let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+  const claude = {
+    instanceId: "claudeAgent",
+    driver: "claudeAgent",
+    slashCommands: [{ name: "code-review" }, { name: "verify" }],
+    skills: [],
+  } as unknown as Parameters<typeof useComposerCommandMenu>[0]["selectedProviderStatus"];
   function Probe({ text = "fix this /mod" }: { text?: string }) {
     menu = useComposerCommandMenu({
       draftMessage: text,
       ownerKey: "draft",
       environmentId: null,
       projectCwd: null,
-      selectedProviderStatus: null,
+      selectedProviderStatus: claude,
       hasThread: true,
       hasCompactableConversation: false,
       onChangeDraftMessage,
@@ -224,6 +230,16 @@ it("follows the selected command across edits only while it remains eligible", a
   await act(async () => menu?.onSelect(clear, { text: "hello /cl", start: 9, end: 9 }));
   expect(onFreshSession).not.toHaveBeenCalled();
   expect(onChangeDraftMessage).toHaveBeenCalledTimes(3);
+  await act(async () => root.render(<Probe key="verify" text="/ver" />));
+  const verify = menu.items.find((item) => item.id === "pcmd:verify");
+  if (!verify) throw new Error("Expected /verify in the slash menu");
+  await act(async () => menu?.onSelect(verify, { text: "hello /ver", start: 10, end: 10 }));
+  expect(onChangeDraftMessage).toHaveBeenCalledTimes(3);
+  await act(async () => root.render(<Probe key="review" text="please /co" />));
+  const review = menu.items.find((item) => item.id === "pcmd:code-review");
+  if (!review) throw new Error("Expected /code-review in the slash menu");
+  await act(async () => menu?.onSelect(review, { text: "please /cod", start: 11, end: 11 }));
+  expect(onChangeDraftMessage).toHaveBeenLastCalledWith("please /code-review ");
   act(() => root.unmount());
 });
 

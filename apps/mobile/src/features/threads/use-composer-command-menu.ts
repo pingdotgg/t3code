@@ -702,7 +702,8 @@ export function useComposerCommandMenu({
         return;
       active = mapped;
       if (
-        (item.type === "provider-slash-command" ||
+        ((item.type === "provider-slash-command" &&
+          !isProviderSlashCommandInline(selectedProviderStatus?.driver, item.command)) ||
           (item.type === "slash-command" &&
             item.command !== "model" &&
             item.command !== "secret")) &&
