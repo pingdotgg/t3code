@@ -18,11 +18,11 @@ export default Effect.gen(function* () {
           WHEN json_type(message.payload_json, '$.linkedSender.threadId') = 'text'
             AND json_type(message.payload_json, '$.linkedSender.environmentId') = 'text'
             AND json_type(message.payload_json, '$.linkedSender.title') = 'text'
-            AND trim(json_extract(message.payload_json, '$.linkedSender.threadId'), char(9, 10, 13, 32)) <> ''
-            AND trim(json_extract(message.payload_json, '$.linkedSender.environmentId'), char(9, 10, 13, 32)) <> ''
+            AND json_extract(message.payload_json, '$.linkedSender.threadId') GLOB '*[0-9A-Za-z]*'
+            AND json_extract(message.payload_json, '$.linkedSender.environmentId') GLOB '*[0-9A-Za-z]*'
             THEN json_extract(message.payload_json, '$.linkedSender')
           WHEN json_type(message.payload_json, '$.senderThreadId') = 'text'
-            AND trim(json_extract(message.payload_json, '$.senderThreadId'), char(9, 10, 13, 32)) <> ''
+            AND json_extract(message.payload_json, '$.senderThreadId') GLOB '*[0-9A-Za-z]*'
             THEN json_object('threadId', json_extract(message.payload_json, '$.senderThreadId'))
         END
         FROM orchestration_v2_projection_messages AS message

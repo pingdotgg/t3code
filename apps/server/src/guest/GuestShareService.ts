@@ -249,8 +249,8 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
 
 /**
  * A guest sees that a file changed, never the text of the change, whatever its status. Nor does a
- * guest learn which of the owner's other threads stopped a run, answered a question, finished or
- * was written to.
+ * guest learn which of the owner's other threads stopped a run, answered a question or finished,
+ * or get the link, with its title and environment, to one an agent wrote to.
  */
 const guestItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
   switch (item.type) {
