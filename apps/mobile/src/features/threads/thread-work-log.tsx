@@ -107,6 +107,7 @@ import {
   toolGroupAction,
   type ToolGroupSummaryKind,
   workEntryViewedImagePath,
+  providerErrorPresentation,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
@@ -1130,12 +1131,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         ? gt`Usage limit reached. Retry after ${{ resetTime }}.`
         : gt`Usage limit reached.`
       : row.summary;
+    const failureDetail = providerErrorPresentation(failureItem, messages).detail;
     const errorRow = (
       <WorkLogPressable
         accessibilityLabel={
-          warning
-            ? label
-            : gt`${{ summary: row.summary }}: ${{ message: failureItem.failure.message }}`
+          warning ? label : gt`${{ summary: row.summary }}: ${{ message: failureDetail }}`
         }
         accessibilityHint={gt`Long press to copy.`}
         onLongPress={() => props.onCopyRow({ row, fetchedItem: null, isRead: false })}
@@ -1177,7 +1177,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           </View>
           {!warning ? (
             <Text selectable className="ml-7 text-sm text-foreground">
-              {failureItem.failure.message}
+              {failureDetail}
             </Text>
           ) : null}
           {failureItem.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&

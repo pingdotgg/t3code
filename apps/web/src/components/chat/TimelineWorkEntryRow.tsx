@@ -20,6 +20,7 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   workEntryViewedImagePath,
+  providerErrorPresentation,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import {
@@ -549,7 +550,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       >
         {!warning ? (
           <p className="ms-7.5 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
-            {item.failure.message}
+            {providerErrorPresentation(item, m).detail}
           </p>
         ) : null}
         {verificationUrl !== undefined ? (
