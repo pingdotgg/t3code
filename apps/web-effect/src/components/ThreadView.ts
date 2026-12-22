@@ -184,7 +184,9 @@ import {
   FocusOnEnter,
   DismissDetailsPopover,
   HighlightFindMatches,
+  LockSelectionDuringTimelineDrag,
   RevealCitation,
+  TIMELINE_SELECTION_DRAG_LOCK_CLASS,
   TrackChatCanvas,
 } from "./thread/mounts.ts";
 import { DeliverCitation, previewFilesOf } from "./preview/PreviewComposerInbox.ts";
@@ -4985,6 +4987,7 @@ const ThreadViewBase = Html.component({
 
                 h.div
                   .key("composer")
+                  .onMount(LockSelectionDuringTimelineDrag({}))
                   .attr("data-workspace-area", "composer")
                   .attr("data-workspace-order", "2")
                   .attr("tabindex", "-1")
@@ -4997,6 +5000,7 @@ const ThreadViewBase = Html.component({
                     // With the composer's own px-5, apps/web's 3rem lane padding plus the lane's shift;
                     // its bottom spacer clears the home indicator.
                     "ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end) pb-[env(safe-area-inset-bottom)] sm:ps-[calc(1.75rem+var(--chat-lane-inset-start))] sm:pe-[calc(1.75rem+var(--chat-lane-inset-end))]",
+                    TIMELINE_SELECTION_DRAG_LOCK_CLASS,
                   )
                   .children(
                     meta?.providerSubagent != null

@@ -5072,7 +5072,7 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
       return h.div
         .attr("data-timeline-row", "working")
         .attr("aria-live", "polite")
-        .class("border-b border-border/60 pb-2 pt-1")
+        .class("border-b border-border/60 pb-2 pt-1 select-none")
         .children(
           h.div
             .class(

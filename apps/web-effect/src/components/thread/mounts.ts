@@ -874,6 +874,52 @@ export const ForwardMinimapWheel = Mount.make(
     ).pipe(Effect.as(Component.noop)),
 );
 
+/** apps/web TIMELINE_SELECTION_DRAG_LOCK_CLASS: the composer area, while a timeline drag selects. */
+export const TIMELINE_SELECTION_DRAG_LOCK_CLASS =
+  "data-timeline-selection-drag:select-none data-timeline-selection-drag:[&_*]:select-none!";
+
+/**
+ * apps/web lockSelectionDuringTimelineDrag: a downward drag selection that starts in the thread's
+ * timeline stays out of the composer below it, the draft included, until the pointer is let go.
+ * Text in the composer stays selectable otherwise.
+ */
+export const LockSelectionDuringTimelineDrag = Mount.make(
+  "LockSelectionDuringTimelineDrag",
+  { args: {} },
+  (node: HTMLElement) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const view = node.ownerDocument.defaultView;
+        const clear = () => {
+          node.removeAttribute("data-timeline-selection-drag");
+          view?.removeEventListener("pointerup", clear, true);
+          view?.removeEventListener("pointercancel", clear, true);
+          view?.removeEventListener("dragstart", clear, true);
+          view?.removeEventListener("blur", clear);
+        };
+        const onPointerDown = (event: PointerEvent) => {
+          if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Node)) return;
+          const timeline = node
+            .closest("[data-thread-view]")
+            ?.querySelector("[data-thread-timeline]");
+          if (!timeline?.contains(event.target)) return;
+          clear();
+          node.setAttribute("data-timeline-selection-drag", "");
+          view?.addEventListener("pointerup", clear, true);
+          view?.addEventListener("pointercancel", clear, true);
+          view?.addEventListener("dragstart", clear, true);
+          view?.addEventListener("blur", clear);
+        };
+        node.ownerDocument.addEventListener("pointerdown", onPointerDown, true);
+        return () => {
+          node.ownerDocument.removeEventListener("pointerdown", onPointerDown, true);
+          clear();
+        };
+      }),
+      (stop) => Effect.sync(stop),
+    ).pipe(Effect.as(Component.noop)),
+);
+
 // apps/web CommandOutputPanel FOLLOW_SLACK_PX: this close to the bottom still counts as following.
 const FOLLOW_SLACK_PX = 8;
 
