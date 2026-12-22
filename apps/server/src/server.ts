@@ -1136,6 +1136,8 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerCommandReadiness),
   Layer.provide(ServerHttp.layerBrowserApiCors),
   Layer.provide(ServerHttp.layerHttpCompression),
+  // Register first so even CORS preflights pass through the policy.
+  Layer.provide(ServerHttp.layerRemoteClientPolicy),
 );
 
 /** `serverStartup.ts` provides the ownership and prepares the environment these services copy. */
