@@ -461,7 +461,7 @@ describe("Regressions: Provider turn startup", () => {
   });
 
   it.effect(
-    "[#62899] Codex gets a reference to a scheduled prompt unless it opens a fresh session",
+    "[#62899] Codex gets a reference to a scheduled prompt unless it names a skill or opens a fresh session",
     () => {
       const thread = Thread.ref("scheduled-receiver");
       const body = `MARKER_SCHEDULED_BODY ${"recognizable prompt text ".repeat(80)}`;
@@ -480,6 +480,9 @@ describe("Regressions: Provider turn startup", () => {
         Story.projection(thread, ({ messages }) => {
           assert.ok(messages.some((message) => message.text === body));
         }),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, `${body}Use \`$pr-audit\` on each.`, { scheduledTaskId })),
+        Story.turnStarts(thread, /MARKER_SCHEDULED_BODY[\s\S]*\$pr-audit/),
         Story.emit(Provider.turnCompleted(thread)),
         Story.when(Thread.send(thread, body, { scheduledTaskId, freshContext: true })),
         Story.turnStarts(thread, /MARKER_SCHEDULED_BODY/),

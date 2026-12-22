@@ -31,14 +31,18 @@ function threadMessageReference(message: PromptMessage): string {
   return `Read the message with t3_thread_read ${JSON.stringify(read)}`;
 }
 
+// Codex loads a skill from `$name` anywhere in user input, even inside quotes or backticks, where
+// the composer's SKILL_MENTION_PATTERN sees none. Tool output loads no skills.
+const SKILL_SIGIL = /\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z]/u;
+
 /**
- * Another thread's message or a scheduled prompt, unless it opens the thread or a fresh session:
- * that one is the task. Commands and skill mentions get no sender note and must reach the provider
- * as sent.
+ * Another thread's message or a scheduled prompt, unless it opens the conversation: that one is
+ * the task. Commands and leading skill mentions get no sender note and must reach the provider as
+ * sent.
  */
 function isReferencedMessage(message: PromptMessage, opensConversation: boolean) {
   const automated =
-    message.scheduledTaskId !== undefined ||
+    (message.scheduledTaskId !== undefined && !SKILL_SIGIL.test(message.text)) ||
     (message.createdBy === "agent" &&
       (message.senderThreadId !== undefined || message.linkedSender !== undefined));
   return (

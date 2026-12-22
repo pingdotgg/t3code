@@ -1861,7 +1861,10 @@ export const layer: Layer.Layer<
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
       const followUp = resumeSource ?? run;
       const opensConversation =
-        (followUp.ordinal === 1 || followUp.freshContext === true) &&
+        (followUp.ordinal === 1 ||
+          (session.prefersMessageReferences === true &&
+            followUp.freshContext === true &&
+            providerMessage.scheduledTaskId !== undefined)) &&
         !projection.attempts.some(
           (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
         );
