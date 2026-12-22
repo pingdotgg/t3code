@@ -67,11 +67,13 @@ function buildZip(parts: Readonly<Record<string, string>>): {
 }
 
 describe("DocumentText", () => {
-  it.effect("preserves Word Symbol characters in attachment text", () =>
+  it.effect("preserves Word Symbol and Wingdings characters in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const documents = yield* DocumentText.DocumentText;
       const path = NodePath.join(config.attachmentsDir, "symbols.docx");
+      const wingdings =
+        "f0fe f0a8 F06F F0FD F0FB 00FC F0DF F0E0 F0E7 F0E8 F0F3 F04A F04B F04C".split(" ");
       const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
       const { local, central, end } = buildZip({
         "word/styles.xml":
@@ -100,16 +102,17 @@ describe("DocumentText", () => {
           '<d:r><d:rPr><d:rStyle d:val="RTL"/><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol"/><d:cs d:val="0"/><d:rtl d:val="0"/></d:rPr><d:t>\uf061</d:t></d:r>' +
           '<d:r><d:rPr><d:rStyle d:val="RTL"/><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:cs="Symbol"/></d:rPr><d:t>\uf062</d:t></d:r>' +
           '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol" d:val="superscript"/></d:rPr><d:t>2</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol"/><d:vertAlign d:val="superscript"/></d:rPr><d:t>\uf02d2</d:t></d:r></d:p></d:body></d:document>',
+          '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol"/><d:vertAlign d:val="superscript"/></d:rPr><d:t>\uf02d2</d:t></d:r></d:p>' +
+          `<d:p><d:r>${wingdings.map((char) => `<d:sym s:font="Wingdings" s:char="${char}"/>`).join("")}</d:r></d:p></d:body></d:document>`,
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       const stale = path + "-v26.txt";
       NodeFS.writeFileSync(stale, "= 52");
       const expected =
-        "α = 5±2®\nα a±≤\uf0ae\uf0e0\uf061\uf0e0\uf061\uf061\uf061αβ\uf061\uf061β\uf061\uf061αβ2⁻²";
+        "α = 5±2®\nα a±≤\uf0ae\uf0e0\uf061\uf0e0\uf061\uf061\uf061αβ\uf061\uf061β\uf061\uf061αβ2⁻²\n☑☐☐☒✗✓←→⬅➡⬄☺😐☹";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v34.txt");
+      expect(sidecar).toBe(path + "-v35.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       const rtlPath = NodePath.join(config.attachmentsDir, "symbols-rtl.docx");
@@ -229,7 +232,7 @@ describe("DocumentText", () => {
         "☒ Paid\n☐ Shipped\n☒ Signed\n☐ Filed\nSize: Large Red\nSecret\n☐ Open\nWord: Large\nSplit: Large\n☒ Seen\n☒ Late\nHid: Large\nRange: x\nEmpty: x\nKept\nShown\n☒ Inner\nOne:Large";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v34.txt");
+      expect(sidecar).toBe(path + "-v35.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -1346,7 +1349,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(stale, "([a+b])^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v34.txt" : "-v28.txt");
+        const current = path + (word ? "-v35.txt" : "-v28.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1939,7 +1942,7 @@ describe("DocumentText", () => {
                   : item.ext === "xlsx"
                     ? path + "-v8.txt"
                     : item.ext === "docx"
-                      ? path + "-v34.txt"
+                      ? path + "-v35.txt"
                       : item.ext === "pptx"
                         ? path + "-v28.txt"
                         : item.ext === "epub"
@@ -2223,7 +2226,7 @@ describe("DocumentText", () => {
           expectedDocx,
         );
         const docxSidecar = yield* documents.ensure(docxPath);
-        expect(docxSidecar).toBe(docxPath + "-v34.txt");
+        expect(docxSidecar).toBe(docxPath + "-v35.txt");
         expect(NodeFS.readFileSync(docxSidecar!, "utf8")).toBe(expectedDocx);
         expect(attachmentStoragePaths(docxPath)).toContain(staleDocx);
 
