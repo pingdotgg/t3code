@@ -38,6 +38,7 @@ import {
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -338,6 +339,15 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     return observeResize(description, measure);
   }, [props.isActive]);
 
+  // Command and skill descriptions are sentences. A path, project folder or pull request line is
+  // not, and would reorder around a right-to-left folder name.
+  const descriptionDirection =
+    props.item.type === "slash-command" ||
+    props.item.type === "provider-slash-command" ||
+    props.item.type === "skill"
+      ? "auto"
+      : undefined;
+
   return (
     <CommandItem
       render={<div id={props.optionId} />}
@@ -396,7 +406,10 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         />
       ) : null}
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
+        <span
+          className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium"
+          dir={props.item.type === "thread" ? textDirection(props.item.label) : undefined}
+        >
           {isSlashSkill ? (
             <>
               <span className="text-secondary-label">/skill:</span>
@@ -412,14 +425,14 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             render={
               <span
                 ref={descriptionRef}
-                dir="auto"
+                dir={descriptionDirection}
                 className="min-w-0 flex-1 truncate text-left text-secondary-label text-xs"
               />
             }
           >
             {props.item.description}
           </TooltipTrigger>
-          <TooltipPopup>{props.item.description}</TooltipPopup>
+          <TooltipPopup dir={descriptionDirection}>{props.item.description}</TooltipPopup>
         </Tooltip>
         {skillSourceKind ? (
           <SkillSourceBadge

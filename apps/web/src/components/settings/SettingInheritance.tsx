@@ -540,7 +540,10 @@ export function SettingInheritance({
                               </span>
                             </InlineButton>
                             {hasMultipleEnvironments ? (
-                              <span className="max-w-full truncate text-xs text-muted-foreground">
+                              <span
+                                dir="auto"
+                                className="max-w-full truncate text-xs text-muted-foreground"
+                              >
                                 {machineLabelFor(project.environmentId)}
                               </span>
                             ) : null}

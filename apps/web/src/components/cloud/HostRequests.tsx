@@ -227,7 +227,9 @@ export function T3ConnectHostRequests() {
             >
               <div className="flex items-start gap-4">
                 <div className="min-w-0 flex-1 text-xs leading-4.5 text-muted-foreground">
-                  <h4 className="truncate text-sm font-medium text-foreground">{hostName}</h4>
+                  <h4 dir="auto" className="truncate text-sm font-medium text-foreground">
+                    {hostName}
+                  </h4>
                   <div className="mt-1">
                     <HostRequestDetails request={request} />
                   </div>
