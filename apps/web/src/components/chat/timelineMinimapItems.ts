@@ -240,10 +240,9 @@ function userMessagePreview(text: string, modelKeys: ReadonlySet<string>) {
     hidden.set(String.fromCharCode(code), literal.replace(/\s+/g, " ").trim());
     return String.fromCharCode(code++);
   };
-  let markdown = modelMentionsToSlugs(
-    replaceComposerContextReferences(text, (reference) => hide(reference.label)),
-    modelKeys,
-    hide,
+  let markdown = replaceComposerContextReferences(
+    modelMentionsToSlugs(text, modelKeys, hide),
+    (reference) => hide(reference.label),
   );
   for (const { source } of collectAssistantCitations(markdown))
     markdown = markdown.replace(source, () => hide(assistantCitationsToPlainText(source)));

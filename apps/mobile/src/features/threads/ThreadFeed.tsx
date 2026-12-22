@@ -376,7 +376,7 @@ import { useThreadSelection } from "../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
-import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
+import { promptModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import { useModelMentions } from "../../state/model-mentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
@@ -1809,7 +1809,7 @@ function AgentMessageFoldHeader(props: {
   readonly senderThreadId?: ThreadId;
   /** A linked environment's sender title, for when this client cannot reach it. */
   readonly senderTitle?: string;
-  readonly summary: string;
+  readonly text: string;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly iconSubtleColor: ColorValue;
@@ -1820,10 +1820,16 @@ function AgentMessageFoldHeader(props: {
   );
   const gt = useGT();
   const label = senderShellTitle || props.senderTitle?.trim() || gt`Agent`;
-  const models = useModelMentions(props.messageEnvironmentId, props.summary);
-  const summary = composerModelMentionsToPlainText(props.summary, (source, { model }) =>
+  const models = useModelMentions(props.messageEnvironmentId, props.text);
+  const prompt = promptModelMentionsToPlainText(props.text, (source, { model }) =>
     models.some((listed) => listed.source === source) ? model : undefined,
   );
+  const summary = composerFileLinksToPlainText(
+    replaceComposerContextReferences(prompt, (ref) => ref.label)
+      .split(/\r?\n/)
+      .find((line) => line.trim().length > 0)
+      ?.trim() ?? "",
+  ).trim();
   return (
     <Pressable
       accessibilityRole="button"
@@ -2917,12 +2923,7 @@ function renderFeedEntry(
                   environmentId={senderRef?.environmentId ?? props.environmentId}
                   senderThreadId={senderRef?.threadId}
                   {...(message.linkedSender ? { senderTitle: message.linkedSender.title } : {})}
-                  summary={composerFileLinksToPlainText(
-                    replaceComposerContextReferences(renderedText, (ref) => ref.label)
-                      .split(/\r?\n/)
-                      .find((line) => line.trim().length > 0)
-                      ?.trim() ?? "",
-                  ).trim()}
+                  text={renderedText}
                   expanded={foldExpanded}
                   onToggle={() => props.onToggleWorkRow(foldRowId, entry.id)}
                   iconSubtleColor={iconSubtleColor}

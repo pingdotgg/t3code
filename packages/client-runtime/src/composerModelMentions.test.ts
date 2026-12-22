@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   collectComposerModelMentions,
   composerModelMentionsToPlainText,
+  promptModelMentionsToPlainText,
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "./composerModelMentions.ts";
@@ -120,5 +121,31 @@ describe("composerModelMentionsToPlainText", () => {
         (source) => labels.get(source),
       ),
     ).toBe("Compare GPT-6.1. with model:pi/other");
+  });
+});
+
+describe("promptModelMentionsToPlainText", () => {
+  const mention = "model:codex/gpt-6.1";
+  const context = `[Debug ${mention} syntax](t3-context://v1/thread/ctx-1)`;
+  it.each([
+    ["prose", `Ask ${mention}, (${mention}).`, "Ask gpt-6.1, (gpt-6.1)."],
+    ["an unlisted model", "Read data model:a/b", "Read data model:a/b"],
+    ["a context label", `See ${context} with ${mention}`, `See ${context} with gpt-6.1`],
+    [
+      "inline code",
+      `Type \`use ${mention}\` for ${mention}`,
+      `Type \`use ${mention}\` for gpt-6.1`,
+    ],
+    [
+      "a fence",
+      `Check:\n~~~\n${mention}\n~~~\n${mention}`,
+      `Check:\n~~~\n${mention}\n~~~\ngpt-6.1`,
+    ],
+  ])("rewrites listed models only in prose: %s", (_name, prompt, expected) => {
+    expect(
+      promptModelMentionsToPlainText(prompt, (source, { model }) =>
+        source === mention ? model : undefined,
+      ),
+    ).toBe(expected);
   });
 });

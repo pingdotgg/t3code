@@ -70,11 +70,11 @@ export function stashEntrySnippet(
   modelKeys: ReadonlySet<string> = new Set(),
 ): { readonly text: string; readonly direction: TextDirection | undefined } {
   const lines = assistantCitationsToPlainText(
-    modelMentionsToSlugs(
-      composerFileLinksToPlainText(
-        replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
+    composerFileLinksToPlainText(
+      replaceComposerContextReferences(
+        modelMentionsToSlugs(entry.prompt, modelKeys),
+        (reference) => reference.label,
       ),
-      modelKeys,
     ),
   )
     .trim()

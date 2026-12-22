@@ -335,13 +335,6 @@ export function QueuedRunsControl({
       </span>
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
-          const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
-            ? ""
-            : trimMessageText(
-                composerFileLinksToPlainText(
-                  replaceComposerContextReferences(item.text, (reference) => reference.label),
-                ),
-              );
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           // The server decides on the agent's text, and a goal command can stop the turn.
@@ -359,7 +352,7 @@ export function QueuedRunsControl({
               <QueuedMessage
                 environmentId={props.environmentId}
                 message={item.message}
-                previewText={previewText}
+                text={item.text}
                 thumbnails={item.thumbnails}
                 isEditing={isEditing}
                 timestampFormat={props.timestampFormat}
@@ -610,11 +603,21 @@ function QueuedMessageText(props: {
   );
 }
 
+function queuedPreviewText(text: string): string {
+  return isAttachmentOnlyBootstrapPrompt(text)
+    ? ""
+    : trimMessageText(
+        composerFileLinksToPlainText(
+          replaceComposerContextReferences(text, (reference) => reference.label),
+        ),
+      );
+}
+
 /** A queued turn wears its sent form's attribution; only the dashed edge and controls differ. */
 function QueuedMessage(props: {
   readonly environmentId: EnvironmentId;
   readonly message: QueuedRunMessage | undefined;
-  readonly previewText: string;
+  readonly text: string;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
   readonly isEditing: boolean;
   readonly timestampFormat: TimestampFormat;
@@ -640,10 +643,13 @@ function QueuedMessage(props: {
   const hasLinkedSenderEnvironment =
     useEnvironmentLabel(props.message?.linkedSender?.environmentId ?? null) !== null;
   const senderTitle = senderShellTitle || props.message?.linkedSender?.title.trim();
+  const previewText = queuedPreviewText(props.text);
   const modelKeys = useAtomValue(modelMentionKeysAtom(props.environmentId));
   const summaryText =
     attribution === "automation" || attribution === "agent"
-      ? assistantCitationsToPlainText(modelMentionsToSlugs(props.previewText, modelKeys)).trim()
+      ? assistantCitationsToPlainText(
+          queuedPreviewText(modelMentionsToSlugs(props.text, modelKeys)),
+        ).trim()
       : "";
   const fold =
     attribution === "automation"
@@ -734,8 +740,8 @@ function QueuedMessage(props: {
               </span>
             ) : null}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
-            {props.previewText ? (
-              <QueuedMessageText text={props.previewText} environmentId={props.environmentId} />
+            {previewText ? (
+              <QueuedMessageText text={previewText} environmentId={props.environmentId} />
             ) : null}
           </div>
         ) : null}

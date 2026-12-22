@@ -155,17 +155,14 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const modelKeys = useAtomValue(modelMentionKeysAtom(props.environmentId));
   const promptPreview =
     assistantCitationsToPlainText(
-      modelMentionsToSlugs(
-        composerFileLinksToPlainText(
-          replaceComposerContextReferences(
-            composer.prompt,
-            (occurrence) =>
-              (occurrence.kind === "terminal"
-                ? terminalLabels.get(occurrence.contextId)
-                : undefined) ?? occurrence.label,
-          ),
+      composerFileLinksToPlainText(
+        replaceComposerContextReferences(
+          modelMentionsToSlugs(composer.prompt, modelKeys),
+          (occurrence) =>
+            (occurrence.kind === "terminal"
+              ? terminalLabels.get(occurrence.contextId)
+              : undefined) ?? occurrence.label,
         ),
-        modelKeys,
       ),
     )
       .trim()

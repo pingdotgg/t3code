@@ -820,14 +820,14 @@ function UserTimelineRow({
   const promptLink = promptLinkFor(plainText);
   const modelKeys = useAtomValue(modelMentionKeysAtom(folded ? ctx.activeThreadEnvironmentId : ""));
   const foldSummary = folded
-    ? modelMentionsToSlugs(
-        composerFileLinksToPlainText(
-          plainText
-            .split(/\r?\n/)
-            .find((line) => line.trim().length > 0)
-            ?.trim() ?? "",
-        ),
-        modelKeys,
+    ? composerFileLinksToPlainText(
+        replaceComposerContextReferences(
+          modelMentionsToSlugs(resolvedContext.text, modelKeys),
+          (reference) => reference.label,
+        )
+          .split(/\r?\n/)
+          .find((line) => line.trim().length > 0)
+          ?.trim() ?? "",
       ).trim()
     : "";
   const mediaCopyRecords = mediaOnly

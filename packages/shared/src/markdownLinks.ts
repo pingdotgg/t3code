@@ -1205,6 +1205,28 @@ export function maskMultilineCodeSpans(text: string): string {
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
+/** Blanks links, images and code, so a token scan reads only prose at its original offsets. */
+export function maskMarkdownLinksAndCode(text: string): string {
+  // Block code is already blank here.
+  const normalized = normalizeLoneCarriageReturns(text);
+  const { markdown } = linkScanSource(normalized);
+  const ranges: Array<[number, number]> = [];
+  // An enclosing link or image is visited after what its label holds and replaces those ranges.
+  const add = (start: number, end: number) => {
+    while ((ranges.at(-1)?.[0] ?? -1) >= start) ranges.pop();
+    ranges.push([start, end]);
+  };
+  visitLinkTails(normalized, (_href, _from, end, start) => add(start, end), add);
+  let masked = "";
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    // Not a space, which would let a token start or end at the link.
+    masked += markdown.slice(cursor, start) + "\ufffc".repeat(end - start);
+    cursor = end;
+  }
+  return masked + markdown.slice(cursor);
+}
+
 export function extractMarkdownLinkHrefs(text: string): string[] {
   if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];

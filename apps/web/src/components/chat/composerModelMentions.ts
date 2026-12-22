@@ -1,5 +1,5 @@
 import {
-  composerModelMentionsToPlainText,
+  promptModelMentionsToPlainText,
   rankComposerModelMentions,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import type { ProviderInstanceId } from "@t3tools/contracts";
@@ -14,13 +14,13 @@ export function modelMentionKey(instanceId: string, model: string): string {
   return `${instanceId}\u0000${model}`;
 }
 
-/** Writes each listed model as its slug, as thread titles do; other `model:a/b` text stays. */
+/** Writes each listed model a stored prompt mentions as its slug, as thread titles do. Call before flattening chips. */
 export function modelMentionsToSlugs(
-  text: string,
+  prompt: string,
   modelKeys: ReadonlySet<string>,
   format: (slug: string) => string = (slug) => slug,
 ): string {
-  return composerModelMentionsToPlainText(text, (_source, { instanceId, model }) =>
+  return promptModelMentionsToPlainText(prompt, (_source, { instanceId, model }) =>
     modelKeys.has(modelMentionKey(instanceId, model)) ? format(model) : undefined,
   );
 }

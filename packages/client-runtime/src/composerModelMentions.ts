@@ -1,3 +1,5 @@
+import { maskMarkdownLinksAndCode } from "@t3tools/shared/markdownLinks";
+
 import { rankModelPickerSearch, type ModelPickerSearchableModel } from "./modelSearch.ts";
 
 const COMPOSER_MODEL_MENTION_LIMIT = 8;
@@ -99,9 +101,30 @@ export function composerModelMentionsToPlainText(
   text: string,
   labelFor: (source: string, mention: ComposerModelMentionOccurrence) => string | undefined,
 ): string {
+  return replaceModelMentions(text, collectComposerModelMentions(text), labelFor);
+}
+
+/**
+ * Writes the models a prompt mentions in its prose as their labels. Takes the stored prompt, before
+ * its chips are flattened: the labels of attached context, links and code are not mentions.
+ */
+export function promptModelMentionsToPlainText(
+  prompt: string,
+  labelFor: (source: string, mention: ComposerModelMentionOccurrence) => string | undefined,
+): string {
+  if (!prompt.includes("model:")) return prompt;
+  const mentions = collectComposerModelMentions(maskMarkdownLinksAndCode(prompt));
+  return replaceModelMentions(prompt, mentions, labelFor);
+}
+
+function replaceModelMentions(
+  text: string,
+  mentions: ReadonlyArray<ComposerModelMentionOccurrence>,
+  labelFor: (source: string, mention: ComposerModelMentionOccurrence) => string | undefined,
+): string {
   let result = "";
   let cursor = 0;
-  for (const mention of collectComposerModelMentions(text)) {
+  for (const mention of mentions) {
     const label = labelFor(mention.source, mention);
     if (label === undefined) continue;
     result += text.slice(cursor, mention.start) + label;
