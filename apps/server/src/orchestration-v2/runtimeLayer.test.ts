@@ -5269,6 +5269,76 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }).pipe(Effect.scoped),
   );
 
+  it.effect("[#63134] a project root update detaches sessions running in the old folder", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const previous = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-root-previous-" });
+      const next = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-root-next-" });
+      const projectId = ProjectId.make("root-update-project");
+      const threadId = ThreadId.make("root-update-thread");
+      yield* projects.create({
+        commandId: CommandId.make("root-update-project-create"),
+        projectId,
+        title: "Root update",
+        workspaceRoot: previous,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("root-update-thread-create"),
+        threadId,
+        projectId,
+        title: "Local thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("root-update-session-attached"),
+            type: "provider-session.attached",
+            threadId,
+            driver,
+            occurredAt: now,
+            payload: {
+              id: ProviderSessionId.make("root-update-session"),
+              driver,
+              providerInstanceId: modelSelection.instanceId,
+              status: "ready",
+              cwd: previous,
+              model: modelSelection.model,
+              capabilities: CodexProviderCapabilities,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+          },
+        ],
+      });
+      const sessionCwds = orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map(({ providerSessions }) => providerSessions.map(({ cwd }) => cwd)));
+      assert.deepEqual(yield* sessionCwds, [previous]);
+
+      const updated = yield* projects.update({
+        commandId: CommandId.make("root-update-project-update"),
+        projectId,
+        workspaceRoot: next,
+      });
+
+      assert.equal(updated.workspaceRoot, next);
+      assert.notInclude(yield* sessionCwds, previous);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each(["completed", "interrupted"] as const)("repairs after %s capture", (status) =>
     Effect.gen(function* () {
       const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
