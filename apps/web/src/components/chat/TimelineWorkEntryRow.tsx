@@ -14,6 +14,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { splitThreadNames } from "@t3tools/client-runtime/thread-origin";
 import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
@@ -92,7 +93,6 @@ import {
   workEntryRawCommand,
   buildToolCallExpandedBody,
   sliceThoughtPreviewSource,
-  splitThreadNames,
   thoughtPreviewDirection,
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";

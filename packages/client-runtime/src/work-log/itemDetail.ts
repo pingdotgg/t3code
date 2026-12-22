@@ -79,21 +79,25 @@ export function threadActionReference(
   item: OrchestrationV2TurnItem | undefined,
   sourceEnvironmentId: EnvironmentId,
 ): OrchestrationV2ThreadReference | null {
-  if (
-    item?.type !== "dynamic_tool" ||
-    item.status !== "completed" ||
-    !THREAD_ACTION_TOOLS.has(resolveT3McpToolId(item.toolName) ?? "")
-  ) {
-    return null;
-  }
+  if (item?.type !== "dynamic_tool" || item.status !== "completed") return null;
+  const tool = resolveT3McpToolId(item.toolName) ?? "";
+  if (!THREAD_ACTION_TOOLS.has(tool)) return null;
   const output = compactDynamicToolOutput(item.output, item.toolName);
   if (output?.isError || output?.threadId === undefined) return null;
   const threadId = ThreadId.make(output.threadId);
   const input = isRecord(item.input) ? item.input : undefined;
   const args = isRecord(input?.args) ? input.args : input;
   const named = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
-  // An older server returns no link, and a long input is cut down to a summary without the environment.
-  if (!named && output.link === undefined && input?.truncated === true) return null;
+  // An older server returns no link, and a long input is cut down to a summary without the
+  // environment. Attachments only go to threads here.
+  if (
+    !named &&
+    output.link === undefined &&
+    input?.truncated === true &&
+    tool !== "t3_thread_send_attachments"
+  ) {
+    return null;
+  }
   const environmentId = named
     ? EnvironmentId.make(named)
     : (threadLinkEnvironment(output.link, threadId, sourceEnvironmentId) ?? sourceEnvironmentId);

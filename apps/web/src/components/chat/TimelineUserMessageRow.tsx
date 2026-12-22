@@ -606,6 +606,8 @@ export function FoldedMessageHeader(props: {
     <button
       type="button"
       aria-expanded={props.expanded}
+      // A message of attachments alone has no summary, and its label is then a link beside this.
+      aria-label={props.onOpenLabel && !props.summary ? props.label : undefined}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
       className={cn(

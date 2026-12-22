@@ -54,7 +54,11 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("178_ThreadLaunchOrig
         "mcp:number-title",
         sent({ linkedSender: { ...linkedSender, title: 1 } }),
       );
-      yield* insertLaunched("mcp:blank-sender", sent({ senderThreadId: "" }));
+      yield* insertLaunched(
+        "mcp:list-id",
+        sent({ linkedSender: { ...linkedSender, threadId: [] } }),
+      );
+      yield* insertLaunched("mcp:blank-sender", sent({ senderThreadId: " \n" }));
 
       yield* runMigrations({ toMigrationInclusive: 178 });
 

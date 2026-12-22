@@ -752,17 +752,19 @@ it.effect("never names the owner's other threads behind a launch, stop, answer o
           status: "completed",
           ...notification,
         });
-        const sent = yield* writeItem(`${id}:sent`, {
-          type: "dynamic_tool",
-          status: "completed",
-          toolName: "mcp__t3-code__t3_thread_send",
-          input: { message: "Hi" },
-          output: {
-            messageId: `${id}:delivered`,
-            link: `[${secret.title}](t3-thread://v2/${secret.environmentId}/${secret.threadId})`,
-          },
-        });
-        return [notice, sent] as const;
+        const link = `[${secret.title}](t3-thread://v2/${secret.environmentId}/${secret.threadId})`;
+        const sent = yield* Effect.forEach(
+          [{ messageId: `${id}:delivered`, link }, `Not JSON: ${link}`],
+          (output, index) =>
+            writeItem(`${id}:sent-${index}`, {
+              type: "dynamic_tool",
+              status: "completed",
+              toolName: "mcp__t3-code__t3_thread_send",
+              input: { message: "Hi" },
+              output,
+            }),
+        );
+        return [notice, ...sent];
       });
     const before = yield* writeAll("before");
     const events = yield* guestShares.stream(session);
@@ -775,7 +777,7 @@ it.effect("never names the owner's other threads behind a launch, stop, answer o
     });
     const received = JSON.stringify([items, Array.from(yield* Stream.runCollect(events))]);
     for (const id of ["before", "during"])
-      for (const kind of ["message", "stop", "answer", "notice", "delivered"])
+      for (const kind of ["message", "stop", "answer", "notice", "delivered", "sent-1"])
         assert.include(received, `"${id}:${kind}"`);
     assert.notInclude(received, secret.environmentId);
     assert.notInclude(received, secret.threadId);

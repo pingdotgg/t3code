@@ -2,7 +2,6 @@ import { mSource, msg } from "gt-react";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
-import type { OrchestrationV2ThreadReference } from "@t3tools/contracts";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import type { MessageResolver } from "../../i18n/messages";
 import { type TimelineWorkEntry } from "./timelineRowContext";
@@ -21,50 +20,6 @@ export function workEntryRawCommand(
     return null;
   }
   return rawCommand === workEntry.command.trim() ? null : rawCommand;
-}
-
-/** Whether a notice's summary names something at this spot: in quotes, or as one of a list. */
-const isListedName = (text: string, start: number, end: number) =>
-  /(?:[:,] |[("])$/u.test(text.slice(0, start)) && /^(?:[,)"]|$)/u.test(text.slice(end));
-
-/**
- * Cuts `text` around each thread it names, so the names can link, wherever they come in it. The
- * threads it does not name are left over.
- */
-export function splitThreadNames(
-  text: string,
-  threads: ReadonlyArray<OrchestrationV2ThreadReference>,
-): {
-  readonly parts: ReadonlyArray<string | OrchestrationV2ThreadReference>;
-  readonly unnamed: ReadonlyArray<OrchestrationV2ThreadReference>;
-} {
-  const names: Array<{ start: number; end: number; thread: OrchestrationV2ThreadReference }> = [];
-  // Longest first, so a title that is part of a longer one cannot claim its place there.
-  const byLength = threads.toSorted(
-    (left, right) => (right.title?.length ?? 0) - (left.title?.length ?? 0),
-  );
-  for (const thread of byLength) {
-    const title = thread.title ?? "";
-    let start = title === "" ? -1 : text.indexOf(title);
-    while (
-      start !== -1 &&
-      (!isListedName(text, start, start + title.length) ||
-        names.some((name) => start < name.end && name.start < start + title.length))
-    )
-      start = text.indexOf(title, start + 1);
-    if (start !== -1) names.push({ start, end: start + title.length, thread });
-  }
-  const parts: Array<string | OrchestrationV2ThreadReference> = [];
-  let cursor = 0;
-  for (const { start, end, thread } of names.sort((left, right) => left.start - right.start)) {
-    parts.push(text.slice(cursor, start), thread);
-    cursor = end;
-  }
-  parts.push(text.slice(cursor));
-  return {
-    parts,
-    unnamed: threads.filter((thread) => !names.some((name) => name.thread === thread)),
-  };
 }
 
 export function buildToolCallExpandedBody(

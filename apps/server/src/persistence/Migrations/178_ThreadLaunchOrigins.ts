@@ -15,11 +15,14 @@ export default Effect.gen(function* () {
         SELECT CASE
           WHEN NOT json_valid(message.payload_json) THEN NULL
           -- A thread with a reference that does not decode could not be read at all.
-          WHEN json_extract(message.payload_json, '$.linkedSender.threadId') > ''
-            AND json_extract(message.payload_json, '$.linkedSender.environmentId') > ''
+          WHEN json_type(message.payload_json, '$.linkedSender.threadId') = 'text'
+            AND json_type(message.payload_json, '$.linkedSender.environmentId') = 'text'
             AND json_type(message.payload_json, '$.linkedSender.title') = 'text'
+            AND trim(json_extract(message.payload_json, '$.linkedSender.threadId'), char(9, 10, 13, 32)) <> ''
+            AND trim(json_extract(message.payload_json, '$.linkedSender.environmentId'), char(9, 10, 13, 32)) <> ''
             THEN json_extract(message.payload_json, '$.linkedSender')
-          WHEN json_extract(message.payload_json, '$.senderThreadId') > ''
+          WHEN json_type(message.payload_json, '$.senderThreadId') = 'text'
+            AND trim(json_extract(message.payload_json, '$.senderThreadId'), char(9, 10, 13, 32)) <> ''
             THEN json_object('threadId', json_extract(message.payload_json, '$.senderThreadId'))
         END
         FROM orchestration_v2_projection_messages AS message

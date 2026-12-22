@@ -267,11 +267,15 @@ const guestItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
       return shown;
     }
     case "dynamic_tool": {
-      if (!THREAD_ACTION_TOOLS.has(resolveT3McpToolId(item.toolName) ?? "")) return item;
-      const output = compactDynamicToolOutput(item.output, item.toolName);
-      if (output?.link === undefined) return item;
-      const { link: _link, ...shown } = output;
-      return { ...item, output: shown };
+      if (
+        item.output === undefined ||
+        !THREAD_ACTION_TOOLS.has(resolveT3McpToolId(item.toolName) ?? "")
+      ) {
+        return item;
+      }
+      // The raw result names the thread too, so one that does not parse is left out.
+      const { link: _link, ...output } = compactDynamicToolOutput(item.output, item.toolName) ?? {};
+      return { ...item, output };
     }
     case "notification": {
       const { threads: _threads, ...shown } = item;

@@ -1,12 +1,15 @@
 import {
   type EnvironmentId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ContextTransfer,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadReference,
   type OrchestrationV2WorkflowOrigin,
   type ScopedThreadRef,
+  type ThreadId,
   sideChatContextThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 /** Where a thread came from, for the one link that leads back there. */
 export type ThreadOrigin =
@@ -77,4 +80,88 @@ export function resolveThreadOrigin(
     };
   }
   return null;
+}
+
+/** Whether a notice's summary names something at this spot: in quotes, or as one of a list. */
+const isListedName = (text: string, start: number, end: number) =>
+  /(?:[:,] |[("])$/u.test(text.slice(0, start)) && /^(?:[,)"]|$)/u.test(text.slice(end));
+
+/**
+ * Cuts `text` around each thread it names, so the names can link, wherever they come in it. The
+ * threads it does not name are left over.
+ */
+export function splitThreadNames(
+  text: string,
+  threads: ReadonlyArray<OrchestrationV2ThreadReference>,
+): {
+  readonly parts: ReadonlyArray<string | OrchestrationV2ThreadReference>;
+  readonly unnamed: ReadonlyArray<OrchestrationV2ThreadReference>;
+} {
+  const names: Array<{ start: number; end: number; thread: OrchestrationV2ThreadReference }> = [];
+  // Longest first, so a title that is part of a longer one cannot claim its place there.
+  const byLength = [...threads].sort(
+    (left, right) => (right.title?.length ?? 0) - (left.title?.length ?? 0),
+  );
+  for (const thread of byLength) {
+    const title = thread.title ?? "";
+    let start = title === "" ? -1 : text.indexOf(title);
+    while (
+      start !== -1 &&
+      (!isListedName(text, start, start + title.length) ||
+        names.some((name) => start < name.end && name.start < start + title.length))
+    )
+      start = text.indexOf(title, start + 1);
+    if (start !== -1) names.push({ start, end: start + title.length, thread });
+  }
+  const parts: Array<string | OrchestrationV2ThreadReference> = [];
+  let cursor = 0;
+  for (const { start, end, thread } of names.sort((left, right) => left.start - right.start)) {
+    parts.push(text.slice(cursor, start), thread);
+    cursor = end;
+  }
+  parts.push(text.slice(cursor));
+  return {
+    parts,
+    unnamed: threads.filter((thread) => !names.some((name) => name.thread === thread)),
+  };
+}
+
+/** Where a fork was merged back into a thread, among the entries of its timeline. */
+export interface MergedForkEntry {
+  readonly id: string;
+  readonly kind: "merged-fork";
+  readonly createdAt: string;
+  readonly sourceThreadId: ThreadId;
+}
+
+/**
+ * Marks where each fork was merged back into the thread, which leaves no turn item of its own. A
+ * merge follows the run it forked from, so one older than every entry is in history not loaded yet.
+ */
+export function withMergedForks<Entry extends { readonly createdAt: string }>(
+  entries: ReadonlyArray<Entry>,
+  transfers: ReadonlyArray<OrchestrationV2ContextTransfer>,
+  threadId: ThreadId,
+): ReadonlyArray<Entry | MergedForkEntry> {
+  const merges = transfers.filter(
+    (transfer) =>
+      transfer.type === "merge_back" &&
+      transfer.targetThreadId === threadId &&
+      transfer.status !== "superseded" &&
+      transfer.status !== "failed",
+  );
+  if (merges.length === 0) return entries;
+  const merged: Array<Entry | MergedForkEntry> = [...entries];
+  for (const { id, sourceThreadId, createdAt: at } of merges) {
+    const createdAt = DateTime.formatIso(at);
+    const index = merged.findIndex((entry) => entry.createdAt > createdAt);
+    if (index === 0 || merged.length === 0) continue;
+    merged.splice(index === -1 ? merged.length : index, 0, {
+      id,
+      kind: "merged-fork",
+      createdAt,
+      sourceThreadId,
+    });
+  }
+  return merged;
 }

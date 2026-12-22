@@ -1134,16 +1134,19 @@ function ScheduledTaskThreadLink({
   const ref = threadReferenceRef(reference, environmentId);
   const title = useThreadTitle(ref, environmentId) || reference.title?.trim() || gt`Open thread`;
   const open = useLinkedThreadOpen(environmentId, ref.environmentId);
-  const className = "max-w-64 truncate underline underline-offset-2 hover:text-foreground";
+  const linkProps = {
+    className: "max-w-64 truncate underline underline-offset-2 hover:text-foreground",
+    dir: textDirection(title),
+  };
   return open === "direct" ? (
-    <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} className={className}>
+    <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} {...linkProps}>
       {title}
     </Link>
   ) : (
     <Link
       to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
       params={linkedThreadRouteParams({ viaEnvironmentId: environmentId, ...ref })}
-      className={className}
+      {...linkProps}
     >
       {title}
     </Link>

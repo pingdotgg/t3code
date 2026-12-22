@@ -1,11 +1,8 @@
 import type { OrchestrationV2ContextTransfer, ScopedThreadRef } from "@t3tools/contracts";
+import { withMergedForks } from "@t3tools/client-runtime/thread-origin";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
-import {
-  type TimelineEntriesInput,
-  type TimelineEntry,
-  withMergedForks,
-} from "../../session-logic";
+import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
 import {
   peekRememberedThreadTimeline,
