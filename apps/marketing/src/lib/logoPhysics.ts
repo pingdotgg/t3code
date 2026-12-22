@@ -163,7 +163,7 @@ export function startLogoPhysics() {
     carryEnd = Math.max(heroBottom, ...letters.map((box) => box.bottom + scrollY));
     const blocks = [
       ...document.querySelectorAll<HTMLElement>(
-        ".hero .dl-btn, .hero .source, .hero .award, .hero-copy p, .byo li strong, .byo li code",
+        ".hero .dl-btn, .hero .award, .hero-copy p, .byo li strong, .byo li code",
       ),
     ].map((el) => el.getBoundingClientRect());
     const statics = [...letters, ...blocks].filter((rect) => rect.width > 0).map(solid(THING));

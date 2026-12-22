@@ -5,10 +5,8 @@ import { messagesFor } from "../../i18n";
 import { type Locale, templateParts } from "../../i18n/locales";
 import { fitLines } from "../../lib/fitLines";
 import { MACSTORIES_AWARD } from "../../lib/macstories";
-import { GITHUB_REPOSITORY_URL } from "../../lib/site";
 import DownloadButtons from "./DownloadButtons.astro";
 import FloatingLogos from "./FloatingLogos.astro";
-import GithubMark from "./GithubMark.astro";
 import Laurel from "./Laurel.astro";
 import Phone from "./Phone.astro";
 
@@ -27,13 +25,9 @@ const t = messagesFor(locale).home;
       {t.heroTitle.map((line) => <Fragment><span>{line}</span>{" "}</Fragment>)}
     </h1>
     <p data-rise style="--d:90ms">{templateParts(t.heroSub).map((part) => (typeof part === "string" ? part : <strong>{t.heroSubs}</strong>))}</p>
-    <div data-rise style="--d:180ms"><DownloadButtons locale={locale} /></div>
-    <div class="proof" data-rise style="--d:240ms">
-      <a class="source" href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer">
-        <GithubMark />
-        <span>{t.heroSource}</span>
-      </a>
-      <a class="award" href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">
+    <div class="actions">
+      <div data-rise style="--d:180ms"><DownloadButtons locale={locale} withSource /></div>
+      <a class="award" data-rise style="--d:240ms" href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">
         <span class="wreath">
           <Laurel side="left" />
           <span>
@@ -104,33 +98,21 @@ const t = messagesFor(locale).home;
   /* On narrow laptops the last button sits on top of the app window. */
   .hero-copy :global(.dl-btn:not(.dl-btn--main)) { background: #000; }
 
-  .proof {
-    display: flex;
-    flex-direction: column;
-    align-items: start;
-    gap: 30px;
-    margin-top: 26px;
-  }
+  /* The buttons set the width of this block, and the award is centered under them. */
+  .actions { display: grid; width: max-content; min-width: calc(var(--u) * 430); }
 
-  .source {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    font-size: 17px;
-    font-weight: 600;
-    letter-spacing: -0.015em;
+  @media (min-width: 481px) {
+    .actions :global(.dl) { display: grid; grid-template-columns: repeat(3, auto); }
+    .actions :global(.dl-btn--main) { grid-column: 1 / -1; }
   }
-
-  .source :global(svg) { width: 22px; height: 22px; flex: none; }
-  .source:hover span { text-decoration: underline; text-underline-offset: 4px; }
 
   .award {
     display: grid;
     justify-items: center;
+    justify-self: center;
     gap: 20px;
-    width: max-content;
-    max-width: calc(var(--u) * 450);
-    margin: calc(var(--u) * 44) 0 0 4px;
+    max-width: 100%;
+    margin-top: calc(var(--u) * 52);
   }
 
   .wreath { display: flex; align-items: center; gap: 12px; }
@@ -168,7 +150,7 @@ const t = messagesFor(locale).home;
   }
 
   @media (max-width: 1240px) {
-    .award { gap: 16px; max-width: min(340px, 100%); margin: 6px 0 0; }
+    .award { gap: 16px; margin-top: 34px; }
     .award :global(.laurel) { height: 78px; }
     .award strong { font-size: 23px; }
     .wreath > span > span { font-size: 14px; }
@@ -178,12 +160,13 @@ const t = messagesFor(locale).home;
   /* Here the window leaves less height, so only the award stays. */
   @media (min-width: 901px) and (max-width: 1240px) {
     .said { display: none; }
-    .proof { gap: 22px; margin-top: 20px; }
+    .award { margin-top: 24px; }
   }
 
-  /* Three buttons fit in one row next to the phone or the window. */
+  /* The buttons stand next to the phone or the window. */
   @media (min-width: 561px) and (max-width: 1080px) {
-    .hero-copy :global(.dl) { gap: 8px; }
+    .hero-copy .actions :global(.dl) { gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .actions :global(.dl-btn--source) { grid-column: 1 / -1; }
     .hero-copy :global(.dl-btn) { height: 44px; padding: 0 13px; gap: 7px; font-size: 14px; }
   }
 
@@ -192,6 +175,7 @@ const t = messagesFor(locale).home;
     .hero-copy { position: static; }
     h1 { width: auto; margin-top: 16px; }
     .hero-copy p { width: auto; margin: 22px 0 26px; }
+    .actions { min-width: 0; }
   }
 
   /* Foldables and tablets: one unit is 1px at 670px wide. The phone stands next to the copy. */
@@ -213,6 +197,8 @@ const t = messagesFor(locale).home;
 
   @media (max-width: 560px) {
     h1 { font-size: calc(clamp(38px, 11.6vw, 92px) * var(--fit)); }
+    .actions { width: auto; }
+    .award { margin-top: 40px; }
     .hero-stage { position: relative; height: 128vw; margin-top: 30px; }
     .hero-desktop { top: 15%; left: -6vw; width: 135vw; }
     .hero-phone { top: 0; right: 2vw; left: auto; width: 50vw; }

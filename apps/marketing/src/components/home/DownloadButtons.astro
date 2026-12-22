@@ -1,13 +1,16 @@
 ---
 import { messagesFor } from "../../i18n";
 import { type Locale, localizedHref } from "../../i18n/locales";
-import { ANDROID_PLAY_STORE_URL, IOS_APP_STORE_URL } from "../../lib/site";
+import { ANDROID_PLAY_STORE_URL, GITHUB_REPOSITORY_URL, IOS_APP_STORE_URL } from "../../lib/site";
+import GithubMark from "./GithubMark.astro";
 
 interface Props {
   locale: Locale;
+  /** Adds the link to the source code as the last button. */
+  withSource?: boolean;
 }
 
-const { locale } = Astro.props;
+const { locale, withSource = false } = Astro.props;
 const t = messagesFor(locale);
 const downloadHref = localizedHref(locale, "/download");
 ---
@@ -38,6 +41,12 @@ const downloadHref = localizedHref(locale, "/download");
     Android
   </a>
   <a class="dl-btn dl-btn--desktop" href={downloadHref}>{t.home.desktop}</a>
+  {withSource && (
+    <a class="dl-btn dl-btn--source" href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer">
+      <GithubMark />
+      {t.home.heroSource}
+    </a>
+  )}
 </div>
 
 <script>
@@ -121,7 +130,7 @@ const downloadHref = localizedHref(locale, "/download");
     border-color: transparent;
   }
 
-  .dl-btn svg {
+  .dl-btn :global(svg) {
     width: 15px;
     height: 15px;
     flex: none;
@@ -134,7 +143,7 @@ const downloadHref = localizedHref(locale, "/download");
       width: 100%;
     }
 
-    .dl-btn--main { grid-column: 1 / -1; }
+    .dl-btn--main, .dl-btn--source { grid-column: 1 / -1; }
   }
 
   .dl-icon { display: none; }
