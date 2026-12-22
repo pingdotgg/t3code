@@ -2,6 +2,8 @@ import { EnvironmentId, ProviderInstanceId, RunId, type VcsRef } from "@t3tools/
 import { describe, expect, it } from "vite-plus/test";
 import { dedupeRemoteBranchesWithLocalMatches } from "@t3tools/shared/git";
 import {
+  CONTEXT_STRIP_BRANCH_LABEL_BUDGET_PX,
+  CONTEXT_STRIP_OTHER_LABEL_BUDGET_PX,
   isWorktreeChangeBlocked,
   recallCheckoutRefIsRemote,
   recallDefaultWorktreeBase,
@@ -9,6 +11,8 @@ import {
   rememberDefaultWorktreeBase,
   resetSessionBranchToolbarMemoryForTests,
   resolveBranchSelectionTarget,
+  resolveContextStripLabelDemand,
+  resolveContextStripLabelsCompact,
   resolveDraftEnvModeAfterBranchChange,
   resolveEnvironmentSelectionAfterBranchChange,
   resolveBranchToolbarValue,
@@ -386,6 +390,73 @@ describe("shouldShowComposerContextStrip", () => {
         showContextStrip: true,
         composerMounted: true,
         isReadOnlySideChat: true,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("resolveContextStripLabelDemand", () => {
+  it("caps leading labels to their readable budget so wide strips truncate before collapsing", () => {
+    expect(
+      resolveContextStripLabelDemand({
+        textWidth: 240,
+        maxWidth: 240,
+        kind: "branch",
+      }),
+    ).toBe(CONTEXT_STRIP_BRANCH_LABEL_BUDGET_PX);
+    expect(
+      resolveContextStripLabelDemand({
+        textWidth: 180,
+        maxWidth: 240,
+        kind: "other",
+      }),
+    ).toBe(CONTEXT_STRIP_OTHER_LABEL_BUDGET_PX);
+    expect(
+      resolveContextStripLabelDemand({
+        textWidth: 36,
+        maxWidth: 240,
+        kind: "other",
+      }),
+    ).toBe(36);
+  });
+
+  it("reserves full bounded width for non-shrinking trailing labels", () => {
+    expect(
+      resolveContextStripLabelDemand({
+        textWidth: 110,
+        maxWidth: 240,
+        kind: "trailing",
+      }),
+    ).toBe(110);
+    expect(
+      resolveContextStripLabelDemand({
+        textWidth: 300,
+        maxWidth: 240,
+        kind: "trailing",
+      }),
+    ).toBe(240);
+  });
+
+  it("applies hysteresis when expanding back out of compact mode", () => {
+    expect(
+      resolveContextStripLabelsCompact({
+        compact: false,
+        neededWidth: 520,
+        availableWidth: 674,
+      }),
+    ).toBe(false);
+    expect(
+      resolveContextStripLabelsCompact({
+        compact: true,
+        neededWidth: 665,
+        availableWidth: 674,
+      }),
+    ).toBe(true);
+    expect(
+      resolveContextStripLabelsCompact({
+        compact: true,
+        neededWidth: 658,
+        availableWidth: 674,
       }),
     ).toBe(false);
   });

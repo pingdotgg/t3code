@@ -1,9 +1,11 @@
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
 import {
   CommandId,
   type ChatAttachment,
   type MessageId,
+  type OrchestrationMessageContext,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type RunId,
@@ -21,8 +23,13 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import { generateWorktreeBranchName, renameWorktreeBranchForThreads } from "./branchRename.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
@@ -89,6 +96,12 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const fileSystem = yield* FileSystem.FileSystem;
+  const gitWorkflow = yield* Effect.serviceOption(GitWorkflow.GitWorkflowService);
+  const taskFolders = yield* Effect.serviceOption(TaskFolders.TaskFolders);
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const worktreeSetupTracker = yield* Effect.serviceOption(
+    WorktreeSetupTracker.WorktreeSetupTracker,
+  );
 
   const complete = (input: {
     readonly threadId: ThreadId;
@@ -158,49 +171,267 @@ const make = Effect.gen(function* () {
       : { title, history: context.message };
   });
 
+  const renameTemporaryBranches = Effect.fn(
+    "ThreadTitleRegenerationService.renameTemporaryBranches",
+  )(function* (input: {
+    readonly thread: OrchestrationV2AppThread;
+    readonly requestId: CommandId;
+    readonly message: string;
+    readonly attachments: ReadonlyArray<ChatAttachment>;
+    readonly messageContext: OrchestrationMessageContext | undefined;
+  }) {
+    if (Option.isNone(gitWorkflow)) return;
+    const git = gitWorkflow.value;
+    if (
+      Option.isSome(worktreeSetupTracker) &&
+      (yield* worktreeSetupTracker.value.workspaceIsHeld(input.thread.id))
+    ) {
+      return;
+    }
+    const settings = resolveProjectSettings(
+      yield* serverSettings.getSettings,
+      input.thread.projectId,
+    ).settings;
+    const naming = {
+      mode: settings.branchNamingMode,
+      prefix: settings.branchNamePrefix,
+      instructions: settings.branchNameInstructions,
+    };
+    const targets: Array<{
+      readonly cwd: string;
+      readonly oldBranch: string;
+      readonly worktreePath: string;
+      readonly taskFolderRoot?: string;
+    }> = [];
+    if (input.thread.workspace !== undefined) {
+      if (input.thread.workspace.mode === "isolated") {
+        for (const resource of input.thread.workspace.resources) {
+          if (resource.ownership !== "managed") continue;
+          const exists = yield* fileSystem
+            .exists(resource.checkoutRoot)
+            .pipe(Effect.orElseSucceed(() => false));
+          if (!exists) continue;
+          const currentBranch = yield* git
+            .currentBranch(resource.checkoutRoot)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (currentBranch !== null && isTemporaryWorktreeBranch(currentBranch, naming)) {
+            targets.push({
+              cwd: resource.checkoutRoot,
+              oldBranch: currentBranch,
+              worktreePath: resource.checkoutRoot,
+            });
+          }
+        }
+      }
+    } else if (input.thread.worktreePath !== null) {
+      const worktreePath = input.thread.worktreePath;
+      const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false));
+      if (exists) {
+        const taskFolder = Option.isSome(taskFolders)
+          ? yield* taskFolders.value.find(worktreePath).pipe(Effect.orElseSucceed(() => null))
+          : null;
+        if (taskFolder !== null) {
+          if (
+            input.thread.branch !== null &&
+            isTemporaryWorktreeBranch(input.thread.branch, naming)
+          ) {
+            targets.push({
+              cwd: worktreePath,
+              oldBranch: input.thread.branch,
+              worktreePath,
+              taskFolderRoot: taskFolder.root,
+            });
+          }
+        } else {
+          const currentBranch = yield* git
+            .currentBranch(worktreePath)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (currentBranch !== null && isTemporaryWorktreeBranch(currentBranch, naming)) {
+            targets.push({ cwd: worktreePath, oldBranch: currentBranch, worktreePath });
+          }
+        }
+      }
+    }
+    if (targets.length === 0) return;
+
+    const trimmedMessage = input.message.trim();
+    const inherited =
+      trimmedMessage.length > 0
+        ? undefined
+        : yield* forkSource(input.thread).pipe(
+            Effect.catchTags({
+              OrchestratorProjectionError: (error) =>
+                isProjectionStoreThreadNotFoundError(error.cause)
+                  ? Effect.undefined
+                  : Effect.fail(error),
+            }),
+          );
+    const prompt = trimmedMessage || inherited?.history || "";
+    if (
+      prompt.length === 0 &&
+      input.attachments.length === 0 &&
+      input.messageContext === undefined
+    ) {
+      return;
+    }
+    const generated = yield* generateWorktreeBranchName({
+      threadId: input.thread.id,
+      projectId: input.thread.projectId,
+      cwd: targets[0]!.cwd,
+      message: prompt,
+      attachments: input.attachments,
+      context: input.messageContext,
+      threads,
+      serverSettings,
+      textGeneration,
+      providerRegistry: Option.getOrUndefined(providerRegistry),
+    });
+    yield* Effect.forEach(
+      targets,
+      (target, index) =>
+        renameWorktreeBranchForThreads({
+          commandIdPrefix: `${input.requestId}:branch-rename:${index}`,
+          threadId: input.thread.id,
+          projectId: input.thread.projectId,
+          cwd: target.cwd,
+          oldBranch: target.oldBranch,
+          worktreePath: target.worktreePath,
+          name: generated,
+          taskFolderRoot: target.taskFolderRoot,
+          threads,
+          git,
+          taskFolders: Option.getOrUndefined(taskFolders),
+        }),
+      { discard: true },
+    ).pipe(Effect.uninterruptible);
+  });
+
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
-    const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
-      const projection = yield* threads.getThreadRecords(
-        input.threadId,
-        ["messages"],
-        input.kind.type === "initial"
-          ? { messageIds: [input.kind.messageId] }
-          : { messageRoles: ["user", "assistant"] },
+    const titleFlow = Effect.gen(function* () {
+      const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
+        const projection = yield* threads.getThreadRecords(
+          input.threadId,
+          ["messages"],
+          input.kind.type === "initial"
+            ? { messageIds: [input.kind.messageId] }
+            : { messageRoles: ["user", "assistant"] },
+        );
+        if (projection.thread.titleRegeneration?.requestId !== input.requestId) {
+          return { status: "stale" as const };
+        }
+
+        const project = yield* projects.get(projection.thread.projectId);
+        if (Option.isNone(project)) {
+          return { status: "failed" as const, message: "This thread's project no longer exists." };
+        }
+
+        let context: {
+          readonly message: string;
+          readonly attachments: ReadonlyArray<ChatAttachment>;
+        };
+        if (input.kind.type === "initial") {
+          const messageId = input.kind.messageId;
+          const message = projection.messages.find(
+            (candidate) => candidate.id === messageId && !candidate.streaming,
+          );
+          context =
+            message === undefined
+              ? { message: "", attachments: [] }
+              : {
+                  message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
+                  attachments: message.attachments,
+                };
+        } else {
+          context = formatThreadTitleContext(
+            projection.messages.filter((message) => !message.streaming),
+          );
+        }
+        // A deleted source should not cost the fork its title.
+        const inherited = yield* forkSource(projection.thread).pipe(
+          Effect.catchTags({
+            OrchestratorProjectionError: (error) =>
+              isProjectionStoreThreadNotFoundError(error.cause)
+                ? Effect.undefined
+                : Effect.fail(error),
+          }),
+        );
+        if (
+          context.message.length === 0 &&
+          context.attachments.length === 0 &&
+          inherited === undefined
+        ) {
+          return {
+            status: "failed" as const,
+            message: "This thread has no messages to title yet.",
+          };
+        }
+        const settings = resolveProjectSettings(
+          yield* serverSettings.getSettings,
+          projection.thread.projectId,
+        ).settings;
+        // Storage cleanup removes worktrees but keeps the path; CLIs cannot spawn in a missing cwd.
+        const worktreePath = projection.thread.worktreePath;
+        const worktreeExists =
+          worktreePath !== null &&
+          (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
+        const result = yield* textGeneration.generateThreadTitle({
+          cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
+          message: context.message,
+          projectTitle: project.value.title,
+          attachments: context.attachments,
+          ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
+          ...(inherited === undefined ? {} : { forkSource: inherited }),
+          instructions: settings.threadTitleInstructions,
+          modelSelection: settings.textGenerationModelSelection,
+          sessionModelSelection: {
+            instanceId: projection.thread.modelSelection.instanceId,
+            model: projection.thread.modelSelection.model,
+          },
+          projectId: projection.thread.projectId,
+        });
+        const generatedTitle = result.title.trim();
+        return generatedTitle === "New thread" ||
+          (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
+          ? { status: "unchanged" as const }
+          : { status: "renamed" as const, title: result.title };
+      }).pipe(
+        Effect.retry({
+          times: input.kind.type === "initial" ? 2 : 0,
+          schedule: Schedule.exponential("2 seconds"),
+          while: isRetryableFailure,
+        }),
+        timeoutResponse({
+          operation: "generateThreadTitle",
+          responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
+        }),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Thread title generation failed", {
+                threadId: input.threadId,
+                requestId: input.requestId,
+                cause,
+              }).pipe(Effect.as({ status: "failed" as const, message: failureMessage(cause) })),
+        ),
       );
-      if (projection.thread.titleRegeneration?.requestId !== input.requestId) {
-        return { status: "stale" as const };
-      }
 
-      const project = yield* projects.get(projection.thread.projectId);
-      if (Option.isNone(project)) {
-        return { status: "failed" as const, message: "This thread's project no longer exists." };
+      if (outcome.status === "stale") {
+        return;
       }
+      yield* complete({ ...input, outcome });
+    });
 
-      let context: {
-        readonly message: string;
-        readonly attachments: ReadonlyArray<ChatAttachment>;
-      };
-      if (input.kind.type === "initial") {
-        const messageId = input.kind.messageId;
-        const message = projection.messages.find(
-          (candidate) => candidate.id === messageId && !candidate.streaming,
-        );
-        context =
-          message === undefined
-            ? { message: "", attachments: [] }
-            : {
-                message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
-                attachments: message.attachments,
-              };
-      } else {
-        context = formatThreadTitleContext(
-          projection.messages.filter((message) => !message.streaming),
-        );
-      }
-      // A deleted source should not cost the fork its title.
-      const inherited = yield* forkSource(projection.thread).pipe(
+    if (input.kind.type !== "initial") {
+      yield* titleFlow;
+      return;
+    }
+    const messageId = input.kind.messageId;
+    // Capture thread state before titleFlow can clear titleRegeneration on completion.
+    const initialProjection = yield* threads
+      .getThreadRecords(input.threadId, ["messages"], { messageIds: [messageId] })
+      .pipe(
         Effect.catchTags({
           OrchestratorProjectionError: (error) =>
             isProjectionStoreThreadNotFoundError(error.cause)
@@ -208,70 +439,36 @@ const make = Effect.gen(function* () {
               : Effect.fail(error),
         }),
       );
-      if (
-        context.message.length === 0 &&
-        context.attachments.length === 0 &&
-        inherited === undefined
-      ) {
-        return {
-          status: "failed" as const,
-          message: "This thread has no messages to title yet.",
-        };
-      }
-      const settings = resolveProjectSettings(
-        yield* serverSettings.getSettings,
-        projection.thread.projectId,
-      ).settings;
-      // Storage cleanup removes worktrees but keeps the path; CLIs cannot spawn in a missing cwd.
-      const worktreePath = projection.thread.worktreePath;
-      const worktreeExists =
-        worktreePath !== null &&
-        (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
-      const result = yield* textGeneration.generateThreadTitle({
-        cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
-        message: context.message,
-        projectTitle: project.value.title,
-        attachments: context.attachments,
-        ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
-        ...(inherited === undefined ? {} : { forkSource: inherited }),
-        instructions: settings.threadTitleInstructions,
-        modelSelection: settings.textGenerationModelSelection,
-        sessionModelSelection: {
-          instanceId: projection.thread.modelSelection.instanceId,
-          model: projection.thread.modelSelection.model,
-        },
-        projectId: projection.thread.projectId,
-      });
-      const generatedTitle = result.title.trim();
-      return generatedTitle === "New thread" ||
-        (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
-        ? { status: "unchanged" as const }
-        : { status: "renamed" as const, title: result.title };
+    if (
+      initialProjection === undefined ||
+      initialProjection.thread.titleRegeneration?.requestId !== input.requestId
+    ) {
+      return;
+    }
+
+    const message = initialProjection.messages.find(
+      (candidate) => candidate.id === messageId && !candidate.streaming,
+    );
+    const branchFlow = renameTemporaryBranches({
+      thread: initialProjection.thread,
+      requestId: input.requestId,
+      message:
+        message === undefined || isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
+      attachments: message?.attachments ?? [],
+      messageContext: message?.context,
     }).pipe(
-      Effect.retry({
-        times: input.kind.type === "initial" ? 2 : 0,
-        schedule: Schedule.exponential("2 seconds"),
-        while: isRetryableFailure,
-      }),
-      timeoutResponse({
-        operation: "generateThreadTitle",
-        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
-      }),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.interrupt
-          : Effect.logWarning("Thread title generation failed", {
+          : Effect.logWarning("Temporary branch rename failed", {
               threadId: input.threadId,
               requestId: input.requestId,
               cause,
-            }).pipe(Effect.as({ status: "failed" as const, message: failureMessage(cause) })),
+            }),
       ),
     );
 
-    if (outcome.status === "stale") {
-      return;
-    }
-    yield* complete({ ...input, outcome });
+    yield* Effect.all([titleFlow, branchFlow], { concurrency: "unbounded", discard: true });
   });
 
   return ThreadTitleRegenerationService.of({ execute });
