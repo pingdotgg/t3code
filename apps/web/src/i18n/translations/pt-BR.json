@@ -17429,6 +17429,10 @@
   "b54d5742ca89d371": "Atualizar",
   "7d9ac56125829eb1": "Verificar versões",
   "5be9c337d69e3d16": "Acesso dos agentes a dispositivos",
+  "5ba5723ec375df38": "Hosts EAS, Simlock e SSH sempre usam o agent-device.",
+  "1263c252c02f1a8f": "As máquinas selecionadas usam drivers de dispositivo diferentes.",
+  "335b2de342014e43": "O T3 Code baixa o Argent (cerca de 170 MB) na primeira vez que você ativa Agentes podem usar dispositivos, toca em Tentar novamente ou um agente abre um dispositivo. Hosts EAS, Simlock e SSH sempre usam o agent-device.",
+  "759122807f61e3d0": "Driver de dispositivos",
   "94ef5d5a3b46989b": "Permite que os agentes deste projeto usem o navegador compartilhado. Vale a partir do próximo início da sessão do agente.",
   "b8769de4131b9f99": "Permite que os agentes usem o navegador compartilhado. Os projetos podem substituir isso.",
   "02115dc63dd76d95": "Redefinir o acesso padrão ao navegador para o padrão",
@@ -17463,6 +17467,7 @@
       "i": 1
     }
   ],
+  "fe7916c9795ede44": "Novas sessões de agente podem abrir e controlar estes dispositivos.",
   "151f86b6dcd56244": [
     "Novas sessões de agente podem abrir e controlar estes dispositivos. agent-device:",
     " ",
@@ -21445,6 +21450,7 @@
   "81aca3de1b2118ca": "dispositivo hosts ssh remoto mac mini identidade chave conexão eas expo nuvem simlock pool gateway simuladores locais",
   "13af20be1cca2a7e": "Agentes podem usar dispositivos",
   "6acc981c55b72099": "permitir simulador emulador ios android controlar ferramentas sessões",
+  "16bc2ee6ab23c200": "argent agent-device simulador emulador ios android telefone driver",
   "d619bbb1d51bb16b": "Usar dispositivos",
   "3b5beae9541e613b": "dispositivo hub simulador emulador ios android instalar iniciar versão",
   "1b2f5a8deec6762f": "simulador suporte xcode android studio sdk avd runtime",

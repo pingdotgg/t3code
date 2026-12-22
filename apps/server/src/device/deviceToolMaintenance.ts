@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as ProcessRunner from "../processRunner.ts";
-import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
+import { AGENT_DEVICE_VERSION, ARGENT_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 import { rawAsset } from "../rawAsset.ts";
 
 export const deviceToolMaintenanceScript = rawAsset("device/deviceToolMaintenance.raw.cjs");
@@ -12,7 +12,7 @@ class DeviceToolMaintenanceError extends Schema.TaggedError<DeviceToolMaintenanc
   "DeviceToolMaintenanceError",
   {
     operation: Schema.Literal("prune"),
-    tool: Schema.Literals(["hub", "agent"]),
+    tool: Schema.Literals(["hub", "agent", "argent"]),
     exitCode: Schema.NullOr(Schema.Int),
     cause: Schema.Defect(),
   },
@@ -26,7 +26,7 @@ const runMaintenance = Effect.fn("DeviceToolchain.maintenance")(function* (
   nodePath: string,
   script: string,
   operation: "prune",
-  tool: "hub" | "agent",
+  tool: PrunedTool,
 ) {
   const runner = yield* ProcessRunner.ProcessRunner;
   const result = yield* runner.run({
@@ -48,15 +48,22 @@ const runMaintenance = Effect.fn("DeviceToolchain.maintenance")(function* (
     });
 });
 
+const PRUNED_TOOLS = {
+  hub: ["expo-device-hub", DEVICE_HUB_VERSION],
+  agent: ["agent-device", AGENT_DEVICE_VERSION],
+  argent: ["@swmansion/argent", ARGENT_VERSION],
+} as const;
+type PrunedTool = keyof typeof PRUNED_TOOLS;
+
 export const pruneLocalDeviceTools = Effect.fn("DeviceToolchain.prune")(function* (
   baseDir: string,
   nodePath: string,
-  tool: "hub" | "agent",
+  tool: PrunedTool,
 ) {
   const path = yield* Path.Path;
   yield* runMaintenance(
     nodePath,
-    `pruneTools(${JSON.stringify(path.join(baseDir, "tools"))}, ${JSON.stringify(tool === "hub" ? [["expo-device-hub", DEVICE_HUB_VERSION]] : [["agent-device", AGENT_DEVICE_VERSION]])}, false)`,
+    `pruneTools(${JSON.stringify(path.join(baseDir, "tools"))}, ${JSON.stringify([PRUNED_TOOLS[tool]])}, false)`,
     "prune",
     tool,
   );

@@ -18864,6 +18864,10 @@
   "b54d5742ca89d371": "Aktualizuj",
   "7d9ac56125829eb1": "Sprawdź wersje",
   "5be9c337d69e3d16": "Dostęp agenta do urządzeń",
+  "5ba5723ec375df38": "Hosty EAS, Simlock i SSH zawsze używają agent-device.",
+  "1263c252c02f1a8f": "Wybrane komputery używają różnych sterowników urządzeń.",
+  "335b2de342014e43": "T3 Code pobiera Argent (około 170 MB), gdy po raz pierwszy włączysz Agenci mogą używać urządzeń, klikniesz Ponów lub agent otworzy urządzenie. Hosty EAS, Simlock i SSH zawsze używają agent-device.",
+  "759122807f61e3d0": "Sterownik urządzeń",
   "94ef5d5a3b46989b": "Pozwól agentom w tym projekcie korzystać z udostępnionej przeglądarki. Stosowane od następnego startu sesji agenta.",
   "b8769de4131b9f99": "Pozwól agentom korzystać z udostępnionej przeglądarki. Projekty mogą to nadpisać.",
   "02115dc63dd76d95": "Resetuj dostęp domyślnej przeglądarki do wartości domyślnej",
@@ -18898,6 +18902,7 @@
       "i": 1
     }
   ],
+  "fe7916c9795ede44": "Nowe sesje agentów mogą otwierać te urządzenia i sterować nimi.",
   "151f86b6dcd56244": [
     "Nowe sesje agentów mogą otwierać te urządzenia i sterować nimi. agent-device:",
     " ",
@@ -22979,6 +22984,7 @@
   "81aca3de1b2118ca": "hosty urządzeń ssh zdalny mac mini tożsamość klucz połączenie eas expo cloud simlock pula brama lokalne symulatory",
   "13af20be1cca2a7e": "Agenci mogą używać urządzeń",
   "6acc981c55b72099": "zezwól symulator emulator ios android sterowanie narzędzia sesje",
+  "16bc2ee6ab23c200": "argent agent-device symulator emulator ios android telefon sterownik driver",
   "d619bbb1d51bb16b": "Używanie urządzeń",
   "3b5beae9541e613b": "centrum urządzeń symulator emulator ios android instalacja start wersja",
   "1b2f5a8deec6762f": "wsparcie symulatora xcode android studio sdk avd środowisko uruchomieniowe",

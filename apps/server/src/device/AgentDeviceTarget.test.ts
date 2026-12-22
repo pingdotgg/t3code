@@ -2,6 +2,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeUtil from "node:util";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -18,6 +19,7 @@ import {
   ensureAgentDeviceShim,
   pruneAgentDeviceLaunchers,
 } from "./AgentDeviceShim.ts";
+import { bindArgentLauncher } from "./Argent.ts";
 import {
   agentDeviceConfigPath,
   agentDeviceSession,
@@ -32,6 +34,21 @@ const listeningPort = Effect.acquireRelease(
     () =>
       new Promise<NodeNet.Server>((resolve) => {
         const server = NodeNet.createServer((socket) => socket.destroy());
+        server.listen(0, "127.0.0.1", () => resolve(server));
+      }),
+  ),
+  (server) => Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
+).pipe(Effect.map((server) => (server.address() as NodeNet.AddressInfo).port));
+
+/** An Argent tool server that answers the launcher's reachability check only for the token "secret". */
+const argentServer = Effect.acquireRelease(
+  Effect.promise(
+    () =>
+      new Promise<NodeHttp.Server>((resolve) => {
+        const server = NodeHttp.createServer((request, response) => {
+          response.statusCode = request.headers.authorization === "Bearer secret" ? 200 : 401;
+          response.end();
+        });
         server.listen(0, "127.0.0.1", () => resolve(server));
       }),
   ),
@@ -173,6 +190,54 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       yield* fs.remove(entryPath);
       yield* Effect.promise(() =>
         expect(launch(bound, ["snapshot"])).rejects.toThrow("Call device_open again"),
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.IsExecutable, false),
+      Effect.provideService(HostProcess.ExecutablePath, process.execPath),
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  );
+
+  it.effect("binds an Argent launcher to T3 Code's server, its session, and its device", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-argent-bound-" });
+      const entryPath = path.join(dir, "cli.mjs");
+      yield* fs.writeFileString(
+        entryPath,
+        `const e = process.env; console.log(JSON.stringify({ args: process.argv.slice(2), url: e.ARGENT_TOOLS_URL, token: e.ARGENT_AUTH_TOKEN, session: e.ARGENT_SESSION, udid: e.ARGENT_UDID, telemetry: e.ARGENT_TELEMETRY }));`,
+      );
+      const url = `http://127.0.0.1:${yield* argentServer}`;
+      const bind = (token: string) =>
+        bindArgentLauncher({
+          entryPath,
+          url,
+          token,
+          stateDir: dir,
+          session: "t3-a",
+          udid: "UDID-1",
+        });
+      const command = yield* bind("secret");
+      const launch = (args: ReadonlyArray<string>) =>
+        exec(process.execPath, [path.join(path.dirname(command), "argent-launcher.mjs"), ...args]);
+      const run = (args: ReadonlyArray<string>) =>
+        Effect.promise(() => launch(args)).pipe(Effect.map((output) => JSON.parse(output.stdout)));
+      expect(yield* run(["describe"])).toEqual({
+        args: ["run", "describe"],
+        url: `${url}/`,
+        token: "secret",
+        session: "t3-a",
+        udid: "UDID-1",
+        telemetry: "0",
+      });
+      expect((yield* run(["--help"])).args).toEqual(["tools"]);
+      expect((yield* run(["help", "describe"])).args).toEqual(["run", "describe", "--help"]);
+      // A server that no longer accepts this token, as after T3 Code restarts it.
+      yield* bind("stale");
+      yield* Effect.promise(() =>
+        expect(launch(["describe"])).rejects.toThrow("Call device_open again to restart it"),
       );
     }).pipe(
       Effect.scoped,

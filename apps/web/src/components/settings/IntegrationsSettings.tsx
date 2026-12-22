@@ -1,7 +1,11 @@
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import {
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
 import {
@@ -33,6 +37,7 @@ import {
   isBuiltInBrowserProfileId,
   resolveBrowserProfiles,
   type BrowserImportSource,
+  DeviceAgentDriver,
   type PreviewAppearancePreference,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
@@ -908,6 +913,9 @@ function DeviceIntegrationControls({
   const { scope, environments, connectedEnvironments } = useSettingsScope();
   const updateSettings = useUpdateScopedSettings();
   const projectScope = scope.kind === "project" || scope.kind === "checkout";
+  const driver = useScopedSettings((settings) => settings.deviceAgentDriver);
+  const driverMixed = useScopedSettingsMixed(["deviceAgentDriver"]);
+  const argentDriver = !projectScope && !driverMixed && driver === "argent";
   const anyHubEnabled = connectedEnvironments.some(
     (environment) => environment.serverConfig?.settings.enableDeviceSupport,
   );
@@ -1057,14 +1065,18 @@ function DeviceIntegrationControls({
         serverScoped
         settingKeys={["enableAgentDeviceAccess"]}
         description={
-          <T>
-            New agent sessions can open and drive these devices. agent-device:{" "}
-            <DeviceToolVersions
-              action={versionActions("agent")}
-              kind="agent"
-              tools={state.hosts.find((host) => host.kind === "local")?.tools}
-            />
-          </T>
+          argentDriver ? (
+            <T>New agent sessions can open and drive these devices.</T>
+          ) : (
+            <T>
+              New agent sessions can open and drive these devices. agent-device:{" "}
+              <DeviceToolVersions
+                action={versionActions("agent")}
+                kind="agent"
+                tools={state.hosts.find((host) => host.kind === "local")?.tools}
+              />
+            </T>
+          )
         }
         control={
           <>
@@ -1088,6 +1100,7 @@ function DeviceIntegrationControls({
           </>
         }
       />
+      {projectScope ? null : <DeviceDriverSetting />}
       {environmentId ? (
         <DeviceHostUpdates
           state={{ ...state, hosts: state.hosts.filter((host) => host.kind === "local") }}
@@ -1095,6 +1108,56 @@ function DeviceIntegrationControls({
         />
       ) : null}
     </>
+  );
+}
+
+const DEVICE_AGENT_DRIVER_LABELS: Record<DeviceAgentDriver, string> = {
+  "agent-device": "agent-device",
+  argent: "Argent",
+};
+
+function DeviceDriverSetting() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["deviceAgentDriver"]);
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("device-agent-driver")}
+      settingKeys={["deviceAgentDriver"]}
+      description={
+        mixed
+          ? gt`The selected machines use different device drivers.`
+          : settings.deviceAgentDriver === "argent"
+            ? gt`T3 Code downloads Argent (about 170 MB) the first time you turn on Agents can use devices, press Retry, or an agent opens a device. EAS, Simlock and SSH hosts always use agent-device.`
+            : gt`EAS, Simlock and SSH hosts always use agent-device.`
+      }
+      control={
+        <Select
+          value={mixed ? null : settings.deviceAgentDriver}
+          onValueChange={(driver) => {
+            if (driver !== null) updateSettings({ deviceAgentDriver: driver });
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Device driver`}>
+            <SelectValue>
+              {(driver: DeviceAgentDriver | null) =>
+                driver === null ? gt`Mixed` : DEVICE_AGENT_DRIVER_LABELS[driver]
+              }
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {DeviceAgentDriver.literals.map((driver) => (
+              <SelectItem key={driver} hideIndicator value={driver}>
+                {DEVICE_AGENT_DRIVER_LABELS[driver]}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }
 

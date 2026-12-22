@@ -345,6 +345,10 @@ const McpToolUseWorld = Schema.StructWithRest(
     deviceInvalidCapture: Schema.optional(Schema.Boolean),
     /** Devices another thread's agent-device session holds, by device id: that thread's id. */
     deviceOwners: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    /** "argent": this machine's devices are driven with Argent's CLI instead of agent-device. */
+    deviceDriver: Schema.optional(Schema.Literal("argent")),
+    /** Devices another Argent session claims, by device id: Argent's DEVICE_IN_USE message. */
+    argentInUse: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     /**
      * Task IDs of the background commands and Monitors still running on the agent's Claude
      * session. With them, T3's own t3_background_wait handler answers from this world.

@@ -17297,6 +17297,10 @@
   "b54d5742ca89d371": "Uppdatera",
   "7d9ac56125829eb1": "Kontrollera versioner",
   "5be9c337d69e3d16": "Agenters enhetsåtkomst",
+  "5ba5723ec375df38": "EAS-, Simlock- och SSH-värdar använder alltid agent-device.",
+  "1263c252c02f1a8f": "De valda datorerna använder olika enhetsdrivrutiner.",
+  "335b2de342014e43": "T3 Code laddar ned Argent (cirka 170 MB) första gången du slår på Agenter kan använda enheter, trycker på Försök igen eller en agent öppnar en enhet. EAS-, Simlock- och SSH-värdar använder alltid agent-device.",
+  "759122807f61e3d0": "Enhetsdrivrutin",
   "94ef5d5a3b46989b": "Låt agenter i det här projektet använda den delade webbläsaren. Gäller när agentsessionen startar nästa gång.",
   "b8769de4131b9f99": "Låt agenter använda den delade webbläsaren. Projekt kan åsidosätta det.",
   "02115dc63dd76d95": "Återställ standardåtkomst för webbläsaren till standard",
@@ -17331,6 +17335,7 @@
       "i": 1
     }
   ],
+  "fe7916c9795ede44": "Nya agentsessioner kan öppna och styra de här enheterna.",
   "151f86b6dcd56244": [
     "Nya agentsessioner kan öppna och styra de här enheterna. agent-device:",
     " ",
@@ -21307,6 +21312,7 @@
   "81aca3de1b2118ca": "enhetsvärdar ssh fjärr mac mini identitet nyckel anslutning eas expo moln simlock pool gateway lokala simulatorer",
   "13af20be1cca2a7e": "Agenter kan använda enheter",
   "6acc981c55b72099": "tillåt simulator emulator ios android styr verktyg sessioner",
+  "16bc2ee6ab23c200": "argent agent-device simulator emulator ios android telefon drivrutin driver",
   "d619bbb1d51bb16b": "Använd enheter",
   "3b5beae9541e613b": "enhetshubb simulator emulator ios android installera starta version",
   "1b2f5a8deec6762f": "simulatorstöd xcode android studio sdk avd körmiljö",
