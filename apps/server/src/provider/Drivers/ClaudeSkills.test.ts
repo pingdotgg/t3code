@@ -4,8 +4,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { parseCliArgs } from "@t3tools/shared/cliArgs";
 
-import { discoverClaudeSkills as discoverSkills } from "./ClaudeSkills.ts";
+import {
+  claudeLaunchArgParseOptions,
+  discoverClaudeSkills as discoverSkills,
+} from "./ClaudeSkills.ts";
 
 // Windows makes the managed directory fixture-controlled without reading host policy or skills.
 const discoverClaudeSkills = (
@@ -825,4 +829,21 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       );
     }),
   );
+});
+
+it("keeps variadic and repeated Claude tool list launch arguments", () => {
+  const parsed = parseCliArgs(
+    '--allowedTools Read Grep --allowed-tools Write --disallowedTools "Bash(git *)" Edit --disallowed-tools Glob --mcp-config a.json b.json',
+    claudeLaunchArgParseOptions,
+  );
+  assert.deepEqual(parsed, {
+    flags: {
+      allowedTools: "Read,Grep",
+      "allowed-tools": "Write",
+      disallowedTools: "Bash(git *),Edit",
+      "disallowed-tools": "Glob",
+      "mcp-config": "a.json",
+    },
+    positionals: ["b.json"],
+  });
 });

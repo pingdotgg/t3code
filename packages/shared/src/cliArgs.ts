@@ -7,6 +7,8 @@ export interface ParseCliArgsOptions {
   readonly booleanFlags?: readonly string[];
   /** Flags that always take the next token as their value, even one starting with `--`. */
   readonly valueFlags?: readonly string[];
+  /** Repeatable flags that take every token up to the next flag; values join with commas. */
+  readonly listFlags?: readonly string[];
 }
 
 export function tokenizeCliArgs(args?: string): ReadonlyArray<string> {
@@ -73,8 +75,17 @@ export function parseCliArgs(
   const tokens = typeof args === "string" ? tokenizeCliArgs(args) : Array.from(args);
   const booleanSet = options?.booleanFlags ? new Set(options.booleanFlags) : undefined;
   const valueSet = options?.valueFlags ? new Set(options.valueFlags) : undefined;
+  const listSet = options?.listFlags ? new Set(options.listFlags) : undefined;
 
   const flags: Record<string, string | null> = {};
+  const setFlag = (name: string, value: string) => {
+    if (!listSet?.has(name)) {
+      flags[name] = value;
+      return;
+    }
+    const earlier = flags[name];
+    flags[name] = value === "" ? (earlier ?? "") : earlier ? `${earlier},${value}` : value;
+  };
   const positionals: string[] = [];
 
   for (let i = 0; i < tokens.length; i++) {
@@ -90,7 +101,7 @@ export function parseCliArgs(
 
       const eqIndex = rest.indexOf("=");
       if (eqIndex !== -1) {
-        flags[rest.slice(0, eqIndex)] = rest.slice(eqIndex + 1);
+        setFlag(rest.slice(0, eqIndex), rest.slice(eqIndex + 1));
         continue;
       }
 
@@ -99,11 +110,15 @@ export function parseCliArgs(
         continue;
       }
 
+      const isList = listSet?.has(rest) ?? false;
       const next = tokens[i + 1];
-      if (next !== undefined && (valueSet?.has(rest) || !next.startsWith("--"))) {
-        flags[rest] = next;
+      if (next !== undefined && (valueSet?.has(rest) || !next.startsWith(isList ? "-" : "--"))) {
+        setFlag(rest, next);
         i++;
-      } else {
+        while (isList && tokens[i + 1] !== undefined && !tokens[i + 1]!.startsWith("-")) {
+          setFlag(rest, tokens[++i]!);
+        }
+      } else if (!isList || flags[rest] === undefined) {
         flags[rest] = null;
       }
     } else {
