@@ -24,17 +24,18 @@ import {
 } from "@t3tools/contracts";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  connectionErrorText,
-  connectionStatusTitle,
-  pendingRouteOrder,
-} from "@t3tools/client-runtime/connection";
+import { connectionErrorText, connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import {
   errorDisplayMessage,
   safeErrorLogAttributes,
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
-import { moveProviderOrder } from "@t3tools/client-runtime/provider-order";
+import {
+  heldProviderOrder,
+  moveProviderOrder,
+  type PendingProviderOrder,
+  settleProviderOrder,
+} from "@t3tools/client-runtime/provider-order";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -630,7 +631,7 @@ export function EnvironmentProviderSettings({
     (config) => config?.environment.capabilities.providerOrder === true,
   );
   const canReorderProviders = !readOnly && canWriteSettings && supportsProviderOrder;
-  const [pendingProviderOrder, setPendingProviderOrder] = useState<ReadonlyArray<string> | null>(
+  const [pendingProviderOrder, setPendingProviderOrder] = useState<PendingProviderOrder | null>(
     null,
   );
   const reorderSensors = useSensors(
@@ -858,26 +859,23 @@ export function EnvironmentProviderSettings({
     }
   }
 
-  // Every known provider in saved order, so a save keeps the place of providers not listed here.
-  const savedProviderOrder = sortByProviderOrder(
+  const heldOrder = heldProviderOrder(pendingProviderOrder, settings.providerOrder);
+  // Dropped during render so a stale order never outlives the save it was for.
+  if (pendingProviderOrder !== null && heldOrder === null) setPendingProviderOrder(null);
+  const providerOrder = heldOrder ?? settings.providerOrder;
+  const rows = sortByProviderOrder(baseRows, providerOrder, (row) => row.instanceId);
+  const rowIds = rows.map((row) => row.instanceId);
+  // Every known provider in shown order, so a save keeps the place of providers not listed here.
+  const knownOrder = sortByProviderOrder(
     [
       ...new Set([
         ...serverProviders.map((provider) => provider.instanceId),
         ...baseRows.map((row) => row.instanceId),
       ]),
     ],
-    settings.providerOrder,
+    providerOrder,
     (id) => id,
   );
-  const shownPendingOrder = pendingRouteOrder(pendingProviderOrder, savedProviderOrder);
-  // Dropped during render so a stale order never outlives the save it was for.
-  if (pendingProviderOrder !== null && shownPendingOrder === null) setPendingProviderOrder(null);
-  const rows = sortByProviderOrder(
-    baseRows,
-    shownPendingOrder ?? settings.providerOrder,
-    (row) => row.instanceId,
-  );
-  const rowIds = rows.map((row) => row.instanceId);
 
   const targetInstanceMissing =
     targetInstanceId !== undefined &&
@@ -890,14 +888,20 @@ export function EnvironmentProviderSettings({
   const saveProviderOrder = (next: ReadonlyArray<string>) => {
     // With nothing selected the editor shows the first row; pin it so a reorder does not swap it.
     if (selectedRow) setSelectedInstanceId(selectedRow.instanceId);
-    setPendingProviderOrder(next);
-    updateSettings({ providerOrder: next }, { onFailed: () => setPendingProviderOrder(null) });
+    const pending = { order: next, saved: false };
+    setPendingProviderOrder(pending);
+    const settle = (succeeded: boolean) =>
+      setPendingProviderOrder((current) => settleProviderOrder(current, pending, succeeded));
+    updateSettings(
+      { providerOrder: next },
+      { onSaved: () => settle(true), onFailed: () => settle(false) },
+    );
   };
   const handleProviderDragEnd = (event: DragEndEvent) => {
     if (event.over === null || event.active.id === event.over.id) return;
     saveProviderOrder(
       moveProviderOrder(
-        shownPendingOrder ?? savedProviderOrder,
+        knownOrder,
         rowIds,
         rowIds.indexOf(event.active.id as ProviderInstanceId),
         rowIds.indexOf(event.over.id as ProviderInstanceId),
@@ -1152,7 +1156,7 @@ export function EnvironmentProviderSettings({
         headerAction={
           // The ghost button's padding would inset its label, so pull the text to the card edge.
           <div className="-me-2 flex min-w-0 items-center gap-2">
-            {canReorderProviders && settings.providerOrder.length > 0 ? (
+            {canReorderProviders && providerOrder.length > 0 ? (
               <SettingResetButton
                 ariaLabel={gt`Reset provider order to default`}
                 tooltip={gt`Reset provider order`}
