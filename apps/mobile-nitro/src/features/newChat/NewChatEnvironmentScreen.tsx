@@ -170,10 +170,14 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
           ? props.draft.baseBranch
           : null;
       const target = { environmentId: chosen, baseBranch: base, repositories: null };
+      // The environment holding what was typed, which the draft names even when it is disabled.
+      const from =
+        props.draft.contentEnvironmentId ?? props.draft.environmentId ?? environmentId ?? chosen;
       // Resolved here, not by the draft's fallback: what was typed goes to a chosen project only.
       const destination = match ?? readNewChatFallbackProject(chosen);
-      if (destination === null) updateNewChat({ ...target, projectId: null });
-      else moveNewChat({ ...target, projectId: destination.id });
+      if (destination === null) {
+        updateNewChat({ ...target, projectId: null, contentEnvironmentId: from });
+      } else moveNewChat({ ...target, projectId: destination.id }, from);
       if (match !== undefined && base !== null) {
         void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
           environmentId: chosen,

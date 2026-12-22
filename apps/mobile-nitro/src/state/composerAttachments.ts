@@ -119,6 +119,22 @@ export function draftImportsPending(key: string): boolean {
   return appAtomRegistry.get(pendingImportsAtom(key)).length > 0;
 }
 
+/** Resolves once no import into the draft is running. */
+export function draftImportsSettled(key: string): Promise<void> {
+  const pending = pendingImportsAtom(key);
+  return new Promise((resolve) => {
+    const stop = appAtomRegistry.subscribe(
+      pending,
+      (ids) => {
+        if (ids.length > 0) return;
+        queueMicrotask(() => stop());
+        resolve();
+      },
+      { immediate: true },
+    );
+  });
+}
+
 const uploadStatusesAtom = Atom.make<Readonly<Record<string, AttachmentUploadStatus>>>({}).pipe(
   Atom.keepAlive,
 );

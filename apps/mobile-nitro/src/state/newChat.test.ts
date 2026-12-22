@@ -56,16 +56,13 @@ vi.mock("../platform/native.ts", () => ({
 }));
 vi.mock("./composerAttachments.ts", () => ({
   draftAttachmentsAtom: () => Atom.make([]),
-  draftImportsPending: () => false,
+  draftImportsPending: () => imports.pending,
+  draftImportsSettled: () => imports.settled.promise,
   moveDraftAttachments,
   readDraftAttachments: () => [],
   restoreDraftAttachments,
 }));
-vi.mock("../features/modelPicker/modelOptions.ts", () => ({
-  buildModelOptions: () => [],
-  findModelOption: (_config: unknown, _options: unknown, selection: { readonly model: string }) =>
-    selection.model === "haiku" ? { supportedRuntimeModes: ["approval-required"] } : null,
-}));
+vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));
@@ -75,7 +72,7 @@ vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
   savePreferences: async () => {},
 }));
-vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => config } }));
+vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
 vi.mock("./threadOutbox.ts", () => ({
   enqueueNewChat,
   pendingTasksAtom: Atom.make([]),
@@ -115,7 +112,7 @@ import { appAtomRegistry } from "./registry.ts";
 import { addPullRequestContext } from "./reviewComments.ts";
 
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
-const config = Atom.make<object | null>(null).pipe(Atom.keepAlive);
+const imports = { pending: false, settled: Promise.withResolvers<void>() };
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
 
@@ -182,23 +179,24 @@ it("reopens only the unsent draft and leaves its content on its environment when
   ]);
 });
 
-it("takes the unsent draft to the environment the user chose, with the picks it can run", () => {
+it("takes the unsent draft only to an environment the user chose", async () => {
   const pending = () => appAtomRegistry.get(pendingTasksAtom(undefined));
+  const text = (key: string) => drafts.readComposerDraft(key).text;
   const env = EnvironmentId.make("env");
   const other = EnvironmentId.make("other");
+  const project = ProjectId.make("project");
   const next = ProjectId.make("next");
-  const picks = {
-    modelSelection: { instanceId: "claude", model: "haiku" },
-    runtimeMode: "approval-required",
-  };
   appAtomRegistry.set(newChatDraftAtom, drafts.readComposerDraft("env:unsent").newChat!);
-  appAtomRegistry.set(unsentSettings, picks);
 
-  // The other environment's config is unread, so its defaults replace the picks.
-  moveNewChat({ environmentId: other, projectId: next, baseBranch: null });
+  // A file still being copied holds the switch back, so it arrives with the draft.
+  imports.pending = true;
+  moveNewChat({ environmentId: other, projectId: next, baseBranch: null }, env);
+  expect(appAtomRegistry.get(newChatDraftAtom)?.environmentId).toBe(env);
+  imports.pending = false;
+  imports.settled.resolve();
+  await imports.settled.promise;
   expect(drafts.readComposerDraft("env:unsent")).toEqual({ text: "", records: [] });
   expect(moveDraftAttachments).toHaveBeenCalledWith("env:unsent", "other:unsent", other);
-  expect(appAtomRegistry.get(unsentSettings)).toEqual({});
   expect(pending()).toMatchObject([
     {
       title: "Check the build",
@@ -207,21 +205,25 @@ it("takes the unsent draft to the environment the user chose, with the picks it 
     },
   ]);
 
-  appAtomRegistry.set(config, {});
-  appAtomRegistry.set(unsentSettings, picks);
-  moveNewChat({ environmentId: env, projectId: ProjectId.make("project") });
-  expect(appAtomRegistry.get(unsentSettings)).toEqual(picks);
+  // A project the app resolved to another environment names no source.
+  moveNewChat({ environmentId: env, projectId: project });
+  expect(text("other:unsent")).toBe("Check the build");
+
+  // An environment chosen with no project gets the draft once it has one.
+  appAtomRegistry.set(newChatDraftAtom, drafts.readComposerDraft("other:unsent").newChat!);
+  updateNewChat({ environmentId: env, projectId: null, contentEnvironmentId: other });
+  expect(text("other:unsent")).toBe("Check the build");
+  moveNewChat({ environmentId: env, projectId: project });
+  expect(text("env:unsent")).toBe("Check the build");
+  expect(appAtomRegistry.get(newChatDraftAtom)).not.toHaveProperty("contentEnvironmentId");
+
+  // The playbook a triage prompt links exists only where it was prepared.
+  drafts.setComposerDraftText("env:unsent", "Read [triage-playbook.md](/a/triage-playbook.md).");
+  moveNewChat({ environmentId: other, projectId: next }, env);
+  expect(text("other:unsent")).toBe("");
   expect(pending()).toMatchObject([{ draftKey: "env:unsent" }]);
 
-  appAtomRegistry.set(unsentSettings, {
-    modelSelection: { instanceId: "antigravity", model: "neon" },
-    runtimeMode: "approval-required",
-  });
-  moveNewChat({ environmentId: other, projectId: next });
-  expect(appAtomRegistry.get(unsentSettings)).toEqual({});
-  appAtomRegistry.set(config, null);
-
-  drafts.setComposerDraftText("other:unsent", " ");
+  drafts.setComposerDraftText("env:unsent", " ");
   expect(pending()).toEqual([]);
 });
 

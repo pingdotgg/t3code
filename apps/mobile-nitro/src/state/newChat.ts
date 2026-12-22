@@ -16,6 +16,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -28,6 +29,7 @@ import {
   type DraftAttachment,
   draftAttachmentsAtom,
   draftImportsPending,
+  draftImportsSettled,
   moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
@@ -59,12 +61,7 @@ import {
   startThreadOutbox,
   threadPendingMessageAtom,
 } from "./threadOutbox.ts";
-import {
-  type ComposerSettings,
-  composerSettingsAtom,
-  environmentProjects,
-  environmentThreadShells,
-} from "./threads.ts";
+import { composerSettingsAtom, environmentProjects, environmentThreadShells } from "./threads.ts";
 
 /**
  * The new-thread draft, like apps/mobile's new-task flow: where it runs and on which branch. The
@@ -85,6 +82,11 @@ export type NewChatDraft = {
   readonly repositories: ReadonlyArray<string> | null;
   /** A pull request the thread starts from, in its own worktree at the PR's head. */
   readonly pullRequestReference?: string;
+  /**
+   * Where the draft's text and files still are, after the user chose an environment with no
+   * project to show them on. They follow once the draft has a project there.
+   */
+  readonly contentEnvironmentId?: EnvironmentId;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -276,99 +278,72 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
-  appAtomRegistry.set(newChatDraftAtom, {
+  const { contentEnvironmentId, ...next } = {
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...patch,
-  });
-}
-
-/**
- * The picks that hold on another environment: a model it offers, and a permission mode that
- * model's provider and the policy allow. An unread config keeps none, so its defaults apply.
- */
-function picksOn(
-  picks: ComposerSettings,
-  environmentId: EnvironmentId,
-  projectId: ProjectId,
-): ComposerSettings {
-  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-  if (config === null) return {};
-  const project = appAtomRegistry.get(
-    environmentProjects.projectAtom({ environmentId, projectId }),
-  );
-  const { modelSelection, runtimeMode } = picks;
-  const model = findModelOption(
-    config,
-    buildModelOptions(config, null, projectId),
-    modelSelection ?? defaultNewThreadModel(config, project),
-  );
-  if (model === null) return {};
-  return {
-    ...(modelSelection ? { modelSelection } : {}),
-    ...(runtimeMode !== undefined &&
-    model.supportedRuntimeModes?.includes(runtimeMode) !== false &&
-    managedRuntimeModeDenial(config.managedPolicy, runtimeMode) === undefined
-      ? { runtimeMode }
-      : {}),
   };
+  appAtomRegistry.set(
+    newChatDraftAtom,
+    next.projectId === null && contentEnvironmentId !== undefined
+      ? { ...next, contentEnvironmentId }
+      : next,
+  );
 }
 
 /**
- * Points the draft at a project the user chose. Its text, files, review comments and picks are
- * kept by environment, so they and its Unsent entry follow it to another one. `updateNewChat`
- * leaves them where they were written, as a target the app fell back to must.
+ * Points the draft at a project the user chose. Its text, files and review comments are kept by
+ * environment, so they and its Unsent entry follow it from `from`, the environment the user left
+ * for this one. `updateNewChat` leaves them where they were written, as a target the app picked
+ * itself must: its files would upload to a computer nobody chose.
  */
 export function moveNewChat(
-  target: Partial<Omit<NewChatDraft, "threadId">> & {
+  target: Partial<Omit<NewChatDraft, "threadId" | "contentEnvironmentId">> & {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
   },
+  from?: EnvironmentId,
 ): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
+  const source =
+    from ??
+    (target.environmentId === current.environmentId ? current.contentEnvironmentId : undefined);
   const to = { environmentId: target.environmentId, threadId: current.threadId };
   const toKey = `${to.environmentId}:${to.threadId}`;
-  const from = Object.values(appAtomRegistry.get(composerDraftsAtom)).find(
-    ({ newChat }) =>
-      newChat?.threadId === current.threadId && newChat.environmentId !== to.environmentId,
-  )?.newChat;
+  if (source === undefined || source === to.environmentId) return updateNewChat(target);
+  const origin = { environmentId: source, threadId: current.threadId };
+  const fromKey = `${source}:${current.threadId}`;
+  // The move would drop a file still being copied, so the switch waits for it.
+  if (draftImportsPending(fromKey)) {
+    void draftImportsSettled(fromKey).then(() => {
+      if (appAtomRegistry.get(newChatDraftAtom) === current) moveNewChat(target, source);
+    });
+    return;
+  }
+  const text = readComposerDraft(fromKey).text;
   if (
-    from === undefined ||
-    // A file still being copied would be dropped by the move; it and the draft stay in Unsent.
-    draftImportsPending(`${from.environmentId}:${from.threadId}`) ||
+    // A triage prompt links to a playbook file on the computer that prepared it.
+    isTriagePrompt(text) ||
     !isEmptyComposerDraft(readComposerDraft(toKey)) ||
     readDraftAttachments(toKey).length > 0 ||
     readPendingReviewComments(to).length > 0
   ) {
-    updateNewChat(target);
-    return;
+    return updateNewChat(target);
   }
-  const fromKey = `${from.environmentId}:${from.threadId}`;
   Atom.batch(() => {
     // First, so the text does not take the old target along.
     forgetNewChatTarget(fromKey);
     moveComposerDraft(fromKey, toKey);
     moveDraftAttachments(fromKey, toKey, to.environmentId);
-    moveReviewComments(from, to);
-    const picks = picksOn(
-      appAtomRegistry.get(composerSettingsAtom(from)),
-      target.environmentId,
-      target.projectId,
-    );
-    appAtomRegistry.set(composerSettingsAtom(from), {});
-    appAtomRegistry.set(composerSettingsAtom(to), picks);
+    moveReviewComments(origin, to);
     updateNewChat(target);
     const attachments = readDraftAttachments(toKey);
     const moved = appAtomRegistry.get(newChatDraftAtom);
-    if (
-      moved === null ||
-      (isEmptyComposerDraft(readComposerDraft(toKey)) && attachments.length === 0)
-    )
-      return;
+    if (moved === null || (text.trim() === "" && attachments.length === 0)) return;
     setNewChatTarget(
       { ...moved, environmentId: target.environmentId, projectId: target.projectId },
-      { ...picks, attachments },
+      { ...appAtomRegistry.get(composerSettingsAtom(to)), attachments },
     );
   });
 }
