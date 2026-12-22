@@ -37,7 +37,8 @@ const tailscaleCommandForPlatform = (platform: NodeJS.Platform): "tailscale" | "
 const MACOS_APP_CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
 const TailscaleCommandContext = {
-  executable: Schema.Literals(["tailscale", "tailscale.exe"]),
+  // Which binary was spawned, so a failed macOS app fallback is not labelled as the PATH one.
+  executable: Schema.Literals(["tailscale", "tailscale.exe", MACOS_APP_CLI]),
   subcommand: Schema.Literals(["status", "serve", "debug"]),
   argumentCount: Schema.Number,
 };
@@ -262,7 +263,7 @@ const spawnTailscale = Effect.fn("tailscale.spawnTailscale")(function* (
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const hostPlatform = yield* HostProcess.Platform;
-  const spawnExecutable = (executable: string) =>
+  const spawnExecutable = (executable: typeof commandContext.executable) =>
     spawner
       .spawn(
         ChildProcess.make(executable, [...args], {
@@ -273,12 +274,14 @@ const spawnTailscale = Effect.fn("tailscale.spawnTailscale")(function* (
         }),
       )
       .pipe(
-        Effect.mapError((cause) => new TailscaleCommandSpawnError({ ...commandContext, cause })),
+        Effect.mapError(
+          (cause) => new TailscaleCommandSpawnError({ ...commandContext, executable, cause }),
+        ),
         // Spawning can also fail as a defect rather than a typed error - a
         // non-directory entry on PATH makes node throw ENOTDIR synchronously.
         // `mapError` never sees that, so it would escape as an uncaught error.
         Effect.catchDefect((cause) =>
-          Effect.fail(new TailscaleCommandSpawnError({ ...commandContext, cause })),
+          Effect.fail(new TailscaleCommandSpawnError({ ...commandContext, executable, cause })),
         ),
       );
   return yield* spawnExecutable(commandContext.executable).pipe(

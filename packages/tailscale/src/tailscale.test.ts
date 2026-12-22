@@ -340,6 +340,7 @@ describe("tailscale", () => {
       );
       const error = yield* readTailscaleStatus.pipe(Effect.flip, Effect.provide(missing));
       assert.instanceOf(error, TailscaleCommandSpawnError);
+      assert.strictEqual((error as TailscaleCommandSpawnError).executable, "tailscale");
     });
   });
 
@@ -371,6 +372,10 @@ describe("tailscale", () => {
       const error = yield* readTailscaleStatus.pipe(Effect.flip, Effect.provide(layer));
       assert.instanceOf(error, TailscaleCommandSpawnError);
       assert.strictEqual((error as TailscaleCommandSpawnError).cause, denied);
+      assert.strictEqual(
+        (error as TailscaleCommandSpawnError).executable,
+        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+      );
     });
   });
 
