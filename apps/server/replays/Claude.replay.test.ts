@@ -28,6 +28,7 @@ import {
   ClaudeSdkFrames as F,
   makeFakeClaudeQueryRunner,
 } from "../src/orchestration-v2/Adapters/ClaudeQueryFake.ts";
+import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 
 import { ClaudeOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
@@ -151,11 +152,18 @@ describe("Claude Agent SDK replay fixtures", () => {
   );
 
   it.effect.each([
-    { target: "the same instance", instanceId: "claudeAgent" },
-    { target: "another Claude instance", instanceId: "claude_b" },
+    { target: "the same instance", instanceId: "claudeAgent", home: "own", outcome: "moves" },
+    { target: "another Claude instance", instanceId: "claude_b", home: "own", outcome: "moves" },
+    // That switch resumes the conversation, so background work would hold its message.
+    {
+      target: "another instance of the same Claude home",
+      instanceId: "claude_b",
+      home: "shared",
+      outcome: "leaves",
+    },
   ])(
-    "[#63133] a steer sent on $target moves the foreground subagent to the background",
-    ({ instanceId }) =>
+    "[#63133] a steer sent on $target $outcome the foreground subagent",
+    ({ instanceId, home, outcome }) =>
       Effect.gen(function* () {
         const toolUseId = "toolu-foreground-subagent";
         const threadId = ThreadId.make("thread:steer-foreground-subagent");
@@ -243,6 +251,14 @@ describe("Claude Agent SDK replay fixtures", () => {
             Stream.runDrain,
           );
           yield* send("follow-up", instanceId);
+          if (outcome === "leaves") {
+            const outbox = yield* EffectOutbox.EffectOutboxV2;
+            assert.deepEqual(
+              yield* outbox.listByCommandId(CommandId.make("command:follow-up")),
+              [],
+            );
+            return;
+          }
 
           const move = yield* Deferred.await(moved).pipe(
             Effect.timeoutOption("3 seconds"),
@@ -253,7 +269,10 @@ describe("Claude Agent SDK replay fixtures", () => {
           Effect.provide(
             ProviderReplayHarness.layerWithRegistry(
               { name: "steer-foreground-subagent" },
-              ProviderAdapterRegistry.layerFromAdapters(adapters),
+              ProviderAdapterRegistry.layerFromAdapters(adapters, {
+                continuationKeys:
+                  home === "shared" ? { claudeAgent: "claude:home", claude_b: "claude:home" } : {},
+              }),
               {
                 settings: {
                   providerInstances: {

@@ -1011,6 +1011,16 @@ export interface ProviderAdapterSessionRuntime {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly title: string;
   }) => Effect.Effect<void, ProviderAdapterError>;
+  /**
+   * A message that cannot join this turn waits for it to end: moves the turn's foreground
+   * subagents, and any it still starts, to the background so they do not hold the message up.
+   */
+  readonly backgroundSubagents?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerTurnId: ProviderTurnId;
+    /** A person sent the message from a client, so running subagents move at once. */
+    readonly direct: boolean;
+  }) => Effect.Effect<void, ProviderAdapterError>;
   readonly stopTask?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly taskId: string;

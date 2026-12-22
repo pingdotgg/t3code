@@ -9232,6 +9232,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )).turns;
         if (providerSwitchWaitsForTurn(turns)) {
           dispatchMode = { type: "queue_after_active" };
+          const switchPlan = yield* providerSwitchService
+            .plan({
+              projection: {
+                ...projection,
+                thread: { ...projection.thread, modelSelection: target.modelSelection },
+              },
+              targetModelSelection: command.modelSelection,
+            })
+            .pipe(Effect.option);
+          // A switch that resumes the native conversation is held while the old session runs
+          // background work, so there a moved subagent would block the message for longer. The
+          // plan can tell the two apart only once the running turn has a session.
+          if (
+            providerTurnCapabilities(projection, target) !== undefined &&
+            Option.isSome(switchPlan) &&
+            switchPlan.value.transition.type === "create_with_handoff"
+          ) {
+            yield* Ref.update(effects, (existing) => [
+              ...existing,
+              {
+                id: `effect:${command.commandId}:provider-turn.background-subagents:${target.id}`,
+                commandId: command.commandId,
+                threadId: command.threadId,
+                request: {
+                  type: "provider-turn.background-subagents",
+                  runId: target.id,
+                  direct:
+                    command.scheduledTaskId === undefined &&
+                    command.createdBy === "user" &&
+                    (command.creationSource === "web" || command.creationSource === "mobile"),
+                },
+              } satisfies PendingOrchestrationEffectV2,
+            ]);
+          }
         }
       }
     }

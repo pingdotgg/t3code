@@ -6154,6 +6154,8 @@ interface ActiveClaudeTurnContext {
   // Claude may settle a turn with a result that echoes only a steer's uuid.
   readonly steerUuids: Set<string>;
   readonly steerBackgroundMoves: Map<string, Deferred.Deferred<void>>;
+  // A message queued behind this turn, which Claude never sees, still wants its subagents moved.
+  queuedMessage: { readonly direct: boolean } | undefined;
   // Top-level tool uses without a result yet, in arrival order, keyed to their assistant message id.
   readonly unresolvedToolUseBatches: Map<string, string>;
   // A completed result whose turn stays open while Claude still holds a steer; it settles the
@@ -11390,15 +11392,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           context: ActiveClaudeTurnContext,
           live: ClaudeLiveQueryContext,
         ) {
-          if (context.pendingSteers.size === 0) return;
-          const direct = Array.from(context.pendingSteers.values()).some((steer) => steer.direct);
+          if (context.pendingSteers.size === 0 && context.queuedMessage === undefined) return;
+          const steerDirect = Array.from(context.pendingSteers.values()).some(
+            (steer) => steer.direct,
+          );
           const schedule = Effect.fnUntraced(function* (
             toolUseId: string,
             startedAt: DateTime.Utc,
+            direct: boolean,
+            isWanted: () => boolean,
             isForeground: () => boolean,
             onMoved: Effect.Effect<void>,
           ) {
-            if (!isForeground()) return;
+            if (!isWanted() || !isForeground()) return;
             // A later tool in the same message can still be streaming. Recheck at message_stop.
             const batch = context.unresolvedToolUseBatches.get(toolUseId);
             const streaming = context.reasoning.messageId;
@@ -11416,7 +11422,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               (yield* Clock.currentTimeMillis);
             const move = Effect.gen(function* () {
               if (
-                context.pendingSteers.size === 0 ||
+                !isWanted() ||
                 context.steersClosed ||
                 live.stopping ||
                 (yield* Ref.get(activeTurn)) !== context ||
@@ -11467,6 +11473,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* schedule(
               toolUseId,
               call.startedAt,
+              steerDirect,
+              () => context.pendingSteers.size > 0,
               () => {
                 const current = context.toolCalls.get(toolUseId);
                 return current !== undefined && !current.backgrounded;
@@ -11492,6 +11500,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* schedule(
               toolUseId,
               subagent.task.startedAt,
+              steerDirect || context.queuedMessage?.direct === true,
+              () => context.pendingSteers.size > 0 || context.queuedMessage !== undefined,
               () => {
                 const current = Ref.getUnsafe(sessionSubagentsByTaskId).get(taskId);
                 return (
@@ -14341,7 +14351,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           if (
-            context.pendingSteers.size > 0 &&
+            (context.pendingSteers.size > 0 || context.queuedMessage !== undefined) &&
             (toolUses.length > 0 ||
               (message.type === "system" && message.subtype === "task_started"))
           ) {
@@ -16794,6 +16804,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               pendingSteers: new Map(),
               steerUuids: new Set(),
               steerBackgroundMoves: new Map(),
+              queuedMessage: undefined,
               unresolvedToolUseBatches: new Map(),
               heldResult: undefined,
               executedModel: undefined,
@@ -18317,6 +18328,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             if (live === undefined) return;
             yield* applySessionTitle(live.query, live.nativeThreadId, title);
+          }),
+          backgroundSubagents: Effect.fn("ClaudeAdapter.backgroundSubagents")(function* ({
+            providerThread,
+            providerTurnId,
+            direct,
+          }) {
+            const live = Option.getOrUndefined(
+              yield* liveQueryForThread(providerThread).pipe(Effect.option),
+            );
+            const context = yield* Ref.get(activeTurn);
+            if (live === undefined || context?.providerTurnId !== providerTurnId) return;
+            context.queuedMessage = { direct: direct || context.queuedMessage?.direct === true };
+            yield* scheduleSteerBackgroundMoves(context, live);
           }),
           mcpSignIn: {
             start: Effect.fn("ClaudeAdapter.mcpSignIn.start")(function* ({
