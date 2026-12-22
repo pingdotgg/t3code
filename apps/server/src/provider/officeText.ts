@@ -13,73 +13,124 @@ const XLSX_LIMITS = {
   maxCells: 200_000,
   maxBytes: MAX_OUTPUT_BYTES,
 };
-// Libraries that do not calculate, such as openpyxl, save a formula with an empty <v>. The engine
-// reads that as an empty cell, or as FALSE or "" in a boolean or error cell, and reports nothing.
-const EMPTY_VALUE = /<(?:\w+:)?v(?:\s[^<>]*)?(?:\/>|>\s*<\/)/u;
-const EMPTY_VALUE_OVERLAP = 1024;
 // An empty <v> in these is a saved empty string.
 const TEXT_TYPES = new Set(["str", "s", "inlineStr"]);
+const NAME_END = new Set([..." \t\r\n/>"].map((char) => char.charCodeAt(0)));
+const LESS = "<".charCodeAt(0);
+const GREATER = ">".charCodeAt(0);
+const SLASH = "/".charCodeAt(0);
+const VALUE = "v".charCodeAt(0);
+const tagName = (tag: string) => /^(\/?)(?:[^\s/:]+:)?([^\s/]+)/u.exec(tag) ?? [];
 
-interface EmptyResults {
-  found: boolean;
-  /** `part!A1` of the cells whose type makes the engine invent a value. */
-  readonly typed: Set<string>;
-}
-
-function collectEmptyResults(xml: Buffer, part: string, results: EmptyResults) {
-  let cell: { tag: string; formula: boolean; empty: boolean } | undefined;
+/** What follows a formula in its cell: a saved value, an empty <v>, or no <v>. */
+function formulaResult(xml: Buffer, from: number) {
+  let result: "saved" | "empty" | "absent" = "absent";
   let value = -1;
-  let open = xml.indexOf("<");
-  while (open !== -1) {
-    const comment = xml.toString("latin1", open, open + 4) === "<!--";
-    const close = xml.indexOf(comment ? "-->" : ">", open);
-    if (close === -1) return;
-    const tag = comment ? "" : xml.toString("latin1", open + 1, close);
-    const [, slash, name] = /^(\/?)(?:[^\s/:]+:)?([^\s/]+)/u.exec(tag) ?? [];
-    if (name === "c" && !slash) {
-      cell = tag.endsWith("/") ? undefined : { tag, formula: false, empty: false };
-    } else if (name === "c") {
-      const type = /\st\s*=\s*["']([^"']*)/u.exec(cell?.tag ?? "")?.[1];
-      if (cell?.formula && cell.empty && !TEXT_TYPES.has(type ?? "")) {
-        results.found = true;
-        const ref = /\sr\s*=\s*["']([^"']*)/u.exec(cell.tag)?.[1];
-        if (type && ref) results.typed.add(`${part}!${ref}`);
-      }
-      cell = undefined;
-    } else if (cell && name === "f") {
-      cell.formula = true;
-    } else if (cell && name === "v") {
-      if (tag.endsWith("/")) cell.empty = true;
-      else if (slash) cell.empty = xml.toString("latin1", value, open).trim() === "";
-      else value = close + 1;
+  for (let open = xml.indexOf("<", from); open !== -1;) {
+    const close = xml.indexOf(">", open);
+    if (close === -1) break;
+    const tag = xml.toString("latin1", open + 1, close);
+    const [, slash, name] = tagName(tag);
+    if (name === "c" && slash) return result;
+    // Not a cell this can read. Stopping here also keeps the scan linear in the part's size.
+    if (name === "c" || name === "f" || name === "row") break;
+    if (name === "v") {
+      if (tag.endsWith("/")) result = "empty";
+      else if (!slash) value = close + 1;
+      else if (value === -1) break;
+      else result = xml.toString("latin1", value, open).trim() ? "saved" : "empty";
     }
     open = xml.indexOf("<", close);
   }
+  return "saved";
 }
 
-/** The typed cells among the formulas saved with an empty <v>, or undefined when there is none. */
-async function emptyFormulaResults(bytes: Uint8Array) {
+/** The index after the formula element whose start tag holds `at`, or -1 when it is not one. */
+function formulaEnd(xml: Buffer, at: number) {
+  // Neither a tag nor a formula's text holds a "<", so no search here goes past the next tag.
+  const next = xml.indexOf("<", at + 1);
+  const startEnd = xml.subarray(at, next === -1 ? xml.length : next).indexOf(">");
+  if (startEnd === -1) return -1;
+  if (xml[at + startEnd - 1] === SLASH) return at + startEnd + 1;
+  if (next === -1 || xml[next + 1] !== SLASH) return -1;
+  const close = xml.subarray(next, next + 64).indexOf(">");
+  return close === -1 ? -1 : next + close + 1;
+}
+
+/**
+ * Whether a formula in this part was saved without a result. Adds `part!A1` for the typed cells
+ * among them, where the engine reads the empty <v> as FALSE or "" and cannot tell it from a result.
+ */
+function scanFormulas(xml: Buffer, part: string, typed: Set<string>) {
+  let found = false;
+  // Only formulas are looked at, so a sheet of plain values costs two searches of its bytes.
+  for (const needle of ["<f", ":f"]) {
+    let comment = xml.indexOf("<!--");
+    for (let at = xml.indexOf(needle); at !== -1; at = xml.indexOf(needle, at + 2)) {
+      if (!NAME_END.has(xml[at + 2] ?? 0)) continue;
+      let commented = false;
+      while (!commented && comment !== -1 && comment < at) {
+        const end = xml.indexOf("-->", comment);
+        if (end === -1) return found;
+        comment = xml.indexOf("<!--", end);
+        if (at < end) {
+          at = end;
+          commented = true;
+        }
+      }
+      if (commented) continue;
+      const prefix = xml.subarray(Math.max(0, at - 64), at);
+      const open = needle === "<f" ? at : at - prefix.length + prefix.lastIndexOf("<");
+      if (open !== at && !/^<[\w.-]+$/u.test(xml.toString("latin1", open, at))) continue;
+      const after = formulaEnd(xml, at);
+      if (after === -1) continue;
+      // A cell saved by a spreadsheet app: <v> with a value right after the formula.
+      const first = xml[after + 3] ?? LESS;
+      if (
+        xml[after] === LESS &&
+        xml[after + 1] === VALUE &&
+        xml[after + 2] === GREATER &&
+        first !== LESS &&
+        first > 32
+      ) {
+        continue;
+      }
+      const result = formulaResult(xml, after);
+      if (result === "saved") continue;
+      const before = xml.subarray(Math.max(0, open - 256), open);
+      const cell = before.toString("latin1", before.lastIndexOf("<") + 1);
+      if (tagName(cell)[2]?.replace(/>$/u, "") !== "c") continue;
+      const type = /\st\s*=\s*["']([^"']*)/u.exec(cell)?.[1];
+      if (result === "empty" && TEXT_TYPES.has(type ?? "")) continue;
+      found = true;
+      const ref = /\sr\s*=\s*["']([^"']*)/u.exec(cell)?.[1];
+      if (result === "empty" && type && ref) typed.add(`${part}!${ref}`);
+    }
+  }
+  return found;
+}
+
+/**
+ * The typed cells among the formulas saved without a result, or undefined when every formula has
+ * one. Libraries that do not calculate, such as openpyxl, save a formula with an empty <v>, which
+ * the engine does not report.
+ */
+async function formulasWithoutResult(bytes: Uint8Array) {
   const zip = await Yauzl.fromBufferPromise(
     Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length),
   );
-  const results: EmptyResults = { found: false, typed: new Set() };
+  const typed = new Set<string>();
+  let found = false;
   for await (const entry of zip.eachEntry()) {
     if (!entry.fileName.toLowerCase().endsWith(".xml")) continue;
-    let tail = "";
-    let hit = false;
+    const xml = Buffer.allocUnsafe(entry.uncompressedSize);
+    let length = 0;
     for await (const chunk of await zip.openReadStreamPromise(entry)) {
-      const text = tail + (chunk as Buffer).toString("latin1");
-      hit = EMPTY_VALUE.test(text);
-      if (hit) break;
-      tail = text.slice(-EMPTY_VALUE_OVERLAP);
+      length += (chunk as Buffer).copy(xml, length);
     }
-    // Reading cell by cell is slow, and a workbook saved by a spreadsheet app never gets here.
-    if (hit) {
-      const xml = Buffer.concat(await Array.fromAsync(await zip.openReadStreamPromise(entry)));
-      collectEmptyResults(xml, entry.fileName, results);
-    }
+    if (scanFormulas(xml.subarray(0, length), entry.fileName, typed)) found = true;
   }
-  return results.found ? results.typed : undefined;
+  return found ? typed : undefined;
 }
 
 const engines = {
@@ -96,15 +147,10 @@ const engines = {
   ".xlsx": async (bytes: Uint8Array) => {
     const { exportXlsxMarkdown, exportXlsxStructured, renderXlsxMarkdown } =
       await import("@betteroffice/xlsx");
-    const exported = await exportXlsxMarkdown(bytes, {}, XLSX_LIMITS);
-    // The export is as costly again in structured form, so only workbooks that can need it pay.
-    const codes = new Set(exported.diagnostics.map(({ code }) => code));
-    const emptyResults = codes.has("formula-cache-unverified")
-      ? await emptyFormulaResults(bytes)
-      : undefined;
-    if (!emptyResults && !codes.has("formula-result-missing")) return exported;
+    // A workbook is read once: parsing a large one twice can pass the parser's time limit.
+    const withoutResult = await formulasWithoutResult(bytes);
+    if (!withoutResult) return exportXlsxMarkdown(bytes, {}, XLSX_LIMITS);
     const workbook = await exportXlsxStructured(bytes);
-    let changed = false;
     for (const { cells, source } of workbook.sheets) {
       for (const cell of cells) {
         // A formula never calculates to an empty cell, so an empty one was saved without a result.
@@ -112,14 +158,13 @@ const engines = {
           cell.formula &&
           (cell.value.kind === "empty" ||
             cell.formulaResult === "missing" ||
-            (cell.anchor.kind === "cell" && emptyResults?.has(`${source?.part}!${cell.anchor.a1}`)))
+            (cell.anchor.kind === "cell" && withoutResult.has(`${source?.part}!${cell.anchor.a1}`)))
         ) {
           cell.displayText = `=${cell.formula}`;
-          changed = true;
         }
       }
     }
-    return changed ? renderXlsxMarkdown(workbook, XLSX_LIMITS) : exported;
+    return renderXlsxMarkdown(workbook, XLSX_LIMITS);
   },
   ".pptx": async (bytes: Uint8Array) => {
     const { exportPptxMarkdown } = await import("@betteroffice/pptx");
