@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
+import { quoteSlashCommands } from "@t3tools/shared/slashCommandQuoting";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -16,9 +17,6 @@ import {
 
 // A first word with a second slash is a path, not a command.
 const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
-// agy runs a known command found anywhere in the prompt, so a word joiner keeps quoted ones inert.
-const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu;
-const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
 
 /** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
 export const isSlashCommandMessage = (message: {

@@ -685,7 +685,16 @@ describe("AntigravityAdapter compaction", () => {
                   );
                   return agyStartResult();
                 }),
-                onPrompt: () => Effect.succeed(END_TURN),
+                onPrompt: ({ prompt }, _options, ctrl) =>
+                  ctrl
+                    .emitText(
+                      prompt.some(
+                        (block) => block.type === "text" && block.text.startsWith("/goal"),
+                      )
+                        ? "1"
+                        : "1 2 3\n\n<!-- GOAL_COMPLETE -->",
+                    )
+                    .pipe(Effect.as(END_TURN)),
               });
               capturedController = fake.controller;
               const rt = fake.attach(input);
@@ -733,12 +742,14 @@ describe("AntigravityAdapter compaction", () => {
           compact ? [[{ type: "text", text: "/compact" }]] : [],
         );
 
+        const goal = { objective: "Count to 3", status: "active" };
         yield* thread.turn("/goal Count to 3");
+        yield* thread.turn("Continue");
         assert.deepEqual(
           harness
             .eventsOf("provider_thread.updated")
             .flatMap((e) => (e.providerThread.goal !== undefined ? [e.providerThread.goal] : [])),
-          nativeGoals ? [{ objective: "Count to 3", status: "active" }, null] : [],
+          nativeGoals ? [goal, goal, goal, null] : [],
         );
       }).pipe(Effect.provide(layerSession)),
   );

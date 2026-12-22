@@ -8,6 +8,8 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { quoteSlashCommands } from "./slashCommandQuoting.ts";
+
 const CITATION_PROTOCOL = "t3-citation:";
 const CITATION_HREF_PREFIX = `${CITATION_PROTOCOL}//v1/`;
 // Percent encoding needs up to nine characters per UTF-16 code unit; 1k covers keys and offsets.
@@ -158,7 +160,15 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
     if (!id) {
       id = `assistant-quote-${citations.length + 1}`;
       idsBySource.set(match.source, id);
-      citations.push({ id, citation: match.citation });
+      citations.push({
+        id,
+        citation: {
+          ...match.citation,
+          text: quoteSlashCommands(match.citation.text),
+          prefix: quoteSlashCommands(match.citation.prefix),
+          suffix: quoteSlashCommands(match.citation.suffix),
+        },
+      });
     }
     text += `${prompt.slice(cursor, match.start)}[${id}]`;
     cursor = match.end;

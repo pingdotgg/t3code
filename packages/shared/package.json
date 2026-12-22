@@ -406,6 +406,10 @@
       "types": "./src/assistantCitations.ts",
       "import": "./src/assistantCitations.ts"
     },
+    "./slashCommandQuoting": {
+      "types": "./src/slashCommandQuoting.ts",
+      "import": "./src/slashCommandQuoting.ts"
+    },
     "./promptLinks": {
       "types": "./src/promptLinks.ts",
       "import": "./src/promptLinks.ts"

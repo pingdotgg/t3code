@@ -404,6 +404,9 @@ export function makeAntigravityAcpAdapterFlavor(
     runtimeHarness: "Antigravity",
     capabilities: AntigravityProviderCapabilities,
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
+    // agy keeps a goal across prompts, Stop and session/resume until a reply carries a marker.
+    replyEndsNativeGoal: (reply) =>
+      reply.includes("<!-- GOAL_COMPLETE -->") || reply.includes("<!-- GOAL_CANCELLED -->"),
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
     // Antigravity freezes its toolbox per turn, so optional T3 tools run through `tool_call`.
