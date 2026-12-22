@@ -40,6 +40,7 @@
     "./speech-model-search": "./src/speechModelSearch.ts",
     "./upload-progress": "./src/uploadProgress.ts",
     "./image-attachment-size": "./src/imageAttachmentSize.ts",
+    "./diff-file-order": "./src/diffFileOrder.ts",
     "./handoff": "./src/handoff.ts",
     "./device/stream": "./src/device/stream.ts",
     "./device/hub-access": "./src/device/hubAccess.ts",
