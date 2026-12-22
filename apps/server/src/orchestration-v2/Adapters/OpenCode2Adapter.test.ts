@@ -2501,6 +2501,29 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("ends requests a background child left open before its thread reopened", () =>
+    // The replay fails on teardown unless both of the child's requests were ended.
+    openResumed([
+      ...req(
+        "GET /api/session",
+        { parentID: SESSION, body: undefined },
+        { data: [sessionInfo({ id: CHILD, parentID: SESSION })], cursor: {} },
+      ),
+      ...req("session.active", undefined, { data: { [CHILD]: { type: "running" } } }),
+      ...openRequests(
+        [{ ...shellAsk, sessionID: CHILD }],
+        [{ ...colorForm, sessionID: CHILD }],
+        CHILD,
+      ),
+      ...permReply(shellAsk.id, CHILD, "reject"),
+      ...req("session.form.cancel", {
+        sessionID: CHILD,
+        formID: colorForm.id,
+        message: "<string>",
+      }),
+    ]),
+  );
+
   it.effect.each(["completed-gap", "streaming-delta"] as const)(
     "resumes %s text across reconnect",
     (mode) =>
