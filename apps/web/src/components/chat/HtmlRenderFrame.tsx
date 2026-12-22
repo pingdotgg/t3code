@@ -4,6 +4,7 @@ import {
   HTML_RENDER_FULLSCREEN_PARAM,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderHeightFollower,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
@@ -24,11 +25,16 @@ const MIN_URL_LIFE_MS = 5 * 60_000;
 const MAX_MEASURED_CONTENT_HEIGHTS = 200;
 
 // The height each render's page last reported, so a remounted frame opens at it before its page loads.
-const measuredContentHeights = new Map<string, number>();
+const measuredContentHeights = new Map<string, MeasuredContentHeight>();
 
-function rememberContentHeight(attachmentId: string, height: number) {
+interface MeasuredContentHeight {
+  readonly height: number;
+  readonly followHeight: ReturnType<typeof htmlRenderHeightFollower>;
+}
+
+function rememberContentHeight(attachmentId: string, measured: MeasuredContentHeight) {
   measuredContentHeights.delete(attachmentId);
-  measuredContentHeights.set(attachmentId, height);
+  measuredContentHeights.set(attachmentId, measured);
   if (measuredContentHeights.size > MAX_MEASURED_CONTENT_HEIGHTS) {
     const oldest = measuredContentHeights.keys().next().value;
     if (oldest !== undefined) measuredContentHeights.delete(oldest);
@@ -51,8 +57,11 @@ export function HtmlRenderFrame(props: {
     });
   };
   // Client fonts can exceed the server-measured height and cause nested scrolling.
-  const [contentHeight, setContentHeight] = useState(() =>
-    measuredContentHeights.get(attachmentId),
+  const [contentHeight, setContentHeight] = useState(
+    () => measuredContentHeights.get(attachmentId)?.height,
+  );
+  const [followHeight] = useState(
+    () => measuredContentHeights.get(attachmentId)?.followHeight ?? htmlRenderHeightFollower(),
   );
   const height = htmlRenderFrameHeight(props.htmlRender, width, contentHeight);
   const fileName = htmlRenderFileName(title);
@@ -94,8 +103,9 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
+            followHeight={followHeight}
             onContentHeight={(height) => {
-              rememberContentHeight(attachmentId, height);
+              rememberContentHeight(attachmentId, { height, followHeight });
               setContentHeight(height);
             }}
             onFullscreenChange={onFullscreenChange}

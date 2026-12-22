@@ -353,6 +353,8 @@ export function HtmlRenderDocument(props: {
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (height: number) => void;
+  /** Pass the same follower to a remounted page, so one that chases its frame stays paused. */
+  readonly followHeight?: ReturnType<typeof htmlRenderHeightFollower> | undefined;
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
@@ -368,7 +370,7 @@ export function HtmlRenderDocument(props: {
   );
   const [loaded, setLoaded] = useState(false);
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
-  const [followHeight] = useState(htmlRenderHeightFollower);
+  const [followHeight] = useState(() => props.followHeight ?? htmlRenderHeightFollower());
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };

@@ -310,27 +310,41 @@ export function readHtmlRenderContentHeight(data: unknown): number | undefined {
 }
 
 /**
- * A page that sizes itself from its frame's height can chase the frame forever and shake the
- * thread. Once reported heights change direction several times within a second, the frame holds
- * the taller of the last two for the rest of the page's life.
+ * A page that sizes itself from its frame can chase it forever. Repeated flips hold the frame for good.
+ * Steady growth may be real (an accordion), so it only pauses: a chasing page then goes quiet, and
+ * one that passes its last report is followed again.
  */
 export function htmlRenderHeightFollower() {
   let previous: number | undefined;
   let direction = 0;
   let flips: number[] = [];
   let held: number | undefined;
+  let growths: number[] = [];
+  let paused: { readonly frame: number; readonly page: number } | undefined;
   return (reported: number, now: number): number => {
     if (held !== undefined) return held;
     // Flips count as the frame shows them, so a page past the fit cap is never held.
     const height = fitHtmlRenderHeight(reported);
+    if (paused !== undefined && height >= paused.frame && height <= paused.page) {
+      return paused.frame;
+    }
+    paused = undefined;
     const next = previous === undefined ? 0 : Math.sign(height - previous);
     if (next !== 0 && next === -direction) {
       flips = [...flips.filter((at) => now - at < 1000), now];
       if (flips.length >= 4) held = Math.max(height, previous ?? height);
     }
+    if (next < 0) growths = [];
+    if (next > 0) {
+      growths = [...growths.filter((at) => now - at < 1000), now];
+      if (growths.length >= 20) {
+        paused = { frame: previous ?? height, page: height };
+        growths = [];
+      }
+    }
     if (next !== 0) direction = next;
     previous = height;
-    return held ?? height;
+    return held ?? paused?.frame ?? height;
   };
 }
 
