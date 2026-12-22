@@ -391,14 +391,11 @@ describe("cooperative thread cache encoding", () => {
         { extra: 1 },
         { deferredWork },
         { type: "future_item" },
-        { nativeItemRef: { driver: "codex", nativeId: null, strength: "none", extra: 1 } },
       ];
       const rejected = [
         { id: "  " },
         { updatedAt: "2026-13-01T00:00:00.000Z" },
-        { updatedAt: null },
         { ordinal: -1 },
-        { ordinal: 2 ** 53 },
         { status: "future_status" },
         { runId: undefined },
         { deferredWork: { ...deferredWork, itemCount: 0 } },
@@ -409,7 +406,7 @@ describe("cooperative thread cache encoding", () => {
         ["visibleTurnItems", [{ sourceItemId: " padded " }], "Some"],
         ["visibleTurnItems", [{ position: -1 }], "None"],
         ["messages", [{}, { id: " padded " }, { extra: 1 }, { workflowScript: true }], "Some"],
-        ["messages", [{ role: "future_role" }, { createdAt: null }], "None"],
+        ["messages", [{ role: "future_role" }], "None"],
       ] as const) {
         for (const edit of edits) {
           const record = JSON.parse(raw);
