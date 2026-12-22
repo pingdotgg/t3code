@@ -2,27 +2,35 @@ import {
   ProviderDriverKind,
   UsageLimitSourceError,
   type ProviderConsumeResetCreditResult,
+  type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
   type UsageLimitSourceConfig,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
-
 import {
-  GROK_USAGE_URL,
-  GrokUsageResponse,
-  grokUsageResponseToLimits,
-} from "@t3tools/provider-grok/server";
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
+
+import { transportErrorCode, UNTRUSTED_CERTIFICATE_CODES } from "../httpClientErrors.ts";
 import { codexPlanLabel } from "../provider/CodexProvider.ts";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
 import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
-import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import {
+  clampPercent,
+  makeUnavailableUsageLimits,
+  makeUsageLimits,
+} from "@t3tools/provider-core/server/usageLimits";
 
 /** A hub with its management key already read from wherever the setting keeps it. */
 export interface CliproxyHub {
@@ -49,9 +57,11 @@ const AuthFileModels = Schema.Struct({
   models: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
 const ApiResponse = Schema.Struct({ status_code: Schema.Number, body: Schema.String });
+const isResetDelay = Schema.is(Schema.Int.check(Schema.isGreaterThan(0)));
 const CodexWindow = Schema.Struct({
   used_percent: Schema.Number,
   reset_at: Schema.optional(Schema.NullOr(Schema.Number)),
+  reset_after_seconds: Schema.optional(Schema.Unknown),
   limit_window_seconds: Schema.optional(Schema.Number),
 });
 const CodexUsage = Schema.Struct({
@@ -118,26 +128,72 @@ const decodeApiResponse = Schema.decodeUnknownEffect(ApiResponse);
 const decodeCreditList = Schema.decodeUnknownEffect(Schema.fromJsonString(CreditList));
 const decodeClaudeUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeUsage));
 const decodeCodexUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(CodexUsage));
+const GROK_USAGE_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
+const GrokUsageResponse = Schema.Struct({
+  config: Schema.optional(
+    Schema.Struct({
+      creditUsagePercent: Schema.optional(Schema.Number),
+      currentPeriod: Schema.optional(
+        Schema.Struct({
+          type: Schema.optional(Schema.String),
+          start: Schema.optional(Schema.Unknown),
+          end: Schema.optional(Schema.String),
+        }),
+      ),
+    }),
+  ),
+});
+
+function parsePeriodBoundary(value: string | undefined) {
+  if (
+    !value ||
+    value !== value.trim() ||
+    !/^(?:\d{4}|[+-]\d{6})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?|24:00(?::00(?:\.0+)?)?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(
+      value,
+    )
+  ) {
+    return Number.NaN;
+  }
+  // Date parsing can normalize impossible calendar dates instead of rejecting them.
+  const datePart = value.slice(0, value.indexOf("T"));
+  const date = DateTime.make(`${datePart}T00:00:00.000Z`);
+  if (Option.isNone(date)) return Number.NaN;
+  const parts = DateTime.toPartsUtc(date.value);
+  if (parts.month !== Number(datePart.slice(-5, -3)) || parts.day !== Number(datePart.slice(-2))) {
+    return Number.NaN;
+  }
+  return Date.parse(value);
+}
+
+function grokUsageResponseToLimits(response: typeof GrokUsageResponse.Type, checkedAt: string) {
+  const period = response.config?.currentPeriod;
+  const periodType = period?.type?.replace(/^USAGE_PERIOD_TYPE_/, "");
+  const kind = periodType === "WEEKLY" ? "weekly" : periodType === "MONTHLY" ? "monthly" : "other";
+  const start = typeof period?.start === "string" ? parsePeriodBoundary(period.start) : NaN;
+  const end = parsePeriodBoundary(period?.end);
+  const windowDurationMins = Math.round((end - start) / 60_000);
+  let usedPercent = response.config?.creditUsagePercent;
+  if (usedPercent === undefined && (kind === "weekly" || kind === "monthly") && start < end) {
+    // Grok omits a zero percentage while retaining the complete subscription period.
+    usedPercent = 0;
+  }
+  if (usedPercent === undefined || !Number.isFinite(usedPercent)) {
+    return makeUsageLimits({ checkedAt, windows: [] });
+  }
+  const reset = period?.end ? DateTime.make(period.end) : Option.none();
+  const window: ServerProviderUsageWindow = {
+    id: "subscription",
+    kind,
+    label: kind === "weekly" ? "Weekly" : kind === "monthly" ? "Monthly" : "Subscription",
+    usedPercent: clampPercent(usedPercent),
+    ...(Option.isSome(reset) ? { resetsAt: DateTime.formatIso(reset.value) } : {}),
+    ...(windowDurationMins > 0 ? { windowDurationMins } : {}),
+  };
+  return makeUsageLimits({ checkedAt, windows: [window] });
+}
+
 const decodeGrokUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(GrokUsageResponse));
 const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
-
-// Extra CAs can fix untrusted chains; expiry/hostname failures report codes only.
-const UNTRUSTED_CERTIFICATE_CODES = new Set([
-  "DEPTH_ZERO_SELF_SIGNED_CERT",
-  "SELF_SIGNED_CERT_IN_CHAIN",
-  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
-  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-]);
-
-// fetch wraps Node error codes in generic TypeErrors.
-const nodeErrorCode = (cause: unknown) => {
-  for (let error = cause, depth = 0; error instanceof Error && depth < 3; depth += 1) {
-    const code = (error as { readonly code?: unknown }).code;
-    if (typeof code === "string" && /^[A-Z0-9_]{1,64}$/.test(code)) return code;
-    error = error.cause;
-  }
-  return undefined;
-};
 
 // Hub responses can contain credentials; expose only failure kind, HTTP status or Node code.
 const describeManagementFailure = (error: unknown) => {
@@ -147,7 +203,7 @@ const describeManagementFailure = (error: unknown) => {
     if (reason._tag === "StatusCodeError") {
       return `The hub answered with HTTP ${reason.response.status}.`;
     }
-    const code = reason._tag === "TransportError" ? nodeErrorCode(reason.cause) : undefined;
+    const code = transportErrorCode(error);
     if (code !== undefined && UNTRUSTED_CERTIFICATE_CODES.has(code)) {
       return `The hub's TLS certificate is not trusted (${code}). If it comes from a private CA, add that CA to NODE_EXTRA_CA_CERTS.`;
     }
@@ -236,9 +292,12 @@ const CODEX_HUB: HubProvider = {
       : {}),
   }),
   read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
-    const [usage, available] = yield* Effect.all(
+    const [[usage, receivedAtMs], available] = yield* Effect.all(
       [
-        call(`${CODEX_BASE}/usage`).pipe(Effect.flatMap(decodeCodexUsage)),
+        call(`${CODEX_BASE}/usage`).pipe(
+          Effect.flatMap(decodeCodexUsage),
+          Effect.zip(Clock.currentTimeMillis),
+        ),
         credits(call).pipe(
           Effect.timeoutOption(OPTIONAL_HUB_CALL_TIMEOUT),
           Effect.map(Option.getOrUndefined),
@@ -251,7 +310,11 @@ const CODEX_HUB: HubProvider = {
       window
         ? {
             usedPercent: window.used_percent,
-            resetsAt: window.reset_at ?? null,
+            resetsAt:
+              window.reset_at ??
+              (isResetDelay(window.reset_after_seconds)
+                ? receivedAtMs / 1000 + window.reset_after_seconds
+                : null),
             ...(window.limit_window_seconds === undefined
               ? {}
               : { windowDurationMins: window.limit_window_seconds / 60 }),
@@ -341,7 +404,8 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
   [
     "xai",
     {
-      driver: ProviderDriverKind.make("grok"),
+      // Grok Build logins report as the cursor driver; the legacy grok driver is retired.
+      driver: ProviderDriverKind.make("cursor"),
       header: () => ({
         Authorization: "Bearer $TOKEN$",
         "x-xai-token-auth": "xai-grok-cli",
@@ -385,6 +449,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       .pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap((response) => response.json),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.timeout("15 seconds"),
         Effect.mapError(
           (error) => new UsageLimitSourceError({ detail: describeManagementFailure(error) }),

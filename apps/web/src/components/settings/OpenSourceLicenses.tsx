@@ -1,4 +1,8 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  MarkedText,
+  translatableMessage,
+  thrownErrorMessage,
+} from "@t3tools/client-runtime/errors";
 import { ChevronRightIcon, ExternalLinkIcon, SearchIcon } from "lucide-react";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
@@ -7,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { Atom } from "effect/reactivity";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useState } from "react";
 
 import {
@@ -18,7 +22,6 @@ import {
   type ThirdPartyLicenseEntry,
 } from "@t3tools/shared/thirdPartyLicenses";
 
-import { m } from "../../i18n/messages";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -27,22 +30,21 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 class LicenseManifestLoadError extends Schema.TaggedError<LicenseManifestLoadError>()(
   "LicenseManifestLoadError",
-  { message: Schema.String },
+  { message: Schema.String, i18nMessage: Schema.optionalKey(MarkedText) },
 ) {}
 
 // Not keepAlive: a failed load must not stick for the session, so each visit to the page loads
 // the manifest again (a static asset the HTTP cache serves).
 const licenseManifestAtom = Atom.make(
   Effect.gen(function* () {
+    const m = yield* Effect.promise(() => getMessages());
     const response = yield* HttpClient.get(
       `${import.meta.env.BASE_URL.replace(/\/$/, "")}/third-party-licenses.json`,
     );
     if (response.status < 200 || response.status >= 300) {
       return yield* new LicenseManifestLoadError({
         message: m(
-          msg("The license manifest request failed with status {status}.", {
-            status: String(response.status),
-          }),
+          msg`The license manifest request failed with status ${{ status: String(response.status) }}.`,
         ),
       });
     }
@@ -67,7 +69,7 @@ const licenseManifestAtom = Atom.make(
       orElse: () =>
         Effect.fail(
           new LicenseManifestLoadError({
-            message: m(msg("The license manifest took too long to load.")),
+            ...translatableMessage(msg("The license manifest took too long to load.")),
           }),
         ),
     }),
@@ -107,11 +109,11 @@ function LicenseNoticeRow({
           </CollapsibleTrigger>
           {entry.sourceUrl ? (
             <Button
-              aria-label={gt("View project source for {name}", { name: entry.name })}
+              aria-label={gt`View project source for ${{ name: entry.name }}`}
               className="me-3 shrink-0 sm:me-4"
               render={<a href={entry.sourceUrl} rel="noreferrer noopener" target="_blank" />}
               size="icon-micro"
-              title={gt("Project source")}
+              title={gt`Project source`}
               variant="ghost-muted"
             >
               <ExternalLinkIcon aria-hidden className="size-3" />
@@ -143,13 +145,14 @@ function LicenseCount({
   return (
     <p className="whitespace-nowrap text-xs font-normal text-muted-foreground tabular-nums">
       {filteredCount === totalCount
-        ? gt("{count, plural, one {{count} notices} other {{count} notices}}", {
-            count: totalCount,
-          })
-        : gt("{filtered} of {total}", {
-            filtered: String(filteredCount),
-            total: String(totalCount),
-          })}
+        ? gt`${plural(
+            { count: totalCount },
+            {
+              one: part`${{ count: totalCount }} notices`,
+              other: part`${{ count: totalCount }} notices`,
+            },
+          )}`
+        : gt`${{ filtered: String(filteredCount) }} of ${{ total: String(totalCount) }}`}
     </p>
   );
 }
@@ -177,7 +180,7 @@ function LicenseHeaderAction({
         <SharedTooltipTrigger
           render={
             <Button
-              aria-label={gt("Search open-source licenses")}
+              aria-label={gt`Search open-source licenses`}
               onClick={() => onSearchOpenChange(true)}
               size="icon-micro"
               type="button"
@@ -206,7 +209,7 @@ function LicenseHeaderAction({
           <SearchIcon aria-hidden className="size-3" />
         </InputGroupAddon>
         <InputGroupInput
-          aria-label={gt("Search open-source licenses")}
+          aria-label={gt`Search open-source licenses`}
           autoFocus
           onBlur={() => {
             if (query.length === 0) onSearchOpenChange(false);
@@ -222,7 +225,7 @@ function LicenseHeaderAction({
             onQueryChange("");
             onSearchOpenChange(false);
           }}
-          placeholder={gt("Search licenses")}
+          placeholder={gt`Search licenses`}
           size="sm"
           type="search"
           value={query}
@@ -252,6 +255,7 @@ function LicenseManifestError({ message, onRetry }: { message: string; onRetry: 
 
 export function OpenSourceLicensesPanel() {
   const gt = useGT();
+  const messages = useMessages();
   const result = useAtomValue(licenseManifestAtom);
   const retry = useAtomRefresh(licenseManifestAtom);
   const [query, setQuery] = useState("");
@@ -259,19 +263,19 @@ export function OpenSourceLicensesPanel() {
   const [openEntryKey, setOpenEntryKey] = useState<string | null>(null);
   const manifest = result._tag === "Success" ? result.value : null;
   const entries = manifest?.entries ?? [];
-  const filteredEntries = filterThirdPartyLicenseEntries(entries, query);
+  const filteredEntries = filterThirdPartyLicenseEntries(entries, query, messages);
   const errorMessage =
     result._tag === "Failure" && !result.waiting
       ? Option.match(Cause.findErrorOption(result.cause), {
-          onNone: () => gt("The license manifest could not load."),
-          onSome: (error) => error.message,
+          onNone: () => gt`The license manifest could not load.`,
+          onSome: (error) => thrownErrorMessage(error, messages) ?? error.message,
         })
       : null;
 
   return (
     <SettingsPageContainer>
       <SettingsSection
-        title={gt("Third-party notices")}
+        title={gt`Third-party notices`}
         headerAction={
           manifest ? (
             <LicenseHeaderAction

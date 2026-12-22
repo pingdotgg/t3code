@@ -11,10 +11,9 @@ import {
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import type { IssueAssigneeCandidate } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useMessages, msg, useGT } from "gt-react-native";
+import { useEffectEvent, useEffect, useState } from "react";
 
-import { m } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
@@ -27,6 +26,8 @@ import { issueAssigneePicksFamily } from "./issuePicks";
 import { issueCommandError, useIssueAccess } from "./issuePresentation";
 
 export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const navigation = useNavigation();
   const target = issueTarget(route.params);
@@ -79,18 +80,18 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
         const sent = { ...current, written: assignees };
         setStored(sent);
         void update({ ...target, input: { ...target.input, assignees } }).then((response) => {
-          const failure = issueCommandError(response);
+          const failure = issueCommandError(response, readMessages());
           if (failure === null) return refreshIssueLists(target.environmentId);
           // Picks made after this write was sent are kept.
           setStored((latest) => issuePicksAfterFailedWrite(latest, sent));
-          Dialog.alert(m(msg("Couldn't change assignees")), failure);
+          Dialog.alert(readMessages()(msg("Couldn't change assignees")), failure);
         });
       }),
     [navigation, detail, draft, current, setStored, update, target],
   );
   return (
     <IssueCandidatesSheet
-      title={gt("Assignees")}
+      title={gt`Assignees`}
       noun="people"
       query={query}
       onQueryChange={setQuery}
@@ -105,7 +106,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
       allowed={allowed}
       notice={
         detail && !allowed
-          ? (access?.blocked ?? gt("Changing assignees needs triage access on this tracker."))
+          ? (access?.blocked ?? gt`Changing assignees needs triage access on this tracker.`)
           : null
       }
       pending={(result.isPending && !result.data) || view.pending}

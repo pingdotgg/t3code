@@ -1,4 +1,5 @@
 import type { EnvironmentId, SecretReference, UnifiedSettings } from "@t3tools/contracts";
+import { parseUrl } from "@t3tools/shared/url";
 import { T, useGT, Var } from "gt-react";
 import { useId, useState } from "react";
 
@@ -45,7 +46,7 @@ export function AddUsageLimitSourceDialog({
   const managementKey = typeof keyDraft === "string" ? keyDraft.trim() : keyDraft;
   const trimmedUrl = url.trim();
   const http = kind === "http";
-  const endpoint = URL.parse(trimmedUrl);
+  const endpoint = parseUrl(trimmedUrl);
   const canSave =
     keyValid &&
     (http
@@ -133,7 +134,7 @@ export function AddUsageLimitSourceDialog({
               </Label>
               <SecretSourceInput
                 id="usage-source-key"
-                aria-label={http ? gt("Bearer token (optional)") : gt("Management key")}
+                aria-label={http ? gt`Bearer token (optional)` : gt`Management key`}
                 value={keyDraft}
                 sources={secretSources}
                 environmentId={environmentId}
@@ -148,7 +149,7 @@ export function AddUsageLimitSourceDialog({
               </Label>
               <Input
                 id="usage-source-label"
-                placeholder={gt("Defaults to the hub's host name")}
+                placeholder={gt`Defaults to the hub's host name`}
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
               />

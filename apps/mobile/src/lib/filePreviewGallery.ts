@@ -58,11 +58,14 @@ export function filePreviewGallery(source: FilePreviewSource, group: readonly Fi
 export function filePreviewName(source: FilePreviewItem): string {
   const uriName =
     "uri" in source
-      ? safeDecodeURIComponent(source.uri.split(/[?#]/)[0]?.split("/").pop() ?? "")
+      ? safeDecodeURIComponent(source.uri.split(/[?#]/)[0]?.split("/").at(-1) ?? "")
+          .split("/")
+          .at(-1) || undefined
       : undefined;
   const name =
     source.name ?? ("attachment" in source ? source.attachment.name : uriName) ?? "Preview";
-  const extension = /\.(png|jpe?g|gif|webp|heic|heif|avif|svg|pdf|docx?|xlsx?|pptx?|txt|rtf)$/i;
+  const extension =
+    /\.(png|jpe?g|gif|webp|heic|heif|avif|bmp|ico|tiff?|svg|pdf|docx?|xlsx?|pptx?|txt|rtf)$/i;
   const filename =
     source.kind !== "image" || extension.test(name)
       ? name
