@@ -323,15 +323,20 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: true,
         },
       );
-      // A compatible gateway can return the HTTP code itself as the status.
+      // A gateway can return the HTTP code as the status. "D" is the protobuf length byte.
       assert.deepEqual(
         yield* turn([
           [USER_INPUT, input],
-          [ERROR_MESSAGE, Buffer.from("\u0012+402 (code 402): insufficient credit balance\u001a")],
+          [
+            ERROR_MESSAGE,
+            Buffer.from(
+              "\u0012D402 (code 402): insufficient credit balance, add credits to continue\u001a",
+            ),
+          ],
         ]),
         reusable({
           class: "provider_error",
-          message: "insufficient credit balance",
+          message: "insufficient credit balance, add credits to continue",
           code: "402",
           retryable: false,
         }),
