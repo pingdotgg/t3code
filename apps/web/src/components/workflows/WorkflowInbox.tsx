@@ -26,6 +26,7 @@ import {
   WorkflowRequestError,
   type WorkflowStep,
 } from "@t3tools/contracts";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { useMessages, part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -745,6 +746,8 @@ export function WorkflowInbox({
       return;
     }
     const escape = event.key === "Escape";
+    const eventKeys = event.shiftKey ? null : resolveEventKeys(event);
+    const key = ["j", "k", "l", "r", "o"].find((letter) => eventKeys?.has(letter)) ?? event.key;
     // J, K and L move from anywhere they mean nothing else, and the numbers arm from the areas
     // in KEY_AREAS. A number only arms a choice and Enter sends it, so a stray key never answers.
     // A focused button's own Enter must not answer too, so arming from one hands focus to the
@@ -774,12 +777,12 @@ export function WorkflowInbox({
       void submit(selected, choice);
     };
     const navigate = () => {
-      if (event.key === "j" || event.key === "k") {
+      if (key === "j" || key === "k") {
         event.preventDefault();
-        pick(workflowInboxStep(queue, current?.key ?? null, event.key === "j" ? 1 : -1, stops));
+        pick(workflowInboxStep(queue, current?.key ?? null, key === "j" ? 1 : -1, stops));
         return true;
       }
-      if (event.key === "l" && links !== null && links.inApp.length > 0) {
+      if (key === "l" && links !== null && links.inApp.length > 0) {
         event.preventDefault();
         toggleLinked();
         return true;
@@ -834,7 +837,7 @@ export function WorkflowInbox({
       event.preventDefault();
       pick(workflowInboxStep(queue, current?.key ?? null, step, stops));
     };
-    switch (event.key) {
+    switch (key) {
       case "j":
       case "ArrowDown":
         return move(1);
