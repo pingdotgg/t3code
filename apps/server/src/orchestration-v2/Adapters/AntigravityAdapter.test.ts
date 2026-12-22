@@ -2555,6 +2555,131 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         }).pipe(Effect.provide(layerSession)),
     );
 
+    const WAITING_NOTE =
+      'Updated the label to "Adding items isn\'t supported for this project." in both the toolbar and the empty state, and adjusted the matching snapshot. Waiting for the tests and typecheck to finish now.';
+    const AV1_ANSWER =
+      "Use AV1 for this recording: it keeps small screen text sharp at a much lower bitrate than H.264, and every browser you target can play it.";
+    const ENCODE_REPORT =
+      "The encode finished without errors. The log reports all 1,204 frames written, and the output file is 8.2 MB, about 40 percent below the source.";
+    it.effect.each([
+      [
+        "folds a note before a short report",
+        WAITING_NOTE,
+        "Updated the label in both places. Tests and typecheck pass.",
+        false,
+      ],
+      [
+        "folds a note before a terse report",
+        WAITING_NOTE,
+        "The tests and typecheck both pass.",
+        false,
+      ],
+      [
+        "folds a one-sentence note",
+        'Updated the "Cannot add" text in a.js and b.js to "Adding items isn\'t supported for this project.", and the background checks (tests and typecheck) are still running.',
+        `Both files now say the new text. ${ENCODE_REPORT}`,
+        false,
+      ],
+      [
+        "keeps an answer before a short report",
+        AV1_ANSWER,
+        "The encode finished with no errors.",
+        true,
+      ],
+      ["keeps an answer before a longer report", AV1_ANSWER, ENCODE_REPORT, true],
+      [
+        "keeps an answer that mentions waiting before its last sentence",
+        `${AV1_ANSWER} The encode is still running, so the size comparison comes after it. H.264 only wins if you need hardware decoding on old devices.`,
+        ENCODE_REPORT,
+        true,
+      ],
+    ] as const)("%s when a background command ends", ([, reply, closing, staysFinal]) =>
+      Effect.gen(function* () {
+        const job = {
+          toolCallId: "call_job",
+          kind: "execute",
+          title: "./job.sh",
+          rawInput: { CommandLine: "./job.sh" },
+        } as const;
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            initialToolCalls: [
+              { sessionUpdate: "tool_call", ...job, status: "in_progress" },
+              u.msg(reply),
+              AGY_USAGE,
+              u.cmdDone(job, "done"),
+              AGY_USAGE,
+              u.tc(
+                "call_log",
+                "cat job.log",
+                "execute",
+                "completed",
+                { CommandLine: "cat job.log" },
+                { output: "ok", exit_code: 0 },
+              ),
+              u.tc(
+                "call_stat",
+                "stat out",
+                "execute",
+                "completed",
+                { CommandLine: "stat out" },
+                { output: "ok", exit_code: 0 },
+              ),
+              u.msg(closing),
+              AGY_USAGE,
+            ],
+          },
+        );
+        const turn = yield* agy.thread.startTurn("Run the job in the background");
+        yield* turn.awaitTerminal();
+
+        const finals = finalAssistantTexts(agy.harness.events());
+        assert.equal(finals.includes(reply), staysFinal);
+      }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect("starts a new message after a waiting note when no command runs in between", () =>
+      Effect.gen(function* () {
+        const job = {
+          toolCallId: "call_job",
+          kind: "execute",
+          title: "./job.sh",
+          rawInput: { CommandLine: "./job.sh" },
+        } as const;
+        const closing = "Updated the label in both places. Tests and typecheck pass.";
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            initialToolCalls: [
+              { sessionUpdate: "tool_call", ...job, status: "in_progress" },
+              u.msg(WAITING_NOTE),
+              AGY_USAGE,
+              u.cmdDone(job, "done"),
+              AGY_USAGE,
+              u.msg(closing),
+              AGY_USAGE,
+            ],
+          },
+        );
+        const turn = yield* agy.thread.startTurn("Run the job in the background");
+        yield* turn.awaitTerminal();
+
+        const texts = agy.harness
+          .events()
+          .flatMap((e) =>
+            e.type === "turn_item.updated" && e.turnItem.type === "assistant_message"
+              ? [e.turnItem.text]
+              : [],
+          );
+        assert.include(texts, closing);
+      }).pipe(Effect.provide(layerSession)),
+    );
+
     it.effect("marks a steer read at the next model step when no assistant text preceded it", () =>
       Effect.gen(function* () {
         const agy = yield* openSteerHarness();

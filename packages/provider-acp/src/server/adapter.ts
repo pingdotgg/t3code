@@ -50,7 +50,7 @@ import {
   trimMessageText,
 } from "@t3tools/shared/model";
 import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
-import { isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
+import { classifyFinishedReply } from "@t3tools/shared/turnFoldReplies";
 import { type SelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
@@ -4348,15 +4348,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             };
           } else if (action === "release_deferred") {
             yield* releaseDeferredPromptSteers(context);
-          } else if (action === "finalize_reply" || action === "finalize_substantive_reply") {
+          } else if (action === "finalize_reply") {
             const reply = lastAssistantReply(context);
-            if (
-              reply !== null &&
-              (action === "finalize_reply"
-                ? reply.text.trim().length > 0
-                : isSubstantiveReply(reply))
-            ) {
+            if (reply !== null && reply.text.trim().length > 0) {
               yield* finalizePreSteerReply(context, reply);
+            }
+          } else if (action === "finalize_substantive_reply") {
+            const reply = lastAssistantReply(context);
+            const kind = reply === null ? "narration" : classifyFinishedReply(reply);
+            if (reply !== null && kind === "answer") {
+              yield* finalizePreSteerReply(context, reply);
+            } else if (kind === "awaiting-work-note") {
+              // Ends the note without calling it an answer, so later text starts a new reply.
+              yield* closeTextStreams(context);
             }
           }
         });

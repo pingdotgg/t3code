@@ -179,10 +179,42 @@ function replyBefore(
   return null;
 }
 
-/** A reply long enough to be an answer rather than narration between tool calls. */
-export function isSubstantiveReply(reply: { readonly text: string }): boolean {
-  const text = reply.text.trim();
+function isSubstantiveText(text: string): boolean {
   return text.length >= 120 && !isShortInterimNarration(text);
+}
+
+/** A reply long enough to be an answer rather than narration between tool calls. */
+function isSubstantiveReply(reply: { readonly text: string }): boolean {
+  return isSubstantiveText(reply.text.trim());
+}
+
+// The phrase must sit in the reply's closing clause: "... Waiting for the tests to finish now."
+const AWAITING_WORK_RE =
+  /(?:(?:^|[,;:]\s+|\b(?:and|now|still|i['’]m|i am)\s+)waiting (?:for|on)|\bstill (?:running|in progress))\b[^,;:]*$/i;
+
+/** A short one-paragraph note whose last sentence says work is still in progress. English only. */
+function isShortAwaitingWorkNote(text: string): boolean {
+  if (text.length >= 320 || text.includes("\n\n")) return false;
+  if (RICH_STRUCTURE_RE.test(text) || text.match(LIST_ITEM_RE)) return false;
+  const lastSentence = Math.max(
+    text.lastIndexOf(". "),
+    text.lastIndexOf("! "),
+    text.lastIndexOf("? "),
+    text.lastIndexOf("\n"),
+  );
+  return AWAITING_WORK_RE.test(text.slice(lastSentence + 1).trimStart());
+}
+
+/**
+ * What a reply is once the agent has moved on to its next step: an answer, a substantive-length
+ * note that ends by saying it is waiting on work in progress, or narration between tool calls.
+ */
+export function classifyFinishedReply(reply: {
+  readonly text: string;
+}): "answer" | "awaiting-work-note" | "narration" {
+  const text = reply.text.trim();
+  if (!isSubstantiveText(text)) return "narration";
+  return isShortAwaitingWorkNote(text) ? "awaiting-work-note" : "answer";
 }
 
 /**
