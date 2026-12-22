@@ -20,7 +20,7 @@ describe("projectPendingUserInputAnswer", () => {
     "Reference work",
   );
 
-  // regression: #28022, #36293 review comment and preview annotation chips in an answer reached the agent as bare links
+  // regression: #28022, #36293, #63149 review comment, preview annotation and terminal chips in an answer reached the agent as bare links
   it("sends thread draft chips with their full content", () => {
     const reviewComment = {
       id: "file-comment-1",

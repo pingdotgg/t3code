@@ -4750,8 +4750,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       addTerminalContext: (selection: TerminalContextSelection) => {
         if (speechInput.freezesEditor || !activeThread) return;
-        // Direct terminal selections stay blocked while an answer is open. Pasted terminal chips
-        // are expanded from the thread draft when the answer is submitted.
+        // Only a pasted terminal chip can join an answer; a direct selection waits for the question.
         if (activePendingProgress) {
           toastManager.add({
             type: "info",

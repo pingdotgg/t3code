@@ -34,14 +34,10 @@ type AnswerContextRecord =
   | PreviewAnnotationContextRecord
   | TerminalContextRecord;
 
-// These contexts land in the thread draft even when their chip is in an answer.
+// Diff comments, preview annotations and terminal excerpts land in the thread draft even when
+// their chip is in an answer.
 export function answerContextRecords(
-  questionDraft:
-    | {
-        threadContexts: ReadonlyArray<ThreadContextRecord>;
-      }
-    | null
-    | undefined,
+  questionDraft: { threadContexts: ReadonlyArray<ThreadContextRecord> } | null | undefined,
   threadDraft:
     | {
         reviewComments: ReadonlyArray<ReviewCommentContext>;
