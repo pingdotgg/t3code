@@ -278,9 +278,11 @@ function buildWrappedCopy(gt: GT, locale: string) {
     /* ── Share card ── */
     cardApiValue: gt`API-EQUIVALENT VALUE`,
     cardWhatShipped: gt`WHAT YOU SHIPPED`,
-    cardTopProject: (name: string) => gt`Top project · ${{ name }}`,
-    cardCachedShort: (saved: string) => gt`${{ saved }} cached`,
-    cardByoValue: gt`BYO value`,
+    cardApiValueUnit: gt({
+      context: "unit under an amount of money: what the usage would have cost at API prices",
+    })`API value`,
+    cardCacheSavedUnit: gt({ context: "unit under an amount of money" })`saved by caching`,
+    cardAgentWork: gt({ context: "follows a number of hours, such as “274h”" })`of agent work`,
     cardCachedUnit: gt({ context: "unit after an amount of money or a percentage" })`cached`,
     cardProjects: (count: number) =>
       gt`${plural(
@@ -288,16 +290,6 @@ function buildWrappedCopy(gt: GT, locale: string) {
         {
           one: part`${{ formatted: fmt(count) }} project`,
           other: part`${{ formatted: fmt(count) }} projects`,
-        },
-      )}`,
-    cardNetDeleting: (count: number) => gt`${{ formatted: fmt(count) }} net-deleting`,
-    cardMobile: (count: number) => gt`${{ formatted: fmt(count) }} mobile`,
-    cardActiveDays: (count: number) =>
-      gt`${plural(
-        { count },
-        {
-          one: part`${{ formatted: fmt(count) }} active day`,
-          other: part`${{ formatted: fmt(count) }} active days`,
         },
       )}`,
     peakMonthPill: (month: string, detail: string) => gt`${{ month }} peak · ${{ detail }}`,
@@ -329,13 +321,7 @@ function buildWrappedCopy(gt: GT, locale: string) {
       )}`,
     shareOfTokens: (pct: number) => gt`${{ pct }}% of tokens`,
     shareOfPrompts: (pct: number) => gt`${{ pct }}% of prompts`,
-    soloWithStops: (duration: string, stops: string) => gt`${{ duration }} solo · ${{ stops }}×`,
     longestSolo: (duration: string) => gt`${{ duration }} longest solo`,
-    peakHourWithStops: (duration: string, stops: string) =>
-      gt`${{ duration }} peak hr · ${{ stops }}×`,
-    peakHourParallel: (duration: string, ratio: string) =>
-      gt`${{ duration }} peak hr · ${{ ratio }}× parallel`,
-    peakTail: (peak: string) => gt`· ${{ peak }} peak`,
   } as const;
 }
 

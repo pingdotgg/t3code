@@ -8,7 +8,6 @@ import type { WrappedCopy } from "./wrappedCopy";
 import {
   DAY_HUE,
   T3_BOX,
-  buildFleetGroups,
   deriveHourly,
   deriveModels,
   deriveSoloShare,
@@ -17,9 +16,9 @@ import {
   fit,
   formatHourLabel,
   formatHoursHero,
-  formatMinuteLabel,
   inkBounds,
   measure,
+  splitTitle,
   text,
 } from "./horizonCard";
 
@@ -34,7 +33,6 @@ const COBALT = "#153CC6";
 const SKY = "#7DE3FF";
 const TERRACOTTA = "#C85A36";
 const OBSIDIAN = "#13161F";
-const CORAL = "#FB7185";
 const GOLDEN = "#FFF3E2";
 const ESPRESSO = "#191412";
 const SUNSET = "#D9480F";
@@ -51,15 +49,6 @@ function formatCompactCount(n: number): string {
   if (abs >= 10_000) return `${Math.round(abs / 1_000)}K`;
   if (abs >= 1_000) return `${(abs / 1_000).toFixed(1)}K`;
   return abs.toLocaleString("en-US");
-}
-
-function formatCompactDuration(seconds: number): string {
-  const mins = Math.max(1, Math.round(seconds / 60));
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  if (h <= 0) return `${m}m`;
-  if (m === 0) return `${h}h`;
-  return `${h}h ${m}m`;
 }
 
 function formatUnitUsd(value: number): string {
@@ -194,30 +183,32 @@ function tileShippedHero(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: b
 
   block(k, R, EMERALD);
 
-  const monoS = port ? 26 : 17;
+  const monoS = port ? 28 : 18;
   const kicker = c.cardWhatShipped;
   const kickerBase = y + pad + inkBounds(kicker, monoS, 600, true).ascent;
   flush(o, x + pad, kickerBase, kicker, monoS, 600, MINT, { mono: true, track: 0.1 });
 
-  const pillH = port ? 54 : 48;
-  const pillY = y + h - pad - pillH;
   const namedProjects = model.topProjects.filter(
     (p) => p.title.trim().length > 0 && p.title.trim().toLowerCase() !== "no project",
   );
   const effectiveProjects = namedProjects.length > 0 ? namedProjects : model.topProjects;
   const topProject = effectiveProjects[0] ?? null;
-  const barH = port ? 44 : 58;
-  const barY = pillY - (port ? 14 : 18) - barH;
-  const capS = port ? 22 : 14.5;
-  const capY = barY - (port ? 14 : 13);
+  const barH = 48;
+  const barY = y + h - pad - barH;
+  const capY = barY - (port ? 18 : 15);
+  const projectCount = Math.max(model.totalProjects, effectiveProjects.length);
+  const leftCap = topProject ? topProject.title : c.days(model.activeDays);
+  const rightCap = projectCount > 1 ? c.cardProjects(projectCount) : c.threads(model.threads);
+  const rightS = port ? 28 : 21;
+  const rightW = measure(rightCap, rightS, 600, false, -0.015);
+  const leftS = fit(leftCap, rightS, 600, false, -0.015, iw - rightW - 24);
+  const capTop = capY - inkBounds("H", rightS, 600, false).ascent;
 
   const hero = hasPrs
     ? model.mergedPullRequests.toLocaleString("en-US")
     : hasLines
       ? `+${formatCompactCount(model.linesAdded)}`
-      : model.runs.toLocaleString("en-US");
-  const heroS = fit(hero, port ? 178 : 168, 700, false, -0.06, iw);
-
+      : (model.prompts || model.runs).toLocaleString("en-US");
   const linesPair = `+${formatCompactCount(model.linesAdded)}/−${formatCompactCount(model.linesDeleted)}`;
   const subline = hasPrs
     ? hasLines
@@ -225,102 +216,91 @@ function tileShippedHero(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: b
       : c.prsMergedUnit(model.mergedPullRequests)
     : hasLines
       ? `${c.linesUnit} · −${formatCompactCount(model.linesDeleted)}`
-      : c.runs(model.runs);
-  const subS = fit(subline, port ? 36 : 28, 600, false, -0.022, iw);
+      : model.prompts > 0
+        ? c.promptsUnit(model.prompts)
+        : c.runs(model.runs);
 
+  /* The year behind the number: beside it on a phone, under it on a wide card. */
+  const months = model.monthlyOutput.map((month) =>
+    hasPrs ? month.mergedPullRequests : month.runs,
+  );
+  const hasMonths = months.filter((count) => count > 0).length > 1;
+  const chartW = port && hasMonths ? 316 : 0;
+  const heroS = fit(hero, port ? 270 : 224, 700, false, -0.06, iw - (chartW > 0 ? chartW + 44 : 0));
+  const subS = fit(
+    subline,
+    port ? 42 : 33,
+    600,
+    false,
+    -0.022,
+    iw - (chartW > 0 ? chartW + 28 : 0),
+  );
   const heroInk = inkBounds(hero, heroS, 700, false);
-  const bases = stack([heroInk, inkBounds(subline, subS, 600, false)], [port ? 32 : 28]);
-  const capTop = capY - inkBounds("TOP", capS, 600, true).ascent;
-  const blockTop = kickerBase + (capTop - kickerBase - (bases[1] ?? 0)) / 2;
-  flush(o, x + pad, blockTop + (bases[0] ?? 0), hero, heroS, 700, PAPER, { track: -0.06 });
-  flush(o, x + pad, blockTop + (bases[1] ?? 0), subline, subS, 600, cream(0.84), {
-    track: -0.022,
-  });
+  const bases = stack([heroInk, inkBounds(subline, subS, 600, false)], [port ? 36 : 28]);
+  const blockTop =
+    port || !hasMonths ? kickerBase + (capTop - kickerBase - (bases[1] ?? 0)) / 2 : kickerBase + 32;
+  const heroBase = blockTop + (bases[0] ?? 0);
+  const subBase = blockTop + (bases[1] ?? 0);
+  flush(o, x + pad, heroBase, hero, heroS, 700, PAPER, { track: -0.06 });
+  flush(o, x + pad, subBase, subline, subS, 600, cream(0.84), { track: -0.022 });
+  if (hasMonths) {
+    monthBars(
+      k,
+      port
+        ? { x: x + pad + iw - chartW, y: blockTop, w: chartW, h: heroBase - blockTop }
+        : { x: x + pad, y: subBase + 34, w: iw, h: capTop - subBase - 34 - 62 },
+      months,
+    );
+  }
 
-  // Top projects horizontal share bar (uses true project count and full run total)
   const topProjSum = effectiveProjects.reduce((sum, p) => sum + p.runs, 0);
   const totalProjRuns = Math.max(model.runs, topProjSum, 1);
-  const projectCount = Math.max(model.totalProjects, effectiveProjects.length);
-  const leftCap = topProject
-    ? topProject.title.toUpperCase()
-    : c.days(model.activeDays).toUpperCase();
-  const rightCap =
-    projectCount > 1
-      ? c.cardProjects(projectCount).toUpperCase()
-      : model.netDeletingPullRequests > 0
-        ? c.cardNetDeleting(model.netDeletingPullRequests).toUpperCase()
-        : c.threads(model.threads).toUpperCase();
-  flush(o, x + pad, capY, leftCap, capS, 600, MINT, { mono: true, track: 0.08 });
+  flush(o, x + pad, capY, leftCap, leftS, 600, MINT, { track: -0.015 });
   o.push(
-    text(x + pad + iw + capS * 0.08, capY, rightCap, capS, 600, cream(0.76), {
-      mono: true,
-      track: 0.08,
-      anchor: "end",
-    }),
+    text(x + pad + iw, capY, rightCap, rightS, 600, cream(0.76), { track: -0.015, anchor: "end" }),
   );
-
-  o.push({
-    k: "rect",
-    x: x + pad + 1,
-    y: barY + 1,
-    w: iw - 2,
-    h: barH - 2,
-    r: 11,
-    stroke: PAPER,
-    sw: 2,
-    ss: true,
-  });
+  o.push({ k: "rect", x: x + pad, y: barY, w: iw, h: barH, r: 12, fill: cream(0.14) });
   const topShare = topProject ? Math.max(0.18, Math.min(1, topProject.runs / totalProjRuns)) : 1;
-  const fillW = Math.max(24, Math.min(iw - 4, (iw - 4) * topShare));
-  o.push({
-    k: "rect",
-    x: x + pad + 2,
-    y: barY + 2,
-    w: fillW,
-    h: barH - 4,
-    r: 9,
-    fill: MINT,
-  });
+  const fillW = iw * topShare;
+  o.push({ k: "rect", x: x + pad, y: barY, w: fillW, h: barH, r: 12, fill: MINT });
   if (effectiveProjects.length > 1) {
-    const insideLabel = `${Math.round(topShare * 100)}%`;
-    const insideS = port ? 22 : 17;
-    if (fillW > measure(insideLabel, insideS, 700, true, 0.04) + 24) {
-      o.push(
-        text(
-          x + pad + 2 + fillW / 2,
-          barY + barH / 2 + insideS * 0.36,
-          insideLabel,
-          insideS,
-          700,
-          EMERALD,
-          {
-            mono: true,
-            anchor: "middle",
-          },
-        ),
-      );
-    }
+    const share = `${Math.round(topShare * 100)}%`;
+    const shareS = port ? 28 : 22;
+    o.push(
+      text(x + pad + 18, barY + barH / 2 + shareS * 0.36, share, shareS, 700, EMERALD, {
+        track: -0.02,
+      }),
+    );
   }
+}
 
-  // Bottom pill: Top project or shipping highlight
-  o.push({ k: "rect", x: x + pad, y: pillY, w: iw, h: pillH, r: 10, fill: PAPER });
-  const pillParts: string[] = [];
-  if (topProject) pillParts.push(c.cardTopProject(topProject.title));
-  if (model.netDeletingPullRequests > 0) {
-    pillParts.push(c.cardNetDeleting(model.netDeletingPullRequests));
-  } else if (model.mobilePrompts > 0) {
-    pillParts.push(c.cardMobile(model.mobilePrompts));
-  }
-  const pillText =
-    pillParts.length > 0 ? pillParts.join(" · ") : c.cardActiveDays(model.activeDays);
-  const pillS = fit(pillText, port ? 22 : 17, 600, true, 0.04, iw - 28);
-  o.push(
-    text(x + pad + iw / 2, pillY + pillH / 2 + pillS * 0.36, pillText, pillS, 600, EMERALD, {
-      mono: true,
-      track: 0.04,
-      anchor: "middle",
-    }),
-  );
+/* One bar per month, January to December. The busiest month is the bright one. */
+function monthBars(k: Kit, R: Rect, months: readonly number[]) {
+  const { c, o, port } = k;
+  const max = Math.max(1, ...months);
+  const gap = port ? 7 : 9;
+  const barW = (R.w - gap * (months.length - 1)) / months.length;
+  months.forEach((count, i) => {
+    const barH = Math.max(6, R.h * (count / max));
+    o.push({
+      k: "rect",
+      x: R.x + i * (barW + gap),
+      y: R.y + R.h - barH,
+      w: barW,
+      h: barH,
+      r: Math.min(6, barH / 2),
+      fill: count === max ? MINT : count > 0 ? "rgba(110,231,183,0.42)" : cream(0.16),
+    });
+  });
+  const name = new Intl.DateTimeFormat(c.locale, { month: "short", timeZone: "UTC" });
+  const size = port ? 26 : 19;
+  const base = R.y + R.h + (port ? 14 : 12) + size * 0.73;
+  const label = (month: number, x: number, anchor: "start" | "end") =>
+    o.push(
+      text(x, base, name.format(Date.UTC(2026, month, 1)), size, 600, cream(0.64), { anchor }),
+    );
+  label(0, R.x, "start");
+  label(11, R.x + R.w, "end");
 }
 
 /* 01b · API value: the cache vessel from the value chapter, in miniature. */
@@ -448,236 +428,169 @@ function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean
   );
 }
 
-interface SmallSizes {
-  readonly hero: number;
-  readonly title: number;
-  readonly detail: number;
-  /* From the title's baseline to the detail's ink top. */
-  readonly gap: number;
+/* The four small tiles share one grid: a figure on the top line, a title and a detail line on the
+   bottom, so all four line up across and down. */
+interface SmallGrid {
+  readonly top: number;
+  /* The figure's ink height and the type size that gives it. */
+  readonly figure: number;
+  readonly figureS: number;
+  readonly titleS: number;
+  readonly titleBase: number;
+  readonly detailS: number;
+  readonly detailH: number;
+  readonly detailBase: number;
 }
 
-const smallSizes = (port: boolean): SmallSizes =>
-  port
-    ? { hero: 112, title: 33, detail: 25, gap: 23 }
-    : { hero: 124, title: 27, detail: 20, gap: 19 };
+function smallGrid(port: boolean, R: Rect): SmallGrid {
+  const [titleS, detailS, maxFigureS] = port ? [36, 28, 152] : [32, 24, 176];
+  const cap = (size: number) => inkBounds("H", size, 700, false).ascent;
+  const top = R.y + PAD;
+  const detailBase = R.y + R.h - PAD;
+  const detailH = cap(detailS);
+  const titleBase = detailBase - detailH - 20;
+  const room = titleBase - cap(titleS) - 24 - top;
+  const figureS = Math.min(maxFigureS, Math.floor((room / cap(100)) * 100));
+  return { top, figure: cap(figureS), figureS, titleS, titleBase, detailS, detailH, detailBase };
+}
 
-/* 04 · Peak fleet: thread lanes, each carrying its subagents. */
+function smallFigure(k: Kit, R: Rect, g: SmallGrid, s: string, fill: string, maxW: number) {
+  const size = fit(s, g.figureS, 700, false, -0.06, maxW);
+  /* A shrunk figure stays on the shared baseline; a descender lifts it clear of the title. */
+  const titleTop = g.titleBase - inkBounds("H", g.titleS, 600, false).ascent;
+  const base = Math.min(
+    g.top + g.figure,
+    titleTop - CLEAR - inkBounds(s, size, 700, false).descent,
+  );
+  flush(k.o, R.x + PAD, base, s, size, 700, fill, { track: -0.06 });
+  return measure(s, size, 700, false, -0.06);
+}
+
+function smallTitle(k: Kit, R: Rect, g: SmallGrid, s: string, fill: string) {
+  const size = fit(s, g.titleS, 600, false, -0.024, R.w - PAD * 2);
+  flush(k.o, R.x + PAD, g.titleBase, s, size, 600, fill, { track: -0.024 });
+}
+
+function smallDetail(k: Kit, R: Rect, g: SmallGrid, s: string, fill: string) {
+  const size = fit(s, g.detailS, 600, false, -0.015, R.w - PAD * 2);
+  flush(k.o, R.x + PAD, g.detailBase, s, size, 600, fill, { track: -0.015 });
+}
+
+/* 04 · Peak fleet: a dot for every agent, threads in white and subagents in sky. */
 function tilePeak(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { c, o, port } = k;
-  const { x, y, w, h } = R;
-  const z = smallSizes(port);
-  const peakAgents = Math.max(1, model.peakConcurrentAgents);
-  const peakThreads = Math.max(1, model.peakConcurrentThreads);
-  const peakSubagents = Math.max(0, model.peakConcurrentSubagents);
-  const lanes = buildFleetGroups(peakThreads, peakSubagents, 6);
-  const maxSubsInLane = Math.max(0, ...lanes);
-
+  const g = smallGrid(port, R);
+  const threads = Math.max(1, model.peakConcurrentThreads);
+  const subagents = Math.max(0, model.peakConcurrentSubagents);
+  const agents = Math.max(1, model.peakConcurrentAgents);
   block(k, R, COBALT);
 
-  const pitch = port ? 25 : 27;
-  const baseStep = port ? 34 : 40;
-  const baseLead = port ? 40 : 46;
-  const rT = port ? 7.5 : 8.5;
-  const rS = port ? 5.5 : 6.5;
-  const rawSpan = maxSubsInLane > 0 ? baseLead + baseStep * (maxSubsInLane - 1) + rS : rT * 2;
-  const maxDiagramW = Math.max(80, w - PAD * 2 - 124);
-  const diagramScale = rawSpan > maxDiagramW ? maxDiagramW / rawSpan : 1;
-  const step = baseStep * diagramScale;
-  const lead = baseLead * diagramScale;
-  const diagramSpan = maxSubsInLane > 0 ? lead + step * (maxSubsInLane - 1) + rS : rT * 2;
-  const x0 = x + w - PAD - diagramSpan;
-  const lanesH = (lanes.length - 1) * pitch;
-  const y0 = y + PAD + rT + Math.max(0, ((5 * pitch - lanesH) / 2) * (lanes.length < 6 ? 0.6 : 0));
+  const iw = R.w - PAD * 2;
+  const figureW = smallFigure(k, R, g, String(agents), "#FFFFFF", iw * 0.6);
+  smallTitle(k, R, g, c.peakAgents(agents), "#FFFFFF");
+  smallDetail(
+    k,
+    R,
+    g,
+    subagents > 0 ? `${c.threads(threads)} · ${c.subagents(subagents)}` : c.threadsAtOnce(threads),
+    white(0.8),
+  );
 
-  const heroStr = String(peakAgents);
-  const heroMaxW = Math.max(90, x0 - (x + PAD) - 18);
-  const heroS = fit(heroStr, z.hero, 700, false, -0.06, heroMaxW);
-  /* The hero's top sits on the same line as the first lane; the labels stand on the bottom edge. */
-  const heroBase = y + PAD + inkBounds(heroStr, heroS, 700, false).ascent;
-  flush(o, x + PAD, heroBase, heroStr, heroS, 700, "#FFFFFF", { track: -0.06 });
-  const detail =
-    peakSubagents > 0
-      ? `${c.threads(peakThreads)} · ${c.subagents(peakSubagents)}`
-      : c.threadsAtOnce(peakThreads);
-  const detailS = fit(detail, z.detail, 600, false, -0.01, w - PAD * 2);
-  const detailBase = y + h - PAD;
-  const titleBase = detailBase - inkBounds(detail, detailS, 600, false).ascent - z.gap;
-  /* The lanes can reach down to the title, so it keeps to the hero's side of them. */
-  const title = c.peakAgents(peakAgents);
-  const titleS = fit(title, z.title, 600, false, -0.024, heroMaxW);
-  flush(o, x + PAD, titleBase, title, titleS, 600, "#FFFFFF", { track: -0.024 });
-  flush(o, x + PAD, detailBase, detail, detailS, 600, white(0.8), { track: -0.01 });
-
-  lanes.forEach((subs, i) => {
-    const cy = y0 + i * pitch;
-    if (subs > 0) {
-      o.push({
-        k: "line",
-        x1: x0,
-        y1: cy,
-        x2: x0 + lead + step * (subs - 1),
-        y2: cy,
-        stroke: SKY,
-        sw: 3,
-      });
-      for (let s = 0; s < subs; s++) dot(o, x0 + lead + step * s, cy, rS, SKY);
-    }
-    dot(o, x0, cy, rT, "#FFFFFF");
-  });
+  /* As few rows as fit beside the figure, never fewer than three, from its top line to its base. */
+  const count = Math.min(agents, 60);
+  const room = iw - figureW - 32;
+  let rows = 3;
+  let pitch = g.figure / (rows - 0.32);
+  while (Math.ceil(count / rows) * pitch > room && rows < 8) {
+    rows += 1;
+    pitch = g.figure / (rows - 0.32);
+  }
+  const cols = Math.ceil(count / rows);
+  const radius = pitch * 0.34;
+  const x0 = R.x + R.w - PAD - radius - (cols - 1) * pitch;
+  for (let i = 0; i < count; i++) {
+    const cx = x0 + (i % cols) * pitch;
+    const cy = g.top + radius + Math.floor(i / cols) * pitch;
+    dot(o, cx, cy, radius, i < threads ? "#FFFFFF" : SKY);
+  }
 }
 
 /* 07 · Model lineup. */
 function tileModel(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { c, o, port, light } = k;
-  const { x, y, w, h } = R;
+  const { x, w } = R;
   const iw = w - PAD * 2;
+  const g = smallGrid(port, R);
   const models = deriveModels(model);
   const top = models[0]!;
   /* On the paper frame the paper tile would vanish, so it steps up to white. */
   block(k, R, light ? "#FFFFFF" : PAPER, light ? ink(0.1) : undefined);
 
-  const heroName = top.name;
-  const heroS = fit(heroName, port ? 98 : 108, 700, false, -0.055, iw);
-  const topInk = graphicModelInk(top.provider, 0)[1];
-  const sh = port ? 20 : 18;
-  const sy = y + h - PAD - sh;
-  const shareLabel = model.modelUsesTokens ? c.shareOfTokens(top.pct) : c.shareOfPrompts(top.pct);
-  const shareS = fit(shareLabel, port ? 34 : 30, 600, false, -0.024, iw);
-  /* The name's top sits on the tile's top line, as the fleet count does beside it; its share
-     follows directly under, and the spectrum stands on the bottom line. */
-  const bases = stack(
-    [inkBounds(heroName, heroS, 700, false), inkBounds(shareLabel, shareS, 600, false)],
-    [port ? 22 : 18],
+  smallFigure(k, R, g, top.name, graphicModelInk(top.provider, 0)[1], iw);
+  smallTitle(
+    k,
+    R,
+    g,
+    model.modelUsesTokens ? c.shareOfTokens(top.pct) : c.shareOfPrompts(top.pct),
+    PAPER_INK,
   );
-  flush(o, x + PAD, y + PAD + (bases[0] ?? 0), heroName, heroS, 700, topInk, { track: -0.055 });
-  flush(o, x + PAD, y + PAD + (bases[1] ?? 0), shareLabel, shareS, 600, PAPER_INK, {
-    track: -0.024,
-  });
-  if (models.length > 0) {
-    const gap = 4;
-    const usable = Math.max(0, iw - gap * (models.length - 1));
-    const minSeg = Math.min(8, Math.floor(usable / models.length));
-    const extra = Math.max(0, usable - minSeg * models.length);
-    const totalPct = models.reduce((acc, m) => acc + Math.max(0, m.pct), 0) || 100;
-    let cx = x + PAD;
-    models.forEach((m, i) => {
-      const sw = minSeg + (extra * Math.max(0, m.pct)) / totalPct;
-      const segW =
-        i === models.length - 1
-          ? Math.max(0, x + PAD + iw - cx)
-          : Math.max(0, Math.min(sw, x + PAD + iw - cx));
-      o.push({
-        k: "rect",
-        x: cx,
-        y: sy,
-        w: segW,
-        h: sh,
-        r: 4,
-        fill: graphicModelInk(m.provider, i)[0],
-      });
-      cx += segW + gap;
+
+  const sh = Math.round(g.detailH);
+  const sy = g.detailBase - sh;
+  const gap = 4;
+  const usable = Math.max(0, iw - gap * (models.length - 1));
+  const minSeg = Math.min(8, Math.floor(usable / models.length));
+  const extra = Math.max(0, usable - minSeg * models.length);
+  const totalPct = models.reduce((acc, m) => acc + Math.max(0, m.pct), 0) || 100;
+  let cx = x + PAD;
+  models.forEach((m, i) => {
+    const sw = minSeg + (extra * Math.max(0, m.pct)) / totalPct;
+    const left = Math.max(0, x + PAD + iw - cx);
+    const segW = i === models.length - 1 ? left : Math.min(sw, left);
+    o.push({
+      k: "rect",
+      x: cx,
+      y: sy,
+      w: segW,
+      h: sh,
+      r: 5,
+      fill: graphicModelInk(m.provider, i)[0],
     });
-  } else {
-    o.push({ k: "rect", x: x + PAD, y: sy, w: iw, h: sh, r: 4, fill: ink(0.12) });
-  }
-}
-
-interface TimeLockup {
-  readonly hero: string;
-  readonly heroS: number;
-  readonly detail: string;
-  readonly detailS: number;
-  readonly detailInk: InkBounds;
-  readonly stops: number;
-  /* The hero's ink top, its baseline and the detail line's baseline. */
-  readonly top: number;
-  readonly heroBase: number;
-  readonly detailBase: number;
-}
-
-/* The agent-time lockup, centred in its tile. The brand tile beside it stands on the same lines. */
-function timeLockup(c: WrappedCopy, port: boolean, R: Rect, model: WrappedStoryModel): TimeLockup {
-  const iw = R.w - PAD * 2;
-  const hero = formatHoursHero(model.activeAgentSeconds).text;
-  const solo = deriveSoloShare(model.longestTurnSeconds);
-  const stops = Math.max(0, model.interruptedRuns);
-  const heroS = fit(hero, port ? 132 : 148, 700, false, -0.06, iw);
-  const hasBusiestHour = model.busiestHourAgentSeconds > 3600;
-  const peakHrStr = hasBusiestHour ? formatCompactDuration(model.busiestHourAgentSeconds) : null;
-  const parallelRatio =
-    model.wallClockActiveSeconds > 0 && model.activeAgentSeconds > model.wallClockActiveSeconds
-      ? (model.activeAgentSeconds / model.wallClockActiveSeconds).toFixed(1)
-      : null;
-  const detail =
-    peakHrStr && stops > 0
-      ? c.peakHourWithStops(peakHrStr, stops.toLocaleString("en-US"))
-      : peakHrStr && parallelRatio
-        ? c.peakHourParallel(peakHrStr, parallelRatio)
-        : stops > 0
-          ? c.soloWithStops(solo.durationStr, stops.toLocaleString("en-US"))
-          : c.longestSolo(solo.durationStr);
-  const showStopSquare = stops > 0;
-  const detailS = fit(
-    detail,
-    port ? 32 : 28,
-    600,
-    false,
-    -0.015,
-    showStopSquare ? iw - (port ? 36 : 32) : iw,
-  );
-  const detailInk = inkBounds(detail, detailS, 600, false);
-  const bases = stack([inkBounds(hero, heroS, 700, false), detailInk], [port ? 28 : 26]);
-  const top = R.y + (R.h - (bases[1] ?? 0)) / 2;
-  return {
-    hero,
-    heroS,
-    detail,
-    detailS,
-    detailInk,
-    stops,
-    top,
-    heroBase: top + (bases[0] ?? 0),
-    detailBase: top + (bases[1] ?? 0),
-  };
+    cx += segW + gap;
+  });
 }
 
 /* 01 · Cover: the mark as this tile's hero, set like the figures around it. */
 function tileBrand(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { o, port } = k;
   const { x, w } = R;
+  const g = smallGrid(port, R);
   block(k, R, INK, "rgba(129,140,248,0.42)");
-
-  /* The mark is as tall as the agent-time figure beside it and stands on its baseline; the
-     wordline shares that tile's second baseline. */
-  const lines = timeLockup(k.c, port, R, model);
-  const mh = lines.heroBase - lines.top;
-  o.push({ k: "mark", x: x + PAD, y: lines.top, scale: mh / T3_BOX.h, fill: "#FFFFFF" });
+  o.push({ k: "mark", x: x + PAD, y: g.top, scale: g.figure / T3_BOX.h, fill: "#FFFFFF" });
 
   const name = "Code Wrapped";
   const year = String(model.year);
   const iw = w - PAD * 2;
-  const lineS = fit(`${name} ${year}`, port ? 32 : 28, 600, false, -0.015, iw);
-  const nameX = flush(o, x + PAD, lines.detailBase, name, lineS, 600, white(0.82), {
-    track: -0.015,
-  });
+  const lineS = fit(`${name} ${year}`, g.titleS, 600, false, -0.024, iw);
+  const nameX = flush(o, x + PAD, g.titleBase, name, lineS, 600, "#FFFFFF", { track: -0.024 });
   o.push(
     text(
-      nameX + measure(`${name} `, lineS, 600, false, -0.015),
-      lines.detailBase,
+      nameX + measure(`${name} `, lineS, 600, false, -0.024),
+      g.titleBase,
       year,
       lineS,
       600,
       "#818CF8",
-      { track: -0.015 },
+      { track: -0.024 },
     ),
   );
+  smallDetail(k, R, g, "t3.codes", white(0.72));
 
   if (model.era !== null) {
-    const markW = (mh / T3_BOX.h) * T3_BOX.w;
-    const maxBadge = Math.max(42, Math.floor(iw - markW - 24));
-    const badge = Math.min(Math.round(mh * 0.88), maxBadge);
+    const markW = (g.figure / T3_BOX.h) * T3_BOX.w;
+    const badge = Math.min(Math.round(g.figure * 0.88), Math.max(42, Math.floor(iw - markW - 24)));
     const bx = x + w - PAD - badge;
-    const by = lines.top + (mh - badge) / 2;
+    const by = g.top + (g.figure - badge) / 2;
     const cx = bx + badge / 2;
     const cy = by + badge / 2;
     o.push({
@@ -709,36 +622,14 @@ function tileBrand(k: Kit, R: Rect, model: WrappedStoryModel) {
 
 /* 05 · Agent time. */
 function tileTime(k: Kit, R: Rect, model: WrappedStoryModel) {
-  const { o, port, light } = k;
-  const { x } = R;
-  const lines = timeLockup(k.c, port, R, model);
-
+  const { c, port, light } = k;
+  const g = smallGrid(port, R);
   block(k, R, OBSIDIAN, light ? undefined : white(0.08));
-  flush(o, x + PAD, lines.heroBase, lines.hero, lines.heroS, 700, "#FFFFFF", { track: -0.06 });
-  const detailX = flush(
-    o,
-    x + PAD,
-    lines.detailBase,
-    lines.detail,
-    lines.detailS,
-    600,
-    white(0.82),
-    {
-      track: -0.015,
-    },
-  );
-  if (lines.stops > 0) {
-    /* The stop square is as tall as the line and stands on its baseline. */
-    const sq = Math.round(lines.detailInk.ascent);
-    o.push({
-      k: "rect",
-      x: detailX + measure(lines.detail, lines.detailS, 600, false, -0.015) + lines.detailS * 0.34,
-      y: lines.detailBase - sq,
-      w: sq,
-      h: sq,
-      r: 3,
-      fill: CORAL,
-    });
+  smallFigure(k, R, g, formatHoursHero(model.activeAgentSeconds).text, "#FFFFFF", R.w - PAD * 2);
+  smallTitle(k, R, g, c.cardAgentWork, "#FFFFFF");
+  if (model.longestTurnSeconds > 0) {
+    const longest = deriveSoloShare(model.longestTurnSeconds).durationStr;
+    smallDetail(k, R, g, c.longestSolo(longest), white(0.72));
   }
 }
 
@@ -769,39 +660,43 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { c, o, port, light } = k;
   const { x, y, w, h } = R;
   const pad = PAD;
-  const bw = port ? 300 : 452;
+  const bw = port ? 344 : 470;
   const bx = x + w - pad - bw;
   const { hourly, hourlyMax, peakHour } = deriveHourly(model);
-  const timing = { full: k.c.archetypeTitle(model.behaviorArchetype) };
-  const medianStr = formatMinuteLabel(model.medianPromptMinute, peakHour, c.locale);
-  const peakStr = formatHourLabel(peakHour, c.locale);
 
   block(k, R, GOLDEN, light ? espresso(0.1) : undefined);
 
-  const leftColW = bx - x - pad - 34;
-  const heroS = fit(timing.full, port ? 92 : 108, 700, false, -0.055, leftColW);
-  const peakTail = c.peakTail(peakStr);
-  const fullSub = `${medianStr} ${peakTail}`;
-  const subS = fit(fullSub, port ? 34 : 33, 600, false, -0.024, leftColW);
+  /* A long title goes on two lines before it shrinks. */
+  const title = c.archetypeTitle(model.behaviorArchetype);
+  const leftColW = bx - x - pad - 36;
+  const maxS = port ? 92 : 108;
+  const oneLineS = fit(title, maxS, 700, false, -0.055, leftColW);
+  const { line1, line2 } = splitTitle(title);
+  const titleLines = oneLineS < maxS * 0.8 && line2 !== "" ? [line1, line2] : [title];
+  const heroS = Math.min(
+    ...titleLines.map((line) =>
+      fit(line, titleLines.length > 1 ? maxS * 0.76 : maxS, 700, false, -0.055, leftColW),
+    ),
+  );
+  const peak = c.peakAt(formatHourLabel(peakHour, c.locale));
+  const subS = fit(peak, port ? 36 : 34, 600, false, -0.024, leftColW);
   const bases = stack(
-    [inkBounds(timing.full, heroS, 700, false), inkBounds(fullSub, subS, 600, false)],
-    [port ? 26 : 24],
+    [
+      ...titleLines.map((line) => inkBounds(line, heroS, 700, false)),
+      inkBounds(peak, subS, 600, false),
+    ],
+    [...titleLines.slice(1).map(() => heroS * 0.24), port ? 28 : 26],
   );
-  const top = y + (h - (bases[1] ?? 0)) / 2;
-  const subY = top + (bases[1] ?? 0);
-  flush(o, x + pad, top + (bases[0] ?? 0), timing.full, heroS, 700, ESPRESSO, { track: -0.055 });
-  const subX = flush(o, x + pad, subY, medianStr, subS, 600, SUNSET, { track: -0.024 });
-  const lead = measure(medianStr, subS, 600, false, -0.024);
-  o.push(
-    text(subX + lead + subS * 0.26, subY, peakTail, subS, 600, espresso(0.68), {
-      track: -0.024,
-    }),
-  );
+  const top = y + (h - (bases.at(-1) ?? 0)) / 2;
+  titleLines.forEach((line, i) => {
+    flush(o, x + pad, top + (bases[i] ?? 0), line, heroS, 700, ESPRESSO, { track: -0.055 });
+  });
+  flush(o, x + pad, top + (bases.at(-1) ?? 0), peak, subS, 600, SUNSET, { track: -0.024 });
 
   /* Smooth 24-hour area curve resting on its horizon rule, matching RhythmBeat. */
-  const axisS = port ? 19 : 13;
-  const axisDrop = port ? 34 : 26;
-  const maxBar = port ? 116 : 162;
+  const axisS = port ? 24 : 18;
+  const axisDrop = port ? 38 : 32;
+  const maxBar = port ? 138 : 168;
   const ruleY = y + (h - (maxBar + axisDrop)) / 2 + maxBar;
   const pitch = bw / 24;
   const xAt = (hr: number) => bx + ((hr + 0.5) / 24) * bw;
@@ -826,6 +721,9 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
     sw: port ? 3.5 : 4,
   });
   o.push({ k: "rect", x: bx, y: ruleY, w: bw, h: 3, r: 0, fill: ESPRESSO });
+  const peakY = yAt(hourly[peakHour] ?? 0);
+  dot(o, xAt(peakHour), peakY, port ? 11 : 12, GOLDEN);
+  dot(o, xAt(peakHour), peakY, port ? 7 : 8, SUNSET);
   /* The end labels sit flush with the rule; the rest sit on their hour's start, which keeps the
      five evenly spaced. */
   const label = (lx: number, s: string, anchor: "start" | "middle" | "end") =>
@@ -860,7 +758,7 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolea
       ? val.tokensStr
       : model.prompts.toLocaleString("en-US");
   const primaryUnit = !val.effectiveHideMoney
-    ? k.c.cardByoValue
+    ? k.c.cardApiValueUnit
     : val.hasTokens
       ? k.c.tokensProcessedBare
       : k.c.promptsUnit(model.prompts);
@@ -871,42 +769,42 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolea
         ? `${val.cachedPctStr}%`
         : model.threads.toLocaleString("en-US");
   const secondaryUnit =
-    !val.effectiveHideMoney && model.cacheSavingsUsd >= 1
-      ? k.c.cardCachedUnit
+    !val.effectiveHideMoney && val.savingsUsd >= 1
+      ? k.c.cardCacheSavedUnit
       : val.hasTokens
         ? k.c.cardCachedUnit
         : k.c.threadsUnit(model.threads);
 
-  const baseNs = port ? 88 : 104;
-  const baseLs = port ? 32 : 32;
+  /* Each figure stands over its unit. */
   const sideBySide = port || w > 1000;
-  const maxPairW = sideBySide ? w * 0.46 - pad - 12 : w - pad * 2;
-  const pairWidth = (val: string, unit: string, ns: number, ls: number) =>
-    measure(val, ns, 700, false, -0.055) + ns * 0.14 + measure(unit, ls, 600, false, -0.02);
-  const widest = Math.max(
-    pairWidth(primaryVal, primaryUnit, baseNs, baseLs),
-    pairWidth(secondaryVal, secondaryUnit, baseNs, baseLs),
+  const colW = sideBySide ? (w - TILE_GAP) / 2 - pad * 2 : w - pad * 2;
+  const baseNs = port ? 92 : 86;
+  const ns = Math.min(
+    fit(primaryVal, baseNs, 700, false, -0.055, colW),
+    fit(secondaryVal, baseNs, 700, false, -0.055, colW),
   );
-  const scale = widest > maxPairW ? maxPairW / widest : 1;
-  const ns = Math.floor(baseNs * scale);
-  const ls = Math.floor(baseLs * scale);
-
+  const baseLs = port ? 30 : 27;
+  const ls = Math.min(
+    fit(primaryUnit, baseLs, 600, false, -0.02, colW),
+    fit(secondaryUnit, baseLs, 600, false, -0.02, colW),
+  );
+  const capH = inkBounds("0", ns, 700, false).ascent;
+  const unitDrop = (port ? 25 : 22) + inkBounds("H", ls, 600, false).ascent;
   const stat = (sx: number, base: number, value: string, unit: string) => {
-    const origin = flush(o, sx, base, value, ns, 700, PAPER_INK, { track: -0.055 });
-    const vw = measure(value, ns, 700, false, -0.055);
-    o.push(text(origin + vw + ns * 0.14, base, unit, ls, 600, ink(0.66), { track: -0.02 }));
+    flush(o, sx, base, value, ns, 700, PAPER_INK, { track: -0.055 });
+    flush(o, sx, base + unitDrop, unit, ls, 600, ink(0.66), { track: -0.02 });
   };
-  const capH = inkBounds(primaryVal, ns, 700, false).ascent;
   if (sideBySide) {
-    const base = y + (h + capH) / 2;
+    const base = y + (h - capH - unitDrop) / 2 + capH;
     stat(x + pad, base, primaryVal, primaryUnit);
     /* The second figure starts on the left edge of the right-hand column of tiles above. */
     stat(x + (w + TILE_GAP) / 2 + pad, base, secondaryVal, secondaryUnit);
   } else {
-    const rowGap = Math.round(ns * 1.06);
-    const firstBase = y + (h - (capH + rowGap)) / 2 + capH;
+    const rowGap = 26;
+    const row = capH + unitDrop;
+    const firstBase = y + (h - row * 2 - rowGap) / 2 + capH;
     stat(x + pad, firstBase, primaryVal, primaryUnit);
-    stat(x + pad, firstBase + rowGap, secondaryVal, secondaryUnit);
+    stat(x + pad, firstBase + row + rowGap, secondaryVal, secondaryUnit);
   }
 }
 
