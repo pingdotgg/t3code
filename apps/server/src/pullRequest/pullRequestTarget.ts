@@ -93,6 +93,20 @@ function hasKnownForge(host: string, project: OrchestrationProjectShell | undefi
   return projectHost.kind !== "unknown" && projectHost.host?.toLowerCase() === host;
 }
 
+/** Whether `target`'s URL was built here for a host that may serve the change request elsewhere. */
+export function hasUncertainUrl(input: PullRequestTarget, target: ResolvedTarget): boolean {
+  if (input.url !== undefined) return false;
+  const definition = sourceControlDefinitions.findByChangeRequestUrl(target.url);
+  return definition?.changeRequestUrlVariesOn?.(target.host) ?? false;
+}
+
+/** `target` at the address its host gives, unless that names another change request. */
+export function withHostUrl(target: ResolvedTarget, url: string): ResolvedTarget {
+  return sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number === target.number
+    ? { ...target, url }
+    : target;
+}
+
 export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(function* (
   input: PullRequestTarget,
   project: OrchestrationProjectShell | undefined,

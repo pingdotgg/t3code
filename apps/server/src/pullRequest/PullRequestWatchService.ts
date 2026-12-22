@@ -17,7 +17,9 @@ import * as Schema from "effect/Schema";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import {
+  hasUncertainUrl,
   resolveTarget,
+  withHostUrl,
   type PullRequestTarget,
   type PullRequestTargetError,
   type ResolvedTarget,
@@ -137,7 +139,7 @@ const make = Effect.gen(function* () {
     const project = yield* pullRequests
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
-    const target = yield* resolveTarget(input.target, project);
+    let target = yield* resolveTarget(input.target, project);
     const visibleLinks = threadPullRequestsOf(thread).filter(
       (link) => link.source !== "stack-dismissed",
     );
@@ -149,6 +151,8 @@ const make = Effect.gen(function* () {
         return named !== undefined && threadPullRequestKeysEqual(named, target);
       });
     const key = before ?? target;
+    const uncertainUrl = hasUncertainUrl(input.target, target);
+    if (uncertainUrl && before !== undefined) target = withHostUrl(target, before.url);
     const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(key)}`;
     if (!watching) stoppedBy.set(callKey, Math.max(stoppedBy.get(callKey) ?? 0, call));
     const watchedLink = (shell: Parameters<typeof threadPullRequestsOf>[0]) =>
@@ -190,6 +194,9 @@ const make = Effect.gen(function* () {
             PullRequestOperationError: () => Effect.undefined,
           }),
         );
+      if (uncertainUrl && read !== undefined) {
+        target = withHostUrl(target, read.url);
+      }
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;

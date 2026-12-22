@@ -22,6 +22,7 @@ import {
   type PullRequestThreadComment,
   type RuntimeMode,
   type ThreadPullRequestLink,
+  PullRequestUnavailableError,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -156,6 +157,21 @@ function makeLink(
     ...rest,
   };
 }
+
+const makeSummary = (
+  overrides: Partial<PullRequestSummary> & { readonly state: PullRequestSummary["state"] },
+): PullRequestSummary => ({
+  provider: SourceControlProviderKind.make("github"),
+  projectId: PROJECT_ID,
+  repository: "t3tools/t3code",
+  number: 42,
+  title: "Add tools",
+  url: "https://github.com/t3tools/t3code/pull/42",
+  headBranch: GitRefName.make("tools"),
+  baseBranch: GitRefName.make("main"),
+  updatedAt: "2026-08-02T00:00:00.000Z",
+  ...overrides,
+});
 
 interface HarnessOptions {
   readonly thread?: PullRequestTestThread;
@@ -532,7 +548,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
     it.effect("links the merge request URL an older self-managed GitLab returns", () =>
       Effect.gen(function* () {
+        const url = "http://git.example.test/group/project/merge_requests/183";
         const harness = yield* makeHarness({
+          pullRequests: {
+            summary: () => Effect.succeed(makeSummary({ state: "open", number: 183, url })),
+          },
           project: makeProject({
             canonicalKey: "git.example.test/group/project",
             locator: {
@@ -544,19 +564,23 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             displayName: "group/project",
           }),
         });
-        const url = "http://git.example.test/group/project/merge_requests/183";
-        expect(yield* harness.call("link_pull_request", { url })).toMatchObject({
-          host: "git.example.test",
-          repository: "group/project",
-          number: 183,
-          url,
-        });
+        const linked = { host: "git.example.test", repository: "group/project", number: 183, url };
+        const { url: _, ...named } = linked;
+        for (const input of [{ url }, named]) {
+          expect(yield* harness.call("link_pull_request", input)).toMatchObject(linked);
+        }
+        expect(yield* Ref.get(harness.commands)).toMatchObject([linked, linked]);
       }),
     );
 
     it.effect("builds the URL in the project host's own shape", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
+          // No project is on the second host, so it cannot be asked for its address.
+          pullRequests: {
+            summary: () =>
+              Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" })),
+          },
           project: makeProject({
             canonicalKey: "gitlab.com/group/sub/project",
             locator: {
@@ -829,20 +853,6 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         url: "https://github.com/t3tools/t3code/pull/42",
       },
     };
-    const makeSummary = (
-      overrides: Partial<PullRequestSummary> & { readonly state: PullRequestSummary["state"] },
-    ): PullRequestSummary => ({
-      provider: SourceControlProviderKind.make("github"),
-      projectId: PROJECT_ID,
-      repository: "t3tools/t3code",
-      number: 42,
-      title: "Add tools",
-      url: "https://github.com/t3tools/t3code/pull/42",
-      headBranch: GitRefName.make("tools"),
-      baseBranch: GitRefName.make("main"),
-      updatedAt: "2026-08-02T00:00:00.000Z",
-      ...overrides,
-    });
     const detail: PullRequestDetail = {
       provider: SourceControlProviderKind.make("github"),
       capabilities: {

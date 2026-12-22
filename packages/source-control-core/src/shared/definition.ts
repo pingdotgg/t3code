@@ -319,6 +319,11 @@ export interface SourceControlDefinition {
   readonly newRepositoryOwner: (account: string | null) => { readonly owner: string | null } | null;
   readonly defaultCloneTransport: "https" | "ssh";
   readonly changeRequestUrl: (input: ChangeRequestUrlInput) => string | null;
+  /**
+   * True when `changeRequestUrl` can be wrong on `host` because the path depends on the server's
+   * version, so only the server knows the address. Absent means never.
+   */
+  readonly changeRequestUrlVariesOn?: (host: string) => boolean;
   readonly commitUrl?: (input: CommitUrlInput) => string | null;
   /** `known` is set when the caller already knows this host serves the URL's repository. */
   readonly parseCommitUrl?: (url: URL, known: boolean) => CommitLink | null;
