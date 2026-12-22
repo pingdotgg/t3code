@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   CheckpointId,
   CheckpointScopeId,
+  EnvironmentId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -14,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import {
   fileReadExcerpt,
   isJsonToolText,
+  threadReadTarget,
   toolArgumentLanguage,
   toolCallLines,
   turnItemHasDetail,
@@ -555,4 +557,14 @@ describe("compacted item detail fetch predicates", () => {
       }),
     ).toBe(true);
   });
+});
+
+it.each([
+  [{ itemId: "message" }, "thread"],
+  [{ itemId: "message", threadId: "other" }, "other"],
+  [{ itemId: "message", environmentId: "linked" }, undefined],
+  [{}, undefined],
+])("an unfinished thread read of %j links to %s", (input, threadId) => {
+  const item = { ...toolItem(undefined), toolName: "t3-code.t3_thread_read", input };
+  expect(threadReadTarget(item, EnvironmentId.make("local"))?.ref.threadId).toBe(threadId);
 });

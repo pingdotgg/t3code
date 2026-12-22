@@ -74,6 +74,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
+  sideChatContextThreadId,
 } from "@t3tools/contracts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
@@ -4110,26 +4111,37 @@ const make = Effect.gen(function* () {
         (input.itemId !== undefined || input.afterPosition !== undefined
           ? 0
           : DEFAULT_THREAD_RUN_LIMIT);
-      const { parent, target, shell, runCount } = yield* loadReadableThread(
-        scope,
-        input.threadId,
-        requestedRunLimit,
-      );
       const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
-      const timeline = yield* threadManagement
-        .getTimelinePage(shell.id, {
-          ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
-          ...(newestFirst
-            ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
-            : {}),
-          limit,
-          view,
-          ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
-        })
-        .pipe(Effect.mapError(threadManagementFailure));
+      const load = Effect.fnUntraced(function* (threadId: ThreadId | undefined) {
+        const source = yield* loadReadableThread(scope, threadId, requestedRunLimit);
+        const timeline = yield* threadManagement
+          .getTimelinePage(source.shell.id, {
+            ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
+            ...(newestFirst
+              ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
+              : {}),
+            limit,
+            view,
+            ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        return { ...source, timeline };
+      });
+      let loaded = yield* load(input.threadId);
+      // A side chat's model holds its parent's message notices, but its timeline omits those items.
+      while (
+        input.threadId === undefined &&
+        input.itemId !== undefined &&
+        loaded.timeline.items.length === 0
+      ) {
+        const contextThreadId = sideChatContextThreadId(loaded.shell.lineage);
+        if (contextThreadId === null) break;
+        loaded = yield* load(contextThreadId);
+      }
+      const { parent, target, shell, runCount, timeline } = loaded;
       const messageIdsByThread = new Map<ThreadId, Array<MessageId>>();
       for (const row of timeline.items) {
         if (row.item.type !== "user_message" && row.item.type !== "assistant_message") continue;

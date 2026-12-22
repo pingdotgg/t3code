@@ -36,7 +36,18 @@ export function threadReadTarget(
   const output = compactDynamicToolOutput(item.output, item.toolName);
   const returned = output?.isError ? undefined : output?.thread;
   const id = typeof args?.threadId === "string" ? args.threadId.trim() : "";
-  const threadId = id ? ThreadId.make(id) : returned ? ThreadId.make(returned.threadId) : null;
+  const inputEnvironment = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
+  // A message notice names only the item, so until the result names a thread it is the row's own.
+  const readsOwnThread =
+    typeof args?.itemId === "string" &&
+    (inputEnvironment === "" || inputEnvironment === sourceEnvironmentId);
+  const threadId = id
+    ? ThreadId.make(id)
+    : returned
+      ? ThreadId.make(returned.threadId)
+      : readsOwnThread
+        ? item.threadId
+        : null;
   if (threadId === null) return null;
   const thread = returned?.threadId === threadId ? returned : undefined;
   let linkedEnvironmentId: EnvironmentId | null = null;
@@ -51,7 +62,6 @@ export function threadReadTarget(
       return undefined;
     });
   }
-  const inputEnvironment = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
   const environmentId = inputEnvironment
     ? EnvironmentId.make(inputEnvironment)
     : (linkedEnvironmentId ?? sourceEnvironmentId);

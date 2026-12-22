@@ -816,6 +816,56 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
     }),
   );
 
+  it.effect("readThread finds the item of a message notice a side chat got from its parent", () =>
+    Effect.gen(function* () {
+      const contextThreadId = ThreadId.make("thread-mcp-side-chat-context");
+      const itemId = TurnItemId.make("turn-item:message:notice");
+      const context = makeShell({ threadId: contextThreadId, title: "Context" });
+      const sideChat = makeShell({
+        threadId: parentThreadId,
+        title: "Side chat",
+        lineage: {
+          parentThreadId: contextThreadId,
+          relationshipToParent: "fork",
+          rootThreadId: contextThreadId,
+          sideChat: true,
+        },
+      });
+      const shellOf = (threadId: ThreadId) => (threadId === contextThreadId ? context : sideChat);
+      const row = makeTimelineRow({
+        position: 0,
+        visibility: "local",
+        sourceThreadId: contextThreadId,
+        sourceItemId: itemId,
+        runId: activeRunId,
+        title: null,
+        content: "update from another thread",
+      });
+      const layer = layerService({
+        getTimelinePage: (threadId) =>
+          Effect.succeed({
+            items: threadId === contextThreadId ? [row] : [],
+            totalItems: 1,
+            hasMore: false,
+            hasEarlier: false,
+          }),
+        getThreadRecords: (threadId) => Effect.succeed(makeProjection(shellOf(threadId))),
+        getProjectThreadRecords: ({ threadId }) =>
+          Effect.succeed(makeProjection(shellOf(threadId))),
+        getRunCount: () => Effect.succeed(0),
+        getThreadShell: (threadId) => Effect.succeed(shellOf(threadId)),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const notice = yield* service.readThread(makeScope(), { itemId });
+        expect(notice.thread.threadId).toBe(contextThreadId);
+        expect(notice.items[0]?.text).toBe("update from another thread");
+        const named = yield* service.readThread(makeScope(), { threadId: parentThreadId, itemId });
+        expect(named.items).toEqual([]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("readThread returns the newest items that fit the response budget", () =>
     Effect.gen(function* () {
       const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
