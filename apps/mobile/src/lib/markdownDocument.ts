@@ -17,6 +17,7 @@ import {
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -42,18 +43,35 @@ export function splitLeadingBom(markdown: string): readonly [bom: string, source
   return markdown.startsWith("\uFEFF") ? ["\uFEFF", markdown.slice(1)] : ["", markdown];
 }
 
-function applyMarkdownEdits(markdown: string, edits: MarkdownEdit[]): string {
-  if (edits.length === 0) return markdown;
-  const [bom, source] = splitLeadingBom(markdown);
-  const parts: string[] = [bom];
-  let offset = 0;
+function sliceWithEdits(
+  source: string,
+  start: number,
+  end: number,
+  edits: readonly MarkdownEdit[],
+): string {
+  if (edits.length === 0) return source.slice(start, end);
+  const parts: string[] = [];
+  let offset = start;
   // AST traversal emits disjoint edits in source order.
   for (const edit of edits) {
     parts.push(source.slice(offset, edit.start), edit.content);
     offset = edit.end;
   }
-  parts.push(source.slice(offset));
+  parts.push(source.slice(offset, end));
   return parts.join("");
+}
+
+function applyMarkdownEdits(markdown: string, edits: MarkdownEdit[]): string {
+  if (edits.length === 0) return markdown;
+  const [bom, source] = splitLeadingBom(markdown);
+  return `${bom}${sliceWithEdits(source, 0, source.length, edits)}`;
+}
+
+function headingBody(text: string): string {
+  return text
+    .replace(/[ \t]*(?:\r\n?|\n)[ \t]*/g, " ")
+    .trim()
+    .replace(/(^|[ \t])(#+)$/, "$1\\$2");
 }
 
 function decodeCodePoint(codePoint: number, entity: string): string {
@@ -326,11 +344,7 @@ export function markdownHtmlContent(
   let headingStart: number | undefined;
   const closeHeading = (closingBreak: string) => {
     if (headingStart === undefined) return;
-    const body = result
-      .splice(headingStart + 1)
-      .join("")
-      .replace(/[ \t]*(?:\r\n?|\n)[ \t]*/g, " ")
-      .trim();
+    const body = headingBody(result.splice(headingStart + 1).join(""));
     if (body) {
       append(body);
       append(closingBreak);
@@ -348,7 +362,7 @@ export function markdownHtmlContent(
     const rawTag = match[0];
     end = match.index + rawTag.length;
     const headingOpen =
-      !options.inTableCell && anchors.open === 0 && !/\/\s*>$/.test(rawTag)
+      !options.inTableCell && !options.inline && anchors.open === 0 && !/\/\s*>$/.test(rawTag)
         ? /^<h([1-6])(?=[\s/>])/i.exec(rawTag)
         : null;
     if (headingOpen) {
@@ -359,7 +373,7 @@ export function markdownHtmlContent(
         ) - 1;
       continue;
     }
-    if (headingStart !== undefined && /^<\/h[1-6][\s>]/i.test(rawTag)) {
+    if (headingStart !== undefined && anchors.open === 0 && /^<\/h[1-6][\s>]/i.test(rawTag)) {
       closeHeading("\n\n");
       continue;
     }
@@ -474,7 +488,31 @@ export function markdownWithHtml(markdown: string): string {
     const ruby = phrasing
       ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
       : undefined;
-    for (const child of children) {
+    const canInlineHeading = node.type === "paragraph" && !inTableCell && !inLink;
+    const nodeStart = node.position?.start.offset ?? 0;
+    let openHeading:
+      | {
+          readonly level: number;
+          readonly start: number;
+          readonly bodyStart: number;
+          readonly editIndex: number;
+        }
+      | undefined;
+    const closeInlineHeading = (closeStart: number, closeEnd: number, closingBreak: string) => {
+      if (!openHeading) return;
+      const bodyEdits = edits.splice(openHeading.editIndex);
+      const body = headingBody(
+        sliceWithEdits(source, openHeading.bodyStart, closeStart, bodyEdits),
+      );
+      const leadingBreak = openHeading.start > nodeStart ? "\n\n" : "";
+      const content = body
+        ? `${leadingBreak}${"#".repeat(openHeading.level)} ${body}${closingBreak}`
+        : leadingBreak;
+      edits.push({ start: openHeading.start, end: closeEnd, content });
+      openHeading = undefined;
+    };
+    for (let index = 0; index < children.length; index += 1) {
+      const child = children[index]!;
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
       const linkLabel = inLink || (anchors?.open ?? 0) > 0;
@@ -491,6 +529,31 @@ export function markdownWithHtml(markdown: string): string {
         visit(child, inTableCell, linkLabel);
         continue;
       }
+      const tags = childTags.get(child);
+      if (
+        canInlineHeading &&
+        !linkLabel &&
+        start !== undefined &&
+        end !== undefined &&
+        tags?.length === 1
+      ) {
+        const rawTag = tags[0]![0];
+        const headingOpen = !/\/\s*>$/.test(rawTag) ? /^<h([1-6])(?=[\s/>])/i.exec(rawTag) : null;
+        if (headingOpen) {
+          closeInlineHeading(start, start, "\n\n");
+          openHeading = {
+            level: Number(headingOpen[1]),
+            start,
+            bodyStart: end,
+            editIndex: edits.length,
+          };
+          continue;
+        }
+        if (openHeading && /^<\/h[1-6][\s>]/i.test(rawTag)) {
+          closeInlineHeading(start, end, index < children.length - 1 ? "\n\n" : "");
+          continue;
+        }
+      }
       const following = end === undefined ? undefined : { text: source, index: end };
       const content = markdownHtmlContent(child.value, {
         anchors,
@@ -498,13 +561,17 @@ export function markdownWithHtml(markdown: string): string {
         inTableCell,
         inline: phrasing,
         following,
-        tags: childTags.get(child),
+        tags,
       });
       if (start === undefined || end === undefined) continue;
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))
         edits.push({ start: start - 1, end: start, content: "\\!" });
       edits.push({ start, end, content });
+    }
+    if (openHeading) {
+      const nodeEnd = node.position?.end.offset;
+      if (nodeEnd !== undefined) closeInlineHeading(nodeEnd, nodeEnd, "");
     }
   };
   visit(parse(markdown), false, false);
@@ -548,15 +615,31 @@ export function splitMarkdownAlignment(markdown: string): ReadonlyArray<{
     if (prev && prev.align === align) prev.markdown += `\n\n${slice}`;
     else segments.push({ markdown: slice, align, sourceOffset: start });
   };
-  const scan = (node: MarkdownNode, inline: boolean) => {
-    if (node.type !== "html") {
-      if (stack.length > 0 && node.type === "paragraph")
-        node.children.forEach((c) => scan(c, true));
-      return;
-    }
+  const scanHtml = (
+    node: Extract<MarkdownNode, { type: "html" }>,
+    inline: boolean,
+    tags: readonly RegExpExecArray[],
+    anchors: AnchorState | undefined,
+  ) => {
     if (node.position?.start.offset === undefined) return;
     const nodeStart = bom.length + node.position.start.offset;
-    for (const tag of markdownHtmlTags(node.value)) {
+    for (const tag of tags) {
+      if (anchors && ANCHOR_TAG.test(tag[0])) {
+        const replacement = nextReplacement(anchors);
+        if (replacement === "[") {
+          anchors.open += 1;
+        } else if (replacement) {
+          anchors.open -= 1;
+          if (anchors.open === 0) {
+            const nextAlign = stack.at(-1)?.align;
+            if (nextAlign !== activeAlign) {
+              push(nodeStart + tag.index + tag[0].length, activeAlign);
+              activeAlign = nextAlign;
+            }
+          }
+        }
+        continue;
+      }
       const match = ALIGN_TAG.exec(tag[0]);
       if (!match) continue;
       const closing = match[1] === "/";
@@ -565,8 +648,8 @@ export function splitMarkdownAlignment(markdown: string): ReadonlyArray<{
       const tagStart = nodeStart + tag.index;
       if (!closing) {
         if (inline && stack.length === 0) continue;
-        const nextAlign = parseTextAlign(tag[0], name) ?? activeAlign;
-        if (nextAlign !== activeAlign) {
+        const nextAlign = parseTextAlign(tag[0], name) ?? stack.at(-1)?.align;
+        if ((anchors?.open ?? 0) === 0 && nextAlign !== activeAlign) {
           push(tagStart, activeAlign);
           activeAlign = nextAlign;
         }
@@ -576,18 +659,71 @@ export function splitMarkdownAlignment(markdown: string): ReadonlyArray<{
         if (matchIndex === -1) continue;
         stack.length = matchIndex;
         const nextAlign = stack.at(-1)?.align;
-        if (nextAlign !== activeAlign) {
+        if ((anchors?.open ?? 0) === 0 && nextAlign !== activeAlign) {
           push(tagStart + tag[0].length, activeAlign);
           activeAlign = nextAlign;
         }
       }
     }
   };
-  for (const node of parse(markdown).children) scan(node, false);
+  const scan = (node: MarkdownNode) => {
+    if (node.type !== "html") {
+      if (stack.length > 0 && (node.type === "paragraph" || node.type === "heading")) {
+        const childTags = new Map<MarkdownNode, RegExpExecArray[]>();
+        const anchorTags: string[] = [];
+        for (const child of node.children) {
+          if (child.type !== "html") continue;
+          const tags = markdownHtmlTags(child.value);
+          childTags.set(child, tags);
+          for (const tag of tags) if (ANCHOR_TAG.test(tag[0])) anchorTags.push(tag[0]);
+        }
+        const anchors = anchorTags.length > 0 ? anchorMarkdown(anchorTags) : undefined;
+        for (const child of node.children) {
+          if (child.type === "html") scanHtml(child, true, childTags.get(child)!, anchors);
+        }
+      }
+      return;
+    }
+    const tags = markdownHtmlTags(node.value);
+    const anchorTags = tags.map((tag) => tag[0]).filter((tag) => ANCHOR_TAG.test(tag));
+    const anchors = anchorTags.length > 0 ? anchorMarkdown(anchorTags) : undefined;
+    scanHtml(node, false, tags, anchors);
+  };
+  for (const node of parse(markdown).children) scan(node);
   push(markdown.length, activeAlign);
   return segments.some((s) => s.align !== undefined)
     ? segments
     : [{ markdown, align: undefined, sourceOffset: 0 }];
+}
+
+/** Number of native-toggleable GFM task items in `markdown`, matching `markdownTaskMarkerOffset`. */
+export function markdownTaskItemCount(markdown: string): number {
+  if (!/\[[ xX]\]/.test(markdown)) return 0;
+  const [, source] = splitLeadingBom(markdown);
+  let count = 0;
+  const visit = (node: MarkdownNode) => {
+    if (node.type === "listItem") {
+      const first = node.children[0];
+      const emptyTask =
+        first?.type === "paragraph" &&
+        /^\[[ xX]\][ \t]*$/.test(
+          source.slice(first.position?.start.offset, first.position?.end.offset),
+        );
+      const start = node.position?.start.offset;
+      const offset = start === undefined ? null : taskListMarkerOffset(source, start);
+      if (
+        (typeof node.checked === "boolean" || emptyTask) &&
+        start !== undefined &&
+        offset !== null &&
+        !/[\r\n]/.test(source.slice(start, offset))
+      ) {
+        count += 1;
+      }
+    }
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(parse(markdown));
+  return count;
 }
 
 /** Reference definitions as authored, one line each, so a Windows destination keeps its backslashes. */

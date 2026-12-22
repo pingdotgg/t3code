@@ -2,21 +2,35 @@ import { decodeComposerContextFragment } from "@t3tools/shared/composerContextCl
 import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import {
   markdownReferenceDefinitions,
+  markdownTaskItemCount,
   splitMarkdownAlignment,
   withReferenceDefinitions,
 } from "../lib/markdownDocument";
 import { MarkdownImageAlignContext } from "../features/threads/ThreadMarkdownImage";
 import { useGT } from "gt-react-native";
-import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import {
+  isValidElement,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
 import {
   EnrichedMarkdownText,
   type AccessibilityLabels,
+  type HighlightLayoutEvent,
+  type HighlightRect,
   type MarkdownCodeBlock,
   type MarkdownImageBlock,
   type MarkdownLinkOccurrence,
   type MarkdownStyle,
+  type RenderedTextBlock,
+  type RenderedTextChangeEvent,
   type SelectionCopyEvent,
+  type TextHighlight,
+  type TextPressEvent,
   type TextSelectionMenuConfig,
 } from "react-native-enriched-markdown";
 import { codeFenceRenderer } from "./codeBlockMarkdown";
@@ -234,12 +248,191 @@ function codeBlockElement(
   return undefined;
 }
 
+type AlignmentSegment = ReturnType<typeof splitMarkdownAlignment>[number];
+type SegmentTextRange = { readonly base: number; readonly length: number };
+type SegmentHighlights = {
+  readonly highlights: ReadonlyArray<TextHighlight>;
+  readonly docIndices: ReadonlyArray<number>;
+};
+
+const EMPTY_SEGMENT_HIGHLIGHTS: SegmentHighlights = { highlights: [], docIndices: [] };
+
+function aggregateRenderedSegments(
+  segments: ReadonlyArray<AlignmentSegment>,
+  renderedByOffset: ReadonlyMap<number, RenderedTextChangeEvent>,
+): {
+  readonly event: RenderedTextChangeEvent;
+  readonly offsets: Map<number, SegmentTextRange>;
+} {
+  let text = "";
+  const blocks: RenderedTextBlock[] = [];
+  const offsets = new Map<number, SegmentTextRange>();
+  for (const segment of segments) {
+    const entry = renderedByOffset.get(segment.sourceOffset);
+    if (!entry || entry.text.length === 0) continue;
+    const base = text.length === 0 ? 0 : text.length + 1;
+    text = text.length === 0 ? entry.text : `${text}\n${entry.text}`;
+    offsets.set(segment.sourceOffset, { base, length: entry.text.length });
+    for (const block of entry.blocks) {
+      blocks.push({ start: base + block.start, end: base + block.end, kind: block.kind });
+    }
+  }
+  return { event: { text, blocks }, offsets };
+}
+
+function sameSegmentOffsets(
+  a: ReadonlyMap<number, SegmentTextRange>,
+  b: ReadonlyMap<number, SegmentTextRange>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    const other = b.get(key);
+    if (!other || other.base !== value.base || other.length !== value.length) return false;
+  }
+  return true;
+}
+
+function segmentTaskOffsets(segments: ReadonlyArray<AlignmentSegment>): ReadonlyArray<number> {
+  const offsets: number[] = [];
+  let total = 0;
+  for (const segment of segments) {
+    offsets.push(total);
+    total += markdownTaskItemCount(segment.markdown);
+  }
+  return offsets;
+}
+
+function sliceSegmentHighlights(
+  segments: ReadonlyArray<AlignmentSegment>,
+  segmentOffsets: ReadonlyMap<number, SegmentTextRange>,
+  highlights: ReadonlyArray<TextHighlight> | undefined,
+): ReadonlyArray<SegmentHighlights> {
+  if (!highlights?.length) return segments.map(() => EMPTY_SEGMENT_HIGHLIGHTS);
+  return segments.map((segment) => {
+    const range = segmentOffsets.get(segment.sourceOffset);
+    if (!range || range.length === 0) return EMPTY_SEGMENT_HIGHLIGHTS;
+    const local: TextHighlight[] = [];
+    const docIndices: number[] = [];
+    highlights.forEach((highlight, docIndex) => {
+      const start = Math.max(highlight.start, range.base) - range.base;
+      const end = Math.min(highlight.end, range.base + range.length) - range.base;
+      if (start < end) {
+        local.push({ ...highlight, start, end });
+        docIndices.push(docIndex);
+      }
+    });
+    return local.length > 0 ? { highlights: local, docIndices } : EMPTY_SEGMENT_HIGHLIGHTS;
+  });
+}
+
+function pruneStaleOffsets(map: Map<number, unknown>, activeOffsets: ReadonlySet<number>) {
+  for (const key of map.keys()) {
+    if (!activeOffsets.has(key)) map.delete(key);
+  }
+}
+
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const segments = useMemo(() => splitMarkdownAlignment(props.markdown), [props.markdown]);
   if (segments.length === 1) {
     return <EnrichedMarkdownBlock {...props} textAlign={segments[0]!.align ?? props.textAlign} />;
   }
-  const definitions = markdownReferenceDefinitions(props.markdown);
+  return <SegmentedEnrichedMarkdownText {...props} segments={segments} />;
+}
+
+function SegmentedEnrichedMarkdownText(
+  props: SelectableMarkdownTextProps & { readonly segments: ReadonlyArray<AlignmentSegment> },
+) {
+  const { segments, ...blockProps } = props;
+  const definitions = useMemo(() => markdownReferenceDefinitions(props.markdown), [props.markdown]);
+  const taskOffsets = useMemo(
+    () => (props.onTaskListItemPress ? segmentTaskOffsets(segments) : undefined),
+    [segments, props.onTaskListItemPress],
+  );
+
+  const trackRenderedText =
+    props.onRenderedTextChange !== undefined ||
+    props.highlights !== undefined ||
+    props.onTextPress !== undefined;
+  const renderedRef = useRef<Map<number, RenderedTextChangeEvent>>(new Map());
+  const segmentLayoutsRef = useRef<Map<number, { readonly x: number; readonly y: number }>>(
+    new Map(),
+  );
+  const segmentRectsRef = useRef<Map<number, ReadonlyArray<HighlightRect>>>(new Map());
+  const [segmentOffsets, setSegmentOffsets] = useState<ReadonlyMap<number, SegmentTextRange>>(
+    () => new Map(),
+  );
+
+  const segmentHighlights = useMemo(
+    () => sliceSegmentHighlights(segments, segmentOffsets, props.highlights),
+    [segments, segmentOffsets, props.highlights],
+  );
+
+  const emitHighlightLayout = () => {
+    if (!props.onHighlightLayout) return;
+    const highlights: HighlightRect[] = [];
+    segments.forEach((segment, index) => {
+      if (segmentHighlights[index]!.highlights.length === 0) return;
+      const rects = segmentRectsRef.current.get(segment.sourceOffset);
+      if (!rects?.length) return;
+      const layout = segmentLayoutsRef.current.get(segment.sourceOffset);
+      const dx = layout?.x ?? 0;
+      const dy = layout?.y ?? 0;
+      for (const rect of rects) {
+        highlights.push({ ...rect, x: rect.x + dx, y: rect.y + dy });
+      }
+    });
+    highlights.sort((a, b) => a.index - b.index);
+    props.onHighlightLayout({ highlights });
+  };
+
+  const handleRenderedTextChange = (sourceOffset: number, event: RenderedTextChangeEvent) => {
+    renderedRef.current.set(sourceOffset, event);
+    const activeOffsets = new Set(segments.map((segment) => segment.sourceOffset));
+    pruneStaleOffsets(renderedRef.current, activeOffsets);
+    pruneStaleOffsets(segmentLayoutsRef.current, activeOffsets);
+    pruneStaleOffsets(segmentRectsRef.current, activeOffsets);
+    const aggregated = aggregateRenderedSegments(segments, renderedRef.current);
+    setSegmentOffsets((prev) =>
+      sameSegmentOffsets(prev, aggregated.offsets) ? prev : aggregated.offsets,
+    );
+    props.onRenderedTextChange?.(aggregated.event);
+  };
+
+  const handleTextPress = (sourceOffset: number, tap: TextPressEvent) => {
+    if (!props.onTextPress) return;
+    const entry = renderedRef.current.get(sourceOffset);
+    const aggregated = aggregateRenderedSegments(segments, renderedRef.current);
+    const range = aggregated.offsets.get(sourceOffset);
+    if (entry && range) {
+      const localBlock = entry.blocks.find(
+        (block) => entry.text.slice(block.start, block.end) === tap.text,
+      );
+      const localStart = localBlock ? localBlock.start : entry.text.indexOf(tap.text);
+      if (localStart !== -1) {
+        props.onTextPress({
+          text: aggregated.event.text,
+          index: range.base + localStart + tap.index,
+        });
+        return;
+      }
+    }
+    props.onTextPress(tap);
+  };
+
+  const handleHighlightLayout = (
+    sourceOffset: number,
+    docIndices: ReadonlyArray<number>,
+    event: HighlightLayoutEvent,
+  ) => {
+    const mapped = event.highlights.map((rect) => ({
+      ...rect,
+      index: docIndices[rect.index] ?? rect.index,
+    }));
+    if (mapped.length > 0) segmentRectsRef.current.set(sourceOffset, mapped);
+    else segmentRectsRef.current.delete(sourceOffset);
+    emitHighlightLayout();
+  };
+
   return (
     <View
       style={{
@@ -249,16 +442,60 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         marginBottom: props.marginBottom,
       }}
     >
-      {segments.map((segment) => (
-        <EnrichedMarkdownBlock
-          key={segment.sourceOffset}
-          {...props}
-          marginTop={undefined}
-          marginBottom={undefined}
-          markdown={withReferenceDefinitions(segment.markdown, definitions)}
-          textAlign={segment.align ?? props.textAlign}
-        />
-      ))}
+      {segments.map((segment, index) => {
+        const localHighlights = segmentHighlights[index]!;
+        return (
+          <View
+            key={segment.sourceOffset}
+            style={{ flexShrink: 1, minWidth: 0 }}
+            onLayout={
+              props.onHighlightLayout
+                ? (event) => {
+                    const { x, y } = event.nativeEvent.layout;
+                    const prev = segmentLayoutsRef.current.get(segment.sourceOffset);
+                    if (prev?.x === x && prev?.y === y) return;
+                    segmentLayoutsRef.current.set(segment.sourceOffset, { x, y });
+                    if (segmentRectsRef.current.get(segment.sourceOffset)?.length) {
+                      emitHighlightLayout();
+                    }
+                  }
+                : undefined
+            }
+          >
+            <EnrichedMarkdownBlock
+              {...blockProps}
+              marginTop={undefined}
+              marginBottom={undefined}
+              markdown={withReferenceDefinitions(segment.markdown, definitions)}
+              textAlign={segment.align ?? props.textAlign}
+              highlights={props.highlights ? localHighlights.highlights : undefined}
+              onRenderedTextChange={
+                trackRenderedText
+                  ? (event) => handleRenderedTextChange(segment.sourceOffset, event)
+                  : undefined
+              }
+              onTextPress={
+                props.onTextPress ? (tap) => handleTextPress(segment.sourceOffset, tap) : undefined
+              }
+              onHighlightLayout={
+                props.onHighlightLayout
+                  ? (event) =>
+                      handleHighlightLayout(segment.sourceOffset, localHighlights.docIndices, event)
+                  : undefined
+              }
+              onTaskListItemPress={
+                props.onTaskListItemPress
+                  ? (event) =>
+                      props.onTaskListItemPress?.({
+                        ...event,
+                        index: event.index + (taskOffsets?.[index] ?? 0),
+                      })
+                  : undefined
+              }
+            />
+          </View>
+        );
+      })}
     </View>
   );
 }
