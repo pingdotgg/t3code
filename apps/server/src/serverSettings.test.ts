@@ -458,7 +458,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("keeps a CLI rename during a settings save", () =>
+  it.effect.each(["before", "during"])("keeps a CLI rename %s a settings save", (when) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -481,12 +481,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           assert.equal((yield* read).environmentName, "Beta");
         }).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
 
-        const lock = path.join(path.dirname(settingsPath), ".settings.json.lock");
-        interleave = Effect.gen(function* () {
-          if (yield* fs.exists(lock)) return;
-          interleave = Effect.void;
-          yield* rename;
-        }).pipe(Effect.orDie);
+        if (when === "before") yield* rename;
+        else {
+          const lock = path.join(path.dirname(settingsPath), ".settings.json.lock");
+          interleave = Effect.gen(function* () {
+            if (yield* fs.exists(lock)) return;
+            interleave = Effect.void;
+            yield* rename;
+          }).pipe(Effect.orDie);
+        }
         yield* service.updateSettings({ defaultAutoPull: true });
         // A server sharing the CLI lock would let the rename finish only after its own save.
         yield* interleave;
