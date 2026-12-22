@@ -39,6 +39,7 @@ import { isGitImport, parseTurnDiffFilesFromNumstat, type TurnDiffFileSummary } 
 // Windows limits a command line to 32,767 characters. Leave room for the rest of git's arguments.
 const MAX_PATHSPEC_CHARS = 24_000;
 const REPOSITORY_DIFF_CONCURRENCY = 6;
+const TRUNCATED_MARKER_BYTES = Buffer.byteLength(CHECKPOINT_DIFF_TRUNCATED_MARKER);
 
 function batchFilePaths(files: ReadonlyArray<TurnDiffFileSummary>) {
   const batches: string[][] = [];
@@ -177,10 +178,7 @@ export const make = Effect.gen(function* () {
         // Streaming decode drops an incomplete final UTF-8 character at the byte boundary.
         diff =
           new TextDecoder().decode(
-            Buffer.from(diff).subarray(
-              0,
-              Math.max(0, maxBytes - Buffer.byteLength(CHECKPOINT_DIFF_TRUNCATED_MARKER)),
-            ),
+            Buffer.from(diff).subarray(0, Math.max(0, maxBytes - TRUNCATED_MARKER_BYTES)),
             { stream: true },
           ) + CHECKPOINT_DIFF_TRUNCATED_MARKER;
         break;
@@ -201,8 +199,8 @@ export const make = Effect.gen(function* () {
     readonly nested: ReadonlyMap<string, ReadonlyArray<string>>;
     readonly maxBytes: number;
   }) {
-    const markerBytes = Buffer.byteLength(CHECKPOINT_DIFF_TRUNCATED_MARKER);
-    if (input.maxBytes <= markerBytes) return [];
+    // A patch holding only the marker has no files, and web then shows the whole turn as raw text.
+    if (input.maxBytes <= TRUNCATED_MARKER_BYTES) return [];
     const changed = yield* Effect.forEach(
       input.projection.checkpointScopes.filter((scope) => typeof scope.repositoryPath === "string"),
       (scope) => {
@@ -235,7 +233,7 @@ export const make = Effect.gen(function* () {
     const repositories: Array<ThreadTurnRepositoryDiff> = [];
     let remainingBytes = input.maxBytes;
     for (const { scope, comparison } of changed.flat()) {
-      if (remainingBytes <= markerBytes) break;
+      if (remainingBytes <= TRUNCATED_MARKER_BYTES) break;
       const diff = yield* patchBetween(comparison, remainingBytes).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("checkpoint repository diff unavailable", {
