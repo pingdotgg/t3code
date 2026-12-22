@@ -257,6 +257,27 @@ it.effect("a click opens a file as a preview tab, and a double click keeps it op
   }),
 );
 
+it.effect(
+  "a file under a folder literally named ~ opens workspace-relative, as apps/web (#61666)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+      const folder = HtmlLocator.role("treeitem", { name: "~" });
+      s.loaded("dirs", at(""), {
+        entries: [{ path: "~", kind: "directory", ignored: false }],
+        truncated: false,
+      }).click(folder);
+      s.resolve(SaveExpanded, Component.noop)
+        .loaded("dirs", at("~"), {
+          entries: [{ path: "~/notes.txt", kind: "file", ignored: false }],
+          truncated: false,
+        })
+        .click(HtmlLocator.role("treeitem", { name: "notes.txt" }))
+        .emitted(FileBrowserEvents.RequestedOpenFile({ path: "./~/notes.txt", preview: true }))
+        .resolve(PersistStoredValue, Component.noop);
+    }),
+);
+
 it.effect("a file tab's explorer starts where the tree that opened the file was scrolled", () =>
   Effect.gen(function* () {
     // The tab's explorer is a new tree; apps/web keeps one, so the row a double click's first

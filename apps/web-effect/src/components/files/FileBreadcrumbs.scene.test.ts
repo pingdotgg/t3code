@@ -25,6 +25,24 @@ it.effect("a folder crumb asks to open its folder", () =>
   }),
 );
 
+it.effect("a file under a folder literally named ~ shows plain crumbs, as apps/web (#61666)", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FileBreadcrumbsNoDeps, {
+      environmentId: memoryEnvironmentId,
+      cwd: "/workspace/codething-mvp",
+      projectName: "codething-mvp",
+      relativePath: "./~/notes.txt",
+      canNavigateFolder: true,
+    });
+    s.expect(HtmlLocator.role("button", { name: "." }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role("button", { name: "notes.txt" }))
+      .toHaveAttribute("aria-current", "page")
+      .click(HtmlLocator.role("button", { name: "~" }))
+      .emitted(FileBreadcrumbsEvents.RequestedNavigateFolder({ path: "~" }));
+  }),
+);
+
 it.effect("a folder crumb's path tooltip wraps at directory separators", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(FileBreadcrumbsNoDeps, {
