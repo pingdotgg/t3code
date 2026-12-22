@@ -2,7 +2,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import {
   DownloadIcon,
-  PenLineIcon,
   CopyIcon,
   CheckIcon,
   Code2Icon,
@@ -72,6 +71,7 @@ import {
   type ComponentProps,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
@@ -119,6 +119,11 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
+import {
+  MarkdownEditorSelect,
+  useMarkdownEditorPreference,
+  type MarkdownEditor,
+} from "./MarkdownEditorSelect";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import {
@@ -1636,6 +1641,30 @@ function FilePreviewPanelContent({
     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
   const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
   const positionKey = useContext(PreviewPositionKey);
+  const [preferredEditor] = useMarkdownEditorPreference();
+  const [choices, setChoices] = useState<
+    { key: string; reveal: number | null; editor: MarkdownEditor; preference: MarkdownEditor }[]
+  >([]);
+  const currentChoice = choices.find(
+    (choice) =>
+      choice.key === positionKey &&
+      (choice.reveal === null || choice.reveal === revealRequestId) &&
+      choice.preference === preferredEditor,
+  );
+  const selectEditor = (
+    editor: MarkdownEditor,
+    key = positionKey,
+    reveal: number | null = revealRequestId,
+  ) => {
+    if (key === null) return;
+    setChoices((previous) => [
+      { key, reveal, editor, preference: preferredEditor },
+      ...previous
+        .filter((choice) => choice.key !== key && choice.preference === preferredEditor)
+        .slice(0, 99),
+    ]);
+  };
+  if (currentChoice?.reveal === null) selectEditor(currentChoice.editor);
   const [writing, setWriting] = useState<{ key: string; reveal: number } | null>(null);
   const writingThisFile =
     writing !== null && writing.key === positionKey && writing.reveal === revealRequestId;
@@ -1652,7 +1681,16 @@ function FilePreviewPanelContent({
     !file.data.readOnly &&
     !file.data.truncated &&
     (writingThisFile || file.data.byteLength <= 128 * 1024);
-  const editingDocument = canWriteDocument && writingThisFile;
+  const editingDocument =
+    canWriteDocument &&
+    (currentChoice?.editor ?? (revealLine === null ? preferredEditor : "t3-viewer")) ===
+      "sanu-writer";
+  // Only an uninterrupted editing session may grow past the entry limit.
+  if (editingDocument && !writingThisFile) {
+    setWriting({ key: positionKey, reveal: revealRequestId });
+  } else if (!editingDocument && writing !== null) {
+    setWriting(null);
+  }
   const renderMarkdown =
     !editingDocument && markdownRenderable && renderMarkdownPreferred && revealHandled;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
@@ -1919,7 +1957,10 @@ function FilePreviewPanelContent({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {showsHeader ? (
-        <div className={FILE_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
+        <div
+          className={cn(FILE_SURFACE_SUBHEADER_CLASS, "@container/file-bar")}
+          data-surface-subheader
+        >
           <ScrollArea
             radius="none"
             ref={breadcrumbRef}
@@ -1966,27 +2007,17 @@ function FilePreviewPanelContent({
             </FileSurfaceAction>
           ) : null}
           {canWriteDocument ? (
-            <FileSurfaceAction
-              label={editingDocument ? gt`Show markdown source` : gt`Edit formatted Markdown`}
-              pressed={editingDocument}
-              onPress={() => {
-                if (editingDocument) setRenderMarkdownPreferred(false);
-                setWriting(editingDocument ? null : { key: positionKey, reveal: revealRequestId });
-              }}
-            >
-              {editingDocument ? (
-                <Code2Icon className="size-3.5" />
-              ) : (
-                <PenLineIcon className="size-3.5" />
-              )}
-            </FileSurfaceAction>
+            <MarkdownEditorSelect
+              compact
+              value={editingDocument ? "sanu-writer" : "t3-viewer"}
+              onChange={selectEditor}
+            />
           ) : null}
-          {canToggleRendered && renderedMode ? (
+          {!editingDocument && canToggleRendered && renderedMode ? (
             <FileSurfaceAction
               label={renderedToggleLabel(renderedMode, rendered, m)}
               pressed={rendered}
               onPress={() => {
-                setWriting(null);
                 const pressed = !rendered;
                 setRenderedPreferred(pressed);
                 setHandledReveal(
@@ -2236,12 +2267,12 @@ function FilePreviewPanelContent({
                   composerDraftTarget={composerDraftTarget}
                   onPendingChange={handlePendingChange}
                   onUnavailable={() => {
-                    setWriting(null);
-                    setRenderMarkdownPreferred(false);
+                    selectEditor("t3-viewer");
+                    if (currentChoice?.editor !== "sanu-writer") return;
                     toastManager.add({
                       id: "document-editor-unavailable",
                       type: "error",
-                      title: gt`Use source mode for this file`,
+                      title: gt`Sanu Writer can’t open this file.`,
                     });
                   }}
                 />
@@ -2326,9 +2357,13 @@ function FilePreviewPanelContent({
                 selectedPathRevealId={revealRequestId}
                 onOpenFile={onOpenFile}
                 onOpenFilePreview={(path) => {
-                  setWriting(null);
-                  setRenderMarkdownPreferred(true);
-                  onOpenFile(path);
+                  // Commit the preview choice with the synchronous panel navigation.
+                  flushSync(() => {
+                    const key = previewPositionKey(environmentId, threadRef.threadId, cwd, path);
+                    selectEditor("t3-viewer", key, null);
+                    setRenderMarkdownPreferred(true);
+                    onOpenFile(path);
+                  });
                 }}
                 answersPanelFind={!previewPath}
                 workspaceMutationId={workspaceMutationId}

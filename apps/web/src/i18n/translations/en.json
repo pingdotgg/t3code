@@ -12284,7 +12284,6 @@
   "d3712f31ab236465": "This file is unavailable.",
   "7cf00bd57f039338": "File",
   "d78cfeb7477ba03b": "This connection cannot read host files.",
-  "e4ec67532f9abb56": "Edit formatted Markdown",
   "9fff0b93f46f5dc7": "Open file in preview browser",
   "66d2a0e6e11d4d16": "Hide file explorer",
   "7d27e8133c7cd702": "Show file explorer",
@@ -12298,7 +12297,7 @@
       }
     ]
   ],
-  "dc900ce3d0bb9a1f": "Use source mode for this file",
+  "6b6c87b607b4c6a1": "Sanu Writer can’t open this file.",
   "ae286e68c57057fb": "Could not read file",
   "ef170ae189520528": "Unable to load file preview.",
   "bc03e11dd5872fd5": "Unable to load workspace image.",
@@ -12359,6 +12358,7 @@
   ],
   "b75105bef8f564a4": "Showing the first 1,024 columns. Source and Save retain every column.",
   "2a6e1b1f209c3888": "This file is empty.",
+  "d9b7687586bcc30f": "Markdown editor",
   "192fc79eb3b5b2cb": "This diagram contains resource URLs, markup, node metadata, or custom configuration. Show Mermaid source to inspect it safely.",
   "3de9550c8b6d41f4": [
     [
@@ -19038,6 +19038,8 @@
   "921adb918d97c345": ["This will reset: ", ["settings"], "."],
   "ca14743711c0ef6a": "Couldn’t restore theme settings",
   "6fe6f36c8f891637": "Days of inactivity before auto-settle",
+  "956e638a9d545a6d": "File viewer",
+  "8e514aed80024ec6": "Choose how writable Markdown files open by default. You can switch editors in the file toolbar.",
   "6274c9c302ffafc6": "Sidebar",
   "d3fcfd3978110b84": "Reset project grouping to default",
   "dc07aa37cbf0c321": "Project grouping",

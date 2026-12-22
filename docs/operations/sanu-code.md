@@ -144,9 +144,12 @@ Leave the variable unset for public builds. The module runs with the app’s pri
 ships to every client served by that build, including remote browsers. Keep the module,
 build output, caches, and source maps private. No module is downloaded at runtime.
 
-In the web or desktop file viewer, choose **Edit formatted Markdown** on a writable Markdown
-file up to 128 KiB. The source view remains available for unsupported documents. Formatting
-can normalize edited Markdown. Saving uses the file’s existing environment and permissions.
+With the module bundled, writable Markdown files up to 128 KiB open in **Sanu Writer** by
+default. Choose **T3 Viewer** under **Settings → General → File viewer → Markdown editor**
+to use source and rendered preview by default. The file toolbar switches editors for the
+current file. Line links, explicit previews and unsupported documents open in T3 Viewer.
+Formatting can normalize edited Markdown. Saving uses the file’s existing environment and
+permissions.
 
 **Document chat** sends the current document, selection, optional additional context,
 instruction, and up to six previous exchanges to the chat completions URL you enter.

@@ -12600,7 +12600,6 @@
   "d3712f31ab236465": "Diese Datei ist nicht verfügbar.",
   "7cf00bd57f039338": "Datei",
   "d78cfeb7477ba03b": "Diese Verbindung kann keine Host-Dateien lesen.",
-  "e4ec67532f9abb56": "Formatiertes Markdown bearbeiten",
   "9fff0b93f46f5dc7": "Datei im Vorschaubrowser öffnen",
   "66d2a0e6e11d4d16": "Datei-Explorer ausblenden",
   "7d27e8133c7cd702": "Datei-Explorer anzeigen",
@@ -12622,7 +12621,7 @@
       }
     ]
   ],
-  "dc900ce3d0bb9a1f": "Für diese Datei den Quelltextmodus verwenden",
+  "6b6c87b607b4c6a1": "Sanu Writer kann diese Datei nicht öffnen.",
   "ae286e68c57057fb": "Datei konnte nicht gelesen werden",
   "ef170ae189520528": "Dateivorschau kann nicht geladen werden.",
   "bc03e11dd5872fd5": "Bild aus dem Arbeitsbereich kann nicht geladen werden.",
@@ -12683,6 +12682,7 @@
   ],
   "b75105bef8f564a4": "Die ersten 1.024 Spalten werden angezeigt. Quelltext und Speichern behalten alle Spalten.",
   "2a6e1b1f209c3888": "Diese Datei ist leer.",
+  "d9b7687586bcc30f": "Markdown-Editor",
   "192fc79eb3b5b2cb": "Dieses Diagramm enthält Ressourcen-URLs, Markup, Knotenmetadaten oder eine benutzerdefinierte Konfiguration. Zeige den Mermaid-Quelltext an, um es sicher zu prüfen.",
   "3de9550c8b6d41f4": [
     [
@@ -19319,6 +19319,8 @@
   "921adb918d97c345": ["Dadurch wird zurückgesetzt: ", ["settings"], "."],
   "ca14743711c0ef6a": "Design-Einstellungen konnten nicht wiederhergestellt werden",
   "6fe6f36c8f891637": "Tage der Inaktivität bis zum automatischen Erledigen",
+  "956e638a9d545a6d": "Dateiansicht",
+  "8e514aed80024ec6": "Wähle, wie bearbeitbare Markdown-Dateien standardmäßig geöffnet werden. Du kannst den Editor in der Dateisymbolleiste wechseln.",
   "6274c9c302ffafc6": "Seitenleiste",
   "d3fcfd3978110b84": "Projektgruppierung auf Standard zurücksetzen",
   "dc07aa37cbf0c321": "Projektgruppierung",

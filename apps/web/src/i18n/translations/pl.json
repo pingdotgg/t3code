@@ -13568,7 +13568,6 @@
   "d3712f31ab236465": "Ten plik jest niedostępny.",
   "7cf00bd57f039338": "Plik",
   "d78cfeb7477ba03b": "To połączenie nie może odczytać plików hosta.",
-  "e4ec67532f9abb56": "Edytuj sformatowany Markdown",
   "9fff0b93f46f5dc7": "Otwórz plik w przeglądarce podglądu",
   "66d2a0e6e11d4d16": "Ukryj eksplorator plików",
   "7d27e8133c7cd702": "Pokaż eksplorator plików",
@@ -13600,7 +13599,7 @@
       }
     ]
   ],
-  "dc900ce3d0bb9a1f": "Użyj trybu źródłowego dla tego pliku",
+  "6b6c87b607b4c6a1": "Sanu Writer nie może otworzyć tego pliku.",
   "ae286e68c57057fb": "Nie udało się odczytać pliku",
   "ef170ae189520528": "Nie udało się wczytać podglądu pliku.",
   "bc03e11dd5872fd5": "Nie udało się wczytać obrazu obszaru roboczego.",
@@ -13663,6 +13662,7 @@
   ],
   "b75105bef8f564a4": "Wyświetlanie pierwszych 1024 kolumn. Opcje Źródło i Zapisz zachowują każdą kolumnę.",
   "2a6e1b1f209c3888": "Ten plik jest pusty.",
+  "d9b7687586bcc30f": "Edytor Markdown",
   "192fc79eb3b5b2cb": "Ten diagram zawiera adresy URL zasobów, znaczniki, metadane węzłów lub konfigurację niestandardową. Pokaż źródło Mermaid, aby bezpiecznie go obejrzeć.",
   "3de9550c8b6d41f4": [
     [
@@ -20743,6 +20743,8 @@
   "921adb918d97c345": ["To zresetuje: ", ["settings"], "."],
   "ca14743711c0ef6a": "Nie udało się przywrócić ustawień motywu",
   "6fe6f36c8f891637": "Dni bezczynności przed automatycznym dokończeniem",
+  "956e638a9d545a6d": "Podgląd plików",
+  "8e514aed80024ec6": "Wybierz domyślny sposób otwierania edytowalnych plików Markdown. Edytor możesz zmienić na pasku narzędzi pliku.",
   "6274c9c302ffafc6": "Pasek boczny",
   "d3fcfd3978110b84": "Zresetuj grupowanie projektów do domyślnego",
   "dc07aa37cbf0c321": "Grupowanie projektów",

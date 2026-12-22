@@ -12511,7 +12511,6 @@
   "d3712f31ab236465": "Este arquivo não está disponível.",
   "7cf00bd57f039338": "Arquivo",
   "d78cfeb7477ba03b": "Esta conexão não pode ler arquivos do host.",
-  "e4ec67532f9abb56": "Editar Markdown formatado",
   "9fff0b93f46f5dc7": "Abrir o arquivo no navegador de pré-visualização",
   "66d2a0e6e11d4d16": "Ocultar o explorador de arquivos",
   "7d27e8133c7cd702": "Mostrar o explorador de arquivos",
@@ -12533,7 +12532,7 @@
       }
     ]
   ],
-  "dc900ce3d0bb9a1f": "Use o modo de código-fonte para este arquivo",
+  "6b6c87b607b4c6a1": "O Sanu Writer não consegue abrir este arquivo.",
   "ae286e68c57057fb": "Não foi possível ler o arquivo",
   "ef170ae189520528": "Não foi possível carregar a pré-visualização do arquivo.",
   "bc03e11dd5872fd5": "Não foi possível carregar a imagem do workspace.",
@@ -12594,6 +12593,7 @@
   ],
   "b75105bef8f564a4": "Mostrando as primeiras 1.024 colunas. O código-fonte e o arquivo salvo mantêm todas as colunas.",
   "2a6e1b1f209c3888": "Este arquivo está vazio.",
+  "d9b7687586bcc30f": "Editor de Markdown",
   "192fc79eb3b5b2cb": "Este diagrama contém URLs de recursos, markup, metadados de nós ou configuração personalizada. Mostre o código Mermaid para inspecioná-lo com segurança.",
   "3de9550c8b6d41f4": [
     [
@@ -19288,6 +19288,8 @@
   "921adb918d97c345": ["Isto vai redefinir: ", ["settings"], "."],
   "ca14743711c0ef6a": "Não foi possível restaurar as configurações de tema",
   "6fe6f36c8f891637": "Dias de inatividade antes de concluir automaticamente",
+  "956e638a9d545a6d": "Visualizador de arquivos",
+  "8e514aed80024ec6": "Escolha como abrir arquivos Markdown editáveis por padrão. Você pode trocar de editor na barra de ferramentas do arquivo.",
   "6274c9c302ffafc6": "Barra lateral",
   "d3fcfd3978110b84": "Redefinir o agrupamento de projetos para o padrão",
   "dc07aa37cbf0c321": "Agrupamento de projetos",

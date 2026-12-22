@@ -1,6 +1,11 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
+import {
+  DEFAULT_MARKDOWN_EDITOR,
+  MarkdownEditorSelect,
+  useMarkdownEditorPreference,
+} from "../files/MarkdownEditorSelect";
 import { NotificationSettings } from "./NotificationSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
@@ -470,6 +475,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   const messages = useMessages();
   const gt = useGT();
   const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
+  const [markdownEditor, setMarkdownEditor] = useMarkdownEditorPreference();
   const [resizeImageAttachments, setResizeImageAttachments] = useResizeImageAttachments();
   const {
     theme,
@@ -559,6 +565,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt`Snooze options`]
+      : []),
+    ...(import.meta.env.SANU_DOCUMENT_EDITOR && markdownEditor !== DEFAULT_MARKDOWN_EDITOR
+      ? [gt`Markdown editor`]
       : []),
     ...(settings.wordWrap !== DEFAULT_UNIFIED_SETTINGS.wordWrap ? [gt`Word wrap`] : []),
     ...(settings.persistComposerContextStrip !==
@@ -803,6 +812,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
     });
     setHiddenNavigationEntries([]);
+    if (import.meta.env.SANU_DOCUMENT_EDITOR) setMarkdownEditor(DEFAULT_MARKDOWN_EDITOR);
     setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
     onRestored?.();
   };
@@ -872,6 +882,7 @@ export function GeneralSettingsPanel() {
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const [markdownEditor, setMarkdownEditor] = useMarkdownEditorPreference();
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
@@ -900,6 +911,24 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      {import.meta.env.SANU_DOCUMENT_EDITOR ? (
+        <SettingsSection id="file-viewer" title={gt`File viewer`}>
+          <SettingsRow
+            {...setting("markdown-editor")}
+            description={gt`Choose how writable Markdown files open by default. You can switch editors in the file toolbar.`}
+            resetAction={
+              markdownEditor !== DEFAULT_MARKDOWN_EDITOR ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset to default`}
+                  onClick={() => setMarkdownEditor(DEFAULT_MARKDOWN_EDITOR)}
+                />
+              ) : null
+            }
+            control={<MarkdownEditorSelect value={markdownEditor} onChange={setMarkdownEditor} />}
+          />
+        </SettingsSection>
+      ) : null}
 
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
         <SidebarNavigationSettings />

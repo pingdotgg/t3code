@@ -857,6 +857,16 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/general",
     searchTerms: [msg("notification sound alert completion input approval desktop")],
   },
+  ...(import.meta.env.SANU_DOCUMENT_EDITOR
+    ? [
+        {
+          id: "markdown-editor",
+          title: msg("Markdown editor"),
+          to: "/settings/general",
+          searchTerms: [msg("File viewer"), "T3 Viewer", "Sanu Writer", "sanuwriter"],
+        } as const,
+      ]
+    : []),
   {
     id: "in-app-notifications",
     title: msg("In-app notifications"),

@@ -12557,7 +12557,6 @@
   "d3712f31ab236465": "Ce fichier n’est pas disponible.",
   "7cf00bd57f039338": "Fichier",
   "d78cfeb7477ba03b": "Cette connexion ne peut pas lire les fichiers de l’hôte.",
-  "e4ec67532f9abb56": "Modifier le Markdown mis en forme",
   "9fff0b93f46f5dc7": "Ouvrir le fichier dans le navigateur d’aperçu",
   "66d2a0e6e11d4d16": "Masquer l’explorateur de fichiers",
   "7d27e8133c7cd702": "Afficher l’explorateur de fichiers",
@@ -12571,7 +12570,7 @@
       }
     ]
   ],
-  "dc900ce3d0bb9a1f": "Utilisez le mode source pour ce fichier",
+  "6b6c87b607b4c6a1": "Sanu Writer ne peut pas ouvrir ce fichier.",
   "ae286e68c57057fb": "Impossible de lire le fichier",
   "ef170ae189520528": "Impossible de charger l’aperçu du fichier.",
   "bc03e11dd5872fd5": "Impossible de charger l’image de l’espace de travail.",
@@ -12632,6 +12631,7 @@
   ],
   "b75105bef8f564a4": "Affichage des 1 024 premières colonnes. Source et Enregistrer conservent toutes les colonnes.",
   "2a6e1b1f209c3888": "Ce fichier est vide.",
+  "d9b7687586bcc30f": "Éditeur Markdown",
   "192fc79eb3b5b2cb": "Ce diagramme contient des URL de ressources, du balisage, des métadonnées de nœuds ou une configuration personnalisée. Affichez la source Mermaid pour l’examiner en toute sécurité.",
   "3de9550c8b6d41f4": [
     [
@@ -19358,6 +19358,8 @@
   "921adb918d97c345": ["Seront réinitialisés : ", ["settings"], "."],
   "ca14743711c0ef6a": "Impossible de restaurer les paramètres du thème",
   "6fe6f36c8f891637": "Jours d’inactivité avant la clôture automatique",
+  "956e638a9d545a6d": "Visionneuse de fichiers",
+  "8e514aed80024ec6": "Choisissez comment ouvrir par défaut les fichiers Markdown modifiables. Vous pouvez changer d’éditeur dans la barre d’outils du fichier.",
   "6274c9c302ffafc6": "Barre latérale",
   "d3fcfd3978110b84": "Réinitialiser le regroupement des projets à la valeur par défaut",
   "dc07aa37cbf0c321": "Regroupement des projets",

@@ -12423,7 +12423,6 @@
   "d3712f31ab236465": "Den här filen är inte tillgänglig.",
   "7cf00bd57f039338": "Fil",
   "d78cfeb7477ba03b": "Den här anslutningen kan inte läsa värdens filer.",
-  "e4ec67532f9abb56": "Redigera formaterad Markdown",
   "9fff0b93f46f5dc7": "Öppna filen i förhandsvisningens webbläsare",
   "66d2a0e6e11d4d16": "Dölj filutforskaren",
   "7d27e8133c7cd702": "Visa filutforskaren",
@@ -12445,7 +12444,7 @@
       }
     ]
   ],
-  "dc900ce3d0bb9a1f": "Använd källäge för den här filen",
+  "6b6c87b607b4c6a1": "Sanu Writer kan inte öppna den här filen.",
   "ae286e68c57057fb": "Kunde inte läsa filen",
   "ef170ae189520528": "Det gick inte att läsa in förhandsvisningen av filen.",
   "bc03e11dd5872fd5": "Det gick inte att läsa in bilden från arbetsytan.",
@@ -12506,6 +12505,7 @@
   ],
   "b75105bef8f564a4": "Visar de första 1 024 kolumnerna. Källa och Spara behåller alla kolumner.",
   "2a6e1b1f209c3888": "Den här filen är tom.",
+  "d9b7687586bcc30f": "Markdown-redigerare",
   "192fc79eb3b5b2cb": "Det här diagrammet innehåller resurs-URL:er, markup, nodmetadata eller anpassad konfiguration. Visa Mermaid-källan för att granska det säkert.",
   "3de9550c8b6d41f4": [
     [
@@ -19152,6 +19152,8 @@
   "921adb918d97c345": ["Följande återställs: ", ["settings"], "."],
   "ca14743711c0ef6a": "Kunde inte återställa temainställningarna",
   "6fe6f36c8f891637": "Dagar av inaktivitet innan automatisk markering som klar",
+  "956e638a9d545a6d": "Filvisare",
+  "8e514aed80024ec6": "Välj hur redigerbara Markdown-filer öppnas som standard. Du kan byta redigerare i filens verktygsfält.",
   "6274c9c302ffafc6": "Sidofält",
   "d3fcfd3978110b84": "Återställ projektgruppering till standard",
   "dc07aa37cbf0c321": "Projektgruppering",
