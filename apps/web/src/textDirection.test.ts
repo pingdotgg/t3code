@@ -27,6 +27,11 @@ describe("textDirection", () => {
       "هذا مثال على paragraph يحتوي على نص عربي و English words معًا. Arabic text should flow right-to-left while English words like JavaScript, React, and API should remain left-to-right within the same line. الأرقام 1234567890 ورموز مثل @username و #hashtag و 100$ تظهر في الاتجاه الصحيح. هذه جملة لاختبار RTL rendering في المتصفح أو المحرر.",
       "rtl",
     ],
+    [
+      "Urdu sentences ending in Arabic full stops beside one English sentence",
+      "ہاں۔ نہیں۔ Please check the output again.",
+      "rtl",
+    ],
     ["slash-joined Hebrew words", "English. שלום/עולם", "rtl"],
     ["Arabic around a path with an Arabic file name", "راجع src/components/ui/forms/زر.tsx", "rtl"],
     [
