@@ -258,10 +258,15 @@ describe("Spec: Run Execution", () => {
       responseStreamingMode: "paragraph",
     });
 
-    it.effect("flushes held text during a pause, and final text wins over a delayed append", () => {
-      const t1 = Thread.ref("paragraph-pause");
+    it.effect.each([
+      { sends: "message and item", mirrored: false },
+      { sends: "item alone", mirrored: true },
+    ])("flushes held text during a pause, and final text wins: $sends", ({ mirrored }) => {
+      const t1 = Thread.ref(`paragraph-pause-${mirrored}`);
       const reply = (text: string, streaming: boolean) =>
-        Story.emit(Provider.assistantSnapshot(t1, { id: "paragraph-reply", text, streaming }));
+        Story.emit(
+          Provider.assistantSnapshot(t1, { id: "paragraph-reply", text, streaming, mirrored }),
+        );
       return paragraphs(
         Story.runningTurn(t1, "build and test"),
         reply("First.\n\nWaiting on the build", true),

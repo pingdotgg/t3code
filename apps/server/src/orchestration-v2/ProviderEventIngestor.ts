@@ -4,10 +4,12 @@ import {
   isOrchestrationV2WorkActive,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
   type ModelSelection,
   OrchestrationV2ProviderTurn,
   ProviderInstanceId,
@@ -253,6 +255,27 @@ export class ProviderEventIngestorV2 extends Context.Service<
 
 function compactUndefined<T extends Record<string, unknown>>(record: T): T {
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined)) as T;
+}
+
+/** The message a streaming assistant item stands for. */
+function mirroredAssistantMessage(
+  item: OrchestrationV2TurnItem,
+): OrchestrationV2ConversationMessage | undefined {
+  if (item.type !== "assistant_message" || !item.streaming) return undefined;
+  return {
+    createdBy: "agent",
+    creationSource: "provider",
+    id: item.messageId,
+    threadId: item.threadId,
+    runId: item.runId,
+    nodeId: item.nodeId,
+    role: "assistant",
+    text: item.text,
+    attachments: [],
+    streaming: true,
+    createdAt: item.startedAt ?? item.updatedAt,
+    updatedAt: item.updatedAt,
+  };
 }
 
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
@@ -757,8 +780,24 @@ export const layer: Layer.Layer<
                   nodeId: input.event.message.nodeId,
                 }),
               ];
-            case "turn_item.updated":
+            case "turn_item.updated": {
+              const mirrored =
+                input.event.mirrorAssistantMessage === true
+                  ? mirroredAssistantMessage(input.event.turnItem)
+                  : undefined;
               return [
+                // Clients stream text by pairing a message with the item right after it.
+                ...(mirrored === undefined
+                  ? []
+                  : [
+                      yield* makeDomainEvent(input, {
+                        type: "message.updated",
+                        threadId: mirrored.threadId,
+                        payload: mirrored,
+                        runId: mirrored.runId,
+                        nodeId: mirrored.nodeId,
+                      }),
+                    ]),
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: input.event.turnItem.threadId,
@@ -769,6 +808,7 @@ export const layer: Layer.Layer<
                   nodeId: input.event.turnItem.nodeId,
                 }),
               ];
+            }
             case "runtime_request.updated":
               return [
                 yield* makeDomainEvent(input, {

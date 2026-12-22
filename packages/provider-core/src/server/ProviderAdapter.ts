@@ -196,6 +196,8 @@ export const ProviderAdapterEvent = Schema.Union([
     type: Schema.Literal("turn_item.updated"),
     driver: ProviderDriverKind,
     turnItem: OrchestrationV2TurnItem,
+    /** A streaming assistant item sent alone; ingestion writes its message from the item. */
+    mirrorAssistantMessage: Schema.optional(Schema.Literal(true)),
     /** A transient 429 can still be a transport error without proof of exhausted quota. */
     rateLimited: Schema.optional(Schema.Boolean),
     /** Native children can retry against a different upstream than their parent. */

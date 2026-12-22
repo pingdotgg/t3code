@@ -837,6 +837,8 @@ export const ProviderEvents = {
       readonly text: string;
       readonly streaming: boolean;
       readonly child?: ThreadId;
+      /** Streams the turn item alone, as Claude does, and leaves its message to ingestion. */
+      readonly mirrored?: boolean;
     },
   ) =>
     builder(
@@ -850,27 +852,30 @@ export const ProviderEvents = {
           input.child === undefined
             ? { threadId: turn.threadId, runId: turn.runId, nodeId: turn.rootNodeId }
             : { threadId: input.child, runId: null, nodeId: null };
+        const mirrored = input.streaming && input.mirrored === true;
+        const message: ProviderAdapter.ProviderAdapterEvent = {
+          type: "message.updated",
+          driver: turn.driver,
+          message: {
+            id: messageId,
+            ...scope,
+            role: "assistant",
+            text: input.text,
+            attachments: [],
+            streaming: input.streaming,
+            createdBy: "agent",
+            creationSource: "provider",
+            createdAt: now,
+            updatedAt: now,
+          },
+        };
         return {
           events: [
-            {
-              type: "message.updated",
-              driver: turn.driver,
-              message: {
-                id: messageId,
-                ...scope,
-                role: "assistant",
-                text: input.text,
-                attachments: [],
-                streaming: input.streaming,
-                createdBy: "agent",
-                creationSource: "provider",
-                createdAt: now,
-                updatedAt: now,
-              },
-            },
+            ...(mirrored ? [] : [message]),
             {
               type: "turn_item.updated",
               driver: turn.driver,
+              ...(mirrored ? { mirrorAssistantMessage: true as const } : {}),
               turnItem: {
                 id: itemId,
                 ...scope,

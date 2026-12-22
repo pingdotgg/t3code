@@ -247,4 +247,67 @@ describe("ProviderEventIngestor progress writes", () => {
         assert.deepEqual(replayed, stored);
       }).pipe(Effect.provide(layer)),
   );
+
+  it.effect("writes a mirrored assistant item like a separate message and item", () =>
+    Effect.gen(function* () {
+      yield* createThread;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const driver = ProviderDriverKind.make("claudeAgent");
+      const startedAt = DateTime.makeUnsafe("2026-03-01T10:00:00.123Z");
+      const updatedAt = DateTime.makeUnsafe("2026-03-01T10:00:02Z");
+      const ids = { threadId, runId: originRunId, nodeId: NodeId.make("node:ingest-reply") };
+      const message: OrchestrationV2ConversationMessage = {
+        createdBy: "agent",
+        creationSource: "provider",
+        id: MessageId.make("message:ingest-reply"),
+        ...ids,
+        role: "assistant",
+        text: "First.\n\n",
+        attachments: [],
+        streaming: true,
+        createdAt: startedAt,
+        updatedAt,
+      };
+      const turnItem: OrchestrationV2TurnItem = {
+        type: "assistant_message",
+        id: TurnItemId.make("item:ingest-reply"),
+        ...ids,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: { driver, nativeId: "reply:text:0", strength: "strong" },
+        parentItemId: null,
+        ordinal: 101,
+        status: "running",
+        title: null,
+        messageId: message.id,
+        text: message.text,
+        streaming: true,
+        startedAt,
+        completedAt: null,
+        updatedAt,
+      };
+      const ingest = (event: ProviderEventIngestor.ProviderEventIngestInput["event"]) =>
+        ingestor
+          .ingestNormalized({
+            providerSessionId: ProviderSessionId.make("provider-session:ingest-reply"),
+            providerInstanceId: instanceId,
+            threadId,
+            runId: laterRunId,
+            nodeId: NodeId.make("node:ingest-root"),
+            event,
+          })
+          .pipe(Effect.map((stored) => stored.map(({ event: { id: _, ...event } }) => event)));
+      const separate = [
+        ...(yield* ingest({ type: "message.updated", driver, message })),
+        ...(yield* ingest({ type: "turn_item.updated", driver, turnItem })),
+      ];
+      const mirrored = yield* ingest({
+        type: "turn_item.updated",
+        driver,
+        turnItem,
+        mirrorAssistantMessage: true,
+      });
+      assert.deepEqual(mirrored, separate);
+    }).pipe(Effect.provide(layer)),
+  );
 });
