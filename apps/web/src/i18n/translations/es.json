@@ -23979,5 +23979,12 @@
   "c92bbabf1eecd3d7": "Solicitudes de acceso a T3 Connect",
   "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
   "01a419e11bbdf6df": "Añadir máquina",
-  "db97f5806fa2df30": "Nombre declarado"
+  "db97f5806fa2df30": "Nombre declarado",
+  "26e3b5867302b070": "Mensajes no guardados en caché",
+  "31a015355ca74dc7": "Hilo no disponible",
+  "31bba4f1e8eedc76": "Sincronizando mensajes…",
+  "9ec134e05179b9f0": "No se pudo cargar la conversación",
+  "bb2de4c542ba09b3": "Este hilo se eliminó o ya no está disponible.",
+  "c090d9a671e29ce6": "Vuelve a conectar este entorno para cargar la conversación.",
+  "df4264a13829e7f0": "Cargando mensajes…"
 }

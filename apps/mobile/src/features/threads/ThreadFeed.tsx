@@ -313,7 +313,7 @@ import {
   type ThreadHistoryAutoLoadViewport,
   type ThreadHistoryGapSeam,
 } from "@t3tools/client-runtime/state/threads";
-import type { ThreadContentPresentation } from "./threadContentPresentation";
+import type { ThreadContentPresentation } from "@t3tools/client-runtime/state/thread-content-presentation";
 import {
   resolveThreadFeedReflowAnchor,
   type ThreadFeedReflowAnchor,

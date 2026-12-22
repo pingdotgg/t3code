@@ -24087,5 +24087,12 @@
   "c92bbabf1eecd3d7": "Demandes d’accès à T3 Connect",
   "af82430ae1f4707a": "Afficher une notification lorsqu’une machine demande à rejoindre T3 Connect. Fermer la notification ou refuser la demande suspend les notifications pendant 24 heures.",
   "01a419e11bbdf6df": "Ajouter une machine",
-  "db97f5806fa2df30": "Nom déclaré"
+  "db97f5806fa2df30": "Nom déclaré",
+  "26e3b5867302b070": "Messages non mis en cache",
+  "31a015355ca74dc7": "Fil indisponible",
+  "31bba4f1e8eedc76": "Synchronisation des messages…",
+  "9ec134e05179b9f0": "Impossible de charger la conversation",
+  "bb2de4c542ba09b3": "Ce fil a été supprimé ou n’est plus disponible.",
+  "c090d9a671e29ce6": "Reconnectez cet environnement pour charger la conversation.",
+  "df4264a13829e7f0": "Chargement des messages…"
 }

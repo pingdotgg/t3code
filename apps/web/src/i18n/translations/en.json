@@ -23671,5 +23671,12 @@
   "c92bbabf1eecd3d7": "T3 Connect join requests",
   "af82430ae1f4707a": "Show a notification when a machine asks to join. Dismissing or rejecting a request silences new notifications for 24 hours.",
   "01a419e11bbdf6df": "Add machine",
-  "db97f5806fa2df30": "Reported name"
+  "db97f5806fa2df30": "Reported name",
+  "26e3b5867302b070": "Messages not cached",
+  "31a015355ca74dc7": "Thread unavailable",
+  "31bba4f1e8eedc76": "Syncing messages…",
+  "9ec134e05179b9f0": "Could not load conversation",
+  "bb2de4c542ba09b3": "This thread was deleted or is no longer available.",
+  "c090d9a671e29ce6": "Reconnect this environment to load the conversation.",
+  "df4264a13829e7f0": "Loading messages…"
 }

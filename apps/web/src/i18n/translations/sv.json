@@ -23812,5 +23812,12 @@
   "c92bbabf1eecd3d7": "Förfrågningar om att gå med i T3 Connect",
   "af82430ae1f4707a": "Visa en avisering när en maskin vill ansluta. Om du stänger aviseringen eller avslår förfrågan tystas nya aviseringar i 24 timmar.",
   "01a419e11bbdf6df": "Lägg till maskin",
-  "db97f5806fa2df30": "Rapporterat namn"
+  "db97f5806fa2df30": "Rapporterat namn",
+  "26e3b5867302b070": "Meddelandena är inte cachade",
+  "31a015355ca74dc7": "Tråden är inte tillgänglig",
+  "31bba4f1e8eedc76": "Synkroniserar meddelanden…",
+  "9ec134e05179b9f0": "Kunde inte läsa in konversationen",
+  "bb2de4c542ba09b3": "Tråden har tagits bort eller är inte längre tillgänglig.",
+  "c090d9a671e29ce6": "Återanslut miljön för att läsa in konversationen.",
+  "df4264a13829e7f0": "Läser in meddelanden…"
 }
