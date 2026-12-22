@@ -15,7 +15,12 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import { FxSettings } from "../settings.ts";
-import { checkFxProviderStatus, readFxDefaultChoice } from "./status.ts";
+import {
+  buildInitialFxProviderSnapshot,
+  checkFxProviderStatus,
+  readFxDefaultChoice,
+  readFxRememberedFullAccess,
+} from "./status.ts";
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(FxSettings)({ enabled: true });
@@ -491,5 +496,71 @@ describe("readFxDefaultChoice", () => {
         }),
       { discard: true },
     ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("buildInitialFxProviderSnapshot", () => {
+  const SUPERVISED_AND_AUTO = ["approval-required", "auto"] as const;
+  const WITH_FULL_ACCESS = [...SUPERVISED_AND_AUTO, "full-access"] as const;
+  it.effect(
+    "offers Full access before the first check only when this instance's last check did",
+    () =>
+      Effect.forEach(
+        [
+          {
+            cache: { instanceId: "fx", driver: "fx", supportedRuntimeModes: SUPERVISED_AND_AUTO },
+            enabled: true,
+            expected: SUPERVISED_AND_AUTO,
+          },
+          {
+            cache: {
+              instanceId: "fx",
+              driver: "fx",
+              supportedRuntimeModes: WITH_FULL_ACCESS,
+            },
+            enabled: true,
+            expected: WITH_FULL_ACCESS,
+          },
+          {
+            cache: {
+              instanceId: "fx",
+              driver: "fx",
+              supportedRuntimeModes: WITH_FULL_ACCESS,
+            },
+            enabled: false,
+            expected: SUPERVISED_AND_AUTO,
+          },
+          // A file left by another driver under the same instance id says nothing about fx.
+          {
+            cache: {
+              instanceId: "fx",
+              driver: "muse",
+              supportedRuntimeModes: WITH_FULL_ACCESS,
+            },
+            enabled: true,
+            expected: SUPERVISED_AND_AUTO,
+          },
+          { cache: undefined, enabled: true, expected: SUPERVISED_AND_AUTO },
+        ],
+        (row) =>
+          Effect.gen(function* () {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const cacheDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-fx-cache-" });
+            if (row.cache !== undefined) {
+              yield* fileSystem.writeFileString(
+                path.join(cacheDir, "fx.json"),
+                JSON.stringify({ ...row.cache, enabled: true, models: [], status: "ready" }),
+              );
+            }
+            const remembered = yield* readFxRememberedFullAccess({ cacheDir, instanceId: "fx" });
+            const draft = yield* buildInitialFxProviderSnapshot(
+              { ...settings, enabled: row.enabled },
+              remembered,
+            );
+            assert.deepEqual(draft.supportedRuntimeModes, row.expected);
+          }).pipe(Effect.scoped),
+        { discard: true },
+      ).pipe(Effect.provide(NodeServices.layer)),
   );
 });

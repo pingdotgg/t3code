@@ -19,6 +19,7 @@ import {
   buildInitialFxProviderSnapshot,
   checkFxProviderStatus,
   readFxDefaultChoice,
+  readFxRememberedFullAccess,
 } from "./status.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import {
@@ -133,6 +134,15 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
         Effect.provideService(Path.Path, path),
       ),
     );
+    const rememberedFullAccess = effectiveConfig.enabled
+      ? yield* readFxRememberedFullAccess({
+          cacheDir: host.paths.providerStatusCacheDir,
+          instanceId,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        )
+      : false;
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<FxSettings>>({
       resolveMaintenance,
@@ -140,7 +150,9 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
-        buildInitialFxProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
+        buildInitialFxProviderSnapshot(settings.provider, rememberedFullAccess).pipe(
+          Effect.map(stampIdentity),
+        ),
       checkProvider: checkFxProviderStatus(effectiveConfig, processEnv).pipe(
         Effect.map(stampIdentity),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
