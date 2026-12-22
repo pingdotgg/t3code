@@ -40,12 +40,14 @@ function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {
 }
 
 // A failed route removal fails the switch, so the next account never activates over the old routes.
-async function cleanUpManagedRelayAccount(): Promise<void> {
+async function cleanUpManagedRelayAccount(accountId: string | null): Promise<void> {
   const [removal, tokenReset] = await Promise.all([
-    runAtomCommand(appAtomRegistry, environmentCatalog.removeRelayEnvironments, undefined, {
-      reportFailure: false,
-      reportDefect: false,
-    }),
+    runAtomCommand(
+      appAtomRegistry,
+      environmentCatalog.removeRelayEnvironments,
+      { keepRemovals: accountId === null },
+      { reportFailure: false, reportDefect: false },
+    ),
     settleAsyncResult(() =>
       runtime.runPromiseExit(
         ManagedRelay.ManagedRelayClient.pipe(Effect.flatMap((client) => client.resetTokenCache)),
@@ -59,7 +61,7 @@ async function cleanUpManagedRelayAccount(): Promise<void> {
 const managedRelayAccountService = createCloudAccountService<ClerkInstance>({
   deactivate: deactivateManagedRelayAuthentication,
   detach: deactivateManagedRelayAuthentication,
-  cleanUp: cleanUpManagedRelayAccount,
+  cleanUp: ({ accountId }) => cleanUpManagedRelayAccount(accountId),
   activate: ({ source, accountId }) =>
     activateManagedRelayAuthentication(accountId, clerkTokenReader(source)),
 });

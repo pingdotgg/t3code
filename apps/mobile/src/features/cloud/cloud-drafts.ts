@@ -57,6 +57,6 @@ export const removeCloudEnvironments = createRuntimeCommand(connectionAtomRuntim
           cause,
         }),
     });
-    yield* registry.removeRelayEnvironments();
+    yield* registry.removeRelayEnvironments({ keepRemovals: accountId === null });
   }),
 });

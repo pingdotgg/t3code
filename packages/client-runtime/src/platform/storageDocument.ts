@@ -236,9 +236,11 @@ export function setConnectionEnabledInCatalog(
 
 export function forgetRemovedConnectionsInCatalog(
   document: ConnectionCatalogDocument,
+  except: ReadonlyArray<EnvironmentId>,
 ): ConnectionCatalogDocument {
-  if ((document.removedEnvironmentIds ?? []).length === 0) return document;
-  return { ...document, removedEnvironmentIds: [] };
+  const removed = document.removedEnvironmentIds ?? [];
+  const kept = removed.filter((environmentId) => except.includes(environmentId));
+  return kept.length === removed.length ? document : { ...document, removedEnvironmentIds: kept };
 }
 
 export function setConnectionPinnedInCatalog(

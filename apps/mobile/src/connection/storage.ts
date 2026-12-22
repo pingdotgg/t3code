@@ -107,9 +107,11 @@ export const layer = Layer.effectContext(
               Effect.mapError((error) => targetPersistenceError("set-connection-enabled", error)),
             ),
       ),
-      forgetRemoved: catalog
-        .update(forgetRemovedConnectionsInCatalog)
-        .pipe(Effect.mapError((error) => targetPersistenceError("remove-connection", error))),
+      forgetRemoved: Effect.fn("Persistence.ConnectionRegistrationStore.forgetRemoved")((except) =>
+        catalog
+          .update((document) => forgetRemovedConnectionsInCatalog(document, except))
+          .pipe(Effect.mapError((error) => targetPersistenceError("remove-connection", error))),
+      ),
       setPinned: Effect.fn("Persistence.ConnectionRegistrationStore.setPinned")(
         (environmentId, pinned) =>
           catalog
