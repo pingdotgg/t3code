@@ -10073,8 +10073,26 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           [routing.childThreadId],
         );
 
+        for (const frame of [
+          F.taskNotification({
+            taskId: TASK_ID,
+            toolUseId: LAUNCH,
+            summary: "LATE",
+            runId: "run-1",
+          }),
+          F.bgTasksChanged([agentEntry("run-2")]),
+        ]) {
+          yield* h.claude.emitAndWait(frame);
+        }
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+
         yield* h.claude.emitAndWait(
-          F.taskNotification({ taskId: TASK_ID, toolUseId: LAUNCH, summary: "DONE" }),
+          F.taskNotification({
+            taskId: TASK_ID,
+            toolUseId: LAUNCH,
+            summary: "DONE",
+            runId: "run-2",
+          }),
         );
         yield* h.harness.awaitEventOf("subagent.updated", (e) => e.subagent.result === "DONE");
         yield* h.harness.awaitEventOf("message.updated", (e) => e.message.text === "DONE");
@@ -10082,7 +10100,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         assert.deepEqual(
           subagentRouting(h.harness.events(), [])
             .assistantTexts(routing.childThreadId)
-            .filter((t) => t === "WAITING" || t === "DONE"),
+            .filter((t) => t === "WAITING" || t === "LATE" || t === "DONE"),
           ["WAITING", "DONE"],
         );
       }).pipe(Effect.provide(layerAdapterTest)),
