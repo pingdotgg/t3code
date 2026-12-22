@@ -23,9 +23,15 @@ const highlighterOptions = {
   themes: ["pierre-dark", "pierre-light"],
 };
 
-describe.each(["shiki-wasm", "highlights"] as const)(
-  "incremental code highlighting (%s)",
-  (engine) => {
+const highlighterModes = [
+  ["shiki-wasm", "stream"],
+  ["highlights", "stream"],
+  ["highlights", "shared"],
+] as const;
+
+describe.each(highlighterModes)(
+  "incremental code highlighting (%s engine, %s lexer)",
+  (engine, mode) => {
     beforeAll(() => disposeHighlighter());
     afterAll(() => disposeHighlighter());
     it.each(Object.entries(samples))(
@@ -36,7 +42,12 @@ describe.each(["shiki-wasm", "highlights"] as const)(
           preferredHighlighter: engine,
         });
         for (const theme of ["pierre-dark", "pierre-light"] as const) {
-          const highlight = createIncrementalHighlightedDocument(highlighter, language, theme);
+          const highlight = createIncrementalHighlightedDocument(
+            highlighter,
+            language,
+            theme,
+            mode,
+          );
           for (let end = 0; end <= code.length; end++) {
             const text = code.slice(0, end);
             expect(toHtml(highlight(text)), `${theme}, prefix ${end}`).toBe(
@@ -45,7 +56,7 @@ describe.each(["shiki-wasm", "highlights"] as const)(
           }
           highlight.dispose();
           // A streaming fence ends its open line with a newline, as the chat's markdown does.
-          const fenced = createIncrementalHighlightedDocument(highlighter, language, theme);
+          const fenced = createIncrementalHighlightedDocument(highlighter, language, theme, mode);
           let previousLines: unknown[] = [];
           for (let end = 0; end <= code.length; end++) {
             const text = code.slice(0, end).replace(/(?<!\n)$/, "\n");
@@ -82,6 +93,7 @@ describe.each(["shiki-wasm", "highlights"] as const)(
         highlighter,
         "typescript",
         "pierre-dark",
+        mode,
       );
       const inputs = [
         "/* open\ncomment\n",
@@ -107,7 +119,7 @@ describe.each(["shiki-wasm", "highlights"] as const)(
         preferredHighlighter: engine,
       });
       expect(() =>
-        createIncrementalHighlightedDocument(highlighter, "cobol", "pierre-dark").dispose(),
+        createIncrementalHighlightedDocument(highlighter, "cobol", "pierre-dark", mode).dispose(),
       ).not.toThrow();
     });
   },

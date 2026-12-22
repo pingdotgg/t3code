@@ -2221,6 +2221,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
 
     const language = extractFenceLanguage(codeBlock.className);
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node));
+    const streamingCode = isStreaming && !isClosedCodeFence(node, text, codeBlock.code);
     const highlightedCode = (
       <RenderErrorBoundary
         resetKeys={[codeBlock.code, language, diffThemeName, isStreaming]}
@@ -2237,7 +2238,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             className={codeBlock.className}
             code={codeBlock.code}
             themeName={diffThemeName}
-            isStreaming={isStreaming}
+            isStreaming={streamingCode}
           />
         </Suspense>
       </RenderErrorBoundary>
@@ -2248,7 +2249,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           code={codeBlock.code}
           fenceTitle={fenceTitle}
           theme={resolvedTheme}
-          isStreaming={isStreaming && !isClosedCodeFence(node, text, codeBlock.code)}
+          isStreaming={streamingCode}
           onExpand={(src) =>
             expandMedia({
               images: [{ src, name: gt`Mermaid diagram`, mimeType: "image/svg+xml" }],

@@ -809,6 +809,32 @@ describe("ChatMarkdown details", () => {
 });
 
 describe("ChatMarkdown streaming", () => {
+  it("keeps a selection in a closed code block when the rest of the reply arrives", async () => {
+    setup();
+    const block = ["```ts", "const selected = 42;", "```"].join("\n");
+    const message = (text: string, isStreaming: boolean) => (
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text={text}
+        isStreaming={isStreaming}
+        streamingId="closed-fence"
+      />
+    );
+    await using screen = await render(message(block, true));
+    const code = () => screen.container.querySelector(".chat-markdown-shiki code");
+    await vi.waitFor(() => expect(code()?.textContent?.trim()).toBe("const selected = 42;"));
+    const range = document.createRange();
+    range.selectNodeContents(code()!);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const reply = block + "\n\nMore text";
+    await screen.rerender(message(reply, true));
+    expect(selection.toString().trim()).toBe("const selected = 42;");
+    await screen.rerender(message(reply, false));
+    expect(selection.toString().trim()).toBe("const selected = 42;");
+  });
+
   it("runs only a complete single-line shell block after a click", async () => {
     setup();
     const onRunShellCommand = vi.fn();
