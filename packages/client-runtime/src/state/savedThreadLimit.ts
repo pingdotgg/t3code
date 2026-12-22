@@ -89,8 +89,10 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
     const usedAt = (id: string) => uses.get(id) ?? 0;
     const oldestFirst = Array.from(pages).sort((left, right) => usedAt(left) - usedAt(right));
     for (const id of oldestFirst) {
-      if (pages.size <= MAX_SAVED_THREADS || !(yield* isConnected(environmentId))) break;
+      if (pages.size <= MAX_SAVED_THREADS) break;
       const stored = (yield* load(environmentId)).uses[id] ?? 0;
+      // Nothing below waits until the removal, so what it reads still holds then.
+      if (!(yield* isConnected(environmentId))) break;
       const latest = Math.max(stored, ownUses.get(environmentId)?.get(id) ?? 0);
       const threadId = ThreadId.make(id);
       const kept = held(environmentId);

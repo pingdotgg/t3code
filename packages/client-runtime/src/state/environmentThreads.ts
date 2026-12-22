@@ -2007,8 +2007,10 @@ const make = Effect.gen(function* () {
       store
         .saveThreadIfNewer(environmentId, snapshot, wanted)
         .pipe(
-          Effect.tap(() =>
-            useSavedThread({ environmentId, threadId: snapshot.projection.thread.id }, "save"),
+          Effect.tap((wrote) =>
+            wrote
+              ? useSavedThread({ environmentId, threadId: snapshot.projection.thread.id }, "save")
+              : Effect.void,
           ),
         ),
   };
