@@ -237,6 +237,12 @@ function CommandPaletteResultContent({
   descriptionBelow?: boolean;
 }) {
   const { title } = item;
+  const nestedTitle =
+    item.titlePrefix !== undefined &&
+    typeof title === "string" &&
+    title.startsWith(item.titlePrefix)
+      ? { prefix: item.titlePrefix, name: title.slice(item.titlePrefix.length) }
+      : null;
   const inlineDescription =
     item.description &&
     !item.threadContentMatch &&
@@ -263,9 +269,22 @@ function CommandPaletteResultContent({
           {item.titleLeadingContent}
           <span
             className="truncate"
-            dir={typeof title === "string" ? textDirection(title) : undefined}
+            dir={
+              nestedTitle
+                ? textDirection(nestedTitle.prefix)
+                : typeof title === "string"
+                  ? textDirection(title)
+                  : undefined
+            }
           >
-            {title}
+            {nestedTitle ? (
+              <>
+                {nestedTitle.prefix}
+                <bdi dir={textDirection(nestedTitle.name)}>{nestedTitle.name}</bdi>
+              </>
+            ) : (
+              title
+            )}
           </span>
           {inlineDescription ? (
             <span

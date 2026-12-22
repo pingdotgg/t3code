@@ -227,6 +227,8 @@ export interface CommandPaletteItem {
   readonly title: ReactNode;
   /** The title as plain text, for searching, when `title` is styled. */
   readonly searchTitle?: string;
+  /** Leading label of a flattened submenu title, kept in its own text direction. */
+  readonly titlePrefix?: string;
   readonly description?: ReactNode;
   /** Keeps project paths and thread details on their own line. */
   readonly descriptionBelow?: boolean;
@@ -787,7 +789,7 @@ export function buildNestedSearchItems(
         if (topLevelNames.has(title)) return [];
         const { searchTitle: _searchTitle, ...rest } = child;
         // Only the combined title: child keywords like "theme" would list every theme.
-        return [{ ...rest, title, searchTerms: [title] }];
+        return [{ ...rest, title, titlePrefix: prefix, searchTerms: [title] }];
       }),
     );
   });
