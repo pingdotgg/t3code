@@ -78,23 +78,21 @@ const CODEX_THREAD_SOURCE = {
   generateReviewGuide: "review_guide",
   generateTranscriptionPostProcessing: "transcription_post_processing",
 } as const satisfies Record<TextGenerationOperations.Operation, string>;
-const codexIsAtLeast = (snapshot: CodexTextGenerationSnapshot, minimum: string) => {
-  const version =
-    snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
-  return (
-    version != null && parseSemver(version) !== null && compareSemverVersions(version, minimum) >= 0
-  );
-};
+const isAtLeast = (version: string | null, minimum: string) =>
+  version !== null && parseSemver(version) !== null && compareSemverVersions(version, minimum) >= 0;
 // Without it `codex exec` tags these threads "user", like a user's own chat. Codex 0.150 added it.
 const codexThreadSourceArgs = (
   snapshot: CodexTextGenerationSnapshot,
   operation: TextGenerationOperations.Operation,
-) =>
-  codexIsAtLeast(snapshot, "0.150.0") ? ["--thread-source", CODEX_THREAD_SOURCE[operation]] : [];
+) => {
+  const version =
+    snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
+  return isAtLeast(version, "0.150.0") ? ["--thread-source", CODEX_THREAD_SOURCE[operation]] : [];
+};
 // `mcp list` probes each HTTP server without a stored login for OAuth support, up to eight requests
 // of 5 s each. Without a credential store it skips them. Codex before 0.176 rejects the value.
-const codexMcpListOfflineArgs = (snapshot: CodexTextGenerationSnapshot) =>
-  codexIsAtLeast(snapshot, "0.176.0") ? ["--config", 'mcp_oauth_credentials_store="disabled"'] : [];
+const codexMcpListOfflineArgs = (cliVersion: string | null) =>
+  isAtLeast(cliVersion, "0.176.0") ? ["--config", 'mcp_oauth_credentials_store="disabled"'] : [];
 export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(function* (
   codexConfig: CodexSettings,
   environment?: NodeJS.ProcessEnv,
@@ -338,27 +336,21 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
             }
           : {}),
       };
+      // Probe the executable because discovery may predate a CLI replacement.
+      const cliVersion = yield* probeCodexCliVersion({ binaryPath: binary, cwd, environment: env });
       const enabledMcpServers = yield* listEnabledMcpServers({
         operation,
         binary,
         cwd,
         env,
-        launchArgs: [...codexMcpListLaunchArgs(launchArgs), ...codexMcpListOfflineArgs(snapshot)],
+        launchArgs: [...codexMcpListLaunchArgs(launchArgs), ...codexMcpListOfflineArgs(cliVersion)],
       });
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
       // A user's daybreak=true fails models without Daybreak. Strict config rejects the key
-      // before Codex 0.161. Probe the executable because discovery may predate a CLI replacement.
-      // Unknown versions leave the key unset.
-      const strictConfig = execLaunchArgs.includes("--strict-config");
-      const strictConfigVersion = strictConfig
-        ? yield* probeCodexCliVersion({ binaryPath: binary, cwd, environment: env })
-        : null;
+      // before Codex 0.161. Unknown versions leave the key unset.
       const disableDaybreak =
-        !strictConfig ||
-        (strictConfigVersion != null &&
-          parseSemver(strictConfigVersion) !== null &&
-          compareSemverVersions(strictConfigVersion, "0.161.0") >= 0);
+        !execLaunchArgs.includes("--strict-config") || isAtLeast(cliVersion, "0.161.0");
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
       const spawnCommand = yield* resolveSpawnCommand(
