@@ -143,7 +143,7 @@ export function applyProviderDraft(
     next = withProviderConfig(next, nextProviderConfigWithFieldValue(next.config, field, text));
   }
   if (args !== null && hasCommandArguments && !locks?.configKeys.has("commandArgs")) {
-    const commandArgs = args.map((row) => row.value).filter((value) => value !== "");
+    const commandArgs = args.map((row) => row.value);
     if (!commandArgumentsEqual(commandArgs, configuredCommandArgs(next.config))) {
       next = withProviderConfig(next, {
         ...(next.config as Record<string, unknown> | undefined),
