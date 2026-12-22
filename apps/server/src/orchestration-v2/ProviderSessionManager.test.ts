@@ -315,6 +315,7 @@ const runtimePolicy = {
 
 function makeProviderSession(input: {
   readonly providerSessionId: ProviderSessionId;
+  readonly cwd: string;
   readonly now: DateTime.Utc;
   readonly capabilities?: OrchestrationV2ProviderCapabilities;
 }): OrchestrationV2ProviderSession {
@@ -323,7 +324,7 @@ function makeProviderSession(input: {
     driver: CODEX_DRIVER,
     providerInstanceId: modelSelection.instanceId,
     status: "ready",
-    cwd: process.cwd(),
+    cwd: input.cwd,
     model: "gpt-5.4",
     capabilities: input.capabilities ?? CodexCapabilities,
     createdAt: input.now,
@@ -524,6 +525,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
         let session: OrchestrationV2ProviderSession = {
           ...makeProviderSession({
             providerSessionId: input.providerSessionId,
+            cwd: input.runtimePolicy.cwd ?? process.cwd(),
             now,
             ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
           }),
@@ -2848,6 +2850,7 @@ it.effect.each([
       }
       const replacement = yield* manager.open(moved);
       assert.equal(replacement !== original, reopen);
+      assert.equal(replacement.providerSession.cwd, reopen ? cwd : runtimePolicy.cwd);
       assert.strictEqual(yield* manager.open(moved), replacement);
     }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, capabilities })));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
