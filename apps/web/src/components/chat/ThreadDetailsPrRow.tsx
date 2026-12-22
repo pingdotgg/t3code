@@ -342,7 +342,8 @@ export function ThreadDetailsPrRow({
           align: "start",
           sideOffset: 4,
           variant: "glass",
-          className: "max-w-80 text-left whitespace-normal",
+          // Nothing in the card is clickable, so it must not take the pointer from the rows it covers.
+          className: "pointer-events-none max-w-80 text-left whitespace-normal",
           label: (
             <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
               <div className="flex min-w-0 items-baseline gap-1.5 text-xs leading-none">
