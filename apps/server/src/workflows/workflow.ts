@@ -191,7 +191,7 @@ const untypedResult = (value: unknown): Effect.Effect<Schema.Json> => {
 
 /**
  * One journaled action of the step `name`: it happens once, and a replay returns what it stored.
- * A failure pauses the run here; resuming the run executes the action again.
+ * A failure marks the step failed and pauses the run here; resuming the run executes it again.
  */
 export const journaled = <A, I, E>(
   run: RunContext["Service"],
@@ -199,6 +199,8 @@ export const journaled = <A, I, E>(
   action: string,
   returns: Schema.Codec<A, I>,
   execute: Effect.Effect<A, E>,
+  // `hold` waits for a person, not for `resumeAfter`. `keepStepOpen` does not mark the step failed:
+  // its turn may still be running, and a cancel stops only the turns of open steps.
   onFailure: "retry" | "hold" | "keepStepOpen" = "retry",
 ) => {
   const codec = Schema.toCodecJson(returns);
@@ -227,7 +229,6 @@ export const journaled = <A, I, E>(
       ),
       Effect.tapError((error) =>
         Effect.gen(function* () {
-          // Losing contact does not end the turn. Cancellation still needs to stop it.
           if (onFailure !== "keepStepOpen") {
             yield* run.store.stepEnded(run.runId, name, "failed", error.reason);
           }
