@@ -2177,6 +2177,8 @@ interface ActiveAcpTurn {
   promptWireSettled: Deferred.Deferred<void, never>;
   /** Opens on the first dispatch of the current unsettled prompt or its replacement. */
   promptDispatched: Deferred.Deferred<void, never>;
+  /** Opens once the turn's opening prompt reached the agent; a steer never replaces it. */
+  readonly openingPromptSent: Deferred.Deferred<void, never>;
   /** Frees the runtime for the next prompt while the agent still holds this one's response. */
   foregroundIdle: Deferred.Deferred<void>;
   /** Counts the turn's prompts; only the latest one settles the turn. */
@@ -11739,7 +11741,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             context.nativeThreadId,
           );
           // The turn may have set the goal, so its input can be older than the published thread.
-          const goal = previousProviderThread?.goal ?? context.input.providerThread.goal;
+          const publishedGoal = previousProviderThread?.goal ?? context.input.providerThread.goal;
+          // An agent that never got the prompt still has the goal it had before.
+          const goal = (yield* Deferred.isDone(context.openingPromptSent))
+            ? publishedGoal
+            : (context.input.providerThread.goal ?? null);
           // A broken thread continues in a fresh native session, which has no goal.
           const goalEnded = context.nativeGoalEnded || threadDisposition === "broken";
           const pendingBackgroundTasks =
@@ -11766,7 +11772,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ...(pendingBackgroundTasks.length > 0 || hadPendingBackgroundTasks
               ? { pendingBackgroundTasks }
               : {}),
-            ...(goal == null ? {} : { goal: goalEnded ? null : goal }),
+            ...(publishedGoal == null ? {} : { goal: goalEnded ? null : goal }),
             updatedAt: now,
           };
           yield* Ref.update(providerThreadByNativeSessionId, (current) =>
@@ -13201,6 +13207,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               workAccepted: false,
               promptWireSettled,
               promptDispatched,
+              openingPromptSent: yield* Deferred.make<void, never>(),
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
               outcomeResumed: false,
@@ -13415,6 +13422,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
             const promptOptions = {
               dispatched: context.promptDispatched,
+              sent: context.openingPromptSent,
               released: context.foregroundIdle,
             };
             context.promptSentAt = yield* Clock.currentTimeMillis;
@@ -14817,6 +14825,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         ...rollbackInput.providerThread.nativeMetadata,
                         itemIdentityVersion: 2 as const,
                       },
+                      // The replacement session never received the goal.
+                      ...(rollbackInput.providerThread.goal == null ? {} : { goal: null }),
                       status: "idle" as const,
                       updatedAt: now,
                     },

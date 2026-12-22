@@ -265,6 +265,8 @@ describe("AcpSessionRuntime", () => {
   it.effect("retires a native runtime when its prompt caller is interrupted", () =>
     Effect.gen(function* () {
       const dispatched = yield* Deferred.make<void>();
+      const sent = yield* Deferred.make<void>();
+      const sentAfterExit = yield* Deferred.make<void>();
       const runtime = yield* AcpSessionRuntime.make({
         ...mockRuntimeOptions,
         spawn: {
@@ -279,10 +281,11 @@ describe("AcpSessionRuntime", () => {
           {
             prompt: [{ type: "text", text: "first" }],
           },
-          { dispatched },
+          { dispatched, sent },
         )
         .pipe(Effect.forkChild);
       yield* Deferred.await(dispatched);
+      expect(yield* Deferred.isDone(sent)).toBe(true);
       yield* Fiber.interrupt(prompt);
       const events = yield* runtime.getEvents().pipe(
         Stream.filter((event) => event._tag === "ConnectionTerminated"),
@@ -294,11 +297,15 @@ describe("AcpSessionRuntime", () => {
       });
       expect(
         yield* runtime
-          .prompt({
-            prompt: [{ type: "text", text: "must not run" }],
-          })
+          .prompt(
+            {
+              prompt: [{ type: "text", text: "must not run" }],
+            },
+            { sent: sentAfterExit },
+          )
           .pipe(Effect.flip),
       ).toBe(events[0]?.error);
+      expect(yield* Deferred.isDone(sentAfterExit)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

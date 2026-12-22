@@ -1117,11 +1117,14 @@ export class AcpSessionRuntime extends Context.Service<
     /**
      * options.dispatched settles when cancel can target this prompt. options.released lets the
      * next prompt go out while this one's response is still held; it still resolves this call.
+     * options.sent settles only once `session/prompt` goes out, so a prompt withheld or refused
+     * before that leaves it open.
      */
     readonly prompt: (
       payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
       options?: {
         readonly dispatched?: Deferred.Deferred<void>;
+        readonly sent?: Deferred.Deferred<void>;
         readonly released?: Deferred.Deferred<void>;
       },
     ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
@@ -2963,6 +2966,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                     next.add(registered);
                     return next;
                   });
+                }
+                if (promptOptions?.sent) {
+                  yield* Deferred.succeed(promptOptions.sent, undefined);
                 }
                 if (promptOptions?.dispatched) {
                   yield* Deferred.succeed(promptOptions.dispatched, undefined);

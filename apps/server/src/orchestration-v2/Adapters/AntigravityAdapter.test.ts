@@ -755,6 +755,46 @@ describe("AntigravityAdapter compaction", () => {
   );
 });
 
+describe("AntigravityAdapter native goals", () => {
+  // regression: #62751 a goal whose prompt never went out stayed set for good
+  it.effect("restores the previous goal when the prompt setting a new one is never sent", () =>
+    Effect.gen(function* () {
+      const agy = yield* openAgyHarness({
+        supportsNativeGoals: Effect.succeed(true),
+        runtime: {
+          manualDispatch: true,
+          onPrompt: ({ prompt }, options) =>
+            prompt.some((block) => block.type === "text" && block.text === "/goal Second")
+              ? Effect.fail(acpRequestError({ code: -32603, message: "not connected" }))
+              : Deferred.succeed(options!.sent!, undefined).pipe(
+                  Effect.andThen(Deferred.succeed(options!.dispatched!, undefined)),
+                  Effect.as(END_TURN),
+                ),
+        },
+      });
+      const goal = () => agy.thread.currentProviderThread().goal;
+
+      yield* agy.thread.turn("/goal First");
+      const failed = yield* agy.thread.turn("/goal Second");
+
+      assert.equal(failed.terminal.status, "failed");
+      assert.deepEqual(goal(), { objective: "First", status: "active" });
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("drops the goal when a rollback replaces the native session", () =>
+    Effect.gen(function* () {
+      const agy = yield* openAgyHarness({ supportsNativeGoals: Effect.succeed(true) });
+      yield* agy.thread.turn("/goal Fetch the data");
+      assert.isNotNull(agy.thread.currentProviderThread().goal);
+
+      const rolledBack = yield* agy.thread.rollback();
+
+      assert.isNull(rolledBack.providerThread.goal);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapter profile MCP wait", () => {
   it.live.each(["ready", "stopped"] as const)(
     "keeps another process's cache from releasing a prompt that is $0",
@@ -842,9 +882,11 @@ describe("AntigravityAdapter profile MCP wait", () => {
           mcpServers: [],
         } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
         const dispatched = yield* Deferred.make<void>();
-        const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }, { dispatched }), {
-          startImmediately: true,
-        });
+        const sent = yield* Deferred.make<void>();
+        const prompt = yield* Effect.forkChild(
+          runtime.prompt({ prompt: [] }, { dispatched, sent }),
+          { startImmediately: true },
+        );
 
         yield* Effect.promise(() => checked.promise);
         assert.deepEqual(calls, []);
@@ -855,6 +897,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
           yield* runtime.cancel;
           assert.deepEqual(yield* Fiber.join(prompt), { stopReason: "cancelled" });
           assert.isTrue(yield* Deferred.isDone(dispatched));
+          assert.isFalse(yield* Deferred.isDone(sent));
           assert.deepEqual(calls, ["cancel"]);
         } else {
           serverReady = true;

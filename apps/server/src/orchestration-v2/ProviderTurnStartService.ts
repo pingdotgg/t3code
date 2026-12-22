@@ -3490,7 +3490,11 @@ export const layer: Layer.Layer<
           )
             return undefined;
           const freshContext = handoffContextForThread(replacement);
-          const { nativeMetadata: _lostMetadata, ...running } = runningProviderThread;
+          const {
+            nativeMetadata: _lostMetadata,
+            goal: _lostGoal,
+            ...running
+          } = runningProviderThread;
           const recoveredThread: OrchestrationV2ProviderThread = {
             ...running,
             ...(replacement.nativeMetadata === undefined
