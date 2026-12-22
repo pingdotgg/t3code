@@ -228,11 +228,17 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
         Persistence.ConnectionRegistrationStore,
         Persistence.ConnectionRegistrationStore.of({
           register: Effect.fn("InMemoryRegistrationStore.register")(
-            function* (registration, routes) {
+            function* (registration, routes, _sshTunnelClaim, unlessKnown) {
               if (storage.beforeRegister !== undefined) {
                 yield* storage.beforeRegister(registration, routes);
               }
               const environmentId = registration.target.environmentId;
+              if (
+                unlessKnown === true &&
+                (targetsByEnv.has(environmentId) || dismissedEnvs.has(environmentId))
+              ) {
+                return false;
+              }
               const prevRoutes = targetsByEnv.get(environmentId) ?? [];
               const keptIds = new Set(
                 routes.flatMap((route) =>
@@ -265,6 +271,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
                   credentials.set(target.connectionId, registration.credential);
                 }
               }
+              return true;
             },
           ),
           setRoutes: Effect.fn("InMemoryRegistrationStore.setRoutes")(
@@ -315,7 +322,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             dpopTokens.delete(environmentId);
             lastConnectedRoutes.delete(environmentId);
             removedEnvs.add(environmentId);
-            dismissedEnvs.add(environmentId);
+            if (options?.signedOut !== true) dismissedEnvs.add(environmentId);
             if (options?.preservePin !== true) {
               pinnedEnvs.delete(environmentId);
             }
@@ -325,11 +332,9 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               if (enabled) disabledEnvs.delete(environmentId);
               else disabledEnvs.add(environmentId);
             }),
-          forgetRemoved: (signedOut) =>
-            Effect.sync(() => {
-              removedEnvs.clear();
-              for (const id of signedOut) dismissedEnvs.delete(id);
-            }),
+          forgetRemoved: Effect.sync(() => {
+            removedEnvs.clear();
+          }),
           setPinned: (environmentId, pinned) =>
             Effect.sync(() => {
               if (pinned) pinnedEnvs.add(environmentId);

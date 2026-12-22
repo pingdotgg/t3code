@@ -85,10 +85,19 @@ export const layer = Layer.effectContext(
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
-        (registration, routes) =>
-          catalog
-            .update((document) => registerConnectionInCatalog(document, registration, routes))
-            .pipe(Effect.mapError((error) => targetPersistenceError("register-connection", error))),
+        (registration, routes, _sshTunnelClaim, unlessKnown) => {
+          let saved = true;
+          return catalog
+            .update((document) => {
+              const next = registerConnectionInCatalog(document, registration, routes, unlessKnown);
+              saved = next !== document;
+              return next;
+            })
+            .pipe(
+              Effect.map(() => saved),
+              Effect.mapError((error) => targetPersistenceError("register-connection", error)),
+            );
+        },
       ),
       setRoutes: Effect.fn("Persistence.ConnectionRegistrationStore.setRoutes")(
         (environmentId, routes) =>
@@ -112,12 +121,9 @@ export const layer = Layer.effectContext(
               Effect.mapError((error) => targetPersistenceError("set-connection-enabled", error)),
             ),
       ),
-      forgetRemoved: Effect.fn("Persistence.ConnectionRegistrationStore.forgetRemoved")(
-        (signedOut) =>
-          catalog
-            .update((document) => forgetRemovedConnectionsInCatalog(document, signedOut))
-            .pipe(Effect.mapError((error) => targetPersistenceError("remove-connection", error))),
-      ),
+      forgetRemoved: catalog
+        .update(forgetRemovedConnectionsInCatalog)
+        .pipe(Effect.mapError((error) => targetPersistenceError("remove-connection", error))),
       setPinned: Effect.fn("Persistence.ConnectionRegistrationStore.setPinned")(
         (environmentId, pinned) =>
           catalog

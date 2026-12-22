@@ -75,12 +75,14 @@ export class ConnectionRegistrationStore extends Context.Service<
   {
     /**
      * Records of routes missing from `routes` are dropped.
+     * Succeeds with `false` and saves nothing when `unlessKnown` and `listKnown` has it.
      */
     readonly register: (
       registration: ConnectionRegistration,
       routes: ReadonlyArray<PersistedConnectionTarget>,
       sshTunnelClaim?: string,
-    ) => Effect.Effect<void, ConnectionPersistenceError>;
+      unlessKnown?: boolean,
+    ) => Effect.Effect<boolean, ConnectionPersistenceError>;
     /**
      * `routes` must not be empty.
      */
@@ -90,16 +92,13 @@ export class ConnectionRegistrationStore extends Context.Service<
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly remove: (
       environmentId: EnvironmentId,
-      options?: { readonly preservePin?: boolean },
+      options?: { readonly preservePin?: boolean; readonly signedOut?: boolean },
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly setEnabled: (
       environmentId: EnvironmentId,
       enabled: boolean,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
-    /** `signedOut` are the environments the sign-out itself removed. */
-    readonly forgetRemoved: (
-      signedOut: ReadonlyArray<EnvironmentId>,
-    ) => Effect.Effect<void, ConnectionPersistenceError>;
+    readonly forgetRemoved: Effect.Effect<void, ConnectionPersistenceError>;
     readonly setPinned: (
       environmentId: EnvironmentId,
       pinned: boolean,
