@@ -524,11 +524,10 @@ function PullRequestCodeTab({
 
   const referenceKey = pullRequestReviewKey(reference);
   const linkCommit = pullRequestLinkCommit(revealUrl);
-  // A draft stays on All commits until submitted, cancelled, or the user changes scope.
-  const deferLink = draft !== null && linkCommit !== null;
-  const oid = deferLink ? null : selectedCommitOid;
-  const selectedCommit = detail.commits.find((entry) => entry.oid === oid);
-  const waitingForCommit = !deferLink && linkCommit !== null && !selectedCommit && commitsPending;
+  const selectedCommit = detail.commits.find((entry) => entry.oid === selectedCommitOid);
+  const commitPending =
+    linkCommit !== null && linkCommit === selectedCommitOid && !selectedCommit && commitsPending;
+  const waitingForCommit = draft === null && commitPending;
   const commit = selectedCommit?.oid ?? null;
   const scopeKey = JSON.stringify([environmentId, referenceKey, commit]);
   // The panel keeps this mounted across pull requests, so an open composer would otherwise
@@ -566,13 +565,11 @@ function PullRequestCodeTab({
 
   const loadedSlices = sliceState.key === scopeKey ? sliceState.slices : NO_SLICES;
   const cursor = sliceState.key === scopeKey ? sliceState.cursor : null;
-  const diffInput = { ...reference, ...(commit === null ? {} : { commit }) };
-  const firstPage = waitingForCommit
-    ? null
-    : pullRequestEnvironment.diff({ environmentId, input: diffInput });
+  const input = { ...reference, ...(commit === null ? {} : { commit }) };
+  const firstPage = waitingForCommit ? null : pullRequestEnvironment.diff({ environmentId, input });
   const diffQuery = useEnvironmentQuery(
     firstPage && cursor !== null
-      ? pullRequestEnvironment.diff({ environmentId, input: { ...diffInput, cursor } })
+      ? pullRequestEnvironment.diff({ environmentId, input: { ...input, cursor } })
       : firstPage,
     messages,
   );
@@ -627,7 +624,8 @@ function PullRequestCodeTab({
       return { key: scopeKey, cursor, slices: [...slices.slice(0, index), next] };
     });
   }
-  const { refresh: refreshFirstDiffPage } = useEnvironmentQueryRefresh(firstPage);
+  const { refresh } = useEnvironmentQueryRefresh(firstPage);
+  const refreshFirstDiffPage = waitingForCommit ? null : refresh;
   const reviewKey = referenceKey;
   const pendingComments = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
@@ -665,18 +663,17 @@ function PullRequestCodeTab({
     /** The fold key each loaded file was last shown under. */
     readonly shownKeys: ReadonlyMap<string, string>;
   }>({ scope: "", paths: NO_PATHS, shownKeys: new Map() });
-  const withheldPaths =
-    !waitingForCommit && withheldLoads.scope === scopeKey ? withheldLoads.paths : NO_PATHS;
+  const withheldPaths = withheldLoads.scope === scopeKey ? withheldLoads.paths : NO_PATHS;
   const atomRegistry = useContext(RegistryContext);
   const withheldFileDiff = (path: string) =>
-    pullRequestEnvironment.diff({ environmentId, input: { ...diffInput, path } });
+    pullRequestEnvironment.diff({ environmentId, input: { ...input, path } });
   const refreshWithheldFiles = useEffectEvent(() => {
     for (const path of withheldPaths) atomRegistry.refresh(withheldFileDiff(path));
   });
   const appliedRefreshToken = useRef(refreshToken);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new refresh token clears loaded slices and refetches the first diff page and viewed files
   useEffect(() => {
-    if (appliedRefreshToken.current === refreshToken) return;
+    if (!refreshFirstDiffPage || appliedRefreshToken.current === refreshToken) return;
     appliedRefreshToken.current = refreshToken;
     setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES });
     // An equal refetch keeps the answer's identity, so the emptied slices refill only if the
@@ -689,7 +686,8 @@ function PullRequestCodeTab({
   const appliedBackgroundRefreshToken = useRef(backgroundRefreshToken);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a background refresh token refetches the first diff page and viewed files while keeping slices
   useEffect(() => {
-    if (appliedBackgroundRefreshToken.current === backgroundRefreshToken) return;
+    if (!refreshFirstDiffPage || appliedBackgroundRefreshToken.current === backgroundRefreshToken)
+      return;
     appliedBackgroundRefreshToken.current = backgroundRefreshToken;
     // Keeping slices mounted preserves scroll; the page merge invalidates changed pages.
     setSliceState((previous) => ({ ...previous, cursor: null }));
@@ -725,9 +723,7 @@ function PullRequestCodeTab({
     sourceFileStats,
   } = diffModel(loadedSlices, `pull-request:${scopeKey}:${ignoreWhitespace}`, ignoreWhitespace);
   const withheldResults = useAtomValue(
-    withheldFileDiffsAtom(
-      JSON.stringify({ environmentId, input: diffInput, paths: withheldPaths }),
-    ),
+    withheldFileDiffsAtom(JSON.stringify({ environmentId, input, paths: withheldPaths })),
   );
   // A refetch keeps showing the last patch, whose lines may not exist at the new head.
   const withheldRefetching = withheldResults.some((result) => result.waiting);
@@ -1166,8 +1162,6 @@ function PullRequestCodeTab({
       if (explainInvalidSelection) explainUnanchoredReviewSelection(messages);
       return;
     }
-    // A retry must not move a draft started on the fallback diff to a recovered commit.
-    if (selectedCommitOid !== null) onSelectedCommitChange(null);
     setDraft({
       identityKey: buildFileDiffIdentityKey(file),
       fileVersion: buildFileDiffContentVersion(file),
@@ -1544,7 +1538,7 @@ function PullRequestCodeTab({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="max-w-[min(28rem,calc(100vw-2rem))]">
               <DropdownMenuRadioGroup
-                value={waitingForCommit ? linkCommit : (commit ?? "all")}
+                value={commitPending ? linkCommit : (commit ?? "all")}
                 onValueChange={(value) => onSelectedCommitChange(value === "all" ? null : value)}
               >
                 <DropdownMenuRadioItem value="all" closeOnClick>
@@ -1911,7 +1905,7 @@ function PullRequestCodeTab({
   }, [canLoadNextSlice, items, revealRequest]);
   // The store clears a settled link after this render, so one link must not reveal twice.
   const answeredLink = useRef<string | null>(null);
-  const linkReady = !waitingForCommit && !deferLink && linkCommit === selectedCommitOid;
+  const linkReady = linkCommit === selectedCommitOid && !commitPending;
   const revealLink = useEffectEvent(() => {
     if (revealUrl === undefined) answeredLink.current = null;
     if (revealUrl === undefined || linkAnchor?.kind !== "diff" || !linkReady) return;

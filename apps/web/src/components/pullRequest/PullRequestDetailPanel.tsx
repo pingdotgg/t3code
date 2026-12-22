@@ -824,6 +824,7 @@ export function PullRequestDetailPanel({
       : gt`Checking stack membership…`;
   const activityPending = activityQuery.isPending && activity === null;
   const activityError = activity === null ? activityQuery.error : null;
+  const commitsPending = activityQuery.isPending || (activity === null && activityError === null);
   // Reads only the refresh functions: the query views are new whenever a read starts or settles,
   // and this goes to every comment's reaction bar and resolve button.
   const { refresh: refreshDetailQuery } = detailQuery;
@@ -2528,9 +2529,7 @@ export function PullRequestDetailPanel({
                     threadRef={threadRef}
                     reference={reference}
                     detail={detail}
-                    commitsPending={
-                      activityQuery.isPending || (activity === null && activityError === null)
-                    }
+                    commitsPending={commitsPending}
                     selectedCommitOid={selectedCodeCommitOid}
                     onSelectedCommitChange={selectCodeCommit}
                     pendingFinding={handoff}
