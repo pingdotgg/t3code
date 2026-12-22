@@ -29,6 +29,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -38,6 +39,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
+import { importAntigravitySessionState } from "../provider/acp/AntigravitySessionImport.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -144,6 +146,7 @@ function historyTruncatedEvent(input: {
 
 const make = Effect.gen(function* () {
   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+  const serverConfig = yield* ServerConfig.ServerConfig;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectService.ProjectService;
   const eventSink = yield* EventSink.EventSinkV2;
@@ -415,7 +418,7 @@ const make = Effect.gen(function* () {
               strength: "strong",
             },
             nativeConversationHeadRef: null,
-            status: "idle",
+            status: thread.source === "antigravity" ? "not_loaded" : "idle",
             firstRunOrdinal: null,
             lastRunOrdinal: null,
             handoffIds: [],
@@ -488,6 +491,25 @@ const make = Effect.gen(function* () {
               );
           if (committed === null) return false;
           if (committed.length === 0) return null;
+          if (thread.source === "antigravity") {
+            yield* importAntigravitySessionState({
+              stateDir: serverConfig.stateDir,
+              providerInstanceId: thread.providerInstanceId,
+              conversationId: thread.providerSessionId,
+              sourceFilePath: source.filePath,
+            }).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning(
+                  "Could not copy Antigravity session state for native resume; imported history only.",
+                  {
+                    providerInstanceId: thread.providerInstanceId,
+                    sessionId: thread.providerSessionId,
+                    cause,
+                  },
+                ),
+              ),
+            );
+          }
           yield* persistRuntime;
           yield* runtimes.recordImportedTranscript({ threadId, source });
           return true;
