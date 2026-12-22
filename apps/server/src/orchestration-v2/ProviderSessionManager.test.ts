@@ -1515,6 +1515,69 @@ it.effect("a model-list edit keeps a running background command through the next
   }),
 );
 
+it.effect.each([true, false])(
+  "after a model-list edit, finished background work still wakes its agent (wake starts: %s)",
+  (wakeStarts) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const superseded = yield* Deferred.make<void>();
+      const working = yield* Ref.make(true);
+      const wakeOwed = yield* Ref.make(false);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-model-list-edit-owed-wake");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        const runtime = yield* manager.open(input);
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* Deferred.succeed(superseded, undefined);
+
+        yield* Ref.set(wakeOwed, true);
+        yield* Ref.set(working, false);
+        yield* manager.get(providerSessionId);
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        if (wakeStarts) {
+          assert.strictEqual(yield* manager.open(input), runtime);
+          yield* manager.holdForTurnStart(
+            { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+            Ref.set(wakeOwed, false),
+          );
+          yield* TestClock.adjust("1 second");
+        } else {
+          yield* TestClock.adjust("1 minute");
+        }
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            hasPendingBackgroundWork: Ref.get(working),
+            runtime: {
+              releaseOnNetworkChange: Ref.get(wakeOwed).pipe(Effect.map((owed) => !owed)),
+            },
+            superseded,
+          }),
+        ),
+      );
+    }),
+);
+
 const NO_MAC = "00:00:00:00:00:00";
 it.effect.each<{
   readonly outcome: string;

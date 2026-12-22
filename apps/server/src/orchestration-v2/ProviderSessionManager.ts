@@ -740,9 +740,23 @@ export const layerWithOptions = (
         const loaded = entry.loadedProviderThreadKeyByThread.get(pending.threadId);
         return loaded !== undefined && isLoadKeyFor(loaded, pending.providerThread);
       };
+      const hasPendingRuntimeWork = (runtime: ProviderAdapter.ProviderAdapterSessionRuntime) =>
+        (runtime.hasPendingBackgroundWork ?? Effect.succeed(false)).pipe(
+          Effect.catchCause(() => Effect.succeed(false)),
+        );
+      // Finished work can still owe the agent a wake, which dies with the process. Only a release
+      // ahead of the idle timer waits for it: a wake that never comes must not pin the session.
+      const hasWorkBeforeTimeout = Effect.fnUntraced(function* (
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+      ) {
+        if (yield* hasPendingRuntimeWork(runtime)) return true;
+        return runtime.releaseOnNetworkChange !== undefined
+          ? !(yield* runtime.releaseOnNetworkChange)
+          : false;
+      });
       const checkWhenIdle = Effect.fnUntraced(function* (
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
-        check: Effect.Effect<void | "retry">,
+        check: (beforeTimeout: boolean) => Effect.Effect<void | "retry">,
         providerThreadId?: ProviderThreadId,
         requestIdleRelease?: Deferred.Deferred<void>,
       ) {
@@ -775,8 +789,9 @@ export const layerWithOptions = (
           return true;
         });
         let update = requestIdleRelease;
+        let ready: boolean | "update";
         do {
-          const ready =
+          ready =
             update === undefined
               ? yield* wait
               : yield* Effect.raceFirst(
@@ -786,7 +801,7 @@ export const layerWithOptions = (
           if (!ready) return;
           // Keep listening across timer retries, but consume the update only once while pinned.
           if (ready === "update") update = undefined;
-        } while ((yield* check) === "retry");
+        } while ((yield* check(ready === "update")) === "retry");
       });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
@@ -2038,6 +2053,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly idleFiber: Fiber.Fiber<unknown, unknown>;
+          readonly beforeTimeout: boolean;
         }): Effect.fn.Return<void | "retry"> {
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
@@ -2051,21 +2067,18 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
-          const hasPendingRuntimeWork =
-            probedRuntime.hasPendingBackgroundWork === undefined
-              ? false
-              : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
-                );
+          const runtimeHasWork = yield* input.beforeTimeout
+            ? hasWorkBeforeTimeout(probedRuntime)
+            : hasPendingRuntimeWork(probedRuntime);
           const runtimeProcessBound =
-            hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
+            runtimeHasWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
           const hasListeningAgentServer = runtimeProcessBound
             ? false
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           const hasPendingWork =
-            hasPendingRuntimeWork ||
+            runtimeHasWork ||
             hasListeningAgentServer ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
@@ -2164,7 +2177,11 @@ export const layerWithOptions = (
       ) {
         const { providerSessionId } = entry.runtime;
         if (!entry.supportsMultipleProviderThreads && entry.idleFiber !== null) {
-          yield* releaseIfStillIdle({ providerSessionId, idleFiber: entry.idleFiber });
+          yield* releaseIfStillIdle({
+            providerSessionId,
+            idleFiber: entry.idleFiber,
+            beforeTimeout: true,
+          });
         }
         for (const [providerThreadId, { threadId: owner, generation }] of entry.idleThreadUnloads) {
           if (owner !== threadId) continue;
@@ -2222,7 +2239,7 @@ export const layerWithOptions = (
           yield* cancelIdleFiber(previous);
           yield* checkWhenIdle(
             entry.runtime,
-            releaseIfStillIdle({ providerSessionId, idleFiber }),
+            (beforeTimeout) => releaseIfStillIdle({ providerSessionId, idleFiber, beforeTimeout }),
             undefined,
             entry.requestIdleRelease,
           );
@@ -2592,12 +2609,13 @@ export const layerWithOptions = (
           const generation = ++unloadGeneration;
           const fiber = yield* checkWhenIdle(
             entry.runtime,
-            unloadIdleThread({
-              providerSessionId,
-              threadId: pending.threadId,
-              providerThreadId,
-              generation,
-            }),
+            () =>
+              unloadIdleThread({
+                providerSessionId,
+                threadId: pending.threadId,
+                providerThreadId,
+                generation,
+              }),
             providerThreadId,
           ).pipe(Effect.forkIn(entry.scope));
           const previous = yield* updateIdleThreadUnload(
@@ -3844,7 +3862,9 @@ export const layerWithOptions = (
                 (workspaceChanged ||
                   (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
               ) {
-                // Pins such as a listening dev server must not keep a new turn on a stale catalog or directory.
+                // A listening dev server must not keep a new turn on a stale catalog, and nothing may
+                // keep it in a stale directory. Background work, whose end the agent waits for, keeps
+                // the old catalog until it ends.
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
                   reason: "manual_shutdown",
@@ -3852,6 +3872,7 @@ export const layerWithOptions = (
                     ? "The thread's working directory changed."
                     : `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
                   keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
+                  ...(workspaceChanged ? {} : { keepIf: hasWorkBeforeTimeout(existing.runtime) }),
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
                 if (workspaceChanged && existing !== undefined) {
@@ -3916,7 +3937,7 @@ export const layerWithOptions = (
               const superseded =
                 adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
               if (requestIdleRelease && adapter.superseded && superseded) {
-                // A model-list edit lets the running turn finish, then reopens on the new catalog.
+                // A model-list edit lets running turns and background work finish, then reopens on the new catalog.
                 yield* adapter.superseded.pipe(
                   Effect.andThen(Deferred.succeed(superseded, undefined)),
                   Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
