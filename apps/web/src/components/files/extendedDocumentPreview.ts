@@ -804,6 +804,15 @@ function tracebackLines(value: unknown): unknown {
     index && !frames[index - 1]!.endsWith("\n") ? `\n${frame}` : frame,
   );
 }
+// An <img> shows nothing for a damaged SVG, so only a complete one replaces its saved text.
+function svgFits(svg: string) {
+  if (!svg || new TextEncoder().encode(svg).length > 4 * 1024 * 1024) return false;
+  try {
+    return parseXml(svg).children.some((node) => node.name === "svg:svg");
+  } catch {
+    return false;
+  }
+}
 export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
   const notebook = record(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   if (notebook.nbformat !== 4 || !Array.isArray(notebook.cells) || notebook.cells.length > 500)
@@ -851,8 +860,10 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
         // An <img> runs no scripts and loads no URLs, so a saved diagram can be drawn as it is.
-        const svg = notebookText(data["image/svg+xml"], Infinity).replaceAll(/\p{Cs}/gu, "\ufffd");
-        if (/<svg[\s>]/.test(svg) && svg.length <= 4 * 1024 * 1024)
+        const svg = notebookText(data["image/svg+xml"], Infinity)
+          .trim()
+          .replaceAll(/\p{Cs}/gu, "\ufffd");
+        if (svgFits(svg))
           return {
             kind: "image" as const,
             text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
