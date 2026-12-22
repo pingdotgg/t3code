@@ -1,6 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  ProviderSessionId,
+  ScheduledTaskId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -476,6 +481,24 @@ describe("Regressions: Provider turn startup", () => {
         thread,
         /^(?![\s\S]*MARKER_UPDATE_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
       ),
+    );
+  });
+
+  it.effect("[#62899] Codex does not get a scheduled task's full prompt as user input", () => {
+    const thread = Thread.ref("scheduled-receiver");
+    return Story.make({
+      name: "scheduled-message-reference",
+      providers: { codex: { prefersMessageReferences: true } },
+    })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, `MARKER_SCHEDULED_BODY ${"recognizable prompt text ".repeat(80)}`, {
+          scheduledTaskId: ScheduledTaskId.make("scheduled-task:example"),
+        }),
+      ),
+      // Codex keeps every user message verbatim across compactions, so the body must not be one.
+      Story.turnStarts(thread, /^(?![\s\S]*MARKER_SCHEDULED_BODY)/),
     );
   });
 });
