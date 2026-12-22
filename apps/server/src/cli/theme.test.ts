@@ -8,12 +8,15 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
+import { check } from "proper-lockfile";
 
 import { runCliWith } from "../binCli.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
+import { updateSettingsFile } from "./theme.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 // Windows chmod cannot force these directory or file permission failures.
@@ -145,6 +148,70 @@ describe("t3 theme", () => {
       assert.equal(NodeFS.existsSync(NodePath.join(baseDir, "userdata", "themes")), false);
       assert.equal(NodeFS.existsSync(settingsPathFor(baseDir)), false);
     }),
+  );
+
+  it.effect("keeps an update that lands while the new settings are being written", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = makeBaseDir();
+      writeSettings(baseDir, { existing: true });
+      let interrupted = false;
+      const racingFs = FileSystem.FileSystem.of({
+        ...fs,
+        makeTempDirectory: (options) =>
+          Effect.suspend(() => {
+            if (!interrupted) {
+              interrupted = true;
+              writeSettings(baseDir, { existing: true, environmentName: "Alpha" });
+            }
+            return fs.makeTempDirectory(options);
+          }),
+      });
+
+      yield* updateSettingsFile(settingsPathFor(baseDir), (settings) => ({
+        ...settings,
+        defaultTheme: "ocean",
+      })).pipe(Effect.provideService(FileSystem.FileSystem, racingFs));
+
+      assert.deepEqual(readSettings(baseDir), {
+        existing: true,
+        environmentName: "Alpha",
+        defaultTheme: "ocean",
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("holds one lock through the rename for every path to the same settings file", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = makeBaseDir();
+      writeSettings(baseDir, { existing: true });
+      const settingsPath = settingsPathFor(baseDir);
+      const lockfilePath = NodePath.join(baseDir, "userdata", ".settings.json.lock");
+      const linkedDir = NodePath.join(baseDir, "linked");
+      NodeFS.symlinkSync(
+        NodePath.dirname(settingsPath),
+        linkedDir,
+        windowsHost ? "junction" : "dir",
+      );
+      const heldAtRename: boolean[] = [];
+      const observedFs = FileSystem.FileSystem.of({
+        ...fs,
+        rename: (from, to) =>
+          Effect.promise(() => check(settingsPath, { realpath: false, lockfilePath })).pipe(
+            Effect.tap((held) => Effect.sync(() => heldAtRename.push(held))),
+            Effect.andThen(fs.rename(from, to)),
+          ),
+      });
+
+      for (const path of [settingsPath, NodePath.join(linkedDir, "settings.json")]) {
+        yield* updateSettingsFile(path, (settings) => settings).pipe(
+          Effect.provideService(FileSystem.FileSystem, observedFs),
+        );
+        assert.isFalse(NodeFS.existsSync(lockfilePath));
+      }
+      assert.deepEqual(heldAtRename, [true, true]);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect.skipIf(windowsHost)("restores the previous theme when a re-publish fails to set", () =>

@@ -3554,6 +3554,13 @@
       }
     ]
   ],
+  "dcc0fd24f848fc86": "Av",
+  "990b6a78dc878559": "Minimal",
+  "d4c47b2921ebb786": "Fullständig",
+  "928306326d4ebe04": "Skickar inga användningsdata, felrapporter eller diagnostikdata.",
+  "e2975947d89f00fb": "Skickar grundläggande användningsdata, till exempel vilka leverantörer och modeller du använder.",
+  "22f223ff60f70712": "Skickar även felrapporter, prestandadata och namn på egna modeller.",
+  "501567d807c92c56": "T3 Code är öppen källkod. Telemetrin visar oss hur många som använder det och vilka leverantörer och modeller de använder.",
   "f5655e9e3559a718": "Arbetar",
   "8f87dd57633cf866": "Behöver godkännande",
   "775c4a4f12684201": "Behöver din input",
@@ -6595,6 +6602,8 @@
   "b10f802fa3f8a882": "Försök svara när anslutningen eller den väntande inmatningen är löst.",
   "837993cecee361ca": "Konversation",
   "8199deb7ae65312b": "Överordnad tråd",
+  "da7eaac788ee189c": ["Forkad från ", ["title"]],
+  "9387a8ef7971f6fa": ["Startad av ", ["title"]],
   "0e6e50ef4a7327bf": "Steg i arbetsflödeskörningen",
   "dbd3febb5f3e109a": "Öppna körning",
   "687716a9a272fdbc": ["Kunde inte ladda ned ", ["name"]],
@@ -6604,6 +6613,8 @@
   "730483f0d07d3c11": "Inmatningsfältet är upptaget; försök igen när det är redo.",
   "271a3606de81e9f3": "Meddelanden från appar kräver en startad tråd.",
   "94dd8557c6472b2a": "Kunde inte skicka appens meddelande.",
+  "b0cfab8608b4fb40": ["Öppna arbetsflödeskörning: ", ["title"]],
+  "06833c1a3d034eac": "Källtråd",
   "a3bf0c85c10be78d": "Sidochattar kan inte starta sidochattar.",
   "809d0e3585ae77f9": "Subagenttrådar kan inte starta sidochattar.",
   "2bf8fbd744403f7e": "Sidochattar är inte redo än. Försök igen om en stund.",
@@ -10388,7 +10399,6 @@
   "aa48b4d278b7fae5": "Redigeras i inmatningsfältet",
   "49414ffb9aed57ab": "Ta bort från kön",
   "de5c52c3f47ff209": "Skickat av T3 Code",
-  "ded43a280aed9f20": "Öppna tråd",
   "7635dd64bbbe10ec": "Öppna automatisering",
   "6f0e108a57a89d78": "Pull requests är inte tillgängliga",
   "41a63028636d3638": "Uppdatera den här miljöns T3 Code-server för att bläddra bland pull requests.",
@@ -10810,6 +10820,7 @@
   "70821a606b7a7b4f": "Stoppa hela arbetsflödet",
   "14172f88d51d8511": "Misslyckad",
   "2a61b633ec5035a5": "Inga agenter än",
+  "ef739f0494c3851b": ["Öppna tråden ", ["title"]],
   "46a1f59b084a6fbe": "Startar",
   "9d5919ee08628e3e": "Körs",
   "e5a415ec6e6134ad": "I kö",
@@ -10834,13 +10845,8 @@
   "a0670e2dc3d3c7af": ["Öppna på ", ["label"]],
   "658f0fb266dfb29d": "Kunde inte öppna den överordnade tråden",
   "7e2cba596d81ca14": "Den överordnade tråden togs bort",
-  "d31763024acacb68": [
-    "Delegerad från ",
-    ["label"],
-    ". Anslut till den för att öppna den överordnade tråden."
-  ],
-  "31c8f30f37ec949b": "Delegerad från en länkad miljö. Anslut till den för att öppna den överordnade tråden.",
   "a11ac76703e592b9": ["Öppna den överordnade agenten på ", ["label"]],
+  "d888e308d64709c6": "Öppna den överordnade agenten i en länkad miljö",
   "2f1833ad03b2c8e2": "Tidigare agenter",
   "a5e8accd9ab1ecdd": "Kunde inte merga tillbaka",
   "23d9cb78e50a71b5": "Kunde inte koppla från agentsessionen",
@@ -10956,15 +10962,18 @@
   "ff8499f923b0d7d6": "Tråd flyttad från",
   "f58539dda26ef3a3": "Tråd flyttad",
   "bec2ae5558e973aa": "från en annan dator",
+  "dd551f89d570c20b": "Öppna den ursprungliga tråden",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "Ögonblicksbilden är för stor för att kopieras.",
   "dfcaa7a8efd41b6e": "Du",
   "62ded9fcbceb5b7b": [["name"], " (gäst)"],
   "2f61fd8d7d7dc60d": "Väntar på att agenten ska läsa det här. Den läser omstyrningar mellan stegen, efter att ett körande kommando är klart.",
+  "c200964be0b383bb": "Stoppades innan agenten bekräftade att den läst detta. Meddelandet kanske inte levererades.",
   "90005ecaf617a07c": "Köades först och flyttades sedan upp för att styra om den aktiva omgången",
   "ad7ed8b0d622f0f2": "Styrde om den aktiva omgången",
   "5661986afecc9e5e": "Omstyrning · väntar på att läsas",
   "7aed2deab99c1f43": "Omstyrning",
+  "70e007bc58648755": "Avbrutet",
   "6e597eeb80483dda": "Redigera härifrån",
   "5b30ae788fdc4fd0": "Skickar…",
   "835b802a3c6cb7ef": [
@@ -11079,6 +11088,7 @@
     }
   ],
   "91aadfc843c600de": "Verifiera Google-konto",
+  "0aee0f02b1b40ceb": [{ "t": "span", "i": 1, "c": "besvarad av" }, " ", { "i": 2, "v": "v" }],
   "a2aaca7ff8310186": "Öppna chatt",
   "3a02a2fef4bc8115": "Aktivitet",
   "2e3883e61e916493": "bild",
@@ -12830,7 +12840,15 @@
   "9d82ebf35bfb4043": "Inget har hänt här än.",
   "72676bb6ee0259c2": "Status",
   "b41dac24853bef0c": "Inblandning",
-  "5bcb1854d06fdb27": [["hidden"], " dolda"],
+  "eeb78eea8e8a26a5": [
+    [
+      "hidden",
+      "plural",
+      {
+        "other": [["hidden"], " dolda"]
+      }
+    ]
+  ],
   "e339f34bb2e4ad66": "Alla",
   "2b234896c0ffea22": [
     [
@@ -13176,6 +13194,7 @@
   "43849f5989514f7f": "Konfigurera dina agenter.",
   "5305bbc5e369b63b": ["Konfigurera dina agenter på ", ["computer"], "."],
   "379879dcccc4b8de": "Installera, logga in, klistra in en kod.",
+  "da747dbbf25cb77b": ["Inte ändrat: ", ["names"], "."],
   "1c91c20dd24869e1": ["Kunde inte aktivera ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Aktivera: ", ["agent"]],
@@ -13272,17 +13291,13 @@
   ],
   "e91952ce5869d80c": "nu",
   "216ab7514aea1d61": "Starta utan agent",
-  "3ea437f214bc0c1d": "Tillbaka",
-  "b089e0792d542bed": [
-    "T3 Code samlar in pseudonyma produktanvändningsdata för att förbättra appen. Se",
+  "eaedd21a082e28dd": [
+    "T3 Code samlar in pseudonyma produktanvändningsdata för att förbättra appen. Öppna Inställningar för att ändra nivån eller stänga av det. Mer information finns i",
     " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "integritetspolicyn"
-    },
-    " för att välja bort det."
+    { "t": "a", "i": 1, "c": "integritetspolicyn" },
+    "."
   ],
+  "3ea437f214bc0c1d": "Tillbaka",
   "b33f35083757b42c": [
     "Se",
     " ",
@@ -18846,6 +18861,7 @@
       "i": 1
     }
   ],
+  "95b576909ec269d0": ["Schemalagd av", " ", { "i": 1, "v": "v" }],
   "f2a687289f3b3c81": "Leveranser",
   "fdf273ca647a967f": "Ta bort",
   "bb8f728be563f991": [
@@ -19150,6 +19166,7 @@
   "62510e88066336b3": "Återställ språk till standard",
   "3f671ca6449aa067": "Återställ tidsformat till standard",
   "f2450e56e5c042ec": "Format för tidsstämplar",
+  "63d8ab81051a8bf2": "Integritet och telemetri",
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter för promptar på flera rader"],
   "1c1ab7ec5097e10c": ["Alltid ", ["modifierLabel"], " + Enter"],
   "0c806b0d379af99e": "Visa formaterad Markdown medan du skriver.",
@@ -20310,6 +20327,19 @@
       }
     }
   ],
+  "38b45c3faaa2f21d": ["Låst av ", ["source"]],
+  "7f88501bdc37dd74": "Äldre version",
+  "91918dfbe73ab070": "Pausad tills inloggningsskalet svarar",
+  "97f824a265ee1e18": "Telemetri är avstängt på den här datorn.",
+  "6cbc054cf15f1091": "Stänga av telemetri?",
+  "c80d8d0fee52ffa6": ["Använda telemetrinivån ", ["level"], "?"],
+  "f9a8bf7a0e75f97a": ["Gäller: ", ["names"], "."],
+  "688280f8a1e75025": "Stäng av",
+  "0ee7299e06421f87": ["Använd ", ["level"]],
+  "2521a9e6a981eb30": "Telemetrinivå",
+  "5fbc215fa4304404": "Skicka mer även från",
+  "22b99825e8a1eb24": "Läs mer",
+  "16d979b18d797ea4": "Tillämpa överallt",
   "97585565390197f6": "Kasta",
   "9d751177d2dfe094": "Anslut",
   "1be0173cb31a7f78": "Använd den",
@@ -21236,6 +21266,8 @@
   "06fc34ffaa476b64": "avisering ljud varning slutförd indata godkännande skrivbord",
   "0aa70bdc67e51816": "avisering ljud tyst slutförd klar godkännande indata fel",
   "e53926e46882fb86": "avisering toast popup slutförd indata godkännande fel",
+  "6cb68f069d92ec24": "Telemetri",
+  "5d54f2709400fd46": "integritet analys användningsdata spårning välja bort diagnostik kraschrapporter av minimal fullständig",
   "5ac8ffe5a0115823": "språk lokal översättning svenska swedish english engelska deutsch tyska español spanska français franska português portugisiska brasil brasiliansk kinesiska 中文 japanska 日本語 koreanska 한국어 ryska русский sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "tidsstämpel klocka språk system webbläsare os 12 timmar 24 timmar",
   "91e5a5c66217e7d0": "utdata token stycke buffrad vänta omgång äldre",
