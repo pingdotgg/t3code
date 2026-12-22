@@ -294,9 +294,13 @@ function AttachmentText(props: {
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
   const setWordWrap = (update: (current: boolean) => boolean) =>
     setWordWrapOverride((current) => update(current ?? defaultWordWrap));
-  const result = useAtomValue(attachmentTextAtom({ url: props.url, ranged: props.ranged }));
+  const [url, setUrl] = useState(props.url);
+  const result = useAtomValue(attachmentTextAtom({ url, ranged: props.ranged }));
   const content = AsyncResult.getOrElse(result, () => null);
   const readError = Option.getOrNull(AsyncResult.error(result))?.cause;
+  // A URL minted again, as after a reconnect, loads only a text that is not shown yet.
+  if (url !== props.url && content === null && !isFilePreviewDecodeError(readError))
+    setUrl(props.url);
   const delimiter = filePreviewDelimiter({ name: props.name, mimeType: props.mimeType });
   const table =
     content && delimiter
@@ -359,7 +363,7 @@ function AttachmentText(props: {
       {content === null ? (
         result._tag === "Failure" ? (
           isFilePreviewDecodeError(readError) ? (
-            <SystemFilePreview url={props.url} name={props.name} />
+            <SystemFilePreview url={url} name={props.name} />
           ) : (
             <ExternalFilePreview
               url={props.url}

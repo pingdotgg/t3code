@@ -56,8 +56,8 @@ export function useAssetUrlState(
 }
 
 /**
- * {@link useAssetUrlState} for an image shown in place: once resolved, the URL stays through a
- * dropped connection, so the loaded image stays on screen until the host refuses it.
+ * {@link useAssetUrlState} for an image or file shown in place: once resolved, the URL stays
+ * through a dropped connection, so what is loaded stays on screen until the host refuses it.
  */
 export function useImageAssetUrlState(
   environmentId: EnvironmentId | null,

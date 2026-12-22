@@ -22,7 +22,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { useAssetUrlState, useNewSession, useRefreshAssetUrl } from "../../state/assets";
+import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 
@@ -228,13 +228,14 @@ export function ThreadHtmlRender(props: {
     disposition: "inline" as const,
   };
   const asset = useAssetUrlState(props.environmentId, resource);
-  const refresh = useRefreshAssetUrl(props.environmentId, resource);
+  const refresh = () => refreshAssetUrl(props.environmentId, resource).catch(() => null);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
   if (uri === null && asset._tag === "Success") setUri(asset.url);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
+  const loaded = useRef(false);
   const handleLoadError = () => {
     if (retried.current) {
       setFailed(true);
@@ -242,8 +243,10 @@ export function ThreadHtmlRender(props: {
     }
     retried.current = true;
     void refresh().then((next) => {
-      if (next === null) setFailed(true);
-      else if (next !== uri) setUri(next);
+      loaded.current = false;
+      setFailed(next === null);
+      if (next === null) return;
+      if (next !== uri) setUri(next);
       else setAttempt((value) => value + 1);
     });
   };
@@ -253,7 +256,10 @@ export function ThreadHtmlRender(props: {
     if (uri === null) void refresh().then((next) => next !== null && setUri(next));
   };
   useNewSession(props.environmentId, () => {
-    if (failed) reload();
+    // Android sets no time limit, so a load over a connection that went silent never fails.
+    if (uri === null || (loaded.current && !failed)) return;
+    retried.current = false;
+    handleLoadError();
   });
 
   return (
@@ -293,6 +299,9 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
+            onLoad={() => {
+              loaded.current = true;
+            }}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

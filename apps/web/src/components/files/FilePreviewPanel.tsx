@@ -76,7 +76,12 @@ import {
 } from "react";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
-import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
+import {
+  type AssetUrlState,
+  useAssetUrlRefresh,
+  useAssetUrlState,
+  useShownImageAssetUrlState,
+} from "~/assets/assetUrls";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
@@ -252,7 +257,7 @@ function WorkspaceImagePreview(props: {
       ? { ...media, hostOnly: true as const }
       : media;
   const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision);
-  const assetUrl = useAssetUrlState(props.environmentId, resource, assetRevision);
+  const assetUrl = useShownAssetUrlState(props.environmentId, resource, assetRevision);
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
   // An explicit refresh must retry a failed image even when the file hasn't changed.
   const revision = withRefreshRevision(
@@ -293,6 +298,19 @@ function WorkspaceImagePreview(props: {
       <Spinner size="lg" />
     </div>
   );
+}
+
+/**
+ * {@link useAssetUrlState} for a file that is open: a dropped connection does not close it, and
+ * after reconnecting it follows the URL minted then.
+ */
+function useShownAssetUrlState(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+  revision?: string | null,
+): AssetUrlState {
+  const state = useAssetUrlState(environmentId, resource, revision);
+  return useShownImageAssetUrlState(environmentId, resource, state);
 }
 
 interface HtmlPreviewFrame {
@@ -355,7 +373,7 @@ export function WorkspaceBrowserPreview(props: {
   const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0);
   // Each workspace mutation or manual refresh re-mints the URL: a file outside the workspace is
   // signed by its inode, which an atomic replace changes.
-  const assetUrl = useAssetUrlState(props.environmentId, resource, assetRevision);
+  const assetUrl = useShownAssetUrlState(props.environmentId, resource, assetRevision);
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only
   // offer the workspace mutation, which changes after every command.
@@ -495,7 +513,7 @@ function WorkspaceVideoPreview(props: {
     absolutePath: props.absolutePath,
   });
   // Each workspace mutation re-mints the URL, so an edited file loads its new bytes.
-  const assetUrl = useAssetUrlState(
+  const assetUrl = useShownAssetUrlState(
     props.environmentId,
     resource,
     props.workspaceMutationId ?? undefined,
@@ -552,7 +570,7 @@ function WorkspaceAudioPreview(props: {
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });
-  const assetUrl = useAssetUrlState(
+  const assetUrl = useShownAssetUrlState(
     props.environmentId,
     resource,
     props.workspaceMutationId ?? undefined,
@@ -617,7 +635,7 @@ function WorkspaceDocumentPreview(props: {
   const gt = useGT();
   // Drafts keep reloading on every workspace mutation, as before.
   const revisioned = resource._tag === "media-file";
-  const assetUrl = useAssetUrlState(
+  const assetUrl = useShownAssetUrlState(
     props.environmentId,
     revisioned ? resource : null,
     props.workspaceMutationId ?? undefined,
@@ -2565,7 +2583,7 @@ export function WorkspaceLargeTextPreview(props: {
   };
   // Each workspace mutation or manual refresh re-mints the file's URL and its embedded images' URLs.
   const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0);
-  const assetUrl = useAssetUrlState(props.environmentId, resource, assetRevision);
+  const assetUrl = useShownAssetUrlState(props.environmentId, resource, assetRevision);
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const contentRevision = JSON.stringify([
     props.environmentId,

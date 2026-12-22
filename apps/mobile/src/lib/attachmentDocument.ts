@@ -99,6 +99,7 @@ export const attachmentTextAtom = Atom.family((key: AttachmentTextKey) =>
       try: (signal) =>
         downloadWithRetry((newUrl) => readAttachmentText(key, signal, newUrl), {
           signal,
+          canRetry: () => !isLocalUri(key.uri),
           refresh: async () =>
             key.environmentId && refreshAssetUrl(key.environmentId, key.resource, signal),
         }),

@@ -33,7 +33,7 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useShownAssetUrl } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -240,10 +240,11 @@ interface FileProps {
 function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const theme = useTheme();
   const m = useMessages();
-  const url = useAssetUrl(
+  const { state: asset } = useShownAssetUrl(
     props.threadRef.environmentId,
     workspaceAssetResource(props.threadRef, props.cwd, props.path),
   );
+  const url = asset._tag === "Success" ? asset.url : null;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -310,10 +311,11 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     input: { cwd, relativePath: path },
   });
   const previewsHtml = props.kind === "html" && rendered;
-  const htmlUrl = useAssetUrl(
+  const { state: htmlAsset } = useShownAssetUrl(
     threadRef.environmentId,
     previewsHtml ? workspaceAssetResource(threadRef, cwd, path) : null,
   );
+  const htmlUrl = htmlAsset._tag === "Success" ? htmlAsset.url : null;
   // The HTML preview loads the file itself; its source is read only when shown.
   const fileResult: Atom.Type<typeof fileAtom> = useAtomValue(
     previewsHtml ? IDLE_FILE_ATOM : fileAtom,

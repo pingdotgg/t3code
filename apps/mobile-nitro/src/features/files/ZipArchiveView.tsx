@@ -24,11 +24,12 @@ import {
   hostPreviewMimeTypeFromExtension,
 } from "@t3tools/shared/filePreview";
 import { msg, part, plural } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
+import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
@@ -142,11 +143,13 @@ export function ZipArchiveView(props: {
 }) {
   const [revision, setRevision] = useState(0);
   const [loadAnyway, setLoadAnyway] = useState(false);
+  const file = useUnloadedAssetUrl(props.url);
   return (
     <ZipArchiveSession
-      key={`${props.url ?? ""}:${revision}:${loadAnyway}`}
+      key={`${file.url ?? ""}:${revision}:${loadAnyway}`}
       name={props.name}
-      url={props.url}
+      url={file.url}
+      onLoad={() => file.setLoaded(true)}
       {...(props.sizeBytes === undefined ? {} : { sizeBytes: props.sizeBytes })}
       limit={loadAnyway ? Infinity : ARCHIVE_MAX_BYTES}
       onLoadAnyway={() => setLoadAnyway(true)}
@@ -160,6 +163,7 @@ function ZipArchiveSession(props: {
   readonly url: string | null;
   readonly sizeBytes?: number;
   readonly limit: number;
+  readonly onLoad: () => void;
   readonly onLoadAnyway: () => void;
   readonly onRetry: () => void;
 }) {
@@ -176,6 +180,7 @@ function ZipArchiveSession(props: {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedEntry, setSelectedEntry] = useState<ZipEntry | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const handleLoad = useEffectEvent(props.onLoad);
 
   useEffect(() => {
     const url = props.url;
@@ -248,6 +253,7 @@ function ZipArchiveSession(props: {
       .then((next) => {
         if (abort.signal.aborted) return;
         setState(next);
+        if (next.status !== "failed") handleLoad();
         if (next.status === "failed" && next.canLoadAnyway && next.sizeBytes === undefined) {
           void readFilePreviewSize(url, abort.signal).then((size) => {
             if (!abort.signal.aborted && size !== undefined) setState({ ...next, sizeBytes: size });

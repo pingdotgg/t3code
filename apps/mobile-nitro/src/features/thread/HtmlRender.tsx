@@ -74,6 +74,7 @@ function htmlRenderResource(attachmentId: string, title: string) {
 function HtmlRenderFrame(props: {
   readonly uri: string;
   readonly nested: boolean;
+  readonly onLoad: () => void;
   readonly onLoadError?: () => void;
 }) {
   const theme = useHtmlRenderTheme();
@@ -125,6 +126,7 @@ function HtmlRenderFrame(props: {
         }}
         onLoadEnd={() => {
           setLoaded(true);
+          props.onLoad();
           shownTheme.current = theme;
           if (theme !== initialTheme) post.current?.(htmlRenderThemeMessage(theme));
         }}
@@ -163,6 +165,7 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
+  const loaded = useRef(false);
   const handleLoadError = () => {
     if (retried.current) {
       setFailed(true);
@@ -170,8 +173,10 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
     }
     retried.current = true;
     void refreshAssetUrl(environmentId, resource).then((next) => {
-      if (next === null) setFailed(true);
-      else if (next !== uri) setUri(next);
+      loaded.current = false;
+      setFailed(next === null);
+      if (next === null) return;
+      if (next !== uri) setUri(next);
       else setAttempt((value) => value + 1);
     });
   };
@@ -183,12 +188,18 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
     }
   };
   useNewSession(environmentId, () => {
-    if (failed) reload();
+    // Android sets no time limit, so a load over a connection that went silent never fails.
+    if (uri === null || (loaded.current && !failed)) return;
+    retried.current = false;
+    handleLoadError();
   });
   return {
     uri: failed ? null : uri,
     key: `${uri}:${attempt}`,
     failed: failed || (uri === null && asset._tag === "Failure"),
+    handleLoad: () => {
+      loaded.current = true;
+    },
     handleLoadError,
     reload,
   };
@@ -265,6 +276,7 @@ export function TimelineHtmlRender(props: {
             key={page.key}
             uri={page.uri}
             nested
+            onLoad={page.handleLoad}
             onLoadError={page.handleLoadError}
           />
         ) : page.failed ? (
@@ -292,6 +304,7 @@ export function HtmlRenderScreen() {
           key={page.key}
           uri={page.uri}
           nested={false}
+          onLoad={page.handleLoad}
           onLoadError={page.handleLoadError}
         />
       ) : page.failed ? (

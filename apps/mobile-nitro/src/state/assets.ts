@@ -130,6 +130,21 @@ export function useAssetUrl(
   return state._tag === "Success" ? state.url : null;
 }
 
+/**
+ * The URL of an open file: one minted again, as after a reconnect, replaces it only while the file
+ * has not loaded, so what is on screen does not load a second time.
+ */
+export function useUnloadedAssetUrl(url: string | null) {
+  const [kept, setKept] = useState(url);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  if (url !== null && url !== kept && (kept === null || loadedUrl !== kept)) setKept(url);
+  return {
+    url: kept,
+    /** Call with false when the file fails after all. */
+    setLoaded: (loaded: boolean) => setLoadedUrl(loaded ? kept : null),
+  };
+}
+
 /** Runs `onSession` each time the environment has connected again. */
 export function useNewSession(environmentId: EnvironmentId, onSession: () => void) {
   const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);

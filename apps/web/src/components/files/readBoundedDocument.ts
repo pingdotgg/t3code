@@ -1,12 +1,30 @@
-import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
-import { PreviewError } from "./previewFailure";
+import { downloadWithRetry, filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
+import { isPreviewError, PreviewError } from "./previewFailure";
 
-export async function readBoundedDocument(
+interface ReadOptions {
+  cache?: RequestCache;
+  sizeBytes?: number | undefined;
+}
+
+export function readBoundedDocument(
   src: string,
   signal: AbortSignal,
   limit: number,
-  options: { cache?: RequestCache; sizeBytes?: number | undefined } = {},
+  options: ReadOptions = {},
 ) {
+  return downloadWithRetry(
+    (_, isRetry) =>
+      readOnce(src, signal, limit, isRetry ? { ...options, cache: "reload" } : options),
+    {
+      signal,
+      canRetry: (cause) =>
+        !src.startsWith("blob:") &&
+        (!isPreviewError(cause) || cause.code === "document-unavailable"),
+    },
+  );
+}
+
+async function readOnce(src: string, signal: AbortSignal, limit: number, options: ReadOptions) {
   if (options.sizeBytes !== undefined && options.sizeBytes > limit)
     throw new PreviewError({ code: "document-too-large", sizeBytes: options.sizeBytes });
   const response = await fetch(src, { signal, cache: options.cache ?? "default" }).catch(() => {
