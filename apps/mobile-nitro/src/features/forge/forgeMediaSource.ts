@@ -1,12 +1,16 @@
 import { withHttpsScheme } from "@t3tools/client-runtime/pull-request-references";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
+  FREE_MEDIA_REPOSITORY,
   SOURCE_CONTROL_MEDIA_ASSET,
   type AssetResource,
   type EnvironmentId,
 } from "@t3tools/contracts";
 
 import type { AssetUrlState } from "../../state/assets.ts";
+
+/** Its URL names the repository for the API request, so an older server makes one in any form. */
+const OLD_UPLOAD = /^https:\/\/github\.com\/[^/]+\/[^/]+\/assets\//;
 
 export interface ForgeMediaLocation {
   readonly environmentId: EnvironmentId;
@@ -25,7 +29,8 @@ export function forgeMediaSource(
 ): ForgeMediaSource {
   const direct = withHttpsScheme(url);
   const fetchUrl = sourceControlClients.mediaUrl(direct)?.fetchUrl;
-  return location && fetchUrl
+  const costs = location?.repository === FREE_MEDIA_REPOSITORY && OLD_UPLOAD.test(fetchUrl ?? "");
+  return location && fetchUrl && !costs
     ? {
         environmentId: location.environmentId,
         resource: {

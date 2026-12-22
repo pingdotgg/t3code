@@ -729,10 +729,6 @@ function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
   return worktreePath ?? project?.workspaceRoot ?? null;
 }
 
-/** What a tap may ask for and a chat does not by itself: it can cost an API request. */
-const tappedMedia = (resource: AssetResource): AssetResource =>
-  "url" in resource ? { _tag: resource._tag, cwd: resource.cwd, url: resource.url } : resource;
-
 function openImageInPreview(
   navigation: Navigation,
   environmentId: EnvironmentId,
@@ -747,8 +743,9 @@ function openImageInPreview(
 ) {
   const index = gallery.indexByUrl.get(url);
   if (gallery.items.length > 1 && index !== undefined) {
+    const { resource } = fallback;
     const items = gallery.items.map((item, itemIndex) =>
-      itemIndex === index && fallback.resource ? { ...item, resource: fallback.resource } : item,
+      itemIndex === index && resource ? { title: item.title, resource } : item,
     );
     openImagePreview(
       navigation,
@@ -1100,9 +1097,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       if (resolved.kind === "direct-image") {
         openImageInPreview(navigation, threadRef.environmentId, gallery, href, {
           title: resolved.title,
-          ...(resolved.forgeResource
-            ? { resource: tappedMedia(resolved.forgeResource) }
-            : { uri: resolved.uri }),
+          ...(resolved.tapResource ? { resource: resolved.tapResource } : { uri: resolved.uri }),
         });
         return;
       }
@@ -1285,6 +1280,7 @@ function MessageImage(props: {
         title={resolved.title}
         alt={resolved.alt}
         forgeResource={resolved.forgeResource}
+        tapResource={resolved.tapResource}
         width={width}
         gallery={gallery}
         navigation={navigation}
@@ -1454,6 +1450,7 @@ function DirectMessageImage(props: {
   readonly title: string;
   readonly alt: string;
   readonly forgeResource?: AssetResource | undefined;
+  readonly tapResource?: AssetResource | undefined;
   readonly width: number;
   readonly gallery: MessageImageGallery;
   readonly navigation: Navigation;
@@ -1500,7 +1497,7 @@ function DirectMessageImage(props: {
   }, [cacheKey, effectiveUrl, knownDimensions, props.svg]);
 
   const failed = effectiveUrl !== null && failedUrl === effectiveUrl;
-  if (resolved.unavailable || (failed && !resolved.proxied)) {
+  if (resolved.unavailable || (failed && !props.tapResource)) {
     return <ImageUnavailableBox width={props.width} alt={props.alt} />;
   }
 
@@ -1520,6 +1517,7 @@ function DirectMessageImage(props: {
   }
 
   const loader = props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl);
+  const resource = failed ? props.tapResource : resolved.proxied ? props.forgeResource : undefined;
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <Pressable
@@ -1529,12 +1527,7 @@ function DirectMessageImage(props: {
             props.environmentId,
             props.gallery,
             props.sourceUrl,
-            {
-              title: props.title,
-              ...(props.forgeResource !== undefined && resolved.proxied
-                ? { resource: failed ? tappedMedia(props.forgeResource) : props.forgeResource }
-                : { uri: effectiveUrl }),
-            },
+            { title: props.title, ...(resource ? { resource } : { uri: effectiveUrl }) },
             thumbnail.current,
           )
         }

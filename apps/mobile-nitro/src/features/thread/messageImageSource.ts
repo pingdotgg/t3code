@@ -31,6 +31,8 @@ export type ResolvedMessageMedia =
       readonly title: string;
       readonly alt: string;
       readonly forgeResource?: AssetResource;
+      /** What a tap asks for when the image did not show. It can cost an API request. */
+      readonly tapResource?: AssetResource;
     }
   | {
       readonly kind: "environment-image";
@@ -138,14 +140,14 @@ export function resolveMessageMedia(
     }
     const forgeLocation =
       context.workspaceRoot !== null
-        ? {
-            environmentId: context.environmentId,
-            cwd: context.workspaceRoot,
-            // A file was opened with a tap. In a chat, what costs an API request waits for one.
-            ...(context.directory ? {} : { repository: FREE_MEDIA_REPOSITORY }),
-          }
+        ? { environmentId: context.environmentId, cwd: context.workspaceRoot }
         : null;
-    const forge = forgeMediaSource(uri, forgeLocation);
+    const tap = forgeMediaSource(uri, forgeLocation);
+    // A file was opened with a tap. In a chat, what costs an API request waits for one.
+    const forge =
+      forgeLocation === null || context.directory
+        ? tap
+        : forgeMediaSource(uri, { ...forgeLocation, repository: FREE_MEDIA_REPOSITORY });
     return {
       kind: "direct-image",
       uri,
@@ -153,6 +155,7 @@ export function resolveMessageMedia(
       title,
       alt,
       ...("resource" in forge ? { forgeResource: forge.resource } : {}),
+      ...("resource" in tap ? { tapResource: tap.resource } : {}),
     };
   }
 

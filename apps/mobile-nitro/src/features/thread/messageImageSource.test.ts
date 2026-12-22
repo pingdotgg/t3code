@@ -97,22 +97,25 @@ describe("resolveMessageMedia", () => {
 
     const ghAsset =
       "https://github.com/user-attachments/assets/12345678-1234-1234-1234-1234567890ab";
+    const tapResource = {
+      _tag: SOURCE_CONTROL_MEDIA_ASSET,
+      cwd: baseContext.workspaceRoot,
+      url: ghAsset,
+    };
     expect(resolveMessageMedia(ghAsset, "PR Shot", baseContext)).toEqual({
       kind: "direct-image",
       uri: ghAsset,
       svg: false,
       title: "PR Shot",
       alt: "PR Shot",
-      forgeResource: {
-        _tag: SOURCE_CONTROL_MEDIA_ASSET,
-        cwd: baseContext.workspaceRoot,
-        url: ghAsset,
-        repository: FREE_MEDIA_REPOSITORY,
-      },
+      forgeResource: { ...tapResource, repository: FREE_MEDIA_REPOSITORY },
+      tapResource,
     });
     // The images of an opened file are not limited to what costs no API request.
-    const inFile = resolveMessageMedia(ghAsset, "", { ...baseContext, directory: "/repo/docs" });
-    expect(inFile.kind === "direct-image" && inFile.forgeResource).not.toHaveProperty("repository");
+    const file = { ...baseContext, directory: "/repo/docs" };
+    expect(resolveMessageMedia(ghAsset, "", file)).toHaveProperty("forgeResource", tapResource);
+    const oldUpload = resolveMessageMedia("https://github.com/o/r/assets/1/a", "", baseContext);
+    expect("tapResource" in oldUpload && !("forgeResource" in oldUpload)).toBe(true);
   });
 
   it("resolves inline data:image raster and SVG URIs while blocking non-media data URIs", () => {
