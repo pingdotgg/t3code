@@ -834,6 +834,21 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  it.effect("keeps an agent's own memory when its cache shrinks between the two reads", () =>
+    Effect.gen(function* () {
+      const pressure = yield* readPressure;
+      expect(pressure.heaviestAgents).toMatchObject([{ memoryBytes: 640 * MiB }]);
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=60.00\n"],
+          [`/sys/fs/cgroup${scope}/memory.current`]: [`${700 * MiB}\n`],
+          [`/sys/fs/cgroup${scope}/memory.stat`]: [`anon ${640 * MiB}\nactive_file ${2 * GiB}\n`],
+        }),
+      ),
+    ),
+  );
+
   // Host I/O PSI counts threads parked on io_uring as stalled while the disk is idle.
   it.effect("grades the agents' I/O pressure, not the host's", () =>
     Effect.gen(function* () {
