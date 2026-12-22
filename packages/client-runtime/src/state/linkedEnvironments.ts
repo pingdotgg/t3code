@@ -1,12 +1,14 @@
 import { type EnvironmentId, type PeerLinkSummary, WS_METHODS } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ConnectionOnboarding from "../connection/onboarding.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import { connectionRoutes, routesAfterSignOut } from "../connection/routes.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import { runEnvironmentRpcCommand } from "./runtime.ts";
@@ -15,11 +17,13 @@ import { runEnvironmentRpcCommand } from "./runtime.ts";
 const CHECK_INTERVAL = "1 minute";
 /** Links made elsewhere are not pushed, so a connection that stays up is asked again. */
 const RECHECK_AFTER_MS = 15 * 60_000;
+const REQUEST_TIMEOUT = "15 seconds";
+/** One this device cannot reach takes seconds to give up on, and must not hold up the rest. */
+const PAIRING_CONCURRENCY = 8;
 
 /**
- * Saves every environment a connected one links to with full access, so a client paired with one
- * machine connects to all of them. The linking environment gets the pairing over its link, never
- * with more than this client holds there. One saved or removed on this device is left alone.
+ * Saves every environment a connected one links to with full access, unless saved or removed here.
+ * One only a T3 Connect account reaches is not asked: what it adds would outlive the sign-out.
  */
 const adoptLinkedEnvironments = Effect.fn("LinkedEnvironments.adopt")(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
@@ -31,9 +35,9 @@ const adoptLinkedEnvironments = Effect.fn("LinkedEnvironments.adopt")(function* 
     Link extends { readonly environmentId: EnvironmentId },
   >(links: ReadonlyArray<Link>) {
     const saved = yield* SubscriptionRef.get(registry.entries);
-    const removed = new Set(yield* storage.listRemoved);
+    const known = new Set(yield* storage.listKnown);
     return links.filter(
-      ({ environmentId }) => !saved.has(environmentId) && !removed.has(environmentId),
+      ({ environmentId }) => !saved.has(environmentId) && !known.has(environmentId),
     );
   });
 
@@ -62,21 +66,30 @@ const adoptLinkedEnvironments = Effect.fn("LinkedEnvironments.adopt")(function* 
 
   const check = Effect.fn("LinkedEnvironments.check")(function* (via: EnvironmentId) {
     // The names probe nothing; the full list asks every linked environment whether it answers.
-    const names = yield* runEnvironmentRpcCommand(via, WS_METHODS.peerLinksNames, {});
+    const names = yield* runEnvironmentRpcCommand(via, WS_METHODS.peerLinksNames, {}).pipe(
+      Effect.timeout(REQUEST_TIMEOUT),
+    );
     if ((yield* unknownHere(names.links)).length === 0) return;
     yield* sessions.authorize(via, WS_METHODS.peerLinksPairClient);
-    const { links } = yield* runEnvironmentRpcCommand(via, WS_METHODS.peerLinksList, {});
-    for (const link of yield* unknownHere(links)) {
-      if (link.access !== "full-access" || link.status !== "reachable") continue;
-      yield* pair(via, link).pipe(
-        Effect.catch((error) =>
-          Effect.logDebug("Could not save a linked environment.", {
-            environmentId: link.environmentId,
-            error,
-          }),
+    const { links } = yield* runEnvironmentRpcCommand(via, WS_METHODS.peerLinksList, {}).pipe(
+      Effect.timeout(REQUEST_TIMEOUT),
+    );
+    yield* Effect.forEach(
+      (yield* unknownHere(links)).filter(
+        (link) => link.access === "full-access" && link.status === "reachable",
+      ),
+      (link) =>
+        pair(via, link).pipe(
+          Effect.timeout("30 seconds"),
+          Effect.catch((error) =>
+            Effect.logDebug("Could not save a linked environment.", {
+              environmentId: link.environmentId,
+              error,
+            }),
+          ),
         ),
-      );
-    }
+      { concurrency: PAIRING_CONCURRENCY, discard: true },
+    );
   });
 
   const checked = new Map<EnvironmentId, { readonly generation: number; readonly at: number }>();
@@ -86,7 +99,8 @@ const adoptLinkedEnvironments = Effect.fn("LinkedEnvironments.adopt")(function* 
       Stream.runHead,
     );
     yield* Effect.sleep(CHECK_INTERVAL);
-    for (const environmentId of (yield* SubscriptionRef.get(registry.entries)).keys()) {
+    for (const [environmentId, entry] of yield* SubscriptionRef.get(registry.entries)) {
+      if (routesAfterSignOut(connectionRoutes(entry)).length === 0) continue;
       const { phase, generation } = yield* registry.state(environmentId);
       const now = yield* Clock.currentTimeMillis;
       const last = checked.get(environmentId);
@@ -97,8 +111,9 @@ const adoptLinkedEnvironments = Effect.fn("LinkedEnvironments.adopt")(function* 
         continue;
       }
       checked.set(environmentId, { generation, at: now });
-      // An older server, or a client that may not manage access there, has none to offer.
-      yield* check(environmentId).pipe(Effect.timeout("30 seconds"), Effect.ignore);
+      // An older server, or a client that may not manage access there, has none to offer. An RPC
+      // the server lacks is a defect, which on this fiber would end the loop.
+      yield* check(environmentId).pipe(Effect.forkChild, Effect.flatMap(Fiber.await));
     }
   }).pipe(
     // Removed while the loop ran.

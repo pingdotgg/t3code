@@ -1,5 +1,6 @@
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_VERSION, WS_METHODS } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -56,27 +57,38 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
   );
 
   it.effect("connects to the environments a paired one links to, except those removed here", () => {
-    const paired = Story.Host.define("env-paired", {
-      label: "Paired",
-      httpBaseUrl: "https://paired.example.test",
-    });
-    const fullAccess = Story.Host.define("env-linked-full", {
-      label: "Linked",
-      httpBaseUrl: "https://linked.example.test",
-    });
-    const limited = Story.Host.define("env-linked-limited", {
-      label: "Limited",
-      httpBaseUrl: "https://limited.example.test",
-    });
+    const box = (id: string) =>
+      Story.Host.define(`env-${id}`, { label: id, httpBaseUrl: `https://${id}.example.test` });
+    const older = box("older");
+    const paired = box("paired");
+    const fullAccess = box("linked-full");
+    const limited = box("linked-limited");
+    const addedLater = box("linked-later");
+    const connectOnly = box("connect-only");
+    const behindConnect = box("behind-connect");
+    const links = [
+      { host: fullAccess, access: "full-access" },
+      { host: limited, access: "auto" },
+    ] as const;
 
     return Story.make({
       name: "linked-environments-adoption",
-      hosts: [paired, fullAccess, limited],
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [older, paired, fullAccess, limited, addedLater, connectOnly, behindConnect],
     })(
-      Onboarding.linkEnvironments(paired, [
-        { host: fullAccess, access: "full-access" },
-        { host: limited, access: "auto" },
-      ]),
+      // An RPC the server does not have comes back as a defect.
+      Story.Host.configure(older, "lacks peerLinks.names", (host) =>
+        host.setRpcHandler(WS_METHODS.peerLinksNames, ({ socket, request }) =>
+          Effect.sync(() => socket.sendExitDie(request.id, "Unknown request tag")),
+        ),
+      ),
+      Onboarding.linkEnvironments(paired, links),
+      Onboarding.linkEnvironments(connectOnly, [{ host: behindConnect, access: "full-access" }]),
+      Story.Relay.linkHost(connectOnly),
+      Story.Client.registerRelay(connectOnly),
+      Story.Client.awaitConnected(connectOnly, { minGeneration: 1 }),
+      Story.Client.pair(older),
+      Story.Client.awaitConnected(older, { minGeneration: 1 }),
       Story.Client.pair(paired),
       Story.Client.awaitConnected(paired, { minGeneration: 1 }),
       Story.advance("1 minute"),
@@ -84,15 +96,18 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
       Onboarding.expectTokenExchangeRequest(fullAccess, {
         subjectToken: "linked-code-env-linked-full",
       }),
-      Connection.expectEntry(limited, { present: false }),
 
+      // Neither a sign-out nor a restart brings a removed one back; a new link still works.
       Story.Client.remove(fullAccess),
+      Story.Relay.signOut(),
+      Onboarding.linkEnvironments(paired, [...links, { host: addedLater, access: "full-access" }]),
       Story.Client.restart(),
-      Story.Relay.startSignedOut(),
       Story.Client.awaitConnected(paired, { minGeneration: 1 }),
       Story.advance("1 minute"),
-      Story.settle(12),
+      Story.Client.awaitConnected(addedLater),
       Connection.expectEntry(fullAccess, { present: false }),
+      Connection.expectEntry(limited, { present: false }),
+      Connection.expectEntry(behindConnect, { present: false }),
     );
   });
 

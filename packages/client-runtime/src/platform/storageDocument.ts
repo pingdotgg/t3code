@@ -38,6 +38,9 @@ export const ConnectionCatalogDocument = Schema.Struct({
   ),
   // Environments removed on this device. T3 Connect does not add these back by itself.
   removedEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
+  // The same, but a T3 Connect sign-out does not reset it: linked environments stay removed.
+  // Missing in a document from before linked environments were added by themselves.
+  dismissedEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
   pinnedEnvironmentIds: Schema.Array(EnvironmentId).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
@@ -146,6 +149,17 @@ export function setRoutesInCatalog(
   };
 }
 
+const dismissedEnvironmentIds = (document: ConnectionCatalogDocument) =>
+  document.dismissedEnvironmentIds ?? document.removedEnvironmentIds ?? [];
+
+/** Environments saved on this device, or removed by its user and not saved again since. */
+export const knownEnvironmentIds = (
+  document: ConnectionCatalogDocument,
+): ReadonlyArray<EnvironmentId> => [
+  ...document.targets.map((target) => target.environmentId),
+  ...dismissedEnvironmentIds(document),
+];
+
 export function registerConnectionInCatalog(
   document: ConnectionCatalogDocument,
   registration: ConnectionRegistration,
@@ -153,11 +167,14 @@ export function registerConnectionInCatalog(
 ): ConnectionCatalogDocument {
   const environmentId = registration.target.environmentId;
   const routed = setRoutesInCatalog(document, environmentId, routes);
+  const without = (ids: ReadonlyArray<EnvironmentId>) => ids.filter((id) => id !== environmentId);
   const next =
-    routed.removedEnvironmentIds?.includes(environmentId) === true
+    routed.removedEnvironmentIds?.includes(environmentId) === true ||
+    routed.dismissedEnvironmentIds?.includes(environmentId) === true
       ? {
           ...routed,
-          removedEnvironmentIds: routed.removedEnvironmentIds.filter((id) => id !== environmentId),
+          removedEnvironmentIds: without(routed.removedEnvironmentIds ?? []),
+          dismissedEnvironmentIds: without(dismissedEnvironmentIds(routed)),
         }
       : routed;
 
@@ -192,6 +209,10 @@ export function removeConnectionFromCatalog(
     ...next,
     removedEnvironmentIds: [
       ...(next.removedEnvironmentIds ?? []).filter((id) => id !== environmentId),
+      environmentId,
+    ],
+    dismissedEnvironmentIds: [
+      ...dismissedEnvironmentIds(next).filter((id) => id !== environmentId),
       environmentId,
     ],
     remoteDpopTokens: removeCatalogValue(
@@ -234,13 +255,19 @@ export function setConnectionEnabledInCatalog(
   };
 }
 
+/** `signedOut` are the environments the sign-out itself removed, which nobody dismissed. */
 export function forgetRemovedConnectionsInCatalog(
   document: ConnectionCatalogDocument,
-  except: ReadonlyArray<EnvironmentId>,
+  signedOut: ReadonlyArray<EnvironmentId>,
 ): ConnectionCatalogDocument {
-  const removed = document.removedEnvironmentIds ?? [];
-  const kept = removed.filter((environmentId) => except.includes(environmentId));
-  return kept.length === removed.length ? document : { ...document, removedEnvironmentIds: kept };
+  if ((document.removedEnvironmentIds ?? []).length === 0) return document;
+  return {
+    ...document,
+    removedEnvironmentIds: [],
+    dismissedEnvironmentIds: dismissedEnvironmentIds(document).filter(
+      (id) => !signedOut.includes(id),
+    ),
+  };
 }
 
 export function setConnectionPinnedInCatalog(

@@ -60,6 +60,8 @@ export class ConnectionTargetStore extends Context.Service<
     readonly listDisabled: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     /** Environments removed on this device and not registered again since. */
     readonly listRemoved: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
+    /** `knownEnvironmentIds` as stored now, which another tab may have changed. */
+    readonly listKnown: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     readonly listPinned: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     readonly listLastConnectedRoutes: Effect.Effect<
       ReadonlyMap<EnvironmentId, string>,
@@ -94,8 +96,9 @@ export class ConnectionRegistrationStore extends Context.Service<
       environmentId: EnvironmentId,
       enabled: boolean,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
+    /** `signedOut` are the environments the sign-out itself removed. */
     readonly forgetRemoved: (
-      except: ReadonlyArray<EnvironmentId>,
+      signedOut: ReadonlyArray<EnvironmentId>,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly setPinned: (
       environmentId: EnvironmentId,

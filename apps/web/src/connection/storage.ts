@@ -10,6 +10,7 @@ import {
   registerConnectionInCatalog,
   removeCatalogValue,
   forgetRemovedConnectionsInCatalog,
+  knownEnvironmentIds,
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
@@ -818,6 +819,10 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.removedEnvironmentIds ?? []),
         Effect.mapError((cause) => persistenceError("list-targets", cause)),
       ),
+      listKnown: catalog.readStored.pipe(
+        Effect.map(knownEnvironmentIds),
+        Effect.mapError((cause) => persistenceError("list-targets", cause)),
+      ),
       listPinned: catalog.read.pipe(
         Effect.map((document) => document.pinnedEnvironmentIds),
         Effect.mapError((cause) => persistenceError("list-pinned-targets", cause)),
@@ -859,10 +864,11 @@ export const layer = Layer.effectContext(
             .pipe(Effect.mapError((cause) => persistenceError("set-connection-enabled", cause)));
         },
       ),
-      forgetRemoved: Effect.fn("Persistence.ConnectionRegistrationStore.forgetRemoved")((except) =>
-        catalog
-          .update((document) => forgetRemovedConnectionsInCatalog(document, except))
-          .pipe(Effect.mapError((cause) => persistenceError("remove-connection", cause))),
+      forgetRemoved: Effect.fn("Persistence.ConnectionRegistrationStore.forgetRemoved")(
+        (signedOut) =>
+          catalog
+            .update((document) => forgetRemovedConnectionsInCatalog(document, signedOut))
+            .pipe(Effect.mapError((cause) => persistenceError("remove-connection", cause))),
       ),
       setPinned: Effect.fn("Persistence.ConnectionRegistrationStore.setPinned")(
         function (environmentId, pinned) {

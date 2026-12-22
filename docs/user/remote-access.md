@@ -108,7 +108,7 @@ Link two T3 Code machines so agents on one can launch, message, delegate to, and
 2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
-- **Your apps**: An app connected to a machine also connects to the machines that one links to with Full access, if you can manage access there. Remove a machine from the app and it stays removed until you add it again.
+- **Your apps**: An app connected to a machine also connects to the machines that one links to with Full access, if you can manage access there. It goes on from those to the machines they link to. Remove a machine from the app and it stays removed until you add it again.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
 
 ### Read a linked machine's threads

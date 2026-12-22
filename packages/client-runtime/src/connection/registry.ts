@@ -115,8 +115,8 @@ export class EnvironmentRegistry extends Context.Service<
     /**
      * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
      * `relayGeneration` of a T3 Connect listing: it skips an environment saved or removed here, or a
-     * listing a later sign-out ended. `"linked"` skips only the first two. `knownAddressOnly` fails
-     * like `assertKnownAddress`. Every route takes the label its server reported.
+     * listing a later sign-out ended. `"linked"` skips what `listKnown` has. `knownAddressOnly`
+     * fails like `assertKnownAddress`. Every route takes the label its server reported.
      */
     readonly register: (
       registration: ConnectionRegistration,
@@ -175,10 +175,7 @@ export class EnvironmentRegistry extends Context.Service<
       Option.Option<ConnectionCatalogEntry>,
       Persistence.ConnectionPersistenceError
     >;
-    /** `keepRemovals` keeps what the user removed, for a start without an account to sign out of. */
-    readonly removeRelayEnvironments: (options?: {
-      readonly keepRemovals?: boolean;
-    }) => Effect.Effect<
+    readonly removeRelayEnvironments: () => Effect.Effect<
       void,
       | Persistence.ConnectionPersistenceError
       | ConnectionAttemptError
@@ -701,8 +698,14 @@ export const make = Effect.gen(function* () {
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
         if (
-          options?.adopt !== undefined &&
-          ((options.adopt !== "linked" && options.adopt !== (yield* Ref.get(relayGeneration))) ||
+          options?.adopt === "linked" &&
+          (previous !== undefined || (yield* storage.listKnown).includes(environmentId))
+        ) {
+          return false;
+        }
+        if (
+          typeof options?.adopt === "number" &&
+          (options.adopt !== (yield* Ref.get(relayGeneration)) ||
             previous !== undefined ||
             (yield* storage.listRemoved).includes(environmentId))
         ) {
@@ -1246,9 +1249,8 @@ export const make = Effect.gen(function* () {
   });
 
   const removeRelayEnvironments = Effect.fn("EnvironmentRegistry.removeRelayEnvironments")(
-    function* (options?: { readonly keepRemovals?: boolean }) {
+    function* () {
       yield* Ref.update(relayGeneration, (current) => current + 1);
-      const removedBefore = yield* storage.listRemoved;
       const relayEnvironmentIds = [...(yield* SubscriptionRef.get(entries)).values()]
         .filter((entry) => {
           const routes = connectionRoutes(entry);
@@ -1275,7 +1277,7 @@ export const make = Effect.gen(function* () {
       );
       // The next sign-in adds every account environment again, removed ones included.
       if ((yield* storage.listRemoved).length > 0) {
-        yield* registrations.forgetRemoved(options?.keepRemovals === true ? removedBefore : []);
+        yield* registrations.forgetRemoved(relayEnvironmentIds);
       }
     },
     (cleanup) => relayAdoptionLock.withPermits(1)(cleanup),

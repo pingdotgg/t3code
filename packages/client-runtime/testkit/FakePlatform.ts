@@ -58,6 +58,7 @@ export interface InMemoryStorage {
   readonly targetsByEnv: Map<EnvironmentId, Array<PersistedConnectionTarget>>;
   readonly disabledEnvs: Set<EnvironmentId>;
   readonly removedEnvs: Set<EnvironmentId>;
+  readonly dismissedEnvs: Set<EnvironmentId>;
   readonly pinnedEnvs: Set<EnvironmentId>;
   readonly lastConnectedRoutes: Map<EnvironmentId, string>;
   readonly awaitLastConnectedRoute: (
@@ -137,6 +138,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
   const targetsByEnv = new Map<EnvironmentId, Array<PersistedConnectionTarget>>();
   const disabledEnvs = new Set<EnvironmentId>();
   const removedEnvs = new Set<EnvironmentId>();
+  const dismissedEnvs = new Set<EnvironmentId>();
   const pinnedEnvs = new Set<EnvironmentId>();
   const lastConnectedRoutes = new Map<EnvironmentId, string>();
   const lastConnectedRouteWaiters = new Set<() => void>();
@@ -186,6 +188,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
     targetsByEnv,
     disabledEnvs,
     removedEnvs,
+    dismissedEnvs,
     pinnedEnvs,
     lastConnectedRoutes,
     awaitLastConnectedRoute,
@@ -213,6 +216,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
           }),
           listDisabled: Effect.sync(() => Array.from(disabledEnvs)),
           listRemoved: Effect.sync(() => Array.from(removedEnvs)),
+          listKnown: Effect.sync(() => [...targetsByEnv.keys(), ...dismissedEnvs]),
           listPinned: Effect.sync(() => Array.from(pinnedEnvs)),
           listLastConnectedRoutes: Effect.sync(
             () => new Map<EnvironmentId, string>(lastConnectedRoutes),
@@ -248,6 +252,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               }
               targetsByEnv.set(environmentId, [...routes]);
               removedEnvs.delete(environmentId);
+              dismissedEnvs.delete(environmentId);
               if ("profile" in registration && registration.profile !== undefined) {
                 profiles.set(registration.profile.connectionId, registration.profile);
               }
@@ -310,6 +315,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             dpopTokens.delete(environmentId);
             lastConnectedRoutes.delete(environmentId);
             removedEnvs.add(environmentId);
+            dismissedEnvs.add(environmentId);
             if (options?.preservePin !== true) {
               pinnedEnvs.delete(environmentId);
             }
@@ -319,9 +325,10 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               if (enabled) disabledEnvs.delete(environmentId);
               else disabledEnvs.add(environmentId);
             }),
-          forgetRemoved: (except) =>
+          forgetRemoved: (signedOut) =>
             Effect.sync(() => {
-              for (const id of removedEnvs) if (!except.includes(id)) removedEnvs.delete(id);
+              removedEnvs.clear();
+              for (const id of signedOut) dismissedEnvs.delete(id);
             }),
           setPinned: (environmentId, pinned) =>
             Effect.sync(() => {
