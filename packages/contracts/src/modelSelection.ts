@@ -25,14 +25,8 @@ export const ModelSelection = ModelSelectionSource.pipe(
     ModelSelectionWire,
     SchemaTransformation.transformEffect({
       decode: (raw) => {
-        const instanceIdSource =
-          raw.instanceId !== undefined && raw.instanceId !== null
-            ? raw.instanceId
-            : typeof raw.provider === "string"
-              ? raw.provider
-              : undefined;
         const base: Record<string, unknown> = {
-          instanceId: instanceIdSource,
+          instanceId: raw.instanceId ?? raw.provider ?? undefined,
           model: raw.model,
         };
         if (raw.options !== undefined && raw.options !== null) base.options = raw.options;

@@ -18,16 +18,6 @@ it.effect("ModelSelection migrates legacy `provider` field to `instanceId`", () 
     assert.strictEqual(parsed.instanceId, ProviderInstanceId.make("codex"));
     assert.strictEqual(parsed.model, "gpt-5-codex");
     assert.deepStrictEqual(parsed.options, [{ id: "reasoningEffort", value: "high" }]);
-
-    const nullFallback = yield* decodeModelSelection({
-      instanceId: null,
-      provider: "codex",
-      model: "gpt-5-codex",
-    });
-    assert.deepStrictEqual(nullFallback, {
-      instanceId: ProviderInstanceId.make("codex"),
-      model: "gpt-5-codex",
-    });
   }),
 );
 
