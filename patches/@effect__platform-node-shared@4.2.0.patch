@@ -96,14 +96,16 @@ index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53
    if (globalThis.process.platform === "win32") {
      return yield* Effect.fail(PlatformError.systemError({
 diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
-index aa481514522573c3d707c362e8bce49ac43af1fa..8bbee76d5e285dd043f22eda8f5f0588f1e4b22e 100644
+index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5bb259ebb 100644
 --- a/dist/internal/proxyProcess.js
 +++ b/dist/internal/proxyProcess.js
-@@ -168,11 +168,14 @@ class Proxy {
+@@ -168,11 +168,16 @@ class Proxy {
    child;
    // Bounds the wait for `Ready`, and for the reply to each sent request
    timers = /*#__PURE__*/new Map();
 +  heard = 0;
++  // Spawns failed for a late reply, whose command is killed if it starts after all
++  abandoned = /*#__PURE__*/new Set();
 +  socketPath;
    constructor(options) {
      this.options = options;
@@ -114,7 +116,7 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..8bbee76d5e285dd043f22eda8f5f0588
        if (Buffer.byteLength(socketPath) > maxSocketPathLength) {
          throw new Error(`The proxy process socket path ${socketPath} exceeds ${maxSocketPathLength} bytes; set TMPDIR to a shorter directory`);
        }
-@@ -190,7 +193,7 @@ class Proxy {
+@@ -190,7 +195,7 @@ class Proxy {
        }
        this.child = NodeChildProcess.spawn(options.executable ?? globalThis.process.execPath, options.args ?? ["--input-type=module", "-e", source], {
          env,
@@ -123,7 +125,7 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..8bbee76d5e285dd043f22eda8f5f0588
          windowsHide: true
        });
        this.pid = this.child.pid;
-@@ -299,26 +302,35 @@ class Proxy {
+@@ -299,26 +304,50 @@ class Proxy {
    }
    startTimer(key) {
      const millis = this.options.responseTimeoutMillis;
@@ -148,9 +150,11 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..8bbee76d5e285dd043f22eda8f5f0588
 +        setImmediate(() => {
 +          if (this.timers.get(key) !== timer) return;
 +          if (this.heard !== heard) return arm(this.heard);
-+          this.stop(Object.assign(new Error(`The proxy process did not respond within ${millis} ms`), {
++          const error = Object.assign(new Error(`The proxy process did not respond within ${millis} ms`), {
 +            code: "ETIMEDOUT"
-+          }));
++          });
++          if (key === "ready") return this.stop(error);
++          this.abandon(key, error);
 +        });
 +      }, millis);
 +      // Whatever waits for the reply keeps the application running
@@ -158,6 +162,19 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..8bbee76d5e285dd043f22eda8f5f0588
 +      this.timers.set(key, timer);
 +    };
 +    arm(this.heard);
++  }
++  /**
++   * Fails one spawn whose reply is late, and stops taking spawns so the next
++   * one goes to a new proxy process. The commands this one already runs are
++   * left running, since a slow proxy process is not a dead one. With no other
++   * command it is stopped, as nothing else depends on it.
++   */
++  abandon(id, error) {
++    if (this.commands.size <= 1) return this.stop(error);
++    this.timers.delete(id);
++    this.abandoned.add(id);
++    this.retired = true;
++    this.commands.get(id)?.onError(error);
    }
    stopTimer(key) {
      clearTimeout(this.timers.get(key));
@@ -173,24 +190,39 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..8bbee76d5e285dd043f22eda8f5f0588
      this.closeServer();
    }
    updateRef() {
-@@ -331,6 +343,7 @@ class Proxy {
+@@ -331,9 +360,19 @@ class Proxy {
      }
    }
    receive(message) {
 +    this.heard++;
      if (message._tag === "Ready") return this.onReady();
      const command = this.commands.get(message.id);
-     if (command === undefined) return;
-@@ -439,9 +452,10 @@ export const make = options => {
+-    if (command === undefined) return;
++    if (command === undefined) {
++      if (this.abandoned.delete(message.id) && message._tag === "Spawned") {
++        try {
++          globalThis.process.kill(message.pid, "SIGKILL");
++        } catch {
++          // ignored
++        }
++      }
++      return;
++    }
+     switch (message._tag) {
+       case "Spawned":
+         this.stopTimer(message.id);
+@@ -439,9 +478,11 @@ export const make = options => {
    const get = () => {
      if (current.exited) {
        current = new Proxy(options);
 -    } else if (current.credentials !== credentials()) {
-+    } else if (current.credentials !== credentials() || current.ready && !Fs.existsSync(current.socketPath)) {
-       // The application changed its credentials, so its commands must not
+-      // The application changed its credentials, so its commands must not
 -      // run with the old ones
-+      // run with the old ones. Or a temp-directory cleanup deleted the socket,
-+      // so every command's stdio would fail to connect.
++    } else if (current.retired || current.credentials !== credentials() || current.ready && !Fs.existsSync(current.socketPath)) {
++      // It was late to reply to a spawn. Or the application changed its
++      // credentials, so its commands must not run with the old ones. Or a
++      // temp-directory cleanup deleted the socket, so every command's stdio
++      // would fail to connect.
        const previous = current;
        current = new Proxy(options);
        retired.add(previous);

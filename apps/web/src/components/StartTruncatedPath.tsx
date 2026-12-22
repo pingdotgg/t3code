@@ -14,7 +14,7 @@ export function StartTruncatedPath({ path, className }: { path: string; classNam
         />
       }
       label={path}
-      variant="code"
+      variant="path"
     >
       <bdi>{path}</bdi>
     </SharedTooltipTrigger>
