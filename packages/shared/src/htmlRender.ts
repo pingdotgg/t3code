@@ -306,7 +306,7 @@ const SCRIPT_OR_IMAGE_SRC =
 function embeddedImageSpans(page: string) {
   const spans: Array<{ readonly start: number; readonly end: number }> = [];
   const tokens = new RegExp(SCRIPT_OR_IMAGE_SRC);
-  const scriptEnd = /<\/script/gi;
+  const scriptEnd = /<\/script[\t\n\f\r />]/gi;
   for (let token = tokens.exec(page); token; token = tokens.exec(page)) {
     const start = tokens.lastIndex;
     if (/^<script/i.test(token[0])) {

@@ -18,7 +18,7 @@ describe("replaceHtmlRenderImages", () => {
     const small = `data:image/png;base64,${"B".repeat(30_000)}`;
     const page = (first: string, second: string) =>
       `<style>.a{background:url("${small}")}</style><img alt="" src="${first}">` +
-      `<script>const image = new Image(); image.src = "${large}"; const html = '<img src="${small}">';</script>` +
+      `<script>const image = new Image(); image.src = "${large}"; const html = '</script-x><img src="${small}">';</script>` +
       `<img src='${second}'>`;
     expect(htmlRenderEmbeddedImages(page(large, small))).toEqual([large, small]);
     expect(
