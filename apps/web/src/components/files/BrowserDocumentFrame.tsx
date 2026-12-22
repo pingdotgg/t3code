@@ -467,7 +467,7 @@ export function HtmlRenderDocument(props: {
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
-      props.onContentHeight?.(followHeight(height, event.timeStamp));
+      props.onContentHeight?.(followHeight(height, event.timeStamp, frame.clientWidth));
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;

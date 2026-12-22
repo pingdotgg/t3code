@@ -310,23 +310,59 @@ export function readHtmlRenderContentHeight(data: unknown): number | undefined {
 }
 
 /**
- * A page that sizes itself from its frame's height can chase the frame forever and shake the
- * thread. Once reported heights change direction several times within a second, the frame holds
- * the taller of the last two for the rest of the page's life.
+ * A page that sizes itself from its frame's height can chase the frame forever, shaking the
+ * thread or growing up to the fit cap. Direction flips hold the taller of the last two heights;
+ * repeated growth at a fixed width pauses once to see if the page stops when the frame stops,
+ * while self-driven growth (like a CSS transition) continues past the pause up to one second.
  */
 export function htmlRenderHeightFollower() {
   let previous: number | undefined;
+  let lastWidth: number | undefined;
   let direction = 0;
   let flips: number[] = [];
+  let grows: number[] = [];
   let held: number | undefined;
-  return (reported: number, now: number): number => {
+  let probed: { readonly height: number; readonly at: number } | undefined;
+  let probePassedAt: number | undefined;
+  return (reported: number, now: number, width?: number): number => {
     if (held !== undefined) return held;
-    // Flips count as the frame shows them, so a page past the fit cap is never held.
+    // Flips and growth count as the frame shows them, so a page past the fit cap is never held.
     const height = fitHtmlRenderHeight(reported);
+    if (width !== undefined && lastWidth !== undefined && width !== lastWidth) {
+      grows = [];
+      probed = undefined;
+      probePassedAt = undefined;
+    }
+    lastWidth = width;
+    if (probed !== undefined) {
+      if (height === probed.height) return previous!;
+      const selfDriven = height > previous! && now - probed.at <= 500;
+      probed = undefined;
+      probePassedAt = selfDriven ? now : undefined;
+      grows = selfDriven ? [now] : [];
+      direction = Math.sign(height - previous!);
+      previous = height;
+      return height;
+    }
     const next = previous === undefined ? 0 : Math.sign(height - previous);
     if (next !== 0 && next === -direction) {
       flips = [...flips.filter((at) => now - at < 1000), now];
       if (flips.length >= 4) held = Math.max(height, previous ?? height);
+    }
+    if (next > 0) {
+      if (grows.length > 0 && now - grows.at(-1)! > 500) probePassedAt = undefined;
+      grows = [...grows.filter((at) => now - at < 2000), now];
+      if (probePassedAt !== undefined && now - probePassedAt >= 1000) {
+        held = previous!;
+        return held;
+      }
+      if (probePassedAt === undefined && grows.length >= 8) {
+        probed = { height, at: now };
+        return previous!;
+      }
+    } else if (next < 0) {
+      grows = [];
+      probePassedAt = undefined;
     }
     if (next !== 0) direction = next;
     previous = height;
