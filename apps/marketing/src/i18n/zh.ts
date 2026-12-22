@@ -38,7 +38,8 @@ export const zh: Messages = {
     screenshotAlt: "T3 Code 在同一个线程中运行 Claude、Codex、Muse 和 Gemini 子智能体",
     endorsementsTitle: "超过 {users} 名开发者觉得还行",
     harnessTitle: ["自带", "订阅。"],
-    harnessBody: "T3 Code 不转售 token。接入你已经付费的账号即可。我们负责调度，你的套餐还是你的。",
+    harnessBody:
+      "应用免费。直接用你已经付费的订阅。在 Claude Code 里开始任务，在同一个线程里交给 Codex 完成。",
     googleSignIn: "Google 登录",
     phoneAlt: "手机上的 T3 Code，列出三台机器上的智能体线程",
     phonesTitle: ["离开工位，", "智能体继续干活。"],

@@ -40,7 +40,7 @@ export const ko: Messages = {
     endorsementsTitle: "{users}명이 넘는 개발자가 나쁘지 않다고 합니다",
     harnessTitle: ["쓰던 구독", "그대로."],
     harnessBody:
-      "T3 Code는 토큰을 재판매하지 않습니다. 이미 결제 중인 계정을 연결하세요. 오케스트레이션은 저희가, 요금제는 그대로.",
+      "앱은 무료입니다. 이미 결제 중인 구독을 그대로 쓰세요. Claude Code에서 시작한 작업을 같은 스레드에서 Codex로 마무리할 수 있습니다.",
     googleSignIn: "Google 로그인",
     phoneAlt: "컴퓨터 세 대의 에이전트 스레드를 보여주는 휴대폰의 T3 Code",
     phonesTitle: ["자리를 비워도,", "에이전트는 계속 일합니다."],

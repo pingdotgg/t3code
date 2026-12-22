@@ -40,7 +40,7 @@ export const sv: Messages = {
     endorsementsTitle: "Tolererat av över {users} utvecklare",
     harnessTitle: ["Ta med eget", "abonnemang."],
     harnessBody:
-      "T3 Code säljer inte vidare tokens. Anslut kontona du redan betalar för. Vi orkestrerar dem, du behåller ditt abonnemang.",
+      "Appen är gratis. Använd abonnemangen du redan betalar för. Börja en uppgift i Claude Code och avsluta den i Codex, i samma tråd.",
     googleSignIn: "Inloggning med Google",
     phoneAlt: "T3 Code på en mobil med agenttrådar från tre datorer",
     phonesTitle: ["Lämna skrivbordet.", "Dina agenter jobbar vidare."],

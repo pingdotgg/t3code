@@ -41,7 +41,7 @@ export const ptBR: Messages = {
     endorsementsTitle: "Tolerado por mais de {users} devs",
     harnessTitle: ["Traga sua própria", "assinatura."],
     harnessBody:
-      "O T3 Code não revende tokens. Conecte as contas que você já paga. Nós orquestramos, você mantém seu plano.",
+      "O app é grátis. Use as assinaturas que você já paga. Comece uma tarefa no Claude Code e termine no Codex, na mesma thread.",
     googleSignIn: "Login com Google",
     phoneAlt: "T3 Code em um celular com threads de agentes de três máquinas",
     phonesTitle: ["Saia da mesa.", "Seus agentes seguem trabalhando."],

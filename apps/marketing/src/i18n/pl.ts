@@ -41,7 +41,7 @@ export const pl: Messages = {
     endorsementsTitle: "Tolerowany przez ponad {users} programistów",
     harnessTitle: ["Przynieś własną", "subskrypcję."],
     harnessBody:
-      "T3 Code nie odsprzedaje tokenów. Podłącz konta, za które już płacisz. My nimi orkiestrujemy, a Ty zachowujesz swój plan.",
+      "Aplikacja jest darmowa. Korzystaj z subskrypcji, za które już płacisz. Zacznij zadanie w Claude Code i dokończ je w Codex, w tym samym wątku.",
     googleSignIn: "Logowanie Google",
     phoneAlt: "T3 Code na telefonie z wątkami agentów z trzech maszyn",
     phonesTitle: ["Odejdź od biurka.", "Twoi agenci pracują dalej."],

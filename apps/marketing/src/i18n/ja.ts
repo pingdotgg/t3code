@@ -41,7 +41,7 @@ export const ja: Messages = {
     endorsementsTitle: "{users}人以上の開発者たちが「悪くない」と言っています",
     harnessTitle: ["サブスクは", "持ち込みで"],
     harnessBody:
-      "T3 Code はトークンの上乗せ販売を行いません。すでに契約しているアカウントをつなぐだけ。制御は T3 Code が、プランは今のままで。",
+      "アプリは無料。すでに契約しているサブスクをそのまま使えます。Claude Code で始めた作業を、同じスレッドのまま Codex で仕上げられます。",
     googleSignIn: "Google でサインイン",
     phoneAlt: "3 台のマシンのエージェントスレッドを一覧表示するスマホ版 T3 Code",
     phonesTitle: ["デスクを離れても、", "エージェントは働き続ける。"],

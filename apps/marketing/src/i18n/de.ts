@@ -41,7 +41,7 @@ export const de: Messages = {
     endorsementsTitle: "Toleriert von über {users} Devs",
     harnessTitle: ["Eigenes Abo", "mitbringen."],
     harnessBody:
-      "T3 Code verkauft keine Tokens weiter. Verbinde die Konten, für die du schon zahlst. Wir orchestrieren sie, du behältst dein Abo.",
+      "Die App ist kostenlos. Nutze die Abos, für die du schon zahlst. Starte eine Aufgabe in Claude Code und bring sie in Codex zu Ende, im selben Thread.",
     googleSignIn: "Google-Anmeldung",
     phoneAlt: "T3 Code auf einem Handy mit Agenten-Threads von drei Rechnern",
     phonesTitle: ["Steh vom Schreibtisch auf.", "Deine Agenten arbeiten weiter."],
