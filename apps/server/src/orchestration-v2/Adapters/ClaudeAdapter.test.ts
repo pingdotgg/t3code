@@ -6467,6 +6467,18 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       expectedClass: "provider_error" as const,
       expectedCode: "error_during_execution",
     },
+    {
+      name: "only blank and diagnostic errors",
+      isError: true,
+      subtype: "error_during_execution",
+      result: "",
+      errors: ["", "[ede_diagnostic] internal detail"],
+      apiErrorStatus: undefined,
+      terminalReason: undefined,
+      expected: "Provider turn failed.",
+      expectedClass: "provider_error" as const,
+      expectedCode: "error_during_execution",
+    },
   ])("reports terminal API failure for $name", (row) =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness(

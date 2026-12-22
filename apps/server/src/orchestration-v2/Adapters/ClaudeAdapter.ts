@@ -5864,7 +5864,7 @@ function providerFailureFromResult(
       : terminalResultError(message.terminal_reason, failureHint ?? apiErrorMessage);
   if (message.subtype !== "success") {
     return makeProviderFailure({
-      message: listedError ?? structuredError ?? message.errors.join("\n"),
+      message: listedError ?? structuredError ?? "",
       code: message.subtype,
       class: failureClass,
     });
