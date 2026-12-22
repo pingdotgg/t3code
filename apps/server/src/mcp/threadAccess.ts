@@ -338,7 +338,10 @@ export const resolveProjectId = (context: Caller, projectId: ProjectId | undefin
       : Effect.fail(
           new OrchestratorMcpFailure({
             code: "target_required",
-            message: "Pass projectId: this MCP client is not running inside a T3 thread.",
+            message:
+              context.scope.client?.linked === true
+                ? "Pass projectId explicitly for calls to a linked environment."
+                : "Pass projectId: this MCP client is not running inside a T3 thread.",
           }),
         );
 
@@ -350,7 +353,10 @@ const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
       : Effect.fail(
           new OrchestratorMcpFailure({
             code: "target_required",
-            message: "Pass threadId: this MCP client is not running inside a T3 thread.",
+            message:
+              context.scope.client?.linked === true
+                ? "Pass threadId explicitly for calls to a linked environment."
+                : "Pass threadId: this MCP client is not running inside a T3 thread.",
           }),
         );
 
