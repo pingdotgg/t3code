@@ -19,6 +19,8 @@ import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_THREAD_LINKS_PARAM,
+  HTML_RENDER_THREAD_LINKS_SCRIPT,
 } from "@t3tools/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
@@ -282,7 +284,8 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly file?: OpenMediaFile;
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
-    readonly forwardHtmlEscape?: boolean;
+    /** Scripts appended to an HTML page as it is sent. */
+    readonly htmlScripts?: string;
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -341,18 +344,27 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     }
   }
   if (
-    asset.forwardHtmlEscape &&
+    asset.htmlScripts &&
     !asset.download &&
     headers["Content-Type"] === "text/html; charset=utf-8"
   ) {
-    if (method === "HEAD") {
-      return HttpServerResponse.stream(Stream.empty, { status: 200, headers });
-    }
     const fs = yield* FileSystem.FileSystem;
+    const scripts = new TextEncoder().encode(asset.htmlScripts);
+    const info = yield* fs.stat(asset.path);
+    const size = info.size + BigInt(scripts.byteLength);
+    const modifiedAt = Option.getOrUndefined(info.mtime);
+    if (modifiedAt !== undefined) headers.ETag = weakFileEtag(size, modifiedAt.getTime());
+    if (matchesIfNoneMatch(conditionalHeaders?.ifNoneMatch, headers.ETag)) {
+      return HttpServerResponse.empty({
+        status: 304,
+        headers: { ...headers, Vary: "Accept-Encoding" },
+      });
+    }
+    headers["Content-Length"] = String(size);
     return HttpServerResponse.stream(
-      fs
-        .stream(asset.path)
-        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(HTML_RENDER_ESCAPE_SCRIPT)))),
+      method === "HEAD"
+        ? Stream.empty
+        : fs.stream(asset.path).pipe(Stream.concat(Stream.make(scripts))),
       { headers },
     );
   }
@@ -903,7 +915,16 @@ export const layerAssetRoute = HttpRouter.add(
       );
     }
     return yield* assetFileResponse(
-      { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },
+      {
+        ...asset,
+        htmlScripts:
+          (url.value.searchParams.has(HTML_RENDER_THREAD_LINKS_PARAM)
+            ? HTML_RENDER_THREAD_LINKS_SCRIPT
+            : "") +
+          (url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM)
+            ? HTML_RENDER_ESCAPE_SCRIPT
+            : ""),
+      },
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],
       request.method === "HEAD" ? "HEAD" : "GET",

@@ -56,10 +56,7 @@ function listenForLinks() {
       } catch {
         return;
       }
-      if (
-        !/^(?:https?|t3-thread):$/.test(url.protocol) ||
-        url.href.split("#")[0] === location.href.split("#")[0]
-      )
+      if (!/^https?:$/.test(url.protocol) || url.href.split("#")[0] === location.href.split("#")[0])
         return;
       if (window.parent === window) {
         link.setAttribute("target", "_blank");

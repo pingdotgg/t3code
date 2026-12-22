@@ -1,6 +1,7 @@
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_THREAD_LINKS_SCRIPT,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
@@ -331,9 +332,11 @@ describe("HtmlRenderDocument", () => {
 
   it("opens a clicked thread link in T3, as chat Markdown does", async () => {
     const threadUrl = "t3-thread://v2/local/other-thread";
-    const html = injectHtmlRenderBootstrap(
-      `<!doctype html><html><body><a href="${threadUrl}">Other thread</a></body></html>`,
-    );
+    const html =
+      injectHtmlRenderBootstrap(
+        `<!doctype html><html><body><a href="${threadUrl}">Other thread</a></body></html>`,
+      ) + HTML_RENDER_THREAD_LINKS_SCRIPT;
+    links.openThreadLinkInApp.mockClear();
     const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
     const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread"));
@@ -352,6 +355,7 @@ describe("HtmlRenderDocument", () => {
         false,
       ),
     );
+    expect(links.openThreadLinkInApp).toHaveBeenCalledOnce();
     expect(links.openLink).not.toHaveBeenCalled();
   });
 });

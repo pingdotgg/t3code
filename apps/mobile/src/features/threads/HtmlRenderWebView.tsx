@@ -5,6 +5,7 @@ import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderPageUrl,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderImageRequest,
@@ -28,7 +29,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { resolveThreadLink } from "../../state/entities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
-import { useOpenThreadLink } from "./useOpenThreadLink";
+import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -110,7 +111,7 @@ export function HtmlRenderWebView(props: {
 }) {
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
-  const openThreadLink = useOpenThreadLink(props.environmentId);
+  const openThread = useOpenLinkedThread();
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -119,7 +120,8 @@ export function HtmlRenderWebView(props: {
   const webView = useRef<WebView<object>>(null);
   const crashes = useRef(0);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
-  const source = { uri: props.uri + htmlRenderThemeFragment(initialTheme) };
+  const uri = htmlRenderPageUrl(props.uri);
+  const source = { uri: uri + htmlRenderThemeFragment(initialTheme) };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts theme changes into the already loaded WebView
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
@@ -169,8 +171,7 @@ export function HtmlRenderWebView(props: {
         nestedScrollEnabled={props.nested && overflow.y}
         overScrollMode={props.nested ? "never" : "always"}
         onShouldStartLoadWithRequest={(request) =>
-          request.isTopFrame === false ||
-          withoutFragment(request.url) === withoutFragment(props.uri)
+          request.isTopFrame === false || withoutFragment(request.url) === uri
         }
         // New windows need a tap, which a posted message could not prove.
         onOpenWindow={(event) => {
@@ -184,7 +185,7 @@ export function HtmlRenderWebView(props: {
               link,
               environmentId,
             );
-            if (thread !== null) openThreadLink(thread);
+            if (thread !== null) openThread(thread);
             return;
           }
           if (/^https?:/i.test(url)) void openLink(url);
