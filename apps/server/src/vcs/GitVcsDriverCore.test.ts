@@ -7794,6 +7794,327 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    // regression: #63378 background multi-pack-index write indexed `.tmp-*` repack files
+    it.effect(
+      "ignores temporary repack files when indexing fetched packs in a partial clone",
+      (ctx) =>
+        Effect.gen(function* () {
+          if (!gitAtLeast(41))
+            return ctx.skip("Needs Git 2.41 or later for background pack indexing.");
+          const cwd = yield* makeTmpDir();
+          const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* git(remote, ["init", "--bare"]);
+          yield* git(cwd, ["remote", "add", "origin", remote]);
+          yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+          yield* git(cwd, ["config", "remote.origin.partialclonefilter", "blob:none"]);
+
+          // Pack the first commit alone so we know which kept pack owns it, then backdate it so a
+          // newer `.tmp-*` copy would win duplicate-object selection if indexed.
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "kept"]);
+          const keptCommit = (yield* git(cwd, ["rev-parse", "HEAD"])).trim();
+          yield* git(cwd, ["repack", "-d", "-q"]);
+          const packDir = NodePath.join(cwd, ".git", "objects", "pack");
+          const keptPack = NodeFS.readdirSync(packDir).find(
+            (name) => name.startsWith("pack-") && name.endsWith(".pack"),
+          );
+          assert.isDefined(keptPack);
+          const keptBase = keptPack.slice(0, -".pack".length);
+          const olderSeconds = 1_700_000_000;
+          const newerSeconds = olderSeconds + 60;
+          NodeFS.utimesSync(NodePath.join(packDir, `${keptBase}.pack`), olderSeconds, olderSeconds);
+          NodeFS.utimesSync(NodePath.join(packDir, `${keptBase}.idx`), olderSeconds, olderSeconds);
+
+          yield* Effect.forEach(Array.from({ length: 50 }), () =>
+            git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
+              Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
+            ),
+          );
+
+          const tmpBase = `.tmp-12345-${keptBase}`;
+          NodeFS.copyFileSync(
+            NodePath.join(packDir, `${keptBase}.pack`),
+            NodePath.join(packDir, `${tmpBase}.pack`),
+          );
+          NodeFS.copyFileSync(
+            NodePath.join(packDir, `${keptBase}.idx`),
+            NodePath.join(packDir, `${tmpBase}.idx`),
+          );
+          // CopyFile preserves mtime on Windows; touch the `.tmp-*` copy so it is newer, as in repack.
+          NodeFS.utimesSync(NodePath.join(packDir, `${tmpBase}.pack`), newerSeconds, newerSeconds);
+          NodeFS.utimesSync(NodePath.join(packDir, `${tmpBase}.idx`), newerSeconds, newerSeconds);
+
+          yield* git(cwd, ["push", "origin", "HEAD"]);
+          yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+          yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const delegateFs = yield* FileSystem.FileSystem;
+          const realLockPath = NodePath.join(
+            yield* delegateFs.realPath(packDir),
+            "multi-pack-index.lock",
+          );
+          const midxExits = yield* Queue.unbounded<number>();
+          const cleanupUnlocked = yield* Deferred.make<void>();
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              if (ChildProcess.isStandardCommand(command) && command.args.at(-1) === "version") {
+                return makeSuccessfulHandle("git version 2.48.0\n");
+              }
+              const handle = yield* delegate.spawn(command);
+              if (
+                !ChildProcess.isStandardCommand(command) ||
+                !command.args.includes("multi-pack-index")
+              ) {
+                return handle;
+              }
+              return ChildProcessSpawner.makeHandle({
+                ...handle,
+                exitCode: handle.exitCode.pipe(Effect.tap((code) => Queue.offer(midxExits, code))),
+              });
+            }),
+          );
+          const fsWrapper = FileSystem.makeNoop({
+            ...delegateFs,
+            remove: (target, options) =>
+              delegateFs
+                .remove(target, options)
+                .pipe(
+                  Effect.tap(() =>
+                    NodePath.resolve(target) === NodePath.resolve(realLockPath)
+                      ? Deferred.succeed(cleanupUnlocked, undefined)
+                      : Effect.void,
+                  ),
+                ),
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(FileSystem.FileSystem, fsWrapper),
+          );
+
+          yield* driver.statusDetailsRemote(cwd);
+          assert.equal(yield* Queue.take(midxExits), 0);
+          yield* Deferred.await(cleanupUnlocked);
+
+          NodeFS.rmSync(NodePath.join(packDir, `${tmpBase}.pack`));
+          NodeFS.rmSync(NodePath.join(packDir, `${tmpBase}.idx`));
+
+          const midxPath = NodePath.join(packDir, "multi-pack-index");
+          assert.equal(NodeFS.existsSync(midxPath), true);
+          assert.equal(NodeFS.existsSync(`${midxPath}.lock`), false);
+          const midxBytes = NodeFS.readFileSync(midxPath);
+          assert.isTrue(midxBytes.includes(Buffer.from(`${keptBase}.idx`)));
+          assert.isFalse(midxBytes.includes(Buffer.from(`${tmpBase}.idx`)));
+          assert.equal(
+            (yield* git(cwd, ["cat-file", "-t", keptCommit], { GIT_NO_LAZY_FETCH: "1" })).trim(),
+            "commit",
+          );
+          yield* git(cwd, ["multi-pack-index", "verify"]);
+        }),
+    );
+
+    // regression: #63378 drop newly written multi-pack-index if a referenced pack disappears concurrently
+    it.effect("removes the multi-pack-index if a referenced pack disappears during write", (ctx) =>
+      Effect.gen(function* () {
+        if (!gitAtLeast(41))
+          return ctx.skip("Needs Git 2.41 or later for background pack indexing.");
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        yield* git(cwd, ["config", "remote.origin.partialclonefilter", "blob:none"]);
+
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "doomed"]);
+        yield* git(cwd, ["repack", "-d", "-q"]);
+        const packDir = NodePath.join(cwd, ".git", "objects", "pack");
+        const doomedPack = NodeFS.readdirSync(packDir).find(
+          (name) => name.startsWith("pack-") && name.endsWith(".pack"),
+        );
+        assert.isDefined(doomedPack);
+        const doomedBase = doomedPack.slice(0, -".pack".length);
+
+        yield* Effect.forEach(Array.from({ length: 50 }), () =>
+          git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
+            Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
+          ),
+        );
+        const survivingCommit = (yield* git(cwd, ["rev-parse", "HEAD~1"])).trim();
+
+        yield* git(cwd, ["push", "origin", "HEAD"]);
+        yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+        yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const delegateFs = yield* FileSystem.FileSystem;
+        const realLockPath = NodePath.join(
+          yield* delegateFs.realPath(packDir),
+          "multi-pack-index.lock",
+        );
+        const midxExits = yield* Queue.unbounded<number>();
+        const cleanupUnlocked = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (ChildProcess.isStandardCommand(command) && command.args.at(-1) === "version") {
+              return makeSuccessfulHandle("git version 2.48.0\n");
+            }
+            const handle = yield* delegate.spawn(command);
+            if (
+              !ChildProcess.isStandardCommand(command) ||
+              !command.args.includes("multi-pack-index")
+            ) {
+              return handle;
+            }
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(
+                Effect.tap((code) =>
+                  Effect.sync(() => {
+                    // Simulate a concurrent repack deleting a finished pack while write ran.
+                    NodeFS.rmSync(NodePath.join(packDir, `${doomedBase}.pack`), { force: true });
+                    NodeFS.rmSync(NodePath.join(packDir, `${doomedBase}.idx`), { force: true });
+                  }).pipe(Effect.andThen(Queue.offer(midxExits, code))),
+                ),
+              ),
+            });
+          }),
+        );
+        const fsWrapper = FileSystem.makeNoop({
+          ...delegateFs,
+          remove: (target, options) =>
+            delegateFs
+              .remove(target, options)
+              .pipe(
+                Effect.tap(() =>
+                  NodePath.resolve(target) === NodePath.resolve(realLockPath)
+                    ? Deferred.succeed(cleanupUnlocked, undefined)
+                    : Effect.void,
+                ),
+              ),
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(FileSystem.FileSystem, fsWrapper),
+        );
+
+        yield* driver.statusDetailsRemote(cwd);
+        assert.equal(yield* Queue.take(midxExits), 0);
+        yield* Deferred.await(cleanupUnlocked);
+
+        assert.equal(NodeFS.existsSync(NodePath.join(packDir, "multi-pack-index")), false);
+        assert.equal(NodeFS.existsSync(NodePath.join(packDir, "multi-pack-index.lock")), false);
+        assert.equal(
+          (yield* git(cwd, ["cat-file", "-t", survivingCommit], { GIT_NO_LAZY_FETCH: "1" })).trim(),
+          "commit",
+        );
+      }),
+    );
+
+    // regression: #63378 locked validation keeps a healthy replacement multi-pack-index
+    it.effect("keeps a healthy replacement multi-pack-index published before cleanup", (ctx) =>
+      Effect.gen(function* () {
+        if (!gitAtLeast(41))
+          return ctx.skip("Needs Git 2.41 or later for background pack indexing.");
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        yield* git(cwd, ["config", "remote.origin.partialclonefilter", "blob:none"]);
+
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "replaced"]);
+        yield* git(cwd, ["repack", "-d", "-q"]);
+        const packDir = NodePath.join(cwd, ".git", "objects", "pack");
+        const replacedPack = NodeFS.readdirSync(packDir).find(
+          (name) => name.startsWith("pack-") && name.endsWith(".pack"),
+        );
+        assert.isDefined(replacedPack);
+        const replacedBase = replacedPack.slice(0, -".pack".length);
+
+        yield* Effect.forEach(Array.from({ length: 50 }), () =>
+          git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
+            Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
+          ),
+        );
+        const survivingCommit = (yield* git(cwd, ["rev-parse", "HEAD~1"])).trim();
+
+        yield* git(cwd, ["push", "origin", "HEAD"]);
+        yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+        yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const delegateFs = yield* FileSystem.FileSystem;
+        const realLockPath = NodePath.join(
+          yield* delegateFs.realPath(packDir),
+          "multi-pack-index.lock",
+        );
+        const midxExits = yield* Queue.unbounded<number>();
+        const cleanupUnlocked = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (ChildProcess.isStandardCommand(command) && command.args.at(-1) === "version") {
+              return makeSuccessfulHandle("git version 2.48.0\n");
+            }
+            const handle = yield* delegate.spawn(command);
+            if (
+              !ChildProcess.isStandardCommand(command) ||
+              !command.args.includes("multi-pack-index")
+            ) {
+              return handle;
+            }
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(
+                Effect.tap((code) =>
+                  Effect.sync(() => {
+                    // Simulate a concurrent repack replacing all prior packs with a fresh valid MIDX.
+                    NodeChildProcess.execFileSync(
+                      "git",
+                      ["repack", "-a", "-d", "-q", "--write-midx"],
+                      { cwd },
+                    );
+                  }).pipe(Effect.andThen(Queue.offer(midxExits, code))),
+                ),
+              ),
+            });
+          }),
+        );
+        const fsWrapper = FileSystem.makeNoop({
+          ...delegateFs,
+          remove: (target, options) =>
+            delegateFs
+              .remove(target, options)
+              .pipe(
+                Effect.tap(() =>
+                  NodePath.resolve(target) === NodePath.resolve(realLockPath)
+                    ? Deferred.succeed(cleanupUnlocked, undefined)
+                    : Effect.void,
+                ),
+              ),
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(FileSystem.FileSystem, fsWrapper),
+        );
+
+        yield* driver.statusDetailsRemote(cwd);
+        assert.equal(yield* Queue.take(midxExits), 0);
+        yield* Deferred.await(cleanupUnlocked);
+
+        const midxPath = NodePath.join(packDir, "multi-pack-index");
+        assert.equal(NodeFS.existsSync(midxPath), true);
+        assert.equal(NodeFS.existsSync(`${midxPath}.lock`), false);
+        assert.isFalse(NodeFS.readFileSync(midxPath).includes(Buffer.from(`${replacedBase}.idx`)));
+        assert.equal(
+          (yield* git(cwd, ["cat-file", "-t", survivingCommit], { GIT_NO_LAZY_FETCH: "1" })).trim(),
+          "commit",
+        );
+        yield* git(cwd, ["multi-pack-index", "verify"]);
+      }),
+    );
+
     it.effect("leaves FETCH_HEAD to the user's own pulls in background upstream fetches", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

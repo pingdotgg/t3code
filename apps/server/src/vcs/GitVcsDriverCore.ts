@@ -675,6 +675,57 @@ export const gitVersionAtLeast = (versionOutput: string, minor: number): boolean
   return major > 2 || (major === 2 && Number(match[2]) >= minor);
 };
 
+const MIDX_HEADER_BYTES = 12;
+const MIDX_SIGNATURE = 0x4d_49_44_58;
+const MIDX_VERSION = 1;
+const MIDX_CHUNK_ENTRY_BYTES = 12;
+const MIDX_PNAM_CHUNK_ID = 0x50_4e_41_4d;
+const MAX_MIDX_PNAM_BYTES = 64 * 1024 * 1024;
+const MIDX_TEXT_DECODER = new TextDecoder();
+
+const parseMultiPackIndexPnamRange = (
+  header: Uint8Array,
+  chunkTable: Uint8Array,
+  fileSize: bigint,
+): { readonly start: bigint; readonly length: number } | null => {
+  if (header.byteLength < MIDX_HEADER_BYTES) return null;
+  const headerView = new DataView(header.buffer, header.byteOffset, header.byteLength);
+  if (headerView.getUint32(0) !== MIDX_SIGNATURE || headerView.getUint8(4) !== MIDX_VERSION) {
+    return null;
+  }
+  const chunkCount = headerView.getUint8(6);
+  const tableBytes = (chunkCount + 1) * MIDX_CHUNK_ENTRY_BYTES;
+  if (chunkTable.byteLength < tableBytes) return null;
+  const tableEnd = BigInt(MIDX_HEADER_BYTES + tableBytes);
+  const tableView = new DataView(chunkTable.buffer, chunkTable.byteOffset, tableBytes);
+  for (let index = 0; index < chunkCount; index += 1) {
+    const entryOffset = index * MIDX_CHUNK_ENTRY_BYTES;
+    if (tableView.getUint32(entryOffset) !== MIDX_PNAM_CHUNK_ID) continue;
+    const start = tableView.getBigUint64(entryOffset + 4);
+    const end = tableView.getBigUint64(entryOffset + MIDX_CHUNK_ENTRY_BYTES + 4);
+    if (start < tableEnd || end < start || end > fileSize) return null;
+    const length = end - start;
+    if (length > BigInt(MAX_MIDX_PNAM_BYTES)) return null;
+    return { start, length: Number(length) };
+  }
+  return null;
+};
+
+const decodeMultiPackIndexPackNames = (pnam: Uint8Array): ReadonlyArray<string> =>
+  MIDX_TEXT_DECODER.decode(pnam)
+    .split("\0")
+    .filter((name) => name.length > 0);
+
+const hasMultiPackIndexPackFiles = (packDirNames: ReadonlySet<string>, entry: string): boolean => {
+  if (entry.endsWith(".idx")) {
+    return packDirNames.has(entry) && packDirNames.has(`${entry.slice(0, -".idx".length)}.pack`);
+  }
+  if (entry.endsWith(".pack")) {
+    return packDirNames.has(entry) && packDirNames.has(`${entry.slice(0, -".pack".length)}.idx`);
+  }
+  return false;
+};
+
 function commitPathspecs(filePaths: readonly string[], fromStdin: boolean) {
   // Status paths are repository-relative, while cwd can be a subdirectory.
   const pathspecs = filePaths.map((file) => `:(top,literal)${file}`);
@@ -2501,6 +2552,81 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  const readExact = Effect.fnUntraced(function* (file: FileSystem.File, target: Uint8Array) {
+    let offset = 0;
+    while (offset < target.byteLength) {
+      const read = Number(yield* file.read(target.subarray(offset)));
+      if (read === 0) return false;
+      offset += read;
+    }
+    return true;
+  });
+
+  const readMultiPackIndexPackNames = Effect.fnUntraced(function* (midxPath: string) {
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(midxPath, { flag: "r" });
+        const info = yield* file.stat;
+        const header = new Uint8Array(MIDX_HEADER_BYTES);
+        if (!(yield* readExact(file, header))) return null;
+        const headerView = new DataView(header.buffer);
+        if (headerView.getUint32(0) !== MIDX_SIGNATURE || headerView.getUint8(4) !== MIDX_VERSION) {
+          return null;
+        }
+        const chunkCount = headerView.getUint8(6);
+        const chunkTable = new Uint8Array((chunkCount + 1) * MIDX_CHUNK_ENTRY_BYTES);
+        if (!(yield* readExact(file, chunkTable))) return null;
+        const range = parseMultiPackIndexPnamRange(header, chunkTable, BigInt(info.size));
+        if (range === null) return null;
+        const pnam = new Uint8Array(range.length);
+        if (range.length > 0) {
+          yield* file.seek(range.start, "start");
+          if (!(yield* readExact(file, pnam))) return null;
+        }
+        return decodeMultiPackIndexPackNames(pnam);
+      }),
+    ).pipe(
+      Effect.catchIf(
+        (error) => PlatformError.isPlatformError(error) && error.reason._tag === "NotFound",
+        () => Effect.succeed(null),
+      ),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not read multi-pack-index pack list", error).pipe(Effect.as(null)),
+      ),
+    );
+  });
+
+  // Revalidate the published MIDX under Git's lock so cleanup cannot delete a healthy index
+  // swapped in by a concurrent repack or collide with another writer.
+  const cleanupDanglingMultiPackIndex = Effect.fnUntraced(function* (packDir: string) {
+    const midxPath = path.join(packDir, "multi-pack-index");
+    const lockPath = `${midxPath}.lock`;
+    yield* Effect.acquireUseRelease(
+      Effect.scoped(fileSystem.open(lockPath, { flag: "wx" })).pipe(
+        Effect.as(true),
+        Effect.catchIf(
+          (error) => PlatformError.isPlatformError(error) && error.reason._tag === "AlreadyExists",
+          () => Effect.succeed(false),
+        ),
+      ),
+      (acquired) => {
+        if (!acquired) return Effect.void;
+        return Effect.gen(function* () {
+          const indexedPacks = yield* readMultiPackIndexPackNames(midxPath);
+          if (indexedPacks === null) return;
+          const currentNames = new Set(yield* fileSystem.readDirectory(packDir));
+          if (
+            indexedPacks.some((packName) => !hasMultiPackIndexPackFiles(currentNames, packName))
+          ) {
+            yield* fileSystem.remove(midxPath, { force: true });
+          }
+        });
+      },
+      (acquired) =>
+        acquired ? fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore) : Effect.void,
+    );
+  });
+
   // Git looks for an object pack by pack, so the thousands of packs lazy fetches leave in a partial
   // clone slow every command. A multi-pack index restores one lookup without touching a pack.
   // A write would drop an existing index's bitmap and lands unused beside an incremental chain.
@@ -2512,33 +2638,60 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if ([...config.matchAll(/^core\.multipackindex (.*)$/gm)].at(-1)?.[1] === "false") return;
     const packDir = path.join(gitCommonDir, "objects", "pack");
     const names = yield* fileSystem.readDirectory(packDir);
+    const nameSet = new Set(names);
     // count-objects -v checks every loose object against every pack before the first index exists.
-    const packs = names.filter((name) => name.startsWith("pack-") && name.endsWith(".pack")).length;
+    // Index only finished packs so a concurrent repack's `.tmp-*` packs are never recorded.
+    const packIndices = names
+      .filter(
+        (name) =>
+          name.startsWith("pack-") &&
+          name.endsWith(".idx") &&
+          nameSet.has(`${name.slice(0, -".idx".length)}.pack`),
+      )
+      .toSorted();
     if (
-      packs <= FETCHED_OBJECTS_PACK_LIMIT ||
+      packIndices.length <= FETCHED_OBJECTS_PACK_LIMIT ||
       names.some((name) => name.startsWith("multi-pack-index-") && name.endsWith(".bitmap"))
     ) {
       return;
     }
+    const midxPath = path.join(packDir, "multi-pack-index");
     // The header is "MIDX", four one-byte fields, then the big-endian count of packs it lists.
     const indexed = yield* Effect.scoped(
       Effect.gen(function* () {
-        const file = yield* fileSystem.open(path.join(packDir, "multi-pack-index"), { flag: "r" });
-        const header = new Uint8Array(12);
-        if (Number(yield* file.read(header)) < header.length) return 0;
+        const file = yield* fileSystem.open(midxPath, { flag: "r" });
+        const header = new Uint8Array(MIDX_HEADER_BYTES);
+        if (!(yield* readExact(file, header))) return 0;
         const view = new DataView(header.buffer);
-        return view.getUint32(0) === 0x4d_49_44_58 ? view.getUint32(8) : 0;
+        return view.getUint32(0) === MIDX_SIGNATURE ? view.getUint32(8) : 0;
       }),
     ).pipe(Effect.orElseSucceed(() => 0));
-    if (packs - indexed <= FETCHED_OBJECTS_PACK_LIMIT) return;
+    if (packIndices.length - indexed <= FETCHED_OBJECTS_PACK_LIMIT) return;
     // Git leaves the directory behind when it converts a chain to a single index.
     const chain = path.join(packDir, "multi-pack-index.d", "multi-pack-index-chain");
     if (yield* fileSystem.exists(chain)) return;
     yield* runGit(
       "GitVcsDriver.indexFetchedPacks",
       cwd,
-      ["--git-dir", gitCommonDir, "multi-pack-index", "write"],
-      { timeoutMs: Duration.toMillis(FETCHED_OBJECTS_REPACK_TIMEOUT), raisesOomScore: true },
+      ["--git-dir", gitCommonDir, "multi-pack-index", "write", "--stdin-packs"],
+      {
+        stdin: `${packIndices.join("\n")}\n`,
+        timeoutMs: Duration.toMillis(FETCHED_OBJECTS_REPACK_TIMEOUT),
+        raisesOomScore: true,
+      },
+    ).pipe(
+      // Git publishes `multi-pack-index` before clearing obsolete files, so a nonzero exit can
+      // still leave a written index on disk. Validate under `multi-pack-index.lock` either way.
+      Effect.ensuring(
+        cleanupDanglingMultiPackIndex(packDir).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(
+              "Could not validate multi-pack-index after background pack indexing",
+              error,
+            ),
+          ),
+        ),
+      ),
     );
   });
 
