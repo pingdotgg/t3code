@@ -131,6 +131,7 @@ const CLIENT_HISTORY_OPT_INS = {
 const CLIENT_SHELL_OPT_INS = {
   omitIdleSubagents: "1",
   omitOlderSettled: "1",
+  omitIdleWorkflowSteps: "1",
   compactShell: "1",
   compactIds: "1",
 } satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
@@ -152,6 +153,7 @@ const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
   omitOlderSettled: true,
+  omitIdleWorkflowSteps: true,
   compactShell: true,
   compactIds: true,
   acceptShellDeltas: true,

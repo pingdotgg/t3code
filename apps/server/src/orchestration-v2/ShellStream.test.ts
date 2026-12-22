@@ -475,8 +475,13 @@ describe("omitOlderSettledShells", () => {
         const old = row("old", 30);
         const moved = row("thread:import:moved", 35);
         // Hidden from thread lists: neither counted nor among the 25 newest.
-        const step = (id: string, settledDaysAgo: number) =>
+        const step = (
+          id: string,
+          settledDaysAgo: number | null,
+          overrides: Partial<OrchestrationV2ThreadShell> = {},
+        ) =>
           row(id, settledDaysAgo, {
+            ...overrides,
             lineage: {
               parentThreadId: null,
               relationshipToParent: null,
@@ -484,40 +489,68 @@ describe("omitOlderSettledShells", () => {
               workflowStep: true,
             },
           });
-        // "late-step" is newer than the 25th listed thread, but not among the 25 newest settled.
-        const steps = [step("new-step", 0), step("late-step", 2.35), step("old-step", 30)];
+        const steps = [
+          step("new-step", 0),
+          // Newer than the 25th listed thread, but not among the 25 newest settled.
+          step("late-step", 2.35),
+          step("old-step", 30),
+          step("idle-step", null),
+          step("live-step", null, { activityRunStatus: "running" }),
+          step("parent-step", null),
+          shellFixture({
+            ...remoteChildParent,
+            id: ThreadId.make("remote-step-child"),
+            lineage: {
+              parentThreadId: ThreadId.make("parent-step"),
+              relationshipToParent: "subagent",
+              rootThreadId: ThreadId.make("parent-step"),
+            },
+          }),
+        ];
         const all = [...newest, ...steps, old, moved, remoteParent, remoteChildParent, idleChild];
-        const { snapshot } = yield* loadSubscriberShellSnapshot({
-          sql,
-          listShellIndex: Effect.succeed(
-            all.map((thread) => ({
-              ...thread,
-              pinnedAt: null,
-              snoozedUntil: null,
-              mayBeLive: false,
-              hasRemoteTasks: thread.id.startsWith("remote-"),
-            })),
-          ),
-          readThreads: (threadIds) =>
-            Effect.succeed(
-              Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
-                threads: all.filter((thread) => threadIds?.includes(thread.id) ?? true),
-                archivedThreads: [],
-              }),
+        const load = (omitIdleWorkflowSteps: boolean) =>
+          loadSubscriberShellSnapshot({
+            sql,
+            listShellIndex: Effect.succeed(
+              all.map((thread) => ({
+                ...thread,
+                pinnedAt: null,
+                snoozedUntil: null,
+                mayBeLive: thread.activityRunStatus === "running",
+                hasRemoteTasks: thread.id.startsWith("remote-"),
+              })),
             ),
-          listProjects: Effect.succeed([]),
-          latestSequence: Effect.succeed(0),
-          options: { omitIdleSubagents: true, omitOlderSettled: true },
-        });
+            readThreads: (threadIds) =>
+              Effect.succeed(
+                Effect.succeed({
+                  schemaVersion: 1,
+                  snapshotSequence: 0,
+                  threads: all.filter((thread) => threadIds?.includes(thread.id) ?? true),
+                  archivedThreads: [],
+                }),
+              ),
+            listProjects: Effect.succeed([]),
+            latestSequence: Effect.succeed(0),
+            options: { omitIdleSubagents: true, omitOlderSettled: true, omitIdleWorkflowSteps },
+          });
+        const { snapshot } = yield* load(false);
+        const others = ["thread:import:moved", "remote-parent", "remote-child-parent"];
+        const keptSteps = ["live-step", "parent-step", "remote-step-child"];
         expect(snapshot.threads.map((thread) => thread.id)).toEqual([
           ...newest.map((thread) => thread.id),
           "new-step",
-          "thread:import:moved",
-          "remote-parent",
-          "remote-child-parent",
+          "idle-step",
+          ...keptSteps,
+          ...others,
         ]);
+        // Opted in, a step stays only while live or above a kept subagent.
+        const withoutIdleSteps = (yield* load(true)).snapshot;
+        expect(withoutIdleSteps.threads.map((thread) => thread.id)).toEqual([
+          ...newest.map((thread) => thread.id),
+          ...keptSteps,
+          ...others,
+        ]);
+        expect(withoutIdleSteps.olderSettled).toEqual(snapshot.olderSettled);
         expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 3 }]);
         // Trimming full shells, as the HTTP snapshot does, keeps the same rows.
         expect(omit(all).threads.map((thread) => thread.id)).toContain("thread:import:moved");

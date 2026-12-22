@@ -4633,6 +4633,11 @@ export const OrchestrationV2SubscribeShellInput = Schema.Struct({
    * `getOlderSettledThreads`. Send only to servers that advertise `shellOlderSettled`.
    */
   omitOlderSettled: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Snapshots leave out the idle agent steps of workflow runs; read them with `getThreadFamily`.
+   * Servers that do not know it send them.
+   */
+  omitIdleWorkflowSteps: Schema.optionalKey(Schema.Boolean),
   /** Encodes shell rows without default/derived fields on snapshots and thread/project updates. */
   compactShell: Schema.optionalKey(Schema.Boolean),
   /** Interns repeated shell IDs, paths, and model identifiers in snapshot responses. */

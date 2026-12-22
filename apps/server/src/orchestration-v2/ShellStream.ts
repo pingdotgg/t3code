@@ -399,9 +399,32 @@ export function omitOlderSettledShells(input: {
   return omitOlderSettledShellsWith(input, shellTrimFacts(input.threads));
 }
 
+/**
+ * A workflow step has no list row; clients open one from its run and read it from its family. It
+ * stays while live, the parent of a linked environment's task, or above a kept subagent or side
+ * chat, whose walk ends at it.
+ */
+function omitIdleWorkflowStepShells(
+  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+  facts: Pick<ShellTrimFacts, "remoteTaskParentIds">,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  // A step is its own root, so its own lineage must not keep it.
+  const ancestorIds = hiddenChildAncestorIds(
+    threads.filter((thread) => thread.lineage.workflowStep !== true),
+  );
+  return threads.filter(
+    (thread) =>
+      thread.lineage.workflowStep !== true ||
+      isLiveSubagentShell(thread) ||
+      facts.remoteTaskParentIds.has(thread.id) ||
+      ancestorIds.has(thread.id),
+  );
+}
+
 interface ShellSubscriberOptions {
   readonly omitIdleSubagents: boolean;
   readonly omitOlderSettled: boolean;
+  readonly omitIdleWorkflowSteps: boolean;
 }
 
 function trimShellSnapshot(
@@ -409,9 +432,12 @@ function trimShellSnapshot(
   facts: ShellTrimFacts,
   options: ShellSubscriberOptions & { readonly now: DateTime.Utc },
 ): OrchestrationV2ShellSnapshot {
-  const threads = options.omitIdleSubagents
+  const withoutSubagents = options.omitIdleSubagents
     ? omitIdleSubagentShellsWith(base.threads, facts)
     : base.threads;
+  const threads = options.omitIdleWorkflowSteps
+    ? omitIdleWorkflowStepShells(withoutSubagents, facts)
+    : withoutSubagents;
   if (!options.omitOlderSettled) return { ...base, threads };
   const older = omitOlderSettledShellsWith(
     { threads, snapshotSequence: base.snapshotSequence, now: options.now },
@@ -448,20 +474,24 @@ function selectSubscriberThreads(
     const cutMs = entry.lineage.workflowStep === true ? stepBeforeMs : beforeMs;
     return cutMs !== undefined && isOlderSettledThreadShell(asListed(entry), cutMs);
   };
+  const isIdleStep = (entry: ActiveShellIndexEntry) =>
+    entry.lineage.workflowStep === true &&
+    !(entry.mayBeLive || entry.hasRemoteTasks || ancestorIds.has(entry.id));
   const ids = index.flatMap((entry) =>
     entry.lineage.relationshipToParent === "subagent"
       ? keptSubagentIds.has(entry.id)
         ? [entry.id]
         : []
-      : !options.omitOlderSettled ||
-          !isOlderSettled(entry) ||
-          entry.pinnedAt != null ||
-          isMovedThreadId(entry.id) ||
-          entry.snoozedUntil != null ||
-          entry.mayBeLive ||
-          entry.hasRemoteTasks ||
-          ancestorIds.has(entry.id) ||
-          facts.nestedSubagentAncestorIds.has(entry.id)
+      : !(options.omitIdleWorkflowSteps && isIdleStep(entry)) &&
+          (!options.omitOlderSettled ||
+            !isOlderSettled(entry) ||
+            entry.pinnedAt != null ||
+            isMovedThreadId(entry.id) ||
+            entry.snoozedUntil != null ||
+            entry.mayBeLive ||
+            entry.hasRemoteTasks ||
+            ancestorIds.has(entry.id) ||
+            facts.nestedSubagentAncestorIds.has(entry.id))
         ? [entry.id]
         : [],
   );
@@ -483,7 +513,10 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
     readonly latestSequence: Effect.Effect<number, E5>;
     readonly options: ShellSubscriberOptions;
   }) {
-    const trims = input.options.omitIdleSubagents || input.options.omitOlderSettled;
+    const trims =
+      input.options.omitIdleSubagents ||
+      input.options.omitOlderSettled ||
+      input.options.omitIdleWorkflowSteps;
     const read = yield* input.sql
       .withTransaction(
         Effect.gen(function* () {
