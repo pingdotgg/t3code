@@ -2534,11 +2534,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Git leaves the directory behind when it converts a chain to a single index.
     const chain = path.join(packDir, "multi-pack-index.d", "multi-pack-index-chain");
     if (yield* fileSystem.exists(chain)) return;
+    // A running repack names its packs ".tmp-*" and renames or deletes them when it ends. Git would
+    // index them too, then report objects the index places in them as missing.
+    const indexes = names.filter((name) => name.endsWith(".idx") && !name.startsWith(".tmp-"));
     yield* runGit(
       "GitVcsDriver.indexFetchedPacks",
       cwd,
-      ["--git-dir", gitCommonDir, "multi-pack-index", "write"],
-      { timeoutMs: Duration.toMillis(FETCHED_OBJECTS_REPACK_TIMEOUT), raisesOomScore: true },
+      ["--git-dir", gitCommonDir, "multi-pack-index", "write", "--stdin-packs"],
+      {
+        stdin: indexes.map((name) => `${name}\n`).join(""),
+        timeoutMs: Duration.toMillis(FETCHED_OBJECTS_REPACK_TIMEOUT),
+        raisesOomScore: true,
+      },
     );
   });
 
@@ -7038,15 +7045,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         runGitStdoutWithOptions(
           "GitVcsDriver.readRangeContext.diffStat",
           cwd,
-          [
-            "-c",
-            "diff.relative=false",
-            "diff",
-            "--stat",
-            "--no-color",
-            "--end-of-options",
-            diffRange,
-          ],
+          [...commitDiff, "--stat", "--no-color", "--end-of-options", diffRange],
           {
             maxOutputBytes: RANGE_DIFF_SUMMARY_MAX_OUTPUT_BYTES,
             appendTruncationMarker: true,
@@ -7056,12 +7055,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "GitVcsDriver.readRangeContext.diffPatch",
           cwd,
           [
-            "-c",
-            "diff.relative=false",
-            "diff",
+            ...commitDiff,
             "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
+            "--submodule=short",
             "--patch",
             "--minimal",
             "--end-of-options",
