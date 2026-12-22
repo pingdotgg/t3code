@@ -509,11 +509,16 @@ const CLAUDE_LAUNCH_ARG_AUTH_ENV = [
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_BASE_URL",
 ] as const;
+const CLAUDE_LAUNCH_ARG_DISCOVERY_ENV = [
+  "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
+  "CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS",
+] as const;
 
 /**
- * The API key, token, and endpoint of an inline, absolute, or `~/` --settings launch argument,
- * which chat applies. Nothing else is taken: hooks, helpers, and PATH-like env could run code or
- * change what the probe launches. A project-relative file is not machine-wide.
+ * The API key, token, endpoint, and gateway model discovery settings of an inline, absolute, or
+ * `~/` --settings launch argument, which chat applies. Nothing else is taken: hooks, helpers, and
+ * PATH-like env could run code or change what the probe launches. A project-relative file is not
+ * machine-wide.
  */
 const readClaudeLaunchArgAuthEnv = Effect.fn("readClaudeLaunchArgAuthEnv")(function* (
   claudeSettings: ClaudeSettings,
@@ -533,12 +538,18 @@ const readClaudeLaunchArgAuthEnv = Effect.fn("readClaudeLaunchArgAuthEnv")(funct
     path,
   }).pipe(Effect.orElseSucceed(() => undefined));
   const env: Partial<Record<string, unknown>> = settings?.env ?? {};
-  return Object.fromEntries(
-    CLAUDE_LAUNCH_ARG_AUTH_ENV.flatMap((name) => {
+  return Object.fromEntries([
+    ...CLAUDE_LAUNCH_ARG_AUTH_ENV.flatMap((name) => {
       const entry = env[name];
       return typeof entry === "string" ? [[name, entry]] : [];
     }),
-  );
+    ...CLAUDE_LAUNCH_ARG_DISCOVERY_ENV.flatMap((name) => {
+      const entry = env[name];
+      return typeof entry === "string" || typeof entry === "number" || typeof entry === "boolean"
+        ? [[name, String(entry)]]
+        : [];
+    }),
+  ]);
 });
 
 const encodeClaudeProbeSettingsFile = Schema.encodeEffect(
