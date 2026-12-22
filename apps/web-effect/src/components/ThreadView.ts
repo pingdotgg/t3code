@@ -257,7 +257,8 @@ import {
 } from "./thread/threadFind.ts";
 import { MinimapStripRef, minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { QueuedMessages } from "./thread/queuedMessages.ts";
+import { modelMentionLabels, QueuedMessages } from "./thread/queuedMessages.ts";
+import { markdownMentionsOf } from "../lib/markdown/mentions.ts";
 import { CodexFeedbackSubmissions, withFeedbackRows } from "./composer/codexFeedback.ts";
 import {
   PendingQueuedSends,
@@ -4437,6 +4438,13 @@ const ThreadViewBase = Html.component({
             meta,
             canOperate: model.operateGranted !== false,
             pending: queuedSends,
+            models: modelMentionLabels(
+              markdownMentionsOf(
+                Option.getOrNull(AsyncResult.value(h.queries.config)),
+                undefined,
+                "",
+              ).models,
+            ),
             workspaceMissing: missingWorkspace !== null,
             showAll: model.showAllQueued,
             editingRunId: model.editingQueuedRunId,

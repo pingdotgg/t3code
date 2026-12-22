@@ -9,7 +9,7 @@ import { Locator } from "effect/ui/testing";
 import { mSource } from "gt-i18n";
 
 import { emptyThreadMeta } from "../../domain/thread/timeline.ts";
-import { QueuedMessages } from "./queuedMessages.ts";
+import { modelMentionLabels, QueuedMessages } from "./queuedMessages.ts";
 
 const Message = UiSchema.TaggedEnum({ Pressed: {} });
 
@@ -56,7 +56,15 @@ const Queue = Html.component({
       },
       editShortcut: null,
       editBlockedReason: null,
-      pending: [{ id: "queued-1", text: "And update the docs", images: [], files: ["notes.md"] }],
+      pending: [
+        {
+          id: "queued-1",
+          text: "Ask model:codex/gpt-6 to update the docs",
+          images: [],
+          files: ["notes.md"],
+        },
+      ],
+      models: modelMentionLabels([{ instanceId: "codex", model: "gpt-6", label: "GPT 6" }]),
       on: {
         cancel: () => Message.Pressed(),
         move: () => Message.Pressed(),
@@ -89,6 +97,13 @@ it.effect("shows a queued send the server has not answered as Saving, with nothi
         Locator.inside(pendingRow, HtmlLocator.role("button", { name: "Edit queued message" })),
       )
       .toBeDisabled();
+  }),
+);
+
+it.effect("a queued message names a mentioned model by its name, as apps/web (#62024)", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(Queue, {});
+    s.expect(Locator.inside(pendingRow, Locator.text("Ask GPT 6 to update the docs"))).toExist();
   }),
 );
 
