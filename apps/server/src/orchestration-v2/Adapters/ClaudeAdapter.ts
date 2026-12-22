@@ -15370,11 +15370,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           if (toolName === "ExitPlanMode") {
             const markdown = claudeProposedPlan(nativeToolInput);
-            // A turn Claude started waits unread for its run, with any agent it started. The calls of
-            // an agent T3 knows have been read, so nothing later would show a plan held for them.
+            // Show the plan where its call shows. That call can wait for its run in a buffer, and
+            // Claude's own call in a turn it started can still be on its way there.
+            const buffered = (yield* Ref.get(wakeBuffers)).get(context.nativeThreadId)?.messages;
             const callUnread =
               (session !== undefined && session.subagent === undefined) ||
-              heldToolUseIds(context).has(nativeRequestId);
+              [...context.heldRootFrames, ...(buffered ?? [])].some((frame) =>
+                claudeToolUseBlocksFromAssistantMessage(frame).some(
+                  (toolUse) => toolUse.id === nativeRequestId,
+                ),
+              );
             if (markdown !== null && callUnread) {
               heldProposedPlansByToolUseId.set(nativeRequestId, markdown);
             } else if (markdown !== null) {
