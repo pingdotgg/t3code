@@ -103,7 +103,7 @@ NodeTest.test(
     });
     NodeAssert.equal(call.init.redirect, "error");
     NodeAssert.equal(call.init.headers.Authorization, "Bearer synthetic-gateway-key");
-    NodeAssert.ok(h.calls.every((call) => call.init.headers["X-Beacon-CLI-Version"] === "1.9.14"));
+    NodeAssert.ok(h.calls.every((call) => call.init.headers["X-Beacon-CLI-Version"] === "2.0.5"));
     NodeAssert.ok(call.init.signal instanceof AbortSignal);
     NodeAssert.ok(h.calls.every((call) => !call.url.includes("127.0.0.1")));
   },

@@ -3,9 +3,10 @@ import * as NodeCrypto from "node:crypto";
 import { parse as parseYaml } from "yaml";
 
 export const AUTH = "https://gpt.kpit.com/beacon-cli-auth/api";
-export const API = "https://kgpt-plugin.ai-apps.kpit.com/api/v1";
+// Beacon 2 backend; the 1.x host (kgpt-plugin.ai-apps.kpit.com) was retired on 2026-12-18.
+export const API = "https://cli-backend.beacon-kpit.ai/api/v1";
 const MAX_BODY = 4 * 1024 * 1024;
-const VERSION = "1.9.14";
+const VERSION = "2.0.5";
 export class BeaconError extends Error {
   constructor(message, status) {
     super(message);

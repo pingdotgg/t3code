@@ -21,7 +21,7 @@ NodeTest.test(
       store: { load: async () => credentials, save: async () => {}, remove: async () => {} },
       fetchImpl: async (url, options) => {
         NodeAssert.equal(new URL(url).pathname, "/api/v1/user-clusters");
-        if (options.headers["X-Beacon-CLI-Version"] !== "1.9.14")
+        if (options.headers["X-Beacon-CLI-Version"] !== "2.0.5")
           return new Response(null, { status: 426 });
         return new Response(
           JSON.stringify({
