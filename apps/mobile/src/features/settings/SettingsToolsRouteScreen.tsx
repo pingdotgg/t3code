@@ -684,15 +684,6 @@ function McpServerRow(props: {
         primary: true,
       });
     }
-    if (onEdit && config !== undefined) {
-      actions.push({
-        id: "edit",
-        label: gt`Edit`,
-        accessibilityLabel: gt`Edit ${{ server: server.name }}`,
-        disabled: busy || !props.canEdit,
-        onPress: () => onEdit(server.name, config),
-      });
-    }
     if (config !== undefined) {
       actions.push({
         id: "remove",
@@ -722,8 +713,18 @@ function McpServerRow(props: {
       mono
       note={copy === null ? undefined : `${m(copy.label)} · ${m(copy.detail)}`}
       locked={props.lockedReason}
+      {...(onEdit && config !== undefined && props.canEdit && !busy
+        ? {
+            press: {
+              label: gt`Edit ${{ server: server.name }}`,
+              onPress: () => onEdit(server.name, config),
+            },
+          }
+        : {})}
       trailing={
-        actions.length > 0 ? <RowActions name={server.name} actions={actions} /> : undefined
+        actions.length > 0 ? (
+          <RowActions name={server.name} actions={actions} opensOnTap={onEdit !== undefined} />
+        ) : undefined
       }
     />
   );
@@ -939,24 +940,19 @@ function ToolRow(props: {
   readonly locked?: string | undefined;
   readonly dimmed?: boolean;
   readonly trailing?: ReactNode;
+  /** Opens the row; its text takes the tap, so the switch and the actions keep theirs. */
+  readonly press?: { readonly label: string; readonly onPress: () => void };
 }) {
-  return (
-    <View className="min-h-14 gap-2 px-4 py-3">
-      <View className="flex-row items-center gap-3">
-        <Text
-          textRole="body"
-          numberOfLines={1}
-          className={`flex-1 ${props.dimmed ? "text-foreground-muted" : "text-foreground"}`}
-        >
-          {props.title}
-        </Text>
-        {props.status === undefined ? null : (
-          <Text textRole="footnote" className="text-foreground-muted">
-            {props.status}
-          </Text>
-        )}
-        {props.trailing == null ? null : <View className="-my-3 -mr-3">{props.trailing}</View>}
-      </View>
+  const className = "min-h-14 min-w-0 flex-1 gap-2 py-3 pl-4 pr-3";
+  const text = (
+    <>
+      <Text
+        textRole="body"
+        numberOfLines={1}
+        className={props.dimmed ? "text-foreground-muted" : "text-foreground"}
+      >
+        {props.title}
+      </Text>
       {props.detail === undefined ? null : (
         <Text
           textRole="footnote"
@@ -976,7 +972,32 @@ function ToolRow(props: {
           {props.locked}
         </Text>
       )}
-      {props.startup}
+    </>
+  );
+  return (
+    <View>
+      <View className="flex-row items-start pr-1">
+        {props.press ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={props.press.label}
+            accessibilityHint={[props.detail, props.note].filter(Boolean).join(", ")}
+            className={`${className} active:opacity-60`}
+            onPress={props.press.onPress}
+          >
+            {text}
+          </Pressable>
+        ) : (
+          <View className={className}>{text}</View>
+        )}
+        {props.status === undefined ? null : (
+          <Text textRole="footnote" className="py-3 pr-3 text-foreground-muted">
+            {props.status}
+          </Text>
+        )}
+        {props.trailing}
+      </View>
+      {props.startup ? <View className="px-4 pb-3">{props.startup}</View> : null}
     </View>
   );
 }
@@ -993,10 +1014,17 @@ interface ToolAction {
 }
 
 /** One button for what the row needs now, and a menu with the rest. A lone action needs no menu. */
-function RowActions(props: { readonly name: string; readonly actions: readonly ToolAction[] }) {
+function RowActions(props: {
+  readonly name: string;
+  readonly actions: readonly ToolAction[];
+  /** The tap does the row's main thing, so even a lone Remove waits in the menu. */
+  readonly opensOnTap?: boolean;
+}) {
   const gt = useGT();
   const buttons =
-    props.actions.length === 1 ? props.actions : props.actions.filter((action) => action.primary);
+    props.actions.length === 1 && !props.opensOnTap
+      ? props.actions
+      : props.actions.filter((action) => action.primary);
   const rest = props.actions.filter((action) => !buttons.includes(action));
   return (
     <View className="flex-row items-center">

@@ -691,14 +691,6 @@ function McpServerRow(props: {
         primary: true,
       });
     }
-    if (onEdit && config !== undefined) {
-      actions.push({
-        id: "edit",
-        label: m(msg("Edit")),
-        disabled: busy || !props.canEdit,
-        onPress: () => onEdit(server.name, config),
-      });
-    }
     if (config !== undefined) {
       actions.push({
         id: "remove",
@@ -728,8 +720,13 @@ function McpServerRow(props: {
         copy === null ? undefined : `${m(copy.label)} · ${m(copy.detail)}`,
         props.lockedReason,
       ]}
+      {...(onEdit && config !== undefined && props.canEdit && !busy
+        ? { onPress: () => onEdit(server.name, config) }
+        : {})}
       trailing={
-        actions.length > 0 ? <RowActions name={server.name} actions={actions} /> : undefined
+        actions.length > 0 ? (
+          <RowActions name={server.name} actions={actions} opensOnTap={onEdit !== undefined} />
+        ) : undefined
       }
     />
   );
@@ -916,31 +913,28 @@ function ToolRow(props: {
   readonly status?: string | undefined;
   readonly dimmed?: boolean;
   readonly trailing?: ReactNode;
+  /** Opens the row; its text takes the tap, so the switch and the actions keep theirs. */
+  readonly onPress?: () => void;
 }) {
   const theme = useTheme();
   const notes = (props.notes ?? []).filter((note): note is string => note !== undefined);
-  return (
-    <View layout={{ gap: 4, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <Text
-          fontSize={17}
-          color={props.dimmed === true ? theme.muted : theme.foreground}
-          numberOfLines={1}
-          layout={{ flex: 1 }}
-        >
-          {props.title}
-        </Text>
-        {props.status === undefined ? null : (
-          <Text fontSize={14} color={theme.muted}>
-            {props.status}
-          </Text>
-        )}
-        {props.trailing == null ? null : (
-          <View layout={{ marginTop: -12, marginBottom: -12, marginRight: -12 }}>
-            {props.trailing}
-          </View>
-        )}
-      </View>
+  const layout = {
+    flex: 1,
+    gap: 4,
+    paddingLeft: 18,
+    paddingRight: 12,
+    paddingTop: 12,
+    paddingBottom: 12,
+  } as const;
+  const text = (
+    <>
+      <Text
+        fontSize={17}
+        color={props.dimmed === true ? theme.muted : theme.foreground}
+        numberOfLines={1}
+      >
+        {props.title}
+      </Text>
       {props.detail === undefined ? null : (
         <Text fontSize={14} color={theme.muted} numberOfLines={2}>
           {props.detail}
@@ -951,9 +945,28 @@ function ToolRow(props: {
           {notes.join("\n")}
         </Text>
       )}
-      {props.startup == null ? null : (
-        <View layout={{ marginLeft: -18, marginRight: -18 }}>{props.startup}</View>
-      )}
+    </>
+  );
+  return (
+    <View>
+      <View layout={{ flexDirection: "row", alignItems: "flex-start", paddingRight: 6 }}>
+        {props.onPress === undefined ? (
+          <View layout={layout}>{text}</View>
+        ) : (
+          <Pressable onPress={props.onPress} layout={layout}>
+            {text}
+          </Pressable>
+        )}
+        {props.status === undefined ? null : (
+          <View layout={{ paddingTop: 12, paddingRight: 12 }}>
+            <Text fontSize={14} color={theme.muted}>
+              {props.status}
+            </Text>
+          </View>
+        )}
+        {props.trailing}
+      </View>
+      {props.startup == null ? null : <View layout={{ paddingBottom: 12 }}>{props.startup}</View>}
     </View>
   );
 }
@@ -969,10 +982,17 @@ interface ToolAction {
 }
 
 /** One button for what the row needs now, and a menu with the rest. A lone action needs no menu. */
-function RowActions(props: { readonly name: string; readonly actions: readonly ToolAction[] }) {
+function RowActions(props: {
+  readonly name: string;
+  readonly actions: readonly ToolAction[];
+  /** The tap does the row's main thing, so even a lone Remove waits in the menu. */
+  readonly opensOnTap?: boolean;
+}) {
   const m = useMessages();
   const buttons =
-    props.actions.length === 1 ? props.actions : props.actions.filter((action) => action.primary);
+    props.actions.length === 1 && props.opensOnTap !== true
+      ? props.actions
+      : props.actions.filter((action) => action.primary);
   const rest = props.actions.filter((action) => !buttons.includes(action));
   return (
     <View layout={{ flexDirection: "row", alignItems: "center" }}>
