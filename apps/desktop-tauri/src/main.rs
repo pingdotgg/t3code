@@ -6,7 +6,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicUsize, Ordering},
-        mpsc, Arc, Mutex, OnceLock,
+        mpsc, Arc, OnceLock,
     },
     time::Duration,
 };
@@ -162,7 +162,91 @@ fn integrated_titlebar<M: Manager<tauri::Wry>>(
     builder.initialization_script(include_str!("titlebar.js"))
 }
 
-fn main() {
+fn open_window(
+    app: &tauri::AppHandle,
+    ready: mpsc::Receiver<Url>,
+    home: std::path::PathBuf,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let server = Arc::new(OnceLock::<Url>::new());
+    let allowed = server.clone();
+    let navigation = app.clone();
+    let popup = app.clone();
+    let next_popup = AtomicUsize::new(0);
+    // Warm the WebView without granting a loopback origin until the child announces its port.
+    let window = integrated_titlebar(WebviewWindowBuilder::new(
+        app,
+        "main",
+        WebviewUrl::External(Url::parse("about:blank")?),
+    ))
+    .title("T3 Code")
+    .initialization_script(include_str!("bridge.js"))
+    .inner_size(1280., 820.)
+    .min_inner_size(680., 480.)
+    .on_navigation(move |url| {
+        let Some(server) = allowed.get() else {
+            return url.as_str() == "about:blank";
+        };
+        if url.origin() == server.origin() {
+            return true;
+        }
+        open_external(&navigation, url);
+        false
+    })
+    .on_new_window(move |url, features| {
+        // Thread portals and external-link handoffs both start with an empty document.
+        if url.as_str() != "about:blank" {
+            open_external(&popup, &url);
+            return NewWindowResponse::Deny;
+        }
+        let label = format!("popup-{}", next_popup.fetch_add(1, Ordering::Relaxed));
+        let navigation = popup.clone();
+        let child_label = label.clone();
+        let child = integrated_titlebar(WebviewWindowBuilder::new(
+            &popup,
+            label,
+            WebviewUrl::External(url),
+        ))
+        .window_features(features)
+        .title("T3 Code")
+        .on_navigation(move |target| {
+            if target.as_str() == "about:blank" {
+                return true;
+            }
+            open_external(&navigation, target);
+            let app = navigation.clone();
+            let label = child_label.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(window) = app.get_webview_window(&label) {
+                    let _ = window.close();
+                }
+            });
+            false
+        })
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .build();
+        match child {
+            Ok(window) => NewWindowResponse::Create { window },
+            Err(_) => NewWindowResponse::Deny,
+        }
+    })
+    .build()?;
+    let _ =
+        window.eval("document.documentElement?.style.setProperty('color-scheme', 'light dark')");
+    tauri::async_runtime::spawn_blocking(move || {
+        if connect_window(&window, ready, &home, &server).is_err() {
+            let app = window.app_handle().clone();
+            if app.get_webview_window("main").is_some() {
+                window
+                    .dialog()
+                    .message("Could not start the local T3 Code server.")
+                    .show(move |_| app.exit(1));
+            }
+        }
+    });
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
@@ -182,113 +266,40 @@ fn main() {
                 .with_filter(|label| label == "main")
                 .build(),
         )
-        .setup(|app| {
-            #[cfg(debug_assertions)]
-            let (command, home) = {
-                let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .canonicalize()?;
-                let mut command = Command::new("node");
-                command.arg(root.join("apps/server/dist/bin.mjs"));
-                (command, root.join(".t3/tauri"))
-            };
-            #[cfg(not(debug_assertions))]
-            let (command, home) = (
-                Command::new(
-                    app.path()
-                        .resource_dir()?
-                        .join("runtime")
-                        .join(if cfg!(windows) { "t3.exe" } else { "t3" }),
-                ),
-                app.path().app_local_data_dir()?,
-            );
-            let (backend, ready) = start_backend(command, &home)?;
-            let server = Arc::new(OnceLock::<Url>::new());
-            let allowed = server.clone();
-            let navigation = app.handle().clone();
-            let popup = app.handle().clone();
-            let next_popup = AtomicUsize::new(0);
-            // Warm the WebView without granting a loopback origin until the child announces its port.
-            let window = integrated_titlebar(WebviewWindowBuilder::new(
-                app,
-                "main",
-                WebviewUrl::External(Url::parse("about:blank")?),
-            ))
-            .title("T3 Code")
-            .initialization_script(include_str!("bridge.js"))
-            .inner_size(1280., 820.)
-            .min_inner_size(680., 480.)
-            .on_navigation(move |url| {
-                let Some(server) = allowed.get() else {
-                    return url.as_str() == "about:blank";
-                };
-                if url.origin() == server.origin() {
-                    return true;
-                }
-                open_external(&navigation, url);
-                false
-            })
-            .on_new_window(move |url, features| {
-                // Thread portals and external-link handoffs both start with an empty document.
-                if url.as_str() != "about:blank" {
-                    open_external(&popup, &url);
-                    return NewWindowResponse::Deny;
-                }
-                let label = format!("popup-{}", next_popup.fetch_add(1, Ordering::Relaxed));
-                let navigation = popup.clone();
-                let child_label = label.clone();
-                let child = integrated_titlebar(WebviewWindowBuilder::new(
-                    &popup,
-                    label,
-                    WebviewUrl::External(url),
-                ))
-                .window_features(features)
-                .title("T3 Code")
-                .on_navigation(move |target| {
-                    if target.as_str() == "about:blank" {
-                        return true;
-                    }
-                    open_external(&navigation, target);
-                    let app = navigation.clone();
-                    let label = child_label.clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Some(window) = app.get_webview_window(&label) {
-                            let _ = window.close();
-                        }
-                    });
-                    false
-                })
-                .on_new_window(|_, _| NewWindowResponse::Deny)
-                .build();
-                match child {
-                    Ok(window) => NewWindowResponse::Create { window },
-                    Err(_) => NewWindowResponse::Deny,
-                }
-            })
-            .build()?;
-            let _ = window
-                .eval("document.documentElement?.style.setProperty('color-scheme', 'light dark')");
-            app.manage(Mutex::new(Some(backend)));
-            tauri::async_runtime::spawn_blocking(move || {
-                if connect_window(&window, ready, &home, &server).is_err() {
-                    let app = window.app_handle().clone();
-                    if app.get_webview_window("main").is_some() {
-                        window
-                            .dialog()
-                            .message("Could not start the local T3 Code server.")
-                            .show(move |_| app.exit(1));
-                    }
-                }
-            });
-            Ok(())
-        })
-        .build(tauri::generate_context!())
-        .expect("Could not start T3 Code");
-    app.run(|app, event| {
-        if matches!(event, tauri::RunEvent::Exit) {
-            app.state::<Mutex<Option<Backend>>>().lock().unwrap().take();
+        .build(tauri::generate_context!())?;
+    // The single-instance plugin must be registered before we start the local server.
+    #[cfg(debug_assertions)]
+    let (command, home) = {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()?;
+        let mut command = Command::new("node");
+        command.arg(root.join("apps/server/dist/bin.mjs"));
+        (command, root.join(".t3/tauri"))
+    };
+    #[cfg(not(debug_assertions))]
+    let (command, home) = (
+        Command::new(
+            app.path()
+                .resource_dir()?
+                .join("runtime")
+                .join(if cfg!(windows) { "t3.exe" } else { "t3" }),
+        ),
+        app.path().app_local_data_dir()?,
+    );
+    let (backend, ready) = start_backend(command, &home)?;
+    let mut launch = Some((ready, home));
+    let mut backend = Some(backend);
+    app.run(move |app, event| match event {
+        tauri::RunEvent::Ready => {
+            if let Some((ready, home)) = launch.take() {
+                open_window(app, ready, home).expect("Could not open T3 Code");
+            }
         }
+        tauri::RunEvent::Exit => drop(backend.take()),
+        _ => {}
     });
+    Ok(())
 }
 
 #[cfg(test)]
