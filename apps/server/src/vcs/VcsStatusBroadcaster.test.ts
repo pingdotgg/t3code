@@ -1540,22 +1540,21 @@ describe("VcsStatusBroadcaster", () => {
 
       yield* Effect.gen(function* () {
         const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-        yield* broadcaster.getStatus({ cwd: "/repo" });
         const clientStates: Array<VcsStatusResult> = [];
-        const subscribed = yield* Deferred.make<void>();
+        const polled = yield* Deferred.make<void>();
         const checkedOut = yield* Deferred.make<void>();
         yield* Stream.runForEach(broadcaster.streamStatus({ cwd: "/repo" }), (event) =>
           Effect.gen(function* () {
             const next = applyGitStatusStreamEvent(clientStates.at(-1) ?? null, event);
             clientStates.push(next);
-            yield* Deferred.succeed(subscribed, undefined);
+            if (next.refsRevision !== undefined) yield* Deferred.succeed(polled, undefined);
             // The refresh ends with the new branch's remote, after its local update.
             if (event._tag === "remoteUpdated" && event.remote && next.refName === "repro") {
               yield* Deferred.succeed(checkedOut, undefined);
             }
           }),
         ).pipe(Effect.forkScoped);
-        yield* Deferred.await(subscribed);
+        yield* Deferred.await(polled);
 
         // What `git switch -c repro` does to HEAD, with the test clock never advanced.
         state.currentLocalStatus = { ...baseLocalStatus, isDefaultRef: false, refName: "repro" };
@@ -1569,6 +1568,7 @@ describe("VcsStatusBroadcaster", () => {
           clientStates.filter((status) => status.refName === "repro").map((status) => status.pr),
           [null, null],
         );
+        assert.strictEqual(clientStates.at(-1)?.refsRevision, 1);
         // A checkout must not trigger a network fetch. Its two HEAD.lock events can arrive apart
         // and refresh twice.
         assert.deepStrictEqual(

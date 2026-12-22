@@ -472,6 +472,8 @@ export const make = Effect.gen(function* () {
   // Upstream details refreshLocalStatus just read, handed once to the PR lookup that
   // follows it so the same no-fetch read is not repeated. Any remote write in between drops them.
   const upstreamReads = new Map<string, GitVcsDriver.GitRemoteStatusDetails>();
+  // Belongs to the repository, so it outlives the cached remote a checkout clears.
+  const polledRefsRevisions = new Map<string, number>();
   const localRefreshResults = new Map<
     string,
     {
@@ -496,6 +498,7 @@ export const make = Effect.gen(function* () {
       // mistake an older result for a later request.
       localRefreshResults.delete(candidate);
       upstreamReads.delete(candidate);
+      polledRefsRevisions.delete(candidate);
     }
     return cache;
   };
@@ -763,6 +766,7 @@ export const make = Effect.gen(function* () {
     const poll = readPollInputs
       ? yield* workflow.readStatusPoll(cwd, branch, remoteOptions.refreshUpstream !== false)
       : null;
+    if (poll) polledRefsRevisions.set(cwd, poll.refsGeneration);
     const details = poll?.details ?? statusDetails;
     const remote = yield* workflow.remoteStatus(
       { cwd },
@@ -779,7 +783,7 @@ export const make = Effect.gen(function* () {
         ? yield* workflow.upstreamDivergence(cwd)
         : null;
     // Lets open branch pickers reload once a background fetch has moved refs.
-    const refsRevision = poll?.refsGeneration ?? previousRemote?.value?.refsRevision;
+    const refsRevision = polledRefsRevisions.get(cwd);
     const value =
       remote === null
         ? remote
