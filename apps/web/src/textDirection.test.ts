@@ -88,6 +88,16 @@ describe("markdownProseDirection", () => {
       'API\n```\nconst fence = "```";\nهذا نص عربي واضح\nهذا نص عربي واضح\n```',
       "ltr",
     ],
+    [
+      "Arabic after a quote that leaves its fence open",
+      'API\n> ```js\n> const fence = "```";\n\nهذا نص عربي واضح',
+      "rtl",
+    ],
+    [
+      "Arabic in the item after one that leaves its fence open",
+      'API\n- ```js\n  const fence = "```";\n- هذا نص عربي واضح',
+      "rtl",
+    ],
     ["Arabic inside a quoted tilde fence", "API\n> ~~~\n> هذا نص عربي واضح\n> ~~~", "ltr"],
     ["Arabic inside a list tilde fence", "API\n1. - ~~~\n     هذا نص عربي واضح\n     ~~~", "ltr"],
   ])("reads %s", (_, markdown, direction) => {

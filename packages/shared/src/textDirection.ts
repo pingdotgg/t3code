@@ -81,15 +81,21 @@ export function withTextDirectionMark(text: string): string {
     : text;
 }
 
-// A fence opens a line, after any quote and list markers, and closes on a line of its own.
-// Elsewhere tildes are prose, and backticks open inline code, as they do when their line holds more.
-const CODE_FENCE =
-  /(?<![^\n\r])[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)*(?<fence>(?<mark>[`~])\k<mark>{2,})(?!(?<=`)[^\n\r`]*`)[\s\S]*?(?:[\n\r][ \t>]*\k<fence>\k<mark>*[ \t]*(?=[\n\r]|$)|$)/
-    .source;
+// A fence opens a line, after any quote and list markers, and closes on a line of its own or where
+// its quote or list item ends. Elsewhere tildes are prose, and backticks open inline code, as they
+// do when their line holds more. A group that took no part matches empty, so a fence outside a
+// quote or item has no such end.
+const FENCE_OPEN = String.raw`(?<![^\n\r])(?:(?<outer>[ \t>]*)(?:[-*+]|\d{1,9}[.)])(?<gap>[ \t])[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)*|[ \t]*(?:(?<quote>>)[ \t>]*)?)(?<fence>(?<mark>[\x60~])\k<mark>{2,})(?!(?<=\x60)[^\n\r\x60]*\x60)`;
+const FENCE_CLOSE = String.raw`[\n\r][ \t>]*\k<fence>\k<mark>*[ \t]*(?=[\n\r]|$)`;
+const CONTAINER_END = String.raw`(?=(?:\n|\r(?!\n))(?:(?![ \t]*\k<quote>)|(?!\k<outer>(?:\k<gap>|\t)|[ \t>]*(?:[\n\r]|$))))`;
+const CODE_FENCE = String.raw`${FENCE_OPEN}[\s\S]*?(?:${FENCE_CLOSE}|${CONTAINER_END}|$)`;
 const MARKDOWN_CODE_OR_URL = new RegExp(
   `${CODE_FENCE}|${/(?<run>`{3,})[\s\S]*?(?:\k<run>|$)|(?<span>`{1,2})(?!`)[\s\S]*?(?<!`)\k<span>(?!`)|<https?:\/\/[^\s<>]+>|https?:\/\/\S+/.source}`,
   "gi",
 );
+
+// A first word that is plainly prose, before anything that could open code or a URL.
+const OPENS_WITH_PROSE = /^[^`~<:\p{L}]*\p{L}[^`~<:\s]*\s/u;
 
 function markdownProse(markdown: string): string {
   return markdown.replace(MARKDOWN_CODE_OR_URL, " ");
@@ -103,6 +109,8 @@ export function markdownProseDirection(
   markdown: string,
   options?: { readonly flatten?: boolean },
 ): TextDirection | undefined {
+  // Fields call this on every edit; without a right-to-left letter the code need not be found.
+  if (!RTL_LETTER.test(markdown) && OPENS_WITH_PROSE.test(markdown)) return "ltr";
   const prose = markdownProse(markdown);
   return textDirection(options?.flatten ? prose.replace(/\s+/g, " ") : prose);
 }
