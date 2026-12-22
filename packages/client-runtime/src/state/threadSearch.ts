@@ -500,6 +500,11 @@ export interface SettledThreadSearch {
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
 }
 
+const unwrapFoldedQuery = (folded: string): string =>
+  folded.length > 2 && folded.startsWith('"') && folded.endsWith('"')
+    ? folded.slice(1, -1)
+    : folded;
+
 /**
  * What a search box shows for `query`: its own results once they arrive
  * (`ready`), else the previous results if `query` refines or widens their
@@ -512,8 +517,8 @@ export function visibleThreadSearch(
   previous: SettledThreadSearch | null,
 ): SettledThreadSearch {
   if (ready !== null) return ready;
-  const current = foldSearchQuery(query);
-  const before = foldSearchQuery(previous?.query ?? "");
+  const current = unwrapFoldedQuery(foldSearchQuery(query));
+  const before = unwrapFoldedQuery(foldSearchQuery(previous?.query ?? ""));
   return previous !== null &&
     current.length > 0 &&
     before.length > 0 &&
