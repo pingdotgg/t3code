@@ -80,12 +80,29 @@ export function createThreadGroupTitleAtoms<GenerateError, SetGroupError>(input:
     return previous && arrayElementsEqual(previous, next) ? previous : next;
   }).pipe(Atom.withLabel("thread-group-titles:environments"));
 
+  // One pass over the threads serves every heading.
+  const nameableGroupIdsAtom = Atom.make((get): ReadonlySet<string> => {
+    const namingIds = get(namingEnvironmentIdsAtom);
+    const groupIds = new Set<string>();
+    if (namingIds.length === 0) return groupIds;
+    for (const thread of get(input.threadShellsAtom)) {
+      if (thread.group && thread.archivedAt === null && namingIds.includes(thread.environmentId)) {
+        groupIds.add(thread.group.id);
+      }
+    }
+    return groupIds;
+  }).pipe(Atom.withLabel("thread-group-titles:nameable"));
+
   const runningGroupIdsAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
     Atom.keepAlive,
     Atom.withLabel("thread-group-titles:running"),
   );
   const regeneratingAtom = Atom.family((groupId: string) =>
     Atom.make((get) => get(runningGroupIdsAtom).has(groupId)),
+  );
+
+  const canRegenerateAtom = Atom.family((groupId: string) =>
+    Atom.make((get) => get(nameableGroupIdsAtom).has(groupId) && !get(regeneratingAtom(groupId))),
   );
 
   const regenerate = Effect.fnUntraced(function* (
@@ -154,8 +171,8 @@ export function createThreadGroupTitleAtoms<GenerateError, SetGroupError>(input:
   };
 
   return {
-    /** Connected environments whose server can name a group. */
-    namingEnvironmentIdsAtom,
+    /** Whether any member, in any section or hidden by a filter, is on a server that can name the group. */
+    canRegenerateAtom,
     /** Whether the group's name is being generated. */
     regeneratingAtom,
     regenerateGroupTitle,

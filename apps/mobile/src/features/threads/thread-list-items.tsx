@@ -820,11 +820,8 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   const snoozed = heading.section === "snoozed";
   const pinned = heading.section === "pinned";
   const regenerating = useAtomValue(threadGroupTitles.regeneratingAtom(heading.group.id));
-  const namingEnvironmentIds = useAtomValue(threadGroupTitles.namingEnvironmentIdsAtom);
-  const canRegenerateTitle =
-    props.canEdit &&
-    !regenerating &&
-    heading.environmentIds.some((id) => namingEnvironmentIds.includes(id));
+  const canRegenerate = useAtomValue(threadGroupTitles.canRegenerateAtom(heading.group.id));
+  const canRegenerateTitle = props.canEdit && canRegenerate;
   const menuActions: MenuAction[] = [
     ...(threadGroupPinnable(heading.section)
       ? [

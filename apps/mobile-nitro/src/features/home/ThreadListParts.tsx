@@ -168,11 +168,8 @@ export function ThreadGroupHeader(props: {
   // Resolved when the long-press menu opens, so the presets' times are current there.
   const shownSnoozePresets = useRef<ReturnType<typeof resolveThreadListSnoozePresets>>([]);
   const regenerating = useAtomValue(threadGroupTitles.regeneratingAtom(heading.group.id));
-  const namingEnvironmentIds = useAtomValue(threadGroupTitles.namingEnvironmentIdsAtom);
-  const canRegenerateTitle =
-    props.canEdit &&
-    !regenerating &&
-    heading.environmentIds.some((id) => namingEnvironmentIds.includes(id));
+  const canRegenerate = useAtomValue(threadGroupTitles.canRegenerateAtom(heading.group.id));
+  const canRegenerateTitle = props.canEdit && canRegenerate;
   const leadingEntries: ReadonlyArray<MenuEntry> = [
     ...(threadGroupPinnable(heading.section)
       ? [

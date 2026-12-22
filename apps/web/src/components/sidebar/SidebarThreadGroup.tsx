@@ -325,11 +325,8 @@ export function SidebarThreadGroup(props: {
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
     : null;
   const regenerating = useAtomValue(threadGroupTitles.regeneratingAtom(group.id));
-  const namingEnvironmentIds = useAtomValue(threadGroupTitles.namingEnvironmentIdsAtom);
-  const canRegenerateTitle =
-    props.canEdit &&
-    !regenerating &&
-    members.some((member) => namingEnvironmentIds.includes(member.environmentId));
+  const canRegenerate = useAtomValue(threadGroupTitles.canRegenerateAtom(group.id));
+  const canRegenerateTitle = props.canEdit && canRegenerate;
   const pullRequestCount = threadGroupPullRequestCount(members);
   const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
   const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
