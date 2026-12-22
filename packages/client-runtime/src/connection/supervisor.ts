@@ -396,6 +396,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           ]),
           cooledDownRouteIds: undefined,
           prioritizedRouteId: preferred.value,
+          keepHeadStart: true,
         };
       }
     }
@@ -418,10 +419,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                 ]),
           cooledDownRouteIds,
           prioritizedRouteId: startup.value,
+          keepHeadStart: false,
         };
       }
     }
-    return { entry: latest, cooledDownRouteIds, prioritizedRouteId: undefined };
+    return {
+      entry: latest,
+      cooledDownRouteIds,
+      prioritizedRouteId: undefined,
+      keepHeadStart: false,
+    };
   });
 
   const learnRoutesFrom = Effect.fnUntraced(function* (
@@ -614,6 +621,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ...(plan.prioritizedRouteId === undefined
           ? {}
           : { prioritizedRouteId: plan.prioritizedRouteId }),
+        keepHeadStart: plan.keepHeadStart,
         silentRouteOffset: Math.max(0, attempt - 1),
       },
     );

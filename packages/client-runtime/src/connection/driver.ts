@@ -67,6 +67,10 @@ const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // wait the full probe timeout for a LAN the device has already left. A route
 // that misses it connects over relay, then upgrades with a second reconnect.
 const ROUTE_CHECK_HEAD_START_MS = 500;
+// A reachable LAN answers about as soon as a farther route does, so once a
+// farther direct route has answered, a LAN still silent gets only this long,
+// even the one used last: a better-route check moves back to it if it answers.
+const NEARBY_ROUTE_GRACE_MS = 100;
 
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
@@ -75,6 +79,11 @@ export interface ConnectionConnectOptions {
   readonly silentRouteOffset?: number;
   /** Remembered or switch-target route that keeps its own head start ahead of same-kind peers. */
   readonly prioritizedRouteId?: string;
+  /**
+   * Gives a prioritized LAN its whole head start: it just answered a better-route check, and losing
+   * to a quicker farther route would drop the session again on every later check.
+   */
+  readonly keepHeadStart?: boolean;
 }
 
 export class ConnectionDriver extends Context.Service<
@@ -166,6 +175,25 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       routeOrder === "responsive"
         ? yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS))
         : undefined;
+    const isNearby = routes.map((route) => {
+      const kind = connectionRouteKind(route);
+      return kind === "loopback" || kind === "lan";
+    });
+    const nearbyHeadStart =
+      headStart === undefined || !isNearby.includes(false)
+        ? headStart
+        : yield* Effect.raceAll(
+            checks
+              .filter((_, index) => !isNearby[index])
+              .map((check) =>
+                Fiber.join(check).pipe(Effect.filterOrFail((answer) => answer === "answered")),
+              ),
+          ).pipe(
+            Effect.andThen(Effect.sleep(NEARBY_ROUTE_GRACE_MS)),
+            Effect.catch(() => Effect.never),
+            Effect.raceFirst(Fiber.join(headStart)),
+            Effect.forkChild,
+          );
     const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
     const stillSilent: typeof silent = [];
     for (let start = 0; start < routes.length;) {
@@ -179,12 +207,16 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
           end += 1;
         }
       }
+      const patience =
+        isNearby[start] && !(isPrioritized && options?.keepHeadStart === true)
+          ? nearbyHeadStart
+          : headStart;
       if (end - start === 1) {
         const route = routes[start]!;
         const checked = Fiber.join(checks[start]!);
-        const check = yield* headStart === undefined
+        const check = yield* patience === undefined
           ? checked
-          : Effect.raceFirst(checked, Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")));
+          : Effect.raceFirst(checked, Fiber.join(patience).pipe(Effect.as<RouteCheck>("silent")));
         if (check === "silent") {
           (headStart === undefined ? stillSilent : silent).push({ route, index: start });
         } else {
@@ -209,7 +241,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
                 Effect.map((check) => ({ _tag: "Checked" as const, candidate, position, check })),
               ),
             ),
-            Fiber.join(headStart!).pipe(Effect.as({ _tag: "HeadStartExpired" as const })),
+            Fiber.join(patience!).pipe(Effect.as({ _tag: "HeadStartExpired" as const })),
           ]);
           if (raced._tag === "HeadStartExpired") {
             silent.push(...pending);
