@@ -9310,7 +9310,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           (
             SELECT json_extract(c.payload_json, '$.cwd')
             FROM orchestration_v2_projection_checkpoints c
-            WHERE c.run_id = others.run_id AND c.scope_id = s.scope_id
+            -- The unary plus keeps SQLite on the run index; a scope has every run's checkpoint.
+            WHERE c.run_id = others.run_id AND +c.scope_id = s.scope_id
           ),
           json_extract(s.payload_json, '$.cwd')
         ) AS cwd
