@@ -383,7 +383,7 @@ describe("providerMaintenanceRunner", () => {
         Ref.getAndUpdate(eligibilityReads, (reads) => reads + 1),
         Ref.get(busyFromRead),
       ]).pipe(Effect.map(([busy, read, busyFrom]) => busy || read >= busyFrom));
-      const sweep = ProviderAutoUpdate.sweep(machineBusy, new Map()).pipe(
+      const sweep = ProviderAutoUpdate.sweep(machineBusy).pipe(
         Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
       );
@@ -506,10 +506,8 @@ describe("providerMaintenanceRunner", () => {
         }),
       });
       const runner = yield* makeTestRunner(registry);
-      // A started server has nothing in memory; only its database and settings carry over.
-      const firstSweepAfterStart = Effect.suspend(() =>
-        ProviderAutoUpdate.sweep(Effect.succeed(false), new Map()),
-      ).pipe(
+      // A sweep keeps nothing in memory, so each one stands for a newly started server's first.
+      const firstSweepAfterStart = ProviderAutoUpdate.sweep(Effect.succeed(false)).pipe(
         Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
       );
