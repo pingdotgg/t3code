@@ -97,14 +97,11 @@ interface HarnessOptions {
     request: HttpClientRequest.HttpClientRequest,
   ) => HttpClientResponse.HttpClientResponse;
   readonly platform?: NodeJS.Platform;
-  readonly arch?: NodeJS.Architecture;
   readonly path?: string;
   readonly previous?: boolean;
   readonly fileSystem?: FileSystem.FileSystem;
   readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly validate?: AntigravityInstallation.AntigravityInstallationOptions["validate"];
-  readonly useDefaultValidation?: boolean;
-  readonly connectTimeout?: boolean;
   readonly manifest?: Effect.Effect<ModelManifest.ModelManifestData>;
   readonly native?: boolean;
   readonly nativeVersion?: string;
@@ -122,11 +119,10 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
   const baseDir =
     options.baseDir ?? (yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-test-" }));
   const platform = options.platform ?? hostPlatform;
-  const arch = options.arch ?? "x64";
   const archive = options.archive ?? completeArchive;
   const asset =
     options.asset === undefined ? yield* releaseAsset(archive, platform) : options.asset;
-  const managedDirectory = path.join(baseDir, "tools", "antigravity-acp", `${platform}-${arch}`);
+  const managedDirectory = path.join(baseDir, "tools", "antigravity-acp", `${platform}-x64`);
   if (options.baseDir === undefined && HostProcess.Platform.defaultValue() !== "win32") {
     const versionsDir = path.join(managedDirectory, "versions");
     yield* Effect.addFinalizer(() =>
@@ -171,21 +167,17 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
     ...(options.updateChecksEnabled === undefined
       ? {}
       : { updateChecksEnabled: options.updateChecksEnabled }),
-    ...(options.useDefaultValidation
-      ? {}
-      : {
-          validate: (executable: AntigravityInstallation.AntigravityExecutable, version: string) =>
-            Effect.sync(() => validations.push({ executable, version })).pipe(
-              Effect.andThen(options.validate?.(executable, version) ?? Effect.void),
-            ),
-        }),
+    validate: (executable, version) =>
+      Effect.sync(() => validations.push({ executable, version })).pipe(
+        Effect.andThen(options.validate?.(executable, version) ?? Effect.void),
+      ),
   }).pipe(
     options.spawner
       ? Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, options.spawner)
       : (effect) => effect,
     Effect.provideService(FileSystem.FileSystem, trackedFs),
     Effect.provideService(HostProcess.Platform, platform),
-    Effect.provideService(HostProcess.Architecture, arch),
+    Effect.provideService(HostProcess.Architecture, "x64"),
     Effect.provideService(HostProcess.Environment, { PATH: options.path ?? "" }),
     Effect.provideService(ModelManifest.ModelManifest, {
       current: options.manifest ?? Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
@@ -214,16 +206,6 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
                 new Response(JSON.stringify(options.nativeManifest?.(manifest) ?? manifest)),
               );
             });
-          }
-          if (options.connectTimeout) {
-            return Effect.fail(
-              new HttpClientError.HttpClientError({
-                reason: new HttpClientError.TransportError({
-                  request,
-                  cause: new Error("Connect Timeout Error (attempted address: dl.google.com:443)"),
-                }),
-              }),
-            );
           }
           if (options.download) return Effect.succeed(options.download(request));
           const response = HttpClientResponse.fromWeb(

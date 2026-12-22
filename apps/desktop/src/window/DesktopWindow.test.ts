@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Electron from "electron";
@@ -346,6 +347,7 @@ function layerTest(input: {
           register: () => Effect.void,
           recordMetrics: () => Effect.void,
           shutdown: Effect.void,
+          mainRendererGone: Stream.empty,
         }),
         input.platform === undefined
           ? layerDesktopEnvironment
