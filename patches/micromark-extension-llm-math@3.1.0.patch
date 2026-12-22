@@ -344,14 +344,14 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +++ b/dev/lib/math-text.js
 @@ -10,1 +10,1 @@
 -import {markdownLineEnding} from 'micromark-util-character'
-+import {markdownLineEnding, markdownLineEndingOrSpace} from 'micromark-util-character'
++import {asciiAlpha, markdownLineEnding, markdownLineEndingOrSpace} from 'micromark-util-character'
 @@ -19,3 +19,5 @@
  export function mathText(options) {
 +  const labelScans = new WeakMap()
 +  const noTail = new WeakMap()
    const options_ = options || {}
    let single = options_.singleDollarTextMath
-@@ -42,6 +44,19 @@
+@@ -42,6 +44,20 @@
      let size
      /** @type {Token} */
      let token
@@ -368,10 +368,11 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +    let labelEnd = false
 +    let depth = 0
 +    let closesOuter = false
++    let command = false
  
      return start
  
-@@ -89,6 +104,16 @@
+@@ -89,6 +105,16 @@
        }
  
        effects.exit('mathTextSequence')
@@ -388,7 +389,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        return between(code)
      }
  
-@@ -103,13 +128,14 @@
+@@ -103,13 +129,14 @@
       * @type {State}
       */
      function between(code) {
@@ -404,7 +405,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
          return sequenceClose(code)
        }
  
-@@ -144,6 +170,37 @@
+@@ -144,6 +171,38 @@
       * @type {State}
       */
      function data(code) {
@@ -436,13 +437,14 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +          else if (code === codes.rightParenthesis) closesOuter = true
 +        }
 +      }
++      if (slashes % 2 === 1 && asciiAlpha(code)) command = true
 +      beforeData = previousData
 +      previousData = code
 +      slashes = code === codes.backslash ? slashes + 1 : 0
        if (
          code === codes.eof ||
          code === codes.space ||
-@@ -161,3 +218,72 @@
+@@ -161,3 +220,72 @@
 +    function finish(code) {
 +      effects.exit('mathTextSequence')
 +      effects.exit('mathText')
@@ -515,7 +517,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
      /**
       * In closing sequence.
       *
-@@ -179,9 +305,33 @@
+@@ -179,9 +307,34 @@
  
        // Done!
        if (size === sizeOpen) {
@@ -541,8 +543,9 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +        if (openWhitespace === closeWhitespace) {
 +          if (destination) return nok(code)
 +          // `($M) | Q4 ($M)` holds two units, not math: the text between them
-+          // closes a parenthesis from before it and leaves another open.
-+          if (closesOuter && depth) return nok(code)
++          // closes a parenthesis from before it and leaves another open. A TeX
++          // command makes it math, as in $]0,1) \cup (1,2[$.
++          if (closesOuter && depth && !command) return nok(code)
 +          // A price before [routes/$id](...) must not consume the label.
 +          if (brackets && !inLabel()) return effects.check({tokenize: labelTail, partial: true}, nok, finish)(code)
 +          return finish(code)
