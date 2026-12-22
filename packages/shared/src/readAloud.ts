@@ -254,16 +254,21 @@ const KEY_NAMES: Record<string, string> = {
   "⎋": "Escape",
   "⏎": "Return",
   "↵": "Return",
+  "↩": "Return",
+  "⌤": "Enter",
   "⌫": "Delete",
   "⌦": "Forward Delete",
   "⇥": "Tab",
+  "⇪": "Caps Lock",
+  "⇞": "Page Up",
+  "⇟": "Page Down",
   "↑": "Up",
   "↓": "Down",
   "←": "Left",
   "→": "Right",
 };
 // An arrow is a key only after a modifier; elsewhere, as in "a → b", the voice reads it.
-const KEYS = /[⌘⌥⇧⌃]+[↑↓←→]?|[⎋⏎↵⌫⌦⇥]/gu;
+const KEYS = /[⌘⌥⇧⌃]+[↑↓←→]?|[⎋⏎↵⌤⌫⌦⇥⇪⇞⇟]|↩(?!\uFE0F)/gu;
 const sayKeys = (keys: string) => Array.from(keys, (key) => KEY_NAMES[key]).join(" ");
 
 /** A file as it is said: its name, then the lines a chip shows after it. */
