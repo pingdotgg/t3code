@@ -722,6 +722,52 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
+  it("records Codex progress without waking the agent and reports the edited result once", () => {
+    const review = { status: "running", has_any_findings: null, has_unresolved_findings: null };
+    const state = JSON.stringify({ code_review: review, security_review: review });
+    const body = `<!-- codex-pull-request-review-summary -->
+<!-- codex-review-state:v1 ${state} -->
+<details>
+<summary><strong>Codex Review Summary</strong>: 🔄 Running</summary>`;
+    const progress: PullRequestComment = {
+      ...remark("chatgpt-codex-connector[bot]", "2026-10-02T12:05:00Z", body),
+      kind: "issue-comment",
+      path: null,
+    };
+    const first = evaluatePullRequestWatch(watch(), detail(), [progress]);
+    assert.deepEqual(first.changes, []);
+    assert.equal(first.next.wakes, 0);
+    assert.equal(first.next.remarksThrough, progress.createdAt);
+    assert.deepEqual(first.next.remarkIds, [progress.id]);
+
+    const human = {
+      ...remark("reviewer", progress.createdAt, body),
+      kind: "issue-comment" as const,
+    };
+    const failed = detail({ checks: [check("lint", "failure")] });
+    const mixed = evaluatePullRequestWatch(watch(), failed, [progress, human]);
+    assert.deepEqual(mixed.changes, [
+      { kind: "checks-failed", failed: failed.checks },
+      { kind: "remarks", remarks: [human] },
+    ]);
+    const finding = {
+      ...progress,
+      body: body.replace('"has_any_findings":null', '"has_any_findings":true'),
+    };
+    assert.deepEqual(evaluatePullRequestWatch(watch(), detail(), [finding]).changes, [
+      { kind: "remarks", remarks: [finding] },
+    ]);
+
+    const completed = {
+      ...progress,
+      editedAt: "2026-10-02T12:06:00Z",
+      body: body.replaceAll("running", "completed").replace("🔄 Running", "✅ Completed"),
+    };
+    const result = evaluatePullRequestWatch(first.next, detail(), [completed]);
+    assert.deepEqual(result.changes, [{ kind: "remarks", remarks: [completed] }]);
+    assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
+  });
+
   it("keeps other replies and outcomes actionable beside CodeRabbit review progress", () => {
     const bodies = [
       codeRabbitReply("Full review triggered.", "Actions performed"),
