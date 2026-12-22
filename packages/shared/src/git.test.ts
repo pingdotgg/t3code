@@ -308,6 +308,11 @@ describe("formatGeneratedBranchName", () => {
     ["Feature/Fix-Login", "Feature/Fix-Login"],
     ["HEAD", "head"],
     ["feature/HEAD", "feature/HEAD"],
+    ["a".repeat(250), "a".repeat(250)],
+    ["a".repeat(251), "a".repeat(64)],
+    ["é".repeat(126), "e".repeat(64)],
+    [`${"a".repeat(255)}/b`, `${"a".repeat(255)}/b`],
+    [`${"a".repeat(256)}/b`, "a".repeat(64)],
     ["  Équipe/Fix.Login  ", "Équipe/Fix.Login"],
     ["Fix Login", "fix-login"],
     ["feature/.hidden", "feature/-hidden"],
@@ -318,7 +323,7 @@ describe("formatGeneratedBranchName", () => {
     ["-bug", "bug"],
     ["foo/hello world", "foo/hello-world"],
     ["bad\u007fname", "bad-name"],
-    ["@", "@"],
+    ["@", "update"],
   ])("formats custom branch %s", (input, expected) => {
     expect(formatGeneratedBranchName(input, { mode: "custom", prefix: "", instructions: "" })).toBe(
       expected,
