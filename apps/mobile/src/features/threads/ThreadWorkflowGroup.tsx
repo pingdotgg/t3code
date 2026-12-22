@@ -348,5 +348,5 @@ function useElapsedLabel(timing: ElapsedTiming): string | null {
   if (elapsedMs === null || (!running && elapsedMs === 0)) return null;
   return running
     ? formatLiveDuration(elapsedMs, messages, locale)
-    : formatDuration(elapsedMs, messages);
+    : formatDuration(elapsedMs, messages, locale);
 }

@@ -431,10 +431,12 @@ const SUBAGENT_STATUS_LABELS: Record<OrchestrationV2ExecutionNode["status"], str
   rolled_back: msg("Cancelled"),
 };
 
+/** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
 export function formatProviderSubagentStatus(
   status: ProviderSubagentStatus | null,
   nowMs: number,
   resolve: M = mSource,
+  locale: string | undefined,
 ): string {
   if (status === null) return resolve(msg("Starting"));
   const label = resolve(SUBAGENT_STATUS_LABELS[status.status]);
@@ -450,6 +452,7 @@ export function formatProviderSubagentStatus(
   const elapsed = formatDuration(
     Math.max(1_000, Math.floor((end - start) / 1_000) * 1_000),
     resolve,
+    locale,
   );
   return live
     ? resolve(msg`${{ label }} ${{ elapsed }}`)
@@ -1155,7 +1158,7 @@ export function presentProviderGoal(
     );
   }
   if (goal.timeUsedSeconds !== undefined && goal.timeUsedSeconds >= 60) {
-    usage.push(formatDuration(goal.timeUsedSeconds * 1_000, resolve));
+    usage.push(formatDuration(goal.timeUsedSeconds * 1_000, resolve, locale));
   }
   if (goal.checks !== undefined && goal.checks > 0) {
     usage.push(

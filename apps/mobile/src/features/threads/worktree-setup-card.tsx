@@ -8,7 +8,11 @@ import {
   type WorktreeSetupStage,
 } from "@t3tools/contracts";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
-import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import {
+  formatDuration,
+  formatLiveDuration,
+  formatTimingNumber,
+} from "@t3tools/shared/orchestrationTimingCopy";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -44,7 +48,9 @@ function Elapsed({
   if (!Number.isFinite(duration)) return null;
   return (
     <Text className="text-2xs text-foreground-secondary" style={{ fontVariant: ["tabular-nums"] }}>
-      {running ? formatLiveDuration(duration, m, locale) : formatDuration(Math.max(0, duration), m)}
+      {running
+        ? formatLiveDuration(duration, m, locale)
+        : formatDuration(Math.max(0, duration), m, locale)}
     </Text>
   );
 }
@@ -366,6 +372,7 @@ function StageRow({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const label =
     stage.id === "setup-script"
       ? (scriptName ?? m(stageLabels[stage.id]))
@@ -376,7 +383,7 @@ function StageRow({
       : stage.status === "skipped"
         ? (stage.detail ?? m(statusLabels.skipped))
         : stage.id === "checkout" && stage.status === "running" && stage.percent !== null
-          ? `${stage.percent}%`
+          ? `${formatTimingNumber(stage.percent, locale)}%`
           : stage.detail;
   return (
     <View

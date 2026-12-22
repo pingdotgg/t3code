@@ -7,7 +7,7 @@ import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { MaskedView, Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -30,13 +30,14 @@ export function ProviderSubagentBar(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { status } = props;
   const live = status !== null && isOrchestrationV2WorkActive(status.status);
   const nowMs = useSecondClock(live);
-  const visibleStatus = formatProviderSubagentStatus(status, nowMs, m);
+  const visibleStatus = formatProviderSubagentStatus(status, nowMs, m, locale);
   const statusLabel = live
-    ? formatProviderSubagentStatus({ ...status, startedAt: null }, 0, m)
+    ? formatProviderSubagentStatus({ ...status, startedAt: null }, 0, m, locale)
     : visibleStatus;
 
   return (

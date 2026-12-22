@@ -74,7 +74,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -1007,6 +1007,7 @@ const RunFold = memo(function RunFold(props: {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
+  const locale = useFormattingLocale();
   const { toggleFold, openAgents } = useActions();
   const { entry } = props;
   const active = !entry.expanded && entry.agents?.active;
@@ -1033,7 +1034,7 @@ const RunFold = memo(function RunFold(props: {
   const loading = !working && entry.expanded && hasDeferredWork && error === null;
   const label = working
     ? m(
-        msg`Working for ${{ duration: formatDuration(Math.max(0, nowMs - Date.parse(workingSince)), m) }}`,
+        msg`Working for ${{ duration: formatDuration(Math.max(0, nowMs - Date.parse(workingSince)), m, locale) }}`,
       )
     : error === null
       ? entry.label

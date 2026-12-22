@@ -4,6 +4,7 @@ import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
 
 import { textDirection } from "~/textDirection";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { type TaskListPlan } from "../../session-logic";
@@ -26,6 +27,7 @@ export function ThreadDetailsTasks({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const [expanded, setExpanded] = useState(false);
   const done = plan.steps.filter((step) => step.status === "completed").length;
   const current =
@@ -129,7 +131,7 @@ export function ThreadDetailsTasks({
             </span>
             {step.durationMs !== undefined ? (
               <span className="shrink-0 text-3xs/4 text-muted-foreground/50 tabular-nums">
-                {formatDuration(step.durationMs, m)}
+                {formatDuration(step.durationMs, m, locale)}
               </span>
             ) : null}
           </li>

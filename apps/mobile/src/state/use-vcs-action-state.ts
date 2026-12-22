@@ -6,11 +6,13 @@ import {
   type VcsActionTarget,
 } from "@t3tools/client-runtime/state/vcs";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { formatTimingNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { msg, useMessages } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 
+import { useFormattingLocale } from "../i18n/formattingLocale";
 import type { MessageResolver } from "../i18n/messages";
 import { useAppForeground } from "../lib/appState";
 import { appAtomRegistry } from "./atom-registry";
@@ -112,11 +114,12 @@ function formatElapsedSeconds(
   ms: number | null,
   nowMs: number,
   resolve: MessageResolver,
+  locale: string,
 ): string | null {
   if (ms === null) return null;
   const elapsed = Math.max(0, Math.floor((nowMs - ms) / 1000));
   if (elapsed < 2) return null;
-  return resolve(msg`Running for ${{ elapsed: String(elapsed) }}s`);
+  return resolve(msg`Running for ${{ elapsed: formatTimingNumber(elapsed, locale) }}s`);
 }
 
 /** Checkout progress and the selected thread's own Git result. */
@@ -143,6 +146,7 @@ export function useGitActionProgress(
     resultKey === null ? undefined : results.get(resultKey)?.notification,
   );
   const resolve = useMessages();
+  const locale = useFormattingLocale();
   const foreground = useAppForeground();
 
   // Only a running action shows elapsed time, so only it subscribes to the second tick.
@@ -158,6 +162,7 @@ export function useGitActionProgress(
         actionState.hookStartedAtMs ?? actionState.phaseStartedAtMs,
         nowMs,
         resolve,
+        locale,
       );
     return {
       phase: "running",

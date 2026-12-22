@@ -7,6 +7,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
@@ -25,13 +26,14 @@ export function ProviderSubagentBar(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const [inspecting, setInspecting] = useState(false);
   const { status } = props;
   const live = status !== null && isOrchestrationV2WorkActive(status.status);
   const nowMs = useVisibleSecondClock(live);
-  const visibleStatus = formatProviderSubagentStatus(status, nowMs, messages);
+  const visibleStatus = formatProviderSubagentStatus(status, nowMs, messages, locale);
   const statusLabel = live
-    ? formatProviderSubagentStatus({ ...status, startedAt: null }, 0, messages)
+    ? formatProviderSubagentStatus({ ...status, startedAt: null }, 0, messages, locale)
     : visibleStatus;
   const modelDescription =
     props.effortLabel === null ? props.modelLabel : `${props.modelLabel}, ${props.effortLabel}`;

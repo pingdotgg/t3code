@@ -11,7 +11,11 @@ import {
   type WorktreeSetupSnapshot,
   type WorktreeSetupStage,
 } from "@t3tools/contracts";
-import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import {
+  formatDuration,
+  formatLiveDuration,
+  formatTimingNumber,
+} from "@t3tools/shared/orchestrationTimingCopy";
 import { T3UIKit } from "app-t3uikit";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, type Msg } from "gt-i18n";
@@ -104,7 +108,9 @@ function Elapsed({
   if (!Number.isFinite(duration)) return null;
   return (
     <Text fontSize={11} color={theme.secondary}>
-      {running ? formatLiveDuration(duration, m, locale) : formatDuration(Math.max(0, duration), m)}
+      {running
+        ? formatLiveDuration(duration, m, locale)
+        : formatDuration(Math.max(0, duration), m, locale)}
     </Text>
   );
 }
@@ -473,6 +479,7 @@ function StageRow(props: {
   const { stage, scriptName, setupEndedAt, compact = false } = props;
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const label =
     stage.id === "setup-script"
       ? (scriptName ?? m(stageLabels[stage.id]))
@@ -483,7 +490,7 @@ function StageRow(props: {
       : stage.status === "skipped"
         ? (stage.detail ?? m(statusLabels.skipped))
         : stage.id === "checkout" && stage.status === "running" && stage.percent !== null
-          ? `${stage.percent}%`
+          ? `${formatTimingNumber(stage.percent, locale)}%`
           : stage.detail;
 
   return (

@@ -68,6 +68,7 @@ import {
   thoughtPreviewDirection,
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 
@@ -121,11 +122,12 @@ export const WorkGroupSection = memo(function WorkGroupSection({
 
 function WorkingTimer({ createdAt }: { createdAt: string }) {
   const m = useMessages();
+  const locale = useFormattingLocale();
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   return (
     <span
       ref={tickTextContent(
-        () => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId, m),
+        () => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId, m, locale),
         true,
       )}
       className="tabular-nums"

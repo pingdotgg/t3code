@@ -331,6 +331,7 @@ function GitQuickActionIcon({
 
 function GitActionElapsedTime({ startedAtMs }: { startedAtMs: number }) {
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const nowMs = useNowSecond();
 
   return (
@@ -338,7 +339,7 @@ function GitActionElapsedTime({ startedAtMs }: { startedAtMs: number }) {
       aria-live="off"
       className="col-start-3 row-start-1 text-2xs font-normal tabular-nums text-muted-foreground"
     >
-      {formatGitActionElapsed(startedAtMs, nowMs, messages)}
+      {formatGitActionElapsed(startedAtMs, nowMs, messages, locale)}
     </p>
   );
 }

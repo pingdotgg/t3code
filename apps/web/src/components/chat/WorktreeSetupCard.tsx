@@ -2,7 +2,7 @@ import { T, msg, useGT, useMessages } from "gt-react";
 import { type MessageResolver } from "~/i18n/messages";
 import { type WorktreeSetupSnapshot, type WorktreeSetupStage } from "@t3tools/contracts";
 import { worktreeSetupStageLabel } from "@t3tools/client-runtime/contract-labels";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatDuration, formatTimingNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import {
   CheckIcon,
   CircleAlertIcon,
@@ -49,7 +49,7 @@ function Elapsed({
   if (!Number.isFinite(start)) return null;
   if (endedAt) {
     const elapsed = Date.parse(endedAt) - start;
-    return Number.isFinite(elapsed) ? formatDuration(Math.max(0, elapsed), m) : null;
+    return Number.isFinite(elapsed) ? formatDuration(Math.max(0, elapsed), m, locale) : null;
   }
   return live ? <span ref={tickLiveDuration(start, m, locale)} /> : null;
 }
@@ -163,6 +163,7 @@ function StageRow({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const label =
     stage.id === "setup-script" && scriptName ? scriptName : worktreeSetupStageLabel(stage.id, m);
   const running = stage.status === "running";
@@ -172,7 +173,7 @@ function StageRow({
       : stage.status === "skipped"
         ? (stage.detail ?? gt({ context: "worktree setup stage status" })`skipped`)
         : stage.id === "checkout" && running && stage.percent !== null
-          ? `${stage.percent}%`
+          ? `${formatTimingNumber(stage.percent, locale)}%`
           : stage.detail;
   return (
     <WorkLogRow

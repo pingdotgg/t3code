@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
 import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
+import { formatTimingNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import { mSource, msg, select } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
@@ -106,6 +107,7 @@ export function formatGitActionElapsed(
   startedAtMs: number | null,
   nowMs: number,
   resolve: MessageResolver = mSource,
+  locale: string | undefined,
 ): string | null {
   if (startedAtMs === null) {
     return null;
@@ -113,11 +115,11 @@ export function formatGitActionElapsed(
 
   const elapsedSeconds = Math.max(0, Math.floor((nowMs - startedAtMs) / 1_000));
   if (elapsedSeconds < 60) {
-    return resolve(msg`${{ seconds: elapsedSeconds }}s`);
+    return resolve(msg`${{ seconds: formatTimingNumber(elapsedSeconds, locale) }}s`);
   }
 
-  const minutes = Math.floor(elapsedSeconds / 60);
-  const seconds = elapsedSeconds % 60;
+  const minutes = formatTimingNumber(Math.floor(elapsedSeconds / 60), locale);
+  const seconds = formatTimingNumber(elapsedSeconds % 60, locale);
   return resolve(msg`${{ minutes }}m ${{ seconds }}s`);
 }
 

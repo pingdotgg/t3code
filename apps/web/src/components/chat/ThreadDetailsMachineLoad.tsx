@@ -9,7 +9,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT, plural, part } from "gt-react";
 import { use, useState, useSyncExternalStore } from "react";
 
-import { formatBytes } from "../../lib/formatBytes";
+import { formatBytes, formatFixed } from "../../lib/formatBytes";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { HiddenThreadContext } from "./backgroundThread";
@@ -76,13 +76,13 @@ function DiskTooltip({
         other: part`${{ count: diskCount }} disks`,
       },
     )}`;
-    summaryDetail = gt`${{ used: totalUsed }} / ${{ total: totalCapacity }} used (${{ percent: storage.combined.usedPercent }}%)`;
+    summaryDetail = gt`${{ used: totalUsed }} / ${{ total: totalCapacity }} used (${{ percent: formatFixed(storage.combined.usedPercent, 0) }}%)`;
   } else if (singleDiskMatchesGauge) {
     summaryHeadline = gt`${{ free: primaryFree }} free of ${{ total: primaryTotal }}`;
-    summaryDetail = gt`${{ percent: storage.primary.usedPercent }}% used · 1 disk · ${{ name: storage.disks[0]!.displayName }}`;
+    summaryDetail = gt`${{ percent: formatFixed(storage.primary.usedPercent, 0) }}% used · 1 disk · ${{ name: storage.disks[0]!.displayName }}`;
   } else {
     summaryHeadline = gt`${{ free: primaryFree }} free of ${{ total: primaryTotal }}`;
-    summaryDetail = gt`${{ percent: storage.primary.usedPercent }}% used`;
+    summaryDetail = gt`${{ percent: formatFixed(storage.primary.usedPercent, 0) }}% used`;
   }
 
   return (
@@ -134,7 +134,7 @@ function DiskTooltip({
                 {`${formatBytes(disk.usedBytes)} / ${formatBytes(disk.totalBytes)}`}
               </span>
               <span className="whitespace-nowrap text-end text-muted-foreground">
-                {`${disk.usedPercent}%`}
+                {`${formatFixed(disk.usedPercent, 0)}%`}
               </span>
             </div>
           ))}
@@ -198,7 +198,7 @@ export function ThreadDetailsMachineLoad({
           value={
             snapshot.cpuUtilization === null
               ? gt`Unavailable`
-              : `${percentOf(snapshot.cpuUtilization)}%`
+              : `${formatFixed(percentOf(snapshot.cpuUtilization), 0)}%`
           }
           tooltip={
             <span className="text-foreground">

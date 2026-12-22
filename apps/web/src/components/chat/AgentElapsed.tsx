@@ -4,42 +4,68 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+import { formatTimingNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import { msg, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 import { tickTextContent } from "~/lib/tickTextContent";
 
-function formatElapsedSeconds(totalSeconds: number, resolve: MessageResolver): string {
+function formatElapsedSeconds(
+  totalSeconds: number,
+  resolve: MessageResolver,
+  locale: string | undefined,
+): string {
   const seconds = Math.max(0, Math.floor(totalSeconds));
   const minutes = Math.floor(seconds / 60);
   if (minutes === 0) {
-    return resolve(msg({ context: "elapsed time, seconds" })`${{ seconds }}s`);
+    return resolve(
+      msg({
+        context: "elapsed time, seconds",
+      })`${{ seconds: formatTimingNumber(seconds, locale) }}s`,
+    );
   }
   const hours = Math.floor(minutes / 60);
   if (hours === 0) {
     return resolve(
       msg({
         context: "elapsed time, minutes and seconds",
-      })`${{ minutes }}m ${{ seconds: String(seconds % 60).padStart(2, "0") }}s`,
+      })`${{ minutes: formatTimingNumber(minutes, locale) }}m ${{ seconds: formatTimingNumber(seconds % 60, locale, { integerDigits: 2 }) }}s`,
     );
   }
   return resolve(
     msg({
       context: "elapsed time, hours and minutes",
-    })`${{ hours }}h ${{ minutes: String(minutes % 60).padStart(2, "0") }}m`,
+    })`${{ hours: formatTimingNumber(hours, locale) }}h ${{ minutes: formatTimingNumber(minutes % 60, locale, { integerDigits: 2 }) }}m`,
   );
 }
 
-function formatCompactElapsedSeconds(totalSeconds: number, resolve: MessageResolver): string {
+function formatCompactElapsedSeconds(
+  totalSeconds: number,
+  resolve: MessageResolver,
+  locale: string | undefined,
+): string {
   const seconds = Math.max(0, Math.floor(totalSeconds));
-  if (seconds < 60) return resolve(msg({ context: "elapsed time, seconds" })`${{ seconds }}s`);
+  if (seconds < 60)
+    return resolve(
+      msg({
+        context: "elapsed time, seconds",
+      })`${{ seconds: formatTimingNumber(seconds, locale) }}s`,
+    );
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return resolve(msg({ context: "elapsed time, minutes" })`${{ minutes }}m`);
+  if (minutes < 60)
+    return resolve(
+      msg({
+        context: "elapsed time, minutes",
+      })`${{ minutes: formatTimingNumber(minutes, locale) }}m`,
+    );
   if (minutes >= 600) {
     return resolve(
-      msg({ context: "elapsed time, hours" })`${{ hours: Math.floor(minutes / 60) }}h`,
+      msg({
+        context: "elapsed time, hours",
+      })`${{ hours: formatTimingNumber(Math.floor(minutes / 60), locale) }}h`,
     );
   }
-  return formatElapsedSeconds(seconds, resolve);
+  return formatElapsedSeconds(seconds, resolve, locale);
 }
 
 type Timing = Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt">;
@@ -60,6 +86,7 @@ export function BackgroundWorkStatus({ label, timing }: { label: string; timing:
 
 export function AgentElapsed({ agent, compact = false }: { agent: Timing; compact?: boolean }) {
   const m = useMessages();
+  const locale = useFormattingLocale();
   const format = compact ? formatCompactElapsedSeconds : formatElapsedSeconds;
   const live = isOrchestrationV2WorkActive(agent.status);
   const { status, startedAt, completedAt } = agent;
@@ -70,7 +97,7 @@ export function AgentElapsed({ agent, compact = false }: { agent: Timing; compac
     <span
       ref={tickTextContent((nowMs) => {
         const elapsedMs = deriveSubagentElapsedMs({ status, startedAt, completedAt }, nowMs);
-        return elapsedMs === null ? "" : format(elapsedMs / 1000, m);
+        return elapsedMs === null ? "" : format(elapsedMs / 1000, m, locale);
       }, live)}
       className="tabular-nums"
     />

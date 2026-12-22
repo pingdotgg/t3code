@@ -1,16 +1,17 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatDuration, formatTimingNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import { type M, msg } from "gt-react";
 
 export function formatWorkingTimerNow(
   startIso: string,
   environmentId: EnvironmentId,
   m: M,
+  locale: string | undefined,
 ): string {
   const startedAtMs = Date.parse(startIso);
   if (!Number.isFinite(startedAtMs)) {
-    return m(msg`${{ seconds: 0 }}s`);
+    return m(msg`${{ seconds: formatTimingNumber(0, locale) }}s`);
   }
 
   const elapsedSeconds = Math.max(
@@ -18,8 +19,8 @@ export function formatWorkingTimerNow(
     Math.floor((toServerClock(environmentId, Date.now()) - startedAtMs) / 1000),
   );
   if (elapsedSeconds < 60) {
-    return m(msg`${{ seconds: elapsedSeconds }}s`);
+    return m(msg`${{ seconds: formatTimingNumber(elapsedSeconds, locale) }}s`);
   }
 
-  return formatDuration(elapsedSeconds * 1_000, m);
+  return formatDuration(elapsedSeconds * 1_000, m, locale);
 }

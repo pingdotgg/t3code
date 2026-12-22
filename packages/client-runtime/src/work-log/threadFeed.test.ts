@@ -291,6 +291,38 @@ it("keeps the interrupted row for a compaction stopped before its provider start
   ).toContain("run_interrupt_result");
 });
 
+it("rebuilds cached fold durations when only the formatting locale changes", () => {
+  const cache = createThreadFeedCache();
+  const feed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(command(), 1),
+    projected(assistantMessage(), 2),
+  ]);
+  const latestRun = {
+    runId,
+    status: "completed" as const,
+    startedAt: "2026-06-20T00:00:00.000Z",
+    completedAt: "2026-06-20T00:00:04.200Z",
+  };
+  const foldLabel = (formattingLocale: string) =>
+    deriveThreadFeedPresentation(
+      feed,
+      latestRun,
+      new Set(),
+      undefined,
+      undefined,
+      undefined,
+      cache,
+      undefined,
+      undefined,
+      "en",
+      formattingLocale,
+    ).find((entry) => entry.type === "run-fold");
+
+  expect(foldLabel("en")).toMatchObject({ label: "Worked for 4.2s" });
+  expect(foldLabel("ar-EG")).toMatchObject({ label: "Worked for ٤٫٢s" });
+});
+
 it("folds a stopped run once a newer run has finished after it", () => {
   const nextRunId = RunId.make("run-2");
   const next = (item: OrchestrationV2TurnItem) => ({ ...item, runId: nextRunId });

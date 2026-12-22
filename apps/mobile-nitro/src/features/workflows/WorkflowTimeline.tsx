@@ -17,7 +17,7 @@ import { msg, plural, part } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -283,7 +283,7 @@ export function WorkflowTimeline(props: {
   const { node } = props;
   const { run } = node;
   const m = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const needsYou = () =>
     m(msg({ context: "workflow run status: it waits on a person" })`Needs you`);
   const asks = (beat: WorkflowBeat) =>
