@@ -166,6 +166,7 @@ function* moduleSpecifiers(hunk: string, path: string, heading: string | undefin
   let member = false;
   let keyword = "";
   let inCall = false;
+  let atBoundary = heading !== undefined;
   let clause =
     heading !== undefined && source.includes("from") && startsInBindingList(source, heading)
       ? "{"
@@ -173,7 +174,11 @@ function* moduleSpecifiers(hunk: string, path: string, heading: string | undefin
   for (const token of jsTokens(code, { jsx })) {
     if (offset > lastCandidate && !keyword) break;
     offset += token.value.length;
-    if (isTrivia(token.type)) continue;
+    if (isTrivia(token.type)) {
+      // Without a visible binding, a line break can start a separate string statement.
+      if (keyword === "leadingFrom" && /[\r\n\u2028\u2029]/.test(token.value)) keyword = "";
+      continue;
+    }
 
     const { value } = token;
     if (!inCall && value === "(" && (keyword === "require" || keyword === "import")) {
@@ -195,6 +200,8 @@ function* moduleSpecifiers(hunk: string, path: string, heading: string | undefin
     const identifier = !member && token.type === "IdentifierName";
     const from = value === "from" && (clause === "binding" || clause === "*" || clause === "type");
     keyword = identifier && (from || value === "import" || value === "require") ? value : "";
+    if (atBoundary && !from && identifier && value === "from") keyword = "leadingFrom";
+    atBoundary = heading !== undefined && value === "}";
     clause = nextModuleClause(clause, value, identifier);
     member = value === "." || value === "?.";
     inCall = false;
