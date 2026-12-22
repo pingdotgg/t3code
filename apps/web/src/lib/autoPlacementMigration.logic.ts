@@ -158,6 +158,7 @@ type ResourceSample = {
   readonly resources: HostResourcesSnapshot | null;
   readonly receivedAt?: number;
   readonly alwaysOn?: boolean | undefined;
+  readonly workingThreads?: number | undefined;
 };
 
 function hasFreshSample(sample: ResourceSample | undefined, now: number): boolean {
@@ -206,6 +207,7 @@ export function pickMigrationTarget(
         ...(sample?.receivedAt === undefined ? {} : { receivedAt: sample.receivedAt }),
         weight: loadBalancingWeight(input.weights, option.environmentId),
         alwaysOn: sample?.alwaysOn,
+        workingThreads: sample?.workingThreads,
       };
     }),
     input.now,

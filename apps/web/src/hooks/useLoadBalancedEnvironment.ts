@@ -1,15 +1,28 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { AtomRegistry } from "effect/reactivity";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
+import { shellRuntime, threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useContext } from "react";
 
 import { serverEnvironment } from "../state/server";
+import { environmentThreadShells } from "../state/threads";
 
 // Mirrors the freshness window in chooseLoadBalancedEnvironment.
 const HOST_RESOURCES_FRESH_MS = 15_000;
+
+/** A count, so a shell update that leaves it unchanged recomputes nothing downstream. */
+const workingThreadCountAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    let count = 0;
+    for (const thread of get(environmentThreadShells.environmentThreadsAtom(environmentId))) {
+      if (thread.archivedAt === null && threadRuntimeIsActive(shellRuntime(thread))) count += 1;
+    }
+    return count;
+  }).pipe(Atom.withLabel(`auto-working-thread-count:${environmentId}`)),
+);
 
 // Keyed by content: callers derive the list every render.
 const hostResourcesAtom = Atom.family((environmentIdsKey: string) =>
@@ -24,6 +37,7 @@ const hostResourcesAtom = Atom.family((environmentIdsKey: string) =>
         resources: result._tag === "Success" ? result.value : null,
         receivedAt: result._tag === "Success" ? result.timestamp : 0,
         alwaysOn: get(serverEnvironment.configValueAtom(environmentId))?.environment.alwaysOn,
+        workingThreads: get(workingThreadCountAtom(environmentId)),
         pending: result._tag === "Initial" || result.waiting,
         failed: result._tag === "Failure",
       };
@@ -57,6 +71,7 @@ export async function sampleHostForAuto(
     resources: result._tag === "Success" ? result.value : null,
     receivedAt: Date.now(),
     alwaysOn: registry.get(serverEnvironment.configValueAtom(environmentId))?.environment.alwaysOn,
+    workingThreads: registry.get(workingThreadCountAtom(environmentId)),
   };
 }
 
