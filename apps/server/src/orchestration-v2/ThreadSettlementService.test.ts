@@ -178,6 +178,27 @@ describe("resolveAutoSettlementAt", () => {
     };
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
 
+    const review = { ...link, reviewTarget: true };
+    const worktree = {
+      ...thread,
+      branch: "review/pr-42",
+      worktreePath: "/reviews/pr-42",
+      branchPullRequest: null,
+    };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...worktree, pullRequests: [review] },
+      }),
+    ).toEqual(thread.latestRunCompletedAt);
+    const open = { ...persistedLink("open", at(-60_000)), number: 43 };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...worktree, pullRequests: [review, open] },
+      }),
+    ).toBeNull();
+
     // A checked-out fork can have a different local branch name.
     const branchPullRequest = { ...link, projectId: thread.projectId };
     expect(
@@ -245,6 +266,27 @@ describe("resolveAutoSettlementAt", () => {
         ...input,
         pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-1)) },
         autoSettleAfterDays: null,
+      }),
+    ).toBeNull();
+  });
+
+  it("settles an idle thread whose link was never synced only while retention is off", () => {
+    const input = {
+      thread: shell({
+        latestUserMessageAt: at(-4 * DAY_MS),
+        pullRequests: [persistedLink(null, at(-5 * DAY_MS))],
+      }),
+      pullRequest: null,
+      nowMs: NOW_MS,
+      autoSettleAfterDays: 3,
+      autoSettleOnMerge: true,
+      autoSettleKeepPullRequests: false,
+    };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-4 * DAY_MS));
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        autoSettleKeepPullRequests: true,
       }),
     ).toBeNull();
   });
@@ -402,8 +444,45 @@ describe("isSnoozed", () => {
     };
     expect(ThreadSettlementService.isSnoozed(thread, NOW_MS)).toBe(true);
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-DAY_MS));
+    const reopened = { ...thread, settledOverride: "active" as const };
+    expect(ThreadSettlementService.resolveAutoSettlementAt({ ...input, thread: reopened })).toEqual(
+      at(-DAY_MS),
+    );
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: reopened,
+        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-3 * DAY_MS)) },
+      }),
+    ).toBeNull();
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, pullRequest: null }),
     ).toBeNull();
+  });
+});
+
+describe("worktreeUsedByOtherThread", () => {
+  it("waits for the last open thread in the worktree, not for children of a thread there", () => {
+    const settling = ThreadId.make("thread-1");
+    const sibling = (id: string, overrides: Partial<SettlementShell> = {}) =>
+      shell({ id: ThreadId.make(id), ...overrides });
+    const childOf = (parentThreadId: ThreadId) =>
+      sibling("child", {
+        lineage: { rootThreadId: parentThreadId, parentThreadId, relationshipToParent: "subagent" },
+      });
+    const used = (
+      others: ReadonlyArray<SettlementShell>,
+      archivedThreads: ReadonlyArray<SettlementShell> = [],
+    ) =>
+      ThreadSettlementService.worktreeUsedByOtherThread(settling, {
+        threads: [shell(), ...others],
+        archivedThreads,
+      });
+
+    expect(used([sibling("open")])).toBe(true);
+    expect(used([sibling("settled", { settledOverride: "settled" })])).toBe(false);
+    expect(used([childOf(settling)])).toBe(false);
+    const archivedParent = sibling("archived-parent", { archivedAt: at(-1) });
+    expect(used([childOf(archivedParent.id)], [archivedParent])).toBe(false);
   });
 });

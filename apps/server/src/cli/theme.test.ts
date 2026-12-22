@@ -11,19 +11,16 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
-import { vi } from "vite-plus/test";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
+import { resolveHostCliCommand } from "./invocation.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-
-vi.mock("node:fs", { spy: true });
 
 // Windows chmod cannot force these directory or file permission failures.
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 
 const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(cli, { version: "0.0.0" })(args).pipe(
+  runCliWith(args, { version: "0.0.0" }).pipe(
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
@@ -33,17 +30,6 @@ const runCli = (args: ReadonlyArray<string>) =>
         TestConsole.layer,
       ),
     ),
-  );
-
-const runCliIn = (cwd: string, args: ReadonlyArray<string>) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => {
-      const previous = process.cwd();
-      process.chdir(cwd);
-      return previous;
-    }),
-    () => runCli(args),
-    (previous) => Effect.sync(() => process.chdir(previous)),
   );
 
 const makeBaseDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-theme-cli-"));
@@ -86,30 +72,35 @@ describe("t3 theme", () => {
     }),
   );
 
-  it.effect.each([{ extension: "json", relativePath: null }])(
-    "publishes a .$extension theme file under its filename and sets it",
-    ({ extension, relativePath }) =>
-      Effect.gen(function* () {
-        const baseDir = makeBaseDir();
-        const themeFile = NodePath.join(baseDir, `nightfall.${extension}`);
-        NodeFS.writeFileSync(themeFile, NIGHTFALL_THEME_JSON);
+  it.effect("publishes a .json theme file under its filename and sets it", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      const themeFile = NodePath.join(baseDir, "nightfall.json");
+      NodeFS.writeFileSync(themeFile, NIGHTFALL_THEME_JSON);
 
-        yield* runCliIn(baseDir, [
-          "theme",
-          "set",
-          relativePath ?? themeFile,
-          "--base-dir",
-          baseDir,
-        ]);
+      yield* runCli(["theme", "set", themeFile, "--base-dir", baseDir]);
 
-        const published = NodePath.join(baseDir, "userdata", "themes", "nightfall.json");
-        assert.equal(NodeFS.readFileSync(published, "utf8"), NIGHTFALL_THEME_JSON);
-        assert.equal(readSettings(baseDir).defaultTheme, "nightfall");
-        const residue = NodeFS.readdirSync(NodePath.dirname(published)).filter(
-          (entry) => !entry.endsWith(".json"),
-        );
-        assert.deepEqual(residue, []);
-      }),
+      const published = NodePath.join(baseDir, "userdata", "themes", "nightfall.json");
+      assert.equal(NodeFS.readFileSync(published, "utf8"), NIGHTFALL_THEME_JSON);
+      assert.equal(readSettings(baseDir).defaultTheme, "nightfall");
+      const residue = NodeFS.readdirSync(NodePath.dirname(published)).filter(
+        (entry) => !entry.endsWith(".json"),
+      );
+      assert.deepEqual(residue, []);
+    }),
+  );
+
+  it.effect("names the clear command for the same home when no theme is given", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+
+      const failure = yield* runCli(["theme", "set", "  ", "--base-dir", baseDir]).pipe(
+        Effect.flip,
+      );
+
+      const { command } = yield* resolveHostCliCommand("theme clear", ["--base-dir", baseDir]);
+      assert.include(String(failure), `run \`${command}\` to remove the theme`);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("rejects a file that is not a theme and sets nothing", () =>
@@ -123,6 +114,34 @@ describe("t3 theme", () => {
       );
 
       assert.include(String(failure), "not a valid theme file");
+      assert.equal(NodeFS.existsSync(NodePath.join(baseDir, "userdata", "themes")), false);
+      assert.equal(NodeFS.existsSync(settingsPathFor(baseDir)), false);
+    }),
+  );
+
+  it.effect("rejects a theme whose CSS loads remote files and sets nothing", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      const themeFile = NodePath.join(baseDir, "remote-css.json");
+      NodeFS.writeFileSync(
+        themeFile,
+        `${JSON.stringify({
+          name: "Remote CSS",
+          appearance: "dark",
+          canvas: "#1a1b26",
+          accent: "#7aa2f7",
+          css: '@import url("https://example.com/theme.css");',
+        })}\n`,
+      );
+
+      const failure = yield* runCli(["theme", "set", themeFile, "--base-dir", baseDir]).pipe(
+        Effect.flip,
+      );
+
+      assert.include(
+        String(failure),
+        'Theme "remote-css" has CSS that loads files. Remove @import, image-set(), and url() that is not data: or #id.',
+      );
       assert.equal(NodeFS.existsSync(NodePath.join(baseDir, "userdata", "themes")), false);
       assert.equal(NodeFS.existsSync(settingsPathFor(baseDir)), false);
     }),

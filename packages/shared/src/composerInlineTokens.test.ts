@@ -65,6 +65,7 @@ describe("collectComposerInlineTokens", () => {
     expect(sources("请用 $review，$council ")).toEqual(["$review", "$council"]);
     expect(sources("请用（$review）和（$council） ")).toEqual(["$review", "$council"]);
     expect(sources("预算$100，$review ")).toEqual(["$review"]);
+    expect(sources("请用 €review ")).toEqual(["€review"]);
     expect(sources("请用 $review\u3000$council ")).toEqual(["$review", "$council"]);
     const formulas = composerMathRanges(
       "   （$a + b$）和（$c + d$），$x$，$y$，$（¥z）$",
@@ -303,6 +304,7 @@ describe("collectComposerInlineTokens", () => {
     ["花了$20（$x$）和$30（$y$）", ["$x$", "$y$"], []],
     ["Use $review on [a.md](a.md) and ($x$) now", ["$x$"], ["$review", "[a.md](a.md)"]],
     ["Use $review on [a.md](a.md) and *$x$* now", ["$x$"], ["$review", "[a.md](a.md)"]],
+    ["Paid $20 for [a.md](a.md) ($x$+$y$)", ["$x$", "$y$"], ["[a.md](a.md)"]],
     ["Costs $20 or **$a + b$** now", ["$a + b$"], []],
     ["Use $review and ~~$a + b$~~ now", ["$a + b$"], ["$review"]],
     ["Paid $20 ($$x$$) and ($y$)", ["$$x$$", "$y$"], []],

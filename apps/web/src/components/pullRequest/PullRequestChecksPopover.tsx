@@ -10,7 +10,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
-import { m } from "~/i18n/messages";
+
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
@@ -114,7 +114,7 @@ function ChecksBody({
                         console.error(error);
                         toastManager.add({
                           type: "error",
-                          title: m(msg("Unable to open check details")),
+                          title: resolve(msg("Unable to open check details")),
                         });
                       });
                     }}
@@ -149,6 +149,7 @@ export function PullRequestChecksPopover({
   reference,
   threadRef = null,
   variant = "icon",
+  align = "start",
   label,
   className,
   render,
@@ -159,7 +160,8 @@ export function PullRequestChecksPopover({
   environmentId?: EnvironmentId;
   reference?: PullRequestRef;
   threadRef?: ScopedThreadRef | null;
-  variant?: "icon" | "count" | "summary";
+  align?: "start" | "end";
+  variant?: "icon" | "count";
   /** Words beside the icon, for a list row that states its status instead of only showing it. */
   label?: React.ReactNode;
   className?: string;
@@ -167,17 +169,25 @@ export function PullRequestChecksPopover({
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const [side, setSide] = useState<"top" | "bottom">("bottom");
   const presentation = pullRequestChecksStatePresentation(checksState, resolve);
   const summary =
     checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
-  const variantLabel =
+  const countLabel =
     variant === "count" && checks !== undefined
       ? pullRequestChecksCountLabel(checks, resolve)
-      : variant === "summary"
-        ? summary
-        : null;
+      : null;
   return (
-    <Popover>
+    <Popover
+      onOpenChange={(open, details) => {
+        if (!open || !details.trigger) return;
+        // The initial loading row can fit below the trigger even when the expanded checks cannot.
+        const view = details.trigger.ownerDocument.defaultView;
+        if (!view) return;
+        const bounds = details.trigger.getBoundingClientRect();
+        setSide(bounds.top > view.innerHeight - bounds.bottom ? "top" : "bottom");
+      }}
+    >
       <PopoverTrigger
         nativeButton={variant !== "icon"}
         // A labelled trigger is named by its visible words, then the checks summary below.
@@ -206,7 +216,7 @@ export function PullRequestChecksPopover({
         }
         onClick={(event) => event.stopPropagation()}
       >
-        {variant === "summary" &&
+        {variant === "count" &&
         checksState === "pending" &&
         !stale &&
         checks !== undefined &&
@@ -227,14 +237,15 @@ export function PullRequestChecksPopover({
             <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
           </>
         ) : null}
-        {variantLabel !== null ? (
-          <span className="min-w-0 truncate tabular-nums">{variantLabel}</span>
+        {countLabel !== null ? (
+          <span className="min-w-0 truncate tabular-nums">{countLabel}</span>
         ) : null}
       </PopoverTrigger>
       <PopoverPopup
-        align="start"
+        align={align}
         width="md"
-        side="bottom"
+        side={side}
+        collisionAvoidance={{ align: "shift", fallbackAxisSide: "none" }}
         onClick={(event) => event.stopPropagation()}
       >
         <p className="mb-2 font-medium text-sm">{presentation.label}</p>

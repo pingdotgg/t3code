@@ -3,6 +3,11 @@ import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_MAX_OPTIONS_BYTES } from "
 
 import {
   chooseSetupSpeechModel,
+  m4aRecordingName,
+  speechRecordingFull,
+  speechWavSampleBudget,
+  type SelectableAudioModel,
+  voiceMessageDuration,
   recommendSpeechModels,
   decodeSpeechPcmRequest,
   encodeSpeechPcm16,
@@ -196,4 +201,78 @@ describe("recommendSpeechModels", () => {
       ["fast", "recommended"],
     ]);
   });
+
+  it("weighs the worst language, small waits and streaming like the catalog methodology", () => {
+    const pick = (
+      candidates: (ReturnType<typeof model> & { supportsStreaming?: boolean })[],
+      languages = ["en"],
+    ) =>
+      [...recommendSpeechModels(candidates, languages, "accelerated")].find(
+        ([, role]) => role === "recommended",
+      )?.[0];
+    expect(
+      pick(
+        [model("uneven", { en: 2, de: 18 }, 1, 1), model("even", { en: 7, de: 7 }, 1, 1)],
+        ["en", "de"],
+      ),
+    ).toBe("even");
+    expect(pick([model("slower", { en: 4 }, 3, 3), model("quicker", { en: 4.4 }, 1, 1)])).toBe(
+      "quicker",
+    );
+    expect(
+      pick([
+        model("batch", { en: 4.9 }, 1, 1),
+        { ...model("streaming", { en: 5 }, 1, 1), supportsStreaming: true },
+      ]),
+    ).toBe("streaming");
+    expect(pick([model("within", { en: 3 }, 9, 9), model("beyond", { en: 1 }, 11, 11)])).toBe(
+      "within",
+    );
+  });
+});
+
+it("keeps a voice draft playable when switching from Codex to a WAV-only agent", () => {
+  const name = (mode: string, models: SelectableAudioModel[]) =>
+    m4aRecordingName("clip.m4a", "codex", 51408, 1734300000000, { voiceM4a: mode }, models);
+  const codex = { driver: "codex", supportsAudioInput: true };
+  // An ACP registry agent that has not started yet has not reported audio support.
+  const unstartedAcp = { driver: "acpRegistry" };
+  expect(name("passthrough", [codex, unstartedAcp])).toBeNull();
+  expect(
+    name("passthrough", [codex, { driver: "antigravity" }, { driver: "claudeAgent" }]),
+  ).toMatch(/\.m4a$/);
+  const recording = name("decode", [codex, unstartedAcp]);
+  expect(voiceMessageDuration({ name: recording!, mimeType: "audio/mp4", sizeBytes: 436537 })).toBe(
+    51.408,
+  );
+});
+
+it("computes WAV sample budgets and WAV vs M4A recording limits", () => {
+  expect(speechWavSampleBudget(44)).toBe(0);
+  expect(speechWavSampleBudget(45)).toBe(0);
+  expect(speechWavSampleBudget(46)).toBe(1);
+  expect(speechWavSampleBudget(44 + 32_000 + 1)).toBe(16_000);
+
+  const tenMiB = 10 * 1024 * 1024;
+  // WAV fills 10 MiB at 32,000 bytes/s (~327.68 s); M4A at 12,000 bytes/s still has room.
+  expect(speechRecordingFull(tenMiB, 327_678)).toBe(false);
+  expect(speechRecordingFull(tenMiB, 327_680)).toBe(true);
+  expect(speechRecordingFull(tenMiB, 327_680, { bytesPerSecond: 12_000 })).toBe(false);
+  expect(speechRecordingFull(tenMiB, 830_000, { bytesPerSecond: 12_000 })).toBe(true);
+  // Live on-disk M4A size stops early when VBR exceeds the nominal bitrate.
+  expect(
+    speechRecordingFull(tenMiB, 60_000, { bytesPerSecond: 12_000, sizeBytes: tenMiB - 100_000 }),
+  ).toBe(true);
+  expect(speechRecordingFull(100 * 1024 * 1024 * 1024, 999_999_000, { bytesPerSecond: 1 })).toBe(
+    true,
+  );
+});
+
+it("marks compressed dictation separately from both PCM encodings", () => {
+  const bytes = new Uint8Array([3, 2, 1]);
+  const body = encodeSpeechPcmRequest({ m4a: bytes }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+  const metadataBytes = body.byteLength - 4 - bytes.byteLength;
+  expect(new DataView(body.buffer).getUint32(0, true)).toBe(0x4000_0000 + metadataBytes);
+  expect(body.subarray(4 + metadataBytes)).toEqual(bytes);
+  expect(() => decodeSpeechPcmRequest(body)).toThrow();
 });

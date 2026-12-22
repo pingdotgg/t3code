@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
 import JSZip from "jszip";
 import { checkZipDirectory } from "@t3tools/client-runtime/zip/directory";
@@ -271,8 +272,6 @@ function omitPhoneticRuns(xml: string, maxDepth = Infinity) {
   return kept + xml.slice(offset);
 }
 
-const cellGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function boundedWorksheet(
   xml: string,
   strings: readonly string[],
@@ -416,9 +415,7 @@ function boundedWorksheet(
       const end = cell.selfClosing ? cell.start : xml.lastIndexOf("<", parser.position - 1);
       const raw = cell.opening + xml.slice(cell.start, end) + `</${cell.name}>`;
       const shown = cell.shared ? (strings[Number(cell.value)] ?? "") : cell.text || cell.value;
-      let limit = Math.min(4096, budget.remaining);
-      if (shown.length > limit) limit = cellGraphemes.segment(shown).containing(limit)!.index;
-      const kept = shown.slice(0, limit);
+      const kept = graphemePrefix(shown, Math.min(4096, budget.remaining));
       budget.remaining -= kept.length;
       if (kept.length < shown.length) {
         truncated = true;
@@ -690,6 +687,16 @@ function resolveWordTarget(folder: string, target: string) {
   return segments.join("/");
 }
 
+function omitXmlRanges(xml: string, ranges: readonly { start: number; end: number }[]) {
+  let kept = "";
+  let offset = 0;
+  for (const { start, end } of ranges) {
+    kept += xml.slice(offset, start);
+    offset = end;
+  }
+  return kept + xml.slice(offset);
+}
+
 function wordPartTypes() {
   const defaults = new Map<string, string>();
   const overrides = new Map<string, string>();
@@ -792,8 +799,7 @@ function wordPartTypes() {
         }
       });
       parser.write(xml).close();
-      for (const range of removed.toReversed())
-        xml = xml.slice(0, range.start) + xml.slice(range.end);
+      xml = omitXmlRanges(xml, removed);
       return xml;
     },
   };
@@ -1128,8 +1134,7 @@ async function wordExpansion(
       }
     });
     parser.write(xml).close();
-    for (const range of removed.toReversed())
-      xml = xml.slice(0, range.start) + xml.slice(range.end);
+    xml = omitXmlRanges(xml, removed);
     archive.file(relPath, xml);
   }
   return { costs, truncated, omitted };
@@ -1266,8 +1271,7 @@ export async function boundedArchive(
       if (roles && [...roles].every((role) => WORD_DISABLED_PARTS.has(role))) continue;
       // Picture bullets come out, and their list levels keep the text bullets Word falls back to.
       if (roles?.has("numbering") && cost.pictures.length > 0) {
-        for (const range of cost.pictures.toReversed())
-          xml = xml.slice(0, range.start) + xml.slice(range.end);
+        xml = omitXmlRanges(xml, cost.pictures);
         cost = wordXmlCost(xml, roles);
         wordInputTruncated = true;
       }
@@ -1405,8 +1409,7 @@ export async function prepareOffice(
       }
     });
     parser.write(xml).close();
-    for (const range of removed.toReversed())
-      xml = xml.slice(0, range.start) + xml.slice(range.end);
+    xml = omitXmlRanges(xml, removed);
     result.archive.file(root, xml);
   }
   return {
