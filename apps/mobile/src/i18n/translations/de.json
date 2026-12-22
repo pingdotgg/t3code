@@ -13415,6 +13415,8 @@
   "5661986afecc9e5e": "Umlenkung · wartet darauf, gelesen zu werden",
   "270bc6ec122a3a2f": "Umlenkung wartet darauf, dass der Agent sie nach Ende des laufenden Befehls liest",
   "f79d0bbc0cdc88f6": "Umlenkung",
+  "70e007bc58648755": "Abgebrochen",
+  "c200964be0b383bb": "Gestoppt, bevor der Agent das Lesen bestätigt hat. Die Nachricht wurde möglicherweise nicht zugestellt.",
   "ad7ed8b0d622f0f2": "Hat die aktive Runde umgelenkt",
   "90005ecaf617a07c": "Zuerst eingereiht, dann zum Umlenken der aktiven Runde vorgezogen",
   "94e2249f07c5618b": "Details zur Worktree-Einrichtung",

@@ -1503,6 +1503,13 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       coverage: Schema.String,
       omittedItems: NonNegativeInt,
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
+      /**
+       * Tool items too old to fit, counted in `omittedItems` but not listed by ID: every item of
+       * the run through this ordinal is covered. A restarted run can gain later ones.
+       */
+      omittedRuns: Schema.optional(
+        Schema.Array(Schema.Struct({ runId: RunId, throughOrdinal: Schema.Number })),
+      ),
     }),
   ),
   delivery: Schema.optional(
@@ -1511,9 +1518,12 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       status: Schema.Literals(["pending", "injected", "inline"]),
       runId: Schema.optional(RunId),
       itemIds: Schema.Array(TurnItemId),
+      /** Items delivery dropped on top of `history.omittedItemIds`; older records repeat those here. */
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
     }),
   ),
+  /** Set only on stored events: `summaryText` and `history` are left out and the projection keeps its own. */
+  bodyOmitted: Schema.optional(Schema.Literal(true)),
   detailInTurnItem: Schema.optional(Schema.Literal(true)),
   createdByProviderInstanceId: Schema.NullOr(ProviderInstanceId),
   createdAt: Schema.DateTimeUtc,
@@ -2451,6 +2461,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       type: Schema.Literal("dynamic_tool"),
       toolName: Schema.NullOr(TrimmedNonEmptyString),
       viewedImagePath: Schema.optional(TrimmedNonEmptyString),
+      /** Read when the tool finished, so clients reserve the image's space before it loads. */
+      viewedImageDimensions: Schema.optional(AssetImageDimensions),
       input: Schema.Unknown,
       output: Schema.optional(Schema.Unknown),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */
