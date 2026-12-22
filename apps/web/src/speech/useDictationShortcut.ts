@@ -189,6 +189,13 @@ export function useDictationShortcut(input: ShortcutInput) {
     if (typeof window === "undefined") return;
     shortcutTargets.set(id.current, () => current.current);
 
+    let composingIn: EventTarget | null = null;
+    const onCompositionStart = (event: CompositionEvent) => {
+      composingIn = event.target;
+    };
+    const onCompositionEnd = () => {
+      composingIn = null;
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (!ownsShortcut(id.current)) return;
       if (event.isComposing || event.keyCode === 229) return;
@@ -204,8 +211,10 @@ export function useDictationShortcut(input: ShortcutInput) {
         (held !== null || (speech.state.phase !== "idle" && speech.state.phase !== "error")) &&
         !inOtherShortcutTarget(id.current, event)
       ) {
-        event.preventDefault();
         event.stopImmediatePropagation();
+        // Some browsers drop isComposing on an Escape the input method still owns.
+        if (event.target === composingIn) return;
+        event.preventDefault();
         speech.cancel();
         cancelHold();
         return;
@@ -255,10 +264,14 @@ export function useDictationShortcut(input: ShortcutInput) {
       keyup: relay,
       blur: releaseHoldOnBlur,
     });
+    window.addEventListener("compositionstart", onCompositionStart, true);
+    window.addEventListener("compositionend", onCompositionEnd, true);
     window.addEventListener("keydown", onKeyDown, true);
     return () => {
       shortcutTargets.delete(id.current);
       unsubscribe?.();
+      window.removeEventListener("compositionstart", onCompositionStart, true);
+      window.removeEventListener("compositionend", onCompositionEnd, true);
       window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [mode, subscribeKeys]);
