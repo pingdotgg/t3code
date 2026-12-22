@@ -205,7 +205,25 @@ async function install(name, version, entry) {
   }
 }
 (async () => {
-  const ios = process.platform === "darwin" && run("xcrun", ["simctl", "help"]).status === 0;
+  let ios = false;
+  let iosReason = "iOS needs macOS with Xcode and working xcrun simctl.";
+  if (process.platform === "darwin") {
+    const firstLaunch = run("xcodebuild", ["-checkFirstLaunchStatus"], { timeout: 5000 });
+    if (firstLaunch.error && firstLaunch.error.code === "ENOENT") {
+      iosReason = "iOS needs macOS with Xcode installed and selected.";
+    } else if (firstLaunch.error && firstLaunch.error.code === "ETIMEDOUT") {
+      iosReason =
+        "Checking Xcode setup (`xcodebuild -checkFirstLaunchStatus`) timed out. Open Xcode or run `sudo xcodebuild -runFirstLaunch`, then retry.";
+    } else if (firstLaunch.status !== 0) {
+      const output = ((firstLaunch.stdout || "") + "\n" + (firstLaunch.stderr || "")).toLowerCase();
+      iosReason =
+        output.includes("requires xcode") || output.includes("command line tools")
+          ? "iOS needs macOS with Xcode installed and selected."
+          : "Xcode setup is unfinished. Run `sudo xcodebuild -runFirstLaunch` (or open Xcode) to complete it, then retry.";
+    } else if (run("xcrun", ["simctl", "help"], { timeout: 5000 }).status === 0) {
+      ios = true;
+    }
+  }
   // The SSH shell setup chose ANDROID_HOME, so later commands use the SDK accepted here.
   const sdk = process.env.ANDROID_HOME;
   const executable = (relative) => {
@@ -237,7 +255,7 @@ async function install(name, version, entry) {
     {
       platform: "ios",
       available: ios,
-      ...(!ios ? { reason: "iOS needs macOS with Xcode and working xcrun simctl." } : {}),
+      ...(!ios ? { reason: iosReason } : {}),
     },
     { platform: "android", available: android, ...(!android ? { reason: androidReason } : {}) },
   ];
@@ -298,8 +316,8 @@ async function install(name, version, entry) {
     if (!ios && !android) throw Error(platforms.map((p) => p.reason).join(" "));
     fs.mkdirSync(state, { recursive: true, mode: 0o700 });
     const hubEntry = await install("expo-device-hub", hubVersion, "dist/server/cli.mjs");
-    // Only a Mac can list Apple simulators. Recording the filter replaces hubs started without it.
-    const hubPlatform = process.platform === "darwin" ? undefined : "android";
+    // Only a Mac with ready Xcode can list Apple simulators. Recording the filter replaces hubs started without it.
+    const hubPlatform = process.platform === "darwin" && ios ? undefined : "android";
     const cameraArgs = android
       ? ["front", "back"].flatMap((facing) => {
           const emulator = process.env.ANDROID_HOME
@@ -443,7 +461,11 @@ async function install(name, version, entry) {
         delete env.AGENT_DEVICE_DAEMON_BASE_URL;
         delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
         delete env.AGENT_DEVICE_CONFIG;
-        run(process.execPath, [agentEntry, "devices", "--json"], { env });
+        run(
+          process.execPath,
+          [agentEntry, "devices", ...(ios ? [] : ["--platform", "android"]), "--json"],
+          { env },
+        );
         daemon = read(daemonFile);
       }
       if (!daemon || !(await healthy(daemon.httpPort, "/health")))

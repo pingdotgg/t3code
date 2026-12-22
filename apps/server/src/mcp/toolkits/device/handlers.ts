@@ -335,7 +335,7 @@ const handlers = {
       const hostId = yield* resolveHostId(state.hosts, input.hostId);
       const target = yield* pickDevice(state, { ...input, hostId });
       // Resolve consent and agent connectivity before booting or registering a session.
-      if (!(yield* devices.agentReadinessIfSupported(target.hostId))) {
+      if (!(yield* devices.agentReadinessIfSupported(target.hostId, target.platform))) {
         return yield* new DeviceToolUnavailableError({
           reason:
             "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",

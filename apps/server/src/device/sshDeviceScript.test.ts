@@ -303,3 +303,46 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
     });
   }),
 );
+
+it.effect(
+  "marks iOS unavailable without calling simctl when xcodebuild first launch is unfinished",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) !== "darwin") return;
+      yield* Effect.promise(async () => {
+        const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-xcode-"));
+        try {
+          await executable(NodePath.join(home, "bin/npm"), "echo 10.0.0");
+          await executable(NodePath.join(home, "bin/xcodebuild"), "exit 69");
+          const simctlMarker = NodePath.join(home, "simctl-called");
+          await executable(NodePath.join(home, "bin/xcrun"), `touch "${simctlMarker}"; exit 0`);
+          const probe = NodePath.join(home, "probe.cjs");
+          await NodeFSP.writeFile(probe, remoteDeviceScript("fixture", "probe"));
+          const result = await exec(
+            "/bin/sh",
+            ["-c", `${remoteDeviceEnvironment}\n"$NODE" "$PROBE"`],
+            {
+              env: {
+                HOME: home,
+                PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
+                NODE: process.execPath,
+                PROBE: probe,
+              },
+            },
+          );
+          const ios = JSON.parse(result.stdout.trim()).platforms.find(
+            (entry: { platform: string }) => entry.platform === "ios",
+          );
+          expect(ios).toEqual({
+            platform: "ios",
+            available: false,
+            reason:
+              "Xcode setup is unfinished. Run `sudo xcodebuild -runFirstLaunch` (or open Xcode) to complete it, then retry.",
+          });
+          await expect(NodeFSP.stat(simctlMarker)).rejects.toThrow();
+        } finally {
+          await NodeFSP.rm(home, { recursive: true, force: true });
+        }
+      });
+    }),
+);

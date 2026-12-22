@@ -26,6 +26,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -100,6 +101,7 @@ interface HubProcess {
   readonly origin: string;
   readonly token: string;
   readonly startedAtMillis: number;
+  readonly iosAvailable: boolean;
   readonly emulatorExtraArgs: string | undefined;
   readonly emulatorStamp: string | undefined;
 }
@@ -110,13 +112,50 @@ interface RunningHost {
   readonly helpers: DeviceHost.DeviceHostReady["helpers"];
 }
 
+const isSpawnNotFound = (error: ProcessRunner.ProcessRunError) =>
+  error._tag === "ProcessSpawnError" &&
+  error.cause instanceof PlatformError.PlatformError &&
+  error.cause.reason._tag === "NotFound";
+
 const platformReason = Effect.fn("LocalDeviceHost.platformReason")(function* (
   platform: DevicePlatform,
-): Effect.fn.Return<string | null, never, FileSystem.FileSystem | Path.Path> {
+): Effect.fn.Return<
+  string | null,
+  never,
+  FileSystem.FileSystem | Path.Path | ProcessRunner.ProcessRunner
+> {
   const hostPlatform = yield* HostProcess.Platform;
   if (platform === "ios") {
     if (hostPlatform !== "darwin") return "iOS Simulators need macOS with Xcode.";
     if (!(yield* isCommandAvailable("xcrun"))) return "Xcode command line tools were not found.";
+    const runner = yield* ProcessRunner.ProcessRunner;
+    const environment = yield* HostProcess.Environment;
+    // Check first-launch status before any simctl/agent-device call so macOS does not spawn
+    // repeated `xcodebuild -runFirstLaunch` admin prompts in the background.
+    const firstLaunch = yield* runner
+      .run({
+        command: "xcodebuild",
+        args: ["-checkFirstLaunchStatus"],
+        env: environment,
+        timeout: Duration.seconds(5),
+        timeoutBehavior: "timedOutResult",
+      })
+      .pipe(Effect.result);
+    if (firstLaunch._tag === "Failure") {
+      return isSpawnNotFound(firstLaunch.failure)
+        ? "Xcode is required for iOS Simulators."
+        : "Could not check Xcode setup status. Open Xcode or run `sudo xcodebuild -runFirstLaunch`, then retry.";
+    }
+    if (firstLaunch.success.timedOut) {
+      return "Checking Xcode setup (`xcodebuild -checkFirstLaunchStatus`) timed out. Open Xcode or run `sudo xcodebuild -runFirstLaunch`, then retry.";
+    }
+    if (firstLaunch.success.code !== 0) {
+      const output = `${firstLaunch.success.stdout}\n${firstLaunch.success.stderr}`.toLowerCase();
+      if (output.includes("requires xcode") || output.includes("command line tools")) {
+        return "Xcode is required for iOS Simulators. Install Xcode and select it with `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`.";
+      }
+      return "Xcode setup is unfinished. Run `sudo xcodebuild -runFirstLaunch` (or open Xcode) to complete it, then retry.";
+    }
     return null;
   }
   const sdk = yield* androidSdk;
@@ -263,9 +302,9 @@ const hubEnvironment = Effect.fn("LocalDeviceHost.hubEnvironment")(function* (
   return env;
 });
 
-/** Only a Mac can list Apple simulators; elsewhere the hub's attempt surfaces as an error. */
-const hubPlatformArguments = (hostPlatform: NodeJS.Platform) =>
-  hostPlatform === "darwin" ? [] : ["--platform", "android"];
+/** Only a Mac with ready Xcode can list Apple simulators; elsewhere the hub's attempt surfaces as an error. */
+const hubPlatformArguments = (hostPlatform: NodeJS.Platform, iosAvailable: boolean) =>
+  hostPlatform === "darwin" && iosAvailable ? [] : ["--platform", "android"];
 
 export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -299,6 +338,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     const reason = yield* platformReason(platform).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
+      Effect.provideService(ProcessRunner.ProcessRunner, runner),
     );
     return reason === null ? { platform, available: true } : { platform, available: false, reason };
   });
@@ -448,6 +488,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     hubTool: DeviceToolPaths,
     nodePath: string,
     env: NodeJS.ProcessEnv,
+    iosAvailable: boolean,
   ): Effect.fn.Return<HubProcess, DeviceHost.DeviceHostError> {
     yield* reapStaleHub;
     const stamp = yield* emulatorStamp;
@@ -483,7 +524,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
               "--require-token",
               "--hide-sidebar",
               "--hide-boot-device",
-              ...hubPlatformArguments(hostPlatform),
+              ...hubPlatformArguments(hostPlatform, iosAvailable),
             ],
             {
               cwd: workingDirectory,
@@ -540,6 +581,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         token,
         startedAtMillis,
         nodePath,
+        iosAvailable,
         emulatorExtraArgs: env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS,
         emulatorStamp: stamp,
       };
@@ -595,10 +637,13 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
           Effect.gen(function* () {
             const current = yield* Ref.get(runningRef);
             if (current?.hub.child.pid !== hub.child.pid) return;
+            const iosAvailable =
+              hostPlatform === "darwin" ? (yield* platformAvailability("ios")).available : false;
             const replacement = yield* spawnHub(
               hubTool,
               hub.nodePath,
               yield* currentHubEnvironment,
+              iosAvailable,
             );
             yield* Ref.set(runningRef, { ...current, hub: replacement });
             yield* Effect.forkDetach(superviseHub(replacement, hubTool));
@@ -618,6 +663,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const startAgentDeviceDaemon = Effect.fn("LocalDeviceHost.startAgentDeviceDaemon")(function* (
     agentTool: Pick<DeviceToolPaths, "entryPath">,
     nodePath: string,
+    iosAvailable: boolean,
   ): Effect.fn.Return<
     DeviceHost.AgentDeviceEndpoint,
     | DeviceHost.DeviceHostError
@@ -668,7 +714,12 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     const runResult = yield* runner
       .run({
         command: nodePath,
-        args: [agentTool.entryPath, "devices", "--json"],
+        args: [
+          agentTool.entryPath,
+          "devices",
+          ...(iosAvailable ? [] : ["--platform", "android"]),
+          "--json",
+        ],
         env: daemonEnvironment,
         timeout: Duration.millis(DAEMON_READY_TIMEOUT_MS),
         timeoutBehavior: "timedOutResult",
@@ -685,6 +736,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       }
     }
     if (runResult._tag === "Failure") {
+      yield* stopAgentDeviceDaemon;
       return yield* new DeviceHost.DeviceHostError({
         hostId,
         step: "starting agent tools",
@@ -695,6 +747,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     // The client waits for a registration that proves the daemon's identity; without a start
     // time it never accepts the daemon, so name that instead of a bare timeout.
     if (result.timedOut && started._tag === "Some" && !started.value.processStartTime?.trim()) {
+      yield* stopAgentDeviceDaemon;
       return yield* new DeviceHost.AgentDeviceStartError({
         hostId,
         stateDir,
@@ -704,6 +757,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       });
     }
     if (result.timedOut) {
+      yield* stopAgentDeviceDaemon;
       return yield* new DeviceHost.DeviceHostTimeoutError({
         hostId,
         timeoutMs: DAEMON_READY_TIMEOUT_MS,
@@ -763,6 +817,28 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     const nodePath = yield* resolveNodeExecutable("Local device support", hostEnvironment).pipe(
       Effect.provideService(HostProcess.Platform, hostPlatform),
     );
+    const packageDir = path.dirname(path.dirname(entryPath));
+    const daemonPid =
+      hostPlatform !== "win32" && Option.isSome(recorded) && recorded.value.pid
+        ? yield* runner
+            .run({
+              command: "ps",
+              args: ["-o", "pgid=,command=", "-p", String(recorded.value.pid)],
+              timeout: Duration.seconds(5),
+              timeoutBehavior: "timedOutResult",
+            })
+            .pipe(
+              Effect.map((result) => {
+                const match = /^\s*(\d+)\s+(.*)$/s.exec(result.stdout);
+                if (!match) return undefined;
+                const [, pgid, command] = match;
+                return Number(pgid) === recorded.value.pid && command?.includes(packageDir)
+                  ? recorded.value.pid
+                  : undefined;
+              }),
+              Effect.orElseSucceed(() => undefined),
+            )
+        : undefined;
     yield* runner.run({
       command: nodePath,
       args: [
@@ -776,6 +852,13 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       timeout: Duration.seconds(10),
       timeoutBehavior: "timedOutResult",
     });
+    if (daemonPid !== undefined) {
+      yield* Effect.sync(() => {
+        try {
+          process.kill(-daemonPid, "SIGKILL");
+        } catch {}
+      });
+    }
   }).pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
@@ -786,6 +869,8 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     onPhase: (phase: "installing" | "starting", detail?: string) => Effect.Effect<void>,
   ): Effect.fn.Return<RunningHost, DeviceHost.DeviceHostError | NodeRuntimeUnavailableError> {
     const running = yield* Ref.get(runningRef);
+    const iosAvailable =
+      hostPlatform === "darwin" ? (yield* platformAvailability("ios")).available : false;
     let env: NodeJS.ProcessEnv | undefined;
     // A dead hub's record stays until a replacement is published: the agent
     // daemon outlives the hub, and close needs its endpoint if the restart fails.
@@ -793,10 +878,15 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       const alive = yield* running.hub.child.isRunning.pipe(Effect.orElseSucceed(() => false));
       if (alive) {
         const stamp = yield* emulatorStamp;
-        if (stamp === running.hub.emulatorStamp) return running;
+        if (stamp === running.hub.emulatorStamp && iosAvailable === running.hub.iosAvailable) {
+          return running;
+        }
         // An updated emulator can change the camera overrides; replace the hub only if they did.
         env = yield* currentHubEnvironment;
-        if (env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS === running.hub.emulatorExtraArgs) {
+        if (
+          iosAvailable === running.hub.iosAvailable &&
+          env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS === running.hub.emulatorExtraArgs
+        ) {
           const next = { ...running, hub: { ...running.hub, emulatorStamp: stamp } };
           yield* Ref.set(runningRef, next);
           return next;
@@ -834,7 +924,12 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       ),
     );
     yield* onPhase("starting");
-    const hub = yield* spawnHub(hubTool, nodePath, env ?? (yield* currentHubEnvironment));
+    const hub = yield* spawnHub(
+      hubTool,
+      nodePath,
+      env ?? (yield* currentHubEnvironment),
+      iosAvailable,
+    );
     const next = yield* Effect.gen(function* () {
       yield* pruneLocalDeviceTools(config.baseDir, nodePath, "hub").pipe(
         Effect.provideService(Path.Path, path),
@@ -882,6 +977,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
           const agentDevice = yield* startAgentDeviceDaemon(
             running.agentDevice,
             running.hub.nodePath,
+            running.hub.iosAvailable,
           );
           yield* Ref.set(runningRef, { ...running, agentDevice });
           return { ...toReady(running), agentDevice };
@@ -911,7 +1007,11 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
           ),
         );
         yield* onPhase("starting");
-        const agentDevice = yield* startAgentDeviceDaemon(agentTool, running.hub.nodePath);
+        const agentDevice = yield* startAgentDeviceDaemon(
+          agentTool,
+          running.hub.nodePath,
+          running.hub.iosAvailable,
+        );
         yield* pruneLocalDeviceTools(config.baseDir, running.hub.nodePath, "agent").pipe(
           Effect.provideService(Path.Path, path),
           Effect.provideService(ProcessRunner.ProcessRunner, runner),

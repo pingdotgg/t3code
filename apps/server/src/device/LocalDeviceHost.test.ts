@@ -341,6 +341,9 @@ const diagnose = (
   LocalDeviceHost.__testing.platformReason("android").pipe(
     Effect.provideService(HostProcess.Environment, environment),
     Effect.provideService(HostProcess.Platform, platform),
+    Effect.provideService(ProcessRunner.ProcessRunner, {
+      run: () => Effect.die("Android platformReason must not run processes"),
+    }),
     Effect.provideService(
       FileSystem.FileSystem,
       FileSystem.makeNoop({
@@ -477,7 +480,19 @@ it.effect("keeps local Android and iOS available without ffmpeg", () =>
         HttpClient.make(() => Effect.die(new Error("Readiness must not make network requests"))),
       ),
       Effect.provideService(ProcessRunner.ProcessRunner, {
-        run: () => Effect.die("Platform availability must not probe emulator video"),
+        run: (input) =>
+          input.command === "xcodebuild" && input.args[0] === "-checkFirstLaunchStatus"
+            ? Effect.succeed({
+                stdout: "",
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              })
+            : Effect.die("Platform availability must not probe emulator video"),
       }),
     );
     expect((yield* onTestHost(host.summary)).platforms).toEqual([
@@ -530,4 +545,39 @@ it.effect(
       yield* host.stop;
       expect(yield* fs.exists(`${baseDir}/tools`)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("marks iOS unavailable when xcodebuild -checkFirstLaunchStatus exits 69", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-first-launch-" });
+    yield* fs.makeDirectory(`${baseDir}/bin`);
+    yield* fs.writeFileString(`${baseDir}/bin/xcrun`, "#!/bin/sh\nexit 0\n");
+    yield* fs.chmod(`${baseDir}/bin/xcrun`, 0o755);
+    const reason = yield* LocalDeviceHost.__testing.platformReason("ios").pipe(
+      Effect.provideService(HostProcess.Environment, {
+        HOME: baseDir,
+        PATH: `${baseDir}/bin`,
+      }),
+      Effect.provideService(HostProcess.Platform, "darwin"),
+      Effect.provideService(ProcessRunner.ProcessRunner, {
+        run: (input) =>
+          input.command === "xcodebuild" && input.args[0] === "-checkFirstLaunchStatus"
+            ? Effect.succeed({
+                stdout: "",
+                stderr: "Agreeing to the Xcode/iOS license requires admin privileges.",
+                code: ChildProcessSpawner.ExitCode(69),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              })
+            : Effect.die("Unexpected command"),
+      }),
+    );
+    expect(reason).toBe(
+      "Xcode setup is unfinished. Run `sudo xcodebuild -runFirstLaunch` (or open Xcode) to complete it, then retry.",
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
