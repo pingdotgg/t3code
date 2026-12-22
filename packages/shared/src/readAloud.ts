@@ -30,6 +30,23 @@ const parser = unified()
   .freeze();
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
 
+// Playback, seeks, and highlights read the same reply again and again, so the last one is kept.
+// A tree can hold hundreds of bytes per character until the next reply, so long ones are not.
+const MAX_CACHED_CHARS = 100_000;
+const lastParsed = new Map<typeof parser | typeof mathParser, { markdown: string; tree: Root }>();
+
+/** The reply's tree, shared between calls: callers must not change it. */
+function parsedReply(markdown: string, used: typeof parser | typeof mathParser): Root {
+  const cached = lastParsed.get(used);
+  if (cached?.markdown === markdown) return cached.tree;
+  const tree =
+    used === mathParser ? parseMarkdownWithMath(markdown, mathParser) : parser.parse(markdown);
+  used.runSync(tree, { value: markdown });
+  remarkGithubAlerts()(tree, markdown);
+  if (markdown.length <= MAX_CACHED_CHARS) lastParsed.set(used, { markdown, tree });
+  return tree;
+}
+
 const CLOSING_GUILLEMET = /(?:[ \u00a0\u202f]*»["'”’)\]]*)?/u.source;
 const CLOSING_MARKS = /["'”’“)\]）」』]*/u.source + CLOSING_GUILLEMET;
 const SENTENCE_END = new RegExp(`[.!?؟۔।॥…:;。！？：；]${CLOSING_MARKS}$`, "u");
@@ -628,10 +645,7 @@ function speechOf(
       for (const child of node.children) block(child);
   };
   const used = speakMath && mayContainMath(markdown) ? mathParser : parser;
-  const tree =
-    used === mathParser ? parseMarkdownWithMath(markdown, mathParser) : parser.parse(markdown);
-  used.runSync(tree, { value: markdown });
-  remarkGithubAlerts()(tree, markdown);
+  const tree = parsedReply(markdown, used);
   const footnotes = markdown.includes("[^") ? visibleFootnotes(tree) : undefined;
   const definitions = markdown.includes("]:") ? linkDefinitions(tree) : undefined;
   // Text in a raw `<a>` is a link's label too, though no link node holds it.
@@ -959,11 +973,11 @@ export interface ReadAloudShownOptions {
  * The reply's spoken words, the words `shown` holds, and the shown word each spoken one matched.
  * Formulas drawn as math and symbols read as names show no words, so both are left out of the match.
  */
-function alignShown(markdown: string, shown: string, options: ReadAloudShownOptions) {
+function matchShown(markdown: string, shown: string, math: boolean) {
   // A bare path is matched as written: a renderer shows it whole or as a chip with no words, and
   // the words said for it, such as "line", would match prose that happens to hold them.
   const speech = speechOf(markdown, false, {}, false);
-  const formulas = options.math ? markdownMathRanges(markdown) : [];
+  const formulas = math ? markdownMathRanges(markdown) : [];
   const overlapsFormula = (start: number, end: number) => {
     if (formulas.length === 0 || !(start < end)) return false;
     let low = 0;
@@ -1003,6 +1017,24 @@ function alignShown(markdown: string, shown: string, options: ReadAloudShownOpti
     anchors[index] = matched[at] ?? -1;
   });
   return { spoken, shownWords, anchors };
+}
+
+let lastAlignment:
+  | { markdown: string; shown: string; math: boolean; value: ReturnType<typeof matchShown> }
+  | undefined;
+
+/** `matchShown`, keeping the last match for the next highlight, tap, or selection. */
+function alignShown(markdown: string, shown: string, { math = false }: ReadAloudShownOptions) {
+  if (
+    lastAlignment?.markdown === markdown &&
+    lastAlignment.shown === shown &&
+    lastAlignment.math === math
+  )
+    return lastAlignment.value;
+  const value = matchShown(markdown, shown, math);
+  if (markdown.length <= MAX_CACHED_CHARS && shown.length <= MAX_CACHED_CHARS)
+    lastAlignment = { markdown, shown, math, value };
+  return value;
 }
 
 /** The line of `text` around `range`: where renderers put each paragraph, item, and row. */
