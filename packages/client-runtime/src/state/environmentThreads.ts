@@ -64,7 +64,7 @@ import {
   recordProjectionArrayReplacement,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
-import { makeSavedThreadLimit } from "./savedThreadLimit.ts";
+import { makeLimitedThreadCache } from "./savedThreadLimit.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { removedEnvironmentIds } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
@@ -1973,11 +1973,11 @@ const make = Effect.gen(function* () {
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
   );
-  const cache = yield* Persistence.EnvironmentCacheStore;
+  const readers = yield* Persistence.SavedThreadReaders;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
-  // Made before `resumes`, whose release uses it, so that it closes after them.
-  const noteSavedThreadUse = yield* makeSavedThreadLimit({
+  // Made before `states`, whose readers save as they leave, so that it closes after them.
+  const cache = yield* makeLimitedThreadCache({
     held: (environmentId) =>
       SubscriptionRef.getUnsafe(registry.entries).has(environmentId)
         ? new Set(
@@ -2021,11 +2021,8 @@ const make = Effect.gen(function* () {
             if (entries === undefined || entries.get(key) !== cache) return;
             entries.delete(key);
             if (entries.size === 0) activeResumes.delete(environmentId);
-          }).pipe(
-            // A reader saves its page as it leaves.
-            Effect.andThen(noteSavedThreadUse(parseThreadKey(key), "save")),
-          ),
-      ).pipe(Effect.tap(() => noteSavedThreadUse(parseThreadKey(key), "open"))),
+          }),
+      ).pipe(Effect.tap(() => readers.hold(parseThreadKey(key)))),
     idleTimeToLive: THREAD_SNAPSHOT_IDLE_TTL_MS,
   });
   // Clear idle resume snapshots on explicit removal when no live thread sync owns them;
@@ -2060,7 +2057,10 @@ const make = Effect.gen(function* () {
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
-          makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
+          makeEnvironmentThreadState(threadId, resume).pipe(
+            Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+            Effect.map(SubscriptionRef.changes),
+          ),
         ),
         {
           onRemoved: Stream.fromEffect(
@@ -2123,7 +2123,6 @@ const make = Effect.gen(function* () {
           saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap }),
         )
         .pipe(
-          Effect.andThen(noteSavedThreadUse(ref, "save")),
           Effect.catch((error) =>
             Effect.logWarning("Could not save the thread's latest page.").pipe(
               Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),

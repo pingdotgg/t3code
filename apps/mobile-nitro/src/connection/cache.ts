@@ -437,16 +437,19 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       threadWriteOrder.removeThread(environmentId, threadId);
       return remove(paths.thread(environmentId, threadId), "remove-thread");
     }),
-    listThreadIds: Effect.fn("NitroCache.listThreadIds")((environmentId) =>
+    listThreads: Effect.fn("NitroCache.listThreads")((environmentId) =>
       Effect.tryPromise({
         try: () => t3Platform().listCacheFiles(paths.threads(environmentId)),
         catch: persistenceError("load-thread"),
       }).pipe(
-        Effect.map((names) =>
+        Effect.map((files) =>
           // A write in progress has its own file beside the page.
-          names
-            .filter((name) => name.endsWith(".json"))
-            .map((name) => ThreadId.make(decodeURIComponent(name.slice(0, -".json".length)))),
+          files
+            .filter(({ name }) => name.endsWith(".json"))
+            .map(({ name, modifiedAtMs }) => ({
+              threadId: ThreadId.make(decodeURIComponent(name.slice(0, -".json".length))),
+              savedAt: modifiedAtMs,
+            })),
         ),
       ),
     ),

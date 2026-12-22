@@ -1,9 +1,10 @@
 import { Persistence } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import * as ConnectionStorage from "./storage";
@@ -41,6 +42,33 @@ describe("IndexedDB thread cache", () => {
       expect(yield* sequenceAfter(11)).toEqual(Option.some(12));
       expect(yield* sequenceAfter(13)).toEqual(Option.some(13));
       yield* cache.clear(environmentId);
+    }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+
+  it.effect("lists save times and lets no tab claim a thread that another tab reads", () =>
+    Effect.gen(function* () {
+      const cache = yield* Persistence.EnvironmentCacheStore;
+      const readers = yield* Persistence.SavedThreadReaders;
+      const environmentId = EnvironmentId.make("thread-list");
+      const projection = makeThreadProjectionFixture();
+      const threadId = projection.thread.id;
+      yield* TestClock.setTime(1_000);
+      yield* cache.saveThread(environmentId, { snapshotSequence: 1, projection });
+      yield* TestClock.setTime(2_000);
+      yield* cache.saveThreadIfNewer(
+        environmentId,
+        { snapshotSequence: 2, projection },
+        () => true,
+      );
+      expect(yield* cache.listThreads(environmentId)).toEqual([{ threadId, savedAt: 2_000 }]);
+
+      const claim = (id: ThreadId) => Effect.scoped(readers.claim({ environmentId, threadId: id }));
+      yield* readers.hold({ environmentId, threadId });
+      expect(yield* claim(threadId)).toBe(false);
+      expect(yield* claim(ThreadId.make("unread"))).toBe(true);
+
+      yield* cache.removeThread(environmentId, threadId);
+      expect(yield* cache.listThreads(environmentId)).toEqual([]);
     }).pipe(Effect.provide(ConnectionStorage.layer)),
   );
 });

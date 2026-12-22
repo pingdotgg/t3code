@@ -348,9 +348,14 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         .clearCacheKind(environmentId, "vcs-refs")
         .pipe(Effect.mapError(mapDatabaseError("clear-vcs-refs"))),
     ),
-    listThreadIds: Effect.fn("MobileEnvironmentCache.listThreadIds")((environmentId) =>
-      database.listCacheKeys(environmentId, "thread").pipe(
-        Effect.map((keys) => keys.map((key) => ThreadId.make(key))),
+    listThreads: Effect.fn("MobileEnvironmentCache.listThreads")((environmentId) =>
+      database.listCacheEntries(environmentId, "thread").pipe(
+        Effect.map((entries) =>
+          entries.map(({ key, updatedAt }) => ({
+            threadId: ThreadId.make(key),
+            savedAt: updatedAt,
+          })),
+        ),
         Effect.mapError(mapDatabaseError("load-thread")),
       ),
     ),

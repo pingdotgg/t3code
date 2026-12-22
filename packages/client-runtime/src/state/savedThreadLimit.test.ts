@@ -1,12 +1,12 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Persistence from "../platform/persistence.ts";
-import { EnvironmentQueryStore } from "./queryPersistence.ts";
-import { makeSavedThreadLimit } from "./savedThreadLimit.ts";
+import { makeLimitedThreadCache } from "./savedThreadLimit.ts";
 
 const busy = EnvironmentId.make("busy");
 const quiet = EnvironmentId.make("quiet");
@@ -14,121 +14,123 @@ const id = (index: number) => ThreadId.make(`t${index}`);
 const range = (from: number, to: number) =>
   Array.from({ length: to - from }, (_, index) => id(from + index));
 
+/** One store, as browser tabs share it. Each `open` is the limiter of one tab. */
 function setup() {
-  const pages = new Map([busy, quiet].map((environmentId) => [environmentId, new Set<ThreadId>()]));
-  const uses = new Map<string, string>();
-  const held = new Set<ThreadId>();
-  const state = { connected: true };
-  const cache = {
+  const pages = new Map(
+    [busy, quiet].map((environmentId) => [environmentId, new Map<ThreadId, number | undefined>()]),
+  );
+  const state = { connected: true, lists: 0 };
+  const shell: Array<{ id: ThreadId; updatedAt: DateTime.Utc }> = [];
+  const reading = new Set<ThreadId>();
+  const store = {
+    loadShell: () => Effect.succeedSome({ threads: shell }),
+    saveThread: (
+      environmentId: EnvironmentId,
+      snapshot: { projection: { thread: { id: ThreadId } } },
+    ) =>
+      Effect.map(
+        Clock.currentTimeMillis,
+        (now) => void pages.get(environmentId)!.set(snapshot.projection.thread.id, now),
+      ),
     removeThread: (environmentId: EnvironmentId, threadId: ThreadId) =>
       Effect.sync(() => void pages.get(environmentId)!.delete(threadId)),
-    listThreadIds: (environmentId: EnvironmentId) =>
-      Effect.sync(() => [...pages.get(environmentId)!]),
+    listThreads: (environmentId: EnvironmentId) =>
+      Effect.sync(() => {
+        state.lists += 1;
+        return Array.from(pages.get(environmentId)!, ([threadId, savedAt]) => ({
+          threadId,
+          savedAt,
+        }));
+      }),
   } as unknown as Persistence.EnvironmentCacheStore["Service"];
-  const store = {
-    load: (environmentId: EnvironmentId, key: string) =>
-      Effect.sync(() => Option.fromUndefinedOr(uses.get(`${environmentId} ${key}`))),
-    save: (environmentId: EnvironmentId, key: string, payload: string) =>
-      Effect.sync(() => void uses.set(`${environmentId} ${key}`, payload)),
-  };
-  const make = makeSavedThreadLimit({
-    held: (environmentId) => (environmentId === busy ? held : new Set()),
-    connection: () => Effect.succeed(() => state.connected),
-  }).pipe(Effect.provideService(Persistence.EnvironmentCacheStore, cache));
-  return {
-    pages,
-    uses,
-    held,
-    state,
-    make,
-    provide: Effect.provideService(EnvironmentQueryStore, store),
-  };
+  const open = (held: ReadonlySet<ThreadId> = new Set()) =>
+    makeLimitedThreadCache({
+      held: () => held,
+      connection: () => Effect.succeed(() => state.connected),
+    }).pipe(
+      Effect.map(
+        (cache) => (environmentId: EnvironmentId, threadId: ThreadId) =>
+          cache.saveThread(environmentId, { projection: { thread: { id: threadId } } } as never),
+      ),
+      Effect.provideService(Persistence.EnvironmentCacheStore, store),
+      Effect.provideService(Persistence.SavedThreadReaders, {
+        hold: () => Effect.void,
+        claim: ({ threadId }) => Effect.sync(() => !reading.has(threadId)),
+      }),
+    );
+  return { pages, state, shell, reading, open };
 }
 
-describe("makeSavedThreadLimit", () => {
-  it.effect("keeps each machine's 200 newest, in small steps, and never an open one", () => {
-    const { pages, held, make, provide } = setup();
+describe("makeLimitedThreadCache", () => {
+  it.effect("keeps the 200 newest pages of a machine, dating old ones by their thread", () => {
+    const { pages, shell, open } = setup();
     return Effect.gen(function* () {
       yield* TestClock.setTime(1_800_000_000_000);
-      const use = yield* make;
-      for (const threadId of range(0, 50)) pages.get(quiet)!.add(threadId);
-      for (const threadId of range(0, 260)) {
-        yield* use({ environmentId: busy, threadId }, "save");
-        pages.get(busy)!.add(threadId);
-        yield* TestClock.adjust("10 millis");
+      const save = yield* open(new Set([id(3)]));
+      // Stored newest first and without a time, as before the platform kept one.
+      for (const threadId of range(0, 260).reverse()) pages.get(busy)!.set(threadId, undefined);
+      for (const [index, threadId] of range(0, 260).entries()) {
+        shell.push({ id: threadId, updatedAt: DateTime.makeUnsafe(1_700_000_000_000 + index) });
       }
-      held.add(id(3));
-      yield* TestClock.adjust("27 seconds");
-      expect(pages.get(busy)!.size).toBe(260);
-      yield* TestClock.adjust("3 seconds");
+      for (const threadId of range(0, 250)) pages.get(quiet)!.set(threadId, 1);
+      yield* save(busy, id(0));
+      yield* TestClock.adjust("12 seconds");
       const midway = pages.get(busy)!.size;
       expect(midway).toBeLessThan(260);
       expect(midway).toBeGreaterThan(200);
       yield* TestClock.adjust("1 minute");
-      expect([...pages.get(busy)!].sort()).toEqual([id(3), ...range(61, 260)].sort());
-      expect(pages.get(quiet)!.size).toBe(50);
-    }).pipe(Effect.scoped, provide);
+      expect([...pages.get(busy)!.keys()].sort()).toEqual([id(0), id(3), ...range(62, 260)].sort());
+      expect(pages.get(quiet)!.size).toBe(250);
+    }).pipe(Effect.scoped);
   });
 
-  it.effect("keeps a page that another tab opened during the pass, and that tab's record", () => {
-    const { pages, uses, make, provide } = setup();
+  it.effect("keeps the oldest page while another tab reads it", () => {
+    const { pages, reading, open } = setup();
     return Effect.gen(function* () {
-      yield* TestClock.setTime(1_800_000_000_000);
-      const use = yield* make;
-      const useInOtherTab = yield* make;
-      for (const threadId of range(1000, 1300)) pages.get(busy)!.add(threadId);
-      pages.get(busy)!.add(id(1));
-      yield* use({ environmentId: busy, threadId: id(1) }, "save");
-      yield* TestClock.adjust("32 seconds");
-      const opened = id(1090);
-      expect(pages.get(busy)!.size).toBeGreaterThan(250);
-      yield* useInOtherTab({ environmentId: busy, threadId: opened }, "open");
+      const save = yield* open();
+      for (const [index, threadId] of range(0, 230).entries())
+        pages.get(busy)!.set(threadId, index);
+      reading.add(id(0));
+      yield* TestClock.setTime(1_000);
+      yield* save(busy, id(229));
+      yield* TestClock.adjust("1 minute");
+      expect([...pages.get(busy)!.keys()].sort()).toEqual([id(0), ...range(31, 230)].sort());
+    }).pipe(Effect.scoped);
+  });
+
+  it.effect("keeps every page once the machine goes off, and goes on after a later save", () => {
+    const { pages, state, open } = setup();
+    return Effect.gen(function* () {
+      const save = yield* open();
+      for (const [index, threadId] of range(0, 300).entries())
+        pages.get(busy)!.set(threadId, index);
+      yield* save(busy, id(299));
+      yield* TestClock.adjust("12 seconds");
+      state.connected = false;
+      const left = pages.get(busy)!.size;
+      expect(left).toBeGreaterThan(250);
+      yield* TestClock.adjust("5 minutes");
+      expect(pages.get(busy)!.size).toBe(left);
+      state.connected = true;
+      yield* save(busy, id(299));
       yield* TestClock.adjust("5 minutes");
       expect(pages.get(busy)!.size).toBe(200);
-      expect(pages.get(busy)!.has(opened)).toBe(true);
-      expect([...uses.values()].join()).toMatch(/"t1090":18000000\d+/);
-    }).pipe(Effect.scoped, provide);
+    }).pipe(Effect.scoped);
   });
 
-  it.effect(
-    "stops removing pages once the machine goes off, and goes on after its next save",
-    () => {
-      const { pages, state, make, provide } = setup();
-      return Effect.gen(function* () {
-        yield* TestClock.setTime(1_800_000_000_000);
-        const use = yield* make;
-        for (const threadId of range(0, 300)) pages.get(busy)!.add(threadId);
-        yield* use({ environmentId: busy, threadId: id(299) }, "save");
-        yield* TestClock.adjust("32 seconds");
-        state.connected = false;
-        const left = pages.get(busy)!.size;
-        expect(left).toBeGreaterThan(250);
-        yield* TestClock.adjust("5 minutes");
-        expect(pages.get(busy)!.size).toBeGreaterThanOrEqual(left - 1);
-        state.connected = true;
-        yield* use({ environmentId: busy, threadId: id(299) }, "save");
-        yield* TestClock.adjust("5 minutes");
-        expect(pages.get(busy)!.size).toBe(200);
-      }).pipe(Effect.scoped, provide);
-    },
-  );
-
-  it.effect("keeps every page of a machine that is off when one of them is opened", () => {
-    const { pages, uses, make, provide } = setup();
+  it.effect("lists the pages once, then only when a save adds one past the limit", () => {
+    const { pages, state, open } = setup();
     return Effect.gen(function* () {
-      yield* TestClock.setTime(1_800_000_000_000);
-      const use = yield* make;
-      for (const threadId of range(0, 750)) pages.get(quiet)!.add(threadId);
-      yield* use({ environmentId: quiet, threadId: id(5) }, "open");
-      yield* TestClock.adjust("5 minutes");
-      expect(pages.get(quiet)!.size).toBe(750);
-      expect([...uses.values()].join()).toContain('"t5":1800000000000');
-      // Once it is back and saves a page, the one opened meanwhile stays.
-      yield* use({ environmentId: quiet, threadId: id(9000) }, "save");
-      pages.get(quiet)!.add(id(9000));
-      yield* TestClock.adjust("5 minutes");
-      expect(pages.get(quiet)!.size).toBe(200);
-      expect(pages.get(quiet)!.has(id(5))).toBe(true);
-    }).pipe(Effect.scoped, provide);
+      const save = yield* open();
+      for (const threadId of [...range(0, 200), ...range(0, 200)]) {
+        yield* save(busy, threadId);
+        yield* TestClock.adjust("1 minute");
+      }
+      expect(state.lists).toBe(1);
+      yield* save(busy, id(200));
+      yield* TestClock.adjust("1 minute");
+      expect(state.lists).toBe(2);
+      expect(pages.get(busy)!.size).toBe(200);
+    }).pipe(Effect.scoped);
   });
 });

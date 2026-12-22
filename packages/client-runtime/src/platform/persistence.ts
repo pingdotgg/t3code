@@ -2,6 +2,7 @@ import {
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadDetailSnapshot,
+  type ScopedThreadRef,
   type ServerConfig,
   type ThreadId,
   type VcsListRefsResult,
@@ -10,6 +11,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 
 import { MarkedText } from "../errors/translatable.ts";
 import type { ConnectionRegistration } from "../connection/catalog.ts";
@@ -143,10 +145,16 @@ export class EnvironmentCacheStore extends Context.Service<
       environmentId: EnvironmentId,
       threadId: ThreadId,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
-    /** The threads with a saved copy, listed without reading the copies. */
-    readonly listThreadIds: (
+    /**
+     * The threads with a saved copy, listed without reading the copies. `savedAt` is missing for
+     * a copy stored before the platform kept its time.
+     */
+    readonly listThreads: (
       environmentId: EnvironmentId,
-    ) => Effect.Effect<ReadonlyArray<ThreadId>, ConnectionPersistenceError>;
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly threadId: ThreadId; readonly savedAt: number | undefined }>,
+      ConnectionPersistenceError
+    >;
     readonly loadServerConfig: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<Option.Option<ServerConfig>, ConnectionPersistenceError>;
@@ -190,4 +198,16 @@ export class EnvironmentOwnedDataCleanup extends Context.Reference<{
   defaultValue: () => ({
     clear: () => Effect.void,
   }),
+}) {}
+
+/**
+ * Who reads a saved thread among all runtimes that share the store, such as browser tabs. The
+ * default is for a store with one runtime, which knows its own readers.
+ */
+export class SavedThreadReaders extends Context.Reference<{
+  readonly hold: (ref: ScopedThreadRef) => Effect.Effect<void, never, Scope.Scope>;
+  /** Reserves the copy for removal. False while a reader holds the thread. */
+  readonly claim: (ref: ScopedThreadRef) => Effect.Effect<boolean, never, Scope.Scope>;
+}>("@t3tools/client-runtime/platform/persistence/SavedThreadReaders", {
+  defaultValue: () => ({ hold: () => Effect.void, claim: () => Effect.succeed(true) }),
 }) {}

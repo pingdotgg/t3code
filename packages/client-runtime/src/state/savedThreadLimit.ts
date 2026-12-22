@@ -1,26 +1,20 @@
-import { type EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
-import { persistQuery } from "./queryPersistence.ts";
 
-// Per environment, so a busy machine never pushes out the pages of another. In real use 99% of
-// opened threads were among the 200 last saved or opened.
+// Per environment, so a busy machine never pushes out the pages of another.
 const MAX_SAVED_THREADS = 200;
-const LAST_USES_KEY = "saved-thread-last-uses";
-const lastUses = persistQuery(Schema.Record(Schema.String, Schema.Number));
 
 /**
- * Removes the saved pages of the threads least recently saved or opened, past the newest 200 of
- * an environment. It only removes them while connected, so an environment that is off keeps them.
+ * The cache store, keeping the newest 200 saved pages of each environment. It only removes pages
+ * while connected, so an environment that is off keeps them all.
  */
-export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function* ({
+export const makeLimitedThreadCache = Effect.fn("SavedThreadLimit.make")(function* ({
   held,
   connection,
 }: {
@@ -29,106 +23,114 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
   /** Whether the environment is connected, answered at once for as long as a pass runs. */
   readonly connection: (environmentId: EnvironmentId) => Effect.Effect<() => boolean>;
 }) {
-  const cache = yield* Persistence.EnvironmentCacheStore;
+  const store = yield* Persistence.EnvironmentCacheStore;
+  const readers = yield* Persistence.SavedThreadReaders;
   const passes = yield* FiberMap.make<EnvironmentId>();
-  const records = yield* FiberMap.make<EnvironmentId>();
-  const lock = yield* Semaphore.make(1);
-  // Kept for the session, because a write of the stored uses can fail unseen.
-  const ownUses = new Map<EnvironmentId, Map<string, number>>();
-  const unrecorded = new Set<EnvironmentId>();
-  const saved = new Set<EnvironmentId>();
+  // The pages counted by the last finished pass and saved since. A save asks for a pass only
+  // when it adds a page past the limit, or before the first count.
+  const counted = new Map<EnvironmentId, Set<ThreadId>>();
+  const requested = new Set<EnvironmentId>();
+  const savedInPass = new Map<EnvironmentId, Set<ThreadId>>();
+  const shellDates = new Map<EnvironmentId, ReadonlyMap<ThreadId, number>>();
 
-  const load = (environmentId: EnvironmentId) =>
-    Effect.map(
-      lastUses.load(environmentId, LAST_USES_KEY),
-      Option.getOrElse((): Readonly<Record<string, number>> => ({})),
-    );
-
-  /** Other tabs change the stored uses too, so each change starts from them and adds this tab's. */
-  const update = Effect.fn("SavedThreadLimit.update")(function* (
+  /** Stands in for the save time of pages stored before the platform kept one. */
+  const loadShellDates = Effect.fnUntraced(function* (
     environmentId: EnvironmentId,
-    isStale?: (id: string, usedAt: number) => boolean,
+    threadIds: ReadonlySet<ThreadId>,
   ) {
-    unrecorded.delete(environmentId);
-    const uses = new Map(Object.entries(yield* load(environmentId)));
-    const now = yield* Clock.currentTimeMillis;
-    const kept = held(environmentId);
-    const own = ownUses.get(environmentId);
-    if (kept === null) {
-      ownUses.delete(environmentId);
-      return { uses, now };
+    const known = shellDates.get(environmentId);
+    if (known !== undefined) return known;
+    const shell = yield* store.loadShell(environmentId);
+    const dates = new Map<ThreadId, number>();
+    for (const thread of Option.isSome(shell) ? shell.value.threads : []) {
+      if (threadIds.has(thread.id)) dates.set(thread.id, DateTime.toEpochMillis(thread.updatedAt));
     }
-    for (const [id, at] of own ?? []) uses.set(id, Math.max(at, uses.get(id) ?? 0));
-    for (const threadId of kept) uses.set(threadId, now);
-    if (isStale !== undefined) {
-      for (const [id, at] of uses) {
-        if (!isStale(id, at)) continue;
-        uses.delete(id);
-        own?.delete(id);
-      }
-    }
-    yield* lastUses.save(environmentId, LAST_USES_KEY, Object.fromEntries(uses));
-    return { uses, now };
-  }, lock.withPermits(1));
+    shellDates.set(environmentId, dates);
+    return dates;
+  });
+
+  const removeUnlessRead = Effect.fnUntraced(function* (
+    ref: ScopedThreadRef,
+    mayRemove: () => boolean,
+  ) {
+    if (!(yield* readers.claim(ref)) || !mayRemove()) return false;
+    yield* store.removeThread(ref.environmentId, ref.threadId);
+    return true;
+  }, Effect.scoped);
 
   const trim = Effect.fn("SavedThreadLimit.trim")(function* (environmentId: EnvironmentId) {
-    const { uses, now: startedAt } = yield* update(environmentId);
-    const pages = new Set(yield* cache.listThreadIds(environmentId));
-    const usedAt = (id: ThreadId) => uses.get(id) ?? 0;
-    const isConnected = yield* connection(environmentId);
-    const oldestFirst = Array.from(pages).sort((left, right) => usedAt(left) - usedAt(right));
-    for (const id of oldestFirst) {
-      if (pages.size <= MAX_SAVED_THREADS) break;
-      const stored = (yield* load(environmentId))[id] ?? 0;
-      // Nothing below waits until the removal, so what it reads still holds then.
-      if (!isConnected()) break;
-      const kept = held(environmentId);
-      if (kept === null) return;
-      // Used since the pass began, here or in another tab.
-      const latest = Math.max(stored, ownUses.get(environmentId)?.get(id) ?? 0);
-      if (latest > usedAt(id) || kept.has(id)) continue;
-      yield* cache.removeThread(environmentId, id);
-      pages.delete(id);
-      yield* Effect.sleep("100 millis");
+    const saved = new Set<ThreadId>();
+    savedInPass.set(environmentId, saved);
+    const pages = yield* store.listThreads(environmentId);
+    const left = new Set(pages.map(({ threadId }) => threadId));
+    if (left.size > MAX_SAVED_THREADS) {
+      const undated = new Set(
+        pages.filter(({ savedAt }) => savedAt === undefined).map(({ threadId }) => threadId),
+      );
+      const dates = undated.size > 0 ? yield* loadShellDates(environmentId, undated) : undefined;
+      const oldestFirst = pages
+        .map(({ threadId, savedAt }) => ({ threadId, at: savedAt ?? dates?.get(threadId) ?? 0 }))
+        .sort((left, right) => left.at - right.at);
+      const isConnected = yield* connection(environmentId);
+      for (const { threadId } of oldestFirst) {
+        if (left.size <= MAX_SAVED_THREADS) break;
+        // The next save starts over.
+        if (!isConnected() || held(environmentId) === null) return;
+        const mayRemove = () =>
+          isConnected() && held(environmentId)?.has(threadId) === false && !saved.has(threadId);
+        if (!mayRemove()) continue;
+        if (!(yield* removeUnlessRead({ environmentId, threadId }, mayRemove))) continue;
+        left.delete(threadId);
+        yield* Effect.sleep("100 millis");
+      }
     }
-    yield* update(environmentId, (id, at) => at < startedAt && !pages.has(ThreadId.make(id)));
+    counted.set(environmentId, left);
   });
 
   const pass = Effect.fn("SavedThreadLimit.pass")(
     function* (environmentId: EnvironmentId) {
-      saved.delete(environmentId);
-      // Away from the start of the app and from the saves that asked for this. A save during the
-      // wait gets the next pass.
-      yield* Effect.sleep("30 seconds");
+      // Away from the save that asked for this. A save during the pass gets the next one.
+      yield* Effect.sleep("10 seconds");
+      requested.delete(environmentId);
+      counted.delete(environmentId);
       if (held(environmentId) !== null) yield* trim(environmentId);
     },
     (effect, environmentId) =>
       effect.pipe(
-        Effect.repeat({ while: () => saved.has(environmentId) }),
+        Effect.repeat({ while: () => requested.has(environmentId) }),
         Effect.catch((error) =>
           Effect.logWarning("Could not limit the saved threads.").pipe(
             Effect.annotateLogs({ environmentId, ...safeErrorLogAttributes(error) }),
           ),
         ),
+        Effect.ensuring(Effect.sync(() => savedInPass.delete(environmentId))),
       ),
   );
 
-  /** Call when a thread is opened, and once its page was saved. Never waits for storage. */
-  return Effect.fnUntraced(function* (
-    { environmentId, threadId }: ScopedThreadRef,
-    use: "save" | "open",
-  ) {
-    const uses = ownUses.get(environmentId) ?? new Map<string, number>();
-    ownUses.set(environmentId, uses.set(threadId, yield* Clock.currentTimeMillis));
-    unrecorded.add(environmentId);
-    // An opening thread reads its page from the same storage, so the record waits for that.
-    const record = Effect.sleep("1 second").pipe(
-      Effect.andThen(update(environmentId)),
-      Effect.repeat({ while: () => unrecorded.has(environmentId) }),
-    );
-    yield* FiberMap.run(records, environmentId, record, { onlyIfMissing: true });
-    if (use === "open") return;
-    saved.add(environmentId);
+  const noteSave = Effect.fnUntraced(function* (environmentId: EnvironmentId, threadId: ThreadId) {
+    savedInPass.get(environmentId)?.add(threadId);
+    const pages = counted.get(environmentId);
+    if (pages !== undefined) {
+      if (pages.has(threadId)) return;
+      pages.add(threadId);
+      if (pages.size <= MAX_SAVED_THREADS) return;
+    }
+    requested.add(environmentId);
     yield* FiberMap.run(passes, environmentId, pass(environmentId), { onlyIfMissing: true });
+  });
+
+  return Persistence.EnvironmentCacheStore.of({
+    ...store,
+    saveThread: Effect.fn("LimitedThreadCache.saveThread")(function* (environmentId, snapshot) {
+      yield* store.saveThread(environmentId, snapshot);
+      yield* noteSave(environmentId, snapshot.projection.thread.id);
+    }),
+    saveThreadIfNewer: Effect.fn("LimitedThreadCache.saveThreadIfNewer")(
+      function* (environmentId, snapshot, wanted) {
+        const wrote = yield* store.saveThreadIfNewer(environmentId, snapshot, wanted);
+        if (wrote) yield* noteSave(environmentId, snapshot.projection.thread.id);
+        return wrote;
+      },
+    ),
   });
 });

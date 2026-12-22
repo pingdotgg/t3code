@@ -97,10 +97,13 @@ export class MobileDatabase extends Context.Service<
       kind: ClientCacheKind,
       cacheKey: string,
     ) => Effect.Effect<void, MobileDatabaseError>;
-    readonly listCacheKeys: (
+    readonly listCacheEntries: (
       environmentId: EnvironmentId,
       kind: ClientCacheKind,
-    ) => Effect.Effect<ReadonlyArray<string>, MobileDatabaseError>;
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly key: string; readonly updatedAt: number }>,
+      MobileDatabaseError
+    >;
     readonly clearCacheKind: (
       environmentId: EnvironmentId,
       kind: ClientCacheKind,
@@ -303,16 +306,16 @@ const makeLazy = Effect.gen(function* () {
           ),
         ).pipe(Effect.asVoid),
       ),
-      listCacheKeys: Effect.fn("MobileDatabase.listCacheKeys")((environmentId, kind) =>
+      listCacheEntries: Effect.fn("MobileDatabase.listCacheEntries")((environmentId, kind) =>
         withDatabase("list-cache", (database) =>
-          database.getAllAsync<{ readonly key: string }>(
-            // This index holds the keys, so no payload is read.
-            `SELECT cache_key AS key FROM client_cache INDEXED BY client_cache_environment_updated
+          database.getAllAsync<{ readonly key: string; readonly updatedAt: number }>(
+            // This index holds both columns, so no payload is read.
+            `SELECT cache_key AS key, updated_at AS updatedAt FROM client_cache INDEXED BY client_cache_environment_updated
              WHERE environment_id = ? AND kind = ?`,
             environmentId,
             kind,
           ),
-        ).pipe(Effect.map((rows) => rows.map((row) => row.key))),
+        ),
       ),
       clearCacheKind: Effect.fn("MobileDatabase.clearCacheKind")((environmentId, kind) =>
         withDatabase("clear-cache-kind", (database) =>
