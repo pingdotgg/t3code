@@ -41,6 +41,13 @@ import {
   forgejoChecks,
   forgejoReactions,
 } from "./forgejoPullRequestJson.ts";
+import {
+  addForgejoWipPrefix,
+  exceedsForgejoTitleByteLimit,
+  FORGEJO_TITLE_MAX_BYTES,
+  isForgejoWipTitle,
+  stripForgejoWipPrefix,
+} from "./forgejoPullRequests.ts";
 import { ForgejoBranchStatusChecks, markRequiredForgejoChecks } from "./forgejoRequiredChecks.ts";
 import { definition } from "../shared/definition.ts";
 
@@ -58,7 +65,7 @@ const CAPABILITIES: PullRequestCapabilities = {
   mentions: true,
   referenceSigils: [],
   labels: true,
-  // Forgejo's public API has no thread replies/resolution or draft conversion endpoint.
+  // Forgejo's public API has no thread replies or resolution endpoint.
   review: {
     inlineComment: true,
     reply: false,
@@ -105,12 +112,10 @@ const reviewCommentId = (review: typeof ForgejoReview.Type) =>
 
 const decodePullRequest = decodeJsonResult(ForgejoPullRequest);
 
-/** Only the PATCH reply carries the pull request; merge and update reply with an empty body. */
-function forgejoActionSummary(stdout: string): ProviderChangeRequestSummary | undefined {
-  const decoded = decodePullRequest(stdout);
-  if (Result.isFailure(decoded)) return undefined;
-  const pr = decoded.success;
-  // A state PATCH does not recompute conflicts, so "unknown" there would hide a known conflict.
+function forgejoActionSummaryFromPullRequest(
+  pr: typeof ForgejoPullRequest.Type,
+): ProviderChangeRequestSummary {
+  // A state or title PATCH does not recompute conflicts, so "unknown" there would hide a known conflict.
   const { mergeability, ...summary } = forgejoChangeRequest(pr);
   return {
     ...summary,
@@ -119,6 +124,13 @@ function forgejoActionSummary(stdout: string): ProviderChangeRequestSummary | un
     deletions: pr.deletions ?? undefined,
     ...(pr.head.sha.trim() === "" ? {} : { headSha: pr.head.sha }),
   };
+}
+
+/** Only the PATCH reply carries the pull request; merge and update reply with an empty body. */
+function forgejoActionSummary(stdout: string): ProviderChangeRequestSummary | undefined {
+  const decoded = decodePullRequest(stdout);
+  if (Result.isFailure(decoded)) return undefined;
+  return forgejoActionSummaryFromPullRequest(decoded.success);
 }
 
 export const make = Effect.gen(function* () {
@@ -260,7 +272,7 @@ export const make = Effect.gen(function* () {
       [getRepo(input), getPull(input), getViewer(input)],
       { concurrency: 3 },
     );
-    return permissions(repo, pr, viewer);
+    return { ...permissions(repo, pr, viewer), headSha: pr.head.sha };
   });
   const readChecks = Effect.fn("ForgejoPullRequestProvider.readChecks")(function* (
     input: ProviderRepositoryRef,
@@ -305,10 +317,13 @@ export const make = Effect.gen(function* () {
     function* (input: ProviderRepositoryRef & { readonly number: number }) {
       const { items, truncated } = yield* page(
         { ...input, path: `${issuePath(input)}/timeline` },
-        ForgejoTimelineEvent,
+        // Forgejo sends null for an event it cannot render, such as a reference to a deleted issue.
+        Schema.NullOr(ForgejoTimelineEvent),
         TIMELINE_LIMIT,
       );
-      return truncated ? undefined : forgejoAutoMergeScheduled(items);
+      return truncated
+        ? undefined
+        : forgejoAutoMergeScheduled(items.filter((item) => item !== null));
     },
     Effect.catchTags({
       PullRequestProviderError: (error) =>
@@ -366,7 +381,87 @@ export const make = Effect.gen(function* () {
     );
     const all = [...repo.items, ...org.items];
     const items = all.filter((label, i) => all.findIndex((x) => x.name === label.name) === i);
-    return { items, all, truncated: repo.truncated || org.truncated };
+    const orgIds = new Set(org.items.map((label) => label.id));
+    return { items, all, orgIds, truncated: repo.truncated || org.truncated };
+  });
+  const patchPullTitle = (
+    input: ProviderRepositoryRef & { readonly number: number },
+    title: string,
+  ) =>
+    request({ ...input, path: pullPath(input), method: "PATCH", body: { title } }).pipe(
+      Effect.flatMap((result) => {
+        const decoded = decodePullRequest(result.stdout);
+        return Result.isSuccess(decoded) ? Effect.succeed(decoded.success) : getPull(input);
+      }),
+    );
+  /** Forgejo has no draft API flag; a title starting with a WIP prefix is the draft. */
+  const setDraft = Effect.fn("ForgejoPullRequestProvider.setDraft")(function* (
+    input: ProviderRepositoryRef & { readonly number: number },
+    draft: boolean,
+  ) {
+    const pr = yield* getPull(input);
+    const isDraft = pr.draft ?? isForgejoWipTitle(pr.title);
+    if (draft) {
+      if (isDraft) return forgejoActionSummaryFromPullRequest(pr);
+      if (isForgejoWipTitle(pr.title)) {
+        return yield* failure(
+          "draft",
+          "This Forgejo server does not treat the WIP title prefix as a draft.",
+        );
+      }
+      const title = addForgejoWipPrefix(pr.title);
+      if (exceedsForgejoTitleByteLimit(title)) {
+        return yield* failure(
+          "draft",
+          `Adding the WIP prefix would exceed Forgejo's ${FORGEJO_TITLE_MAX_BYTES}-byte title limit and truncate the title. Shorten the pull request title first.`,
+        );
+      }
+      const updated = yield* patchPullTitle(input, title);
+      if (!(updated.draft ?? isForgejoWipTitle(updated.title))) {
+        return yield* failure(
+          "draft",
+          updated.draft === false && isForgejoWipTitle(updated.title)
+            ? "This Forgejo server does not treat the WIP title prefix as a draft. Remove the added WIP prefix from the pull request title if unwanted."
+            : "Forgejo did not mark this pull request as a draft.",
+        );
+      }
+      return forgejoActionSummaryFromPullRequest(updated);
+    }
+    let current = pr;
+    let patched = false;
+    while (current.draft ?? isForgejoWipTitle(current.title)) {
+      const title = stripForgejoWipPrefix(current.title);
+      if (title === current.title) {
+        return yield* failure(
+          "ready",
+          patched
+            ? "Forgejo still marks this pull request as a draft after removing the WIP prefix. Edit the pull request title to remove any remaining server WIP prefix."
+            : "Forgejo marks this pull request as a draft with a prefix T3 Code does not recognize. Edit the pull request title to remove the server's WIP prefix.",
+        );
+      }
+      if (title.trim() === "") {
+        return yield* failure(
+          "ready",
+          "Removing the WIP prefix would leave the pull request title empty. Edit the pull request title instead.",
+        );
+      }
+      const updated = yield* patchPullTitle(input, title);
+      patched = true;
+      if (
+        updated.title !== title &&
+        updated.title !== title.trim() &&
+        (updated.draft ?? isForgejoWipTitle(updated.title))
+      ) {
+        return yield* failure(
+          "ready",
+          updated.title === current.title
+            ? "Forgejo did not update the pull request title when removing the WIP prefix."
+            : "The pull request title changed while removing the WIP prefix and is still a draft. Try again.",
+        );
+      }
+      current = updated;
+    }
+    return forgejoActionSummaryFromPullRequest(current);
   });
   const unsupported = (operation: string) =>
     Effect.fail(failure(operation, `Forgejo does not expose ${operation} through its API.`));
@@ -645,6 +740,10 @@ export const make = Effect.gen(function* () {
           return merge(input, true);
         case "disable-auto-merge":
           return write({ ...input, path: `${pullPath(input)}/merge`, method: "DELETE" });
+        case "draft":
+          return setDraft(input, true);
+        case "ready":
+          return setDraft(input, false);
         case "close":
         case "reopen":
           return request({
@@ -739,8 +838,9 @@ export const make = Effect.gen(function* () {
                       id: user.login,
                       kind: "user" as const,
                       isRequested:
-                        pr.requested_reviewers?.some((reviewer) => reviewer.login === user.login) ??
-                        false,
+                        pr.requested_reviewers?.some(
+                          (reviewer) => reviewer?.login === user.login,
+                        ) ?? false,
                     },
                   ]
                 : [];
@@ -758,10 +858,9 @@ export const make = Effect.gen(function* () {
       }),
     listLabelCandidates: Effect.fn("ForgejoPullRequestProvider.listLabelCandidates")(
       function* (input) {
-        const [pr, labels] = yield* Effect.all(
-          [getPull(input), page({ ...input, path: `${repoPath(input)}/labels` }, ForgejoLabel)],
-          { concurrency: 2 },
-        );
+        const [pr, labels] = yield* Effect.all([getPull(input), readLabels(input)], {
+          concurrency: 2,
+        });
         return {
           candidates: labels.items.map((label) => ({
             name: label.name,
@@ -815,24 +914,45 @@ export const make = Effect.gen(function* () {
       },
     ),
     setLabels: Effect.fn("ForgejoPullRequestProvider.setLabels")(function* (input) {
-      const labels = yield* page({ ...input, path: `${repoPath(input)}/labels` }, ForgejoLabel);
-      const selected = labels.items.filter((label) => input.labels.includes(label.name));
-      if (selected.length !== input.labels.length)
-        return yield* failure("setLabels", "One or more requested labels could not be found.");
-      if (input.applied)
-        yield* write({
-          ...input,
-          path: `${issuePath(input)}/labels`,
-          method: "POST",
-          body: { labels: selected.map((label) => label.id) },
+      if (!input.applied) {
+        const [pr, labels] = yield* Effect.all([getPull(input), readLabels(input)], {
+          concurrency: 2,
         });
-      else
+        const removed = (pr.labels ?? []).filter((label) => input.labels.includes(label.name));
         yield* Effect.forEach(
-          selected,
+          removed.filter((label) => !labels.orgIds.has(label.id)),
           (label) =>
             write({ ...input, path: `${issuePath(input)}/labels/${label.id}`, method: "DELETE" }),
           { concurrency: 1 },
         );
+        const orgIds = new Set(
+          removed.filter((label) => labels.orgIds.has(label.id)).map((label) => label.id),
+        );
+        if (orgIds.size === 0) return;
+        // Forgejo 17 answers 422 to deleting an organization label by id, so only those replace
+        // the set, re-read right before the write to keep a concurrent edit's window small.
+        const current = yield* getPull(input);
+        return yield* write({
+          ...input,
+          path: `${issuePath(input)}/labels`,
+          method: "PUT",
+          body: {
+            labels: (current.labels ?? [])
+              .filter((label) => !orgIds.has(label.id))
+              .map((label) => label.id),
+          },
+        });
+      }
+      const labels = yield* readLabels(input);
+      const selected = labels.items.filter((label) => input.labels.includes(label.name));
+      if (selected.length !== input.labels.length)
+        return yield* failure("setLabels", "One or more requested labels could not be found.");
+      yield* write({
+        ...input,
+        path: `${issuePath(input)}/labels`,
+        method: "POST",
+        body: { labels: selected.map((label) => label.id) },
+      });
     }),
     setReaction: Effect.fn("ForgejoPullRequestProvider.setReaction")(function* (input) {
       let commentId = input.subjectId;

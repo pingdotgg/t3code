@@ -1,55 +1,48 @@
-import { expect, it, vi } from "vite-plus/test";
+import { useRef, useState } from "react";
+import { expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
-import "~/index.css";
 import { render } from "../../../test/render";
-import { ComposerCommandMenu, type ComposerCommandItem } from "./ComposerCommandMenu";
+import { ComposerCommandMenu } from "./ComposerCommandMenu";
 
-const LONG = "A description long enough to be cut off in a narrow menu row";
-const items: ComposerCommandItem[] = Array.from({ length: 30 }, (_, index) => ({
-  id: `command:${index}`,
-  type: "slash-command",
-  command: "model",
-  label: `/command-${index}`,
-  description: `${LONG} ${index}`,
-}));
+const UNAVAILABLE = "Pull requests are not available for this project.";
 
-function Menu(props: { activeItemId: string }) {
+function Composer() {
+  const composerFormRef = useRef<HTMLFormElement>(null);
+  const [open, setOpen] = useState(true);
   return (
-    <div className="w-80">
-      <ComposerCommandMenu
-        listId="suggestions"
-        items={items}
-        resolvedTheme="light"
-        isLoading={false}
-        triggerKind="slash-command"
-        activeItemId={props.activeItemId}
-        onHighlightedItemChange={() => {}}
-        onSelect={() => {}}
-      />
+    <div>
+      <button type="button">Conversation</button>
+      <form ref={composerFormRef}>
+        <textarea aria-label="Message" defaultValue="#" />
+      </form>
+      {open && (
+        <ComposerCommandMenu
+          listId="composer-suggestions"
+          composerFormRef={composerFormRef}
+          items={[]}
+          resolvedTheme="light"
+          isLoading={false}
+          triggerKind="pull-request"
+          emptyStateText={UNAVAILABLE}
+          activeItemId={null}
+          onHighlightedItemChange={() => {}}
+          onSelect={() => {}}
+          onDismiss={() => setOpen(false)}
+        />
+      )}
     </div>
   );
 }
 
-const tooltipText = () =>
-  document.querySelector('[data-slot="tooltip-popup"]:not([data-ending-style])')?.textContent ??
-  null;
-const viewport = () => document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+it("closes on a click outside the drawer and the composer, and stays open on clicks inside them", async () => {
+  await using _ = await render(<Composer />);
+  const notice = page.getByText(UNAVAILABLE);
 
-it("closes the highlighted row's description tooltip when the menu scrolls", async () => {
-  await using _screen = await render(<Menu activeItemId="command:0" />);
-  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
+  await notice.click();
+  await page.getByRole("textbox", { name: "Message" }).click();
+  await expect.element(notice).toBeVisible();
 
-  viewport().scrollTop = 40;
-  await vi.waitFor(() => expect(tooltipText()).toBeNull());
-});
-
-it("keeps the tooltip open when highlighting scrolls a row into view", async () => {
-  await using screen = await render(<Menu activeItemId="command:0" />);
-  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
-
-  const onScroll = vi.fn();
-  viewport().addEventListener("scroll", onScroll);
-  await screen.rerender(<Menu activeItemId="command:25" />);
-  await vi.waitFor(() => expect(onScroll).toHaveBeenCalled());
-  expect(tooltipText()).toBe(`${LONG} 25`);
+  await page.getByRole("button", { name: "Conversation" }).click();
+  await expect.element(notice).not.toBeInTheDocument();
 });

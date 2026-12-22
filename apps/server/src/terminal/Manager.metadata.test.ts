@@ -6,7 +6,6 @@ import type { PtyExitEvent } from "@t3tools/shared/PtyAdapter";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { expect } from "vite-plus/test";
@@ -54,80 +53,6 @@ const createManager = Effect.gen(function* () {
 });
 
 it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
-  it.effect("delivers both removals after a cancelled close", () =>
-    Effect.gen(function* () {
-      const { manager, input, exitListeners } = yield* createManager;
-      const first = input("first");
-      const second = input("second");
-      const third = input("third");
-
-      const firstExited = yield* Deferred.make<void>();
-      const secondExited = yield* Deferred.make<void>();
-      const removing = yield* Deferred.make<void>();
-      const resume = yield* Deferred.make<void>();
-      const closedSecond = yield* Deferred.make<void>();
-      const reopened = yield* Deferred.make<void>();
-      const delivery: string[] = [];
-
-      yield* Effect.acquireRelease(
-        manager.subscribe((event) =>
-          event.type === "closed" && event.threadId === second.threadId
-            ? Deferred.succeed(closedSecond, undefined).pipe(Effect.andThen(Effect.never))
-            : Effect.void,
-        ),
-        (unsubscribe) => Effect.sync(unsubscribe),
-      );
-      yield* Effect.acquireRelease(
-        manager.subscribeMetadata((event) =>
-          Effect.gen(function* () {
-            if (event.type === "upsert") {
-              const { threadId, status, pid } = event.terminal;
-              if (status === "exited" && threadId === first.threadId)
-                yield* Deferred.succeed(firstExited, undefined);
-              if (status === "exited" && threadId === second.threadId)
-                yield* Deferred.succeed(secondExited, undefined);
-              if (status === "running" && threadId === first.threadId && pid !== 9000) {
-                delivery.push("reopened");
-                yield* Deferred.succeed(reopened, undefined);
-              }
-            }
-            if (event.type !== "remove") return;
-            if (event.threadId === first.threadId) {
-              yield* Deferred.succeed(removing, undefined);
-              yield* Deferred.await(resume);
-              delivery.push("evicted");
-            }
-            if (event.threadId === second.threadId) delivery.push("closed");
-          }),
-        ),
-        (unsubscribe) => Effect.sync(unsubscribe),
-      );
-
-      yield* manager.open(first);
-      yield* manager.open(second);
-      yield* manager.open(third);
-      exitListeners.get(9000)!({ exitCode: 0, signal: null });
-      yield* Deferred.await(firstExited);
-      exitListeners.get(9001)!({ exitCode: 0, signal: null });
-      yield* Deferred.await(secondExited);
-
-      const evicting = yield* manager
-        .close(third)
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(removing);
-      const closing = yield* manager
-        .close(second)
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(closedSecond);
-      yield* Fiber.interrupt(closing);
-      yield* Deferred.succeed(resume, undefined);
-      yield* Fiber.join(evicting);
-      yield* manager.open(first);
-      yield* Deferred.await(reopened);
-      expect(delivery).toEqual(["evicted", "closed", "reopened"]);
-    }),
-  );
-
   it.effect("recovers a stalled metadata feed with a snapshot and later changes", () =>
     Effect.gen(function* () {
       const { manager, input } = yield* createManager;

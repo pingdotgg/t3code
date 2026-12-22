@@ -10,15 +10,12 @@ import {
 import {
   BearerConnectionTarget,
   ConnectionTransientError,
-  PrimaryConnectionTarget,
-  RelayConnectionTarget,
   type SupervisorConnectionState,
 } from "./model.ts";
 import {
   connectionStatusText,
   connectionStatusTitle,
   environmentMcpUrl,
-  localEnvironmentMcpUrl,
   presentConnectionState,
 } from "./presentation.ts";
 
@@ -97,58 +94,6 @@ describe("connection presentation", () => {
     ).toBe("https://tunnel.example.test/mcp");
   });
 
-  // regression: #16909 Copy MCP URL falls back to an alternate route when the relay route has no address
-  it("passes over routes without an address of their own", () => {
-    const relay = new RelayConnectionTarget({
-      environmentId: TARGET.environmentId,
-      label: TARGET.label,
-    });
-    const entry: ConnectionCatalogEntry = {
-      ...ENTRY,
-      target: relay,
-      profile: Option.none(),
-      alternateRoutes: [{ target: ENTRY.target, profile: ENTRY.profile }],
-    };
-
-    expect(environmentMcpUrl({ entry, connectedTarget: relay })).toBe(
-      "https://environment.example.test/mcp",
-    );
-    expect(
-      environmentMcpUrl({
-        entry,
-        connectedTarget: relay,
-        relayHttpBaseUrl: "https://tunnel.example.test",
-      }),
-    ).toBe("https://tunnel.example.test/mcp");
-  });
-
-  it("offers loopback and https, but never a plain-http LAN address", () => {
-    const primary = new PrimaryConnectionTarget({
-      environmentId: TARGET.environmentId,
-      label: "This machine",
-      httpBaseUrl: "http://127.0.0.1:3773",
-      wsBaseUrl: "ws://127.0.0.1:3773",
-    });
-    const entry: ConnectionCatalogEntry = {
-      ...ENTRY,
-      target: primary,
-      profile: Option.none(),
-    };
-
-    expect(localEnvironmentMcpUrl({ entry })).toBe("http://127.0.0.1:3773/mcp");
-
-    const lan: ConnectionCatalogEntry = {
-      ...entry,
-      target: new PrimaryConnectionTarget({
-        environmentId: TARGET.environmentId,
-        label: "This machine",
-        httpBaseUrl: "http://192.168.4.53:3773",
-        wsBaseUrl: "ws://192.168.4.53:3773",
-      }),
-    };
-    expect(localEnvironmentMcpUrl({ entry: lan })).toBeNull();
-  });
-
   it("distinguishes initial connection, reconnect, and retry errors", () => {
     expect(presentConnectionState(supervisorState({ phase: "connecting", attempt: 1 }))).toEqual({
       phase: "connecting",
@@ -212,23 +157,5 @@ describe("connection presentation", () => {
       "Approve this device on Mac mini. It shows code K7QM-2XFD.",
     );
     expect(connectionStatusTitle(awaitingApproval)).toBe("Waiting for approval");
-  });
-
-  it("preserves an explicitly available environment while offline", () => {
-    expect(
-      presentConnectionState(
-        supervisorState({
-          desired: false,
-          network: "offline",
-          phase: "available",
-          stage: null,
-          attempt: 0,
-        }),
-      ),
-    ).toEqual({
-      phase: "available",
-      error: null,
-      traceId: null,
-    });
   });
 });

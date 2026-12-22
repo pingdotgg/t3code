@@ -1,9 +1,10 @@
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind, VcsProcessExitError } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 import type {
   PullRequestActor,
   PullRequestCapabilities,
@@ -71,7 +72,7 @@ const MERGE_ACTIONS: ReadonlySet<string> = new Set([
 ]);
 
 /** Authors may close/reopen/change draft state regardless of role; REST omits authorship. */
-export function gitLabViewerPermissions(input: {
+function gitLabViewerPermissions(input: {
   readonly viewerCanMerge: boolean;
   readonly viewerCanEditMaintainerEdits?: boolean | undefined;
   readonly viewerCanDeleteBranch?: boolean;
@@ -105,6 +106,8 @@ const READ_CACHE_CAPACITY = 256;
 /** A host's GitLab version only changes on upgrade. */
 const GRAPHQL_LIST_SUPPORT_TTL = Duration.hours(1);
 
+const isVcsProcessExitError = Schema.is(VcsProcessExitError);
+
 function gitLabProviderFailure(
   error: GitLabPullRequestCli.GitLabPullRequestCliError,
 ): PullRequestProviderFailure {
@@ -112,6 +115,13 @@ function gitLabProviderFailure(
   if (error._tag === "GitLabCliAuthenticationError") return { reason: "unauthenticated" };
   if (error._tag === "GitLabCliRateLimitError") return { reason: "rate-limited" };
   if (error._tag === "GitLabMergeRequestNotFoundError") return { reason: "not-found" };
+  if (
+    error._tag === "GitLabCliCommandError" &&
+    isVcsProcessExitError(error.cause) &&
+    error.cause.failureKind === "not-found"
+  ) {
+    return { reason: "not-found" };
+  }
   return { reason: "failed" };
 }
 
@@ -184,18 +194,26 @@ export const make = Effect.gen(function* () {
     readonly number: number;
   }) => Cache.get(mergeRequestDetails, detailKey(input));
 
-  const forgetChangeRequestReads: NonNullable<
-    PullRequestProviderApi["forgetChangeRequestReads"]
-  > = (scope) =>
+  const forgetChangeRequestReads = (scope?: {
+    readonly repository: string;
+    readonly number?: number;
+    readonly host?: string;
+  }) =>
     Cache.keys(mergeRequestDetails).pipe(
       Effect.flatMap((keys) =>
         Effect.forEach(
           Array.from(keys).filter((key) => {
             if (scope === undefined) return true;
-            const [, repository, number] = JSON.parse(key) as [string, string, number];
+            const [, repository, number, host] = JSON.parse(key) as [
+              string,
+              string,
+              number,
+              string,
+            ];
             return (
               repository.toLowerCase() === scope.repository.toLowerCase() &&
-              (scope.number === undefined || number === scope.number)
+              (scope.number === undefined || number === scope.number) &&
+              (scope.host === undefined || host.toLowerCase() === scope.host.toLowerCase())
             );
           }),
           (key) => Cache.invalidate(mergeRequestDetails, key),
@@ -220,7 +238,7 @@ export const make = Effect.gen(function* () {
       write: (input: I) => Effect.Effect<A, E>,
     ) =>
     (input: I): Effect.Effect<A, E> => {
-      const invalidate = Cache.invalidate(mergeRequestDetails, detailKey(input));
+      const invalidate = forgetChangeRequestReads(input);
       return invalidate.pipe(Effect.andThen(write(input)), Effect.ensuring(invalidate));
     };
 
@@ -508,9 +526,10 @@ export const make = Effect.gen(function* () {
     // Straight from the host, never the shared read: this is what a write is refused or let
     // through on, and access granted or withdrawn within the minute must count.
     getViewerPermissions: (input) =>
-      cli
-        .getMergeRequestDetail({ ...input, downstreamChecks: false })
-        .pipe(Effect.mapError(fail("getViewerPermissions")), Effect.map(gitLabViewerPermissions)),
+      cli.getMergeRequestDetail({ ...input, downstreamChecks: false }).pipe(
+        Effect.mapError(fail("getViewerPermissions")),
+        Effect.map((detail) => ({ ...gitLabViewerPermissions(detail), headSha: detail.headSha })),
+      ),
 
     forgetChangeRequestReads,
 

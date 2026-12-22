@@ -1,12 +1,13 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { T, useGT } from "gt-react";
+import { type M, useMessages, T, useGT, select } from "gt-react";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLinkContextMenu";
@@ -21,12 +22,12 @@ interface CrumbsPullRequest {
   readonly title: string;
 }
 
-const openNumberContextMenu = (event: ReactMouseEvent, detail: CrumbsPullRequest): void => {
+const openNumberContextMenu = (event: ReactMouseEvent, detail: CrumbsPullRequest, m: M): void => {
   event.preventDefault();
   event.stopPropagation();
   void showPullRequestLinkContextMenu({
     url: detail.url,
-    openLabel: openOnHostLabel(sourceControlClients.get(detail.provider)),
+    openLabel: openOnHostLabel(sourceControlClients.get(detail.provider), m),
     position: { x: event.clientX, y: event.clientY },
     source: contextMenuSourceOf(event),
   });
@@ -46,7 +47,7 @@ function BackButton({ onBack, focusable }: { onBack: () => void; focusable: bool
           {...(focusable ? {} : { tabIndex: -1 })}
           onClick={onBack}
           className="-ml-1.5"
-          aria-label={gt("Back to this thread's pull requests")}
+          aria-label={gt`Back to this thread's pull requests`}
         >
           <ArrowLeftIcon aria-hidden className="size-3.5" />
         </Button>
@@ -73,6 +74,7 @@ function NumberLink({
   openOnHostText: string;
   focusable: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const openLink = useOpenLink(threadRef);
   return (
@@ -85,18 +87,21 @@ function NumberLink({
           onAuxClick={(event) => {
             if (event.button === 1) void openLink(detail.url, { event }).catch(console.error);
           }}
-          onContextMenu={(event) => openNumberContextMenu(event, detail)}
+          onContextMenu={(event) => openNumberContextMenu(event, detail, m)}
           className={cn(
             "inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-medium underline-offset-2 hover:underline",
             toneClassName,
           )}
-          aria-label={gt(
-            "Open {term, select, mr {merge request} cr {change request} other {pull request}} #{number} on host",
+          aria-label={gt`Open ${select(
             {
               term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest),
-              number: detail.number,
             },
-          )}
+            {
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
+            },
+          )} #${{ number: detail.number }} on host`}
         >
           #{detail.number}
           <ExternalLinkIcon aria-hidden className="size-2.5" />
@@ -171,7 +176,7 @@ export function PullRequestDetailCrumbs({
               }
               label={
                 repositoryUrl
-                  ? gt("Open {repository} repository", { repository: detail.repository })
+                  ? gt`Open ${{ repository: detail.repository }} repository`
                   : detail.repository
               }
             />
@@ -208,7 +213,12 @@ export function PullRequestDetailCrumbs({
             />
             <SharedTooltipTrigger
               render={
-                <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
+                <span
+                  className="min-w-0 truncate font-medium text-foreground"
+                  dir={textDirection(detail.title)}
+                >
+                  {detail.title}
+                </span>
               }
               label={detail.title}
             />

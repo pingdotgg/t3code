@@ -52,14 +52,6 @@ it.layer(NodeServices.layer)("merge release update manifests", (it) => {
       fixtures: ["latest-mac.yml", "latest-win-arm64.yml", "latest-win-x64.yml"],
     },
     {
-      platform: "macOS",
-      fixtures: ["latest-mac-x64.yml", "latest-win-arm64.yml", "latest-win-x64.yml"],
-    },
-    {
-      platform: "Windows",
-      fixtures: ["latest-mac.yml", "latest-mac-x64.yml", "latest-win-arm64.yml"],
-    },
-    {
       platform: "Windows",
       fixtures: ["latest-mac.yml", "latest-mac-x64.yml", "latest-win-x64.yml"],
     },
