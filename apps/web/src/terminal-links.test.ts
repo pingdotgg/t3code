@@ -1597,6 +1597,7 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["    t.exs:4: (file)", "t.exs:4"],
     ["    foo.ex:3: Foo.run/1", "foo.ex:3"],
+    ["    (my_app 0.1.0) lib/x.ex:3: MyApp.run/0", "lib/x.ex:3"],
   ])("opens the Elixir script in the stack frame %j at its line", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toContainEqual({
