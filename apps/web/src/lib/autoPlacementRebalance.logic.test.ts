@@ -52,7 +52,7 @@ const pick = (overrides: Partial<Parameters<typeof pickRebalanceMove>[0]> = {}) 
     weights: {},
     overloadedSince: new Map([[mb, NOW - 6 * MINUTE]]),
     lastTryFrom: new Map(),
-    busySince: new Map(),
+    lastTryOf: new Map(),
     now: NOW,
     ...overrides,
   });
@@ -62,7 +62,7 @@ describe("pickRebalanceMove", () => {
     expect(pick()).toMatchObject({ threads: [{ id: "t1" }], targets: [tp] });
   });
 
-  it("reaches every thread on every overloaded machine while none of them can be stopped", () => {
+  it("reaches every thread on every overloaded machine while none of them can move", () => {
     const linz = EnvironmentId.make("linz");
     const threads = [
       ...Array.from({ length: 6 }, (_, index) =>
@@ -70,7 +70,7 @@ describe("pickRebalanceMove", () => {
       ),
       thread("linz-0", { environmentId: linz }),
     ];
-    const busySince = new Map<string, number>();
+    const lastTryOf = new Map<string, number>();
     const tried: string[] = [];
     // As in the app: each try waits two minutes for its moment, and the next check starts a third.
     for (let now = NOW; now < NOW + 24 * MINUTE; now += 3 * MINUTE) {
@@ -84,13 +84,13 @@ describe("pickRebalanceMove", () => {
           [mb, NOW - 20 * MINUTE],
           [linz, NOW - 6 * MINUTE],
         ]),
-        busySince,
+        lastTryOf,
         now,
       });
       const next = move?.threads[0];
       if (next === undefined) continue;
       tried.push(next.id);
-      busySince.set(`${next.environmentId}:${next.id}`, now);
+      lastTryOf.set(`${next.environmentId}:${next.id}`, now);
     }
     expect(new Set(tried)).toEqual(new Set(threads.map(({ id }) => id)));
   });

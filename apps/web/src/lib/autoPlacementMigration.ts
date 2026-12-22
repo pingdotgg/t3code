@@ -480,8 +480,7 @@ const REBALANCE_CHECK_MS = 60_000;
 export function startAutoPlacementRebalance(): () => void {
   let watch: OverloadWatch | null = null;
   const lastTryFrom = new Map<EnvironmentId, number>();
-  /** Threads whose turn could not be stopped, as with commands in the background, and when. */
-  const busySince = new Map<string, number>();
+  const lastTryOf = new Map<string, number>();
   let checking = false;
   /** The agent works on while its project is cloned; the check after that decides anew. */
   let cloning = false;
@@ -513,7 +512,7 @@ export function startAutoPlacementRebalance(): () => void {
       weights,
       overloadedSince: watch.since,
       lastTryFrom,
-      busySince,
+      lastTryOf,
       now,
     });
     if (move === null || cloning) return;
@@ -521,6 +520,7 @@ export function startAutoPlacementRebalance(): () => void {
     lastTryFrom.set(move.threads[0]!.environmentId, now);
     for (const thread of move.threads) {
       const ref = scopeThreadRef(thread.environmentId, thread.id);
+      lastTryOf.set(scopedThreadKey(ref), now);
       const listed = await listMoveTargets(ref);
       if (!listed.ok) continue;
       const eligible = eligibleMigrationTargets(listed.value, {
@@ -550,7 +550,10 @@ export function startAutoPlacementRebalance(): () => void {
         cloning = true;
         void cloneThreadProject(thread, target)
           .then(
-            () => lastTryFrom.delete(ref.environmentId),
+            () => {
+              lastTryFrom.delete(ref.environmentId);
+              lastTryOf.delete(scopedThreadKey(ref));
+            },
             (error: unknown) =>
               reportStays(ref, { kind: "failed", message: failureMessage(error) }),
           )
@@ -577,9 +580,10 @@ export function startAutoPlacementRebalance(): () => void {
         await reportMoving(ref, target);
         return;
       }
-      // The answer can take minutes, so the next check decides afresh whether another thread moves.
+      // Its turn could not be stopped, as with commands in the background. The answer can take
+      // minutes, so the next check decides afresh whether another thread moves.
       if (startRefusal(squashAtomCommandFailure(started)) === "busy") {
-        busySince.set(scopedThreadKey(ref), Date.now());
+        lastTryOf.set(scopedThreadKey(ref), Date.now());
         lastTryFrom.delete(ref.environmentId);
       }
       return;
