@@ -629,7 +629,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                     ? nodeRuntimeUnavailableMessage("Local device support")
                     : error._tag === "DeviceHostTimeoutError"
                       ? `Agent tools did not start within ${error.timeoutMs} ms.`
-                      : error._tag === "AgentDeviceStartError"
+                      : error._tag === "AgentDeviceStartError" ||
+                          error._tag === "XcodeSetupUnfinishedError"
                         ? error.message
                         : (actionableHostFailure(error) ??
                           `Device support failed during ${error.step}.`),

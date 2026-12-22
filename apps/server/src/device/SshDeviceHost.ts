@@ -93,6 +93,7 @@ const Started = Schema.Struct({
   daemonPort: Schema.optionalKey(Schema.Int),
   token: Schema.optionalKey(Schema.String),
   entryPath: Schema.optionalKey(Schema.String),
+  xcodeSetupUnfinished: Schema.optionalKey(Schema.Boolean),
   helpers: Schema.Struct({
     serveSimAxSettings: Schema.NullOr(Schema.String),
     serveSimCli: Schema.NullOr(Schema.String),
@@ -296,6 +297,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
   let stopped = false;
   let activated = false;
   let wantsAgent = false;
+  let xcodeSetupUnfinished = false;
   let ready:
     | (DeviceHost.DeviceHostReady & {
         agentDevice?: DeviceHost.DeviceHostAgentReady["agentDevice"];
@@ -367,6 +369,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           }),
       ),
     );
+    xcodeSetupUnfinished = remote.xcodeSetupUnfinished === true;
     summary = {
       ...summary,
       platforms: remote.platforms,
@@ -707,11 +710,13 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           value?.agentDevice
             ? Effect.succeed({ ...value, agentDevice: value.agentDevice })
             : Effect.fail(
-                new DeviceHost.DeviceHostError({
-                  hostId: config.id,
-                  step: "starting agent tools",
-                  cause: new Error("Daemon endpoint missing"),
-                }),
+                xcodeSetupUnfinished
+                  ? new DeviceHost.XcodeSetupUnfinishedError({ hostId: config.id })
+                  : new DeviceHost.DeviceHostError({
+                      hostId: config.id,
+                      step: "starting agent tools",
+                      cause: new Error("Daemon endpoint missing"),
+                    }),
               ),
         ),
       ),

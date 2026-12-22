@@ -865,6 +865,22 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const ensureReady: DeviceHost.DeviceHost["Service"]["ensureReady"] = (onPhase) =>
     startLock.withPermits(1)(ensureHubReady(onPhase).pipe(Effect.map(toReady)));
 
+  // Checked on every call, never remembered: an Xcode update puts a Mac that passed back here.
+  const xcodeSetupUnfinished =
+    hostPlatform === "darwin"
+      ? runner
+          .run({
+            command: "xcodebuild",
+            args: ["-checkFirstLaunchStatus"],
+            timeout: Duration.seconds(10),
+            timeoutBehavior: "timedOutResult",
+          })
+          .pipe(
+            Effect.map((result) => !result.timedOut && Number(result.code) === 69),
+            Effect.orElseSucceed(() => false),
+          )
+      : Effect.succeed(false);
+
   const ensureAgentReady: DeviceHost.DeviceHost["Service"]["ensureAgentReady"] = (onPhase) =>
     startLock.withPermits(1)(
       Effect.gen(function* (): Generator<
@@ -873,10 +889,14 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
           | DeviceHost.DeviceHostError
           | DeviceHost.DeviceHostTimeoutError
           | DeviceHost.AgentDeviceStartError
+          | DeviceHost.XcodeSetupUnfinishedError
           | NodeRuntimeUnavailableError
         >,
         DeviceHost.DeviceHostAgentReady
       > {
+        if (yield* xcodeSetupUnfinished) {
+          return yield* new DeviceHost.XcodeSetupUnfinishedError({ hostId });
+        }
         const running = yield* ensureHubReady(onPhase);
         if (running.agentDevice) {
           const agentDevice = yield* startAgentDeviceDaemon(

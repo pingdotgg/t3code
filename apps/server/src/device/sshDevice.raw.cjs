@@ -411,8 +411,14 @@ async function install(name, version, entry) {
           );
       }
     }
+    // agent-device lists physical devices through devicectl, which starts `xcodebuild
+    // -runFirstLaunch` and its admin prompt on every call while Xcode setup is unfinished.
+    const xcodeSetupUnfinished =
+      mode === "agent-start" &&
+      process.platform === "darwin" &&
+      run("xcodebuild", ["-checkFirstLaunchStatus"], { timeout: 10000 }).status === 69;
     let agentResult = {};
-    if (mode === "agent-start") {
+    if (mode === "agent-start" && !xcodeSetupUnfinished) {
       const agentEntry = await install("agent-device", agentVersion, "bin/agent-device.mjs");
       const previousAgent = read(agentFile)?.entryPath;
       let daemon = read(daemonFile);
@@ -469,6 +475,7 @@ async function install(name, version, entry) {
         hubPort: hub.port,
         hubToken: hub.token,
         ...agentResult,
+        ...(xcodeSetupUnfinished ? { xcodeSetupUnfinished: true } : {}),
         helpers: {
           serveSimAxSettings: optional(path.join(vendor, "simax/serve-sim-ax-settings")),
           serveSimCli: optional(path.join(vendor, "serve-sim.js")),
