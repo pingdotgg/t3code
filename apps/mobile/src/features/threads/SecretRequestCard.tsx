@@ -6,6 +6,7 @@ import {
   secretRequestLink,
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
+  secretRequestReasonSpans,
   secretRequestReference,
   configuredSecretSources,
   secretRequestValue,
@@ -39,6 +40,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 
@@ -204,7 +206,19 @@ function PendingSecretRequestForm(props: {
         </Text>
         {item.reason.trim() ? (
           <Text className="font-sans text-sm leading-5 text-foreground-muted" selectable>
-            {item.reason}
+            {secretRequestReasonSpans(item.reason).map(({ start, text, marks }) => (
+              <Text
+                key={start}
+                className={cn(
+                  "text-foreground-muted",
+                  marks.includes("bold") && "font-t3-bold",
+                  marks.includes("italic") && "italic",
+                  marks.includes("code") && "font-mono text-foreground",
+                )}
+              >
+                {text}
+              </Text>
+            ))}
           </Text>
         ) : null}
       </View>

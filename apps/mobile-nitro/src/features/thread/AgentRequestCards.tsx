@@ -17,6 +17,7 @@ import {
   secretRequestLink,
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
+  secretRequestReasonSpans,
   secretRequestReference,
   configuredSecretSources,
   type SecretRequestItem,
@@ -48,6 +49,7 @@ import { msg } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
+import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -311,7 +313,39 @@ function PendingSecretRequest(props: {
 
   return (
     <Card>
-      <RequestTitle title={item.label} detail={item.reason} singleLine />
+      <View layout={{ gap: 4 }}>
+        <RequestTitle title={item.label} singleLine />
+        {item.reason.trim() ? (
+          <View>
+            {/* Nitro labels cannot nest. Keep the Open button as the only link. */}
+            {Array.from(item.reason.replaceAll("\r\n", "\n").matchAll(/^.*$/gm), (line) => (
+              <View
+                key={line.index}
+                layout={{ flexDirection: "row", flexWrap: "wrap", minHeight: 20 }}
+              >
+                {secretRequestReasonSpans(line[0]).map(({ start, text, marks }) => (
+                  <Text
+                    key={start}
+                    fontSize={14}
+                    lineHeight={20}
+                    fontWeight={
+                      marks.includes("bold")
+                        ? "bold"
+                        : marks.includes("italic")
+                          ? "medium"
+                          : "regular"
+                    }
+                    font={marks.includes("code") ? monoFont : undefined}
+                    color={marks.includes("code") ? theme.foreground : theme.muted}
+                  >
+                    {text}
+                  </Text>
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </View>
       {link !== null ? (
         <View layout={{ gap: 6 }}>
           <Button

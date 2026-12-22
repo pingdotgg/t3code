@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { parseInlineMarkdownPieces, type RichTextMark } from "./composerEditor/richText.ts";
 
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -176,6 +177,35 @@ export function secretRequestReasonParts(item: Pick<SecretRequestItem, "url" | "
     }
   }
   return { before, link, after };
+}
+
+type ReasonParts = ReturnType<typeof secretRequestReasonParts>;
+
+/** Mobile keeps the URL in the text and opens it separately. Web embeds only the validated host. */
+export function secretRequestReasonSpans(reason: string | ReasonParts) {
+  const { before, link, after } =
+    typeof reason === "string" ? { before: reason, link: null, after: "" } : reason;
+  // Parse across the host as one object so **Open https://example.org** closes its emphasis.
+  const text = before + (link ? "\uFFFC" : "") + after;
+  const at = before.length;
+  const spans: { start: number; text: string; marks: RichTextMark[]; link: ReasonParts["link"] }[] =
+    [];
+  // A URL still shown as text may itself contain Markdown delimiters. Mask its UTF-16
+  // units for parsing only, then take the visible text from the original offsets.
+  // Keep strikethrough literal so no part of a secret instruction is obscured.
+  const source = text.replaceAll("~", "\uFFFC").split("");
+  for (const { start, end } of reasonLinks(text)) source.fill("\uFFFC", start, end);
+  for (const { start, end, marks } of parseInlineMarkdownPieces(source.join(""))) {
+    if (link !== null && start <= at && at < end) {
+      if (start < at) spans.push({ start, text: text.slice(start, at), marks, link: null });
+      spans.push({ start: at, text: link.host, marks, link });
+      if (at + 1 < end)
+        spans.push({ start: at + 1, text: text.slice(at + 1, end), marks, link: null });
+    } else {
+      spans.push({ start, text: text.slice(start, end), marks, link: null });
+    }
+  }
+  return spans;
 }
 
 export type SecretRequestDisplay =

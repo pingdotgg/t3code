@@ -84,7 +84,7 @@ const HTML_OPEN_TAG =
 
 // Pieces keep source offsets, so callers can map parsed text back onto the
 // characters it came from; parsing only drops delimiters.
-function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiece[] {
+export function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiece[] {
   const literalRuns = underscores ? literalUnderscoreRuns(text) : new Set<number>();
   const root: SourcePiece[] = [];
   const stack: { delimiter: string; mark: RichTextMark; start: number; pieces: SourcePiece[] }[] =
