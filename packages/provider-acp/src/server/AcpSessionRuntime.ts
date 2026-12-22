@@ -137,6 +137,8 @@ export interface AcpSessionRuntimeOptions {
   // Treat replay going quiet as loaded, for agents whose session/load may never reply.
   readonly sessionLoadReplayIdleReadiness?: boolean;
   readonly interruptPromptOnCancel?: boolean;
+  /** Keep mode and configuration state even when the adapter consumes content directly. */
+  readonly projectSessionEvents?: boolean;
   readonly cancelMeta?: EffectAcpSchema.CancelNotification["_meta"];
   readonly initializeMeta?: EffectAcpSchema.InitializeRequest["_meta"];
   readonly ownDetachedProcessGroup?: boolean;
@@ -1713,6 +1715,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const acpContext = yield* Layer.build(
     EffectAcpClient.layerChildProcess(child, {
+      // Every consumer registers a handler. Never keep a second copy of tool payloads here.
+      rawNotifications: false,
       ...(options.transformStdout ? { transformStdout: options.transformStdout } : {}),
       ...(options.transformSessionUpdate
         ? { transformSessionUpdate: options.transformSessionUpdate }
@@ -1768,8 +1772,17 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
 
-  yield* acp.handleSessionUpdate((notification) =>
-    notificationSemaphore.withPermit(
+  yield* acp.handleSessionUpdate((notification) => {
+    // With a raw adapter, only metadata and the replay activity clock need this
+    // second handler. Keep replay accounting inside the serialized path.
+    if (
+      options.projectSessionEvents === false &&
+      !isStartupMetadataUpdate(notification) &&
+      Option.isNone(Ref.getUnsafe(sessionLoadGateRef))
+    ) {
+      return Effect.void;
+    }
+    return notificationSemaphore.withPermit(
       Effect.gen(function* () {
         if (Option.isSome(yield* Ref.get(terminationErrorRef))) {
           return;
@@ -1841,8 +1854,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         }
         yield* processSessionUpdate(notification);
       }),
-    ),
-  );
+    );
+  });
   yield* Scope.addFinalizer(
     runtimeScope,
     Ref.set(stoppingRef, true).pipe(Effect.andThen(Deferred.succeed(runtimeClosed, undefined))),

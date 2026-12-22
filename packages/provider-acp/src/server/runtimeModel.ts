@@ -64,7 +64,7 @@ export interface AcpAgentTerminalState {
   readonly pendingOutputBytes?: Uint8Array;
 }
 
-type AcpAgentTerminalUpdate = Extract<
+export type AcpAgentTerminalUpdate = Extract<
   EffectAcpSchema.SessionUpdate,
   { readonly sessionUpdate: "terminal_update" | "terminal_output_chunk" }
 >;
