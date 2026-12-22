@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  DEFAULT_PR_LIST_CONTROLS,
+  filterPullRequestList,
+} from "@t3tools/client-runtime/pull-request-list";
+import {
   EnvironmentId,
   ProjectId,
   type PullRequestActivity,
@@ -8,7 +12,7 @@ import {
   type PullRequestListResult,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import {
   appendPullRequestListPage,
@@ -17,17 +21,15 @@ import {
   nextPullRequestListInput,
   pullRequestListHead,
   pullRequestListInput,
+  pullRequestListNotices,
   pullRequestStatKey,
   readPullRequestStat,
   withAnsweredPullRequestStats,
   withListedPullRequests,
   withShownPullRequestStats,
 } from "./pullRequestList.ts";
-import {
-  canPerformPullRequestAction,
-  pullRequestReviewSummary,
-  resolveMergeMethod,
-} from "./pullRequestPresentation.ts";
+import type { PullRequestActionSubject } from "@t3tools/client-runtime/pull-request-actions";
+import { pullRequestReviewSummary, resolveMergeMethod } from "./pullRequestPresentation.ts";
 
 const projectId = ProjectId.make("project");
 
@@ -109,7 +111,7 @@ describe("pull request list pagination and stats cache", () => {
   const first = EnvironmentId.make("env-a");
   const second = EnvironmentId.make("env-b");
 
-  it("merges environment pages once per PR, newest first", () => {
+  it("keeps each environment copy so filtering prefers connected rows", () => {
     const merged = mergeEnvironmentPullRequestPages([
       {
         environmentId: first,
@@ -123,9 +125,31 @@ describe("pull request list pagination and stats cache", () => {
         ),
       },
     ]);
-    expect(merged.entries.map((row) => [row.number, row.environmentId])).toEqual([
+    const filtered = filterPullRequestList(
+      merged.entries,
+      DEFAULT_PR_LIST_CONTROLS,
+      merged.viewers,
+      "",
+      merged.localSearchHosts,
+      new Set([second]),
+    );
+    expect(filtered.map((row) => [row.number, row.environmentId])).toEqual([
       [2, second],
-      [1, first],
+      [1, second],
+    ]);
+  });
+
+  it("shows each notice once when environments report the same project error", () => {
+    const error = { projectId, projectTitle: "code", message: "GitHub sign-in expired" };
+    const merged = mergeEnvironmentPullRequestPages(
+      [first, second].map((environmentId) => ({
+        environmentId,
+        pages: pullRequestListHead(null, listResult([], { errors: [error] })),
+      })),
+    );
+    expect(pullRequestListNotices(["Laptop: timed out"], merged.errors)).toEqual([
+      "Laptop: timed out",
+      "code: GitHub sign-in expired",
     ]);
   });
 
@@ -266,19 +290,19 @@ describe("pullRequestReviewSummary", () => {
     });
     const reviewers = [{ login: "reviewer", name: null, avatarUrl: null }];
     expect(
-      pullRequestReviewSummary({ reviewers }, activity({ comments: [approval] }), mFallback).title,
+      pullRequestReviewSummary({ reviewers }, activity({ comments: [approval] }), mSource).title,
     ).toBe("Approved by reviewer");
     expect(
       pullRequestReviewSummary(
         { reviewers },
         activity({ comments: [approval], commits: [commit("late", "2026-11-01T02:00:00Z")] }),
-        mFallback,
+        mSource,
       ).title,
     ).toBe("Awaiting review");
   });
 });
 
-type ActionDetail = Parameters<typeof canPerformPullRequestAction>[0];
+type ActionDetail = PullRequestActionSubject;
 
 function actionDetail(overrides: Partial<ActionDetail> = {}): ActionDetail {
   return {
@@ -296,19 +320,7 @@ function actionDetail(overrides: Partial<ActionDetail> = {}): ActionDetail {
   };
 }
 
-describe("pull request actions", () => {
-  it("offers state actions only where they apply", () => {
-    const open = actionDetail();
-    expect(canPerformPullRequestAction(open, "merge")).toBe(true);
-    expect(canPerformPullRequestAction(open, "draft")).toBe(true);
-    expect(canPerformPullRequestAction(open, "ready")).toBe(false);
-    expect(canPerformPullRequestAction(actionDetail({ isDraft: true }), "merge")).toBe(false);
-    expect(
-      canPerformPullRequestAction(actionDetail({ mergeability: "conflicting" }), "merge"),
-    ).toBe(false);
-    expect(canPerformPullRequestAction(actionDetail({ state: "merged" }), "close")).toBe(false);
-  });
-
+describe("pull request merge method", () => {
   it("resolves merge method from selection, project default, saved preference, then allowed fallback", () => {
     const detail = actionDetail();
     expect(resolveMergeMethod(detail, "rebase", "merge", "merge")).toBe("rebase");

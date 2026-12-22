@@ -119,9 +119,12 @@ export const workingTreeStatusRevision = (status: VcsStatusResult | null | undef
   status
     ? JSON.stringify([
         status.refName,
+        status.headSha,
         status.workingTree.insertions,
         status.workingTree.deletions,
-        status.workingTree.files.map((file) => [file.path, file.insertions, file.deletions]),
+        status.workingTree.filesOmitted === true
+          ? (status.workingTree.filesDigest ?? status.workingTree.fileCount ?? 0)
+          : status.workingTree.files.map((file) => [file.path, file.insertions, file.deletions]),
       ])
     : undefined;
 

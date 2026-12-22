@@ -17,7 +17,7 @@ import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts"
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
-import { setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
+import { getWslState, setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
 
 const decodeWslState = Schema.decodeUnknownEffect(DesktopWslStateSchema);
 
@@ -46,7 +46,7 @@ function layerLifecycle(relaunchReasons: Array<string>) {
         Effect.sync(() => {
           relaunchReasons.push(reason);
         }),
-      register: Effect.void,
+      register: () => Effect.void,
     }),
   );
 }
@@ -84,6 +84,34 @@ const layerUnusedLifecycleRuntime = Layer.mergeAll(
 );
 
 describe("WSL IPC", () => {
+  it.effect("stops listing distros once WSL is uninstalled while Desktop is open", () => {
+    const ubuntu = { name: "Ubuntu", isDefault: true, version: 2 as const };
+    let installed = true;
+    const readState = getWslState.handler(undefined).pipe(Effect.flatMap(decodeWslState));
+    return Effect.gen(function* () {
+      const before = yield* readState;
+      assert.deepEqual([before.available, before.distros], [true, [ubuntu]]);
+      installed = false;
+      const removed = yield* readState;
+      assert.deepEqual([removed.available, removed.distros], [false, []]);
+      installed = true;
+      const restored = yield* readState;
+      assert.deepEqual([restored.available, restored.distros], [true, [ubuntu]]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          DesktopAppSettings.layerTest(),
+          DesktopWslEnvironment.layerTest({
+            isAvailable: true,
+            recheckAvailability: () => installed,
+            distros: [ubuntu],
+          }),
+          layerWslBackend(),
+        ),
+      ),
+    );
+  });
+
   it.effect("stages WSL-only preferences and relaunches only after enabling", () => {
     const relaunchReasons: Array<string> = [];
     const layer = Layer.mergeAll(

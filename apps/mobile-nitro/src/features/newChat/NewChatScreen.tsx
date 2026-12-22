@@ -5,20 +5,41 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthFilesystemReadScope, type OrchestrationMessageContext } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  AuthFilesystemReadScope,
+  type OrchestrationMessageContext,
+  resolveEnvironmentMachineKind,
+} from "@t3tools/contracts";
+import { truncate } from "@t3tools/shared/String";
+import { Atom } from "effect/reactivity";
+import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import type { DraftAttachment } from "../../state/composerAttachments.ts";
+import {
+  type DraftAttachment,
+  draftAttachmentsAtom,
+  useDraftImportsPending,
+} from "../../state/composerAttachments.ts";
+import {
+  composerDraftsAtom,
+  forgetNewChatTarget,
+  setNewChatTarget,
+} from "../../state/composerDrafts.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   type NewChatDraft,
   newChatDraftAtom,
+  newChatReadyAtom,
+  resetNewChat,
+  sendNewChat,
   startNewChat,
   updateNewChat,
 } from "../../state/newChat.ts";
@@ -26,27 +47,38 @@ import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
+import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, chooseOption, dismissKeyboard } from "../../ui/uikit.ts";
+import { alert, dismissKeyboard } from "../../ui/uikit.ts";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
+import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
+import { useDraftGitMenu } from "./useDraftGitMenu.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
+const NO_SETTINGS = Atom.make<ComposerSettings>({});
 // What RN's heading splits on to underline the project in the middle of its sentence.
 const HEADING_PROJECT_SLOT = "\uE000";
+// The hero sits a third of the way down the space above the composer, like apps/mobile; measured
+// against it, the composer's own top margin adds a little to the third.
+const HERO_RISE = 0.37;
 
-/** A small inline control above the draft, like apps/mobile's ComposerInlineControl. */
+/** apps/mobile's ComposerInlineControl: a quiet icon-and-label control above the draft. */
 function InlineControl(props: {
-  readonly icon: string;
+  readonly icon: string | React.ReactNode;
   readonly label: string;
   readonly onPress?: () => void;
   readonly chevron?: boolean;
+  readonly suffix?: React.ReactNode;
 }) {
   const theme = useTheme();
   const enabled = props.onPress !== undefined;
@@ -56,27 +88,48 @@ function InlineControl(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 5,
-        height: 30,
+        gap: 6,
+        height: 44,
         paddingLeft: 8,
         paddingRight: 8,
         flexShrink: 1,
       }}
+      style={{ opacity: enabled ? 1 : 0.45 }}
     >
-      <Icon name={props.icon} size={13} color={theme.secondary} />
+      {typeof props.icon === "string" ? (
+        <Icon name={props.icon} size={16} color={theme.iconMuted} />
+      ) : (
+        props.icon
+      )}
       <Text
         fontSize={14}
-        color={enabled ? theme.foreground : theme.secondary}
+        fontWeight="medium"
+        color={theme.muted}
         numberOfLines={1}
+        iosRenderer="label"
         ellipsizeMode="tail"
         layout={{ flexShrink: 1 }}
       >
         {props.label}
       </Text>
-      {props.chevron && enabled ? (
-        <Icon name="chevron.right" size={10} color={theme.tertiary} />
-      ) : null}
+      {props.chevron ? <Icon name="chevron.right" size={11} color={theme.iconMuted} /> : null}
+      {props.suffix}
     </Pressable>
+  );
+}
+
+/** apps/mobile's NewTaskWorkspaceIcon: a folder, badged with a branch unless it is the project checkout. */
+function WorkspaceIcon(props: { readonly worktree: boolean }) {
+  const theme = useTheme();
+  const folder = <Icon name="folder" size={16} color={theme.iconMuted} />;
+  if (!props.worktree) return folder;
+  return (
+    <View layout={{ width: 16, height: 16 }}>
+      {folder}
+      <View layout={{ position: "absolute", right: -4, bottom: -4 }}>
+        <Icon name="arrow.triangle.branch" size={9} color={theme.iconMuted} />
+      </View>
+    </View>
   );
 }
 
@@ -84,15 +137,35 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const { draft } = props;
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom", "left", "right", "top");
+  const insets = useSafeArea("left", "right", "top");
+  const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
-  const openingScratchRef = useRef(false);
+  // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
+  // like apps/mobile. Taller screens keep the hero; the keyboard's height is not known here.
+  const [focused, setFocused] = useState(false);
+  const posture = useIOSChromePosture();
+  // A sent draft keeps this layout until the thread replaces it, so the hero never returns.
+  const editing =
+    (focused || submitting) && (posture === "duo-folded" || posture === "duo-unfolded-landscape");
+  const pendingScratchRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const cancel = () => {
+      if (pendingScratchRef.current === null) return;
+      pendingScratchRef.current.abort();
+      pendingScratchRef.current = null;
+      setOpeningScratch(false);
+    };
+    const offBlur = navigation.addListener("blur", cancel);
+    return () => {
+      offBlur();
+      pendingScratchRef.current?.abort();
+      pendingScratchRef.current = null;
+    };
+  }, [navigation]);
   const context = useNewChatContext(draft);
   const {
-    targets,
-    allProjects,
     target,
     environmentId,
     projects,
@@ -101,30 +174,79 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     isScratchDraft,
     fallbackProject,
     project,
+    projectLabel,
   } = context;
   const { branchesResult, branchList, isGitRepo, currentBranch, workspaceMode, baseBranch } =
     context;
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
-  // The model chip and picker read the draft's project for its default model.
+  const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
+  const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
+  const screenFocused = useIsFocused();
+  // The model chip and picker read the draft's project for its default model. A pushed picker may
+  // be choosing No project, so the fallback waits until this screen is focused again.
   useEffect(() => {
-    if (draft.projectId === null && fallbackProject !== null) {
-      updateNewChat({ projectId: fallbackProject.id });
+    if (draft.projectId === null && fallbackProject !== null && screenFocused && !openingScratch) {
+      updateNewChat({
+        environmentId: fallbackProject.environmentId,
+        projectId: fallbackProject.id,
+      });
     }
-  }, [draft.projectId, fallbackProject]);
+  }, [draft.projectId, fallbackProject, screenFocused, openingScratch]);
 
+  const projectId = project?.id;
+  const draftKey = `${environmentId}:${draft.threadId}`;
+  const hasText = useAtomValue(composerDraftsAtom, (drafts) =>
+    Boolean(drafts[draftKey]?.text.trim()),
+  );
+  const attachments = useAtomValue(draftAttachmentsAtom(draftKey));
+  const settings = useAtomValue(
+    environmentId === null
+      ? NO_SETTINGS
+      : composerSettingsAtom({ environmentId, threadId: draft.threadId }),
+  );
+  const importsPending = useDraftImportsPending(draftKey);
+  const hasContent = hasText || attachments.length > 0 || importsPending;
+  const draftReady = useAtomValue(newChatReadyAtom(draftKey));
+  useEffect(() => {
+    if (submitting || !draftReady) return;
+    // An emptied draft leaves Unsent, so removed attachments do not return on relaunch.
+    if (!hasContent) forgetNewChatTarget(draftKey);
+    else if (environmentId !== null && projectId !== undefined) {
+      setNewChatTarget({ ...draft, environmentId, projectId }, { ...settings, attachments });
+    }
+  }, [
+    draft,
+    draftKey,
+    draftReady,
+    environmentId,
+    projectId,
+    submitting,
+    hasContent,
+    settings,
+    attachments,
+  ]);
+
+  // Also while the first read is in flight: its answer may predate the repository.
+  const awaitsRepositoryChoice =
+    !isScratchDraft &&
+    (project?.trackedFolders?.length ?? 0) > 0 &&
+    (context.repositoryChoices === null || context.repositoryChoices.length === 0);
   const offersNoRepositoryChoice =
     workspaceMode === "worktree" && context.repositoryChoices?.length === 0;
   const refreshRepositoryChoices = useEffectEvent(context.refreshRepositoryChoices);
-  // A hidden repository picker has nothing to press; re-read on entry or app return.
+  // A hidden repository picker has nothing to press; re-read when it is offered.
   useEffect(() => {
-    if (!offersNoRepositoryChoice) return;
-    refreshRepositoryChoices();
+    if (offersNoRepositoryChoice) refreshRepositoryChoices();
+  }, [offersNoRepositoryChoice]);
+  // A tracked folder may have become a repository outside the app, whatever mode the draft holds.
+  useEffect(() => {
+    if (!awaitsRepositoryChoice) return;
     return onAppStateChange((state) => {
       if (state === "active") refreshRepositoryChoices();
     });
-  }, [offersNoRepositoryChoice]);
+  }, [awaitsRepositoryChoice]);
 
   const effective: NewChatDraft = {
     ...draft,
@@ -140,17 +262,28 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     navigation.push("AddProject", environmentId === null ? undefined : { environmentId });
   };
   const selectScratch = async () => {
-    if (environmentId === null || !scratchReady || openingScratchRef.current) return;
-    openingScratchRef.current = true;
+    if (
+      environmentId === null ||
+      !scratchReady ||
+      !navigation.isFocused() ||
+      pendingScratchRef.current !== null ||
+      appAtomRegistry.get(newChatDraftAtom) !== draft
+    ) {
+      return;
+    }
+    const request = new AbortController();
+    pendingScratchRef.current = request;
     setOpeningScratch(true);
     const result = await runAtomCommand(
       appAtomRegistry,
       projectEnvironment.openScratch,
       { environmentId, input: {} },
-      { reportFailure: false },
+      { reportFailure: false, signal: request.signal },
     );
-    openingScratchRef.current = false;
+    if (request.signal.aborted || pendingScratchRef.current !== request) return;
+    pendingScratchRef.current = null;
     setOpeningScratch(false);
+    if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== draft) return;
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
@@ -170,56 +303,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       repositories: null,
     });
   };
-  const chooseProject = () => {
-    dismissKeyboard();
-    const scratchIndex = scratchReady ? 0 : -1;
-    const options = [
-      ...(scratchReady ? [{ title: m(msg("No project")), selected: isScratchDraft }] : []),
-      ...projects.map((entry) => ({
-        title: entry.title,
-        selected: !isScratchDraft && entry.id === project?.id,
-      })),
-      { title: m(msg("Add project…")), selected: false },
-    ];
-    void chooseOption(m(msg("Choose project")), options).then((index) => {
-      if (index < 0) return;
-      if (index === scratchIndex) {
-        void selectScratch();
-        return;
-      }
-      const projectIndex = scratchReady ? index - 1 : index;
-      const chosen = projects[projectIndex];
-      if (chosen) updateNewChat({ projectId: chosen.id, baseBranch: null, repositories: null });
-      else if (projectIndex === projects.length) addProject();
-    });
-  };
-  const chooseEnvironment = () => {
-    dismissKeyboard();
-    void chooseOption(
-      m(msg("Environment")),
-      targets.map((entry) => ({
-        title: entry.label,
-        selected: entry.environmentId === environmentId,
-      })),
-    ).then((index) => {
-      const chosen = targets[index];
-      if (!chosen || chosen.environmentId === environmentId) return;
-      // The same project on the other machine, matched by title as apps/mobile falls back to.
-      const match = allProjects.find(
-        (entry) => entry.environmentId === chosen.environmentId && entry.title === project?.title,
-      );
-      updateNewChat({
-        environmentId: chosen.environmentId,
-        projectId: match?.id ?? null,
-        baseBranch: null,
-        repositories: null,
-      });
-    });
-  };
-  const openPicker = (screen: "NewChatBranch" | "NewChatRepositories") => {
+  const openPicker = (
+    screen: "NewChatBranch" | "NewChatEnvironment" | "NewChatProject" | "NewChatRepositories",
+  ) => {
     dismissKeyboard();
     navigation.push(screen, undefined);
   };
+  const chooseProject = () => openPicker("NewChatProject");
+  const chooseEnvironment = () => openPicker("NewChatEnvironment");
   const openFiles = () => {
     if (environmentId === null) return;
     dismissKeyboard();
@@ -238,102 +329,203 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
-    const result = await startNewChat({
-      draft: effective,
-      text,
-      attachments,
-      mentions,
-      currentBranch,
-      isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
-      tracksGitRepositories: context.tracksGitRepositories,
-    });
-    setSubmitting(false);
-    if (result.failure !== null) return result.failure;
-    if (result.queued || environmentId === null) {
-      navigation.goBack();
+    // An incoming share waits for this, so it never lands on the thread being sent.
+    return sendNewChat(draft.threadId, async () => {
+      const result = await startNewChat({
+        draft: effective,
+        text,
+        attachments,
+        mentions,
+        currentBranch,
+        isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
+        tracksGitRepositories: context.tracksGitRepositories,
+      });
+      if (result.failure !== null) {
+        setSubmitting(false);
+        if (result.discardDraft) {
+          resetNewChat({ ...effective, environmentId: null, projectId: null });
+          return null;
+        }
+        return result.failure;
+      }
+      if (result.queued || environmentId === null) {
+        navigation.goBack();
+      } else {
+        // The stack holds the replace while the draft's editor keeps the keyboard up.
+        dismissKeyboard();
+        navigation.replace("Thread", {
+          environmentId,
+          threadId: draft.threadId,
+          title: truncate(text.split("\n")[0]!, 60) || mNow(msg("New thread")),
+          subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+        });
+      }
+      resetNewChat(effective);
       return null;
-    }
-    navigation.replace("Thread", {
-      environmentId,
-      threadId: draft.threadId,
-      title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
-      subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
     });
-    return null;
   };
 
   const [headingBefore = "", headingAfter = ""] = m(
     msg`What should we build in ${{ project: HEADING_PROJECT_SLOT }}?`,
   ).split(HEADING_PROJECT_SLOT);
-  const projectLabel = isScratchDraft ? m(msg("No project")) : (project?.title ?? "");
+  // The sentence breaks before its last word, so that word leads the project's line.
+  const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
+  const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
+  const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
+  const contextProjectLabel = isScratchDraft ? m(msg("No project")) : (projectLabel ?? "");
+  const environmentLabel = target?.label ?? m(msg("Environment"));
+  const machineIcon = ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
+  const offlineDot =
+    target?.connected === false ? (
+      <View
+        layout={{ width: 6, height: 6 }}
+        style={{ background: theme.danger, cornerRadius: 3 }}
+      />
+    ) : null;
 
+  const worktree = workspaceMode === "worktree";
+  const pullRequest =
+    worktree && draft.pullRequestReference
+      ? sourceControlClients.parseChangeRequestUrl(draft.pullRequestReference)
+      : null;
+  const shownBranch = worktree ? baseBranch : currentBranch;
+  const branchLabel =
+    pullRequest !== null
+      ? m(
+          msg`${select(
+            { term: changeRequestTermKind(pullRequest.definition.changeRequest.singular) },
+            {
+              mr: part`From MR #${{ number: pullRequest.link.number }}`,
+              cr: part`From change request #${{ number: pullRequest.link.number }}`,
+              other: part`From PR #${{ number: pullRequest.link.number }}`,
+            },
+          )}`,
+        )
+      : shownBranch === null
+        ? environmentReady && branchesResult._tag === "Initial"
+          ? m(msg("Loading branches…"))
+          : m(msg("Choose branch"))
+        : !worktree
+          ? shownBranch
+          : context.startFromOrigin
+            ? m(msg`From ${{ branchName: shownBranch }} (remote)`)
+            : m(msg`From ${{ branchName: shownBranch }}`);
+  // Unread refs count as a repository, like apps/mobile, so the controls do not flash disabled.
+  const gitRepo = branchList === null ? !isScratchDraft : isGitRepo;
+
+  const environmentControl = (
+    <Pressable
+      onPress={chooseEnvironment}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingLeft: 12,
+        paddingRight: 12,
+        paddingTop: 8,
+        paddingBottom: 8,
+      }}
+    >
+      <Icon name={machineIcon} size={13} color={theme.iconMuted} />
+      <Text
+        fontSize={14}
+        color={theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+        ellipsizeMode="tail"
+        layout={{ flexShrink: 1 }}
+      >
+        {m(msg`on ${{ label: environmentLabel }}`)}
+      </Text>
+      <Icon name="chevron.right" size={11} color={theme.iconMuted} />
+      {offlineDot}
+    </Pressable>
+  );
+
+  const contextControls = (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <InlineControl icon="folder" label={contextProjectLabel} onPress={chooseProject} chevron />
+      <InlineControl
+        icon={machineIcon}
+        label={environmentLabel}
+        onPress={chooseEnvironment}
+        chevron
+        suffix={offlineDot}
+      />
+    </View>
+  );
+  const workspaceControls = (
+    <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 2 }}>
+      <InlineControl
+        icon={<WorkspaceIcon worktree={worktree} />}
+        label={worktree ? m(msg("New worktree")) : m(msg("Current checkout"))}
+        {...(context.canWorktree
+          ? {
+              onPress: () => updateNewChat({ workspaceMode: worktree ? "local" : "worktree" }),
+            }
+          : {})}
+      />
+      {worktree && (context.repositoryChoices?.length ?? 0) > 0 ? (
+        <InlineControl
+          icon="folder.badge.plus"
+          label={context.repositorySelection.label}
+          onPress={() => {
+            context.refreshRepositoryChoices();
+            openPicker("NewChatRepositories");
+          }}
+          chevron
+        />
+      ) : null}
+      {worktree && !gitRepo ? (
+        <View layout={{ height: 44, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}>
+          <Text
+            fontSize={14}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            ellipsizeMode="tail"
+          >
+            {m(msg("Each repository starts from its own default branch"))}
+          </Text>
+        </View>
+      ) : (
+        <InlineControl
+          icon="arrow.triangle.branch"
+          label={branchLabel}
+          {...(gitRepo ? { onPress: () => openPicker("NewChatBranch") } : {})}
+          chevron
+        />
+      )}
+    </View>
+  );
   const accessory =
     project === null ? null : (
-      <View layout={{ gap: 0, paddingLeft: 4, paddingRight: 4 }}>
-        <View layout={{ flexDirection: "row", alignItems: "center" }}>
-          <InlineControl icon="folder" label={projectLabel} onPress={chooseProject} chevron />
-          <InlineControl
-            icon={target?.connected === false ? "wifi.slash" : "desktopcomputer"}
-            label={target?.label ?? m(msg("Environment"))}
-            {...(targets.length > 1 ? { onPress: chooseEnvironment } : {})}
-            chevron
-          />
-        </View>
-        {context.canWorktree ? (
-          <View layout={{ flexDirection: "row", alignItems: "center" }}>
-            <InlineControl
-              icon={workspaceMode === "worktree" ? "plus.square.on.square" : "laptopcomputer"}
-              label={
-                workspaceMode === "worktree" ? m(msg("New worktree")) : m(msg("Current checkout"))
-              }
-              onPress={() =>
-                updateNewChat({ workspaceMode: workspaceMode === "local" ? "worktree" : "local" })
-              }
-            />
-            {workspaceMode === "worktree" && (context.repositoryChoices?.length ?? 0) > 0 ? (
-              <InlineControl
-                icon="folder.badge.plus"
-                label={context.repositorySelection.label}
-                onPress={() => {
-                  context.refreshRepositoryChoices();
-                  openPicker("NewChatRepositories");
-                }}
-                chevron
-              />
-            ) : null}
-            {isGitRepo ? (
-              <InlineControl
-                icon="arrow.triangle.branch"
-                label={
-                  workspaceMode === "worktree"
-                    ? m(msg`From ${{ branchName: baseBranch ?? "HEAD" }}`)
-                    : (currentBranch ?? m(msg("Detached HEAD")))
-                }
-                onPress={() => openPicker("NewChatBranch")}
-                chevron
-              />
-            ) : workspaceMode === "worktree" ? (
-              <InlineControl
-                icon="arrow.triangle.branch"
-                label={m(msg("Each from its default branch"))}
-              />
-            ) : null}
-          </View>
-        ) : null}
+      // The composer stacks this 6pt above the bar; apps/mobile leaves 4.
+      <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
+        {editing ? contextControls : null}
+        {isScratchDraft ? null : workspaceControls}
       </View>
     );
-
+  const headingText = { fontSize: 24, fontWeight: "medium", color: theme.foreground } as const;
   return (
-    <KeyboardInset layout={{ flex: 1 }} style={{ background: theme.screen }}>
+    <KeyboardInset
+      contentRise={HERO_RISE}
+      layout={{ flex: 1 }}
+      style={{ background: theme.screen }}
+    >
       <NavigationBar
         {...(project !== null && canReadFiles && project.workspaceRoot !== ""
           ? {
               actions: {
-                items: [{ id: "files", title: m(msg("Files")), systemImage: "folder" }],
+                items: [{ id: "files", title: m(msg("Open files")), systemImage: "folder" }],
                 onSelect: openFiles,
               },
             }
           : {})}
+        {...(gitMenu === null ? {} : { menus: [gitMenu] })}
+        androidMenuButtons
+        // Android lists Open files first; so does the menu the Duo's rail folds both into.
+        menusFirst={Platform.OS === "ios" && !posture.startsWith("duo")}
       />
       <View
         layout={{
@@ -341,9 +533,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           alignItems: "center",
           paddingLeft: insets.left + 24,
           paddingRight: insets.right + 24,
-          paddingTop: insets.top + 24,
-          paddingBottom: insets.bottom + 96,
-          gap: 6,
+          paddingTop: insets.top + 18,
+          // The native inset raises this as the composer and keyboard cover the screen.
+          paddingBottom: 24,
         }}
       >
         <View layout={{ flexGrow: 1 }} />
@@ -399,11 +591,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               </View>
             </View>
           )
-        ) : isScratchDraft ? (
-          <>
-            <Text fontSize={24} fontWeight="medium" color={theme.foreground}>
-              {m(msg("What should we work on?"))}
-            </Text>
+        ) : editing ? null : isScratchDraft ? (
+          <View layout={{ alignItems: "center", gap: 8 }}>
+            <Text {...headingText}>{m(msg("What should we work on?"))}</Text>
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
               <InlineControl
                 icon="folder"
@@ -411,39 +601,26 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
                 onPress={chooseProject}
                 chevron
               />
-              {targets.length > 1 ? (
-                <InlineControl
-                  icon={target.connected === false ? "wifi.slash" : "desktopcomputer"}
-                  label={target.label}
-                  onPress={chooseEnvironment}
-                  chevron
-                />
-              ) : null}
+              {environmentControl}
             </View>
-          </>
+          </View>
         ) : (
-          <>
-            <Text fontSize={24} fontWeight="medium" color={theme.foreground}>
-              {headingBefore.trimEnd()}
-            </Text>
-            <View layout={{ flexDirection: "row", alignItems: "center" }}>
-              <Pressable onPress={chooseProject} layout={{ maxWidth: 250 }}>
-                <Text
-                  fontSize={24}
-                  fontWeight="medium"
-                  color={theme.foreground}
-                  numberOfLines={1}
-                  ellipsizeMode="tail"
-                >
-                  {project.title}
-                </Text>
-                <View layout={{ height: 1 }} style={{ background: theme.secondary }} />
-              </Pressable>
-              <Text fontSize={24} fontWeight="medium" color={theme.foreground}>
-                {headingAfter}
-              </Text>
+          <View layout={{ alignItems: "center", gap: 24 }}>
+            <View layout={{ alignItems: "center", gap: 9 }}>
+              <Text {...headingText}>{headingFirstLine}</Text>
+              <View layout={{ flexDirection: "row", alignItems: "center" }}>
+                <Text {...headingText}>{headingLead}</Text>
+                <Pressable onPress={chooseProject} layout={{ maxWidth: 250, flexShrink: 1 }}>
+                  <Text {...headingText} numberOfLines={1} iosRenderer="label" ellipsizeMode="tail">
+                    {projectLabel ?? project.title}
+                  </Text>
+                  <View layout={{ height: 1 }} style={{ background: theme.muted }} />
+                </Pressable>
+                <Text {...headingText}>{headingAfter}</Text>
+              </View>
             </View>
-          </>
+            {environmentControl}
+          </View>
         )}
         <View layout={{ flexGrow: 2 }} />
       </View>
@@ -455,21 +632,16 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             paddingBottom: 8,
           }}
         >
-          <ProjectCloneBanner
-            clone={clone}
-            project={project}
-            onRemoved={() =>
-              updateNewChat({ projectId: null, baseBranch: null, repositories: null })
-            }
-          />
+          <ProjectCloneBanner clone={clone} project={project} />
         </View>
       ) : null}
       {threadRef === null || project === null ? null : (
         <Composer
           threadRef={threadRef}
-          bottomInset={insets.bottom}
+          bottomInset={bottomInset}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
+          onFocusChange={setFocused}
           onSend={send}
         />
       )}
@@ -480,5 +652,5 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
 /** apps/mobile's new-task draft: pick where it runs, then the first message creates the thread. */
 export function NewChatScreen() {
   const draft = useAtomValue(newChatDraftAtom);
-  return draft === null ? null : <NewChatContent draft={draft} />;
+  return draft === null ? null : <NewChatContent key={draft.threadId} draft={draft} />;
 }

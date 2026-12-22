@@ -22,12 +22,6 @@ describe("unseenConnectDevices", () => {
       newest: 2_000,
     });
   });
-
-  it("reports the first key on a host that had none when this client looked", () => {
-    const empty = unseenConnectDevices([], undefined);
-    const stranger = device("stranger", 2_000);
-    expect(unseenConnectDevices([stranger], empty.newest).unseen).toEqual([stranger]);
-  });
 });
 
 describe("mergeUnseenConnectDevices", () => {

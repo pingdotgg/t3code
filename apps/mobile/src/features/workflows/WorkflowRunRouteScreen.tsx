@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { askedAgo, workflowStartedAgo } from "@t3tools/client-runtime/relative-time";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -101,12 +102,7 @@ function QuestionCard(props: {
             {gt({ context: "workflow run status: it waits on a person" })`Needs you`}
           </Text>
           <Text className="text-xs text-foreground-muted">
-            <T>
-              asked{" "}
-              <Var>
-                <RelativeTime timestamp={question.askedAt} />
-              </Var>
-            </T>
+            <RelativeTime timestamp={question.askedAt} sentence={askedAgo} />
           </Text>
         </View>
       )}
@@ -248,8 +244,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     );
 
   const state = workflowRunState(node, m);
-  const steps = detail.data?.steps;
-  const feed = steps === undefined ? null : workflowRunFeedOf(node, steps);
+  const feed = detail.data === null ? null : workflowRunFeedOf(node, detail.data);
   const beats = (feed ?? []).flatMap((row) =>
     row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
   );
@@ -327,12 +322,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
         <View className="flex-row items-center gap-2">
           <WorkflowChip name={run.workflow} />
           <Text className="text-xs text-foreground-muted">
-            <T>
-              <Var>{run.workflow}</Var> · started{" "}
-              <Var>
-                <RelativeTime timestamp={run.startedAt} />
-              </Var>
-            </T>
+            <RelativeTime timestamp={run.startedAt} sentence={workflowStartedAgo(run.workflow)} />
           </Text>
         </View>
         {run.subject === undefined ? null : (

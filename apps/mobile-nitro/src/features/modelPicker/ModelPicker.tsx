@@ -1,6 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
+import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import {
   DEFAULT_SERVER_SETTINGS,
   managedRuntimeModeDenial,
@@ -11,9 +13,16 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
-import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
+import {
+  getProviderOptionCurrentLabel,
+  getProviderOptionCurrentValue,
+} from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
+import {
+  modelFavoriteChanges,
+  resolveModelFavoriteSlug,
+  resolveModelPreferences,
+} from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -28,16 +37,18 @@ import {
   useState,
 } from "react";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListRenderers,
   renderRoot,
   Text,
+  useRootContext,
   View,
   ViewController,
 } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   defaultNewThreadModel,
@@ -56,11 +67,13 @@ import {
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { SwitchGlyph } from "../settings/controls.tsx";
 import {
   buildModelOptions,
+  findModelOption,
   groupByProvider,
   type ModelOption,
   optionDescriptors,
@@ -80,7 +93,6 @@ export type DraftModelPickerTarget = {
 };
 type PickerTarget = ThreadRef | DraftModelPickerTarget;
 type Rail = "favorites" | string;
-type Filters = { readonly favoritesOnly: boolean; readonly showLegacy: boolean };
 
 function isDraftTarget(target: PickerTarget | null): target is DraftModelPickerTarget {
   return target !== null && "kind" in target && target.kind === "draft";
@@ -97,12 +109,11 @@ export const RUNTIME_MODE_CHOICES: ReadonlyArray<{
   { mode: "full-access", label: msg("Full access") },
 ];
 
-// The picker is one native sheet, reused: these say which thread or draft it edits and how it filters.
+// The picker is one native sheet, reused: these say which thread or draft it edits and what it shows.
 const targetAtom = Atom.make<PickerTarget | null>(null).pipe(Atom.keepAlive);
 const queryAtom = Atom.make("").pipe(Atom.keepAlive);
-const filtersAtom = Atom.make<Filters>({ favoritesOnly: false, showLegacy: false }).pipe(
-  Atom.keepAlive,
-);
+/** The providers whose older models "Show more" has revealed, until the sheet opens again. */
+const expandedLegacyAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
 const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
 
 /** The thread's model and permissions as the next message uses them: the composer's picks first. */
@@ -114,26 +125,22 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const draft = useAtomValue(newChatDraftAtom);
   const draftProjectId =
     shell === null && draft !== null && draft.threadId === ref?.threadId ? draft.projectId : null;
-  const draftProject = useAtomValue(
-    ref && draftProjectId
-      ? environmentProjects.projectAtom({
-          environmentId: ref.environmentId,
-          projectId: draftProjectId,
-        })
+  const projectId = shell?.projectId ?? draftProjectId;
+  const project = useAtomValue(
+    ref && projectId
+      ? environmentProjects.projectAtom({ environmentId: ref.environmentId, projectId })
       : NO_PROJECT,
   );
-  const projectId = shell?.projectId ?? draftProjectId;
   const selection: ModelSelection | null =
     settings.modelSelection ??
-    shell?.modelSelection ??
-    (draftProjectId ? defaultNewThreadModel(config, draftProject) : null);
+    (shell
+      ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
+          defaultNewThreadModel(config, project),
+        )
+      : null) ??
+    (draftProjectId ? defaultNewThreadModel(config, project) : null);
   const options = buildModelOptions(config, selection, projectId);
-  const current =
-    options.find(
-      (option) =>
-        option.selection.instanceId === selection?.instanceId &&
-        option.selection.model === selection.model,
-    ) ?? null;
+  const current = findModelOption(config, options, selection);
   return {
     config,
     projectId,
@@ -143,31 +150,23 @@ export function useThreadPicks(ref: ThreadRef | null) {
     runtimeMode:
       settings.runtimeMode ??
       shell?.runtimeMode ??
-      (draftProjectId ? defaultNewThreadRuntimeMode(config, draftProject) : "full-access"),
+      (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : "full-access"),
   };
 }
 const NO_SHELL = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 
-function descriptor(descriptors: ReadonlyArray<ProviderOptionDescriptor>, id: string) {
-  return descriptors.find((candidate) => candidate.id === id);
-}
-
 /** What the composer chip shows: the model's short name and its reasoning effort. */
 export function useModelSummary(ref: ThreadRef) {
   const m = useMessages();
   const { current, selection } = useThreadPicks(ref);
-  const effort = descriptor(optionDescriptors(current, selection), "effort");
-  const effortValue = getProviderOptionCurrentValue(effort, selection);
-  const effortLabel =
-    effort?.type === "select"
-      ? effort.options.find((option) => option.id === effortValue)?.label
-      : undefined;
+  const effort = optionDescriptors(current, selection).find(isReasoningSelect);
   return {
     driver: current?.driver ?? null,
+    iconUrl: current?.providerIconUrl ?? null,
     label: current?.shortName ?? selection?.model ?? m(msg("Model")),
-    effortLabel,
+    effortLabel: getProviderOptionCurrentLabel(effort, selection),
   };
 }
 
@@ -175,6 +174,7 @@ type RailRowMap = {
   rail: {
     readonly id: Rail;
     readonly driver: string | null;
+    readonly iconUrl: string | null;
     readonly selected: boolean;
   };
 };
@@ -183,6 +183,7 @@ type MainRowMap = {
   header: {
     readonly title: string;
     readonly driver: string | null;
+    readonly iconUrl: string | null;
     readonly icon: string | null;
   };
   model: {
@@ -190,6 +191,10 @@ type MainRowMap = {
     readonly selected: boolean;
     readonly favorite: boolean;
     readonly showProvider: boolean;
+  };
+  legacyToggle: {
+    readonly providerKey: string;
+    readonly expanded: boolean;
   };
   empty: {
     readonly message: string;
@@ -201,7 +206,8 @@ type MainRowMap = {
 
 type PickerActions = {
   readonly selectRail: (id: Rail) => void;
-  readonly selectModel: (option: ModelOption) => void;
+  readonly selectModel: (key: string) => void;
+  readonly toggleLegacy: (providerKey: string) => void;
   readonly toggleFavorite: (option: ModelOption) => void;
   readonly setOption: (id: string, value: string | boolean) => void;
   readonly setRuntimeMode: (mode: RuntimeMode) => void;
@@ -218,6 +224,12 @@ type OptionsState = {
 
 const ActionsContext = createContext<React.RefObject<PickerActions> | null>(null);
 const OptionsContext = createContext<OptionsState | null>(null);
+/** How far the model list fades out above the pinned options. */
+const OPTIONS_FADE = 20;
+/** How far the lists fade under the grabber or search field. */
+const SEARCH_FADE = 12;
+/** Below this much room (a phone in landscape) the options scroll at the end of the models. */
+const PINNED_OPTIONS_MIN_HEIGHT = 400;
 
 function RailItemView(props: RailRowMap["rail"]) {
   const theme = useTheme();
@@ -240,7 +252,12 @@ function RailItemView(props: RailRowMap["rail"]) {
             color={props.selected ? theme.foreground : theme.secondary}
           />
         ) : (
-          <ProviderIcon driver={props.driver} size={24} opacity={props.selected ? 1 : 0.72} />
+          <ProviderIcon
+            driver={props.driver}
+            iconUrl={props.iconUrl}
+            size={24}
+            opacity={props.selected ? 1 : 0.72}
+          />
         )}
       </Pressable>
     </View>
@@ -266,8 +283,16 @@ function SectionHeaderView(props: MainRowMap["header"]) {
       }}
     >
       {props.icon !== null ? <Icon name={props.icon} size={13} color={theme.secondary} /> : null}
-      {props.driver !== null ? <ProviderIcon driver={props.driver} size={15} /> : null}
-      <Text fontSize={13} fontWeight="semibold" color={theme.secondary} numberOfLines={1}>
+      {props.driver !== null ? (
+        <ProviderIcon driver={props.driver} iconUrl={props.iconUrl} size={15} />
+      ) : null}
+      <Text
+        fontSize={13}
+        fontWeight="semibold"
+        color={theme.secondary}
+        numberOfLines={1}
+        iosRenderer="label"
+      >
         {props.title}
       </Text>
     </View>
@@ -280,67 +305,79 @@ function ModelRowView(props: MainRowMap["model"]) {
   const actions = useContext(ActionsContext);
   return (
     <View layout={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 2 }}>
-      <Pressable
-        onPress={() => actions?.current.selectModel(props.option)}
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingLeft: 12,
-          paddingRight: 4,
-          minHeight: 48,
-        }}
+      <View
+        layout={{ flexDirection: "row", alignItems: "center", paddingRight: 4 }}
         style={{
           background: props.selected ? theme.groupedCard : theme.screenClear,
           cornerRadius: 12,
           cornerCurve: "continuous",
         }}
       >
-        {props.showProvider ? <ProviderIcon driver={props.option.driver} size={20} /> : null}
-        <Text
-          fontSize={16}
-          fontWeight={props.selected ? "semibold" : "medium"}
-          color={theme.foreground}
-          numberOfLines={1}
-          ellipsizeMode="tail"
-          layout={{ flexShrink: 1 }}
+        <Pressable
+          onPress={() => actions?.current.selectModel(props.option.key)}
+          layout={{
+            flex: 1,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 12,
+            paddingRight: 8,
+            minHeight: 48,
+          }}
         >
-          {props.option.label}
-        </Text>
-        {props.option.isDefault ? (
-          <View
-            layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
-            style={{
-              background: themeColorWithAlpha(
-                theme.foreground,
-                theme.appearance === "dark" ? 0.09 : 0.07,
-              ),
-              cornerRadius: 6,
-            }}
+          {props.showProvider ? (
+            <ProviderIcon
+              driver={props.option.driver}
+              iconUrl={props.option.providerIconUrl}
+              size={20}
+            />
+          ) : null}
+          <Text
+            fontSize={16}
+            fontWeight={props.selected ? "semibold" : "medium"}
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+            ellipsizeMode="tail"
+            layout={{ flexShrink: 1 }}
           >
-            <Text fontSize={11} fontWeight="semibold" color={theme.secondary}>
-              {m(msg({ context: "badge on the default model" })`Default`)}
-            </Text>
-          </View>
-        ) : null}
-        {props.option.isLegacy ? (
-          <View
-            layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
-            style={{
-              background: themeColorWithAlpha(
-                theme.foreground,
-                theme.appearance === "dark" ? 0.08 : 0.05,
-              ),
-              cornerRadius: 6,
-            }}
-          >
-            <Text fontSize={11} fontWeight="medium" color={theme.secondary}>
-              {m(msg({ context: "badge on an older model" })`Legacy`)}
-            </Text>
-          </View>
-        ) : null}
-        <View layout={{ flexGrow: 1 }} />
-        {props.selected ? <Icon name="checkmark" size={17} color={theme.primary} /> : null}
+            {props.option.label}
+          </Text>
+          {props.option.isDefault ? (
+            <View
+              layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+              style={{
+                background: themeColorWithAlpha(
+                  theme.foreground,
+                  theme.appearance === "dark" ? 0.09 : 0.07,
+                ),
+                cornerRadius: 6,
+              }}
+            >
+              <Text fontSize={11} fontWeight="semibold" color={theme.muted}>
+                {m(msg({ context: "badge on the default model" })`Default`)}
+              </Text>
+            </View>
+          ) : null}
+          {props.option.isLegacy ? (
+            <View
+              layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+              style={{
+                background: themeColorWithAlpha(
+                  theme.foreground,
+                  theme.appearance === "dark" ? 0.08 : 0.05,
+                ),
+                cornerRadius: 6,
+              }}
+            >
+              <Text fontSize={11} fontWeight="medium" color={theme.muted}>
+                {m(msg({ context: "badge on an older model" })`Legacy`)}
+              </Text>
+            </View>
+          ) : null}
+          <View layout={{ flexGrow: 1 }} />
+          {props.selected ? <Icon name="checkmark" size={17} color={theme.icon} /> : null}
+        </Pressable>
         <Pressable
           onPress={() => actions?.current.toggleFavorite(props.option)}
           layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
@@ -348,9 +385,31 @@ function ModelRowView(props: MainRowMap["model"]) {
           <Icon
             name={props.favorite ? "star.fill" : "star"}
             size={18}
-            color={props.favorite ? theme.warning : theme.tertiary}
+            color={props.favorite ? theme.icon : theme.iconSubtle}
           />
         </Pressable>
+      </View>
+    </View>
+  );
+}
+
+/** The web picker's "Show more" row: plain muted text in line with the model names. */
+function LegacyToggleView(props: MainRowMap["legacyToggle"]) {
+  const theme = useTheme();
+  const m = useMessages();
+  const actions = useContext(ActionsContext);
+  return (
+    <View layout={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 2 }}>
+      <Pressable
+        onPress={() => actions?.current.toggleLegacy(props.providerKey)}
+        layout={{ justifyContent: "center", paddingLeft: 12, paddingRight: 12, minHeight: 44 }}
+        style={{ cornerRadius: 12, cornerCurve: "continuous" }}
+      >
+        <Text fontSize={15} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+          {props.expanded
+            ? m(msg({ context: "collapses the list of older models" })`Show less`)
+            : m(msg({ context: "expands the list of older models" })`Show more`)}
+        </Text>
       </Pressable>
     </View>
   );
@@ -380,7 +439,7 @@ function OptionMenuRow(props: {
         paddingBottom: 10,
       }}
     >
-      <Text fontSize={16} color={theme.foreground} numberOfLines={1}>
+      <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
         {props.label}
       </Text>
       <View layout={{ flexGrow: 1 }} />
@@ -388,6 +447,7 @@ function OptionMenuRow(props: {
         fontSize={15}
         color={theme.secondary}
         numberOfLines={1}
+        iosRenderer="label"
         ellipsizeMode="tail"
         layout={{ flexShrink: 1 }}
       >
@@ -423,21 +483,26 @@ function OptionToggleRow(props: {
         paddingBottom: 8,
       }}
     >
-      <Text fontSize={16} color={theme.foreground} numberOfLines={1} layout={{ flexShrink: 1 }}>
+      <Text
+        fontSize={16}
+        color={theme.foreground}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flexShrink: 1 }}
+      >
         {props.label}
       </Text>
       <View layout={{ flexGrow: 1 }} />
-      <SwitchGlyph on={props.value} disabled={false} />
+      <SwitchGlyph classic on={props.value} disabled={false} />
     </Pressable>
   );
 }
 
-function OptionsCardView() {
+function OptionsCardView(props: { readonly state: OptionsState; readonly bottomInset: number }) {
   const theme = useTheme();
   const m = useMessages();
   const actions = useContext(ActionsContext);
-  const state = useContext(OptionsContext);
-  if (state === null) return null;
+  const { state } = props;
 
   const hairline = themeColorWithAlpha(theme.foreground, theme.appearance === "dark" ? 0.1 : 0.08);
   const runtimeLabel = RUNTIME_MODE_CHOICES.find(
@@ -502,7 +567,15 @@ function OptionsCardView() {
   });
 
   return (
-    <View layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 18, paddingBottom: 12, gap: 6 }}>
+    <View
+      layout={{
+        paddingLeft: 10,
+        paddingRight: 10,
+        paddingTop: 10,
+        paddingBottom: 12 + props.bottomInset,
+        gap: 6,
+      }}
+    >
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 6 }}>
         <Text fontSize={13} fontWeight="semibold" color={theme.secondary}>
           {m(msg("Options"))}
@@ -512,6 +585,7 @@ function OptionsCardView() {
             fontSize={13}
             color={theme.tertiary}
             numberOfLines={1}
+            iosRenderer="label"
             ellipsizeMode="tail"
             layout={{ flexShrink: 1 }}
           >
@@ -542,9 +616,15 @@ function OptionsCardView() {
 const mainRenderers: ListRenderers<MainRowMap> = {
   header: ({ item }) => <SectionHeaderView {...item.data} />,
   model: ({ item }) => <ModelRowView {...item.data} />,
+  legacyToggle: ({ item }) => <LegacyToggleView {...item.data} />,
   empty: ({ item }) => <EmptyView message={item.data.message} />,
-  options: () => <OptionsCardView />,
+  options: () => <ListOptionsView />,
 };
+
+function ListOptionsView() {
+  const state = useContext(OptionsContext);
+  return state === null ? null : <OptionsCardView state={state} bottomInset={0} />;
+}
 
 function EmptyView(props: { readonly message: string }) {
   const theme = useTheme();
@@ -558,10 +638,12 @@ function EmptyView(props: { readonly message: string }) {
 function ModelPickerContent() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("top", "bottom", "left", "right");
+  const insets = useSafeArea("top", "left", "right");
+  const bottomInset = useBottomInset();
+  const sheetSize = useViewControllerSize(useRootContext());
   const target = useAtomValue(targetAtom);
   const query = useAtomValue(queryAtom);
-  const filters = useAtomValue(filtersAtom);
+  const expandedLegacy = useAtomValue(expandedLegacyAtom);
   const railChoice = useAtomValue(railAtom);
   const threadTarget = isDraftTarget(target) ? null : target;
   const draftTarget = isDraftTarget(target) ? target : null;
@@ -573,11 +655,7 @@ function ModelPickerContent() {
     ? buildModelOptions(draftConfig, draftTarget.selection, draftTarget.projectId)
     : [];
   const draftCurrent = draftTarget
-    ? (draftOptions.find(
-        (option) =>
-          option.selection.instanceId === draftTarget.selection?.instanceId &&
-          option.selection.model === draftTarget.selection.model,
-      ) ?? null)
+    ? findModelOption(draftConfig, draftOptions, draftTarget.selection)
     : null;
   const config = draftTarget ? draftConfig : threadPicks.config;
   const options = draftTarget ? draftOptions : threadPicks.options;
@@ -586,8 +664,12 @@ function ModelPickerContent() {
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
+  const providers = config?.providers ?? [];
+  // A favorite saved under an alias sits on its catalog row.
   const favoriteKeys = new Set(
-    favorites.map((favorite) => `${favorite.provider}:${favorite.model}`),
+    favorites.map(
+      (favorite) => `${favorite.provider}:${resolveModelFavoriteSlug(providers, favorite)}`,
+    ),
   );
   const groups = groupByProvider(options);
   const validRailChoice =
@@ -606,15 +688,17 @@ function ModelPickerContent() {
       searching ||
       (rail === "favorites" ? favoriteKeys.has(option.key) : option.providerKey === rail),
   );
-  const filtered = inRail.filter(
-    (option) =>
-      (!filters.favoritesOnly || favoriteKeys.has(option.key)) &&
-      (filters.showLegacy ||
-        searching ||
-        !option.isLegacy ||
-        option.key === current?.key ||
-        favoriteKeys.has(option.key)),
-  );
+  // As on web, a provider lists its older models last, behind "Show more"; a favorite is never
+  // older, the selected model always shows, and search and Favorites stay flat.
+  const isOlder = (option: ModelOption) =>
+    !searching && option.isLegacy && !favoriteKeys.has(option.key);
+  const older = inRail.filter(isOlder);
+  const legacyExpanded = expandedLegacy.has(rail);
+  const hasFoldedModels = older.some((option) => option.key !== current?.key);
+  const filtered = [
+    ...inRail.filter((option) => !isOlder(option)),
+    ...older.filter((option) => legacyExpanded || option.key === current?.key),
+  ];
   const visible = searching
     ? rankModelPickerSearch(filtered, query, (option) => ({
         driverKind: option.driver,
@@ -638,24 +722,33 @@ function ModelPickerContent() {
   const actionsRef = useRef<PickerActions>({
     selectRail: () => {},
     selectModel: () => {},
+    toggleLegacy: () => {},
     toggleFavorite: () => {},
     setOption: () => {},
     setRuntimeMode: () => {},
   });
   useLayoutEffect(() => {
+    const applySelection = (next: ModelSelection) => {
+      if (target === null) return;
+      if (isDraftTarget(target)) {
+        appAtomRegistry.set(targetAtom, { ...target, selection: next });
+        target.onSelectModel(next);
+      } else {
+        selectThreadModel(target, next);
+      }
+    };
     actionsRef.current = {
       selectRail: (id) => appAtomRegistry.set(railAtom, id),
-      selectModel: (option) => {
-        if (target === null) return;
-        const nextSelection =
-          option.key === current?.key && selection ? selection : option.selection;
-        if (isDraftTarget(target)) {
-          appAtomRegistry.set(targetAtom, { ...target, selection: nextSelection });
-          target.onSelectModel(nextSelection);
-          return;
-        }
-        // The same model keeps its options; another model starts from its own defaults.
-        selectThreadModel(target, nextSelection);
+      selectModel: (key) => {
+        const option = options.find((candidate) => candidate.key === key);
+        if (!option || target === null) return;
+        if (key !== current?.key) applySelection(option.selection);
+        uikit().dismissSheet();
+      },
+      toggleLegacy: (providerKey) => {
+        const next = new Set(appAtomRegistry.get(expandedLegacyAtom));
+        if (!next.delete(providerKey)) next.add(providerKey);
+        appAtomRegistry.set(expandedLegacyAtom, next);
       },
       toggleFavorite: (option) => {
         const settings = config?.settings;
@@ -664,13 +757,12 @@ function ModelPickerContent() {
           environmentId: target.environmentId,
           input: {
             patch: {
-              setModelFavorites: [
-                {
-                  provider: option.selection.instanceId,
-                  model: option.selection.model,
-                  favorite: !favoriteKeys.has(option.key),
-                },
-              ],
+              setModelFavorites: modelFavoriteChanges(
+                providers,
+                favorites,
+                { provider: option.selection.instanceId, model: option.selection.model },
+                !favoriteKeys.has(option.key),
+              ),
               // A first write claims the list, as apps/mobile's migration does.
               ...(settings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
             },
@@ -678,14 +770,7 @@ function ModelPickerContent() {
         });
       },
       setOption: (id, value) => {
-        if (target === null || !selection) return;
-        const nextSelection = withOption(selection, id, value);
-        if (isDraftTarget(target)) {
-          appAtomRegistry.set(targetAtom, { ...target, selection: nextSelection });
-          target.onSelectModel(nextSelection);
-          return;
-        }
-        selectThreadModel(target, nextSelection);
+        if (selection) applySelection(withOption(selection, id, value));
       },
       setRuntimeMode: (mode) => {
         if (target === null) return;
@@ -699,36 +784,44 @@ function ModelPickerContent() {
     };
   });
 
-  const [railDataSource] = useState(() =>
-    createListDataSource<RailRowMap>({
-      isContentEqualByType: {
-        rail: (left, right) =>
-          left.data.id === right.data.id &&
-          left.data.driver === right.data.driver &&
-          left.data.selected === right.data.selected,
-      },
-    }),
+  const [railDataSource] = useState(
+    () =>
+      new ListDataSource<RailRowMap>({
+        isContentEqualByType: {
+          rail: (left, right) =>
+            left.data.id === right.data.id &&
+            left.data.driver === right.data.driver &&
+            left.data.iconUrl === right.data.iconUrl &&
+            left.data.selected === right.data.selected,
+        },
+      }),
   );
 
-  const [mainDataSource] = useState(() =>
-    createListDataSource<MainRowMap>({
-      isContentEqualByType: {
-        header: (left, right) =>
-          left.data.title === right.data.title &&
-          left.data.driver === right.data.driver &&
-          left.data.icon === right.data.icon,
-        model: (left, right) =>
-          left.data.option.key === right.data.option.key &&
-          left.data.option.label === right.data.option.label &&
-          left.data.option.isDefault === right.data.option.isDefault &&
-          left.data.option.isLegacy === right.data.option.isLegacy &&
-          left.data.selected === right.data.selected &&
-          left.data.favorite === right.data.favorite &&
-          left.data.showProvider === right.data.showProvider,
-        empty: (left, right) => left.data.message === right.data.message,
-        options: (left, right) => left.data.signature === right.data.signature,
-      },
-    }),
+  const [mainDataSource] = useState(
+    () =>
+      new ListDataSource<MainRowMap>({
+        isContentEqualByType: {
+          header: (left, right) =>
+            left.data.title === right.data.title &&
+            left.data.driver === right.data.driver &&
+            left.data.iconUrl === right.data.iconUrl &&
+            left.data.icon === right.data.icon,
+          model: (left, right) =>
+            left.data.option.key === right.data.option.key &&
+            left.data.option.label === right.data.option.label &&
+            left.data.option.providerIconUrl === right.data.option.providerIconUrl &&
+            left.data.option.isDefault === right.data.option.isDefault &&
+            left.data.option.isLegacy === right.data.option.isLegacy &&
+            left.data.selected === right.data.selected &&
+            left.data.favorite === right.data.favorite &&
+            left.data.showProvider === right.data.showProvider,
+          legacyToggle: (left, right) =>
+            left.data.providerKey === right.data.providerKey &&
+            left.data.expanded === right.data.expanded,
+          empty: (left, right) => left.data.message === right.data.message,
+          options: (left, right) => left.data.signature === right.data.signature,
+        },
+      }),
   );
 
   const activeGroup =
@@ -745,6 +838,8 @@ function ModelPickerContent() {
       .map((item) => `${item.id}=${String(getProviderOptionCurrentValue(item, selection) ?? "")}`)
       .join("|"),
   ].join("\0");
+  const pinsOptions =
+    !searching && sheetSize.height - insets.top - bottomInset >= PINNED_OPTIONS_MIN_HEIGHT;
 
   const optionsState: OptionsState = {
     descriptors,
@@ -759,7 +854,12 @@ function ModelPickerContent() {
     {
       type: "rail" as const,
       key: "favorites",
-      data: { id: "favorites" as Rail, driver: null, selected: rail === "favorites" },
+      data: {
+        id: "favorites" as Rail,
+        driver: null,
+        iconUrl: null,
+        selected: rail === "favorites",
+      },
     },
     ...groups.map((group) => ({
       type: "rail" as const,
@@ -767,6 +867,7 @@ function ModelPickerContent() {
       data: {
         id: group.providerKey as Rail,
         driver: group.driver as string | null,
+        iconUrl: group.providerIconUrl,
         selected: rail === group.providerKey,
       },
     })),
@@ -779,6 +880,11 @@ function ModelPickerContent() {
   const mainItems: Array<
     | { readonly type: "header"; readonly key: string; readonly data: MainRowMap["header"] }
     | { readonly type: "model"; readonly key: string; readonly data: MainRowMap["model"] }
+    | {
+        readonly type: "legacyToggle";
+        readonly key: string;
+        readonly data: MainRowMap["legacyToggle"];
+      }
     | { readonly type: "empty"; readonly key: string; readonly data: MainRowMap["empty"] }
     | { readonly type: "options"; readonly key: string; readonly data: MainRowMap["options"] }
   > = [];
@@ -791,6 +897,7 @@ function ModelPickerContent() {
         data: {
           title: m(msg({ context: "section heading for favorite models" })`Favorites`),
           driver: null,
+          iconUrl: null,
           icon: "star.fill",
         },
       });
@@ -801,13 +908,14 @@ function ModelPickerContent() {
         data: {
           title: activeGroup.providerLabel,
           driver: activeGroup.driver,
+          iconUrl: activeGroup.providerIconUrl,
           icon: null,
         },
       });
     }
   }
 
-  if (visible.length === 0) {
+  if (visible.length === 0 && !hasFoldedModels) {
     mainItems.push({
       type: "empty",
       key: "empty",
@@ -832,14 +940,17 @@ function ModelPickerContent() {
         },
       });
     }
+    if (hasFoldedModels) {
+      mainItems.push({
+        type: "legacyToggle",
+        key: `legacyToggle:${rail}`,
+        data: { providerKey: rail, expanded: legacyExpanded },
+      });
+    }
   }
 
-  if (!searching) {
-    mainItems.push({
-      type: "options",
-      key: "options",
-      data: { signature: optionsSignature },
-    });
+  if (!searching && !pinsOptions) {
+    mainItems.push({ type: "options", key: "options", data: { signature: optionsSignature } });
   }
 
   useEffect(() => {
@@ -852,6 +963,10 @@ function ModelPickerContent() {
     theme.foreground,
     theme.appearance === "dark" ? 0.1 : 0.08,
   );
+
+  // One fade per edge across the whole sheet, in place of UIKit's per-list scroll edge effects:
+  // those end at each list's bounds, which shows as a seam at the divider when one list is scrolled.
+  const fadeIn = { start: { x: 0.5, y: 0 }, end: { x: 0.5, y: 1 } };
 
   return (
     <ActionsContext.Provider value={actionsRef}>
@@ -876,18 +991,76 @@ function ModelPickerContent() {
             />
           </View>
           <View
-            layout={{ width: 1, marginTop: insets.top + 8, marginBottom: insets.bottom + 8 }}
+            layout={{ width: 1, marginTop: insets.top + 8, marginBottom: bottomInset + 8 }}
             style={{ background: dividerColor }}
           />
+          {/* The models scroll in their own list; the options sit under it, outside any scroll view. */}
           <View layout={{ flex: 1 }}>
-            <List
-              dataSource={mainDataSource}
-              renderers={mainRenderers}
-              estimatedItemSize={50}
-              contentPadding={{ top: 6, bottom: 16, left: 0, right: 0 }}
-              layout={{ flex: 1 }}
-            />
+            <View layout={{ flex: 1 }}>
+              <List
+                dataSource={mainDataSource}
+                renderers={mainRenderers}
+                estimatedItemSize={50}
+                contentPadding={{
+                  top: 6,
+                  bottom: pinsOptions ? OPTIONS_FADE : 16,
+                  left: 0,
+                  right: 0,
+                }}
+                layout={{ flex: 1 }}
+              />
+              {pinsOptions ? (
+                <View
+                  isUserInteractionEnabled={false}
+                  layout={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: OPTIONS_FADE,
+                  }}
+                  style={{
+                    background: {
+                      type: "linear-gradient",
+                      colors: [theme.screenClear, theme.screen],
+                      ...fadeIn,
+                    },
+                  }}
+                />
+              ) : null}
+            </View>
+            {pinsOptions ? (
+              <OptionsCardView state={optionsState} bottomInset={bottomInset} />
+            ) : null}
           </View>
+          {insets.top > 0 ? (
+            <View
+              isUserInteractionEnabled={false}
+              layout={{ position: "absolute", left: 0, right: 0, top: 0, height: insets.top }}
+              style={{
+                background: {
+                  type: "linear-gradient",
+                  colors: [theme.screen, theme.screenClear],
+                  locations: [Math.max(0, 1 - SEARCH_FADE / insets.top), 1],
+                  ...fadeIn,
+                },
+              }}
+            />
+          ) : null}
+          {bottomInset > 0 ? (
+            <View
+              isUserInteractionEnabled={false}
+              layout={{ position: "absolute", left: 0, right: 0, bottom: 0, height: bottomInset }}
+              style={{
+                background: {
+                  type: "linear-gradient",
+                  colors: [theme.screenClear, theme.screen],
+                  locations: [0, 0.8],
+                  ...fadeIn,
+                },
+              }}
+            />
+          ) : null}
         </View>
       </OptionsContext.Provider>
     </ActionsContext.Provider>
@@ -898,15 +1071,11 @@ let native: T3UIKit | undefined;
 const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
 
-const filterItems = (filters: Filters) => [
-  { id: "favoritesOnly", title: mNow(msg("Favorites only")), on: filters.favoritesOnly },
-  { id: "showLegacy", title: mNow(msg("Show legacy models")), on: filters.showLegacy },
-];
-
 function presentModelSheet(target: PickerTarget): void {
   appAtomRegistry.set(targetAtom, target);
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
+  appAtomRegistry.set(expandedLegacyAtom, new Set<string>());
   if (sheet === undefined) {
     sheet = new ViewController();
     renderRoot(
@@ -918,15 +1087,9 @@ function presentModelSheet(target: PickerTarget): void {
   }
   uikit().presentSheet(
     sheet,
-    mNow(msg("Model")),
+    "",
     mNow(msg("Find a model")),
-    filterItems(appAtomRegistry.get(filtersAtom)),
     (text) => appAtomRegistry.set(queryAtom, text),
-    (id, on) => {
-      const next = { ...appAtomRegistry.get(filtersAtom), [id]: on };
-      appAtomRegistry.set(filtersAtom, next);
-      uikit().setSheetFilters(filterItems(next));
-    },
     () => appAtomRegistry.set(queryAtom, ""),
   );
 }

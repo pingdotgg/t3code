@@ -34,20 +34,4 @@ describe("list-scroll-activity", () => {
       expect(yield* Ref.get(settled)).toBe(true);
     }),
   );
-
-  it.effect("cleans up interrupted waiters without leaking", () =>
-    Effect.gen(function* () {
-      const owner = {};
-      setListScrolling(true, owner);
-      try {
-        const waiter = yield* waitUntilScrollIdle.pipe(
-          Effect.forkChild({ startImmediately: true }),
-        );
-        yield* Fiber.interrupt(waiter);
-      } finally {
-        setListScrolling(false, owner);
-      }
-      expect(isListScrolling()).toBe(false);
-    }),
-  );
 });

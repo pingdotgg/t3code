@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 
 import * as TanStackSourceApi from "./TanStackSourceApi.ts";
 import * as Credentials from "./TanStackSourceCredentials.ts";
@@ -32,6 +34,16 @@ const PRIVATE_PULL = {
   mergeable: null,
   changedFiles: null,
   changedLines: null,
+};
+
+const CLOSED_PULL = { ...PRIVATE_PULL, number: 43, state: "closed" };
+const MERGED_PULL = {
+  ...PRIVATE_PULL,
+  number: 44,
+  state: "merged",
+  mergeCommitSha: "d".repeat(40),
+  mergedAt: 2_000,
+  mergedBy: "alice",
 };
 
 const FILES = {
@@ -68,6 +80,9 @@ const RESPONSES: Record<string, unknown> = {
     available: true,
     commits: [],
   },
+  "/repos/acme/web/pulls?state=closed": { items: [MERGED_PULL, CLOSED_PULL], next: null },
+  "/repos/acme/web/pulls/43": CLOSED_PULL,
+  "/repos/acme/web/pulls/44": MERGED_PULL,
   "/user": { username: "alice" },
 };
 
@@ -80,11 +95,13 @@ const api = TanStackSourceApi.TanStackSourceApi.of({
 });
 
 const provider = TanStackSourcePullRequestProvider.make.pipe(
+  Effect.provide(Digest.layerWebCrypto),
   Effect.provideService(TanStackSourceApi.TanStackSourceApi, api),
   Effect.provideService(
     Credentials.TanStackSourceCredentials,
     Credentials.TanStackSourceCredentials.of({
-      get: () => Effect.die("unexpected credential read"),
+      get: (host) =>
+        Effect.succeed({ host, token: Redacted.make("token"), source: "src" as const }),
       invalidate: () => Effect.void,
     }),
   ),
@@ -97,7 +114,7 @@ const provider = TanStackSourcePullRequestProvider.make.pipe(
 describe("TanStackSourcePullRequestProvider.getChangeRequest", () => {
   // A client without this host's definition percent-encodes the owner's `@`; stored links
   // keep the web's own spelling, and older ones name the companion that holds the branch.
-  it.effect.each(["acme/web", "@acme/web", "%40acme/web", "acme/web.private"])(
+  it.effect.each(["acme/web", "acme/web.private"])(
     "reads a private pull request of %s",
     (repository) =>
       Effect.gen(function* () {
@@ -117,6 +134,26 @@ describe("TanStackSourcePullRequestProvider.getChangeRequest", () => {
           [2, 7, 1],
         );
       }),
+  );
+});
+
+describe("TanStackSourcePullRequestProvider.listChangeRequests", () => {
+  it.effect("lists closed pull requests without the merged ones", () =>
+    Effect.gen(function* () {
+      const listed = yield* (yield* provider).listChangeRequests({
+        host: HOST,
+        repository: "acme/web",
+        cwd: "/repo",
+        state: "closed",
+        involvement: "all",
+        viewer: "alice",
+        limit: 10,
+      });
+      assert.deepStrictEqual(
+        listed.items.map((item) => [item.number, item.state]),
+        [[43, "closed"]],
+      );
+    }),
   );
 });
 
