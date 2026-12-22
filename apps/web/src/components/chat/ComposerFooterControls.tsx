@@ -119,7 +119,7 @@ export function ComposerPermissionsSection(props: {
   // Mounted only while a picker is open, so this asks the server again each time one opens.
   useProviderRuntimeModeLimits(use(RuntimeModeLimitsTargetContext), "picker");
   return (
-    <div data-composer-permissions className="grid w-72 gap-1.5 px-2 py-1.5">
+    <div data-composer-permissions className="grid w-72 gap-2 px-2.5 py-2">
       <div className="font-medium text-muted-foreground text-xs">
         <T>Permissions</T>
       </div>
@@ -129,7 +129,7 @@ export function ComposerPermissionsSection(props: {
         onValueChange={(value: RuntimeMode) => {
           if (value !== props.runtimeMode) props.onRuntimeModeChange(value);
         }}
-        className="flex rounded-lg bg-input/40 p-0.5"
+        className="flex gap-0.5 rounded-lg bg-input/40 p-0.5"
         // Menus navigate with Up/Down only; the row reads horizontally, so Left/Right move too.
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -161,7 +161,7 @@ export function ComposerPermissionsSection(props: {
               onPointerLeave={() => setPreviewMode(null)}
               onFocus={() => setPreviewMode(option.mode)}
               onBlur={() => setPreviewMode(null)}
-              className="flex h-6 flex-1 cursor-pointer items-center justify-center text-muted-foreground outline-none first:rounded-l-md last:rounded-r-md data-disabled:cursor-not-allowed data-disabled:opacity-40 data-checked:bg-input/72 data-checked:text-foreground data-highlighted:text-foreground not-data-checked:data-highlighted:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:data-checked:outline-2 forced-colors:data-checked:outline-solid forced-colors:data-checked:-outline-offset-2"
+              className="flex h-7 flex-1 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none data-disabled:cursor-not-allowed data-disabled:opacity-40 data-checked:bg-popover data-checked:text-primary data-checked:shadow-xs data-checked:ring-1 data-checked:ring-inset data-checked:ring-foreground/10 not-data-checked:data-highlighted:text-foreground not-data-checked:data-highlighted:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:data-checked:outline-2 forced-colors:data-checked:outline-solid forced-colors:data-checked:-outline-offset-2"
             >
               <OptionIcon aria-hidden="true" className="size-3.5" />
             </MenuPrimitive.RadioItem>
@@ -178,7 +178,7 @@ export function ComposerPermissionsSection(props: {
         <span
           className={
             shownMode === props.runtimeMode
-              ? "text-foreground text-sm"
+              ? "font-medium text-foreground text-sm"
               : "text-muted-foreground text-sm"
           }
         >
