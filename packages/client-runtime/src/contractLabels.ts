@@ -194,7 +194,9 @@ export function managedCapabilityDenial(
     : undefined;
 }
 
-export const backgroundCompactionDescription = msg`Prepare context while the agent works with ${{ providers: "Claude, Pi, OpenCode 1.x" }}. For ${{ openCode: "OpenCode 2.3.1+" }}, changes apply the next time T3 Code starts the server. Codex 0.163+ can do this without this setting.`;
+export const backgroundCompactionDescription = msg`Prepare context while the agent works with ${{ providers: "Claude, Pi, OpenCode 1.x" }}. For ${{ openCode: "OpenCode 2.3.1+" }}, changes apply the next time T3 Code starts the server.`;
+
+export const codexBackgroundCompactionDescription = msg`${{ codex: "Codex 0.163+" }} summarizes a long conversation while it keeps working, instead of stopping for a minute or two. This uses slightly more of your limits. Compaction settings in your Codex config take priority. Changes apply on the next turn.`;
 
 const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode | "default", string | Msg> = {
   default: msg("Use default"),

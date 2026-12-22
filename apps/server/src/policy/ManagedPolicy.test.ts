@@ -53,13 +53,19 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             defaultRuntimeMode: { value: "approval-required", locked: false },
             // Removed since; locked off, it carries over as the limit.
             linkedEnvironmentsEnabled: { value: false, locked: true },
+            // Codex once followed this one, so its own switch is locked with it.
+            backgroundCompactionEnabled: { value: false, locked: true },
           },
         }),
       );
       assert.deepEqual(policy.summary, {
         organization: "Example Corp",
         supportUrl: "https://it.example/t3",
-        lockedSettings: ["storageCleanup.logsAfterDays"],
+        lockedSettings: [
+          "codexBackgroundCompactionEnabled",
+          "storageCleanup.logsAfterDays",
+          "backgroundCompactionEnabled",
+        ],
         limits: { linkedEnvironments: false },
       });
     }),

@@ -2418,6 +2418,7 @@
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
+  "0e83c4edadc56b8c": "Komprimierung im Hintergrund für Codex",
   "889c35cc22f62748": "MCP-Gateway",
   "26cd67453faa971d": "T3 Code übernimmt die Anmeldung bei HTTP-MCP-Servern. Wenn du dich anderswo angemeldet hast, melde dich hier erneut an. Sobald T3 Code die Tools kennt, startet Claude Befehlsserver bei der ersten Nutzung. Soll ein Server bei jeder Sitzung starten, wähle ihn unter Einstellungen → Tools aus. Änderungen gelten nach dem Neustart des Agenten.",
   "6bcab932555ed08c": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
@@ -4579,12 +4580,16 @@
     ["organization"],
     " erlaubt keine Worktree-Layout-Befehle von Projekten."
   ],
-  "7904b2d9820ba6e6": [
+  "58c627a897b649a9": [
     "Kontext vorbereiten, während der Agent mit ",
     ["providers"],
     " arbeitet. Für ",
     ["openCode"],
-    " werden Änderungen beim nächsten Start des Servers durch T3 Code wirksam. Codex 0.163+ kann das auch ohne diese Einstellung."
+    " werden Änderungen beim nächsten Start des Servers durch T3 Code wirksam."
+  ],
+  "7af3b8884fe77914": [
+    ["codex"],
+    " fasst eine lange Unterhaltung zusammen, während es weiterarbeitet, statt dafür ein bis zwei Minuten anzuhalten. Das verbraucht etwas mehr von deinen Limits. Komprimierungseinstellungen in deiner Codex-Konfiguration haben Vorrang. Änderungen gelten ab der nächsten Runde."
   ],
   "5d32a2f2dc3fa825": "Standard verwenden",
   "9166fb07e13f1ba7": "Wenn du zurückkommst",

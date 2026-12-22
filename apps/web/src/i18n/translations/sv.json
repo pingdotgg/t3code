@@ -57,12 +57,16 @@
     ["organization"],
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
-  "7904b2d9820ba6e6": [
+  "58c627a897b649a9": [
     "Förbered kontexten medan agenten arbetar med ",
     ["providers"],
     ". För ",
     ["openCode"],
-    " börjar ändringarna gälla nästa gång T3 Code startar servern. Codex 0.163+ kan göra detta utan den här inställningen."
+    " börjar ändringarna gälla nästa gång T3 Code startar servern."
+  ],
+  "7af3b8884fe77914": [
+    ["codex"],
+    " sammanfattar en lång konversation medan det fortsätter arbeta, i stället för att stanna i en eller två minuter. Det använder lite mer av dina gränser. Komprimeringsinställningar i din Codex-konfiguration har företräde. Ändringar gäller från nästa tur."
   ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
@@ -17527,6 +17531,7 @@
   "8c876bf61f962449": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång, för leverantörer som stöder det. Tab använder det på webben och datorn, mellanslag i mobilen. Varje förslag är en extra cachad begäran i ditt abonnemang. Öppna trådar kan behöva startas om för att ta in en ändring.",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
+  "0e83c4edadc56b8c": "Komprimering i bakgrunden för Codex",
   "26cd67453faa971d": "T3 Code hanterar inloggning på MCP-servrar via HTTP. Om du loggade in någon annanstans loggar du in igen här. När T3 Code känner till verktygen startar Claude kommandoservrar vid första användningen. Om en server ska starta vid varje session väljer du Inställningar → Verktyg. Ändringarna gäller när agenten startas om.",
   "889c35cc22f62748": "MCP-gateway",
   "a9a30551ce8c448f": "Simlock-enhetsvärdar",
@@ -21181,6 +21186,7 @@
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
   "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
+  "4ef99234935caf53": "beta komprimera kontext kontextfönster sammanfatta paus gränser kvot stänga av compact",
   "d2f2aa0fd4e21fc9": "tab complete autokomplettering komplettering förutsäg nästa prompt meddelande claude codex spöktext",
   "c6fcc247fc1ddb08": "Återställ förslag på nästa prompt till standard",
   "68cb5aca87d53d1d": "beta mcp server gateway logga in oauth token claude codex anslutning proxy",

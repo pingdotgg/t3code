@@ -61,12 +61,16 @@
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
   ],
-  "7904b2d9820ba6e6": [
+  "58c627a897b649a9": [
     "Prépare le contexte pendant que l’agent travaille avec ",
     ["providers"],
     ". Pour ",
     ["openCode"],
-    ", les changements prennent effet au prochain démarrage du serveur par T3 Code. Codex 0.163+ peut le faire sans cette option."
+    ", les changements prennent effet au prochain démarrage du serveur par T3 Code."
+  ],
+  "7af3b8884fe77914": [
+    ["codex"],
+    " résume une longue conversation tout en continuant à travailler, au lieu de s’arrêter une minute ou deux. Cela consomme un peu plus de vos limites. Les réglages de compactage de votre configuration Codex sont prioritaires. Les changements s’appliquent au tour suivant."
   ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
@@ -17708,6 +17712,7 @@
   "8c876bf61f962449": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour, pour les fournisseurs qui le prennent en charge. Tab l’utilise sur le web et le bureau, Espace sur mobile. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Les fils ouverts peuvent nécessiter un redémarrage pour appliquer un changement.",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "bfe8496c33b2169d": "Compactage en arrière-plan",
+  "0e83c4edadc56b8c": "Compactage en arrière-plan pour Codex",
   "26cd67453faa971d": "T3 Code gère la connexion aux serveurs MCP HTTP. Si vous vous êtes connecté ailleurs, reconnectez-vous ici. Dès que T3 Code connaît les outils, Claude démarre les serveurs de commandes à la première utilisation. Pour démarrer un serveur à chaque session, ouvrez Paramètres → Outils. Les changements prennent effet au redémarrage de l’agent.",
   "889c35cc22f62748": "Passerelle MCP",
   "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
@@ -21411,6 +21416,7 @@
   "250a9fc4b7e8bbda": "bêta workflow exécutions durables automatisation étapes planification webhook dossier",
   "ad9c3407cab83d7a": "workflow historique rétention supprimer anciennes exécutions ignorées webhook history retention skipped runs",
   "ab8f35e31aabf233": "bêta compacter compactage contexte fenêtre de contexte résumer pause codex claude pi opencode",
+  "4ef99234935caf53": "bêta compacter contexte fenêtre de contexte résumer pause limites quota désactiver compact",
   "d2f2aa0fd4e21fc9": "tab complete autocomplétion complétion prédire prochain prompt message claude codex texte fantôme",
   "c6fcc247fc1ddb08": "Réinitialiser la suggestion du prochain prompt à la valeur par défaut",
   "68cb5aca87d53d1d": "bêta mcp serveur passerelle gateway connexion oauth jeton claude codex connecteur proxy",

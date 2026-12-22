@@ -674,6 +674,13 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "codex-background-compaction-beta",
+    title: msg("Background compaction for Codex"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [msg("beta compact context window summarize pause limits quota turn off")],
+  },
+  {
     id: "mcp-gateway-beta",
     title: msg("MCP gateway"),
     to: "/settings/labs",

@@ -1,5 +1,6 @@
 import {
   backgroundCompactionDescription,
+  codexBackgroundCompactionDescription,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
@@ -126,6 +127,7 @@ function LabsSettings() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <BackgroundCompactionRow />
+        <CodexBackgroundCompactionRow />
         <McpGatewayRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
@@ -436,6 +438,32 @@ function BackgroundCompactionRow() {
             updateSettings({ backgroundCompactionEnabled: Boolean(checked) })
           }
           aria-label={gt`Background compaction`}
+        />
+      }
+    />
+  );
+}
+
+function CodexBackgroundCompactionRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const m = useMessages();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("codex-background-compaction-beta")}
+      settingKeys={["codexBackgroundCompactionEnabled"]}
+      description={m(codexBackgroundCompactionDescription)}
+      control={
+        <ScopedSwitch
+          settingKeys={["codexBackgroundCompactionEnabled"]}
+          checked={settings.codexBackgroundCompactionEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ codexBackgroundCompactionEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Background compaction for Codex`}
         />
       }
     />

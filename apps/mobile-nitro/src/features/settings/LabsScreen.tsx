@@ -1,4 +1,7 @@
-import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
+import {
+  backgroundCompactionDescription,
+  codexBackgroundCompactionDescription,
+} from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -40,6 +43,7 @@ type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled"
+  | "codexBackgroundCompactionEnabled"
   | "mcpGatewayEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
@@ -237,6 +241,21 @@ function LabsSettings() {
               key={entry.environmentId}
               environment={entry}
               setting="backgroundCompactionEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="codex-compaction"
+          title={m(msg`Beta: ${{ feature: m(msg("Background compaction for Codex")) }}`)}
+          footer={m(codexBackgroundCompactionDescription)}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="codexBackgroundCompactionEnabled"
             />
           ))}
         </GroupedSection>

@@ -2422,6 +2422,7 @@
   "eaa192350a5a77de": "Fast worktree checkout",
   "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "bfe8496c33b2169d": "Background compaction",
+  "0e83c4edadc56b8c": "Background compaction for Codex",
   "889c35cc22f62748": "MCP gateway",
   "26cd67453faa971d": "T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.",
   "6bcab932555ed08c": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
@@ -4519,12 +4520,16 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
-  "7904b2d9820ba6e6": [
+  "58c627a897b649a9": [
     "Prepare context while the agent works with ",
     ["providers"],
     ". For ",
     ["openCode"],
-    ", changes apply the next time T3 Code starts the server. Codex 0.163+ can do this without this setting."
+    ", changes apply the next time T3 Code starts the server."
+  ],
+  "7af3b8884fe77914": [
+    ["codex"],
+    " summarizes a long conversation while it keeps working, instead of stopping for a minute or two. This uses slightly more of your limits. Compaction settings in your Codex config take priority. Changes apply on the next turn."
   ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",

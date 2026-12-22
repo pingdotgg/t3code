@@ -2430,6 +2430,7 @@
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
+  "0e83c4edadc56b8c": "Komprimering i bakgrunden för Codex",
   "889c35cc22f62748": "MCP-gateway",
   "26cd67453faa971d": "T3 Code hanterar inloggning på MCP-servrar via HTTP. Om du loggade in någon annanstans loggar du in igen här. När T3 Code känner till verktygen startar Claude kommandoservrar vid första användningen. Om en server ska starta vid varje session väljer du Inställningar → Verktyg. Ändringarna gäller när agenten startas om.",
   "6bcab932555ed08c": "Rapporter skickas till T3-teamet. En rapport du ber om visas för dig först i ett kort med en översikt över de senaste omgångarna. Slå på Ta med konversationen där för att lägga till meddelandena från de omgångar rapporten gäller.",
@@ -4556,12 +4557,16 @@
     ["organization"],
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
-  "7904b2d9820ba6e6": [
+  "58c627a897b649a9": [
     "Förbered kontexten medan agenten arbetar med ",
     ["providers"],
     ". För ",
     ["openCode"],
-    " börjar ändringarna gälla nästa gång T3 Code startar servern. Codex 0.163+ kan göra detta utan den här inställningen."
+    " börjar ändringarna gälla nästa gång T3 Code startar servern."
+  ],
+  "7af3b8884fe77914": [
+    ["codex"],
+    " sammanfattar en lång konversation medan det fortsätter arbeta, i stället för att stanna i en eller två minuter. Det använder lite mer av dina gränser. Komprimeringsinställningar i din Codex-konfiguration har företräde. Ändringar gäller från nästa tur."
   ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",

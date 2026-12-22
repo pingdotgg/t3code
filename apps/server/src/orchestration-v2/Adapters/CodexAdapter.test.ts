@@ -3194,13 +3194,8 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     "runs an unselected effort at the catalog default and enables background compaction",
     () =>
       Effect.gen(function* () {
-        let config: object = {};
         const { thread, controller } = yield* openCodexHarness({
           scenario: "codex-catalog-default-effort",
-          client: {
-            onRequest: (method, _params, _controller, defaultHandle) =>
-              method === "config/read" ? Effect.succeed({ config, origins: {} }) : defaultHandle(),
-          },
           models: Effect.succeed<ReadonlyArray<ServerProviderModel>>([
             {
               slug: CODEX_TEST_MODEL_SELECTION.model,
@@ -3233,13 +3228,8 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           enabled: true,
           model_async_compact_threshold_percent: 85,
         });
-        config = { features: { async_compaction: false } };
+        assert.equal(threadStart.config?.["suppress_unstable_features_warning"], true);
         yield* thread.turn("work");
-        // Unloading the thread to apply that would end its background commands.
-        assert.notInclude(
-          controller.requests().map((request) => request.method),
-          "thread/unsubscribe",
-        );
         const turnStart = controller.requests().find((r) => r.method === "turn/start")?.params as {
           readonly effort?: string;
           readonly collaborationMode?: {
@@ -3252,41 +3242,106 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   );
 
   it.effect.each([
-    { name: "the user turned it off", config: { features: { async_compaction: false } } },
-    { name: "the user set it up", config: { features: { async_compaction: { enabled: true } } } },
-    { name: "the user set a compact limit", config: { model_auto_compact_token_limit: 200_000 } },
-    { name: "the config could not be read" },
-    { name: "Codex is older than 0.163.0", config: {}, userAgent: "T3 Code/0.163.0-alpha.1" },
-    { name: "a policy locks it off", config: {}, locked: ["backgroundCompactionEnabled"] },
-  ])("leaves background compaction to Codex when $name", (row) =>
+    {
+      name: "does nothing with Codex's own switch off",
+      settings: { codexBackgroundCompactionEnabled: false, backgroundCompactionEnabled: true },
+    },
+    // By default, a config that sets up compaction itself wins, and so does one nobody could read.
+    {
+      name: "leaves it to the user's feature flag",
+      config: { features: { async_compaction: false } },
+    },
+    { name: "leaves it to the user's limit", config: { model_auto_compact_token_limit: 200_000 } },
+    { name: "leaves it to a config it cannot read", config: null },
+    { name: "asks nothing of an older Codex", userAgent: "T3 Code/0.163.0-alpha.1" },
+    // The older switch asks for it in all those cases. A user's own limit can sit below 85%, and
+    // Codex before 0.163.0 fails to load a thread whose feature is a table.
+    {
+      name: "starts late with the older switch on",
+      settings: { backgroundCompactionEnabled: true },
+      config: { features: { async_compaction: false } },
+      sent: { enabled: true, model_async_compact_threshold_percent: 85 },
+    },
+    {
+      name: "starts before the user's limit with the older switch on",
+      settings: { backgroundCompactionEnabled: true },
+      config: { model_auto_compact_token_limit: 200_000 },
+      sent: true,
+    },
+    {
+      name: "allows for a limit it cannot read with the older switch on",
+      settings: { backgroundCompactionEnabled: true },
+      config: null,
+      sent: true,
+    },
+    {
+      name: "sends an older Codex the plain flag with the older switch on",
+      settings: { backgroundCompactionEnabled: true },
+      userAgent: "T3 Code/0.163.0-alpha.1",
+      sent: true,
+    },
+  ])("background compaction $name", (row) =>
     Effect.gen(function* () {
       const { controller } = yield* openCodexHarness({
-        scenario: "codex-own-compaction",
+        scenario: "codex-bg-compaction",
         client: {
           ...(row.userAgent === undefined ? {} : { userAgent: row.userAgent }),
           onRequest: (method, _params, _controller, defaultHandle) => {
             if (method !== "config/read") return defaultHandle();
-            return row.config === undefined
+            return row.config === null
               ? Effect.fail(codexRpcError(method, -32001, "Server overloaded"))
-              : Effect.succeed({ config: row.config, origins: {} });
+              : Effect.succeed({ config: row.config ?? {}, origins: {} });
           },
         },
       });
-      const start = controller.requests().find((request) => request.method === "thread/start")
-        ?.params as { readonly config?: Record<string, unknown> };
-      assert.notProperty(start.config, "features.async_compaction");
+      const start = controller.requests().find((r) => r.method === "thread/start")?.params as {
+        readonly config?: Record<string, unknown>;
+      };
+      assert.deepEqual(start.config?.["features.async_compaction"], row.sent);
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        Layer.merge(
-          AdapterHarness.testLayer(),
-          ServerSettings.layerTest(
-            {},
-            { organization: "Example Corp", lockedSettings: row.locked ?? [] },
-          ),
-        ),
+        Layer.merge(AdapterHarness.testLayer(), ServerSettings.layerTest(row.settings ?? {})),
       ),
     ),
+  );
+
+  it.effect("only Codex's own switch reloads an open thread for background compaction", () =>
+    Effect.gen(function* () {
+      let config: object = {};
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "codex-bg-compaction-reload",
+        client: {
+          onRequest: (method, _params, _controller, defaultHandle) =>
+            method === "config/read" ? Effect.succeed({ config, origins: {} }) : defaultHandle(),
+        },
+      });
+      // Each one ends the thread's background commands.
+      const reloads = () =>
+        controller.requests().filter((request) => request.method === "thread/unsubscribe").length;
+
+      config = { features: { async_compaction: false } };
+      yield* settings.updateSettings({ backgroundCompactionEnabled: true });
+      yield* thread.turn("first");
+      assert.equal(reloads(), 0);
+
+      yield* settings.updateSettings({ codexBackgroundCompactionEnabled: false });
+      yield* thread.turn("second");
+      assert.equal(reloads(), 1);
+      const resume = controller.requests().findLast((r) => r.method === "thread/resume")
+        ?.params as { readonly config?: Record<string, unknown> };
+      assert.notProperty(resume.config, "features.async_compaction");
+
+      // On again, but this config leaves nothing to send. That must not look like a change each turn.
+      yield* settings.updateSettings({
+        codexBackgroundCompactionEnabled: true,
+        backgroundCompactionEnabled: false,
+      });
+      yield* thread.turn("third");
+      yield* thread.turn("fourth");
+      assert.equal(reloads(), 2);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("resumes a provider thread without requesting history and reports startup phases", () =>

@@ -89,12 +89,24 @@ const withRetiredLinksSetting = (document: ManagedPolicyDocument): ManagedPolicy
   };
 };
 
+/** Codex once followed the older switch; a policy that sets only that one still decides for Codex. */
+const withCodexCompactionSetting = (document: ManagedPolicyDocument): ManagedPolicyDocument => {
+  const older = document.settings?.backgroundCompactionEnabled;
+  return older === undefined
+    ? document
+    : {
+        ...document,
+        settings: { codexBackgroundCompactionEnabled: older, ...document.settings },
+      };
+};
+
 /** Build the service from a decoded document; fails when the document cannot be enforced. */
 export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   path: string,
   input: ManagedPolicyDocument | undefined,
 ) {
-  const document = input === undefined ? undefined : withRetiredLinksSetting(input);
+  const document =
+    input === undefined ? undefined : withCodexCompactionSetting(withRetiredLinksSetting(input));
   if (document === undefined) {
     return ManagedPolicy.of({
       path,

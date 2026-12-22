@@ -63,6 +63,7 @@ Key constraints:
 - Lock `worktreeCleanup` together with `storageCleanup` worktree rules.
 - `observability` (OTLP endpoints) cannot be managed by policy.
 - Manage `idleCompaction` (not legacy `compactIdleThreads`).
+- `backgroundCompactionEnabled` also decides for Codex, unless you set `codexBackgroundCompactionEnabled`.
 - Lock `providerInstances.<id>` as a whole, or pin per-driver fields under [`limits.providers.instances`](#providers).
 - A locked object also locks the fields you leave out, at their defaults. This includes fields a later version adds.
 

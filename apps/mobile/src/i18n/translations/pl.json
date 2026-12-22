@@ -2563,6 +2563,7 @@
   "eaa192350a5a77de": "Szybki checkout worktree",
   "852caba091be79ab": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym T3 zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
   "bfe8496c33b2169d": "Kompaktowanie w tle",
+  "0e83c4edadc56b8c": "Kompaktowanie w tle dla Codex",
   "889c35cc22f62748": "Brama MCP",
   "26cd67453faa971d": "T3 Code obsługuje logowanie do serwerów MCP przez HTTP. Jeśli logujesz się gdzie indziej, zaloguj się ponownie tutaj. Gdy T3 Code pozna narzędzia, Claude uruchomi serwery poleceń przy pierwszym użyciu. Aby uruchamiać serwer w każdej sesji, wybierz Ustawienia → Narzędzia. Zmiany zaczną obowiązywać po ponownym uruchomieniu agenta.",
   "6bcab932555ed08c": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
@@ -4732,12 +4733,16 @@
     ["organization"],
     " nie pozwala na polecenia układu worktree projektów."
   ],
-  "7904b2d9820ba6e6": [
+  "58c627a897b649a9": [
     "Przygotowuj kontekst, gdy agent pracuje z ",
     ["providers"],
     ". W przypadku ",
     ["openCode"],
-    " zmiany zaczną obowiązywać przy następnym uruchomieniu serwera przez T3 Code. Codex 0.163+ może to robić bez tego ustawienia."
+    " zmiany zaczną obowiązywać przy następnym uruchomieniu serwera przez T3 Code."
+  ],
+  "7af3b8884fe77914": [
+    ["codex"],
+    " streszcza długą rozmowę, nie przerywając pracy, zamiast zatrzymywać się na minutę lub dwie. Zużywa to nieco więcej Twoich limitów. Ustawienia kompaktowania w konfiguracji Codex mają pierwszeństwo. Zmiany działają od następnej tury."
   ],
   "5d32a2f2dc3fa825": "Użyj domyślnych",
   "9166fb07e13f1ba7": "Gdy wrócisz",
