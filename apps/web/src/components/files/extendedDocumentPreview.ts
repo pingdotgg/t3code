@@ -1319,6 +1319,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         state.paragraph.inTable = word === "intbl" || state.storyInTable;
         if (word === "pard") state.pageBreakBefore = false;
       } else if (word === "shptxt") {
+        // nestedRowEnd points into the outer lines, which stay held while the box is open.
+        if (heldLines.length > state.lineStart) nestedRowEnd = -1;
         // Paragraph breaks inside the box must leave the outer paragraph pending.
         state.lineStart = heldLines.length;
         state.paragraph.textBox = true;
