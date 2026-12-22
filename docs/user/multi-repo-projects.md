@@ -26,7 +26,7 @@ T3 Code automatically discovers every Git repository inside the project folder�
 ## Review, commit, and open pull requests
 
 - **Turn diffs**: Each turn groups changed files by repository. In the Diff pane (web/desktop), **Uncommitted**, **Changes**, and **Commits** read one repository at a time via the repository picker. See [Review turn changes](./source-control.md#review-turn-changes).
-- To commit, push, or open a PR on web and desktop, [turn on Git actions](./source-control.md#show-git-actions) and expand a repository. If the list is hidden, turn on **Repositories** too. On mobile, open **Git controls**. Use **Other repositories…** to include untouched repos. PRs link under their own repository.
+- Expand a repository in thread details. From there you can open that folder in Finder, Cursor, or VS Code, or view its diff. Those are separate actions. To commit, push, or open a PR on web and desktop, [turn on Git actions](./source-control.md#show-git-actions). If the list is hidden, turn on **Repositories** too. On mobile, open **Git controls**. Use **Other repositories…** to include untouched repos. PRs link under their own repository.
 
 ## Worktree threads
 
