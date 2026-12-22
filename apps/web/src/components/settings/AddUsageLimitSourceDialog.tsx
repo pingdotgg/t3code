@@ -84,6 +84,7 @@ export function AddUsageLimitSourceDialog({
   return (
     <Dialog
       open={open}
+      disablePointerDismissal
       onOpenChange={(next) => {
         if (!next) reset();
         onOpenChange(next);

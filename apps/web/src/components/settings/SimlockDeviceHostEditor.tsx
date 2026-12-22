@@ -130,6 +130,7 @@ export function SimlockDeviceHostEditor(props: {
   return (
     <Dialog
       open
+      disablePointerDismissal
       onOpenChange={(open) => {
         if (!open && !props.busy) props.onClose();
       }}

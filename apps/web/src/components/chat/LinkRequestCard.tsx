@@ -343,6 +343,7 @@ function LinkRequestDialog(props: {
   return (
     <Dialog
       open={props.open}
+      disablePointerDismissal
       onOpenChange={(next) => {
         // An answer that lands after a close would still link, and would close a reopened dialog.
         if (!next && busy) return;

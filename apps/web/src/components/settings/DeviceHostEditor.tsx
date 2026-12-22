@@ -47,6 +47,7 @@ export function DeviceHostEditor({
   return (
     <Dialog
       open
+      disablePointerDismissal
       onOpenChange={(open) => {
         if (!open && !busy) onClose();
       }}

@@ -173,6 +173,7 @@ export function EasDeviceHostEditor(props: {
   return (
     <Dialog
       open
+      disablePointerDismissal
       onOpenChange={(open) => {
         if (!open && !props.busy) props.onClose();
       }}

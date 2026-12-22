@@ -458,7 +458,7 @@ export function AddProviderInstanceDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} disablePointerDismissal onOpenChange={onOpenChange}>
       <WizardPopup size="wide">
         <WizardHeader
           title={gt`Add provider`}

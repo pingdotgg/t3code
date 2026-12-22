@@ -206,6 +206,7 @@ export function ThemeImportDialog({
   return (
     <Dialog
       open={open}
+      disablePointerDismissal
       onOpenChange={(nextOpen) => {
         if (nextOpen) onOpenChange(true);
         else close();

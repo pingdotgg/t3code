@@ -64,6 +64,7 @@ export function SecretProviderDialog({
   return (
     <Dialog
       open
+      disablePointerDismissal
       onOpenChange={(next) => {
         if (!next) onClose();
       }}

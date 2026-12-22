@@ -566,6 +566,7 @@ export function LinkEnvironmentDialog({
   return (
     <Dialog
       open={open}
+      disablePointerDismissal
       onOpenChange={(next) => {
         if (!next && busy) return;
         handleOpenChange(next);

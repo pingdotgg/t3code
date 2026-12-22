@@ -55,6 +55,7 @@ export function useMcpServerDialog(options: {
   const dialog = (
     <Dialog
       open={session !== null}
+      disablePointerDismissal
       onOpenChange={(next) => {
         if (!next) setSession(null);
       }}
