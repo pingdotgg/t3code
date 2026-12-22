@@ -393,6 +393,8 @@ const PASTED_KEY_SHAPES: ReadonlyArray<PastedKeyShape> = [
     body: "alnum",
   },
   { name: "GOOGLE_API_KEY", pattern: /^(AIza)[0-9A-Za-z_-]{35}$/, body: "alnum" },
+  // AI Studio auth keys: `AQ.` and 50 base64url characters, 53 in all.
+  { name: "GOOGLE_API_KEY", pattern: /^(AQ\.)[0-9A-Za-z_-]{50}$/, body: "alnum" },
   { name: "GROQ_API_KEY", pattern: /^(gsk_)[A-Za-z0-9]{52}$/, body: "alnum" },
   { name: "XAI_API_KEY", pattern: /^(xai-)[A-Za-z0-9]{80}$/, body: "alnum" },
   { name: "HF_TOKEN", pattern: /^(hf_)[A-Za-z]{34}$/, body: "letters" },

@@ -38,6 +38,11 @@ const sensitive = new RegExp(
     .join("|"),
   "gi",
 );
+// Google AI Studio keys. Scanned on their own so `aq.password=…` still reaches the rule above.
+// Not after a letter (`FAQ.md`), except one ending a `%XX` escape; `key_AQ.` still matches.
+const googleAuthKey = /(?:(?<![a-z])|(?<=%[\da-f]{2}))AQ\.[\w-]{8,}/gi;
+const patterns = [sensitive, googleAuthKey];
+const isSensitive = (text: string) => patterns.some((pattern) => text.search(pattern) >= 0);
 
 export function maskBroadcastText(doc: Document) {
   const view = doc.defaultView;
@@ -78,32 +83,34 @@ export function maskBroadcastText(doc: Document) {
       const { text, parts } = inlineText(root);
       if (!mask) {
         if (isElementOfAnyWindow(root) && !root.matches("input, textarea")) {
-          root.toggleAttribute("data-broadcast-mask", text.search(sensitive) >= 0);
+          root.toggleAttribute("data-broadcast-mask", isSensitive(text));
         }
         continue;
       }
       const painted: MaskedRange[] = [];
-      let index = 0;
-      for (const match of text.matchAll(sensitive)) {
-        const end = match.index + match[0].length;
-        while (index < parts.length) {
-          const part = parts[index]!;
-          if (part.start >= end) break;
-          if (part.end > match.index && part.end > part.start) {
-            const range = new StaticRange({
-              startContainer: part.node,
-              startOffset: Math.max(0, match.index - part.start),
-              endContainer: part.node,
-              endOffset: Math.min(part.end, end) - part.start,
-            });
-            mask.add(range);
-            const owner =
-              part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
-            owner?.toggleAttribute("data-broadcast-highlight", true);
-            painted.push({ range, owner });
+      for (const pattern of patterns) {
+        let index = 0;
+        for (const match of text.matchAll(pattern)) {
+          const end = match.index + match[0].length;
+          while (index < parts.length) {
+            const part = parts[index]!;
+            if (part.start >= end) break;
+            if (part.end > match.index && part.end > part.start) {
+              const range = new StaticRange({
+                startContainer: part.node,
+                startOffset: Math.max(0, match.index - part.start),
+                endContainer: part.node,
+                endOffset: Math.min(part.end, end) - part.start,
+              });
+              mask.add(range);
+              const owner =
+                part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+              owner?.toggleAttribute("data-broadcast-highlight", true);
+              painted.push({ range, owner });
+            }
+            if (part.end >= end) break;
+            index++;
           }
-          if (part.end >= end) break;
-          index++;
         }
       }
       if (painted.length) ranges.set(root, painted);
@@ -118,7 +125,7 @@ export function maskBroadcastText(doc: Document) {
       "value" in node &&
       typeof node.value === "string"
     ) {
-      node.toggleAttribute("data-broadcast-mask", node.value.search(sensitive) >= 0);
+      node.toggleAttribute("data-broadcast-mask", isSensitive(node.value));
     }
   }
   function visit(root: Node) {

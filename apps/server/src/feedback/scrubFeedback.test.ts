@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { scrubFeedback } from "./scrubFeedback.ts";
 
+const googleAuthKey = `AQ.${"aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(2).slice(0, 50)}`;
+
 describe("scrubFeedback", () => {
   it.each([
     [
@@ -26,6 +28,24 @@ describe("scrubFeedback", () => {
       "sk-ant-api03-abcdefghijkl ghp_abcdefghijklmnop eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2ln",
       [],
       "[redacted] [redacted] [redacted]",
+    ],
+    [
+      "Google AI Studio AQ. keys, whole or cut short",
+      `GEMINI_API_KEY=${googleAuthKey} and ${googleAuthKey.slice(0, 20)}`,
+      [],
+      "GEMINI_API_KEY=[redacted] and [redacted]",
+    ],
+    [
+      "Google AI Studio AQ. keys after a word character, even with few digits",
+      `key_AQ.${"aBcDeFgHiJkLmNoPqRsTuVwXyZ".repeat(2).slice(0, 50)} key%3D${googleAuthKey}`,
+      [],
+      "key_[redacted] key%3D[redacted]",
+    ],
+    [
+      "nothing that only starts like a Google AI Studio key",
+      "Is the answer AQ.? AQ.abc Open FAQ.markdown ends with AQ.",
+      [],
+      "Is the answer AQ.? AQ.abc Open FAQ.markdown ends with AQ.",
     ],
     [
       "long random runs, not long identifiers or paths",
