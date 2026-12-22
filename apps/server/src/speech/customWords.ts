@@ -250,6 +250,7 @@ export function makeSpeechTextCorrector(
           (!best || match.score < best.score || (match.score === best.score && count < best.count))
         ) {
           best = { count, ...match };
+          // The longest exact match wins; fuzzy ties go shorter so they do not swallow the next word.
           if (best.score === 0) break;
         }
       }
