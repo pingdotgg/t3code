@@ -1,8 +1,7 @@
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { mediaReferenceFileName, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
-import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
+import { freeMediaResource, resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { FREE_MEDIA_REPOSITORY } from "@t3tools/contracts";
 import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
@@ -142,20 +141,18 @@ export function resolveMessageMedia(
       context.workspaceRoot !== null
         ? { environmentId: context.environmentId, cwd: context.workspaceRoot }
         : null;
-    const tap = forgeMediaSource(uri, forgeLocation);
+    const forge = forgeMediaSource(uri, forgeLocation);
+    const full = "resource" in forge ? forge.resource : undefined;
     // A file was opened with a tap. In a chat, what costs an API request waits for one.
-    const forge =
-      forgeLocation === null || context.directory
-        ? tap
-        : forgeMediaSource(uri, { ...forgeLocation, repository: FREE_MEDIA_REPOSITORY });
+    const own = full && !context.directory ? freeMediaResource(full) : full;
     return {
       kind: "direct-image",
       uri,
       svg: isSvgPathOrUri(uri),
       title,
       alt,
-      ...("resource" in forge ? { forgeResource: forge.resource } : {}),
-      ...("resource" in tap && tap !== forge ? { tapResource: tap.resource } : {}),
+      ...(own ? { forgeResource: own } : {}),
+      ...(full && full !== own ? { tapResource: full } : {}),
     };
   }
 

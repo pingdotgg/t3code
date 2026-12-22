@@ -1,4 +1,4 @@
-import type { AssetResource, ThreadId } from "@t3tools/contracts";
+import { type AssetResource, FREE_MEDIA_REPOSITORY, type ThreadId } from "@t3tools/contracts";
 import {
   audioMimeTypeFromExtension,
   mediaMimeType,
@@ -48,6 +48,16 @@ export interface ResolveMediaSourceInput {
   readonly resolvedFilePath?: string | undefined;
   /** Image syntax can target an endpoint without a recognizable extension. */
   readonly imageEmbed?: boolean | undefined;
+}
+
+/** Its URL names the repository for the API request, so an older server makes one in any form. */
+const OLD_GITHUB_UPLOAD = /^https:\/\/github\.com\/[^/]+\/[^/]+\/assets\//;
+
+/** What a server can fetch without an API request; undefined when that is only the URL itself. */
+export function freeMediaResource(resource: AssetResource): AssetResource | undefined {
+  return "url" in resource && !OLD_GITHUB_UPLOAD.test(resource.url)
+    ? { ...resource, repository: FREE_MEDIA_REPOSITORY }
+    : undefined;
 }
 
 function classify(source: string, input: ResolveMediaSourceInput): MarkdownImageSource {
