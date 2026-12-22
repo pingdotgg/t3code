@@ -60,12 +60,11 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
   return segments.join("/");
 }
 
-// Bound the scan to three short block comments before a keyword or path.
-const COMMENT_GAP = String.raw`\s*(?:\/\*(?:[^*]|\*(?!\/)){0,256}\*\/\s*){0,3}`;
-// A single dot denotes member access even across comments. A spread can contain a real import.
-const BARE_KEYWORD_START = String.raw`\b(?<!(?:^|[^.])\.${COMMENT_GAP})`;
+// Bound how far a match can scan through block comments before the path.
+const BLOCK_COMMENT = String.raw`\/\*(?:[^*]|\*(?!\/)){0,256}\*\/`;
+const COMMENT_GAP = String.raw`\s*(?:${BLOCK_COMMENT}\s*){0,3}`;
 const IMPORT_SPECIFIER = new RegExp(
-  String.raw`${BARE_KEYWORD_START}(?:from|import|require\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
+  String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
   "g",
 );
 // A `//` line, a `/*` line whose comment stays open, or a JSDoc `*` line holding an import or
@@ -76,7 +75,9 @@ const COMMENT_LINE = new RegExp(
 );
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
-const DANGLING_CALL = new RegExp(String.raw`${BARE_KEYWORD_START}(?:import|require)\s*\(\s*$`);
+const DANGLING_CALL = /\b(?:import|require)\s*\(\s*$/;
+const QUOTED_TEXT = /\\.|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/;
+const STRING_OR_COMMENT = new RegExp(`${QUOTED_TEXT.source}|${BLOCK_COMMENT}|//.*`, "g");
 const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
 // Node's lookup order for a relative `require`, with the sources that compile to `.js` before it: a
 // diff that converts `a.js` to `a.ts`, or `a.ts` to `a.tsx`, also lists the deleted file.
@@ -88,6 +89,18 @@ const REQUIRE_SUFFIXES = [
   ...REQUIRE_EXTENSIONS.map((extension) => `/index${extension}`),
 ];
 
+// Read comments left to right so a glob like ./* inside a comment cannot start a second one.
+function codeBefore(text: string): string {
+  if (!text.includes("/*") && !text.includes("//")) return text.trimEnd();
+  return text
+    .replace(STRING_OR_COMMENT, (token) => (token.startsWith("/") ? " " : token))
+    .trimEnd();
+}
+
+function endsWithMemberDot(code: string, previousDot: boolean): boolean {
+  return code ? code.endsWith(".") && !code.endsWith("...") : previousDot;
+}
+
 function importedPaths(
   path: string,
   files: ReadonlyArray<OrderableDiffFile>,
@@ -96,12 +109,16 @@ function importedPaths(
   byModuleName: ReadonlyMap<string, string>,
 ): ReadonlySet<string> {
   const imported = new Set<string>();
-  const scan = (line: string) => {
+  const scan = (line: string, followsDot: boolean) => {
     if (!line.includes('"') && !line.includes("'")) return;
     // Every IMPORT_SPECIFIER alternative needs one of these, so most JSX and string lines stop here.
     if (!line.includes("from") && !line.includes("import") && !line.includes("require")) return;
-    if (COMMENT_LINE.test(line)) return;
+    let previousEnd = 0;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
+      const before = codeBefore(line.slice(previousEnd, match.index));
+      const isMember = endsWithMemberDot(before, previousEnd === 0 && followsDot);
+      previousEnd = match.index + match[0].length;
+      if (isMember) continue;
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
@@ -140,17 +157,24 @@ function importedPaths(
     lines: ReadonlyArray<string>,
     hunkStart: "additionLineIndex" | "deletionLineIndex",
   ) => {
+    const starts = new Set(file.hunks?.map((hunk) => hunk[hunkStart]));
+    let followsDot = false;
     lines.forEach((line, index) => {
-      const previous = lines[index - 1];
-      if (previous && QUOTED_LINE_START.test(line) && !COMMENT_LINE.test(previous)) {
-        const prefix = DANGLING_IMPORT.test(previous)
-          ? "import "
-          : DANGLING_CALL.exec(previous)?.[0];
-        if (prefix && !file.hunks?.some((hunk) => hunk[hunkStart] === index)) {
-          return scan(prefix + line.trimStart());
+      if (starts.has(index)) followsDot = false;
+      if (COMMENT_LINE.test(line)) return;
+      scan(line, followsDot);
+      const code = codeBefore(line);
+      const next = lines[index + 1];
+      if (next && QUOTED_LINE_START.test(next) && !starts.has(index + 1)) {
+        const call = DANGLING_CALL.exec(code);
+        if (call) {
+          const before = code.slice(0, call.index).trimEnd();
+          scan(call[0] + next.trimStart(), endsWithMemberDot(before, followsDot));
+        } else if (DANGLING_IMPORT.test(code)) {
+          scan(`import ${next.trimStart()}`, followsDot);
         }
       }
-      scan(line);
+      followsDot = endsWithMemberDot(code, followsDot);
     });
   };
   for (const file of files) {
