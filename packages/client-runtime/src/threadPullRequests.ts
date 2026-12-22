@@ -1,5 +1,5 @@
 import type { PullRequestSummary, ThreadPullRequestLink } from "@t3tools/contracts";
-import { graphemeCutIndex } from "@t3tools/shared/String";
+import { graphemeCutIndex, splitsGrapheme } from "@t3tools/shared/String";
 import {
   makeThreadPullRequests,
   pullRequestListLines,
@@ -243,6 +243,6 @@ export function truncateMiddle(value: string, maxLength: number): string {
   const kept = Math.floor((maxLength - 1) / 2);
   const head = graphemeCutIndex(characters, charactersWithin(characters, maxLength - 1 - kept));
   let tail = characters.length - charactersWithin([...characters].reverse(), kept);
-  while (tail < characters.length && graphemeCutIndex(characters, tail) !== tail) tail += 1;
+  while (tail < characters.length && splitsGrapheme(characters, tail)) tail += 1;
   return `${characters.slice(0, head).join("")}…${characters.slice(tail).join("")}`;
 }

@@ -14,6 +14,11 @@ const JOINED_LETTER_END =
 /** Whether the last character of `text` continues the letter before it. Three characters are enough. */
 export const endsInJoinedLetter = (text: string) => JOINED_LETTER_END.test(text);
 
+// Segmenter can also put a dependent vowel sign (Myanmar ါ) in its own cluster.
+const continuesLetter = (text: string, index: number) =>
+  /^\p{M}/u.test(text.slice(index, index + 2)) ||
+  endsInJoinedLetter(text.slice(Math.max(0, index - 2), index + 1));
+
 /** Where the letter, flag or emoji containing `text[index]` starts. Pass `segments` to reuse them. */
 export function graphemeStart(
   text: string,
@@ -22,14 +27,7 @@ export function graphemeStart(
 ): number {
   if (index >= text.length) return text.length;
   let start = segments.containing(index)!.index;
-  // Segmenter can put a dependent vowel sign (Myanmar ါ) in its own cluster.
-  while (
-    start > 0 &&
-    (/^\p{M}/u.test(text.slice(start, start + 2)) ||
-      endsInJoinedLetter(text.slice(Math.max(0, start - 2), start + 1)))
-  ) {
-    start = segments.containing(start - 1)!.index;
-  }
+  while (start > 0 && continuesLetter(text, start)) start = segments.containing(start - 1)!.index;
   return start;
 }
 
@@ -43,7 +41,7 @@ export function graphemeEnd(
   do {
     const cluster = segments.containing(end)!;
     end = cluster.index + cluster.segment.length;
-  } while (end < text.length && graphemeStart(text, end, segments) < end);
+  } while (end < text.length && continuesLetter(text, end));
   return end;
 }
 

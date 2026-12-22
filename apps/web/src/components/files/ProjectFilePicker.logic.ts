@@ -44,8 +44,10 @@ function wholeGraphemes(value: string, indices: ReadonlyArray<number>): number[]
   const segments = graphemeSegmenter().segment(value);
   const whole: number[] = [];
   for (const [start, end] of groupMatchRanges(indices)) {
+    const covered = (whole.at(-1) ?? -1) + 1;
+    if (end <= covered) continue;
     const to = graphemeEnd(value, end - 1, segments);
-    const from = Math.max(graphemeStart(value, start, segments), (whole.at(-1) ?? -1) + 1);
+    const from = Math.max(graphemeStart(value, start, segments), covered);
     for (let i = from; i < to; i += 1) whole.push(i);
   }
   return whole;

@@ -76,17 +76,28 @@ export function truncate(text: string, maxLength = 50): string {
   return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
 }
 
-/** Moves a cut before `characters[end]` back so it does not split a grapheme cluster (UAX #29). */
+const splitsJoinedLetter = (characters: readonly string[], end: number) =>
+  end > 0 &&
+  end < characters.length &&
+  endsInJoinedLetter(characters.slice(Math.max(0, end - 2), end + 1).join(""));
+
+/** Whether a cut before `characters[end]` splits a letter, without walking back to where it starts. */
+export const splitsGrapheme = (characters: readonly string[], end: number) =>
+  splitsJoinedLetter(characters, end) || clusterCutIndex(characters, end) < end;
+
+/** Moves a cut before `characters[end]` back so it does not split a letter, flag or emoji. */
 export function graphemeCutIndex(characters: readonly string[], end: number): number {
+  let cut = clusterCutIndex(characters, end);
+  while (splitsJoinedLetter(characters, cut)) cut = clusterCutIndex(characters, cut - 1);
+  return cut;
+}
+
+/** Moves a cut before `characters[end]` back so it does not split a grapheme cluster (UAX #29). */
+function clusterCutIndex(characters: readonly string[], end: number): number {
   if (characters[end - 1] === "\r" && characters[end] === "\n") return end - 1;
   if (isBreakControl(characters[end] ?? "")) return end;
   // GB9: a joiner always belongs to the character before it.
-  while (
-    end > 0 &&
-    (EXTENDER.test(characters[end] ?? "") ||
-      characters[end] === ZWJ ||
-      endsInJoinedLetter(characters.slice(Math.max(0, end - 2), end + 1).join("")))
-  ) {
+  while (end > 0 && (EXTENDER.test(characters[end] ?? "") || characters[end] === ZWJ)) {
     if (isBreakControl(characters[end - 1] ?? "")) break;
     end -= 1;
   }
