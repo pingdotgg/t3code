@@ -153,7 +153,7 @@ vi.mock("../lib/composerImages", async (importOriginal) => ({
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
 }));
 
-vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid", randomHex: () => "0000" }));
+vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
 vi.mock("./assets", () => ({ assetEnvironment: {} }));
 vi.mock("./attachments", () => ({ attachmentEnvironment: {} }));
 vi.mock("./session", () => ({ environmentSession: {} }));
@@ -305,6 +305,8 @@ function modelReconciliationHarness(
     catalogValueAtom,
     connectionPhaseAtom: () => Atom.make("connected" as const),
     snapshotAtom: () => snapshotAtom,
+    shellStateAtom: () => Atom.make({ status: "live" as const, removedAt: new Map() }),
+    threadFamilyAtom: () => Atom.make(AsyncResult.initial()),
     hiddenThreadTagsAtom: () => Atom.make(null),
     threadGroupsEnabledAtom: () => Atom.make(true),
   });
@@ -805,6 +807,24 @@ describe("mobile composer drafts", () => {
     expect(draft.context?.records.some((record) => record.contextId === "file-0")).toBe(false);
     await cleanup.promise;
     expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(files[0]!.fileUri);
+  });
+
+  it("inserts an attachment inside an opening bold delimiter without breaking it", () => {
+    const key = "environment-1:bold-thread";
+    const file = {
+      id: "bold",
+      type: "file" as const,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      fileUri: "file:///notes.txt",
+    };
+    setComposerDraftText(key, "**bold**");
+    const insertion = captureComposerDraftInsertion(key, { start: 2, end: 2 });
+    appendComposerDraftAttachments(key, [file], { appendReference: true, insertion });
+    expect(getComposerDraftSnapshot(key).text).toBe(
+      "**[notes.txt](t3-context://v1/file/bold) bold**",
+    );
   });
 
   it("inserts context at the saved caret and retains its payload through persistence and restore", () => {

@@ -1,5 +1,8 @@
+import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
+
 import {
   type CommandId,
+  type ProviderUserInputAnswers,
   type RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
@@ -7,7 +10,10 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
@@ -31,24 +37,9 @@ import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOr
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const MARK = /^\p{M}/u;
-
-// Keep whole grapheme clusters within the code point limit so a flag or joined emoji is never cut.
 function cutQueuedText(text: string, limit: number) {
-  const starts: number[] = [];
-  let count = 0;
-  for (const { index, segment } of graphemes.segment(text)) {
-    count += Array.from(segment).length;
-    if (count > limit) {
-      // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
-      let end = index;
-      while (end > 0 && MARK.test(text.slice(end, end + 2))) end = starts.pop() ?? 0;
-      return { text: text.slice(0, end), truncated: true };
-    }
-    starts.push(index);
-  }
-  return { text, truncated: false };
+  const kept = graphemePrefixByCodePoints(text, limit);
+  return { text: kept, truncated: kept.length < text.length };
 }
 
 export function queueEntry(
@@ -85,6 +76,55 @@ const topOfPinnedRunKey = Effect.fn("mcp.topOfPinnedRunKey")(function* (
   const pinnedKeys = index.flatMap((entry) => (entry.pinnedAt == null ? [] : [entry.pinOrderKey]));
   return topOfPinnedRunOrderKey(pinnedKeys) ?? undefined;
 });
+
+const decodeQuotedQuestionId = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+
+function unwrapQuotedQuestionId(key: string, questionIds: ReadonlySet<string>): string | undefined {
+  if (key.length < 2 || !key.startsWith('"') || !key.endsWith('"')) return undefined;
+  const parsed = decodeQuotedQuestionId(key);
+  if (Option.isSome(parsed) && questionIds.has(parsed.value)) {
+    return parsed.value;
+  }
+  const stripped = key.slice(1, -1);
+  return questionIds.has(stripped) ? stripped : undefined;
+}
+
+/**
+ * Some MCP tool-call harnesses (such as Antigravity/Gemini) wrap non-identifier object keys
+ * like `"0"` or full-sentence question IDs in literal double quotes (`"\"0\""`).
+ * When a key does not match a pending question ID directly, unwrap one pair of quotes if doing so
+ * unambiguously matches a question ID not already answered directly.
+ */
+export function normalizeAnswerKeys(
+  answers: ProviderUserInputAnswers,
+  questionIds: ReadonlySet<string>,
+): ProviderUserInputAnswers {
+  const remapped = new Map<string, string>();
+  const targetCounts = new Map<string, number>();
+
+  for (const key of Object.keys(answers)) {
+    if (questionIds.has(key)) continue;
+    const unwrapped = unwrapQuotedQuestionId(key, questionIds);
+    if (unwrapped === undefined || Object.hasOwn(answers, unwrapped)) continue;
+    remapped.set(key, unwrapped);
+    targetCounts.set(unwrapped, (targetCounts.get(unwrapped) ?? 0) + 1);
+  }
+
+  if (remapped.size === 0) return answers;
+
+  let changed = false;
+  const normalized = Object.fromEntries(
+    Object.entries(answers).map(([key, value]) => {
+      const target = remapped.get(key);
+      if (target !== undefined && targetCounts.get(target) === 1) {
+        changed = true;
+        return [target, value] as const;
+      }
+      return [key, value] as const;
+    }),
+  );
+  return changed ? normalized : answers;
+}
 
 const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   threadId?: ThreadId | undefined;
@@ -168,7 +208,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           : {
               link: McpInvocationContext.threadLinkFor(scope, threadId),
             }),
-        lastRunStatus: task.lastRunStatus,
+        lastRunStatus:
+          task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress)
+            ? "running"
+            : task.lastRunStatus,
+        ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
         lastRunError: task.lastRunError,
         runCount: task.runCount,
         nextRunAt: task.nextRunAt,
@@ -313,17 +357,20 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
         const answers = yield* required(input.answers, "answers");
-        const { threads, projection } = yield* readQuestion({
+        const { threads, projection, item } = yield* readQuestion({
           threadId: input.threadId,
           requestId,
         });
+        const questionIds = new Set(item.questions.map((question) => question.id));
         const result = yield* threads
           .dispatch({
             type: "runtime-request.respond",
             threadId: projection.thread.id,
             commandId: yield* newCommandId(),
             requestId,
-            answers,
+            answers: normalizeAnswerKeys(answers, questionIds),
+            createdBy: "agent",
+            creationSource: "mcp",
           })
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };
@@ -456,13 +503,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       let command: OrchestrationV2Command;
       switch (input.action) {
         case "snooze":
-          if (input.snoozedUntil === undefined) {
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: "snooze requires snoozedUntil.",
-            });
-          }
-          command = { ...common, type: "thread.snooze", snoozedUntil: input.snoozedUntil };
+          command = {
+            ...common,
+            type: "thread.snooze",
+            snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
+          };
           break;
         case "unsnooze":
         case "unsettle":
@@ -505,10 +550,17 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
         });
       }
+      const icon =
+        input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
       const result = yield* threads
         .dispatch(
           input.action === "group" && input.group
-            ? { ...common, type: "thread.group.set", group: input.group, expectedGroup: current }
+            ? {
+                ...common,
+                type: "thread.group.set",
+                group: { ...input.group, ...(icon ? { icon } : {}) },
+                expectedGroup: current,
+              }
             : { ...common, type: "thread.group.set", group: null },
         )
         .pipe(Effect.mapError(dispatchFailure));

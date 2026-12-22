@@ -34,11 +34,14 @@ import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
 import { RequestError, RequestField } from "./RequestCards.tsx";
 
-interface McpSignInTarget {
-  readonly threadId: ThreadId;
-  readonly providerThreadId: ProviderThreadId;
-  readonly server: string;
-}
+type McpSignInTarget =
+  | {
+      readonly threadId: ThreadId;
+      readonly providerThreadId: ProviderThreadId;
+      readonly server: string;
+    }
+  /** One of the environment's own servers, signed in from Settings → Tools; T3 keeps it. */
+  | { readonly gateway: true; readonly server: string };
 
 const NOT_SIGNED_IN = Atom.make(false);
 const NO_SETTINGS = Atom.make<ServerSettings | null>(null);
@@ -48,8 +51,12 @@ const NO_SETTINGS = Atom.make<ServerSettings | null>(null);
  * opens the sign-in sheet, until the server is signed in or turned off. Null for any other row.
  */
 export function useMcpSignIn(environmentId: EnvironmentId, item: OrchestrationV2TurnItem) {
-  const canSignIn = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
   const notice = item.type === "system_notice" && item.mcpSignIn !== undefined ? item : null;
+  const canSignIn = useAtomValue(
+    notice === null
+      ? NOT_SIGNED_IN
+      : threadEnvironment.mcpSignInStart.permissionAtom(environmentId),
+  );
   const signedIn = useAtomValue(
     notice === null || notice.mcpSignIn === undefined
       ? NOT_SIGNED_IN
@@ -85,7 +92,7 @@ let native: T3UIKit | undefined;
 let sessions = 0;
 const uikit = () => (native ??= new T3UIKit());
 
-function openMcpSignInSheet(target: SheetTarget) {
+export function openMcpSignInSheet(target: SheetTarget) {
   const session = ++sessions;
   appAtomRegistry.set(sheetTargetAtom, { ...target, session });
   if (sheet === undefined) {
@@ -140,7 +147,10 @@ function McpSignIn(props: {
   const dismissedServers = settings?.dismissedMcpSignIns;
   // A server T3 gives agents is switched in Settings; the agent's own one is turned off.
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
+  const target = props.target;
+  const gateway = "gateway" in target;
   const ownServer =
+    !gateway &&
     settings != null &&
     !isT3McpServer(settings, props.target.server) &&
     !props.target.server.includes(".");
@@ -173,12 +183,19 @@ function McpSignIn(props: {
     setError(null);
     let page = url;
     if (page === null) {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.mcpSignInStart,
-        { environmentId: props.environmentId, input: props.target },
-        quiet,
-      );
+      const result = gateway
+        ? await runAtomCommand(
+            appAtomRegistry,
+            serverEnvironment.mcpGatewaySignInStart,
+            { environmentId: props.environmentId, input: { server: target.server } },
+            quiet,
+          )
+        : await runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.mcpSignInStart,
+            { environmentId: props.environmentId, input: target },
+            quiet,
+          );
       if (closed()) return;
       if (result._tag === "Failure") {
         setBusy(false);
@@ -202,12 +219,22 @@ function McpSignIn(props: {
     if (pasted.length === 0) return;
     setBusy(true);
     setError(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      threadEnvironment.mcpSignInComplete,
-      { environmentId: props.environmentId, input: { ...props.target, callbackUrl: pasted } },
-      quiet,
-    );
+    const result = gateway
+      ? await runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.mcpGatewaySignInComplete,
+          {
+            environmentId: props.environmentId,
+            input: { server: target.server, callbackUrl: pasted },
+          },
+          quiet,
+        )
+      : await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.mcpSignInComplete,
+          { environmentId: props.environmentId, input: { ...target, callbackUrl: pasted } },
+          quiet,
+        );
     if (closed()) return;
     setBusy(false);
     if (result._tag === "Success") signedIn();
@@ -216,6 +243,7 @@ function McpSignIn(props: {
 
   return (
     <ScrollPage
+      lazy
       gap={20}
       paddingTop={20}
       paddingBottom={20}
@@ -287,7 +315,8 @@ function McpSignIn(props: {
             else failed(result);
           }}
         />
-      ) : canDismiss &&
+      ) : !gateway &&
+        canDismiss &&
         dismissedServers !== undefined &&
         !dismissedServers.includes(props.target.server) ? (
         <Button

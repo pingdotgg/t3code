@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   collectComposerModelMentions,
+  composerModelMentionsToPlainText,
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "./composerModelMentions.ts";
@@ -41,6 +42,18 @@ describe("rankComposerModelMentions", () => {
 
   it("finds a model under every provider that serves it", () => {
     expect(rank("gpt").toSorted()).toEqual(["opencode:traex-gpt", "traex:gpt"]);
+  });
+
+  it("finds a model by its provider-qualified slug even when the display name omits it", () => {
+    const candidate = {
+      name: "Kimi K2.5",
+      slug: "moonshotai/kimi-k2.5",
+      driverKind: "pi",
+      providerDisplayName: "Pi",
+    };
+    expect(rankComposerModelMentions([candidate], candidate.slug, (model) => model)).toEqual([
+      candidate,
+    ]);
   });
 
   it("matches accents by meaning, not encoding, and keeps marks inside words", () => {
@@ -95,5 +108,17 @@ describe("collectComposerModelMentions", () => {
     })();
     expect(mentions.map(({ instanceId, model }) => `${instanceId}/${model}`)).toEqual(expected);
     expect(rescans).toBeLessThanOrEqual(expected.length * 4);
+  });
+});
+
+describe("composerModelMentionsToPlainText", () => {
+  it("writes known models as their labels and leaves unknown ones raw", () => {
+    const labels = new Map([["model:codex/gpt-6.1", "GPT-6.1"]]);
+    expect(
+      composerModelMentionsToPlainText(
+        "Compare model:codex/gpt-6.1. with model:pi/other",
+        (source) => labels.get(source),
+      ),
+    ).toBe("Compare GPT-6.1. with model:pi/other");
   });
 });

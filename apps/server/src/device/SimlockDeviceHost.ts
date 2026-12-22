@@ -567,7 +567,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     const dir = path.join(hostDir, suffix);
     const configPath = path.join(dir, "agent-device.json");
     const agentToken = yield* currentToken;
-    yield* writeAgentDeviceConfig(configPath, {
+    yield* writeAgentDeviceConfig(server.stateDir, configPath, {
       baseUrl: agentDeviceUrl,
       token: agentToken,
       stateDir: dir,
@@ -620,13 +620,11 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       return opened.leaseId;
     }).pipe(
       // A failed or interrupted open may still hold a lease: close the session either way.
-      Effect.onExit((exit) =>
-        exit._tag === "Success"
-          ? Effect.void
-          : agentDevice(pending, ["close"]).pipe(
-              Effect.ignore,
-              Effect.andThen(fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore)),
-            ),
+      Effect.onError(() =>
+        agentDevice(pending, ["close"]).pipe(
+          Effect.ignore,
+          Effect.andThen(fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore)),
+        ),
       ),
       Effect.mapError((error) =>
         error._tag === "DeviceHostUnavailableError"

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Win32 job objects are reached through ffi-rs.
 import * as NodeModule from "node:module";
 
 // A single-executable server resolves packages on disk only through `require`.
@@ -96,6 +95,31 @@ const parentByPid = () => {
 const assign = (job: bigint, process: bigint) =>
   call("AssignProcessToJobObject", [job, process], false) !== 0;
 
+// JobObjectBasicProcessIdList has two DWORD counts followed by pointer-sized process IDs.
+const jobPids = (job: bigint) => {
+  const { DataType, load } = loadFfi();
+  let capacity = 64;
+  while (capacity <= 65536) {
+    const buffer = Buffer.alloc(8 + capacity * 8);
+    const ok = load({
+      library: KERNEL32,
+      funcName: "QueryInformationJobObject",
+      retType: DataType.I32,
+      paramsType: [DataType.BigInt, DataType.U32, DataType.U8Array, DataType.U32, DataType.BigInt],
+      paramsValue: [job, 3, buffer, buffer.length, 0n],
+    });
+    const assigned = buffer.readUInt32LE(0);
+    const count = buffer.readUInt32LE(4);
+    if (assigned > capacity) {
+      capacity = assigned;
+      continue;
+    }
+    if (ok === 0 || count > capacity) break;
+    return Array.from({ length: count }, (_, i) => Number(buffer.readBigUInt64LE(8 + i * 8)));
+  }
+  return [];
+};
+
 /**
  * A launcher such as cmd.exe for a `.cmd` shim can start the real agent before it joins the job,
  * so its descendants that already run join too. Only processes created after the root count: a
@@ -126,28 +150,42 @@ const assignDescendants = (job: bigint, rootPid: number, rootCreated: bigint) =>
 /**
  * Puts a running process and what it has started so far in a new job object. What they start
  * later joins the job and stays in it after its launching shell exits, so ending the job also
- * ends background work no tree kill reaches. Returns that ending, or undefined when the process
- * could not be put in a job.
+ * ends background work no tree kill reaches. Undefined when the process could not be put in a job.
  */
-export function windowsKillJob(pid: number): (() => void) | undefined {
+export interface WindowsKillJob {
+  readonly add: (pid: number) => boolean;
+  readonly stop: () => void;
+  /** Processes in the job now, or none once it has been stopped. */
+  readonly pids: () => ReadonlyArray<number>;
+}
+
+export function windowsKillJob(pid: number): WindowsKillJob | undefined {
   try {
     const job = call("CreateJobObjectW", [0n, 0n], true) as bigint;
     if (job === 0n) return undefined;
-    const target = openProcess(pid);
-    const assigned = target !== 0n && assign(job, target);
-    const created = assigned ? creationTime(target) : undefined;
-    if (target !== 0n) call("CloseHandle", [target], false);
-    if (!assigned) {
+    let ended = false;
+    const add = (root: number) => {
+      if (ended) return false;
+      const target = openProcess(root);
+      if (target === 0n) return false;
+      try {
+        if (!assign(job, target)) return false;
+        const created = creationTime(target);
+        if (created !== undefined) {
+          try {
+            assignDescendants(job, root, created);
+          } catch {}
+        }
+        return true;
+      } finally {
+        call("CloseHandle", [target], false);
+      }
+    };
+    if (!add(pid)) {
       call("CloseHandle", [job], false);
       return undefined;
     }
-    if (created !== undefined) {
-      try {
-        assignDescendants(job, pid, created);
-      } catch {}
-    }
-    let ended = false;
-    return () => {
+    const stop = () => {
       if (ended) return;
       ended = true;
       try {
@@ -155,6 +193,7 @@ export function windowsKillJob(pid: number): (() => void) | undefined {
         call("CloseHandle", [job], false);
       } catch {}
     };
+    return { add, stop, pids: () => (ended ? [] : jobPids(job)) };
   } catch {
     return undefined;
   }
