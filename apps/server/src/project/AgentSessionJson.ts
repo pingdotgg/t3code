@@ -6,6 +6,7 @@ import * as StreamJson from "stream-json/core/parser.js";
 import type { ParserOptions, Token } from "stream-json/core/parser.js";
 
 type JsonPath = ReadonlyArray<string | number | null>;
+type JsonValueKind = "object" | "array" | "string" | "number" | "null" | "boolean";
 
 export function createTranscriptJsonSelector(schema: { readonly ast: SchemaAST.AST }) {
   const ast = SchemaAST.toEncoded(schema.ast);
@@ -48,7 +49,7 @@ export class TranscriptJsonLimitError extends Schema.TaggedError<TranscriptJsonL
 
 export function createTranscriptJsonReader(
   reserve: (bytes: number) => void,
-  selectPath: (path: JsonPath) => boolean,
+  selectPath: (path: JsonPath, kind: JsonValueKind) => boolean,
   options?: {
     readonly maxDepth?: number;
     // Reports each selected top-level string field as soon as it ends, before the record does.
@@ -98,10 +99,10 @@ export function createTranscriptJsonReader(
   // Preserve actual keys; adjacent duplicates share a path, but JSON.parse keeps the last value.
   const stack: Array<{ path: JsonPath; key: string | number | null; selected: boolean }> = [];
   let selectedValue = false;
-  const startValue = () => {
+  const startValue = (kind: JsonValueKind) => {
     const parent = stack.at(-1);
     const path = parent?.selected ? [...parent.path, parent.key] : [];
-    const selected = (parent?.selected ?? true) && selectPath(path);
+    const selected = (parent?.selected ?? true) && selectPath(path, kind);
     if (selected && typeof parent?.key === "string") {
       assemble({ name: "keyValue", value: parent.key });
     }
@@ -121,7 +122,7 @@ export function createTranscriptJsonReader(
       }
       case "startObject":
       case "startArray": {
-        const frame = startValue();
+        const frame = startValue(token.name === "startObject" ? "object" : "array");
         stack.push({ ...frame, key: token.name === "startArray" ? 0 : null });
         if (frame.selected) assemble(token);
         return;
@@ -133,7 +134,7 @@ export function createTranscriptJsonReader(
         return;
       case "startString":
       case "startNumber":
-        selectedValue = startValue().selected;
+        selectedValue = startValue(token.name === "startString" ? "string" : "number").selected;
         if (selectedValue) assemble(token);
         return;
       case "endString":
@@ -150,7 +151,7 @@ export function createTranscriptJsonReader(
       case "nullValue":
       case "trueValue":
       case "falseValue":
-        if (startValue().selected) assemble(token);
+        if (startValue(token.name === "nullValue" ? "null" : "boolean").selected) assemble(token);
         endValue();
         return;
       default:

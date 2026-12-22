@@ -175,6 +175,22 @@ const CodexSessionIndexEntry = Schema.Struct({
   thread_name: Schema.String,
 });
 
+const AntigravitySummaryRow = Schema.Struct({
+  conversation_id: Schema.optional(Schema.NullOr(Schema.String)),
+  title: Schema.optional(Schema.NullOr(Schema.String)),
+  workspace_uris: Schema.optional(Schema.NullOr(Schema.String)),
+  parent_conversation_id: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const AntigravityWorkspaceUris = Schema.Union([Schema.String, Schema.Array(Schema.String)]);
+const AntigravityCliHistoryEntry = Schema.Struct({
+  conversationId: Schema.optional(Schema.String),
+  workspace: Schema.optional(Schema.String),
+  display: Schema.optional(Schema.String),
+});
+const decodeAntigravitySummaryRow = Schema.decodeUnknownOption(AntigravitySummaryRow);
+const decodeAntigravityWorkspaceUris = Schema.decodeUnknownOption(AntigravityWorkspaceUris);
+const decodeAntigravityCliHistoryEntry = Schema.decodeUnknownOption(AntigravityCliHistoryEntry);
+
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 const decodeTranscriptRecord = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptRecord));
@@ -238,6 +254,8 @@ interface AgentSessionTranscriptMetadata {
   readonly fallbackSessionId: string;
   readonly lastActiveAtMs: number;
   readonly initialTitle?: string | undefined;
+  readonly nativeSessionId?: string | undefined;
+  readonly nativeStateSourceFilePaths?: ReadonlyArray<string> | undefined;
 }
 
 export interface AgentSessionThreadMessage {
@@ -250,6 +268,8 @@ export interface AgentSessionThread {
   readonly source: AgentSessionSource;
   readonly providerInstanceId: ProviderInstanceId;
   readonly providerSessionId: string;
+  readonly nativeSessionId?: string | undefined;
+  readonly nativeStateSourceFilePaths?: ReadonlyArray<string> | undefined;
   readonly title: string;
   readonly model: string | null;
   readonly createdAt: string;
@@ -296,6 +316,8 @@ interface RawCandidate {
     readonly projectRoots?: ReadonlyArray<string> | undefined;
     readonly cwd?: string | undefined;
     readonly sessionId?: string | undefined;
+    readonly nativeSessionId?: string | undefined;
+    readonly nativeStateSourceFilePaths?: ReadonlyArray<string> | undefined;
     readonly title?: string | undefined;
   }>;
 }
@@ -309,6 +331,8 @@ interface TranscriptCandidate {
   readonly projectRoots?: ReadonlyArray<string> | undefined;
   readonly cwd?: string | undefined;
   readonly sessionId?: string | undefined;
+  readonly nativeSessionId?: string | undefined;
+  readonly nativeStateSourceFilePaths?: ReadonlyArray<string> | undefined;
   readonly title?: string | undefined;
 }
 
@@ -710,7 +734,7 @@ function parseAgentSessionRecords(
       : input.source === "pi"
         ? records.find((record) => record.type === "session")?.id?.trim() || input.fallbackSessionId
         : input.source === "antigravity"
-          ? input.fallbackSessionId
+          ? input.fallbackSessionId.toLowerCase()
           : (claudeFields.sessionId ?? input.fallbackSessionId);
   // Pi titles a session by its latest session_info on any branch; an empty name clears it.
   const title =
@@ -952,6 +976,12 @@ function parseAgentSessionRecords(
     source: input.source,
     providerInstanceId: input.providerInstanceId,
     providerSessionId,
+    ...(input.source === "antigravity" && input.nativeSessionId !== undefined
+      ? { nativeSessionId: input.nativeSessionId }
+      : {}),
+    ...(input.source === "antigravity" && input.nativeStateSourceFilePaths !== undefined
+      ? { nativeStateSourceFilePaths: input.nativeStateSourceFilePaths }
+      : {}),
     title:
       claudeFields.customTitle ?? title ?? derivedTitle ?? bareCommandTitle ?? "Imported thread",
     model,
@@ -1214,6 +1244,15 @@ export const make = Effect.gen(function* () {
 
   const statOption = (target: string) =>
     fileSystem.stat(target).pipe(Effect.asSome, Effect.orElseSucceed(Option.none));
+  const isCanonicalPath = (target: string) =>
+    fileSystem.realPath(target).pipe(
+      Effect.map(
+        (realPath) =>
+          normalizeProjectPathForComparison(realPath) ===
+          normalizeProjectPathForComparison(path.resolve(target)),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
 
   const transcriptChunkReader = Effect.fn("AgentSessionScanner.transcriptChunkReader")(function* (
     file: FileSystem.File,
@@ -1631,6 +1670,7 @@ export const make = Effect.gen(function* () {
       fileSystem.open(filePath, { flag: "r" }).pipe(
         Effect.flatMap((file) =>
           Effect.gen(function* () {
+            if (source === "antigravity" && !(yield* isCanonicalPath(filePath))) return null;
             if (!sameTranscriptIdentity(expected, transcriptIdentity(filePath, yield* file.stat))) {
               return null;
             }
@@ -1639,18 +1679,47 @@ export const make = Effect.gen(function* () {
             const claudeHistory = createClaudeHistoryWindow();
             let cwd = Option.none<string>();
             let claudeFields = emptyClaudeFields;
+            let antigravityRecordType: string | undefined;
             let historyBytes = prefix?.historyBytes ?? 0;
             let recordBytes = 0;
             let bytesRead = 0;
             const reserve = (bytes: number) => {
               recordBytes += bytes;
-              if (historyBytes + recordBytes > MAX_IMPORT_HISTORY_BYTES) {
+              const deferAntigravityHistoryBudget =
+                source === "antigravity" &&
+                (antigravityRecordType === undefined ||
+                  (antigravityRecordType !== "USER_INPUT" &&
+                    antigravityRecordType !== "PLANNER_RESPONSE"));
+              const limit = deferAntigravityHistoryBudget
+                ? MAX_IMPORT_HISTORY_BYTES * 2
+                : MAX_IMPORT_HISTORY_BYTES;
+              const used = deferAntigravityHistoryBudget ? recordBytes : historyBytes + recordBytes;
+              if (used > limit) {
                 throw new TranscriptJsonLimitError({
                   message: "Transcript selected history exceeds the 32 MiB memory budget",
                 });
               }
             };
-            let reader = createTranscriptJsonReader(reserve, selectTranscriptPath);
+            const createReader = () =>
+              createTranscriptJsonReader(
+                reserve,
+                (jsonPath, kind) =>
+                  selectTranscriptPath(jsonPath) &&
+                  (source !== "antigravity" ||
+                    jsonPath[0] !== "content" ||
+                    (kind === "string" &&
+                      (antigravityRecordType === undefined ||
+                        antigravityRecordType === "USER_INPUT" ||
+                        antigravityRecordType === "PLANNER_RESPONSE"))),
+                {
+                  onTopLevelString: (key, value) => {
+                    if (source === "antigravity" && key === "type") {
+                      antigravityRecordType = value;
+                    }
+                  },
+                },
+              );
+            let reader = createReader();
             let decoder = new TextDecoder();
             let recordStarted = false;
 
@@ -1683,13 +1752,22 @@ export const make = Effect.gen(function* () {
                     const { message: _message, ...links } = decoded.value;
                     records.push(links);
                   } else {
+                    if (
+                      source === "antigravity" &&
+                      historyBytes + recordBytes > MAX_IMPORT_HISTORY_BYTES
+                    ) {
+                      throw new TranscriptJsonLimitError({
+                        message: "Transcript selected history exceeds the 32 MiB memory budget",
+                      });
+                    }
                     records.push(decoded.value);
                     historyBytes += recordBytes;
                   }
                 }
               }
               recordBytes = 0;
-              reader = createTranscriptJsonReader(reserve, selectTranscriptPath);
+              antigravityRecordType = undefined;
+              reader = createReader();
               decoder = new TextDecoder();
               recordStarted = false;
               return records.length <= MAX_IMPORT_RECORDS;
@@ -2066,7 +2144,8 @@ export const make = Effect.gen(function* () {
       Option.isSome(fullStats) &&
       fullStats.value.type === "File" &&
       Number(fullStats.value.size) > 0 &&
-      Option.isSome(fullStats.value.mtime)
+      Option.isSome(fullStats.value.mtime) &&
+      (yield* isCanonicalPath(fullPath))
     ) {
       return { filePath: fullPath, stats: fullStats.value };
     }
@@ -2076,7 +2155,8 @@ export const make = Effect.gen(function* () {
       Option.isSome(compactStats) &&
       compactStats.value.type === "File" &&
       Number(compactStats.value.size) > 0 &&
-      Option.isSome(compactStats.value.mtime)
+      Option.isSome(compactStats.value.mtime) &&
+      (yield* isCanonicalPath(compactPath))
     ) {
       return { filePath: compactPath, stats: compactStats.value };
     }
@@ -2104,6 +2184,10 @@ export const make = Effect.gen(function* () {
     let truncated = false;
     const transcripts: Array<TranscriptCandidate> = [];
     const seenPaths = new Set<string>();
+    const canonicalHome = yield* fileSystem.realPath(geminiHome).pipe(Effect.option);
+    if (Option.isNone(canonicalHome)) {
+      return { transcripts, truncated, operationsUsed: 0 };
+    }
 
     const addTranscript = Effect.fnUntraced(function* (
       storeDir: string,
@@ -2114,13 +2198,12 @@ export const make = Effect.gen(function* () {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId)) {
         return;
       }
-      // A missing or empty full transcript falls through to the compact file, so
-      // reserve for both stat calls before resolving a conversation.
-      if (operationsRemaining < 2) {
+      // Reserve for both transcript stats and their canonical-path checks.
+      if (operationsRemaining < 4) {
         truncated = true;
         return;
       }
-      operationsRemaining -= 2;
+      operationsRemaining -= 4;
       const found = yield* resolveAntigravityTranscriptPath(storeDir, conversationId);
       if (found === null || seenPaths.has(found.filePath)) return;
       seenPaths.add(found.filePath);
@@ -2128,19 +2211,26 @@ export const make = Effect.gen(function* () {
         filePath: found.filePath,
         mtimeMs: found.stats.mtime.value.getTime(),
         providerInstanceId,
-        homePath: geminiHome,
+        homePath: canonicalHome.value,
         identity: transcriptIdentity(found.filePath, found.stats),
         cwd,
-        sessionId: conversationId,
+        sessionId: conversationId.toLowerCase(),
+        nativeSessionId: conversationId,
+        nativeStateSourceFilePaths: [found.filePath],
         ...(title ? { title } : {}),
       });
     });
 
     for (const storeName of ["antigravity", "antigravity-ide", "antigravity-acp"] as const) {
-      const storeDir = path.join(geminiHome, storeName);
+      const storeDir = path.join(canonicalHome.value, storeName);
       const dbPath = path.join(storeDir, "conversation_summaries.db");
       const dbStats = yield* statOption(dbPath);
-      if (Option.isNone(dbStats) || dbStats.value.type !== "File") continue;
+      if (
+        Option.isNone(dbStats) ||
+        dbStats.value.type !== "File" ||
+        !(yield* isCanonicalPath(dbPath))
+      )
+        continue;
       const rowLimit = Math.max(operationsRemaining, 0);
       const rows = yield* Effect.try({
         try: () => {
@@ -2151,12 +2241,7 @@ export const make = Effect.gen(function* () {
               .prepare(
                 "SELECT conversation_id, title, workspace_uris, parent_conversation_id FROM conversation_summaries ORDER BY rowid DESC LIMIT ?",
               )
-              .all(rowLimit + 1) as Array<{
-              conversation_id?: unknown;
-              title?: unknown;
-              workspace_uris?: unknown;
-              parent_conversation_id?: unknown;
-            }>;
+              .all(rowLimit + 1);
           } finally {
             database.close();
           }
@@ -2168,40 +2253,31 @@ export const make = Effect.gen(function* () {
           return Effect.logWarning("Could not read Antigravity conversation summaries", {
             databasePath: dbPath,
             cause,
-          }).pipe(
-            Effect.as(
-              [] as Array<{
-                conversation_id?: unknown;
-                title?: unknown;
-                workspace_uris?: unknown;
-                parent_conversation_id?: unknown;
-              }>,
-            ),
-          );
+          }).pipe(Effect.as([] as Array<unknown>));
         }),
       );
       if (rows.length > rowLimit) truncated = true;
-      for (const row of rows) {
+      for (const rawRow of rows) {
         if (operationsRemaining <= 0) {
           truncated = true;
           break;
         }
-        if (
-          typeof row.parent_conversation_id === "string" &&
-          row.parent_conversation_id.trim().length > 0
-        ) {
+        const decodedRow = decodeAntigravitySummaryRow(rawRow);
+        if (Option.isNone(decodedRow)) continue;
+        const row = decodedRow.value;
+        if (row.parent_conversation_id?.trim()) {
           continue;
         }
-        const conversationId =
-          typeof row.conversation_id === "string" ? row.conversation_id.trim() : "";
+        const conversationId = row.conversation_id?.trim() ?? "";
         if (conversationId.length === 0) continue;
         let cwd: string | null = null;
-        if (typeof row.workspace_uris === "string" && row.workspace_uris.trim().length > 0) {
+        if (row.workspace_uris?.trim()) {
           try {
-            const parsed = JSON.parse(row.workspace_uris) as unknown;
-            const uris = Array.isArray(parsed) ? parsed : [parsed];
-            for (const uri of uris) {
-              if (typeof uri === "string") {
+            const parsed: unknown = JSON.parse(row.workspace_uris);
+            const uris = decodeAntigravityWorkspaceUris(parsed);
+            if (Option.isSome(uris)) {
+              const values = Array.isArray(uris.value) ? uris.value : [uris.value];
+              for (const uri of values) {
                 cwd = parseFileUriPath(uri);
                 if (cwd !== null) break;
               }
@@ -2219,10 +2295,14 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    const cliDir = path.join(geminiHome, "antigravity-cli");
+    const cliDir = path.join(canonicalHome.value, "antigravity-cli");
     const historyPath = path.join(cliDir, "history.jsonl");
     const historyStats = yield* statOption(historyPath);
-    if (Option.isSome(historyStats) && historyStats.value.type === "File") {
+    if (
+      Option.isSome(historyStats) &&
+      historyStats.value.type === "File" &&
+      (yield* isCanonicalPath(historyPath))
+    ) {
       if (operationsRemaining <= 0) {
         if (Number(historyStats.value.size) > 0) truncated = true;
       } else {
@@ -2241,37 +2321,37 @@ export const make = Effect.gen(function* () {
             return start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
           }),
         ).pipe(Effect.orElseSucceed(() => ""));
-        const cliConversations = new Map<string, { cwd: string; title: string | undefined }>();
+        const cliConversations = new Map<
+          string,
+          { conversationId: string; cwd: string; title: string | undefined }
+        >();
         for (const line of contents.split("\n")) {
           if (line.trim().length === 0) continue;
           try {
-            const entry = JSON.parse(line) as {
-              conversationId?: unknown;
-              workspace?: unknown;
-              display?: unknown;
-            };
-            const conversationId =
-              typeof entry.conversationId === "string" ? entry.conversationId.trim() : "";
-            const workspace = typeof entry.workspace === "string" ? entry.workspace.trim() : "";
+            const entry = decodeAntigravityCliHistoryEntry(JSON.parse(line));
+            if (Option.isNone(entry)) continue;
+            const conversationId = entry.value.conversationId?.trim() ?? "";
+            const workspace = entry.value.workspace?.trim() ?? "";
             const cwd =
               parseFileUriPath(workspace) ??
               (workspace.toLowerCase().startsWith("file://") ? "" : workspace);
             if (conversationId.length === 0 || cwd.length === 0) continue;
-            const title =
-              typeof entry.display === "string" && entry.display.trim().length > 0
-                ? graphemePrefix(entry.display.trim().split("\n", 1)[0] ?? "", 100)
-                : undefined;
-            const existing = cliConversations.get(conversationId);
-            if (existing === undefined) cliConversations.set(conversationId, { cwd, title });
-            else if (existing.title === undefined && title !== undefined) {
-              cliConversations.set(conversationId, { ...existing, title });
+            const title = entry.value.display?.trim()
+              ? graphemePrefix(entry.value.display.trim().split("\n", 1)[0] ?? "", 100)
+              : undefined;
+            const key = conversationId.toLowerCase();
+            const existing = cliConversations.get(key);
+            if (existing === undefined) {
+              cliConversations.set(key, { conversationId, cwd, title });
+            } else if (existing.title === undefined && title !== undefined) {
+              cliConversations.set(key, { ...existing, title });
             }
           } catch {
             // Skip malformed history lines
           }
         }
-        for (const [conversationId, meta] of cliConversations) {
-          yield* addTranscript(cliDir, conversationId, meta.cwd, meta.title);
+        for (const meta of Array.from(cliConversations.values()).reverse()) {
+          yield* addTranscript(cliDir, meta.conversationId, meta.cwd, meta.title);
         }
       }
     }
@@ -2280,15 +2360,28 @@ export const make = Effect.gen(function* () {
     for (const transcript of transcripts) {
       const key = transcript.sessionId?.toLowerCase() ?? transcript.filePath;
       const existing = byConversationId.get(key);
-      if (
-        existing === undefined ||
+      if (existing === undefined) {
+        byConversationId.set(key, transcript);
+        continue;
+      }
+      const transcriptWins =
         (existing.identity.size === 0 && transcript.identity.size > 0) ||
         (existing.identity.size > 0 &&
           transcript.identity.size > 0 &&
-          transcript.mtimeMs > existing.mtimeMs)
-      ) {
-        byConversationId.set(key, transcript);
-      }
+          transcript.mtimeMs > existing.mtimeMs);
+      const winner = transcriptWins ? transcript : existing;
+      const title = winner.title ?? existing.title ?? transcript.title;
+      const nativeStateSourceFilePaths = Array.from(
+        new Set([
+          ...(existing.nativeStateSourceFilePaths ?? []),
+          ...(transcript.nativeStateSourceFilePaths ?? []),
+        ]),
+      );
+      byConversationId.set(key, {
+        ...winner,
+        title,
+        nativeStateSourceFilePaths,
+      });
     }
     return {
       transcripts: Array.from(byConversationId.values()),
@@ -2406,7 +2499,7 @@ export const make = Effect.gen(function* () {
       for (const { instanceId, config: instance } of instances) {
         const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME" | "GEMINI_HOME") => {
           const configured = instance.environment?.findLast(
-            (variable) => variable.name === name,
+            (variable) => (isWindows ? variable.name.toUpperCase() : variable.name) === name,
           )?.value;
           return typeof configured === "string" ? configured : hostEnvironment[name];
         };
@@ -2976,6 +3069,8 @@ export const make = Effect.gen(function* () {
                 ),
               lastActiveAtMs: transcript.mtimeMs,
               initialTitle: transcript.title,
+              nativeSessionId: transcript.nativeSessionId,
+              nativeStateSourceFilePaths: transcript.nativeStateSourceFilePaths,
             },
             inheritedRecords === null
               ? snapshot.records

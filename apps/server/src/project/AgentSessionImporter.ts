@@ -257,7 +257,9 @@ const make = Effect.gen(function* () {
           const driver = ProviderDriverKind.make(thread.source);
           // Pi resumes by session file path; its session UUID only names the thread.
           const nativeThreadId =
-            thread.source === "pi" ? source.filePath : thread.providerSessionId;
+            thread.source === "pi"
+              ? source.filePath
+              : (thread.nativeSessionId ?? thread.providerSessionId);
           const persistRuntime = runtimes.upsert(
             {
               threadId,
@@ -495,8 +497,9 @@ const make = Effect.gen(function* () {
             yield* importAntigravitySessionState({
               stateDir: serverConfig.stateDir,
               providerInstanceId: thread.providerInstanceId,
-              conversationId: thread.providerSessionId,
+              conversationId: thread.nativeSessionId ?? thread.providerSessionId,
               sourceFilePath: source.filePath,
+              sourceFilePaths: thread.nativeStateSourceFilePaths,
             }).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning(

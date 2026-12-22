@@ -1152,7 +1152,10 @@ it.effect(
       const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
       const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
       yield* TestClock.setTime(nowMs);
-      const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-antigravity-e2e-" });
+      const temporaryHomeDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3code-antigravity-e2e-",
+      });
+      const homeDir = yield* fs.realPath(temporaryHomeDir);
       const workspace = path.join(homeDir, "my project");
       const geminiHome = path.join(homeDir, ".gemini");
       const serverBaseDir = path.join(homeDir, "server");
@@ -1266,7 +1269,8 @@ it.effect(
           return databasePath;
         });
 
-      const appId = "11111111-1111-4111-8111-111111111111";
+      const appId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      const appCliId = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
       const ideId = "55555555-5555-4555-8555-555555555555";
       const cliId = "66666666-6666-4666-8666-666666666666";
       yield* writeSummaries("antigravity", [
@@ -1356,10 +1360,10 @@ it.effect(
       // The same conversation cloned into the CLI store must not import twice.
       yield* writeTranscript(
         "antigravity-cli",
-        appId,
+        appCliId,
         "transcript.jsonl",
-        transcript("App prompt clone", "App reply clone"),
-        nowMs - 3_500,
+        transcript("App prompt clone", "App reply clone", "gemini-3.8-flash-high"),
+        nowMs - 2_500,
       );
       yield* writeTranscript(
         "antigravity-cli",
@@ -1407,7 +1411,7 @@ it.effect(
         [
           record({ conversationId: cliId, workspace: workspaceUri, display: "CLI chat" }),
           record({ conversationId: cliId, workspace, display: "CLI chat duplicate" }),
-          record({ conversationId: appId, workspace, display: "App chat clone" }),
+          record({ conversationId: appCliId, workspace, display: "App chat clone" }),
           "not-json",
         ].join("\n") + "\n",
         nowMs,
@@ -1483,10 +1487,11 @@ it.effect(
       const expected = [
         {
           conversationId: appId,
-          title: "App chat",
+          nativeConversationId: appCliId,
+          title: "App chat clone",
           model: "gemini-3.8-flash-high",
-          store: "antigravity",
-          messages: ["App prompt", "App reply", "App follow-up", "App follow-up reply"],
+          store: "antigravity-cli",
+          messages: ["App prompt clone", "App reply clone"],
         },
         {
           conversationId: ideId,
@@ -1525,13 +1530,16 @@ it.effect(
         expect(records.providerThreads).toHaveLength(1);
         expect(records.providerThreads[0]).toMatchObject({
           driver: ProviderDriverKind.make("antigravity"),
-          nativeThreadRef: { nativeId: entry.conversationId, strength: "strong" },
+          nativeThreadRef: {
+            nativeId: entry.nativeConversationId ?? entry.conversationId,
+            strength: "strong",
+          },
           status: "not_loaded",
         });
         const runtime = Option.getOrThrow(yield* runtimes.getByThreadId({ threadId }));
         expect(runtime).toMatchObject({
           providerInstanceId: ProviderInstanceId.make("antigravity"),
-          resumeCursor: { threadId: entry.conversationId },
+          resumeCursor: { threadId: entry.nativeConversationId ?? entry.conversationId },
           runtimePayload: { cwd: workspace },
         });
         const importedTranscripts = (
@@ -1539,7 +1547,12 @@ it.effect(
         ).importedTranscripts;
         expect(importedTranscripts).toHaveLength(1);
         expect(importedTranscripts?.[0]?.filePath).toContain(
-          path.join(geminiHome, entry.store, "brain", entry.conversationId),
+          path.join(
+            geminiHome,
+            entry.store,
+            "brain",
+            entry.nativeConversationId ?? entry.conversationId,
+          ),
         );
         eventCounts.set(
           threadId,
@@ -1556,7 +1569,7 @@ it.effect(
         antigravityDirectories.profile,
         "antigravity-acp",
         "conversations",
-        `${appId}.db`,
+        `${appCliId}.db`,
       );
       expect(
         yield* Effect.sync(() => {
@@ -1574,7 +1587,7 @@ it.effect(
             antigravityDirectories.profile,
             "antigravity-acp",
             "brain",
-            appId,
+            appCliId,
             "notes",
             "native.txt",
           ),

@@ -158,10 +158,22 @@ const resolveSourceStore = Effect.fnUntraced(function* (input: {
   const storeDirectory = path.dirname(
     path.dirname(path.dirname(path.dirname(path.dirname(resolvedFilePath)))),
   );
+  const sourceConversationId = path.basename(
+    path.dirname(path.dirname(path.dirname(resolvedFilePath))),
+  );
+  if (
+    !ANTIGRAVITY_SESSION_ID_PATTERN.test(sourceConversationId) ||
+    sourceConversationId.toLowerCase() !== input.conversationId.toLowerCase()
+  ) {
+    return yield* new AntigravitySessionImportError({
+      detail: "Antigravity transcript path does not match its conversation id",
+      path: resolvedFilePath,
+    });
+  }
   const expectedPath = path.join(
     storeDirectory,
     "brain",
-    input.conversationId,
+    sourceConversationId,
     ".system_generated",
     "logs",
     fileName,
@@ -188,7 +200,7 @@ const resolveSourceStore = Effect.fnUntraced(function* (input: {
   }
   const transcript = yield* existingCheckedPath({
     root: canonicalStore,
-    segments: ["brain", input.conversationId, ".system_generated", "logs", fileName],
+    segments: ["brain", sourceConversationId, ".system_generated", "logs", fileName],
     kind: "file",
   });
   if (Option.isNone(transcript)) {
@@ -197,7 +209,7 @@ const resolveSourceStore = Effect.fnUntraced(function* (input: {
       path: resolvedFilePath,
     });
   }
-  return canonicalStore;
+  return { storeDirectory: canonicalStore, conversationId: sourceConversationId };
 });
 
 const hasDestinationSession = Effect.fnUntraced(function* (
@@ -289,6 +301,7 @@ export const importAntigravitySessionState = Effect.fn("importAntigravitySession
     readonly providerInstanceId: ProviderInstanceId;
     readonly conversationId: string;
     readonly sourceFilePath: string;
+    readonly sourceFilePaths?: ReadonlyArray<string> | undefined;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -299,33 +312,48 @@ export const importAntigravitySessionState = Effect.fn("importAntigravitySession
       });
     }
 
-    const sourceStore = yield* resolveSourceStore({
-      conversationId: input.conversationId,
-      filePath: input.sourceFilePath,
-    });
-    const sourceDatabase = yield* existingCheckedPath({
-      root: sourceStore,
-      segments: ["conversations", `${input.conversationId}.db`],
-      kind: "file",
-    });
-    if (Option.isNone(sourceDatabase)) {
+    let sourceStoreDirectory: string | undefined;
+    let sourceConversationId: string | undefined;
+    let sourceDatabasePath: string | undefined;
+    for (const sourceFilePath of input.sourceFilePaths ?? [input.sourceFilePath]) {
+      const source = yield* resolveSourceStore({
+        conversationId: input.conversationId,
+        filePath: sourceFilePath,
+      }).pipe(Effect.option);
+      if (Option.isNone(source)) continue;
+      const database = yield* existingCheckedPath({
+        root: source.value.storeDirectory,
+        segments: ["conversations", `${source.value.conversationId}.db`],
+        kind: "file",
+      }).pipe(Effect.catch(() => Effect.succeed(Option.none<string>())));
+      if (Option.isNone(database)) continue;
+      sourceStoreDirectory = source.value.storeDirectory;
+      sourceConversationId = source.value.conversationId;
+      sourceDatabasePath = database.value;
+      break;
+    }
+    if (
+      sourceStoreDirectory === undefined ||
+      sourceConversationId === undefined ||
+      sourceDatabasePath === undefined
+    ) {
       return { status: "missing-database" } satisfies AntigravitySessionImportOutcome;
     }
     for (const suffix of [".db-wal", ".db-shm", ".db-journal"] as const) {
       yield* existingCheckedPath({
-        root: sourceStore,
-        segments: ["conversations", `${input.conversationId}${suffix}`],
+        root: sourceStoreDirectory,
+        segments: ["conversations", `${sourceConversationId}${suffix}`],
         kind: "file",
       });
     }
     const sourceMetadata = yield* existingCheckedPath({
-      root: sourceStore,
-      segments: ["conversations", `${input.conversationId}.meta`],
+      root: sourceStoreDirectory,
+      segments: ["conversations", `${sourceConversationId}.meta`],
       kind: "file",
     });
     const sourceBrain = yield* existingCheckedPath({
-      root: sourceStore,
-      segments: ["brain", input.conversationId],
+      root: sourceStoreDirectory,
+      segments: ["brain", sourceConversationId],
       kind: "directory",
     });
 
@@ -391,7 +419,7 @@ export const importAntigravitySessionState = Effect.fn("importAntigravitySession
           `${input.conversationId}.db`,
         );
         yield* backupConversationDatabase({
-          source: sourceDatabase.value,
+          source: sourceDatabasePath,
           destination: stagedDatabase,
         });
         for (const suffix of [".db-wal", ".db-shm", ".db-journal"] as const) {
