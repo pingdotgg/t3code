@@ -753,15 +753,14 @@ it.effect(
           ),
         ],
       });
-      const waiter = yield* threads
-        .waitForThread({
-          threadId: thread.id,
-          projectId: thread.projectId,
-          runId: awaiting.id,
-          untilDelegatedWorkSettled: true,
-          timeoutMs: 15_000,
-        })
-        .pipe(Effect.forkChild);
+      const wait = threads.waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        runId: awaiting.id,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 15_000,
+      });
+      const waiter = yield* wait.pipe(Effect.forkChild);
       yield* TestClock.adjust(0);
 
       yield* recovery.reconcile("startup");
@@ -771,6 +770,25 @@ it.effect(
       const waited = yield* Fiber.join(waiter);
       expect(waited.resultRun?.id).toBeUndefined();
       expect(waited.timedOut).toBe(true);
+
+      const continuation = makeRun(thread.id, RunId.make("continuation"), now, {
+        ordinal: 3,
+        providerThreadId,
+        restartContinuationOfRunId: later.id,
+      });
+      yield* sink.commitCommand({
+        commandId: CommandId.make("continued"),
+        threadId: thread.id,
+        commandType: "message.dispatch",
+        acceptedAt: now,
+        events: [runEvent("run:continuation", "run.created", continuation)],
+        effects: [],
+        cancelUnsettledEffects: {
+          effectTypes: ["provider-runtime.continue"],
+          reason: "The continuation ran.",
+        },
+      });
+      expect((yield* wait).resultRun?.id).toBe(continuation.id);
     }).pipe(Effect.provide(makeLayer())),
 );
 
