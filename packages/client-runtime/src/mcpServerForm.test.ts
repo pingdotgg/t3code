@@ -1,7 +1,9 @@
 import type { McpServerConfig } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
+import { draftConfig, draftOf, draftProblem, saveServerDraft } from "./mcpServerForm.ts";
 
 const saved: McpServerConfig = {
   enabled: false,
@@ -16,13 +18,13 @@ const saved: McpServerConfig = {
 describe("MCP server form", () => {
   it("keeps a saved secret, moves it on a rename, and keeps what the form doesn't edit", () => {
     const draft = draftOf("tracker", saved.transport);
-    expect(configOf(draft, saved)).toEqual(saved);
+    expect(draftConfig(draft, saved)).toEqual(saved);
 
     const renamed = {
       ...draft,
       variables: draft.variables.map((variable) => ({ ...variable, name: "X-Api-Key" })),
     };
-    expect(configOf(renamed, saved).transport).toMatchObject({
+    expect(draftConfig(renamed, saved).transport).toMatchObject({
       headers: [
         {
           name: "X-Api-Key",
@@ -36,8 +38,8 @@ describe("MCP server form", () => {
   it("keeps arguments exactly unless they're edited", () => {
     const args = ["--label", "", "two\nlines"];
     const draft = draftOf("notes", { type: "stdio", command: "notes-mcp", args, env: [] });
-    expect(configOf(draft).transport).toMatchObject({ args });
-    expect(configOf({ ...draft, args: "--label\nnew" }).transport).toMatchObject({
+    expect(draftConfig(draft).transport).toMatchObject({ args });
+    expect(draftConfig({ ...draft, args: "--label\nnew" }).transport).toMatchObject({
       args: ["--label", "new"],
     });
   });
@@ -55,10 +57,10 @@ describe("MCP server form", () => {
         },
       },
     };
-    expect(configOf(draftOf("gmail", withClient.transport), withClient)).toEqual(withClient);
+    expect(draftConfig(draftOf("gmail", withClient.transport), withClient)).toEqual(withClient);
     const cleared = draftOf("gmail", withClient.transport);
     expect(
-      configOf({ ...cleared, oauth: { ...cleared.oauth, manual: false } }).transport,
+      draftConfig({ ...cleared, oauth: { ...cleared.oauth, manual: false } }).transport,
     ).not.toHaveProperty("oauth");
   });
 
@@ -105,5 +107,45 @@ describe("MCP server form", () => {
     } finally {
       canParse.mockRestore();
     }
+  });
+
+  it("signs out before moving a server, and saves nothing if that fails or the server is gone", async () => {
+    const mode = { kind: "edit", name: "tracker", config: saved } as const;
+    const moved = { ...draftOf("tracker", saved.transport), url: "https://new.example/mcp" };
+    const steps: Array<string> = [];
+    const save = async () => {
+      steps.push("save");
+      return AsyncResult.success(undefined);
+    };
+    await saveServerDraft(mode, moved, {
+      signOut: async ({ server }) => {
+        steps.push(`sign out ${server}`);
+        return AsyncResult.success(undefined);
+      },
+      save,
+      hasServer: () => true,
+    });
+    expect(steps).toEqual(["sign out tracker", "save"]);
+
+    steps.length = 0;
+    const { result } = await saveServerDraft(mode, moved, {
+      signOut: async () => AsyncResult.failure(Cause.fail("offline")),
+      save,
+      hasServer: () => true,
+    });
+    expect(result?._tag).toBe("Failure");
+    expect(steps).toEqual([]);
+
+    let exists = true;
+    const removed = await saveServerDraft(mode, moved, {
+      signOut: async () => {
+        exists = false;
+        return AsyncResult.success(undefined);
+      },
+      save,
+      hasServer: () => exists,
+    });
+    expect(removed.result).toBeNull();
+    expect(steps).toEqual([]);
   });
 });
