@@ -29,6 +29,25 @@ const parser = unified()
   .use(remarkCodexDirectives)
   .freeze();
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
+const MAX_CACHED_CHARS = 512_000;
+
+let cachedParsed: { readonly markdown: string; readonly tree: Root } | null = null;
+let cachedMathParsed: { readonly markdown: string; readonly tree: Root } | null = null;
+
+function parsedReply(markdown: string, used: typeof parser | typeof mathParser): Root {
+  const cached = used === mathParser ? cachedMathParsed : cachedParsed;
+  if (cached?.markdown === markdown) return cached.tree;
+  const tree =
+    used === mathParser ? parseMarkdownWithMath(markdown, mathParser) : parser.parse(markdown);
+  used.runSync(tree, { value: markdown });
+  remarkGithubAlerts()(tree, markdown);
+  if (markdown.length <= MAX_CACHED_CHARS) {
+    const entry = { markdown, tree };
+    if (used === mathParser) cachedMathParsed = entry;
+    else cachedParsed = entry;
+  }
+  return tree;
+}
 
 const CLOSING_GUILLEMET = /(?:[ \u00a0\u202f]*»["'”’)\]]*)?/u.source;
 const CLOSING_MARKS = /["'”’“)\]）」』]*/u.source + CLOSING_GUILLEMET;
@@ -623,10 +642,7 @@ function speechOf(
       for (const child of node.children) block(child);
   };
   const used = speakMath && mayContainMath(markdown) ? mathParser : parser;
-  const tree =
-    used === mathParser ? parseMarkdownWithMath(markdown, mathParser) : parser.parse(markdown);
-  used.runSync(tree, { value: markdown });
-  remarkGithubAlerts()(tree, markdown);
+  const tree = parsedReply(markdown, used);
   const footnotes = markdown.includes("[^") ? visibleFootnotes(tree) : undefined;
   const definitions = markdown.includes("]:") ? linkDefinitions(tree) : undefined;
   // Text in a raw `<a>` is a link's label too, though no link node holds it.
@@ -950,15 +966,46 @@ export interface ReadAloudShownOptions {
   readonly math?: boolean;
 }
 
+type ShownAlignment = {
+  readonly spoken: ReadonlyArray<
+    ComparedWord & {
+      readonly sourceStart: number;
+      readonly sourceEnd: number;
+      readonly drawn: boolean;
+    }
+  >;
+  readonly shownWords: ReadonlyArray<ComparedWord>;
+  readonly anchors: ReadonlyArray<number>;
+};
+
+let cachedAlignment: {
+  readonly markdown: string;
+  readonly shown: string;
+  readonly math: boolean;
+  readonly value: ShownAlignment;
+} | null = null;
+
 /**
  * The reply's spoken words, the words `shown` holds, and the shown word each spoken one matched.
  * Formulas drawn as math show no words, so their TeX is left out of the match.
  */
-function alignShown(markdown: string, shown: string, options: ReadAloudShownOptions) {
+function alignShown(
+  markdown: string,
+  shown: string,
+  options: ReadAloudShownOptions,
+): ShownAlignment {
+  const math = options.math === true;
+  if (
+    cachedAlignment?.markdown === markdown &&
+    cachedAlignment.shown === shown &&
+    cachedAlignment.math === math
+  ) {
+    return cachedAlignment.value;
+  }
   // A bare path is matched as written: a renderer shows it whole or as a chip with no words, and
   // the words said for it, such as "line", would match prose that happens to hold them.
   const speech = speechOf(markdown, false, {}, false);
-  const formulas = options.math ? markdownMathRanges(markdown) : [];
+  const formulas = math ? markdownMathRanges(markdown) : [];
   const overlapsFormula = (start: number, end: number) => {
     if (formulas.length === 0 || !(start < end)) return false;
     let low = 0;
@@ -988,7 +1035,11 @@ function alignShown(markdown: string, shown: string, options: ReadAloudShownOpti
   matchable.forEach((index, at) => {
     anchors[index] = matched[at] ?? -1;
   });
-  return { spoken, shownWords, anchors };
+  const value: ShownAlignment = { spoken, shownWords, anchors };
+  if (markdown.length + shown.length <= MAX_CACHED_CHARS) {
+    cachedAlignment = { markdown, shown, math, value };
+  }
+  return value;
 }
 
 /** The line of `text` around `range`: where renderers put each paragraph, item, and row. */
