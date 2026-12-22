@@ -22,6 +22,14 @@ const TRIM_SLACK = 20;
 const TRIM_DELAY = "30 seconds";
 const REMOVAL_PAUSE = "100 millis";
 
+type ShellThreads = Pick<OrchestrationV2ThreadShellSnapshot, "threads" | "archivedThreads">;
+
+const threadUsedAt = (thread: ShellThreads["threads"][number]) =>
+  Math.max(
+    DateTime.toEpochMillis(thread.updatedAt),
+    thread.lastVisitedAt ? DateTime.toEpochMillis(thread.lastVisitedAt) : 0,
+  );
+
 /**
  * The saved threads to drop so that `limit` stay, least recently used first. A thread counts as
  * used when it last changed or was last visited; one the shell does not list (an older settled
@@ -29,27 +37,26 @@ const REMOVAL_PAUSE = "100 millis";
  */
 function savedThreadsPastLimit(
   saved: ReadonlyArray<ThreadId>,
-  shell: Pick<OrchestrationV2ThreadShellSnapshot, "threads" | "archivedThreads">,
+  shell: ShellThreads,
   limit: number,
-): ReadonlyArray<ThreadId> {
+): ReadonlyArray<{ readonly threadId: ThreadId; readonly usedAt: number }> {
   if (saved.length <= limit) return [];
   const usedAt = new Map<ThreadId, number>();
   for (const threads of [shell.threads, shell.archivedThreads]) {
-    for (const thread of threads) {
-      usedAt.set(
-        thread.id,
-        Math.max(
-          DateTime.toEpochMillis(thread.updatedAt),
-          thread.lastVisitedAt ? DateTime.toEpochMillis(thread.lastVisitedAt) : 0,
-        ),
-      );
-    }
+    for (const thread of threads) usedAt.set(thread.id, threadUsedAt(thread));
   }
   return saved
-    .map((threadId) => ({ threadId, at: usedAt.get(threadId) ?? 0 }))
-    .sort((left, right) => left.at - right.at)
-    .slice(0, saved.length - limit)
-    .map(({ threadId }) => threadId);
+    .map((threadId) => ({ threadId, usedAt: usedAt.get(threadId) ?? 0 }))
+    .sort((left, right) => left.usedAt - right.usedAt)
+    .slice(0, saved.length - limit);
+}
+
+/** When the shell says the thread was last used; 0 for one it does not list. */
+function usedAtIn(shell: ShellThreads, threadId: ThreadId): number {
+  const thread =
+    shell.threads.find((row) => row.id === threadId) ??
+    shell.archivedThreads.find((row) => row.id === threadId);
+  return thread === undefined ? 0 : threadUsedAt(thread);
 }
 
 /**
@@ -79,12 +86,16 @@ export const makeLimitedThreadCache = Effect.fn("SavedThreadLimit.make")(functio
     if (Option.isNone(snapshot)) return;
     const savedSince = new Set<ThreadId>();
     savedDuringTrim.set(environmentId, savedSince);
+    let current: ShellThreads = snapshot.value;
     const removePastLimit = Effect.gen(function* () {
       const saved = yield* store.listThreadIds(environmentId);
       const left = new Set(saved);
       counted.set(environmentId, left);
-      for (const threadId of savedThreadsPastLimit(saved, snapshot.value, MAX_SAVED_THREADS)) {
+      const pastLimit = savedThreadsPastLimit(saved, snapshot.value, MAX_SAVED_THREADS);
+      for (const { threadId, usedAt } of pastLimit) {
         if (savedSince.has(threadId) || options.held({ environmentId, threadId })) continue;
+        // Used since the order was made, here or by another client that shares this store.
+        if (usedAtIn(current, threadId) > usedAt) continue;
         yield* store.removeThread(environmentId, threadId);
         left.delete(threadId);
         yield* Effect.sleep(REMOVAL_PAUSE);
@@ -94,8 +105,12 @@ export const makeLimitedThreadCache = Effect.fn("SavedThreadLimit.make")(functio
     yield* Effect.raceFirst(
       removePastLimit,
       changes.pipe(
-        Stream.filter((state) => state.status !== "live"),
-        Stream.runHead,
+        Stream.takeWhile((state) => state.status === "live"),
+        Stream.runForEach((state) =>
+          Effect.sync(() => {
+            if (Option.isSome(state.snapshot)) current = state.snapshot.value;
+          }),
+        ),
       ),
     );
   });
