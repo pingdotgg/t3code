@@ -446,6 +446,8 @@ export function sendMessage(
     readonly compactFirst?: boolean;
     /** The model the composer shows; without it, the composer's pick. */
     readonly modelSelection?: ModelSelection | null;
+    /** For a sender that keeps the text until then: the message may wait for a reconnect. */
+    readonly onSent?: () => void;
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
@@ -516,6 +518,8 @@ export function sendMessage(
         interactionMode,
         dispatchMode,
         ...(!compact && input.freshContext ? { freshContext: true } : {}),
+        waitForSession: input.onSent !== undefined,
+        ...(!compact && input.onSent ? { onSent: input.onSent } : {}),
       },
     });
     if (appAtomRegistry.getNodes().has(sends)) {

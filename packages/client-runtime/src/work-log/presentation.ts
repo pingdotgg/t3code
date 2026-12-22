@@ -100,6 +100,73 @@ export function contextCompactionLabel(
     : resolve(msg("Context compacted"));
 }
 
+export function providerErrorPresentation(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
+  resolve: M = mSource,
+  locale?: string,
+): { readonly label: string; readonly detail: string } {
+  if (item.retry === undefined) {
+    return {
+      label:
+        item.failure.class === "usage_limit"
+          ? resolve(msg("Usage limit reached"))
+          : item.title?.trim() || resolve(msg("Provider error")),
+      detail: item.failure.message,
+    };
+  }
+  const progress =
+    item.retry.maxAttempts === null
+      ? `${item.retry.attempt}`
+      : `${item.retry.attempt}/${item.retry.maxAttempts}`;
+  const counts = { progress, attempt: item.retry.attempt };
+  const label =
+    item.status === "running"
+      ? resolve(msg`Retrying provider (${{ progress }})`)
+      : item.status === "completed"
+        ? resolve(
+            msg`${plural(
+              { attempt: counts.attempt },
+              {
+                one: part`Provider recovered (${{ progress: counts.progress }} retry)`,
+                other: part`Provider recovered (${{ progress: counts.progress }} retries)`,
+              },
+            )}`,
+          )
+        : item.status === "failed"
+          ? item.failure.class === "usage_limit"
+            ? resolve(
+                msg`${plural(
+                  { attempt: counts.attempt },
+                  {
+                    one: part`Usage limit reached after ${{ progress: counts.progress }} retry`,
+                    other: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
+                  },
+                )}`,
+              )
+            : resolve(
+                msg`${plural(
+                  { attempt: counts.attempt },
+                  {
+                    one: part`Provider error after ${{ progress: counts.progress }} retry`,
+                    other: part`Provider error after ${{ progress: counts.progress }} retries`,
+                  },
+                )}`,
+              )
+          : resolve(msg`Provider retry stopped (${{ progress }})`);
+  const retryDelay =
+    item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
+      ? item.retry.retryDelayMs < 1_000
+        ? ` ${resolve(msg`Retrying in ${{ delay: item.retry.retryDelayMs }}ms.`)}`
+        : ` ${resolve(
+            msg`Retrying in ${{ delay: new Intl.NumberFormat(locale ?? "en-US", { maximumFractionDigits: 1, useGrouping: false }).format(item.retry.retryDelayMs / 1_000) }}s.`,
+          )}`
+      : "";
+  return {
+    label,
+    detail: `${item.failure.message}${retryDelay}`,
+  };
+}
+
 export interface WorkLogPresentationEntry {
   readonly questionAnswer?: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
   readonly id: string;
@@ -1138,9 +1205,14 @@ function stripBoldMarkers(text: string): string {
   return stripped + text.slice(from);
 }
 
+// Every `[` before the same `]` fails alike, so brackets that are no link are matched and kept whole:
+// retrying from each one is quadratic.
 const unlinkedText = (markdown: string) =>
   markdown
-    .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
+    .replace(
+      /!?\[([^\]]*)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g,
+      (match, label: string, destination?: string) => (destination === undefined ? match : label),
+    )
     .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
 
 const plainText = (unlinked: string) =>
@@ -1158,9 +1230,48 @@ function firstSentence(text: string): string | undefined {
   return end ? text.slice(0, end.index + end[0].length) : undefined;
 }
 
-export function liveThoughtLine(markdown: string): string {
-  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
-  if (heading !== undefined) return plainText(unlinkedText(heading)).trim();
+const leadingHeadingPattern = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/;
+const headingLinePattern = /^ {0,3}\*\*([^*\r\n]+)\*\*[ \t]*\r?$/;
+const fenceLinePattern = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})+)? {0,3}(`{3,}|~{3,})/;
+
+// Some providers concatenate every `**Heading**` section of a thought into one reasoning item;
+// track the newest completed heading outside fenced code blocks.
+function latestThoughtHeading(markdown: string): string | undefined {
+  let heading = leadingHeadingPattern.exec(markdown)?.[1];
+  if (heading === undefined) return undefined;
+  let fence: { marker: string; indent: number } | undefined;
+  let lineStart = 0;
+  let lineEnd = markdown.indexOf("\n");
+  // Skip the final unterminated line: it may still be streaming (`**Note:**` before ` more text`).
+  while (lineEnd !== -1) {
+    const line = markdown.slice(lineStart, lineEnd);
+    // A list item's fence ends when a nonblank line leaves the item.
+    if (fence?.indent && line.slice(0, fence.indent).trim()) fence = undefined;
+    const content = line.slice(fence?.indent ?? 0);
+    const match = fenceLinePattern.exec(content);
+    if (match) {
+      const marker = match[2]!;
+      const indent = match[1]?.length ?? 0;
+      const info = content.slice(match[0].length);
+      if (!fence) {
+        if (marker[0] === "~" || !info.includes("`")) fence = { marker, indent };
+      } else if (!indent && marker.startsWith(fence.marker) && info.trim() === "") {
+        fence = undefined;
+      }
+    } else if (!fence) {
+      heading = headingLinePattern.exec(line)?.[1] ?? heading;
+    }
+    lineStart = lineEnd + 1;
+    lineEnd = markdown.indexOf("\n", lineStart);
+  }
+  return heading;
+}
+
+export function liveThoughtLine(detail: string, sliceSource?: (text: string) => string): string {
+  const heading = latestThoughtHeading(detail);
+  const source = heading ?? detail;
+  const markdown = sliceSource ? sliceSource(source) : source;
+  if (heading !== undefined) return plainText(unlinkedText(markdown)).trim();
   // Streaming thoughts grow without bound, so read prefixes ending at a blank line, doubling in
   // length, until one shows the first sentence. Only links and code spans reach across a blank
   // line, so a prefix with none left open reads the same as the whole text up to its end. A prefix

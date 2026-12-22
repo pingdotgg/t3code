@@ -1,0 +1,14 @@
+/* The host supplies counts outside the shadow root when it withholds hunks. */
+[data-diffs-header] [data-additions-count],
+[data-diffs-header] [data-deletions-count] {
+  display: none !important;
+}
+
+/* Files with cut lines cannot expand the unchanged lines around them. */
+::highlight(t3-cut-line-note) {
+  color: var(--color-warning-foreground);
+  background-color: color-mix(in srgb, var(--color-warning) 18%, transparent);
+}
+:host([data-cut-lines]) :is([data-expand-button], [data-expand-all-button]) {
+  display: none;
+}
