@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { requestMicrophone } from "./requestMicrophone";
 import { fakeTimers, stubGlobal } from "../../test/render";
@@ -198,4 +199,43 @@ it("stays quiet when its own cleanup closes the audio context", async () => {
   microphone.context.state = "closed";
   microphone.context.dispatchEvent(new Event("statechange"));
   expect(microphone.onError).not.toHaveBeenCalled();
+});
+
+it("keeps the last word when recording stops while it is still in the microphone's input buffer", async () => {
+  await using room = new AsyncDisposableStack();
+  // Chromium keeps an AudioContext suspended until the page has had a user gesture.
+  await userEvent.click(document.body);
+  const air = new AudioContext();
+  room.defer(() => air.close());
+  await air.resume();
+  const voice = new ConstantSourceNode(air, { offset: 0 });
+  const inputLatency = new DelayNode(air, { delayTime: 0.2 });
+  const microphone = new MediaStreamAudioDestinationNode(air);
+  voice.connect(inputLatency).connect(microphone);
+  voice.start();
+  room.use(vi.spyOn(navigator.mediaDevices, "getUserMedia").mockResolvedValue(microphone.stream));
+  const { recorder, transcriber, cancelRecording } = createBrowserPcmCapture(
+    { getMicrophoneId: async () => "", onLevel: vi.fn(), onError: vi.fn() },
+    async () => ({ locale: "en", transcribe: async () => "" }),
+  );
+  room.defer(cancelRecording);
+  const { signal } = new AbortController();
+  await transcriber.prepare({ signal });
+  await recorder.prepareToRecordAsync(signal);
+  recorder.record();
+
+  const wordStart = air.currentTime + 0.1;
+  voice.offset.setValueAtTime(0.5, wordStart);
+  voice.offset.setValueAtTime(0, wordStart + 0.1);
+  const wordSpoken = new ConstantSourceNode(air, { offset: 0 });
+  const spoken = new Promise((resolve) => wordSpoken.addEventListener("ended", resolve));
+  wordSpoken.connect(air.destination);
+  wordSpoken.start();
+  wordSpoken.stop(wordStart + 0.1);
+  await spoken;
+  await recorder.stop();
+
+  const saved = await fetch(recorder.uri!).then((response) => response.arrayBuffer());
+  const heard = new Float32Array(saved).filter((sample) => sample > 0.25).length;
+  expect(heard / 16_000).toBeCloseTo(0.1, 1);
 });

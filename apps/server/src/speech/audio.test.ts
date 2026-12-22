@@ -56,3 +56,17 @@ it("plans at pauses while recording and preserves ordered audio and final tails"
   expect(chunks.every((chunk) => chunk.length <= 40 * 16000)).toBe(true);
   expect(chunks.at(-1)!.length).toBeGreaterThanOrEqual(5 * 16000);
 });
+
+it("keeps a last syllable whose onset is still unconfirmed when the padded final frame is quiet", () => {
+  for (const nativeStreaming of [false, true]) {
+    const audio = make({ nativeStreaming });
+    const pcm = frames(100);
+    audio.append(pcm);
+    audio.score(
+      0,
+      Array.from({ length: 100 }, (_, i) => (i === 98 ? 0.9 : 0)),
+    );
+    const retained = audio.take(true).flatMap((chunk) => [...chunk]);
+    expect(retained).toEqual(expect.arrayContaining([pcm[98 * frame]]));
+  }
+});
