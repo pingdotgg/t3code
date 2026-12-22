@@ -138,8 +138,25 @@ export function dispatchDueProfileReports(
 
 function sameReportInput(left: ProfileReport, right: ProfileReport): boolean {
   return (
-    left.profiles === right.profiles &&
+    sameBrowserProfiles(left.profiles, right.profiles) &&
     left.defaultProfileId === right.defaultProfileId &&
     left.recordingFrameRate === right.recordingFrameRate
   );
+}
+
+function sameBrowserProfiles(
+  left: ProfileReport["profiles"],
+  right: ProfileReport["profiles"],
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  return left.every((profile, index) => {
+    const other = right[index];
+    return (
+      other !== undefined &&
+      profile.id === other.id &&
+      profile.name === other.name &&
+      profile.kind === other.kind
+    );
+  });
 }
