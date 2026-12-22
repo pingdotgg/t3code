@@ -4,11 +4,7 @@ import {
   resolvePullRequestReviewAnchor,
   type PullRequestAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { toServerClock } from "@t3tools/client-runtime/clock";
-import {
-  PULL_REQUEST_ACTIVITY_STALE_TIME_MS,
-  PULL_REQUEST_DETAIL_POLL_MS,
-} from "@t3tools/client-runtime/state/pull-requests";
+import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
 import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
@@ -87,8 +83,8 @@ import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import {
   pullRequestEnvironment,
   pullRequestObservationReference,
+  usePolledPullRequestUpdatedAt,
   usePullRequestTurnRefresh,
-  useSavedPullRequestUpdatedAt,
 } from "~/state/pullRequests";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -862,41 +858,25 @@ export function PullRequestDetailPanel({
     readonly updatedAt: string;
   } | null>(null);
   const [activityRevalidations, setActivityRevalidations] = useState(0);
-  // A closed panel does not poll, so it reads its old detail again when it opens. The activity costs
-  // the host far more, and a return must not cost more than polling on: a change that a missed poll
-  // would have had is skipped, and a newer one waits for the next poll or for the thread's link.
-  const [reopened, setReopened] = useState(() => {
-    if (!detailQuery.isPending || detailQuery.data === null) return null;
-    if (activityQuery.isPending || activityQuery.data === null) return null;
-    const now = Date.now();
-    const heldFor = now - detailQuery.dataUpdatedAt;
-    // No poll was missed yet, so this is a refresh, or the clock went back.
-    if (heldFor < PULL_REQUEST_DETAIL_POLL_MS) return null;
-    const missedPollAt = now - (heldFor % PULL_REQUEST_DETAIL_POLL_MS);
-    return {
-      missedPollAt: toServerClock(environmentId, missedPollAt),
-      answeredAt: null as number | null,
-    };
-  });
-  const answeredAt = detailQuery.isPending ? null : detailQuery.dataUpdatedAt;
-  if (reopened !== null && answeredAt !== null && answeredAt !== reopened.answeredAt) {
-    setReopened(reopened.answeredAt === null ? { ...reopened, answeredAt } : null);
-  }
-  const linkUpdatedAt = useSavedPullRequestUpdatedAt(
+  // The activity costs the host far more than the detail, and a return must not cost more than
+  // polling on. So the activity follows the changes that polling on would have shown.
+  const [openedAt] = useState(() => Date.now());
+  const coreUpdatedAt = usePolledPullRequestUpdatedAt(
     environmentId,
     pullRequestObservationReference(reference, repositoryIdentity),
+    coreDetail?.updatedAt ?? null,
+    openedAt,
+    detailQuery.isPending,
   );
-  const coreUpdatedAt = coreDetail?.updatedAt ?? null;
   if (
     loadActivity &&
     coreUpdatedAt !== null &&
     (activityRevision?.key !== tabScopeKey || activityRevision.updatedAt !== coreUpdatedAt)
   ) {
     const next = { key: tabScopeKey, updatedAt: coreUpdatedAt };
-    const hadMissedPollIt = reopened !== null && Date.parse(coreUpdatedAt) < reopened.missedPollAt;
-    if (hadMissedPollIt || !shouldRefreshPullRequestActivity(activityRevision, next)) {
+    if (!shouldRefreshPullRequestActivity(activityRevision, next)) {
       setActivityRevision(next);
-    } else if (!activityQuery.isPending && (reopened === null || linkUpdatedAt === coreUpdatedAt)) {
+    } else if (!activityQuery.isPending) {
       // Interrupting a mutation's activity refresh can leave SWR displaying stale data.
       setActivityRevision(next);
       setActivityRevalidations((count) => count + 1);

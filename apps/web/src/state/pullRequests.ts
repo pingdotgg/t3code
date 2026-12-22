@@ -6,6 +6,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   applyPullRequestSummaryEdits,
@@ -15,6 +16,7 @@ import {
   newestPullRequestSummary,
   createPullRequestEnvironmentAtoms,
   createPullRequestStackAtomFamily,
+  PULL_REQUEST_DETAIL_POLL_MS,
   pullRequestPendingEditsFor,
   pullRequestHostAnswer,
   type PullRequestPendingEdit,
@@ -228,6 +230,42 @@ const pullRequestObservationsAtom = Atom.family((key: string) =>
   Atom.make<PullRequestObservations>(noObservations).pipe(
     Atom.setIdleTTL(5 * 60_000),
     Atom.withLabel(`web-pull-requests:observations:${key}`),
+  ),
+);
+
+/** The last answer of a pull request's detail, whichever view asked for it. */
+interface PullRequestRead {
+  readonly updatedAt: string;
+  readonly observedAt: number | undefined;
+  readonly answeredAt: number;
+  /** The answer before the one that brought `updatedAt`, while polling on could still show it. */
+  readonly previous?: { readonly updatedAt: string; readonly answeredAt: number };
+}
+
+const pollsBetween = (from: number, to: number) =>
+  Math.floor((to - from) / PULL_REQUEST_DETAIL_POLL_MS);
+
+function nextPullRequestRead(
+  last: PullRequestRead | undefined,
+  { updatedAt, observedAt }: Pick<PullRequestDetail, "updatedAt" | "observedAt">,
+  answeredAt: number,
+): PullRequestRead {
+  const read = { updatedAt, observedAt, answeredAt };
+  if (last === undefined) return read;
+  if (updatedAt !== last.updatedAt) {
+    return { ...read, previous: { updatedAt: last.updatedAt, answeredAt: last.answeredAt } };
+  }
+  const { previous } = last;
+  // Polling on would share a fresh read. The server's copy counts for it once its poll is due.
+  if (previous === undefined || observedAt !== last.observedAt) return read;
+  const polls = pollsBetween(previous.answeredAt, last.answeredAt);
+  return pollsBetween(previous.answeredAt, answeredAt) > polls ? read : { ...read, previous };
+}
+
+const pullRequestReadAtom = Atom.family((key: string) =>
+  Atom.make<PullRequestRead | undefined>(undefined).pipe(
+    Atom.setIdleTTL(5 * 60_000),
+    Atom.withLabel(`web-pull-requests:read:${key}`),
   ),
 );
 
@@ -557,13 +595,15 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
     }),
   detail: ({ environmentId, input }, detail, registry) =>
     Effect.map(Clock.currentTimeMillis, (at) => {
+      const key = checkoutObservationKey(registry, environmentId, input);
       // Only fresh reads seed the cold-start snapshot; a stale one could replace a newer record.
       if (input.allowStale === false) {
         writePullRequestDetailSnapshot(snapshotStorage(), environmentId, input, detail);
+        registry.update(pullRequestReadAtom(key), (last) => nextPullRequestRead(last, detail, at));
       }
       observePullRequestSummary(
         registry,
-        checkoutObservationKey(registry, environmentId, input),
+        key,
         { ...detail, checksState: pullRequestChecksState(detail.checks) },
         at,
       );
@@ -732,13 +772,33 @@ export function useHasSavedPullRequestSummary(
   );
 }
 
-/** What the thread links' last sync says, for a reader that must tell it from other answers. */
-export function useSavedPullRequestUpdatedAt(
+/**
+ * The last change that a panel would know by now if closed ones polled on, or that the thread's
+ * link knows. Null while a panel that opened after a missed poll reads what that had.
+ */
+export function usePolledPullRequestUpdatedAt(
   environmentId: EnvironmentId,
-  reference: Pick<PullRequestRef, "host" | "repository" | "number">,
+  reference: PullRequestRef,
+  updatedAt: string | null,
+  openedAt: number,
+  isReading: boolean,
 ): string | null {
-  const key = savedPullRequestKey(environmentId, reference);
-  return useAtomValue(savedPullRequestSummaryAtom(key))?.updatedAt ?? null;
+  const read = useAtomValue(pullRequestReadAtom(pullRequestSummaryKey(environmentId, reference)));
+  const savedKey = savedPullRequestKey(environmentId, reference);
+  const saved = useAtomValue(savedPullRequestSummaryAtom(savedKey))?.updatedAt;
+  if (updatedAt === null || read === undefined) return updatedAt;
+  if (isReading && pollsBetween(read.answeredAt, openedAt) >= 1) return null;
+  const { previous } = read;
+  if (previous === undefined || read.updatedAt !== updatedAt) return updatedAt;
+  const missedPolls = pollsBetween(previous.answeredAt, Math.min(openedAt, read.answeredAt));
+  const missedPollAt = previous.answeredAt + missedPolls * PULL_REQUEST_DETAIL_POLL_MS;
+  // Without a missed poll the panel was open, and it knows what each poll had.
+  if (missedPolls < 1 || Date.parse(updatedAt) < toServerClock(environmentId, missedPollAt)) {
+    return updatedAt;
+  }
+  return saved !== undefined && Date.parse(saved) > Date.parse(previous.updatedAt)
+    ? saved
+    : previous.updatedAt;
 }
 
 export function observedPullRequestTitle(
