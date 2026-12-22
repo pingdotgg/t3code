@@ -8,9 +8,9 @@ const TEXT_VERSIONS = new Map([
   [".ipynb", 12],
   [".odp", 12],
   [".ods", 7],
-  [".odt", 23],
+  [".odt", 24],
   [".pptx", 27],
-  [".rtf", 18],
+  [".rtf", 19],
   [".xlsx", 8],
 ]);
 
