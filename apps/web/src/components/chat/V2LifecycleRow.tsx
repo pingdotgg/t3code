@@ -609,7 +609,10 @@ function SubagentTimelineLink(props: {
               {props.title}
             </span>
             {showDetail ? (
-              <span className="truncate text-xs font-normal text-muted-foreground/60 max-sm:hidden">
+              <span
+                dir="auto"
+                className="truncate text-xs font-normal text-muted-foreground/60 max-sm:hidden"
+              >
                 {detail}
               </span>
             ) : null}
