@@ -10,6 +10,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import { yieldToHostTimer } from "./hostYield.ts";
@@ -60,26 +61,94 @@ const KnownItemsFirstProjection = OrchestrationV2ThreadProjectionJson.mapFields(
   ]),
 }));
 
+const parseRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeCompatible = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Union([
-      StoredCompactThreadSnapshot.mapFields((fields) => ({
-        ...fields,
-        snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-          ...snapshotFields,
-          projection: KnownItemsFirstProjection,
-        })),
+  Schema.Union([
+    StoredCompactThreadSnapshot.mapFields((fields) => ({
+      ...fields,
+      snapshot: fields.snapshot.mapFields((snapshotFields) => ({
+        ...snapshotFields,
+        projection: KnownItemsFirstProjection,
       })),
-      StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
-        ...fields,
-        snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-          ...snapshotFields,
-          projection: KnownItemsFirstProjection,
-        })),
+    })),
+    StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
+      ...fields,
+      snapshot: fields.snapshot.mapFields((snapshotFields) => ({
+        ...snapshotFields,
+        projection: KnownItemsFirstProjection,
       })),
-    ]),
-  ),
+    })),
+  ]),
 );
+
+const isFullRecordWithRows = Schema.is(
+  Schema.Struct({
+    schemaVersion: Schema.Literal(ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION),
+    snapshot: Schema.Struct({
+      projection: Schema.Struct({
+        turnItems: Schema.Array(Schema.Unknown),
+        visibleTurnItems: Schema.Array(Schema.Struct({ item: Schema.Unknown })),
+      }),
+    }),
+  }),
+);
+
+// Tool payloads can nest arbitrarily; deeper ones count as different instead of overflowing.
+const MAX_COMPARED_JSON_DEPTH = 64;
+
+/** Whether two parsed JSON values are identical, including key order. */
+function isSameJson(left: unknown, right: unknown, depth = 0): boolean {
+  if (Object.is(left, right)) return true;
+  if (depth === MAX_COMPARED_JSON_DEPTH) return false;
+  if (Array.isArray(left)) {
+    return (
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => isSameJson(value, right[index], depth + 1))
+    );
+  }
+  if (!Predicate.isObject(left) || !Predicate.isObject(right)) return false;
+  const keys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  return (
+    keys.length === rightKeys.length &&
+    keys.every(
+      (key, index) => key === rightKeys[index] && isSameJson(left[key], right[key], depth + 1),
+    )
+  );
+}
+
+/**
+ * Full records store each local item in both arrays. When the timeline is exactly the thread's
+ * items, decode only its rows: identical JSON decodes, drops, or fails identically in both.
+ */
+function decodeRecord(record: unknown) {
+  if (!isFullRecordWithRows(record)) return decodeCompatible(record);
+  const { projection } = record.snapshot;
+  const { turnItems, visibleTurnItems } = projection;
+  if (
+    turnItems.length === 0 ||
+    turnItems.length !== visibleTurnItems.length ||
+    !turnItems.every((item, index) => isSameJson(item, visibleTurnItems[index]!.item))
+  ) {
+    return decodeCompatible(record);
+  }
+  return decodeCompatible({
+    ...record,
+    snapshot: { ...record.snapshot, projection: { ...projection, turnItems: [] } },
+  }).pipe(
+    Effect.map((stored) => ({
+      ...stored,
+      snapshot: {
+        ...stored.snapshot,
+        projection: {
+          ...stored.snapshot.projection,
+          turnItems: stored.snapshot.projection.visibleTurnItems.map((row) => row.item),
+        },
+      },
+    })),
+  );
+}
 
 const EncodedRows = Schema.Array(Schema.Unknown);
 const ProjectionWithEncodedRows = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
@@ -349,7 +418,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
 }
 
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
-  const stored = yield* decodeCompatible(raw);
+  const stored = yield* decodeRecord(yield* parseRecord(raw));
   if (!("turnItemsOmitLocalVisible" in stored.snapshot)) return stored;
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;

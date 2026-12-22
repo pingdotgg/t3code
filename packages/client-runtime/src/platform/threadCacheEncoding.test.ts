@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import {
   CheckpointId,
   CheckpointScopeId,
@@ -35,6 +35,10 @@ const encodeOriginal = Schema.encodeEffect(
   Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
 );
 
+const decodeOriginal = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
+);
+
 const itemBase = (index: number, threadId = v2ThreadId) => ({
   id: TurnItemId.make(`item-${threadId}-${index}`),
   threadId,
@@ -47,7 +51,7 @@ const itemBase = (index: number, threadId = v2ThreadId) => ({
   ordinal: index,
   status: "completed" as const,
   title: index % 2 === 0 ? null : `  Notice ${index}  `,
-  startedAt: DateTime.add(v2Now, { seconds: index }),
+  startedAt: DateTime.add(v2Now, { seconds: index + 1 }),
   completedAt: index % 3 === 0 ? null : v2Now,
   updatedAt: v2Now,
 });
@@ -94,6 +98,12 @@ function projectionWith(
 const withHiddenLocalItem = (projection: OrchestrationV2ThreadProjection) => ({
   ...projection,
   visibleTurnItems: projection.visibleTurnItems.slice(0, -1),
+});
+
+// A thread that is not a fork: its timeline is exactly its own items.
+const withoutInherited = (projection: OrchestrationV2ThreadProjection) => ({
+  ...projection,
+  visibleTurnItems: projection.visibleTurnItems.filter((row) => row.visibility === "local"),
 });
 
 const stored = (projection: OrchestrationV2ThreadProjection) => ({
@@ -280,6 +290,85 @@ describe("cooperative thread cache encoding", () => {
       const malformed = { ...turnItems[0], message: 5 };
       for (const raw of [withRows(malformed, future), withRows(future, malformed)]) {
         expect((yield* Effect.exit(decodeStoredThreadSnapshot(raw)))._tag).toBe("Failure");
+      }
+    }),
+  );
+
+  it.effect("decodes each item of a full record once", () =>
+    Effect.gen(function* () {
+      const projection = withoutInherited(projectionWith(20));
+      const raw = Option.getOrThrow(
+        yield* makeStoredThreadSnapshotEncoder({ format: "full" })(stored(projection)),
+      );
+      // Every item has its own start time, and each decode of an item parses it.
+      const startTimes = new Set(
+        projection.turnItems.map((item) => DateTime.formatIso(item.startedAt!)),
+      );
+      using parsedDates = vi.spyOn(globalThis, "Date");
+      yield* decodeStoredThreadSnapshot(raw);
+      const itemDecodes = parsedDates.mock.calls.filter(([input]) =>
+        startTimes.has(String(input)),
+      ).length;
+      expect(itemDecodes, "stored item decodes").toBe(20);
+    }),
+  );
+
+  it.effect("reads full records like the plain codec, whether or not their copies match", () =>
+    Effect.gen(function* () {
+      const tool = (index: number): OrchestrationV2TurnItem => ({
+        ...itemBase(index),
+        type: "dynamic_tool",
+        toolName: "search",
+        input: { query: { terms: ["a", "b"], limit: 1 } },
+      });
+      const projection = withoutInherited(projectionWith(3, tool(0), tool(1)));
+      const record = JSON.parse(
+        Option.getOrThrow(
+          yield* makeStoredThreadSnapshotEncoder({ format: "full" })(stored(projection)),
+        ),
+      );
+      const items: ReadonlyArray<Record<string, unknown>> = record.snapshot.projection.turnItems;
+      const withFirst = (item: unknown) => [item, ...items.slice(1)];
+      const read = (turnItems: ReadonlyArray<unknown>, visible: ReadonlyArray<unknown>) => {
+        const rows = record.snapshot.projection.visibleTurnItems;
+        const raw = JSON.stringify({
+          ...record,
+          snapshot: {
+            ...record.snapshot,
+            projection: {
+              ...record.snapshot.projection,
+              turnItems,
+              visibleTurnItems: visible.map((item, index) => ({ ...rows[index], item })),
+            },
+          },
+        });
+        return Effect.all([
+          Effect.option(decodeStoredThreadSnapshot(raw)),
+          Effect.option(decodeOriginal(raw)),
+        ]);
+      };
+
+      const future = withFirst({ type: "future_item" });
+      const edited = withFirst({ ...items[0], input: { query: { terms: ["a", "c"], limit: 1 } } });
+      for (const [turnItems, visible] of [
+        [items, items],
+        [future, future],
+        [items, edited],
+        [items.toReversed(), items],
+        [items, items.slice(1)],
+      ] as const) {
+        const [actual, expected] = yield* read(turnItems, visible);
+        expect(Option.isSome(expected)).toBe(true);
+        expect(actual).toEqual(expected);
+      }
+
+      const malformed = withFirst({ ...items[0], ordinal: "first" });
+      for (const [turnItems, visible] of [
+        [malformed, malformed],
+        [malformed, items],
+        [items, malformed],
+      ] as const) {
+        expect(yield* read(turnItems, visible)).toEqual([Option.none(), Option.none()]);
       }
     }),
   );
