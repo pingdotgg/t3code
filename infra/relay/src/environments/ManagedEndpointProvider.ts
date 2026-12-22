@@ -603,9 +603,7 @@ const make = Effect.gen(function* () {
   const dns = yield* ManagedEndpointDnsClient;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
-  const connectorTokens = yield* ManagedEndpointConnectorTokens.make(
-    config.managedEndpointConnectorTokenKey,
-  );
+  const connectorTokens = yield* ManagedEndpointConnectorTokens.ManagedEndpointConnectorTokens;
 
   const updateExistingDnsRecords = Effect.fnUntraced(function* (
     records: ReadonlyArray<{ readonly id: string }>,
