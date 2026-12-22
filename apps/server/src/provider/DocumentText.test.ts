@@ -271,6 +271,31 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect.each([
+    [
+      "the shape's list style",
+      '<a:lstStyle><a:lvl1pPr><a:defRPr><a:latin typeface="Symbol"/></a:defRPr></a:lvl1pPr></a:lstStyle><a:p>',
+    ],
+    [
+      "the paragraph's default run properties",
+      '<a:p><a:pPr><a:defRPr><a:latin typeface="Symbol"/></a:defRPr></a:pPr>',
+    ],
+  ])("decodes PowerPoint characters in a Symbol font inherited from %s", ([, opening]) =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "inherited-symbol.pptx");
+      const { local, central, end } = buildZip({
+        "ppt/presentation.xml":
+          '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+        "ppt/_rels/presentation.xml.rels":
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+        "ppt/slides/slide1.xml": `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody>${opening}<a:r><a:rPr lang="en-US"/><a:t>\uf061</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".pptx"))).toBe("## Slide 1\nα");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("keeps ODT form control values in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
