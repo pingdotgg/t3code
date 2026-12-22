@@ -3,11 +3,13 @@ import type { Middleware, XmlAST } from "react-native-svg";
 type Styles = Record<string, string>;
 
 const MAX_VALUE_LENGTH = 256;
-const CUSTOM_PROPERTY_RE = /(?<![\w-])(--[\w-]+)\s*:\s*([^;{}]*)/g;
-const VAR_RE = /var\(\s*(--[\w-]+)\s*(?:,((?:[^()]|\([^()]*\))*))?\)/g;
 const NUMBER = String.raw`[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?`;
 // The units both of Android's length parsers read; they throw on any other text, upper case included.
-const LENGTH_RE = new RegExp(`^${NUMBER}(?:px|em|pt|pc|mm|cm|in|%)?$`);
+const UNIT = "(?:px|em|pt|pc|mm|cm|in|%)";
+const LENGTH_RE = new RegExp(`^${NUMBER}${UNIT}?$`);
+// What the library's shorthand parser reads a size from. It keeps the size's spelling, so the
+// unit is checked here: `40PX` would reach Android as written.
+const FONT_RE = new RegExp(`^(?:(?:normal|bold|italic) +)*\\d+(?:\\.\\d+)?${UNIT} +[^/]+$`);
 const OPACITY_RE = new RegExp(`^${NUMBER}%?$`);
 const PAINT_KEYWORD_RE = /^(?:none|currentColor|context-fill|context-stroke|url\(#.+\))$/;
 const ROOT_PROPERTY_RE = /^(?:color|fill|stroke|font)/;
@@ -54,7 +56,7 @@ const READABLE: Readonly<Record<string, Read>> = {
   strokeLinecap: matching(/^(?:butt|round|square)$/),
   strokeLinejoin: matching(/^(?:miter|round|bevel)$/),
   textAnchor: matching(/^(?:start|middle|end)$/),
-  font: text,
+  font: matching(FONT_RE),
   fontFamily: text,
 };
 
@@ -70,14 +72,11 @@ export function withSvgStylesheet(
 ): Middleware {
   return (document) => {
     const written = new Map<XmlAST, Styles>();
-    let css = "";
     forEachElement(document, (element) => {
-      if (element.tag === "style") css += `${element.children.filter(isText).join("")}\n`;
       const style = styleOf(element);
       if (style) written.set(element, { ...style });
     });
     const root = inlineStyles(document);
-    const resolve = customPropertyResolver(css);
     forEachElement(root, (element) => {
       const style = styleOf(element);
       if (!style) return;
@@ -96,7 +95,7 @@ export function withSvgStylesheet(
           (restsAtLastFrame && FADE_PROPERTIES.has(property)) ||
           declared.length > MAX_VALUE_LENGTH
             ? null
-            : readable(property, resolve(declared), isColor);
+            : readable(property, declared, isColor);
         if (value === null) delete style[property];
         else style[property] = value;
       }
@@ -105,9 +104,10 @@ export function withSvgStylesheet(
   };
 }
 
-function readable(property: string, value: string | null, isColor: (value: string) => boolean) {
+function readable(property: string, value: string, isColor: (value: string) => boolean) {
   const read = Object.hasOwn(READABLE, property) ? READABLE[property] : undefined;
-  return value === null || read === undefined ? null : read(value, isColor);
+  // A custom property's value depends on which rules match; it is not resolved here.
+  return read === undefined || value.includes("var(") ? null : read(value, isColor);
 }
 
 function fillsForwards(style: Styles) {
@@ -129,45 +129,4 @@ function forEachElement(element: XmlAST, visit: (element: XmlAST) => void) {
   for (const child of element.children) {
     if (typeof child !== "string") forEachElement(child, visit);
   }
-}
-
-function isText(child: XmlAST | string) {
-  return typeof child === "string";
-}
-
-/** Returns null for a value that stays unresolved, so the caller drops its declaration. */
-function customPropertyResolver(css: string) {
-  const declared = new Map<string, string>();
-  for (const [, name = "", value = ""] of css.matchAll(CUSTOM_PROPERTY_RE)) {
-    declared.set(name, value.trim());
-  }
-  const resolved = new Map<string, string | null>();
-  const property = (name: string) => {
-    if (resolved.has(name)) return resolved.get(name) ?? null;
-    // Null while resolving, so a property that refers to itself ends there.
-    resolved.set(name, null);
-    const value = declared.get(name);
-    const result = value === undefined ? null : resolve(value);
-    resolved.set(name, result);
-    return result;
-  };
-  const resolve = (value: string): string | null => {
-    if (!value.includes("var(")) return value;
-    if (value.length > MAX_VALUE_LENGTH) return null;
-    let unresolved = false;
-    const result = value.replace(VAR_RE, (_match, name: string, fallback: string | undefined) => {
-      const substitute =
-        property(name) ?? (fallback === undefined ? null : resolve(fallback.trim()));
-      if (substitute === null) unresolved = true;
-      return substitute ?? "";
-    });
-    const settled = result.trim();
-    return unresolved ||
-      settled === "" ||
-      settled.length > MAX_VALUE_LENGTH ||
-      settled.includes("var(")
-      ? null
-      : settled;
-  };
-  return resolve;
 }

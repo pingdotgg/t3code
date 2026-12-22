@@ -298,6 +298,11 @@ function getAppearance() {
   return observedAppearance ?? Appearance.getColorScheme();
 }
 
+/** {@link useTheme}'s appearance, for code that runs outside a render. */
+export function currentAppearance(): MobileThemeAppearance {
+  return getAppearance() === "dark" ? "dark" : "light";
+}
+
 /** The chosen color theme for the current appearance, like apps/mobile's per-appearance themes. */
 export function useTheme(): Theme {
   const appearance =

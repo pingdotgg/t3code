@@ -15,6 +15,7 @@ import { useAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
+import { svgViewerUrl } from "../../ui/RemoteImage.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -31,6 +32,7 @@ import {
   showToast,
 } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { isSvgViewerItem } from "./openImagePreview.ts";
 
 export type ImageGalleryItem = {
   readonly title: string;
@@ -474,10 +476,44 @@ export function ImagePreviewScreen() {
     );
   }
   return "url" in params ? (
-    <ImagePreview title={params.title} url={params.url} />
+    <ImagePreview title={params.title} url={params.url} svg={isSvgViewerItem(params)} />
   ) : (
     <AssetImagePreview {...params} />
   );
+}
+
+/** The URL the native page draws: for an SVG, `svgViewerUrl`'s, and null until that is known. */
+function useViewerUrl(url: string | null, svg: boolean): string | null {
+  const scheme = useTheme().appearance;
+  const [resolved, setResolved] = useState<{ readonly from: string; readonly url: string } | null>(
+    null,
+  );
+  const from = `${scheme}:${url}`;
+  useEffect(() => {
+    if (url === null || !svg) return;
+    let live = true;
+    void svgViewerUrl(url, scheme).then((next) => {
+      if (live) setResolved({ from, url: next });
+    });
+    return () => {
+      live = false;
+    };
+  }, [from, scheme, svg, url]);
+  if (url === null || !svg) return url;
+  return resolved?.from === from ? resolved.url : null;
+}
+
+function GalleryViewerUrl(props: {
+  readonly index: number;
+  readonly url: string | null;
+  readonly onResolved: (index: number, url: string | null) => void;
+}) {
+  const viewerUrl = useViewerUrl(props.url, true);
+  const { index, onResolved } = props;
+  useEffect(() => {
+    onResolved(index, viewerUrl);
+  }, [index, onResolved, viewerUrl]);
+  return null;
 }
 
 function AssetImagePreview(props: {
@@ -486,7 +522,11 @@ function AssetImagePreview(props: {
   readonly resource: AssetResource;
 }) {
   return (
-    <ImagePreview title={props.title} url={useAssetUrl(props.environmentId, props.resource)} />
+    <ImagePreview
+      title={props.title}
+      url={useAssetUrl(props.environmentId, props.resource)}
+      svg={isSvgViewerItem(props)}
+    />
   );
 }
 
@@ -527,10 +567,15 @@ export function MediaMenu(props: {
   );
 }
 
-function ImagePreview(params: { readonly title: string; readonly url: string | null }) {
+function ImagePreview(params: {
+  readonly title: string;
+  readonly url: string | null;
+  readonly svg?: boolean;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const { url } = params;
+  const viewerUrl = useViewerUrl(url, params.svg ?? false);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -543,7 +588,7 @@ function ImagePreview(params: { readonly title: string; readonly url: string | n
           }),
         }}
       />
-      <FittedImage url={url} />
+      <FittedImage url={viewerUrl} />
     </View>
   );
 }
@@ -585,6 +630,13 @@ function GalleryPreview(props: {
     });
   }, []);
 
+  const [svgViewerUrls, setSvgViewerUrls] = useState<ReadonlyMap<number, string | null>>(
+    () => new Map(),
+  );
+  const handleViewerUrl = useCallback((index: number, url: string | null) => {
+    setSvgViewerUrls((prev) => (prev.get(index) === url ? prev : new Map(prev).set(index, url)));
+  }, []);
+
   const currentItem = props.items[page] ?? props.items[0];
   const currentUrl = resolvedUrls[page] ?? null;
   const subtitle = props.items.length > 1 ? `${page + 1} / ${props.items.length}` : undefined;
@@ -599,6 +651,16 @@ function GalleryPreview(props: {
             index={index}
             resource={item.resource}
             onResolved={handleResolved}
+          />
+        ) : null,
+      )}
+      {props.items.map((item, index) =>
+        isSvgViewerItem(item) ? (
+          <GalleryViewerUrl
+            key={`${item.title}:${"url" in item ? item.url : JSON.stringify(item.resource)}`}
+            index={index}
+            url={resolvedUrls[index] ?? null}
+            onResolved={handleViewerUrl}
           />
         ) : null,
       )}
@@ -631,7 +693,10 @@ function GalleryPreview(props: {
         }}
       >
         <ImageGalleryView
-          urls={resolvedUrls.map((url) => url ?? "")}
+          urls={resolvedUrls.map(
+            (url, index) =>
+              (isSvgViewerItem(props.items[index]!) ? svgViewerUrls.get(index) : url) ?? "",
+          )}
           initialIndex={clampedInitial}
           onPageChange={setPage}
           layout={{ flex: 1 }}

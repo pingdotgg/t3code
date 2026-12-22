@@ -39,29 +39,12 @@ function settle(input: {
   return { root: root.props.style, shape: shape.props.style };
 }
 
-it("resolves custom properties in inlined declarations", () => {
+it("does not apply a declaration that uses a custom property", () => {
+  // Which value a property has depends on the rules that match the element: here `--alpha` is 1.
   expect(
     settle({
-      css: ":root{--fg:#111} :root{--fg:#eee} :root{--line: var(--fg)} .s{fill:var(--fg)}",
-      inlined: { fill: "var(--fg)", stroke: "var( --line )", strokeWidth: "var(--w, 2)" },
-    }).shape,
-  ).toEqual({ fill: "#eee", stroke: "#eee", strokeWidth: "2" });
-});
-
-it("uses a nested fallback when the property is not declared", () => {
-  expect(settle({ inlined: { fill: "var(--a, var(--b, red))" } }).shape).toEqual({ fill: "red" });
-});
-
-it("drops a declaration whose value cannot be resolved, so the default is drawn", () => {
-  expect(
-    settle({
-      css: ":root{--loop: var(--loop); --a: var(--b); --b: var(--a)}",
-      inlined: {
-        fill: "var(--missing)",
-        stroke: "var(--loop)",
-        opacity: "var(--a)",
-        strokeWidth: `var(--missing, ${"1".repeat(2000)})`,
-      },
+      css: "svg{--alpha:1} .hidden{--alpha:0} rect{opacity:var(--alpha)}",
+      inlined: { opacity: "var(--alpha)", fill: "var(--fg, red)", fontFamily: "var(--font)" },
     }).shape,
   ).toEqual({});
 });
@@ -69,7 +52,7 @@ it("drops a declaration whose value cannot be resolved, so the default is drawn"
 it("drops a paint React Native cannot read and keeps the ones the renderer knows", () => {
   expect(
     settle({
-      inlined: { fill: "oklch(0.6 0.2 30)", stroke: "inherit", stopColor: "var(--x, nonsense)" },
+      inlined: { fill: "oklch(0.6 0.2 30)", stroke: "inherit", stopColor: "nonsense" },
     }).shape,
   ).toEqual({});
   expect(
@@ -101,11 +84,21 @@ it("drops values the native renderer throws on, and properties it is not given",
     { display: "block" },
     { opacity: "inherit" },
     { letterSpacing: "0.1em", textDecoration: "wavy", transform: "rotate(45deg)" },
-    { animation: "second 4s infinite", strokeDasharray: "var(--dash)" },
+    { animation: "second 4s infinite", strokeDasharray: "4 2" },
     { fontFamily: "a".repeat(300) },
+    { font: "40PX sans-serif" },
+    { font: "medium serif" },
+    { font: "600 40px sans-serif" },
+    { font: "12px/30px Georgia" },
   ];
   for (const inlined of unreadable) {
     expect(settle({ inlined }).shape, JSON.stringify(inlined)).toEqual({});
+  }
+});
+
+it("keeps a font shorthand whose size the renderer reads", () => {
+  for (const font of ["40px sans-serif", "bold italic 1.5em 'Segoe UI', serif", "12pt  Georgia"]) {
+    expect(settle({ inlined: { font } }).shape, font).toEqual({ font });
   }
 });
 
