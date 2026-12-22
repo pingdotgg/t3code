@@ -2635,6 +2635,7 @@
   "5e1345a5470b935d": "No puedes comprobar secretos en este entorno",
   "7b4a7b001b62dc5e": ["Comprobar ", ["label"]],
   "30450f0f299c8add": "Comprobando el secreto",
+  "ea5b18bfaab1b926": "Este proveedor ya no tiene este ajuste.",
   "baae238d32303934": "Sin definir",
   "5f6aaaac8ca19fe2": "Introduce una referencia de secreto válida.",
   "3dbd481b811d7e9c": "Introduce un valor válido. No se guardó.",

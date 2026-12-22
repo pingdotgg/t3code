@@ -22,6 +22,8 @@ type ListInputRowProps = {
   readonly secret?: boolean;
   /** The environment holds a value it doesn't send; typing replaces it. */
   readonly stored?: boolean;
+  /** The form is saving, after which a value that can be secret leaves the screen. */
+  readonly saving?: boolean;
   readonly multiline?: boolean;
   /** Puts the cursor here as the row appears. Not for a value that can be secret. */
   readonly autoFocus?: boolean;
@@ -121,6 +123,7 @@ export function ListInputRow(props: ListInputRowProps) {
             accessibilityLabel={accessibilityLabel}
             placeholder={placeholder}
             secret={props.secret}
+            saving={props.saving}
             value={props.value}
             onChangeText={change}
             editable={!disabled}

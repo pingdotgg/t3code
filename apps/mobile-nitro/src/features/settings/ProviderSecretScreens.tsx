@@ -269,8 +269,12 @@ function SecretForm(props: {
   /** The setting as saved now, which can differ from when the form opened. */
   const settle =
     (run: (latest: ProviderSecretSetting) => Settled) =>
-    (description: ProviderInstanceDescription): Settled =>
-      run(providerSecretSettings(description).find(({ id }) => id === setting.id) ?? setting);
+    (description: ProviderInstanceDescription): Settled => {
+      const latest = providerSecretSettings(description).find(({ id }) => id === setting.id);
+      return latest === undefined
+        ? { problem: m(msg("This provider no longer has this setting.")) }
+        : run(latest);
+    };
   return (
     <FormPage
       title={label}

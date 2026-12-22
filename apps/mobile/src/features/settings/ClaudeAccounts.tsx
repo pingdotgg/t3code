@@ -16,9 +16,9 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Sheet } from "../../components/ui/Sheet";
+import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { FormScrollView } from "./ProviderSecretSheets";
 import type { SettingsTarget } from "./settings-environment-filter";
 
 function useProviderInstanceMutation(environment: SettingsTarget) {
@@ -114,7 +114,7 @@ function ClaudeAccountSheet({
       confirm={{ label: gt`Add`, loading: pending, onPress: save }}
       onClose={onClose}
     >
-      <FormScrollView>
+      <SheetFormScrollView>
         <ListSection
           separated
           problem={error ?? undefined}
@@ -139,7 +139,7 @@ function ClaudeAccountSheet({
             onChangeText={(configDir) => change({ configDir })}
           />
         </ListSection>
-      </FormScrollView>
+      </SheetFormScrollView>
     </Sheet>
   );
 }

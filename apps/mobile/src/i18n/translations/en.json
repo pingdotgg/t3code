@@ -2596,6 +2596,7 @@
   "5e1345a5470b935d": "You cannot check secrets on this environment",
   "7b4a7b001b62dc5e": ["Check ", ["label"]],
   "30450f0f299c8add": "Checking the secret",
+  "ea5b18bfaab1b926": "This provider no longer has this setting.",
   "baae238d32303934": "Not set",
   "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
   "3dbd481b811d7e9c": "Enter a valid value. It was not saved.",

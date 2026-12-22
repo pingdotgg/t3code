@@ -2639,6 +2639,7 @@
   "5e1345a5470b935d": "Você não pode verificar segredos neste ambiente",
   "7b4a7b001b62dc5e": ["Verificar ", ["label"]],
   "30450f0f299c8add": "Verificando o segredo",
+  "ea5b18bfaab1b926": "Este provedor não tem mais esta configuração.",
   "baae238d32303934": "Não definido",
   "5f6aaaac8ca19fe2": "Informe uma referência de segredo válida.",
   "3dbd481b811d7e9c": "Informe um valor válido. Ele não foi salvo.",

@@ -21,8 +21,8 @@ import {
   type SecretReference,
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
-import { type ReactNode, useState } from "react";
-import { Keyboard, Platform, ScrollView } from "react-native";
+import { useState } from "react";
+import { Keyboard } from "react-native";
 
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -30,31 +30,13 @@ import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
-import { useSheetContentBottomInset } from "../../components/ui/useBarInset";
+import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { SettingsTarget } from "./settings-environment-filter";
 import type { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 
 type Save = ReturnType<typeof useProviderInstanceEditor>["save"];
-
-export function FormScrollView(props: { readonly children: ReactNode }) {
-  const paddingBottom = useSheetContentBottomInset();
-  return (
-    <ScrollView
-      className="flex-1 bg-sheet-solid"
-      contentInsetAdjustmentBehavior="automatic"
-      automaticallyAdjustKeyboardInsets
-      // Without it, focusing the first field scrolls the field under the sheet's bar.
-      scrollToOverflowEnabled
-      contentContainerClassName="gap-6 px-5 pt-4"
-      contentContainerStyle={{ paddingBottom }}
-      keyboardShouldPersistTaps="handled"
-    >
-      {props.children}
-    </ScrollView>
-  );
-}
 
 /** A form's save: closes it once saved, and otherwise shows why under the value. */
 function useFormSave(save: Save, onClose: () => void) {
@@ -124,7 +106,6 @@ function ValueRow(props: {
   const gt = useGT();
   const { draft, name } = props;
   const source = props.sources.find((candidate) => candidate.id === draft.sourceId);
-  const masked = props.secret && draft.sourceId === null;
   return (
     <ListInputRow
       key={draft.sourceId ?? "value"}
@@ -137,11 +118,11 @@ function ValueRow(props: {
         draft.sourceId === null ? gt`Value of ${{ name }}` : gt`${{ label: name }} reference`
       }
       keyboard="verbatim"
-      secret={masked}
+      secret={props.secret && draft.sourceId === null}
       stored={props.stored && draft.sourceId === null}
       placeholder={source ? source.referencePlaceholder : props.placeholder}
-      // iOS offers to save a masked field that leaves the screen with text in it.
-      value={props.saving && masked && Platform.OS === "ios" ? "" : draft.text}
+      value={draft.text}
+      saving={props.saving}
       disabled={props.saving}
       onChangeText={(text) => props.onChange({ ...draft, text })}
     />
@@ -238,7 +219,7 @@ export function ProviderSecretSheet(props: {
       }}
       onClose={props.onClose}
     >
-      <FormScrollView>
+      <SheetFormScrollView>
         <SourceSection draft={draft} sources={sources} disabled={saving} onChange={change} />
         <ListSection problem={problem} footer={setting.description}>
           <ValueRow
@@ -266,7 +247,7 @@ export function ProviderSecretSheet(props: {
             />
           </ListSection>
         ) : null}
-      </FormScrollView>
+      </SheetFormScrollView>
     </Sheet>
   );
 }
@@ -312,7 +293,7 @@ export function ProviderVariableSheet(props: {
       }}
       onClose={props.onClose}
     >
-      <FormScrollView>
+      <SheetFormScrollView>
         <SourceSection
           draft={form.value}
           sources={sources}
@@ -373,7 +354,7 @@ export function ProviderVariableSheet(props: {
             />
           </ListSection>
         ) : null}
-      </FormScrollView>
+      </SheetFormScrollView>
     </Sheet>
   );
 }
