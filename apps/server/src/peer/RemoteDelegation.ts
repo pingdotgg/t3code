@@ -38,6 +38,7 @@ import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { AttachmentToolkit } from "../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
   providerOptionDescriptors,
@@ -54,6 +55,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as DelegatedWork from "./handoff/DelegatedWork.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import { remoteQuestionNotice } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -164,6 +166,7 @@ const isFinal = (error: OrchestratorMcpFailure) =>
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
+  const delegatedWork = yield* DelegatedWork.DelegatedWork;
   const links = yield* PeerLinks.PeerLinks;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -272,6 +275,106 @@ const make = Effect.gen(function* () {
       });
     }
     return chosen.providerInstanceId;
+  });
+
+  const newWorkId = random.uuidV4().pipe(Effect.map((id) => id.replaceAll("-", "")));
+
+  /** Where a thread's agent works here, or undefined when its project is gone. */
+  const checkoutOf = (
+    thread: Pick<OrchestrationV2ThreadProjection["thread"], "worktreePath" | "projectId">,
+  ) =>
+    thread.worktreePath !== null
+      ? Effect.succeed(thread.worktreePath)
+      : projects.getById(thread.projectId).pipe(
+          Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+          Effect.orElseSucceed(() => undefined),
+        );
+
+  /**
+   * A checkout there on the commit this thread's checkout is on, as a task with its own
+   * worktree gets here. Undefined when the other side is too old, or runs another repository:
+   * the task then starts from the default branch there.
+   */
+  const prepareCheckout = Effect.fn("RemoteDelegation.prepareCheckout")(function* (
+    scope: ThreadScope,
+    environmentId: EnvironmentId,
+    projectId: ProjectId,
+    parent: Pick<OrchestrationV2ThreadProjection["thread"], "worktreePath" | "projectId">,
+  ) {
+    const supported = yield* links.resolve(environmentId).pipe(
+      Effect.map((peer) => peer.capabilities.delegatedWork === true),
+      Effect.orElseSucceed(() => false),
+    );
+    const cwd = supported ? yield* checkoutOf(parent) : undefined;
+    if (cwd === undefined) return undefined;
+    const workId = yield* newWorkId;
+    const bundle = yield* delegatedWork.send(scope, environmentId, { cwd, workId });
+    const { worktreePath } = yield* forwarding.call(
+      scope,
+      ProjectToolkit.tools.t3_delegated_work,
+      environmentId,
+      { action: "prepare", projectId, workId, bundle },
+    );
+    if (worktreePath === undefined) return undefined;
+    return {
+      branch: DelegatedWork.delegatedBranch(workId),
+      worktreePath,
+      discard: forwarding
+        .call(scope, ProjectToolkit.tools.t3_delegated_work, environmentId, {
+          action: "discard",
+          projectId,
+          workId,
+          worktreePath,
+        })
+        .pipe(Effect.ignoreCause({ log: true })),
+    };
+  });
+
+  /**
+   * Brings the commits of a task's thread there onto its branch here, and says so for the
+   * agent. Work that can never come over stays there and is named; anything else is retried.
+   */
+  const bringWorkBack = Effect.fn("RemoteDelegation.bringWorkBack")(function* (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+    parent: Pick<OrchestrationV2ThreadProjection["thread"], "worktreePath" | "projectId">,
+  ) {
+    if (remote.returnBranch === undefined) return undefined;
+    const cwd = yield* checkoutOf(parent);
+    if (cwd === undefined) return undefined;
+    const workId = DelegatedWork.workIdOf(remote.returnBranch);
+    return yield* Effect.gen(function* () {
+      const { work } = yield* forwarding.call(
+        scope,
+        ProjectToolkit.tools.t3_delegated_work,
+        remote.environmentId,
+        { action: "collect", threadId: remote.threadId, workId },
+      );
+      if (work === undefined) return undefined;
+      const { branch, uncommitted } = yield* delegatedWork
+        .receive(remote.environmentId, { cwd, workId, work })
+        .pipe(
+          Effect.ensuring(
+            forwarding
+              .call(scope, AttachmentToolkit.tools.t3_attachment_discard, remote.environmentId, {
+                attachmentId: work.attachmentId,
+              })
+              .pipe(Effect.ignore),
+          ),
+        );
+      if (branch === null) return undefined;
+      return `Its work is on the local branch ${branch}, not merged.${
+        uncommitted ? " The last commit there holds what it left uncommitted." : ""
+      }`;
+    }).pipe(
+      Effect.catchIf(
+        (error) => error.code === "invalid_request",
+        (error) =>
+          Effect.succeed(
+            `Its work could not be brought here and is still in ${remote.label}: ${error.message}`,
+          ),
+      ),
+    );
   });
 
   /** The model a task there runs without a profile: the target's, else this thread's. */
@@ -397,6 +500,16 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
+      const commandId = CommandId.make(
+        `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
+      );
+      // Another project there may hold another repository, which the commit here is not part of.
+      const checkout =
+        input.isolation === "worktree" &&
+        target.projectId === undefined &&
+        !(yield* threads.hasReceipt(commandId))
+          ? yield* prepareCheckout(scope, target.environmentId, projectId, parent.thread)
+          : undefined;
       const launched = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
@@ -404,10 +517,19 @@ const make = Effect.gen(function* () {
           ...(modelSelection === undefined ? { placementProfile } : { modelSelection }),
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
-          // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
-          ...(input.isolation === "worktree"
-            ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
-            : {}),
+          // Without a checkout prepared there, a worktree branches from the peer project's default
+          // branch, fetching only its configured remote.
+          ...(checkout !== undefined
+            ? {
+                workspaceStrategy: {
+                  type: "existing_worktree" as const,
+                  worktreePath: checkout.worktreePath,
+                  branch: checkout.branch,
+                },
+              }
+            : input.isolation === "worktree"
+              ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
+              : {}),
           message: task,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
@@ -418,6 +540,7 @@ const make = Effect.gen(function* () {
           },
         })
         .pipe(
+          Effect.tapError(() => checkout?.discard ?? Effect.void),
           Effect.catchIf(
             (error) =>
               input.isolation === "worktree" &&
@@ -435,14 +558,12 @@ const make = Effect.gen(function* () {
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
       );
-      const commandId = CommandId.make(
-        `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
-      );
       const remoteChild: OrchestrationV2RemoteTaskChild = {
         environmentId: target.environmentId,
         threadId: launched.threadId,
         label: link?.label ?? target.environmentId,
         title,
+        ...(checkout === undefined ? {} : { returnBranch: checkout.branch }),
         ...(launched.runId === null ? {} : { runId: launched.runId }),
       };
       const recorded = yield* threads
@@ -550,6 +671,10 @@ const make = Effect.gen(function* () {
             environmentId,
             threadId: sent.threadId,
             label: finished.remoteChild.label,
+            // Each task's work has a branch of its own, so an earlier one can be merged meanwhile.
+            ...(finished.remoteChild.returnBranch === undefined
+              ? {}
+              : { returnBranch: DelegatedWork.delegatedBranch(yield* newWorkId) }),
             runId: sent.runId,
           },
           completionWake: "always",
@@ -1109,11 +1234,13 @@ const make = Effect.gen(function* () {
       resultRun.status === "failed",
       resultRun.status === "completed",
     );
+    const work = yield* bringWorkBack(scope, remote, thread);
+    const text = result.text ?? noReply;
     yield* complete(
       parentThreadId,
       taskId,
       terminalStatus(resultRun.status),
-      result.text ?? noReply,
+      work === undefined ? text : `${text}\n\n${work}`,
       "ran-out",
       undefined,
       result.executedModel,

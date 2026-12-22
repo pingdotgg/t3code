@@ -1206,6 +1206,8 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
   label: Schema.String,
   /** The title it launched with there; absent on tasks recorded before it was kept. */
   title: Schema.optional(Schema.String),
+  /** The branch here its commits come back on, when it works in a checkout of its own there. */
+  returnBranch: Schema.optional(GitRefName),
   /** The run there that carries the task; absent on tasks recorded before it was kept. */
   runId: Schema.optional(RunId),
   /**

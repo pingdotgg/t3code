@@ -248,7 +248,8 @@ export class HandoffGit extends Context.Service<
     >;
     /**
      * Brings a package into `repoRoot` as `branch` alone: no checkout is made or changed.
-     * Uncommitted work becomes the branch's last commit. Safe to repeat.
+     * Uncommitted work becomes the branch's last commit. `branch` is null, and none is made,
+     * when `repoRoot` already has it all. Safe to repeat.
      */
     readonly importBranch: (input: {
       readonly repoRoot: string;
@@ -258,7 +259,11 @@ export class HandoffGit extends Context.Service<
       readonly tip: string;
       readonly snapshot: string;
     }) => Effect.Effect<
-      { readonly commit: string; readonly uncommitted: boolean },
+      {
+        readonly branch: string | null;
+        readonly commit: string;
+        readonly uncommitted: boolean;
+      },
       HandoffGitError
     >;
   }
@@ -2077,6 +2082,8 @@ const make = Effect.gen(function* () {
         const [tipTree, snapshotTree] = trees.split(/\r?\n/);
         const uncommitted = tipTree !== snapshotTree;
         const commit = uncommitted ? input.snapshot : input.tip;
+        if (yield* ok(repoRoot, ["merge-base", "--is-ancestor", commit, "HEAD"]))
+          return { branch: null, commit, uncommitted };
         const existing = yield* git(repoRoot, ["rev-parse", "--verify", "--quiet", ref], {
           allowNonZeroExit: true,
         });
@@ -2087,7 +2094,7 @@ const make = Effect.gen(function* () {
         } else {
           yield* git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ref, commit, ""], { env });
         }
-        return { commit, uncommitted };
+        return { branch: input.branch, commit, uncommitted };
       }).pipe(
         Effect.ensuring(
           git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", fetched], { env }).pipe(
