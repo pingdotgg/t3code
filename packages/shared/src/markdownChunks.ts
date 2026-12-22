@@ -1149,6 +1149,8 @@ function splitMarkdownBlocks(
   let footnoteChars = 0;
   let footnoteCapExceeded = false;
   let openWrappers = 0;
+  let wrappersBeforeHtml = 0;
+  let itemStartsHtml = false;
   let heldCut = 0;
   let inFootnoteDef = false;
   let activeFootnoteLabel: string | null = null;
@@ -1337,6 +1339,8 @@ function splitMarkdownBlocks(
       ? " ".repeat(indent) + line.slice(whitespace.length)
       : line;
     if (closes && blockIndent && !blank && indent < blockIndent) {
+      // The item's end closes the wrappers its HTML left open.
+      if (closes === closesAtBlankLine) openWrappers = Math.min(openWrappers, wrappersBeforeHtml);
       closes = null;
       displayMathStart = -1;
       blockIndent = 0;
@@ -1691,11 +1695,17 @@ function splitMarkdownBlocks(
                   afterClosedBlock)));
           // Indented code has no closing marker. Reprocess the first dedented line outside it.
           blockIndent = indentedCode ? contentColumn + 4 : listCloser ? fenceIndent : 0;
+          itemStartsHtml =
+            itemFenceIndent > 0 &&
+            !listCloser &&
+            (HTML_BLOCK_TAG.test(itemContent) || HTML_STANDALONE_TAG.test(itemContent));
           const closer: ReturnType<typeof blockCloser> = indentedCode
             ? neverCloses
             : listCloser
               ? (next: string) => listCloser(next.slice(fenceIndent))
-              : blockCloser(line, math);
+              : itemStartsHtml
+                ? closesAtBlankLine
+                : blockCloser(line, math);
           // An undefined closer means this line holds no fence or spanning opener.
           openedStandaloneBlock =
             Boolean(listCloser) ||
@@ -1761,7 +1771,10 @@ function splitMarkdownBlocks(
             else if (lineIndex >= parsedThrough) ambiguousHtml = true;
           }
           // An HTML block in a list item also ends where the item does.
-          if (closes === closesAtBlankLine) blockIndent = contentColumn;
+          if (closes === closesAtBlankLine) {
+            blockIndent = fenceIndent;
+            wrappersBeforeHtml = openWrappers;
+          }
           if (knownLines && !ambiguousHtml && openWrappers === 0 && dedented && closes === null) {
             // An ordered list can interrupt a paragraph only when it starts at 1.
             if (afterPlainProse && item && !opensItem) {
@@ -1909,8 +1922,11 @@ function splitMarkdownBlocks(
       }
     }
 
-    if (closes === closesAtBlankLine)
-      openWrappers = Math.max(0, openWrappers + openedWrappers(line));
+    if (closes === closesAtBlankLine) {
+      const opened = openedWrappers(line);
+      // Wrappers opened in HTML that starts on an item's marker line never hold a cut.
+      openWrappers = Math.max(0, openWrappers + (itemStartsHtml ? Math.min(0, opened) : opened));
+    }
     first = false;
     // A piece too large to render goes back to the last cut a wrapper held.
     if (

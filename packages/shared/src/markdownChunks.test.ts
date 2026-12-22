@@ -684,6 +684,11 @@ describe("chunked Markdown footnotes", () => {
       ["1"],
     ],
     [
+      "HTML block on the marker line after an HTML block in the item before",
+      "- a\n  <div>x</div>\n- <div>\n  hidden [^2]\n  </div>\n\n[^1]",
+      ["1"],
+    ],
+    [
       "HTML block that stays in its list item",
       "- a\n\n  <div>\n  [^2]\n  </div>\n\n  b [^1]",
       ["1"],
