@@ -232,6 +232,28 @@ describe("previewed file targets", () => {
   });
 });
 
+describe("choosing an app from the dropdown", () => {
+  it.each([
+    { name: "file preview header", panel: false },
+    { name: "thread details", panel: true },
+  ])("opens the target in the picked app from the $name", async ({ panel }) => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, menuItems, click } = fixture;
+    state.allowed.add(selected);
+    await renderPicker(["vscode", "zed"], panel);
+
+    await click(byLabel("Choose editor"));
+    await vi.waitFor(() => expect(menuItems()).toHaveLength(2));
+    await click(menuItems().find((item) => item.textContent?.includes("Zed"))!);
+
+    expect(state.setPreferred).toHaveBeenCalledWith("zed");
+    expect(state.run).toHaveBeenCalledExactlyOnceWith({
+      environmentId: selected,
+      input: { cwd: "/work/project", editor: "zed", position: {} },
+    });
+  });
+});
+
 describe("no detected editor", () => {
   it("keeps an icon on the compact open button", async () => {
     await using fixture = await setup();
