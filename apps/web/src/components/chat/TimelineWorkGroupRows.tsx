@@ -708,7 +708,7 @@ export function LiveWorkEntryTimelineRow({
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   const thoughtLine =
     row.thought && !row.expanded
-      ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
+      ? liveThoughtLine(row.thought.detail ?? "", sliceThoughtPreviewSource)
       : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
   const thoughtPreview =

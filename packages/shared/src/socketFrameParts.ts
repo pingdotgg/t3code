@@ -8,7 +8,7 @@ export const SOCKET_FRAME_PARTS_QUERY_PARAM = "frameParts";
 export const SOCKET_ACK_WINDOW_QUERY_PARAM = "ackWindow";
 export const DEFAULT_SOCKET_ACK_WINDOW = 4;
 export const MAX_SOCKET_ACK_WINDOW = 4;
-// Byte-windowed streams enforce a 64 KiB cap and stay 1-for-1 on Ack across client and server.
+// Byte-windowed streams cap the bytes in flight and stay 1-for-1 on Ack across client and server.
 export const SOCKET_BYTE_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
   WS_METHODS.terminalAttach,
   WS_METHODS.terminalObserve,

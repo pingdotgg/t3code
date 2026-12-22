@@ -17,9 +17,11 @@ import {
   MCP_SERVER_GROUP_LABELS,
   mcpServerNote,
   mcpServerNoteCopy,
+  mcpServerStartup,
   sortAgentMcpServers,
 } from "@t3tools/client-runtime/tools-settings";
 import {
+  type AgentMcpServer,
   AuthSettingsWriteScope,
   type EnvironmentId,
   isManagedSettingPath,
@@ -44,7 +46,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert } from "../../ui/uikit.ts";
 import { openMcpSignInSheet } from "../thread/McpSignInSheet.tsx";
-import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
+import { Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
   useSettingsEnvironmentMenu,
@@ -108,6 +110,11 @@ export function ToolsScreen() {
   );
 }
 
+type RenderStartup = (
+  name: string,
+  server: McpServerConfig | AgentMcpServer | undefined,
+) => ReactNode;
+
 function EnvironmentTools(props: {
   readonly target: SettingsTarget;
   readonly labelled: boolean;
@@ -151,6 +158,27 @@ function EnvironmentTools(props: {
     return result;
   };
 
+  const startup: RenderStartup = (name, server) => {
+    const state = mcpServerStartup(settings, policy, name, server);
+    if (!canManage || !state) return null;
+    return (
+      <ToggleRow
+        title={m(msg("Start with every Claude session"))}
+        value={state.value}
+        disabled={!canEdit || state.disabled}
+        onChange={(eager) =>
+          void run(
+            runAtomCommand(
+              appAtomRegistry,
+              serverEnvironment.updateSettings,
+              { environmentId, input: { patch: { setMcpServerEager: { name, eager } } } },
+              quiet,
+            ),
+          )
+        }
+      />
+    );
+  };
   // SettingsPage spaces only its own blocks, and this component is one block.
   return (
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
@@ -159,6 +187,7 @@ function EnvironmentTools(props: {
         environmentId={environmentId}
         title={titled(m(msg("MCP servers")))}
         configs={settings.mcpServers}
+        startup={startup}
         canManage={canManage}
         canEdit={canEdit}
         editDisabledReason={editDisabledReason}
@@ -170,6 +199,7 @@ function EnvironmentTools(props: {
           environmentId={environmentId}
           title={titled(m(msg("Found in your agents")))}
           settings={settings}
+          startup={startup}
           canSwitch={
             canWriteSettings && !props.projectScoped && agentServersLockedReason === undefined
           }
@@ -188,6 +218,7 @@ type Run = (
 function McpServerSections(props: {
   readonly environmentId: EnvironmentId;
   readonly title: string;
+  readonly startup: RenderStartup;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
   readonly canManage: boolean;
   readonly canEdit: boolean;
@@ -256,6 +287,7 @@ function McpServerSections(props: {
               environmentId={props.environmentId}
               server={server}
               config={configOf(props.configs, server.name)}
+              startup={props.startup}
               canManage={props.canManage}
               canEdit={props.canEdit && props.lockedReason(server.name) === undefined}
               lockedReason={props.lockedReason(server.name)}
@@ -273,6 +305,7 @@ function McpServerSections(props: {
 function McpServerRow(props: {
   readonly environmentId: EnvironmentId;
   readonly server: McpGatewayServer;
+  readonly startup: RenderStartup;
   readonly config: McpServerConfig | undefined;
   readonly canManage: boolean;
   readonly canEdit: boolean;
@@ -393,6 +426,7 @@ function McpServerRow(props: {
   return (
     <ToolRow
       title={server.name}
+      startup={props.startup(server.name, config)}
       dimmed={server.unavailable === "turned-off"}
       detail={server.summary}
       notes={[
@@ -407,6 +441,7 @@ function McpServerRow(props: {
 function AgentMcpServerSection(props: {
   readonly environmentId: EnvironmentId;
   readonly title: string;
+  readonly startup: RenderStartup;
   readonly settings: SettingsTarget["serverConfig"]["settings"];
   readonly canSwitch: boolean;
   /** Why an administrator's policy keeps the agents' servers that are off as they are. */
@@ -508,6 +543,7 @@ function AgentMcpServerSection(props: {
             <ToolRow
               key={`${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`}
               title={server.name}
+              startup={added ? null : props.startup(server.name, server)}
               dimmed={added || off || server.transport === undefined}
               detail={
                 server.transport === undefined
@@ -543,6 +579,7 @@ function AgentMcpServerSection(props: {
 }
 
 function ToolRow(props: {
+  readonly startup?: ReactNode;
   readonly title: string;
   readonly detail?: string | undefined;
   readonly notes?: ReadonlyArray<string | undefined>;
@@ -578,6 +615,9 @@ function ToolRow(props: {
         <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
           {notes.join("\n")}
         </Text>
+      )}
+      {props.startup == null ? null : (
+        <View layout={{ marginLeft: -18, marginRight: -18 }}>{props.startup}</View>
       )}
       {props.actions === undefined || props.actions.length === 0 ? null : (
         <View

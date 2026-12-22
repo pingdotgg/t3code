@@ -21,7 +21,6 @@ import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
 import {
   checkpointRefForScopeOrdinal,
   nestedScopePaths,
-  turnStartRef,
 } from "../orchestration-v2/CheckpointService.ts";
 import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -397,21 +396,18 @@ export const make = Effect.gen(function* () {
           .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef })
           .pipe(Effect.orElseSucceed(() => false));
       const isSingleTurn = input.fromTurnCount > 0 && input.toTurnCount === input.fromTurnCount + 1;
-      const startRef = turnStartRef(toCheckpoint.ref);
-      const hasStart = isSingleTurn && (yield* hasRef(startRef));
 
       // Capture compares against the preceding scope ordinal, even when that
       // checkpoint belongs to a stopped run, has no run, or kept a non-ready run row
       // whose baseline ref was later captured in Git.
-      const parentCheckpoint =
-        isSingleTurn && !hasStart
-          ? projection.checkpoints.find(
-              (checkpoint) =>
-                checkpoint.status !== "stale" &&
-                checkpoint.scopeId === toCheckpoint.scopeId &&
-                checkpoint.ordinalWithinScope === toCheckpoint.ordinalWithinScope - 1,
-            )
-          : undefined;
+      const parentCheckpoint = isSingleTurn
+        ? projection.checkpoints.find(
+            (checkpoint) =>
+              checkpoint.status !== "stale" &&
+              checkpoint.scopeId === toCheckpoint.scopeId &&
+              checkpoint.ordinalWithinScope === toCheckpoint.ordinalWithinScope - 1,
+          )
+        : undefined;
       const parentCheckpointRef =
         parentCheckpoint === undefined
           ? undefined
@@ -423,9 +419,8 @@ export const make = Effect.gen(function* () {
         input.fromTurnCount === 0
           ? projection.checkpointScopes.find((scope) => scope.kind === "root_run")
           : undefined;
-      let fromCheckpointRef = hasStart
-        ? startRef
-        : input.fromTurnCount === 0
+      let fromCheckpointRef =
+        input.fromTurnCount === 0
           ? firstScope === undefined
             ? undefined
             : yield* checkpointRefForScopeOrdinal({
@@ -451,10 +446,7 @@ export const make = Effect.gen(function* () {
           checkpointRef: fromCheckpointRef,
         }));
       if (missingBaseline) fromCheckpointRef = undefined;
-      if (
-        missingBaseline ||
-        (!hasStart && input.fromTurnCount > 0 && fromCheckpointRef === undefined)
-      ) {
+      if (missingBaseline || (input.fromTurnCount > 0 && fromCheckpointRef === undefined)) {
         const candidates = projection.checkpoints
           .filter(
             (checkpoint) =>
@@ -462,23 +454,11 @@ export const make = Effect.gen(function* () {
               checkpoint.status !== "stale" &&
               (checkpoint.runId === null || turnRunIds.has(checkpoint.runId)) &&
               (input.fromTurnCount === 0
-                ? checkpoint.ordinalWithinScope > 0 &&
-                  checkpoint.ordinalWithinScope <= toCheckpoint.ordinalWithinScope
+                ? checkpoint.ordinalWithinScope > 0
                 : checkpoint.appRunOrdinal === input.fromTurnCount && checkpoint.runId !== null),
           )
           .toSorted((left, right) => left.ordinalWithinScope - right.ordinalWithinScope);
         for (const candidate of candidates) {
-          if (
-            input.fromTurnCount === 0 &&
-            candidate.ordinalWithinScope > 1 &&
-            candidate.runId !== null
-          ) {
-            const candidateStartRef = turnStartRef(candidate.ref);
-            if (yield* hasRef(candidateStartRef)) {
-              fromCheckpointRef = candidateStartRef;
-              break;
-            }
-          }
           if (
             candidate.ordinalWithinScope < toCheckpoint.ordinalWithinScope &&
             (candidate.status === "ready" || (yield* hasRef(candidate.ref)))
