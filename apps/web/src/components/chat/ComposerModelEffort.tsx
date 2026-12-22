@@ -551,11 +551,12 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
   const gt = useGT();
   const messages = useMessages();
   const picker = use(DockedPickerContext);
-  const visibility = props.traits
-    ? getTraitsSectionVisibility({ ...props.traits, resolve: messages })
+  const activeTraits = picker.modelSelectedOnTab ? props.traits : null;
+  const visibility = activeTraits
+    ? getTraitsSectionVisibility({ ...activeTraits, resolve: messages })
     : null;
   const controls =
-    props.traits && visibility
+    activeTraits && visibility
       ? columnControls(visibility.selectDescriptors, visibility.booleanDescriptors)
       : null;
   return (
@@ -569,7 +570,7 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
                 ? gt({ context: "heading for model options" })`Options`
                 : gt({ context: "heading for reasoning effort levels" })`Effort`)}
           </span>
-          {visibility?.modelIsUnavailable ? null : (
+          {!picker.modelSelectedOnTab || visibility?.modelIsUnavailable ? null : (
             <span className="ms-auto min-w-0 truncate text-muted-foreground text-xs">
               {picker.modelLabel}
             </span>
@@ -582,7 +583,15 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
         // Capture, so Up and Down on an option row move rows instead of opening its menu.
         onKeyDownCapture={moveBetweenRows}
       >
-        {props.traits ? <EffortLevels traits={props.traits} /> : <NoEffortRow />}
+        {!picker.modelSelectedOnTab ? (
+          <div className="flex h-8 items-center px-2 text-muted-foreground text-sm">
+            <T>Choose a model</T>
+          </div>
+        ) : activeTraits ? (
+          <EffortLevels traits={activeTraits} />
+        ) : (
+          <NoEffortRow />
+        )}
       </div>
     </>
   );
@@ -761,10 +770,12 @@ export function ComposerPickerFooter(props: {
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
 }) {
+  const picker = use(DockedPickerContext);
+  const activeTraits = picker.modelSelectedOnTab ? props.traits : null;
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-border/70 bg-muted/40 px-3 py-2">
-      {props.traits ? <SpeedControl traits={props.traits} /> : null}
-      {props.traits ? <UltracodeControl traits={props.traits} /> : null}
+      {activeTraits ? <SpeedControl traits={activeTraits} /> : null}
+      {activeTraits ? <UltracodeControl traits={activeTraits} /> : null}
       <PermissionsMenu
         runtimeMode={props.runtimeMode}
         options={props.runtimeModeOptions}

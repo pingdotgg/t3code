@@ -369,7 +369,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   /** The owning popup moves focus here when it opens (its `initialFocus`). */
   searchInputRef: RefObject<HTMLInputElement | null>;
   /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
-  docked?: boolean;
+  renderDocked?: (list: ReactNode, modelSelectedOnTab: boolean) => ReactNode;
   /** Right at the end of the search text moves into the popup's effort column. */
   onFocusEffort?: () => void;
   /** Closes the list column, inside the popup's fixed height. */
@@ -970,7 +970,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     announce(gt`Model: ${{ name: name ?? selectedSlug }}`, "model-picker");
   };
 
-  return (
+  const list = (
     // One provider, so moving between provider icons does not repeat the hover delay.
     <TooltipProvider>
       <WindowKeyDownListener onKeyDown={onWindowKeyDown} />
@@ -978,11 +978,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         ref={pickerContentRef}
         className={cn(
           "relative flex w-screen max-w-90 flex-row overflow-hidden",
-          props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
+          props.renderDocked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
         style={
-          props.docked
+          props.renderDocked
             ? undefined
             : isSearching
               ? { height: searchHeight }
@@ -1279,4 +1279,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       </div>
     </TooltipProvider>
   );
+
+  if (!props.renderDocked) return list;
+  // Search and Favorites span providers. A provider tab only owns its own model's controls.
+  const modelSelectedOnTab =
+    isSearching ||
+    selectedInstanceId === "favorites" ||
+    selectedInstanceId === props.activeInstanceId;
+  return props.renderDocked(list, modelSelectedOnTab);
 });
