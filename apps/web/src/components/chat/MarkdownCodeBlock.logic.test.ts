@@ -65,6 +65,7 @@ describe("extractFenceTitle", () => {
     ["docs/cafe\u0301.md", "docs/cafe\u0301.md"],
     [".gitignore", ".gitignore"],
     ["./.npmrc {2}", "./.npmrc"],
+    [".github/workflows/ci.yml", ".github/workflows/ci.yml"],
     [".NET app.cs", "app.cs"],
     ["(auth)/[slug]/page.tsx", "(auth)/[slug]/page.tsx"],
     ["[[...slug]].tsx", "[[...slug]].tsx"],

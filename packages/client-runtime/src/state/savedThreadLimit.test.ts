@@ -20,10 +20,10 @@ function setup() {
     [busy, quiet].map((environmentId) => [environmentId, new Map<ThreadId, number | undefined>()]),
   );
   const state = { connected: true, lists: 0 };
-  const shell: Array<{ id: ThreadId; updatedAt: DateTime.Utc }> = [];
+  const shell: Array<{ id: ThreadId; latestRunCompletedAt: DateTime.Utc }> = [];
   const reading = new Set<ThreadId>();
   const store = {
-    loadShell: () => Effect.succeedSome({ threads: shell }),
+    loadShell: () => Effect.succeedSome({ threads: shell, archivedThreads: [] }),
     saveThread: (
       environmentId: EnvironmentId,
       snapshot: { projection: { thread: { id: ThreadId } } },
@@ -70,7 +70,10 @@ describe("makeLimitedThreadCache", () => {
       // Stored newest first and without a time, as before the platform kept one.
       for (const threadId of range(0, 260).reverse()) pages.get(busy)!.set(threadId, undefined);
       for (const [index, threadId] of range(0, 260).entries()) {
-        shell.push({ id: threadId, updatedAt: DateTime.makeUnsafe(1_700_000_000_000 + index) });
+        shell.push({
+          id: threadId,
+          latestRunCompletedAt: DateTime.makeUnsafe(1_700_000_000_000 + index),
+        });
       }
       for (const threadId of range(0, 250)) pages.get(quiet)!.set(threadId, 1);
       yield* save(busy, id(0));

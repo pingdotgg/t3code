@@ -310,6 +310,9 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
   return true;
 }
 
+// One full connection attempt. A replaced supervisor never gets a session, so the wait must end.
+const BACKGROUND_SAVE_SESSION_WAIT = "90 seconds";
+
 /**
  * Fetches the latest page of a thread this client holds no state for and saves it. It never
  * subscribes: the server counts a subscriber as a viewer and keeps the provider session loaded.
@@ -325,9 +328,15 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
   },
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  const session = yield* SubscriptionRef.get(supervisor.session);
+  // Rows loaded over HTTP can report a finished thread before the socket is ready.
+  const session = yield* SubscriptionRef.changes(supervisor.session).pipe(
+    Stream.filter(Option.isSome),
+    Stream.runHead,
+    Effect.timeoutOption(BACKGROUND_SAVE_SESSION_WAIT),
+    Effect.map((waited) => Option.flatten(Option.flatten(waited))),
+  );
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-  if (Option.isNone(session) || Option.isNone(prepared)) return;
+  if (Option.isNone(session) || Option.isNone(prepared) || !unheld()) return;
   const config = yield* Effect.option(session.value.initialConfig);
   // A server that does not page snapshots would answer with the whole thread.
   if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;

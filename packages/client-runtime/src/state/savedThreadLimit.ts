@@ -33,8 +33,11 @@ export const makeLimitedThreadCache = Effect.fn("SavedThreadLimit.make")(functio
   const savedInPass = new Map<EnvironmentId, Set<ThreadId>>();
   const shellDates = new Map<EnvironmentId, ReadonlyMap<ThreadId, number>>();
 
-  /** Stands in for the save time of pages stored before the platform kept one. */
-  const loadShellDates = Effect.fnUntraced(function* (
+  /**
+   * Stands in for the save time of pages stored before the platform kept one: a page was saved
+   * when its thread last finished or was last opened. A thread the list lacks counts as oldest.
+   */
+  const loadShellDates = Effect.fn("SavedThreadLimit.loadShellDates")(function* (
     environmentId: EnvironmentId,
     threadIds: ReadonlySet<ThreadId>,
   ) {
@@ -42,14 +45,21 @@ export const makeLimitedThreadCache = Effect.fn("SavedThreadLimit.make")(functio
     if (known !== undefined) return known;
     const shell = yield* store.loadShell(environmentId);
     const dates = new Map<ThreadId, number>();
-    for (const thread of Option.isSome(shell) ? shell.value.threads : []) {
-      if (threadIds.has(thread.id)) dates.set(thread.id, DateTime.toEpochMillis(thread.updatedAt));
+    const threads = Option.isSome(shell)
+      ? [...shell.value.threads, ...shell.value.archivedThreads]
+      : [];
+    for (const thread of threads) {
+      if (!threadIds.has(thread.id)) continue;
+      const times = [thread.latestRunCompletedAt, thread.lastVisitedAt].flatMap((time) =>
+        time ? [DateTime.toEpochMillis(time)] : [],
+      );
+      dates.set(thread.id, Math.max(0, ...times));
     }
     shellDates.set(environmentId, dates);
     return dates;
   });
 
-  const removeUnlessRead = Effect.fnUntraced(function* (
+  const removeUnlessRead = Effect.fn("SavedThreadLimit.removeUnlessRead")(function* (
     ref: ScopedThreadRef,
     mayRemove: () => boolean,
   ) {
@@ -107,7 +117,10 @@ export const makeLimitedThreadCache = Effect.fn("SavedThreadLimit.make")(functio
       ),
   );
 
-  const noteSave = Effect.fnUntraced(function* (environmentId: EnvironmentId, threadId: ThreadId) {
+  const noteSave = Effect.fn("SavedThreadLimit.noteSave")(function* (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) {
     savedInPass.get(environmentId)?.add(threadId);
     const pages = counted.get(environmentId);
     if (pages !== undefined) {
