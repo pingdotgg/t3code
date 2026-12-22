@@ -2271,6 +2271,15 @@ describe("EnvironmentThreads", () => {
       yield* harness.saveLatestThreadPage(() => false);
       expect(yield* Ref.get(harness.backgroundSaves)).toHaveLength(1);
 
+      // The shell can list a finished thread over HTTP before the socket is ready.
+      yield* SubscriptionRef.set(harness.supervisorSession, Option.none());
+      const early = yield* harness
+        .saveLatestThreadPage(() => true)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* harness.replaceSession;
+      yield* Fiber.join(early);
+      expect(yield* Ref.get(harness.backgroundSaves)).toHaveLength(2);
+
       // A server that does not page snapshots would answer with the whole thread.
       const unpaged = yield* makeHarness({ httpSnapshot: latestPage, completionMarker: true });
       yield* awaitSubscriptionCount(unpaged, 1);
