@@ -102,6 +102,68 @@ describe("VS Code theme import", () => {
     expect(
       contrastRatio(colors.messageActionForeground, colors.messageAction),
     ).toBeGreaterThanOrEqual(4.5);
+    expect(asHex(colors.messageActionHover)).not.toBe(asHex(colors.messageAction));
+    expect(
+      contrastRatio(colors.messageActionForeground, colors.messageActionHover),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("uses readable button hover colors and derives a fallback otherwise", () => {
+    const withHover = (hover: string) =>
+      parseVsCodeThemeFile({
+        name: "Light",
+        type: "light",
+        colors: {
+          "editor.background": "#ffffff",
+          "editor.foreground": "#000000",
+          "button.background": "#007acc",
+          "button.foreground": "#ffffff",
+          "button.hoverBackground": hover,
+        },
+      }).colors;
+    const readable = withHover("#0062a3");
+    expect(asHex(readable.messageActionHover)).toBe("#0062a3");
+    expect(
+      contrastRatio(readable.messageActionForeground, readable.messageActionHover),
+    ).toBeGreaterThanOrEqual(4.5);
+
+    const unreadable = withHover("#b8b5df");
+    expect(asHex(unreadable.messageActionHover)).not.toBe("#b8b5df");
+    expect(asHex(unreadable.messageActionHover)).not.toBe(asHex(unreadable.messageAction));
+    expect(
+      contrastRatio(unreadable.messageActionForeground, unreadable.messageActionHover),
+    ).toBeGreaterThanOrEqual(4.5);
+
+    const blending = parseVsCodeThemeFile({
+      name: "Blending hover",
+      type: "light",
+      colors: {
+        "editor.background": "#ffffff",
+        "button.background": "#007acc",
+        "button.foreground": "#000000",
+        "button.hoverBackground": "#00000000",
+      },
+    }).colors;
+    expect(asHex(blending.messageActionHover)).not.toBe("#ffffff");
+    expect(
+      contrastRatio(blending.messageActionForeground, blending.messageActionHover),
+    ).toBeGreaterThanOrEqual(4.5);
+
+    const orphaned = parseVsCodeThemeFile({
+      name: "Orphaned hover",
+      type: "light",
+      colors: {
+        "editor.background": "#ffffff",
+        focusBorder: "#007acc",
+        "button.background": "#fefefe",
+        "button.foreground": "#ffffff",
+        "button.hoverBackground": "#1a7f37",
+      },
+    }).colors;
+    expect(asHex(orphaned.messageActionHover)).not.toBe("#1a7f37");
+    expect(
+      contrastRatio(orphaned.messageActionForeground, orphaned.messageActionHover),
+    ).toBeGreaterThanOrEqual(4.5);
   });
 
   it("falls back to the editor background when the type is missing or odd", () => {

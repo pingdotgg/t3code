@@ -8,7 +8,11 @@ import {
   getStandardThemeColors,
   readableThemeColorOn,
   localizedError,
+  mixThemeRgbColors,
+  THEME_BLACK_FOREGROUND,
+  THEME_WHITE_FOREGROUND,
   themeColorToHex,
+  themeRgbToHexColor,
 } from "./themeColors.ts";
 import {
   getThemeModes,
@@ -472,11 +476,34 @@ export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): Them
   overrides.accent = accentHex;
   overrides.focus = accentHex;
   overrides.messageAction = actionHex;
-  overrides.messageActionForeground = readableOn(
+  const actionForeground = readableOn(
     actionHex,
     derived.messageActionForeground,
     "button.foreground",
   );
+  const actionForegroundRgb = hexToRgb(actionForeground);
+  const isReadableHover = (c: string) => contrastRatio(actionForegroundRgb, hexToRgb(c)) >= 4.5;
+  const buttonHoverHex = solidOver(canvas, "button.hoverBackground");
+  const actionRgb = hexToRgb(actionHex);
+  const darken = relativeLuminance(actionForegroundRgb) >= 0.179;
+  const mixHover = (dark: boolean) =>
+    themeRgbToHexColor(
+      mixThemeRgbColors(actionRgb, dark ? THEME_BLACK_FOREGROUND : THEME_WHITE_FOREGROUND, 0.12),
+    );
+  const mixedHover = mixHover(darken);
+  const fallbackHover = mixedHover !== actionHex ? mixedHover : mixHover(!darken);
+  const useButtonHover =
+    actionHex === buttonHex &&
+    buttonHoverHex !== null &&
+    standsApart(buttonHoverHex, canvasHex) &&
+    standsApart(buttonHoverHex, surfaceRaisedHex) &&
+    isReadableHover(buttonHoverHex);
+  overrides.messageActionForeground = actionForeground;
+  overrides.messageActionHover = useButtonHover
+    ? buttonHoverHex
+    : isReadableHover(fallbackHover)
+      ? fallbackHover
+      : actionHex;
   overrides.accentForeground = readableOn(accentHex, derived.accentForeground, "button.foreground");
 
   const name = resolveName(value, resolve);
