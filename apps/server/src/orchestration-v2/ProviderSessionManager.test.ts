@@ -1767,6 +1767,10 @@ it.effect.each([
           modelSelection,
           runtimePolicy,
         });
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* mcpSessions.reportStartup(threadId, modelSelection.instanceId, "broken", {
+          canDisable: true,
+        });
         if (viewed) {
           yield* (yield* ThreadViewers.ThreadViewers).view(threadId);
           const thread = { idAllocator, threadId, providerSessionId, now: yield* DateTime.now };
@@ -1785,6 +1789,10 @@ it.effect.each([
         }
         yield* TestClock.adjust("1 second");
         assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.deepEqual(
+          (yield* mcpSessions.startupFailures).map(({ name }) => name),
+          ["broken"],
+        );
       }).pipe(
         Effect.provide(
           layerTest({
@@ -3053,7 +3061,7 @@ it.effect(
 );
 
 it.effect(
-  "idle unload drops only that thread's MCP failures and keeps its reusable credential",
+  "idle unload keeps a thread's MCP failures until a loaded thread reports the server healthy",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -3109,9 +3117,10 @@ it.effect(
         );
         assert.deepStrictEqual(
           (yield* sessions.startupFailures).map((row) => row.name),
-          ["docs"],
+          ["docs", "logs"],
         );
-        yield* manager.detach({ providerSessionId, threadId: sibling });
+        yield* sessions.reportStartup(sibling, modelSelection.instanceId, "docs", null);
+        yield* sessions.reportStartup(sibling, modelSelection.instanceId, "logs", null);
         assert.deepStrictEqual(yield* sessions.startupFailures, []);
       }).pipe(
         Effect.provide(

@@ -434,9 +434,11 @@ const make = Effect.gen(function* () {
   ) {
     const connected = yield* connectSignedIn(input);
     // A later failure for this thread can replace the action while the provider reconnects.
-    if (connected && signIn) {
+    // An idle thread has nothing to reconnect: it picks the grant up when it opens again.
+    if (signIn) {
       yield* mcpSessions.clearStartupFailures(
-        (entry) => entry.name === input.server && entry.signIn === signIn,
+        (entry, idle) =>
+          entry.name === input.server && entry.signIn === signIn && (connected || idle),
       );
     }
   });

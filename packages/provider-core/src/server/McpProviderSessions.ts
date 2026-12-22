@@ -82,18 +82,33 @@ type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanc
 interface ThreadStartupFailure {
   readonly threadId: ThreadId;
   readonly failure: StartupFailure;
+  /** The thread unloaded, so it can't report recovery itself until it opens again. */
+  readonly idle: boolean;
 }
+
+const rowKey = ({
+  instanceId,
+  name,
+  definedBy,
+  projectId,
+}: Pick<StartupFailure, "instanceId" | "name" | "definedBy" | "projectId">) =>
+  JSON.stringify([instanceId, name, definedBy, projectId]);
 
 // Settings has one row per server, but each agent thread can need its own sign-in.
 // Keep the latest action visible until it recovers, then show the next outstanding one.
+// A loaded thread's action goes first: without the gateway, an unloaded one can't sign in.
 function visibleStartupFailures(failures: ReadonlyArray<ThreadStartupFailure>) {
-  const rows = new Map<string, StartupFailure>();
-  for (const { failure } of failures) {
-    const { instanceId, name, definedBy, projectId } = failure;
-    const key = JSON.stringify([instanceId, name, definedBy, projectId]);
-    if (failure.signIn || !rows.has(key)) rows.set(key, failure);
+  const rows = new Map<string, ThreadStartupFailure>();
+  for (const entry of failures) {
+    const key = rowKey(entry.failure);
+    const shown = rows.get(key);
+    if (
+      shown === undefined ||
+      (entry.failure.signIn && (!shown.failure.signIn || shown.idle || !entry.idle))
+    )
+      rows.set(key, entry);
   }
-  return Array.from(rows.values());
+  return Array.from(rows.values(), ({ failure }) => failure);
 }
 
 export class McpProviderSessions extends Context.Service<
@@ -112,10 +127,15 @@ export class McpProviderSessions extends Context.Service<
       failure: Pick<McpStartupFailure, "canDisable" | "signIn"> | null,
     ) => Effect.Effect<void>;
     readonly clearStartupFailures: (
-      matches: (failure: StartupFailure) => boolean,
+      matches: (failure: StartupFailure, idle: boolean) => boolean,
     ) => Effect.Effect<void>;
-    /** The thread unloaded, but its credential may be reused by the shared process. */
-    readonly clearThreadStartupFailures: (
+    /** The thread is gone for good, unlike one that unloaded. */
+    readonly clearThreadStartupFailures: (threadId: ThreadId) => Effect.Effect<void>;
+    /**
+     * The thread unloaded, but its credential may be reused by the shared process. Its failures
+     * stay until it opens again or another thread reports the server healthy.
+     */
+    readonly idleThreadStartupFailures: (
       threadId: ThreadId,
       credentialId: string,
     ) => Effect.Effect<void>;
@@ -345,6 +365,16 @@ const make = Effect.gen(function* () {
     });
   const clearThreadFailures = (threadId: ThreadId) =>
     clearFailures((entry) => entry.threadId === threadId);
+  const idleThreadFailures = (threadId: ThreadId) =>
+    SubscriptionRef.updateSome(failures, (current) =>
+      current.some((entry) => entry.threadId === threadId && !entry.idle)
+        ? Option.some(
+            current.map((entry) =>
+              entry.threadId === threadId ? { ...entry, idle: true } : entry,
+            ),
+          )
+        : Option.none(),
+    );
   return McpProviderSessions.of({
     startupFailures: SubscriptionRef.get(failures).pipe(Effect.map(visibleStartupFailures)),
     pendingStartupSignIns: Effect.fn("McpProviderSessions.pendingStartupSignIns")(
@@ -373,11 +403,19 @@ const make = Effect.gen(function* () {
           entry.threadId === threadId &&
           entry.failure.instanceId === instanceId &&
           entry.failure.name === name;
-        if (status === null) return yield* clearFailures(matches);
-        const failure: StartupFailure = { instanceId, name, definedBy, projectId, ...status };
+        const server = { instanceId, name, definedBy, projectId } as const;
+        if (status === null) {
+          const row = rowKey(server);
+          return yield* clearFailures(
+            (entry) => matches(entry) || (entry.idle && rowKey(entry.failure) === row),
+          );
+        }
+        const failure: StartupFailure = { ...server, ...status };
         yield* SubscriptionRef.updateSome(failures, (current) => {
-          const previous = current.find(matches)?.failure;
+          const entry = current.find(matches);
+          const previous = entry?.failure;
           if (
+            entry?.idle === false &&
             previous?.definedBy === definedBy &&
             previous.projectId === projectId &&
             previous.canDisable === failure.canDisable &&
@@ -387,18 +425,21 @@ const make = Effect.gen(function* () {
             return Option.none();
           return Option.some([
             ...current.filter((entry) => !matches(entry)),
-            { threadId, failure },
+            { threadId, failure, idle: false },
           ]);
         });
       },
     ),
     clearStartupFailures: Effect.fn("McpProviderSessions.clearStartupFailures")(function (matches) {
-      return clearFailures(({ failure }) => matches(failure));
+      return clearFailures(({ failure, idle }) => matches(failure, idle));
     }),
     clearThreadStartupFailures: Effect.fn("McpProviderSessions.clearThreadStartupFailures")(
+      clearThreadFailures,
+    ),
+    idleThreadStartupFailures: Effect.fn("McpProviderSessions.idleThreadStartupFailures")(
       function* (threadId, credentialId) {
         if ((yield* Ref.get(store)).sessions.get(threadId)?.providerSessionId === credentialId) {
-          yield* clearThreadFailures(threadId);
+          yield* idleThreadFailures(threadId);
         }
       },
     ),
@@ -431,7 +472,7 @@ const make = Effect.gen(function* () {
         toolResultState: clearThreadToolResults(current.toolResultState, threadId),
         approvalRequests: withoutThread(current.approvalRequests, threadId),
       }));
-      yield* clearThreadFailures(threadId);
+      yield* idleThreadFailures(threadId);
     }),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(
       function (threadId, input, reference) {

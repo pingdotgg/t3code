@@ -575,9 +575,10 @@ const afterWaitingThreads = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 it.effect("one gateway sign-in reconnects other waiting threads only at the same address", () =>
   Effect.gen(function* () {
-    for (const { same, routed, sourceReconnectFails = false } of [
+    for (const { same, routed, sourceReconnectFails = false, idle = false } of [
       { same: true, routed: true },
       { same: true, routed: true, sourceReconnectFails: true },
+      { same: true, routed: true, idle: true },
       { same: false, routed: true },
       { same: true, routed: false },
     ]) {
@@ -592,11 +593,13 @@ it.effect("one gateway sign-in reconnects other waiting threads only at the same
               ? Effect.fail(
                   new ProviderMcpSignInError({ server, detail: "Source reconnect failed" }),
                 )
-              : Effect.void,
+              : // An unloaded thread never reports ready, so a pending reload can't hold its row.
+                Effect.succeed(idle ? ("pending" as const) : undefined),
         },
         ({ service, calls, sessions }) =>
           Effect.gen(function* () {
             yield* reportBoth(sessions);
+            if (idle) yield* Effect.forEach([threadId, otherThreadId], sessions.clear);
             yield* service.start(input);
             const result = yield* service
               .complete({ ...input, callbackUrl })

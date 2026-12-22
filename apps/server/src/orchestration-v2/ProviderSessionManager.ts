@@ -2807,7 +2807,7 @@ export const layerWithOptions = (
                     ? Effect.gen(function* () {
                         const credential = entry.mcpCredentialIdByThread.get(input.threadId);
                         if (credential !== undefined) {
-                          yield* mcpSessions.clearThreadStartupFailures(input.threadId, credential);
+                          yield* mcpSessions.idleThreadStartupFailures(input.threadId, credential);
                         }
                         yield* writeIdleDetachEvent({
                           runtime: entry.runtime,
@@ -4228,7 +4228,7 @@ export const layerWithOptions = (
               const credential = Option.getOrUndefined(result)?.mcpCredentialId;
               if (credential === undefined) return Effect.void;
               return mcpSessions
-                .clearThreadStartupFailures(input.threadId, credential)
+                .idleThreadStartupFailures(input.threadId, credential)
                 .pipe(
                   Effect.andThen(
                     Option.isSome(mcpGateway)
