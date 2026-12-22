@@ -17,6 +17,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.net.URI
+import java.util.zip.GZIPInputStream
 
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
@@ -46,11 +47,11 @@ class T3NativeControlsModule : Module() {
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
-    AsyncFunction("dpopKeyMatches") { privateKey: ByteArray, publicKey: ByteArray ->
-      T3DpopKeys.matches(privateKey, publicKey)
-    }
+    AsyncFunction("dpopKeyMatches", T3DpopKeys::matches)
 
     AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> T3DpopKeys.sign(key, input) }
+
+    AsyncFunction("decompressText", ::decompressText)
 
     AsyncFunction("openFile") { uri: String, mimeType: String, promise: Promise ->
       check(filePreviewPromise == null) { "A document viewer is already open." }
@@ -151,6 +152,9 @@ class T3NativeControlsModule : Module() {
       T3ApkUpdater.installApk(context, filePath)
     }.runOnQueue(Queues.MAIN)
   }
+
+  private fun decompressText(data: ByteArray): String =
+    GZIPInputStream(data.inputStream()).bufferedReader().use { it.readText() }
 
   // Clears a consumed cold-start navigation intent so an in-process JS reload
   // (such as an expo-updates background restart) or activity recreation cannot reopen the same thread.
