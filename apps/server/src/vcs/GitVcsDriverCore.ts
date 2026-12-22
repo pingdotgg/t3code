@@ -2845,6 +2845,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // Later `-c` wins, so the repository's own hooks still do not run.
         const hooks = path.join(privateObjects, "hooks");
         const hook = path.join(hooks, "reference-transaction");
+        // Each refs invalidation republishes status and resets idle poll backoff, so a fetch that
+        // moved nothing must not cause one.
+        const refsMoved = path.join(hooks, "refs-moved");
         // Git for Windows starts hooks with its own sh, which reads forward slashes.
         const quoted = (directory: string) =>
           `'${(hostPlatform === "win32" ? directory.replaceAll("\\", "/") : directory).replaceAll("'", "'\\''")}'`;
@@ -2856,7 +2859,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             [
               "#!/bin/sh",
               'test "$1" = prepared || exit 0',
+              "read -r _ || exit 0",
               "cat >/dev/null",
+              `: > ${quoted(refsMoved)} || exit 1`,
               `cd ${quoted(privateObjects)} || exit 1`,
               // A pack's index goes last: Git reads a pack as soon as it sees the index. A link or
               // copy, not a rename: Git for Windows may still hold the file open.
@@ -2915,7 +2920,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ),
             ),
             // A fetch may have moved some refs before returning an error.
-            Effect.ensuring(invalidateRefs),
+            Effect.onExit((exit) =>
+              Exit.isFailure(exit)
+                ? invalidateRefs
+                : fileSystem.exists(refsMoved).pipe(
+                    Effect.orElseSucceed(() => true),
+                    Effect.flatMap((moved) => (moved ? invalidateRefs : Effect.void)),
+                  ),
+            ),
           );
           return sshEnv;
         }

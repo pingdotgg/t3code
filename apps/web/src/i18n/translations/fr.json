@@ -12956,7 +12956,15 @@
   "9d82ebf35bfb4043": "Rien ne s’est encore passé ici.",
   "72676bb6ee0259c2": "État",
   "b41dac24853bef0c": "Participation",
-  "5bcb1854d06fdb27": [["hidden"], " masqués"],
+  "eeb78eea8e8a26a5": [
+    [
+      "hidden",
+      "plural",
+      {
+        "other": [["hidden"], " masqués"]
+      }
+    ]
+  ],
   "e339f34bb2e4ad66": "Tous",
   "2b234896c0ffea22": [
     [
@@ -13973,7 +13981,16 @@
       }
     ]
   ],
-  "ddadb39f4b251309": [["count"], "+ fichiers"],
+  "4b385e7de73cb88a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "+ fichiers"],
+        "other": [["count"], "+ fichiers"]
+      }
+    ]
+  ],
   "f192df1431dc553d": ["vus dans ", ["app"]],
   "b220feac2662ad6e": "vus",
   "5ed25b84783d8069": "Ces coches sont conservées ici, pas sur l’hôte",
