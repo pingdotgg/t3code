@@ -5,7 +5,9 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_SERVER_SETTINGS,
+  type EnvironmentId,
   type ScopedProjectRef,
+  type ServerConfig,
   type T3ProjectFile,
   type ThreadGroup,
   type ThreadId,
@@ -26,6 +28,7 @@ import {
   deriveLogicalProjectKeyFromSettings,
   getProjectOrderKey,
   resolveGroupDefaultProject,
+  selectGroupDefaultProject,
   selectProjectGroupingSettings,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -59,7 +62,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
-import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
+import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import {
+  isProviderInstancePickerReady,
+  providerInstanceEntriesFor,
+  resolveProjectDefaultProviderModelSelection,
+} from "../providerInstances";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
 export const LAST_USED_PROJECT_STORAGE_KEY = "t3code:last-used-project:v1";
@@ -91,6 +99,40 @@ function pickExplicitWorkspaceOptions(options: NewThreadWorkspaceOptions | undef
       ? { workspaceExplicit: true }
       : {}),
   };
+}
+
+function resolveCheckoutWithUsableProvider<T extends EnvironmentProject>(
+  project: T,
+  projects: ReadonlyArray<T>,
+  grouping: ProjectGroupingSettings,
+  configs: ReadonlyMap<EnvironmentId, ServerConfig>,
+): T {
+  if (project.isScratch) return project;
+  const connected = new Set(appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom));
+  const groupKey = deriveLogicalProjectKeyFromSettings(project, grouping);
+  const siblings = projects.filter(
+    (c) =>
+      c.archivedAt == null &&
+      !c.isScratch &&
+      (c.environmentId !== project.environmentId || c.id !== project.id) &&
+      (connected.size === 0 || connected.has(c.environmentId)) &&
+      deriveLogicalProjectKeyFromSettings(c, grouping) === groupKey,
+  );
+  if (siblings.length === 0) return project;
+  const usable = (c: T) => {
+    const cfg = configs.get(c.environmentId);
+    return cfg
+      ? providerInstanceEntriesFor(
+          resolveProvidersForCwd(cfg.providers ?? [], c.workspaceRoot),
+          cfg.settings ?? DEFAULT_SERVER_SETTINGS,
+          c.id,
+        ).some(isProviderInstancePickerReady)
+      : null;
+  };
+  const current = usable(project);
+  if (current === true || (current === null && connected.has(project.environmentId)))
+    return project;
+  return selectGroupDefaultProject(siblings.filter((c) => usable(c) === true)) ?? project;
 }
 
 export function useNewThreadHandler() {
@@ -126,6 +168,19 @@ export function createNewThreadHandler(router: AnyRouter) {
     const projectGroupingSettings = selectProjectGroupingSettings(getClientSettings());
     // Read at call time; status pushes replace the config map and would recreate every sidebar handler.
     const environmentServerConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
+    const requested = projects.find(
+      (c) => c.id === projectRef.projectId && c.environmentId === projectRef.environmentId,
+    );
+    const project =
+      requested && options?.branch === undefined && options?.worktreePath === undefined
+        ? resolveCheckoutWithUsableProvider(
+            requested,
+            projects,
+            projectGroupingSettings,
+            environmentServerConfigs,
+          )
+        : requested;
+    if (project) projectRef = scopeProjectRef(project.environmentId, project.id);
     const targetServerSettings =
       environmentServerConfigs.get(projectRef.environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
     const {
@@ -174,11 +229,6 @@ export function createNewThreadHandler(router: AnyRouter) {
       carrySourceShell?.interactionMode ??
       carrySourceDraft?.interactionMode ??
       null;
-    const project = projects.find(
-      (candidate) =>
-        candidate.id === projectRef.projectId &&
-        candidate.environmentId === projectRef.environmentId,
-    );
     const projectSettings = resolveProjectSettings(
       targetServerSettings,
       project?.id ?? null,
@@ -304,7 +354,9 @@ export function createNewThreadHandler(router: AnyRouter) {
       return (async () => {
         const isDraftAlreadyOpen =
           currentRouteTarget?.kind === "draft" &&
-          currentRouteTarget.draftId === emptyStoredDraftThread.draftId;
+          currentRouteTarget.draftId === emptyStoredDraftThread.draftId &&
+          emptyStoredDraftThread.environmentId === projectRef.environmentId &&
+          emptyStoredDraftThread.projectId === projectRef.projectId;
         const hasExplicitWorkspaceOption =
           hasBranchOption || hasWorktreePathOption || hasEnvModeOption || hasStartFromOriginOption;
         let workspaceContext: NewThreadWorkspaceOptions | null = null;
