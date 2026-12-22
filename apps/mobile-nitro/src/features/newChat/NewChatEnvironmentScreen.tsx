@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { matchEnvironmentProject } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  isPickableProjectMember,
+  matchEnvironmentProject,
+} from "@t3tools/client-runtime/state/project-grouping";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -27,6 +31,7 @@ import {
 } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -203,14 +208,26 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
     setSwitchingToEnvironmentId(null);
 
     let triagePrompt: string | null = null;
-    let scratchProjectId: ProjectId | null = null;
-    if (isScratchDraft || triageDraft) {
+    // A cached scratch project lets the chat be written and queued while the machine is offline.
+    const scratchRoot = appAtomRegistry.get(
+      serverEnvironment.configValueAtom(chosen),
+    )?.scratchWorkspaceRoot;
+    let scratchProjectId: ProjectId | null = isScratchDraft
+      ? (allProjects.find(
+          (entry) =>
+            entry.environmentId === chosen &&
+            isPickableProjectMember(entry) &&
+            isScratchProject(entry, scratchRoot),
+        )?.id ?? null)
+      : null;
+    const opensScratch = isScratchDraft && scratchProjectId === null;
+    if (opensScratch || triageDraft) {
       const request = new AbortController();
       pendingSwitchRef.current = request;
       setSwitchingToEnvironmentId(chosen);
       const triage = triageDraft ? await prepareTriage(chosen, request.signal) : null;
       const scratch =
-        isScratchDraft && triage?._tag !== "Failure"
+        opensScratch && triage?._tag !== "Failure"
           ? await runAtomCommand(
               appAtomRegistry,
               projectEnvironment.openScratch,

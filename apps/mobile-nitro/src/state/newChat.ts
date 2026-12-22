@@ -1,6 +1,5 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
-import { reconcileMovedDraftSettings } from "@t3tools/client-runtime/draft-settings";
+import { resolveDraftSettings } from "@t3tools/client-runtime/draft-settings";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   CommandId,
@@ -11,7 +10,6 @@ import {
   type ModelSelection,
   type OrchestrationMessageContext,
   ProjectId,
-  type RuntimeMode,
   type ScopedThreadRef,
   type ServerConfig,
   ThreadId,
@@ -60,7 +58,12 @@ import {
   startThreadOutbox,
   threadPendingMessageAtom,
 } from "./threadOutbox.ts";
-import { composerSettingsAtom, environmentProjects, environmentThreadShells } from "./threads.ts";
+import {
+  type ComposerSettings,
+  composerSettingsAtom,
+  environmentProjects,
+  environmentThreadShells,
+} from "./threads.ts";
 
 /**
  * The new-thread draft, like apps/mobile's new-task flow: where it runs and on which branch. The
@@ -421,30 +424,11 @@ export function updateNewChat(
         const { text } = readComposerDraft(toKey);
         setComposerDraftText(toKey, replaceTriagePlaybookLink(text, options.triagePrompt));
       }
+      // Picks move as made; resolveNewChatSettings decides what each machine can use of them.
       const fromSettings = appAtomRegistry.get(composerSettingsAtom(fromRef));
       if (Object.keys(fromSettings).length > 0) {
-        const nextConfig = appAtomRegistry.get(
-          serverEnvironment.configValueAtom(nextEnvironmentId),
-        );
-        const nextProject =
-          next.projectId === null
-            ? null
-            : appAtomRegistry.get(
-                environmentProjects.projectAtom({
-                  environmentId: nextEnvironmentId,
-                  projectId: next.projectId,
-                }),
-              );
         appAtomRegistry.set(composerSettingsAtom(fromRef), {});
-        appAtomRegistry.set(
-          composerSettingsAtom(toRef),
-          reconcileMovedDraftSettings({
-            settings: fromSettings,
-            config: nextConfig,
-            projectId: next.projectId,
-            fallbackModelSelection: defaultNewThreadModel(nextConfig, nextProject),
-          }),
-        );
+        appAtomRegistry.set(composerSettingsAtom(toRef), fromSettings);
       }
     }
 
@@ -508,11 +492,22 @@ export function defaultNewThreadModel(
   }).selection;
 }
 
-export function defaultNewThreadRuntimeMode(
+/** What a new chat in `project` shows and sends: the composer's picks where they can run, else defaults. */
+export function resolveNewChatSettings(
   config: ServerConfig | null,
   project: EnvironmentProject | null,
-): RuntimeMode {
-  return projectSettingsOf(config, project).defaultRuntimeMode;
+  settings: ComposerSettings,
+) {
+  const { modelSelection, runtimeMode } = resolveDraftSettings({
+    settings,
+    config,
+    projectId: project?.id ?? null,
+    fallbackModelSelection: defaultNewThreadModel(config, project),
+  });
+  return {
+    modelSelection,
+    runtimeMode: runtimeMode ?? projectSettingsOf(config, project).defaultRuntimeMode,
+  };
 }
 
 export function defaultWorkspaceMode(
@@ -557,15 +552,10 @@ export async function startNewChat(input: {
   const settings = appAtomRegistry.get(
     composerSettingsAtom({ environmentId, threadId: draft.threadId }),
   );
-  const modelSelection = settings.modelSelection ?? defaultNewThreadModel(config, project);
+  const { modelSelection, runtimeMode } = resolveNewChatSettings(config, project, settings);
   if (modelSelection === null) {
     return { failure: mNow(msg("No model is available on this environment.")) };
   }
-  const runtimeMode =
-    settings.runtimeMode !== undefined &&
-    managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined
-      ? settings.runtimeMode
-      : defaultNewThreadRuntimeMode(config, project);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))

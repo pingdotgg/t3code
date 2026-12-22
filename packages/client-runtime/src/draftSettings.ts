@@ -12,12 +12,12 @@ import {
 
 import { managedRuntimeModeDenial } from "./contractLabels.ts";
 
-export interface MovedDraftSettings {
+interface DraftSettings {
   readonly modelSelection?: ModelSelection;
   readonly runtimeMode?: RuntimeMode;
 }
 
-export type DraftSettingsConfig = Pick<ServerConfig, "settings" | "providers"> & {
+type DraftSettingsConfig = Pick<ServerConfig, "settings" | "providers"> & {
   readonly managedPolicy?: ManagedPolicySummary | undefined;
 };
 
@@ -42,7 +42,6 @@ function isProviderRunnableForDraft(
   const enabled = resolveReportedProviderEnabled(config.settings, projectId, provider);
   if (!enabled) return false;
   if (!provider.installed || provider.auth.status === "unauthenticated") return false;
-  if (provider.driver === "antigravity" && provider.availability === "unavailable") return false;
   return true;
 }
 
@@ -58,50 +57,42 @@ function isDraftModelSelectionUsable(
   const provider = config.providers.find(
     (candidate) => candidate.instanceId === selection.instanceId,
   );
+  // An unavailable Antigravity pick stays and blocks the send, so sign-out never switches the model.
+  if (provider?.driver === "antigravity") return true;
   if (!provider || !isProviderRunnableForDraft(config, provider, projectId)) return false;
   return findProviderModel(provider, selection.model) !== undefined;
 }
 
-function isRuntimeModeSupportedForProvider(
-  provider: ServerProvider | undefined,
-  runtimeMode: RuntimeMode,
-): boolean {
-  if (!provider) return false;
-  return (
-    provider.supportedRuntimeModes === undefined ||
-    provider.supportedRuntimeModes.includes(runtimeMode)
-  );
-}
-
 /**
- * Keeps only the moved draft settings valid for the destination environment's loaded config and
- * effective provider (the retained model's provider, or `fallbackModelSelection`'s provider when
- * the model pick is dropped). Drops both picks when `config` is not loaded yet.
+ * The model and runtime mode an unsent draft uses on `config`'s machine. The stored picks stay as the
+ * user made them, so one that cannot run here applies again on a machine where it can.
  */
-export function reconcileMovedDraftSettings(input: {
-  readonly settings: MovedDraftSettings;
+export function resolveDraftSettings(input: {
+  readonly settings: DraftSettings;
   readonly config: DraftSettingsConfig | null;
   readonly projectId: ProjectId | null;
   readonly fallbackModelSelection: ModelSelection | null;
-}): MovedDraftSettings {
+}): { readonly modelSelection: ModelSelection | null; readonly runtimeMode?: RuntimeMode } {
   const { settings, config, projectId, fallbackModelSelection } = input;
-  if (config === null) return {};
-  const { modelSelection, runtimeMode } = settings;
-  const keepModel =
-    modelSelection !== undefined && isDraftModelSelectionUsable(config, modelSelection, projectId);
-  const effectiveSelection = keepModel ? modelSelection : fallbackModelSelection;
-  const effectiveProvider =
-    effectiveSelection === null
-      ? undefined
-      : config.providers.find(
-          (candidate) => candidate.instanceId === effectiveSelection.instanceId,
-        );
-  const keepRuntimeMode =
-    runtimeMode !== undefined &&
-    managedRuntimeModeDenial(config.managedPolicy, runtimeMode) === undefined &&
-    isRuntimeModeSupportedForProvider(effectiveProvider, runtimeMode);
+  const { modelSelection: pick, runtimeMode } = settings;
+  if (config === null) return { ...settings, modelSelection: pick ?? fallbackModelSelection };
+  const modelSelection =
+    pick !== undefined && isDraftModelSelectionUsable(config, pick, projectId)
+      ? pick
+      : fallbackModelSelection;
+  if (
+    runtimeMode === undefined ||
+    managedRuntimeModeDenial(config.managedPolicy, runtimeMode) !== undefined
+  ) {
+    return { modelSelection };
+  }
+  const supported = config.providers.find(
+    (candidate) => candidate.instanceId === modelSelection?.instanceId,
+  )?.supportedRuntimeModes;
+  // The server runs a mode the provider lacks as approval-required, never as something wider.
   return {
-    ...(keepModel ? { modelSelection } : {}),
-    ...(keepRuntimeMode ? { runtimeMode } : {}),
+    modelSelection,
+    runtimeMode:
+      !supported?.length || supported.includes(runtimeMode) ? runtimeMode : "approval-required",
   };
 }

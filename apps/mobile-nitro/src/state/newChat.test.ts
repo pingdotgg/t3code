@@ -168,11 +168,17 @@ beforeEach(() => {
   });
 });
 
-const send = (overrides: { readonly isGitRepo?: boolean } = {}) => {
+const settingsOn = (environment: string) =>
+  composerSettingsAtom({
+    environmentId: EnvironmentId.make(environment),
+    threadId: ThreadId.make("unsent"),
+  });
+
+const send = (overrides: { readonly isGitRepo?: boolean; readonly threadId?: ThreadId } = {}) => {
   const draft = appAtomRegistry.get(newChatDraftAtom);
   if (draft === null) throw new Error("no draft");
   return startNewChat({
-    draft: { ...draft, threadId: ThreadId.make("thread") },
+    draft: { ...draft, threadId: overrides.threadId ?? ThreadId.make("thread") },
     text: "hello",
     attachments: [],
     currentBranch: "main",
@@ -285,33 +291,26 @@ it("reopens only the unsent draft and moves its content when switching environme
   expect(
     readPendingReviewComments({ environmentId: other, threadId: ThreadId.make("unsent") }),
   ).toMatchObject([{ record: chip }]);
-  // Destination has no `claude/haiku` provider, so the model pick drops while supported runtimeMode stays.
-  expect(appAtomRegistry.get(unsentSettings)).toEqual({});
-  expect(
-    appAtomRegistry.get(
-      composerSettingsAtom({ environmentId: other, threadId: ThreadId.make("unsent") }),
-    ),
-  ).toEqual({ runtimeMode: "approval-required" });
-
-  // An unsupported runtimeMode on the destination provider (or an unloaded config) is dropped.
-  appAtomRegistry.set(
-    composerSettingsAtom({ environmentId: other, threadId: ThreadId.make("unsent") }),
-    { runtimeMode: "full-access" },
+  // The other machine has no Claude and no full access: it sends what it can run and keeps the picks.
+  const picks = {
+    modelSelection: { instanceId: ProviderInstanceId.make("claude"), model: "haiku" },
+    runtimeMode: "full-access",
+  } as const;
+  expect(appAtomRegistry.get(settingsOn("other"))).toMatchObject({
+    modelSelection: picks.modelSelection,
+  });
+  appAtomRegistry.set(settingsOn("other"), picks);
+  updateNewChat({ projectId: ProjectId.make("project") });
+  await send({ threadId: ThreadId.make("unsent") });
+  expect(enqueueNewChat).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      modelSelection: expect.objectContaining({ instanceId: "codex", model: "gpt-5" }),
+      runtimeMode: "approval-required",
+    }),
   );
-  const restricted = EnvironmentId.make("restricted");
-  configByEnv.set("restricted", configByEnv.get("other")!);
-  updateNewChat({ environmentId: restricted, projectId: null });
-  expect(
-    appAtomRegistry.get(
-      composerSettingsAtom({ environmentId: restricted, threadId: ThreadId.make("unsent") }),
-    ),
-  ).toEqual({});
-
-  appAtomRegistry.set(
-    composerSettingsAtom({ environmentId: restricted, threadId: ThreadId.make("unsent") }),
-    { runtimeMode: "approval-required" },
-  );
-  updateNewChat({ environmentId: other, projectId: null });
+  updateNewChat({ environmentId: EnvironmentId.make("third") });
+  expect(appAtomRegistry.get(settingsOn("third"))).toEqual(picks);
+  updateNewChat({ environmentId: other });
 
   selectNewChatProject(other, ProjectId.make("next"));
   expect(pending()).toMatchObject([
@@ -322,16 +321,7 @@ it("reopens only the unsent draft and moves its content when switching environme
     },
   ]);
 
-  // Unloaded destination config drops runtimeMode as well.
-  const unloaded = EnvironmentId.make("unloaded");
-  updateNewChat({ environmentId: unloaded, projectId: null });
-  expect(
-    appAtomRegistry.get(
-      composerSettingsAtom({ environmentId: unloaded, threadId: ThreadId.make("unsent") }),
-    ),
-  ).toEqual({});
-
-  drafts.forgetNewChatTarget("unloaded:unsent");
+  drafts.forgetNewChatTarget("other:unsent");
   expect(pending()).toEqual([]);
 });
 

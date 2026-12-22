@@ -52,8 +52,8 @@ import { useViewControllerSize } from "../../navigation/createSheetStackNavigato
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   defaultNewThreadModel,
-  defaultNewThreadRuntimeMode,
   newChatDraftAtom,
+  resolveNewChatSettings,
 } from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
@@ -131,14 +131,15 @@ export function useThreadPicks(ref: ThreadRef | null) {
       ? environmentProjects.projectAtom({ environmentId: ref.environmentId, projectId })
       : NO_PROJECT,
   );
-  const selection: ModelSelection | null =
-    settings.modelSelection ??
-    (shell
-      ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
-          defaultNewThreadModel(config, project),
-        )
-      : null) ??
-    (draftProjectId ? defaultNewThreadModel(config, project) : null);
+  const newChat = draftProjectId ? resolveNewChatSettings(config, project, settings) : null;
+  const selection: ModelSelection | null = newChat
+    ? newChat.modelSelection
+    : (settings.modelSelection ??
+      (shell
+        ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
+            defaultNewThreadModel(config, project),
+          )
+        : null));
   const options = buildModelOptions(config, selection, projectId);
   const current = findModelOption(config, options, selection);
   return {
@@ -148,9 +149,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
     selection,
     current,
     runtimeMode:
-      settings.runtimeMode ??
-      shell?.runtimeMode ??
-      (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : "full-access"),
+      newChat?.runtimeMode ?? settings.runtimeMode ?? shell?.runtimeMode ?? "full-access",
   };
 }
 const NO_SHELL = Atom.make(null);
