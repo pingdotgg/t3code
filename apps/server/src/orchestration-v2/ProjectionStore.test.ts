@@ -1872,6 +1872,13 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       latest.providerTurns.map((turn) => turn.ordinal),
       [15],
     );
+    const running = yield* store
+      .getThreadRecords(threadId, ["providerTurns"], { runningProviderTurnsOnly: true })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      running.providerTurns.map((turn) => turn.ordinal),
+      [2, 15],
+    );
     const start = yield* store.getTurnStartContext(threadId, runId(15)).pipe(tracePlanning);
     assert.deepEqual(
       start.runs.map((run) => run.ordinal),
