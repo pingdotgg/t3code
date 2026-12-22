@@ -8,7 +8,10 @@ import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contract
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
 import { make, MAX_DIFF_SPAWNS } from "./AzureDevOpsPullRequestProvider.ts";
 import { MAX_DIFF_SLICE_BYTES } from "./azureDevOpsDiff.ts";
-import type { AzureDevOpsChangeEntry } from "./azureDevOpsPullRequestJson.ts";
+import {
+  ALL_AZURE_DEVOPS_MERGE_STRATEGIES,
+  type AzureDevOpsChangeEntry,
+} from "./azureDevOpsPullRequestJson.ts";
 
 const ITERATION = { id: 3, headCommit: "head", mergeBaseCommit: "base" };
 
@@ -140,7 +143,8 @@ describe("getChangeRequest", () => {
               readItemContent: () =>
                 Effect.succeed({ contents: side("new", 2, 4), isBinary: false }),
               ...NO_BLOBS,
-              listPolicyChecks: () => Effect.succeed([]),
+              listPolicyChecks: () =>
+                Effect.succeed({ checks: [], mergeStrategies: ALL_AZURE_DEVOPS_MERGE_STRATEGIES }),
               listLabels: () => Effect.succeed([]),
               listThreads: () => Effect.succeed([]),
             }),
@@ -191,7 +195,7 @@ describe("getChangeRequest", () => {
             listPolicyChecks: () =>
               Deferred.succeed(checksStarted, undefined).pipe(
                 Effect.andThen(Deferred.await(release)),
-                Effect.as([check]),
+                Effect.as({ checks: [check], mergeStrategies: ALL_AZURE_DEVOPS_MERGE_STRATEGIES }),
               ),
             listLabels: () =>
               Deferred.succeed(labelsStarted, undefined).pipe(
@@ -274,7 +278,12 @@ describe("policy checks", () => {
     "summarizes $statuses as $expected",
     ({ statuses, expected }) =>
       Effect.gen(function* () {
-        const provider = yield* provide(() => Effect.succeed(statuses.map(check)));
+        const provider = yield* provide(() =>
+          Effect.succeed({
+            checks: statuses.map(check),
+            mergeStrategies: ALL_AZURE_DEVOPS_MERGE_STRATEGIES,
+          }),
+        );
         const summary = yield* provider.getChangeRequestSummary!(REPOSITORY);
         expect(summary.checksState).toBe(expected);
       }),

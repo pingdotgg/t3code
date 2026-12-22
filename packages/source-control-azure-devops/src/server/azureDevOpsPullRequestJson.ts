@@ -46,6 +46,9 @@ const RawPullRequestSchema = Schema.Struct({
     ),
   ),
   mergeStatus: Schema.optional(Schema.NullOr(Schema.String)),
+  lastMergeSourceCommit: Schema.optional(
+    Schema.NullOr(Schema.Struct({ commitId: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
   createdBy: Schema.optional(Schema.NullOr(RawIdentitySchema)),
   reviewers: Schema.optional(Schema.NullOr(Schema.Array(RawIdentitySchema))),
   /** `az repos pr list` fills this; `az repos pr show` returns null. */
@@ -108,6 +111,11 @@ const RawViewerSchema = Schema.Struct({
     Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
   ),
 });
+const RawConnectionDataSchema = Schema.Struct({
+  authenticatedUser: Schema.optional(
+    Schema.NullOr(Schema.Struct({ id: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
+});
 
 const RawPolicyEvaluationSchema = Schema.Struct({
   status: Schema.String,
@@ -136,6 +144,11 @@ const RawPolicyEvaluationSchema = Schema.Struct({
           defaultDisplayName: Schema.optional(Schema.NullOr(Schema.String)),
           statusName: Schema.optional(Schema.NullOr(Schema.String)),
           manualQueueOnly: Schema.optional(Schema.NullOr(Schema.Boolean)),
+          allowNoFastForward: Schema.optional(Schema.NullOr(Schema.Boolean)),
+          allowSquash: Schema.optional(Schema.NullOr(Schema.Boolean)),
+          allowRebase: Schema.optional(Schema.NullOr(Schema.Boolean)),
+          allowRebaseMerge: Schema.optional(Schema.NullOr(Schema.Boolean)),
+          useSquashMerge: Schema.optional(Schema.NullOr(Schema.Boolean)),
         }),
       ),
     ),
@@ -165,6 +178,7 @@ export interface AzureDevOpsPullRequest {
   readonly reviewers: ReadonlyArray<PullRequestActor>;
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly location: AzureDevOpsRepositoryLocation | null;
+  readonly lastMergeSourceCommit?: string;
   readonly autoMergeEnabled: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
 }
@@ -236,6 +250,7 @@ function toAutoMergeMethod(
 
 function toPullRequest(raw: typeof RawPullRequestSchema.Type): AzureDevOpsPullRequest | null {
   const autoMergeMethod = toAutoMergeMethod(raw);
+  const lastMergeSourceCommit = trimmed(raw.lastMergeSourceCommit?.commitId);
   const reviewers = (raw.reviewers ?? []).flatMap((reviewer) => {
     const actor = toActor(reviewer);
     return actor === null ? [] : [actor];
@@ -272,6 +287,7 @@ function toPullRequest(raw: typeof RawPullRequestSchema.Type): AzureDevOpsPullRe
     reviewers,
     labels: toLabels(raw.labels),
     location: toLocation(raw),
+    ...(lastMergeSourceCommit === null ? {} : { lastMergeSourceCommit }),
     autoMergeEnabled: (raw.autoCompleteSetBy ?? null) !== null,
     ...(autoMergeMethod === undefined ? {} : { autoMergeMethod }),
   };
@@ -283,6 +299,7 @@ const decodePullRequest = decodeJsonResult(RawPullRequestSchema);
 const decodeThreadPage = decodeJsonResult(RawThreadPageSchema);
 const decodeThreadEntry = Schema.decodeUnknownExit(RawThreadSchema);
 const decodeViewer = decodeJsonResult(RawViewerSchema);
+const decodeConnectionData = decodeJsonResult(RawConnectionDataSchema);
 const decodeLabelPage = decodeJsonResult(Schema.Struct({ value: Schema.Array(Schema.Unknown) }));
 const decodeLabelEntry = Schema.decodeUnknownExit(RawLabelSchema);
 const decodePolicyEvaluations = decodeJsonResult(Schema.Array(RawPolicyEvaluationSchema));
@@ -331,6 +348,15 @@ export function decodeViewerJson(raw: string): Result.Result<string | null, Deco
   const decoded = decodeViewer(raw);
   return Result.isSuccess(decoded)
     ? Result.succeed(trimmed(decoded.success.user?.name))
+    : Result.fail(decoded.failure);
+}
+
+export function decodeAuthenticatedUserIdJson(
+  raw: string,
+): Result.Result<string | null, DecodeFailure> {
+  const decoded = decodeConnectionData(raw);
+  return Result.isSuccess(decoded)
+    ? Result.succeed(trimmed(decoded.success.authenticatedUser?.id))
     : Result.fail(decoded.failure);
 }
 
@@ -394,6 +420,64 @@ type RawPolicyEvaluation = typeof RawPolicyEvaluationSchema.Type;
 
 const BUILD_POLICY_TYPE = "0609b952-1397-4640-95ec-e00a01b2c241";
 const STATUS_POLICY_TYPE = "cbdc66da-9728-4af8-aada-9a5a32e4a226";
+const MERGE_STRATEGY_POLICY_TYPE = "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab";
+
+export type AzureDevOpsMergeStrategy = "noFastForward" | "squash" | "rebase" | "rebaseMerge";
+export type AzureDevOpsAllowedMergeStrategies = Readonly<Record<AzureDevOpsMergeStrategy, boolean>>;
+
+export const ALL_AZURE_DEVOPS_MERGE_STRATEGIES: AzureDevOpsAllowedMergeStrategies = {
+  noFastForward: true,
+  squash: true,
+  rebase: true,
+  rebaseMerge: true,
+};
+
+export const intersectMergeStrategies = (
+  a: AzureDevOpsAllowedMergeStrategies,
+  b: AzureDevOpsAllowedMergeStrategies,
+): AzureDevOpsAllowedMergeStrategies => ({
+  noFastForward: a.noFastForward && b.noFastForward,
+  squash: a.squash && b.squash,
+  rebase: a.rebase && b.rebase,
+  rebaseMerge: a.rebaseMerge && b.rebaseMerge,
+});
+
+function mergeStrategiesFromEvaluation(
+  raw: RawPolicyEvaluation,
+): AzureDevOpsAllowedMergeStrategies | null {
+  const { configuration } = raw;
+  if (
+    configuration.type.id.toLowerCase() !== MERGE_STRATEGY_POLICY_TYPE ||
+    configuration.isEnabled === false ||
+    configuration.isDeleted === true ||
+    configuration.isBlocking !== true ||
+    raw.status.trim().toLowerCase() === "notapplicable"
+  ) {
+    return null;
+  }
+  const s = configuration.settings;
+  if (
+    typeof s?.allowNoFastForward === "boolean" ||
+    typeof s?.allowSquash === "boolean" ||
+    typeof s?.allowRebase === "boolean" ||
+    typeof s?.allowRebaseMerge === "boolean"
+  ) {
+    return {
+      noFastForward: s.allowNoFastForward === true,
+      squash: s.allowSquash === true,
+      rebase: s.allowRebase === true,
+      rebaseMerge: s.allowRebaseMerge === true,
+    };
+  }
+  return typeof s?.useSquashMerge === "boolean"
+    ? {
+        noFastForward: !s.useSquashMerge,
+        squash: s.useSquashMerge,
+        rebase: false,
+        rebaseMerge: false,
+      }
+    : null;
+}
 // Other policy types wait on people or restrict pushes, so they would read as checks that never end.
 const CHECK_POLICY_TYPES = new Set([BUILD_POLICY_TYPE, STATUS_POLICY_TYPE]);
 
@@ -465,6 +549,7 @@ function toPolicyCheck(raw: RawPolicyEvaluation, isDraft: boolean): PullRequestC
 
 export interface AzureDevOpsPolicyCheckPage {
   readonly checks: ReadonlyArray<PullRequestCheck>;
+  readonly mergeStrategies?: AzureDevOpsAllowedMergeStrategies;
   /** Evaluations of every policy type, so filtered rows cannot hide a next page. */
   readonly rawCount: number;
 }
@@ -476,11 +561,22 @@ export function decodePolicyChecksJson(
 ): Result.Result<AzureDevOpsPolicyCheckPage, DecodeFailure> {
   const decoded = decodePolicyEvaluations(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+  let mergeStrategies: AzureDevOpsAllowedMergeStrategies | undefined;
+  const checks: PullRequestCheck[] = [];
+  for (const evaluation of decoded.success) {
+    const check = toPolicyCheck(evaluation, input.isDraft);
+    if (check !== null) checks.push(check);
+    const allowed = mergeStrategiesFromEvaluation(evaluation);
+    if (allowed !== null) {
+      mergeStrategies =
+        mergeStrategies === undefined
+          ? allowed
+          : intersectMergeStrategies(mergeStrategies, allowed);
+    }
+  }
   return Result.succeed({
-    checks: decoded.success.flatMap((evaluation) => {
-      const check = toPolicyCheck(evaluation, input.isDraft);
-      return check === null ? [] : [check];
-    }),
+    checks,
+    ...(mergeStrategies === undefined ? {} : { mergeStrategies }),
     rawCount: decoded.success.length,
   });
 }

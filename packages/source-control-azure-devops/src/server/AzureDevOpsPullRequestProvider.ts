@@ -29,12 +29,13 @@ import {
   type ProviderDiffSlice,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
-import type {
-  AzureDevOpsChangeEntry,
-  AzureDevOpsItemContent,
-  AzureDevOpsIteration,
-  AzureDevOpsPullRequest,
-  AzureDevOpsRepositoryLocation,
+import {
+  ALL_AZURE_DEVOPS_MERGE_STRATEGIES,
+  type AzureDevOpsChangeEntry,
+  type AzureDevOpsItemContent,
+  type AzureDevOpsIteration,
+  type AzureDevOpsPullRequest,
+  type AzureDevOpsRepositoryLocation,
 } from "./azureDevOpsPullRequestJson.ts";
 import { definition } from "../shared/definition.ts";
 
@@ -97,8 +98,7 @@ const CAPABILITIES: PullRequestCapabilities = {
   diff: true,
   comment: false,
   actions: [...definition.changeRequestActions],
-  // Azure has no rebase strategy.
-  mergeMethods: ["merge", "squash"],
+  mergeMethods: ["merge", "squash", "rebase"],
   // `az repos pr list` has no text filter.
   search: false,
   reactions: false,
@@ -428,7 +428,7 @@ export const make = Effect.gen(function* () {
     getChangeRequestChecks: Effect.fn("AzureDevOpsPullRequestProvider.getChangeRequestChecks")(
       function* (input) {
         const pullRequest = yield* readPullRequest(input);
-        const checks = yield* readChecks(input, pullRequest);
+        const { checks } = yield* readChecks(input, pullRequest);
         return { state: pullRequest.state, checks };
       },
       Effect.mapError(fail("getChangeRequestChecks")),
@@ -439,7 +439,7 @@ export const make = Effect.gen(function* () {
         const pullRequest = yield* readPullRequest(input);
         // Undefined keeps the last known state; null would claim no checks exist.
         const checksState = yield* readChecks(input, pullRequest).pipe(
-          Effect.map((checks) => rollupCheckStatuses(checks.map((check) => check.status))),
+          Effect.map(({ checks }) => rollupCheckStatuses(checks.map((check) => check.status))),
           Effect.orElseSucceed(() => undefined),
         );
         return {
@@ -479,10 +479,15 @@ export const make = Effect.gen(function* () {
             : cli
                 .listLabels({ cwd: input.cwd, location, number: input.number })
                 .pipe(Effect.orElseSucceed(() => pullRequest.labels));
-        const [{ headSha, changedFiles }, checks, labels] = yield* Effect.all(
+        const [{ headSha, changedFiles }, policies, labels] = yield* Effect.all(
           [
             readIterationsAndChanges,
-            readChecks(input, pullRequest).pipe(Effect.orElseSucceed(() => [])),
+            readChecks(input, pullRequest).pipe(
+              Effect.orElseSucceed(() => ({
+                checks: [],
+                mergeStrategies: ALL_AZURE_DEVOPS_MERGE_STRATEGIES,
+              })),
+            ),
             readLabels,
           ],
           { concurrency: 3 },
@@ -496,8 +501,12 @@ export const make = Effect.gen(function* () {
           mergedAt: pullRequest.state === "merged" ? pullRequest.closedAt : null,
           closedAt: pullRequest.state === "closed" ? pullRequest.closedAt : null,
           reviewers: pullRequest.reviewers,
-          checks,
-          mergeCapabilities: { merge: true, squash: true, rebase: false },
+          checks: policies.checks,
+          mergeCapabilities: {
+            merge: policies.mergeStrategies.noFastForward,
+            squash: policies.mergeStrategies.squash,
+            rebase: policies.mergeStrategies.rebase || policies.mergeStrategies.rebaseMerge,
+          },
           viewerPermissions: AZURE_DEVOPS_VIEWER_PERMISSIONS,
           autoMergeEnabled: pullRequest.autoMergeEnabled,
           ...(pullRequest.autoMergeMethod === undefined
@@ -725,26 +734,50 @@ export const make = Effect.gen(function* () {
     ),
 
     runAction: (input) =>
-      cli
-        .runPullRequestAction({
-          cwd: input.cwd,
-          number: input.number,
-          action: input.action,
-          ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
-        })
-        .pipe(
-          Effect.mapError(fail("runAction")),
-          Effect.map(
-            (pullRequest) =>
-              pullRequest && {
-                ...toSummary(pullRequest),
-                autoMergeEnabled: pullRequest.autoMergeEnabled,
-                ...(pullRequest.autoMergeMethod === undefined
-                  ? {}
-                  : { autoMergeMethod: pullRequest.autoMergeMethod }),
-              },
-          ),
+      ((input.action === "merge" || input.action === "enable-auto-merge") &&
+      (input.mergeMethod === "rebase" || input.mergeMethod === undefined)
+        ? cli.listPolicyChecks({ cwd: input.cwd, number: input.number, isDraft: false }).pipe(
+            Effect.map((policies) => {
+              const s = policies.mergeStrategies;
+              const rebase =
+                s.rebase || !s.rebaseMerge ? ("rebase" as const) : ("rebaseMerge" as const);
+              if (input.mergeMethod === "rebase")
+                return { mergeMethod: "rebase" as const, mergeStrategy: rebase };
+              if (s.noFastForward) return {};
+              if (s.squash) return { mergeMethod: "squash" as const };
+              return s.rebase || s.rebaseMerge
+                ? { mergeMethod: "rebase" as const, mergeStrategy: rebase }
+                : {};
+            }),
+            Effect.orElseSucceed(() =>
+              input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod },
+            ),
+          )
+        : Effect.succeed(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod })
+      ).pipe(
+        Effect.flatMap((merge) =>
+          cli.runPullRequestAction({
+            cwd: input.cwd,
+            number: input.number,
+            action: input.action,
+            ...merge,
+            ...(input.expectedHeadSha === undefined
+              ? {}
+              : { expectedHeadSha: input.expectedHeadSha }),
+          }),
         ),
+        Effect.mapError(fail("runAction")),
+        Effect.map(
+          (pullRequest) =>
+            pullRequest && {
+              ...toSummary(pullRequest),
+              autoMergeEnabled: pullRequest.autoMergeEnabled,
+              ...(pullRequest.autoMergeMethod === undefined
+                ? {}
+                : { autoMergeMethod: pullRequest.autoMergeMethod }),
+            },
+        ),
+      ),
 
     updateChangeRequest: (input) =>
       cli

@@ -19,6 +19,8 @@ import { sortChecks } from "@t3tools/source-control-core/server/pullRequestCheck
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import { blobContent, readBlobZip } from "./azureDevOpsBlobZip.ts";
 import {
+  ALL_AZURE_DEVOPS_MERGE_STRATEGIES,
+  decodeAuthenticatedUserIdJson,
   decodeItemContentJson,
   decodeIterationChangesJson,
   decodeIterationsJson,
@@ -28,6 +30,8 @@ import {
   decodePullRequestListJson,
   decodeThreadsJson,
   decodeViewerJson,
+  intersectMergeStrategies,
+  type AzureDevOpsAllowedMergeStrategies,
   type AzureDevOpsChangeEntry,
   type AzureDevOpsItemContent,
   type AzureDevOpsIteration,
@@ -111,6 +115,8 @@ export type AzureDevOpsPullRequestCliError =
   | AzureDevOpsViewerUnavailableError;
 
 const REST_API_VERSION = "7.1";
+const LOCATION_API_VERSION = "7.1-preview.1";
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const PULL_REQUEST_LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 /** A 2,000-file page exceeds the default 1 MiB output budget. */
 const CHANGE_ENTRIES_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
@@ -180,7 +186,13 @@ export class AzureDevOpsPullRequestCli extends Context.Service<
       readonly number: number;
       /** Azure holds builds back on a draft, which reads the same as a build about to start. */
       readonly isDraft: boolean;
-    }) => Effect.Effect<ReadonlyArray<PullRequestCheck>, AzureDevOpsPullRequestCliError>;
+    }) => Effect.Effect<
+      {
+        readonly checks: ReadonlyArray<PullRequestCheck>;
+        readonly mergeStrategies: AzureDevOpsAllowedMergeStrategies;
+      },
+      AzureDevOpsPullRequestCliError
+    >;
 
     readonly listThreads: (input: {
       readonly cwd: string;
@@ -234,6 +246,8 @@ export class AzureDevOpsPullRequestCli extends Context.Service<
       readonly number: number;
       readonly action: PullRequestAction;
       readonly mergeMethod?: PullRequestMergeMethod;
+      readonly mergeStrategy?: "rebase" | "rebaseMerge";
+      readonly expectedHeadSha?: string;
     }) => Effect.Effect<AzureDevOpsPullRequest | void, AzureDevOpsPullRequestCliError>;
 
     readonly updatePullRequest: (input: {
@@ -385,9 +399,13 @@ export const make = Effect.gen(function* () {
   const invoke = <A>(input: {
     readonly cwd: string;
     readonly operation: string;
+    readonly area?: string;
     readonly resource: string;
-    readonly routeParameters: ReadonlyArray<string>;
+    readonly apiVersion?: string;
+    readonly routeParameters?: ReadonlyArray<string>;
     readonly queryParameters?: ReadonlyArray<string>;
+    readonly httpMethod?: string;
+    readonly inFile?: string;
     readonly maxOutputBytes?: number;
     readonly decode: (raw: string) => Result.Result<A, unknown>;
   }): Effect.Effect<A, AzureDevOpsPullRequestCliError> =>
@@ -399,16 +417,19 @@ export const make = Effect.gen(function* () {
         "invoke",
         ...detectArgs,
         "--area",
-        "git",
+        input.area ?? "git",
         "--resource",
         input.resource,
         "--api-version",
-        REST_API_VERSION,
-        "--route-parameters",
-        ...input.routeParameters,
+        input.apiVersion ?? REST_API_VERSION,
+        ...(input.routeParameters === undefined
+          ? []
+          : ["--route-parameters", ...input.routeParameters]),
         ...(input.queryParameters === undefined
           ? []
           : ["--query-parameters", ...input.queryParameters]),
+        ...(input.httpMethod === undefined ? [] : ["--http-method", input.httpMethod]),
+        ...(input.inFile === undefined ? [] : ["--in-file", input.inFile]),
       ],
     }).pipe(
       Effect.flatMap((result) => {
@@ -649,6 +670,7 @@ export const make = Effect.gen(function* () {
           cause,
         });
       const checks: PullRequestCheck[] = [];
+      let mergeStrategies = ALL_AZURE_DEVOPS_MERGE_STRATEGIES;
       for (let skip = 0; skip < MAX_POLICY_EVALUATIONS; skip += POLICY_EVALUATIONS_PER_PAGE) {
         const result = yield* executeJson({
           cwd: input.cwd,
@@ -670,7 +692,12 @@ export const make = Effect.gen(function* () {
         const page = decodePolicyChecksJson(result.stdout.trim(), { isDraft: input.isDraft });
         if (!Result.isSuccess(page)) return yield* unreadable(page.failure);
         checks.push(...page.success.checks);
-        if (page.success.rawCount < POLICY_EVALUATIONS_PER_PAGE) return sortChecks(checks);
+        if (page.success.mergeStrategies !== undefined) {
+          mergeStrategies = intersectMergeStrategies(mergeStrategies, page.success.mergeStrategies);
+        }
+        if (page.success.rawCount < POLICY_EVALUATIONS_PER_PAGE) {
+          return { checks: sortChecks(checks), mergeStrategies };
+        }
       }
       return yield* unreadable("Policy evaluations exceeded the read limit");
     }),
@@ -859,7 +886,94 @@ export const make = Effect.gen(function* () {
     ),
 
     runPullRequestAction: Effect.fn("AzureDevOpsPullRequestCli.runPullRequestAction")(
-      function (input) {
+      function (
+        input,
+      ): Effect.Effect<AzureDevOpsPullRequest | void, AzureDevOpsPullRequestCliError> {
+        const rebaseStrategy =
+          input.mergeStrategy ?? (input.mergeMethod === "rebase" ? "rebase" : undefined);
+        // `az repos pr update` only exposes `--squash`, so rebase strategies PATCH the REST route.
+        if (
+          rebaseStrategy !== undefined &&
+          (input.action === "merge" || input.action === "enable-auto-merge")
+        ) {
+          const readFailure = (cause: unknown) =>
+            new AzureDevOpsPullRequestReadError({
+              command: "az",
+              cwd: input.cwd,
+              operation: "runPullRequestAction",
+              cause,
+            });
+          const incomplete = () =>
+            new AzureDevOpsPullRequestIncompleteError({
+              command: "az",
+              cwd: input.cwd,
+              number: input.number,
+            });
+          return Effect.scoped(
+            Effect.gen(function* () {
+              const shown = yield* executeJson({
+                cwd: input.cwd,
+                args: ["repos", "pr", "show", ...detectArgs, "--id", String(input.number)],
+              });
+              const decodedPr = decodePullRequestJson(shown.stdout.trim());
+              if (!Result.isSuccess(decodedPr)) return yield* readFailure(decodedPr.failure);
+              const pr = decodedPr.success;
+              if (pr?.location == null) return yield* incomplete();
+              const commitId = pr.lastMergeSourceCommit ?? input.expectedHeadSha;
+              if (input.action === "merge" && commitId === undefined) return yield* incomplete();
+              const userId =
+                input.action === "merge"
+                  ? null
+                  : yield* invoke({
+                      cwd: input.cwd,
+                      operation: "runPullRequestAction",
+                      area: "Location",
+                      resource: "connectionData",
+                      apiVersion: LOCATION_API_VERSION,
+                      decode: decodeAuthenticatedUserIdJson,
+                    });
+              if (input.action === "enable-auto-merge" && userId === null) {
+                return yield* new AzureDevOpsViewerUnavailableError({
+                  command: "az",
+                  cwd: input.cwd,
+                });
+              }
+              const payload =
+                input.action === "merge"
+                  ? {
+                      status: "completed",
+                      lastMergeSourceCommit: { commitId },
+                      completionOptions: { mergeStrategy: rebaseStrategy },
+                    }
+                  : {
+                      autoCompleteSetBy: { id: userId },
+                      completionOptions: { mergeStrategy: rebaseStrategy },
+                    };
+              const dir = yield* fileSystem
+                .makeTempDirectoryScoped({ prefix: "t3-azure-pr-" })
+                .pipe(Effect.mapError(readFailure));
+              const bodyFile = `${dir}/body.json`;
+              const bodyJson = yield* encodeJson(payload).pipe(Effect.mapError(readFailure));
+              yield* fileSystem
+                .writeFileString(bodyFile, bodyJson)
+                .pipe(Effect.mapError(readFailure));
+              return yield* invoke({
+                cwd: input.cwd,
+                operation: "runPullRequestAction",
+                resource: "pullRequests",
+                routeParameters: pullRequestRoute({ location: pr.location, number: input.number }),
+                httpMethod: "PATCH",
+                inFile: bodyFile,
+                decode: (raw) => {
+                  const decoded = decodePullRequestJson(raw);
+                  return Result.succeed(
+                    Result.isSuccess(decoded) ? (decoded.success ?? undefined) : undefined,
+                  );
+                },
+              });
+            }),
+          );
+        }
         return azure
           .execute({
             cwd: input.cwd,
