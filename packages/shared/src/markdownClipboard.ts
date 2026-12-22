@@ -1504,3 +1504,29 @@ export function chatMarkdownClipboardPayload(
   if (texts.length === 0) return null;
   return { text: texts.join("\n\n"), html: htmls.join("") };
 }
+
+let lastRenderedCopy: { readonly markdown: string; readonly visible: string } | null = null;
+
+/**
+ * Keeps what a copied selection showed. Browsers give a plain-text paste only `text/plain`, which
+ * holds the selection's Markdown source, so the paste cannot recover this from the clipboard.
+ */
+export function rememberRenderedCopy(selection: Selection, markdown: string): void {
+  const visible = selection.toString().replace(/^\n+|\n+$/g, "");
+  // KaTeX's visible text repeats each formula, so a selection with one keeps its TeX.
+  let hasFormula = false;
+  for (let index = 0; index < selection.rangeCount; index += 1) {
+    const range = selection.getRangeAt(index);
+    const ancestor = range.commonAncestorContainer;
+    const element = ancestor instanceof Element ? ancestor : ancestor.parentElement;
+    hasFormula ||=
+      mathWrapperOf(element) !== null ||
+      range.cloneContents().querySelector(MATH_SELECTOR) !== null;
+  }
+  lastRenderedCopy = visible && !hasFormula ? { markdown, visible } : null;
+}
+
+/** The text a pasted selection showed, or `text` itself when it is not the last rendered copy. */
+export function visiblePastedText(text: string): string {
+  return lastRenderedCopy?.markdown === text ? lastRenderedCopy.visible : text;
+}

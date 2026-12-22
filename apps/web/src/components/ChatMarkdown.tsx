@@ -137,7 +137,10 @@ import { useDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
-import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
+import {
+  chatMarkdownClipboardPayload,
+  rememberRenderedCopy,
+} from "@t3tools/shared/markdownClipboard";
 import {
   isLocalEditorFileHref,
   normalizeMarkdownLinkHrefKey,
@@ -983,6 +986,7 @@ function useChatMarkdownState(
     event.preventDefault();
     event.clipboardData.setData("text/plain", payload.text);
     const fragment = event.clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME);
+    if (!fragment) rememberRenderedCopy(selection, payload.text);
     event.clipboardData.setData(
       "text/html",
       fragment
