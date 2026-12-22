@@ -14,28 +14,16 @@ const id = (index: number) => ThreadId.make(`t${index}`);
 const range = (from: number, to: number) =>
   Array.from({ length: to - from }, (_, index) => id(from + index));
 
-function setup(
-  options: { readonly listing?: boolean; readonly shell?: ReadonlyArray<ThreadId> } = {},
-) {
+function setup() {
   const pages = new Map([busy, quiet].map((environmentId) => [environmentId, new Set<ThreadId>()]));
   const uses = new Map<string, string>();
   const held = new Set<ThreadId>();
-  const state = { registered: true, connected: true };
+  const state = { connected: true };
   const cache = {
     removeThread: (environmentId: EnvironmentId, threadId: ThreadId) =>
       Effect.sync(() => void pages.get(environmentId)!.delete(threadId)),
-    loadShell: () =>
-      Effect.succeed(
-        options.shell
-          ? Option.some({ threads: options.shell.map((id) => ({ id })) })
-          : Option.none(),
-      ),
-    ...(options.listing === false
-      ? {}
-      : {
-          listThreadIds: (environmentId: EnvironmentId) =>
-            Effect.sync(() => [...pages.get(environmentId)!]),
-        }),
+    listThreadIds: (environmentId: EnvironmentId) =>
+      Effect.sync(() => [...pages.get(environmentId)!]),
   } as unknown as Persistence.EnvironmentCacheStore["Service"];
   const store = {
     load: (environmentId: EnvironmentId, key: string) =>
@@ -44,8 +32,7 @@ function setup(
       Effect.sync(() => void uses.set(`${environmentId} ${key}`, payload)),
   };
   const make = makeSavedThreadLimit({
-    held: (environmentId) =>
-      state.registered ? (environmentId === busy ? held : new Set()) : null,
+    held: (environmentId) => (environmentId === busy ? held : new Set()),
     connection: () => Effect.succeed(() => state.connected),
   }).pipe(Effect.provideService(Persistence.EnvironmentCacheStore, cache));
   return {
@@ -54,7 +41,6 @@ function setup(
     held,
     state,
     make,
-
     provide: Effect.provideService(EnvironmentQueryStore, store),
   };
 }
@@ -81,24 +67,6 @@ describe("makeSavedThreadLimit", () => {
       yield* TestClock.adjust("1 minute");
       expect([...pages.get(busy)!].sort()).toEqual([id(3), ...range(61, 260)].sort());
       expect(pages.get(quiet)!.size).toBe(50);
-    }).pipe(Effect.scoped, provide);
-  });
-
-  it.effect("counts pages, not threads that were opened without one or whose page is gone", () => {
-    const { pages, make, provide } = setup();
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(1_800_000_000_000);
-      const use = yield* make;
-      for (const threadId of range(0, 190)) {
-        yield* use({ environmentId: busy, threadId }, "save");
-        pages.get(busy)!.add(threadId);
-        yield* TestClock.adjust("10 millis");
-      }
-      for (const threadId of range(500, 560)) {
-        yield* use({ environmentId: busy, threadId }, "open");
-      }
-      yield* TestClock.adjust("5 minutes");
-      expect(pages.get(busy)!.size).toBe(190);
     }).pipe(Effect.scoped, provide);
   });
 
@@ -144,20 +112,6 @@ describe("makeSavedThreadLimit", () => {
       }).pipe(Effect.scoped, provide);
     },
   );
-
-  it.effect("starts from the thread list where files cannot be listed", () => {
-    const { pages, make, provide } = setup({ listing: false, shell: range(1000, 1300) });
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(1_800_000_000_000);
-      const use = yield* make;
-      for (const threadId of range(1000, 1300)) pages.get(busy)!.add(threadId);
-      yield* use({ environmentId: busy, threadId: id(1) }, "save");
-      pages.get(busy)!.add(id(1));
-      yield* TestClock.adjust("2 minutes");
-      expect(pages.get(busy)!.size).toBe(200);
-      expect(pages.get(busy)!.has(id(1))).toBe(true);
-    }).pipe(Effect.scoped, provide);
-  });
 
   it.effect("keeps every page of a machine that is off when one of them is opened", () => {
     const { pages, uses, make, provide } = setup();

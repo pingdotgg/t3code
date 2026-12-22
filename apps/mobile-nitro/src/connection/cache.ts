@@ -11,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ServerConfig, ServerProviders } from "@t3tools/contracts";
+import { EnvironmentId, ServerConfig, ServerProviders, ThreadId } from "@t3tools/contracts";
 import { ServerSettingsFullWire } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -269,8 +269,9 @@ const paths = {
   shell: (environmentId: EnvironmentId) => `${paths.environment(environmentId)}/shell.json`,
   serverConfig: (environmentId: EnvironmentId) =>
     `${paths.environment(environmentId)}/server-config.json`,
+  threads: (environmentId: EnvironmentId) => `${paths.environment(environmentId)}/threads`,
   thread: (environmentId: EnvironmentId, threadId: string) =>
-    `${paths.environment(environmentId)}/threads/${encodeURIComponent(threadId)}.json`,
+    `${paths.threads(environmentId)}/${encodeURIComponent(threadId)}.json`,
 };
 
 const sharedQueryStore = createEnvironmentQueryStore({
@@ -436,6 +437,19 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       threadWriteOrder.removeThread(environmentId, threadId);
       return remove(paths.thread(environmentId, threadId), "remove-thread");
     }),
+    listThreadIds: Effect.fn("NitroCache.listThreadIds")((environmentId) =>
+      Effect.tryPromise({
+        try: () => t3Platform().listCacheFiles(paths.threads(environmentId)),
+        catch: persistenceError("load-thread"),
+      }).pipe(
+        Effect.map((names) =>
+          // A write in progress has its own file beside the page.
+          names
+            .filter((name) => name.endsWith(".json"))
+            .map((name) => ThreadId.make(decodeURIComponent(name.slice(0, -".json".length)))),
+        ),
+      ),
+    ),
     loadServerConfig: Effect.fn("NitroCache.loadServerConfig")((environmentId) =>
       read(paths.serverConfig(environmentId), "load-server-config").pipe(
         Effect.flatMap((raw) => {

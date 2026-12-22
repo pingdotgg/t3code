@@ -143,8 +143,8 @@ export class EnvironmentCacheStore extends Context.Service<
       environmentId: EnvironmentId,
       threadId: ThreadId,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
-    /** The threads with a saved copy. Absent where the platform cannot list its files. */
-    readonly listThreadIds?: (
+    /** The threads with a saved copy, listed without reading the copies. */
+    readonly listThreadIds: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<ReadonlyArray<ThreadId>, ConnectionPersistenceError>;
     readonly loadServerConfig: (

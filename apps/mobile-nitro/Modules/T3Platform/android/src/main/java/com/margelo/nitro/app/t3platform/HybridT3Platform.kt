@@ -219,6 +219,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       if (!file.exists()) 0.0 else totalSize(file).toDouble()
     }
 
+  override fun listCacheFiles(path: String): Promise<Array<String>> =
+    Promise.async { cacheFile(path).list() ?: emptyArray() }
+
   override fun uploadCacheFile(
     id: String,
     url: String,

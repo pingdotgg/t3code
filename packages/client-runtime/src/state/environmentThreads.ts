@@ -1973,11 +1973,11 @@ const make = Effect.gen(function* () {
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
   );
-  const store = yield* Persistence.EnvironmentCacheStore;
+  const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   // Made before `resumes`, whose release uses it, so that it closes after them.
-  const useSavedThread = yield* makeSavedThreadLimit({
+  const noteSavedThreadUse = yield* makeSavedThreadLimit({
     held: (environmentId) =>
       SubscriptionRef.getUnsafe(registry.entries).has(environmentId)
         ? new Set(
@@ -1997,20 +1997,6 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => () => false),
       ),
   });
-  // Counts only pages that arrived. A client that cannot list its files relies on that.
-  const cache: typeof store = {
-    ...store,
-    saveThreadIfNewer: (environmentId, snapshot, wanted) =>
-      store
-        .saveThreadIfNewer(environmentId, snapshot, wanted)
-        .pipe(
-          Effect.tap((wrote) =>
-            wrote
-              ? useSavedThread({ environmentId, threadId: snapshot.projection.thread.id }, "save")
-              : Effect.void,
-          ),
-        ),
-  };
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
@@ -2037,9 +2023,9 @@ const make = Effect.gen(function* () {
             if (entries.size === 0) activeResumes.delete(environmentId);
           }).pipe(
             // A reader saves its page as it leaves.
-            Effect.andThen(useSavedThread(parseThreadKey(key), "save")),
+            Effect.andThen(noteSavedThreadUse(parseThreadKey(key), "save")),
           ),
-      ).pipe(Effect.tap(() => useSavedThread(parseThreadKey(key), "open"))),
+      ).pipe(Effect.tap(() => noteSavedThreadUse(parseThreadKey(key), "open"))),
     idleTimeToLive: THREAD_SNAPSHOT_IDLE_TTL_MS,
   });
   // Clear idle resume snapshots on explicit removal when no live thread sync owns them;
@@ -2137,6 +2123,7 @@ const make = Effect.gen(function* () {
           saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap }),
         )
         .pipe(
+          Effect.andThen(noteSavedThreadUse(ref, "save")),
           Effect.catch((error) =>
             Effect.logWarning("Could not save the thread's latest page.").pipe(
               Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
