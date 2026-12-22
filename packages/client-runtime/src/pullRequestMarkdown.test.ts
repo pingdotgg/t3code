@@ -971,7 +971,16 @@ describe("change request media urls", () => {
       `https://gitlab.example.com/group/Sub/app/uploads/${"0".repeat(32)}/shot.png`,
     ],
     ["/-/project/42/uploads/x/a.png", "https://gitlab.example.com/-/project/42/uploads/x/a.png"],
-  ])("resolves GitLab's %s against the project", (url, expected) => {
+    [
+      "https://gitlab.example.com/group/app/-/issues/12+?view=1",
+      "https://gitlab.example.com/group/app/-/issues/12?view=1",
+    ],
+    [
+      "https://gitlab.example.com/a/b/-/work_items/3+s",
+      "https://gitlab.example.com/a/b/-/work_items/3",
+    ],
+    ["https://example.com/search?q=a+b", "https://example.com/search?q=a+b"],
+  ])("resolves GitLab's %s", (url, expected) => {
     const changeRequest = {
       provider: "gitlab",
       url: "https://gitlab.example.com/group/Sub/app/-/merge_requests/7",
