@@ -1548,8 +1548,9 @@ const make = Effect.gen(function* () {
           input.stack === true && !(yield* pullRequests.mergeLandsStack(ref))
             ? yield* stackMergeScope(ref, input)
             : {};
-        yield* pullRequests
+        const summary = yield* pullRequests
           .runAction({
+            replyWithSummary: true,
             ...ref,
             action: input.auto === true ? "enable-auto-merge" : "merge",
             expectedHeadSha: input.expectedHeadSha,
@@ -1557,6 +1558,7 @@ const make = Effect.gen(function* () {
             ...stack,
           })
           .pipe(Effect.mapError(forgeFailure));
+        if (summary?.state === "merged") return { ...identityOf(target), state: summary.state };
         const after = yield* pullRequests
           .summary({ ...ref, allowStale: false })
           .pipe(Effect.mapError(forgeFailure));
