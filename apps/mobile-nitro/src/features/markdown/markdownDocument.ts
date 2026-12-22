@@ -767,11 +767,19 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(scanLines)
     : new Map<string, string>();
-  // A list continuation can have just two spaces and no marker of its own.
-  const containerLines = new Set<number>();
-  visitMarkdownLines(scan, (_line, _start, _code, _boundary, containerLine) => {
-    if (containerLine !== undefined) containerLines.add(containerLine);
-  });
+  // A list continuation can have just two spaces and no marker of its own. Streaming re-splits the
+  // message on every delta, so it is walked only once a line would otherwise split.
+  let containerLines: Set<number> | undefined;
+  const inContainer = (index: number) => {
+    if (containerLines === undefined) {
+      const found = new Set<number>();
+      visitMarkdownLines(scan, (_line, _start, _code, _boundary, containerLine) => {
+        if (containerLine !== undefined) found.add(containerLine);
+      });
+      containerLines = found;
+    }
+    return containerLines.has(index);
+  };
   const parts: MarkdownPart[] = [];
   let lines: string[] = [];
   let start = 0;
@@ -792,10 +800,8 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     } else if (marker !== undefined) {
       fence = marker;
     } else {
-      const split = containerLines.has(index)
-        ? null
-        : splitParagraphLineImages(scanLines[index]!, definitions);
-      if (split !== null) {
+      const split = splitParagraphLineImages(scanLines[index]!, definitions);
+      if (split !== null && !inContainer(index)) {
         if (split.prefix.length > 0) {
           lines.push(line.slice(0, split.prefix.length));
         }
