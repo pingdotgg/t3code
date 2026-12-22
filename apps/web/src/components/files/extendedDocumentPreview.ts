@@ -808,7 +808,14 @@ function tracebackLines(value: unknown): unknown {
 function svgFits(svg: string) {
   if (!svg || new TextEncoder().encode(svg).length > 4 * 1024 * 1024) return false;
   try {
-    return parseXml(svg).children.some((node) => node.name === "svg:svg");
+    // parseXml gives OpenDocument and undeclared `svg:` names the same prefix; a browser draws neither.
+    return parseXml(svg).children.some(
+      (node) =>
+        node.name === "svg:svg" &&
+        Object.entries(node.attrs).some(
+          ([name, value]) => /^xmlns(?::|$)/.test(name) && value === "http://www.w3.org/2000/svg",
+        ),
+    );
   } catch {
     return false;
   }
