@@ -50,8 +50,6 @@ export interface RouteConnection {
 export interface EnvironmentConnectionLease extends RouteConnection {
   /** Saved routes whose host refused this device's credential before another route connected. */
   readonly refusedRouteIds: ReadonlyArray<string>;
-  /** Saved routes that were dialed during this attempt. */
-  readonly attemptedRouteIds?: ReadonlyArray<string>;
 }
 
 export type RouteCheck = "answered" | "silent" | "unchecked";
@@ -65,7 +63,7 @@ export type RouteOrder = "responsive" | "saved";
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // Preferred direct routes share one head start, so a relay connection does not
 // wait the full probe timeout for a LAN the device has already left. A route
-// that misses it connects over relay, then upgrades with a second reconnect.
+// that misses it connects over relay, then upgrades beside the live session.
 const ROUTE_CHECK_HEAD_START_MS = 500;
 // A reachable LAN answers about as soon as a farther route does, so once a
 // farther direct route has answered, a LAN still silent gets only this long,
@@ -77,13 +75,10 @@ export interface ConnectionConnectOptions {
   readonly cooledDownRouteIds?: ReadonlySet<string>;
   /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
   readonly silentRouteOffset?: number;
-  /** Remembered or switch-target route that keeps its own head start ahead of same-kind peers. */
+  /** Remembered route that keeps its own head start ahead of same-kind peers. */
   readonly prioritizedRouteId?: string;
-  /**
-   * Gives a prioritized LAN its whole head start: it just answered a better-route check, and losing
-   * to a quicker farther route would drop the session again on every later check.
-   */
-  readonly keepHeadStart?: boolean;
+  /** Dials this route alone; the others stay in the entry for a credential it borrows. */
+  readonly onlyRouteId?: string;
 }
 
 export class ConnectionDriver extends Context.Service<
@@ -112,7 +107,10 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   routeOrder: RouteOrder = "responsive",
   options?: ConnectionConnectOptions,
 ) {
-  const allRoutes = usableRoutes(entry);
+  const allRoutes = usableRoutes(entry).filter(
+    (route) =>
+      options?.onlyRouteId === undefined || connectionRouteId(route.target) === options.onlyRouteId,
+  );
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
@@ -120,10 +118,8 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   let blocked: ConnectionAttemptError | undefined;
   let relayRefused: ConnectionAttemptError | undefined;
   const refusedRouteIds: Array<string> = [];
-  const attemptedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
   const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
-    attemptedRouteIds.push(connectionRouteId(route.target));
     const routeScope = yield* Scope.fork(attemptScope);
     const result = yield* connectRoute(route).pipe(
       Scope.provide(routeScope),
@@ -165,8 +161,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       ((blocked ?? relayRefused) === undefined || transient !== undefined)
     ) {
       const result = yield* attemptInTier(routes[0]!);
-      if (result._tag === "Success")
-        return { ...result.success, refusedRouteIds, attemptedRouteIds };
+      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
       return undefined;
     }
@@ -207,10 +202,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
           end += 1;
         }
       }
-      const patience =
-        isNearby[start] && !(isPrioritized && options?.keepHeadStart === true)
-          ? nearbyHeadStart
-          : headStart;
+      const patience = isNearby[start] ? nearbyHeadStart : headStart;
       if (end - start === 1) {
         const route = routes[start]!;
         const checked = Fiber.join(checks[start]!);
@@ -222,7 +214,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
         } else {
           const result = yield* attemptInTier(route);
           if (result._tag === "Success") {
-            return { ...result.success, refusedRouteIds, attemptedRouteIds };
+            return { ...result.success, refusedRouteIds };
           }
           // An incompatible server is the same server on every route.
           if (result.failure.reason === "unsupported") return yield* result.failure;
@@ -254,7 +246,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
           }
           const result = yield* attemptInTier(raced.candidate.route);
           if (result._tag === "Success") {
-            return { ...result.success, refusedRouteIds, attemptedRouteIds };
+            return { ...result.success, refusedRouteIds };
           }
           if (result.failure.reason === "unsupported") return yield* result.failure;
         }
@@ -275,8 +267,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
         continue;
       }
       const result = yield* attemptInTier(candidate.route);
-      if (result._tag === "Success")
-        return { ...result.success, refusedRouteIds, attemptedRouteIds };
+      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
     }
     stillSilent.sort((left, right) => left.index - right.index);
@@ -293,8 +284,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       if (tierHasTransient) break;
       const hadTransientBefore = transient !== undefined;
       const result = yield* attemptInTier(route);
-      if (result._tag === "Success")
-        return { ...result.success, refusedRouteIds, attemptedRouteIds };
+      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
       // A route that never answered cannot explain why a host that answered refused,
       // but it must not discard a transient error already recorded before this silent attempt.

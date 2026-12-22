@@ -2888,7 +2888,124 @@ describe("EnvironmentSupervisor routes", () => {
       expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
         "BearerConnectionTarget",
       );
+      // The old session closes after the new one took over.
+      yield* TestClock.adjust("1 millis");
       expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }),
+  );
+
+  const makeLanUpgradeHarness = Effect.fn(function* () {
+    const lanAnswers = yield* Ref.make(false);
+    const lanConnects = yield* Ref.make(false);
+    const dials = yield* Ref.make<ReadonlyArray<string>>([]);
+    const harness = yield* makeHarness({
+      checkRoute: (route) =>
+        route.target._tag === "BearerConnectionTarget"
+          ? Ref.get(lanAnswers).pipe(Effect.map((answers) => (answers ? "answered" : "silent")))
+          : Effect.succeed("unchecked"),
+      prepare: (_attempt, target) =>
+        Ref.update(dials, (previous) => [...previous, target._tag]).pipe(
+          Effect.andThen(Ref.get(lanConnects)),
+          Effect.flatMap((connects) =>
+            target._tag === "RelayConnectionTarget" || connects
+              ? Effect.succeed(preparedFor(target))
+              : Effect.fail(transient("The LAN socket did not open.")),
+          ),
+        ),
+    });
+    return { ...harness, lanAnswers, lanConnects, dials };
+  });
+
+  it.effect("keeps the relay session until a better LAN route has connected", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeLanUpgradeHarness();
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      const phases = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* SubscriptionRef.changes(supervisor.state).pipe(
+        Stream.runForEach((state) => Ref.update(phases, (seen) => [...seen, state.phase])),
+        Effect.forkScoped,
+      );
+      yield* Ref.set(harness.dials, []);
+
+      // The LAN answers its check, but its socket does not open.
+      yield* Ref.set(harness.lanAnswers, true);
+      yield* harness.wake("network-changed");
+      yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(harness.dials)).toEqual(["BearerConnectionTarget"]);
+      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(0);
+
+      // The failure rests the route for five minutes, then the session moves without a gap.
+      yield* Ref.set(harness.lanConnects, true);
+      yield* TestClock.adjust("4 minutes");
+      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+      yield* TestClock.adjust("2 minutes");
+      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(2);
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
+        "BearerConnectionTarget",
+      );
+      expect(new Set(yield* Ref.get(phases))).toEqual(new Set(["connected"]));
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }),
+  );
+
+  it.effect("reconnects over the route that worked last before a LAN the device left", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeLanUpgradeHarness();
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* TestClock.adjust("1 second");
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* TestClock.adjust("31 seconds");
+
+      yield* harness.closeLatestSession();
+      // The retry waits 250 ms; the LAN would hold it for its 500 ms head start.
+      yield* TestClock.adjust("300 millis");
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "connected",
+        generation: 2,
+      });
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
+        "RelayConnectionTarget",
+      );
+    }),
+  );
+
+  it.effect("closes a better route that is still connecting when the user disconnects", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        checkRoute: (route) =>
+          Effect.succeed(
+            route.target._tag === "RelayConnectionTarget"
+              ? "unchecked"
+              : lanAnswers
+                ? "answered"
+                : "silent",
+          ),
+        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        ready: (attempt) => (attempt === 2 ? Effect.never : Effect.void),
+      });
+      let lanAnswers = false;
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* TestClock.adjust("3 seconds");
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+
+      lanAnswers = true;
+      yield* harness.wake("network-changed");
+      yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(0);
+
+      yield* supervisor.disconnect;
+      yield* TestClock.adjust("1 second");
+      expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("available");
+      expect(yield* Ref.get(harness.releaseCount)).toBe(2);
     }),
   );
 
@@ -3027,9 +3144,10 @@ describe("EnvironmentSupervisor routes", () => {
 
         yield* Ref.set(lanReady, true);
         yield* harness.wake("credentials-changed");
+        // The relay session ends with its account; the next one moves to the LAN route.
         yield* awaitState(
           supervisor.state,
-          (state) => state.phase === "connected" && state.generation === 2,
+          (state) => state.phase === "connected" && state.generation === 3,
         );
         expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
           "BearerConnectionTarget",
