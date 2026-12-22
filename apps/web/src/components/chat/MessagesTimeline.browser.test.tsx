@@ -285,6 +285,11 @@ function openThreadsAtLastUserMessage(): Disposable {
   return { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
 }
 
+function renderMath(): Disposable {
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, mathRenderingEnabled: true });
+  return { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+}
+
 function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: string }> } = {}) {
   environmentQuery.error = "Pull request not found";
   environmentQuery.data = { tasks: scheduledTasks };
@@ -1697,6 +1702,22 @@ describe("MessagesTimeline agent messages", () => {
     // The linked sender shows the title it sent, and its thread cannot be opened from here.
     await click(screen.button(/^Release lead/));
     expect(screen.buttons("Open thread")).toHaveLength(0);
+  });
+
+  it("typesets math an agent wrote and keeps a typed prompt as source", async () => {
+    setup();
+    using _math = renderMath();
+    await using screen = await renderTimeline([
+      message("Typed $x^2$", {}, "message-typed"),
+      message("Result $y^2$", { createdBy: "agent", creationSource: "server" }, "message-result"),
+      message("Sent $z^2$", { createdBy: "agent", senderThreadId: SENDER_THREAD_ID }),
+    ]);
+    await click(screen.button(/^Agent/));
+    const formulas = [
+      ...screen.container.querySelectorAll("[data-user-message-body] svg[aria-label]"),
+    ].map((svg) => svg.getAttribute("aria-label"));
+    expect(formulas).toEqual(["y^2", "z^2"]);
+    expect(screen.text()).toContain("Typed $x^2$");
   });
 
   it("truncates a right-to-left folded preview from its end", async () => {
