@@ -101,14 +101,16 @@ const preferObjectMapOverItemArray = (branches: ReadonlyArray<Json>): JsonObject
   return objectMap && itemArray ? objectMap : undefined;
 };
 
+const noProperties: ReadonlySet<string> = new Set();
+
 const compact = (
   schema: Json,
   optional: boolean,
-  keepsNull: ReadonlySet<string> = new Set(),
+  keepsNull: ReadonlySet<string> = noProperties,
 ): Json => {
   if (Array.isArray(schema)) return schema.map((item) => compact(item, false));
   if (!Predicate.isObject(schema)) return schema;
-  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+  const required = Array.isArray(schema.required) ? new Set(schema.required) : noProperties;
   let result: JsonObject = {};
   for (const [key, value] of Object.entries(schema)) {
     if (key === "additionalProperties" && value === true) continue;
@@ -142,12 +144,17 @@ const compact = (
   return result;
 };
 
+// Registration reads the same immutable tool for argument validation and for the listing.
+const advertisedSchemas = new WeakMap<Tool.Any, ReturnType<typeof Tool.getJsonSchema>>();
+
 /**
  * The input schema T3 advertises for a tool, without JSON noise every thread pays for. Optional
  * properties lose their `null` branch unless annotated `advertiseNull`. Tagged unions become one
  * object, array-or-object maps the object map. Decoding still uses the full schema.
  */
 export const advertisedJsonSchema = (tool: Tool.Any) => {
+  const cached = advertisedSchemas.get(tool);
+  if (cached !== undefined) return cached;
   const parameters = tool.parametersSchema.ast;
   const keepsNull = new Set(
     SchemaAST.isObjects(parameters)
@@ -156,7 +163,9 @@ export const advertisedJsonSchema = (tool: Tool.Any) => {
           .map((property) => String(property.name))
       : [],
   );
-  return compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
+  const schema = compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
     typeof Tool.getJsonSchema
   >;
+  advertisedSchemas.set(tool, schema);
+  return schema;
 };
