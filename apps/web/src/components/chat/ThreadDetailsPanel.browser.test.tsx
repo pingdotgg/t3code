@@ -14,7 +14,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
   hasServerThread: true,
   statusAtom: null as unknown,
   refsAtom: null as unknown,
+  checkpointScopes: null as unknown[] | null,
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -101,6 +102,26 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           }) as never,
     useProjects: (() => []) as never,
     useQuietThreadShell: threadShell as never,
+    useQuietThreadProjection: (() =>
+      state.checkpointScopes === null
+        ? null
+        : {
+            projection: {
+              thread: {
+                id: "thread",
+                lineage: { parentThreadId: null, relationshipToParent: null },
+                forkedFrom: null,
+              },
+              nodes: [],
+              runs: [],
+              subagents: [],
+              contextTransfers: [],
+              providerThreads: [],
+              providerSessions: [],
+              checkpoints: [],
+              checkpointScopes: state.checkpointScopes,
+            },
+          }) as never,
     readThreadShell: threadShell as never,
     useThreadIssueLinks: (() => state.issues) as never,
     useServerConfigs: (() =>
@@ -471,4 +492,33 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
+});
+
+it("expands a repository the thread changed while Git actions are hidden", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/plain",
+    folder: "/work/plain",
+    repo: { currentBranch: "main", refs: [] },
+    workingTree: { insertions: 1, deletions: 0 },
+  });
+  state.checkpointScopes = [
+    {
+      id: "scope-alpha",
+      parentScopeId: null,
+      cwd: "/work/plain/alpha",
+      repositoryPath: "/work/plain/alpha",
+      label: "alpha",
+    },
+  ];
+  onTestFinished(() => {
+    state.checkpointScopes = null;
+  });
+
+  await using _screen = await render(<Panel fixture={fixture} />);
+
+  const section = page.getByRole("group", { name: "Repository alpha" });
+  await expect.element(section).toBeInTheDocument();
+  const row = section.getByRole("button", { name: /^alpha/ });
+  await row.click({ timeout: 2_000 });
+  await expect.element(row).toHaveAttribute("aria-expanded", "true");
 });
