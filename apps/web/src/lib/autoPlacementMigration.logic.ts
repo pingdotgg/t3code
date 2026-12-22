@@ -1,4 +1,4 @@
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
+import { chooseLoadBalancedEnvironment } from "@t3tools/shared/loadBalancing";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
   type EnvironmentThreadShell,

@@ -65,6 +65,9 @@ const Machine = Schema.Struct({
   memoryAvailableGb: Schema.Number,
   memoryTotalGb: Schema.Number,
   diskFreeGb: Schema.NullOr(Schema.Number),
+  /** Threads at work, subagents included. Absent from older servers, as is `alwaysOn`. */
+  workingThreads: Schema.optionalKey(Schema.Number),
+  alwaysOn: Schema.optionalKey(Schema.Boolean),
 });
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,

@@ -23822,7 +23822,7 @@
   "baef6ea15dbe8221": "Det gick inte att fästa tråden vid den här datorn",
   "0d45b865b4bf0261": ["Auto · ", ["machine"]],
   "434efb7f70521f75": ["Använd ", ["environment"], " för automatiskt val av dator"],
-  "a48f6d959a7db167": "Nya trådar i delade projekt fördelas mellan datorerna efter storlek, ledig CPU och minne och de trådar som varje dator redan kör, viktat efter varje dators inställning. Om en dator förblir överbelastad flyttar Auto en arbetande tråd som den placerat där till en dator med ledig kapacitet. Om du stänger av en dator kan den bara väljas manuellt, och trådarna som Auto startade där flyttas till en annan dator; trådar som du själv startade där stannar.",
+  "ce91a92e885749c4": "Nya trådar i delade projekt fördelas mellan datorerna efter storlek, ledig CPU och minne och de trådar som varje dator redan kör, viktat efter varje dators inställning. Om en dator förblir överbelastad flyttar Auto en arbetande tråd som den placerat där till en dator med ledig kapacitet. Subagenter med en egen worktree startar på den minst belastade länkade datorn. Om du stänger av en dator kan den bara väljas manuellt, och trådarna som Auto startade där flyttas till en annan dator; trådar som du själv startade där stannar.",
   "b34bb790e2673ed6": "Profil",
   "9da6536d88c81f79": "Lägg till profil",
   "f22bb8631f47ffde": "De valda miljöerna har olika profiler. När du sparar ersätts alla med profilerna som visas här.",

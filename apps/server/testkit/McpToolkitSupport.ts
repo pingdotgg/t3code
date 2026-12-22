@@ -62,6 +62,8 @@ import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
+import * as HostResources from "../src/resourceTelemetry/HostResources.ts";
+import * as NativeTelemetryClient from "../src/resourceTelemetry/NativeTelemetryClient.ts";
 import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
@@ -104,6 +106,7 @@ const layerFoundation = Layer.mergeAll(
   ProjectStore.layer,
   LegacyV1ThreadImporter.layer,
   WorktreeSetupTracker.layer,
+  HostResources.layer.pipe(Layer.provide(NativeTelemetryClient.layerTest())),
   TaskFolderStore.layer,
   LayoutCommandApprovals.layer,
   ProviderInstanceRegistry.layerEmpty,
