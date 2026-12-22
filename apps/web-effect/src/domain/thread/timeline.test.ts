@@ -525,6 +525,43 @@ it("a queued request that asks for a result waits for its own turn instead of st
   assert.strictEqual(queued({ freshContext: true }), null);
 });
 
+it("a compaction replaces the one right before it in the same run, unless that one failed, as apps/web (#62339)", () => {
+  const compaction = (id: string, ordinal: number, status: "completed" | "running" | "failed") =>
+    item(ordinal, { id, type: "compaction", status, driver: null, runId: "run-1" });
+  const rows = (items: ReadonlyArray<ReturnType<typeof item>>, zen = false) =>
+    projectThreadSnapshot(
+      {
+        ...projection,
+        runs: [run("run-1", 1, "running", "msg-user")],
+        messages: [message("msg-user", "run-1", "Keep going")],
+        visibleTurnItems: items,
+      },
+      undefined,
+      zen ? "zen" : "showAll",
+    )
+      .rows.filter((row) => row._tag === "Compaction")
+      .map((row) => row.id);
+  assert.deepStrictEqual(rows([compaction("c1", 0, "completed"), compaction("c2", 1, "running")]), [
+    "c2",
+  ]);
+  const command = item(1, {
+    id: "cmd",
+    type: "command_execution",
+    input: "ls",
+    output: "ok",
+    exitCode: 0,
+    runId: "run-1",
+  });
+  assert.deepStrictEqual(
+    rows([compaction("c1", 0, "completed"), command, compaction("c2", 2, "running")], true),
+    ["c2"],
+  );
+  assert.deepStrictEqual(rows([compaction("c1", 0, "failed"), compaction("c2", 1, "running")]), [
+    "c1",
+    "c2",
+  ]);
+});
+
 it("a message that starts a fresh session is headed by a New session divider", () => {
   const rows = projectThreadSnapshot({
     ...projection,

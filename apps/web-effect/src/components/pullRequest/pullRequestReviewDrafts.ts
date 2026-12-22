@@ -13,20 +13,26 @@ import type { PullRequestRefArgs } from "./pullRequestRef.ts";
 // review: pending line comments, the comment form's text and the review summary per pull request.
 const stored = storedString("t3code:pull-request-review-drafts:v1", Schema.String);
 
-const Rows = Schema.Record(Schema.String, Schema.Unknown);
-const ReviewDraftsFile = Schema.fromJsonString(
-  Schema.Struct({
-    state: Schema.Struct({
-      drafts: Schema.optional(Rows),
-      commentBodies: Schema.optional(Rows),
-      summaries: Schema.optional(Rows),
-    }),
-    version: Schema.optional(Schema.Number),
-  }),
-);
-type ReviewDraftsFile = typeof ReviewDraftsFile.Type;
-const decodeFile = Schema.decodeUnknownOption(ReviewDraftsFile);
-const encodeFile = Schema.encodeSync(ReviewDraftsFile);
+type Rows = Readonly<Record<string, unknown>>;
+type ReviewDraftsFile = {
+  readonly version?: unknown;
+  readonly state: {
+    readonly drafts?: Rows;
+    readonly commentBodies?: Rows;
+    readonly summaries?: Rows;
+    /** apps/web's set-aside entries this build could not restore, written back by every save. */
+    readonly unrestored?: ReadonlyArray<unknown>;
+    readonly [field: string]: unknown;
+  };
+  readonly [field: string]: unknown;
+};
+const Json = Schema.fromJsonString(Schema.Unknown);
+const decodeJson = Schema.decodeUnknownOption(Json);
+const encodeJson = Schema.encodeSync(Json);
+const FIELDS = ["drafts", "commentBodies", "summaries"] as const;
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const decodeComment = Schema.decodeUnknownOption(SavedReviewComment);
 const encodeComment = Schema.encodeSync(SavedReviewComment);
@@ -41,8 +47,50 @@ export const pullRequestReviewKey = (reference: PullRequestRefArgs) =>
     reference.number,
   ]);
 
-const loadFile = (): ReviewDraftsFile =>
-  Option.getOrElse(Option.flatMap(stored.read(), decodeFile), () => ({ state: {}, version: 0 }));
+/**
+ * apps/web's readReviewDrafts: the stored value, with what this build cannot read set aside in
+ * `state.unrestored` so a save writes it back instead of erasing it.
+ */
+const loadFile = (): ReviewDraftsFile => {
+  const raw = stored.read();
+  if (Option.isNone(raw)) return { version: 0, state: {} };
+  const value = Option.getOrUndefined(decodeJson(raw.value));
+  // Like zustand's own reader, only a numeric version other than apps/web's marks another format.
+  const ours = isRecord(value) && (typeof value.version !== "number" || value.version === 0);
+  const state = ours ? value.state : undefined;
+  if (!ours || !isRecord(state)) return { version: 0, state: { unrestored: [raw.value] } };
+  const setAside: Record<string, unknown> = {};
+  const fields: Record<string, Rows> = {};
+  for (const field of FIELDS) {
+    const rows = state[field];
+    if (isRecord(rows)) fields[field] = rows;
+    else if (rows !== undefined) {
+      setAside[field] = rows;
+      fields[field] = {};
+    }
+  }
+  const earlier =
+    state.unrestored === undefined
+      ? []
+      : Array.isArray(state.unrestored)
+        ? state.unrestored
+        : [state.unrestored];
+  const unrestored = Object.keys(setAside).length > 0 ? [...earlier, setAside] : earlier;
+  return {
+    ...value,
+    version: 0,
+    state: { ...state, ...fields, ...(unrestored.length > 0 ? { unrestored } : {}) },
+  };
+};
+
+/** What a save replacing `previous` would lose: comments or text this build cannot read. */
+const unreadablePart = (record: (typeof FIELDS)[number], previous: unknown): unknown => {
+  if (previous === undefined) return undefined;
+  if (record !== "drafts") return typeof previous === "string" ? undefined : previous;
+  if (!Array.isArray(previous)) return previous;
+  const unreadable = previous.filter((entry) => Option.isNone(decodeComment(entry)));
+  return unreadable.length > 0 ? unreadable : undefined;
+};
 
 // apps/web's zustand store keeps the drafts in memory and only mirrors them to storage, so a
 // draft outlives storage that is missing, blocked or full; another tab's write reloads them.
@@ -56,18 +104,21 @@ if (typeof window !== "undefined") {
 const readFile = (): ReviewDraftsFile => (current ??= loadFile());
 
 /** Rewrites one record's entry for `key`, leaving every other entry as apps/web wrote it. */
-const update = (
-  record: "drafts" | "commentBodies" | "summaries",
-  key: string,
-  value: unknown,
-): void => {
+const update = (record: (typeof FIELDS)[number], key: string, value: unknown): void => {
   const file = readFile();
-  const { [key]: _replaced, ...rest } = file.state[record] ?? {};
+  const { [key]: replaced, ...rest } = file.state[record] ?? {};
+  const unreadable = unreadablePart(record, replaced);
   current = {
     ...file,
-    state: { ...file.state, [record]: value === undefined ? rest : { ...rest, [key]: value } },
+    state: {
+      ...file.state,
+      [record]: value === undefined ? rest : { ...rest, [key]: value },
+      ...(unreadable === undefined
+        ? {}
+        : { unrestored: [...(file.state.unrestored ?? []), { [record]: { [key]: unreadable } }] }),
+    },
   };
-  stored.write(encodeFile(current));
+  stored.write(encodeJson(current));
 };
 
 const lineOf = (position: PullRequestReviewCommentDraft["position"]) =>

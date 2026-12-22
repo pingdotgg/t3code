@@ -12,18 +12,25 @@ import {
   type TerminalSessionSnapshot,
   type TerminalWriteInput,
 } from "@t3tools/contracts";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Request from "effect/Request";
+import * as RequestResolver from "effect/RequestResolver";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { UiSchema } from "effect/ui";
 
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
+import { reviewFileGroupSize } from "@t3tools/client-runtime/state/review";
 
 import { PatchFile, splitPatchByFile } from "../domain/patch.ts";
 import { failureReason } from "../lib/failureReason.ts";
+import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 
 export const WorkspaceEntry = Schema.Struct({
@@ -237,6 +244,9 @@ export class FilesApi extends Context.Service<
         readonly path: string;
         readonly previousPath: string | null;
         readonly reviewChangeType?: string;
+        /** The lines the file list counts for it, which size a read of several files. */
+        readonly additions?: number;
+        readonly deletions?: number;
       };
     }) => Effect.Effect<{ readonly diffStr: string; readonly truncated: boolean }, FilePatchError>;
     /** Both sides of one changed file, so a diff can expand its unchanged lines. */
@@ -354,6 +364,14 @@ const toEntryList = (result: {
   })),
   truncated: result.truncated,
 });
+
+type FilePatchInput = Parameters<FilesApi["Service"]["getGitDiffFilePatch"]>[0];
+
+class FilePatchRead extends Request.Class<
+  { readonly input: FilePatchInput },
+  { readonly diffStr: string; readonly truncated: boolean },
+  FilePatchError
+> {}
 
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
@@ -517,32 +535,136 @@ const make = Effect.gen(function* () {
 
   // A big diff's files load as they scroll into view; this keeps a burst from flooding git.
   const patchReads = yield* Semaphore.make(4);
-  const getGitDiffFilePatch: FilesApi["Service"]["getGitDiffFilePatch"] = Effect.fn(
-    "FilesApi.getGitDiffFilePatch",
-  )(function* ({ cwd, source, ignoreWhitespace, baseRef, commitSha, mergeBase, file }) {
-    const result = yield* request("getGitDiffFilePatch", file.path, (c) =>
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  // apps/web reviewFileGroups: a server that reads several files at once, for about one's cost.
+  const readsGroups = Option.match(serverConfig, {
+    onNone: () => Effect.succeed(false),
+    onSome: ({ config }) =>
+      Stream.runHead(config).pipe(
+        Effect.map(
+          (current) =>
+            Option.getOrUndefined(current)?.environment.capabilities.reviewFileGroups === true,
+        ),
+      ),
+  });
+  const fileInput = (source: GitDiffSource, file: FilePatchInput["file"]) => ({
+    path: file.path,
+    previousPath: file.previousPath,
+    ...(file.reviewChangeType && isReviewDiffChangeType(file.reviewChangeType)
+      ? { changeType: file.reviewChangeType }
+      : {}),
+    sourceKind: source,
+  });
+  const readPreview = (
+    { cwd, ignoreWhitespace, baseRef, commitSha, mergeBase }: FilePatchInput,
+    target: string,
+    files:
+      | { readonly file: ReturnType<typeof fileInput> }
+      | { readonly files: ReadonlyArray<ReturnType<typeof fileInput>> },
+  ) =>
+    request("getGitDiffFilePatch", target, (c) =>
       c[WS_METHODS.reviewGetDiffPreview]({
         cwd,
         ...(baseRef ? { baseRef } : {}),
         ...(commitSha ? { commitSha } : {}),
         ...(mergeBase ? { mergeBase } : {}),
         ignoreWhitespace,
-        file: {
-          path: file.path,
-          previousPath: file.previousPath,
-          ...(file.reviewChangeType && isReviewDiffChangeType(file.reviewChangeType)
-            ? { changeType: file.reviewChangeType }
-            : {}),
-          sourceKind: source,
-        },
+        ...files,
       }),
     ).pipe(patchReads.withPermit);
+  const readOne = Effect.fnUntraced(function* (input: FilePatchInput) {
+    const { source, file } = input;
+    const result = yield* readPreview(input, file.path, { file: fileInput(source, file) });
     const preview = result.sources.find((s) => s.kind === source);
     if (!preview) return yield* new GitDiffSourceMissingError({ path: file.path });
     const patch = splitPatchByFile(preview.diff).find((candidate) => candidate.path === file.path);
     if (!patch) return yield* new FilePatchMissingError({ path: file.path });
     return { diffStr: patch.diffStr, truncated: preview.truncated };
   });
+  // apps/web's review patch reads: files asked for together share one read. What an answer
+  // leaves out goes into the next one, or alone once a read gives none.
+  const patchResolver = RequestResolver.makeWith<FilePatchRead>({
+    batchKey: () => "patches",
+    delay: Effect.yieldNow,
+    collectWhile: () => true,
+    runAll: Effect.fnUntraced(function* (entries) {
+      const groups = entries.length > 1 && (yield* readsGroups);
+      // A rename can take Git three times as long, so the other files do not wait for one.
+      const comparisons = Arr.groupBy(entries, ({ request: { input } }) =>
+        JSON.stringify([
+          input.cwd,
+          input.source,
+          input.ignoreWhitespace,
+          input.baseRef ?? "",
+          input.commitSha ?? "",
+          input.mergeBase ?? "",
+          input.file.previousPath !== null,
+        ]),
+      );
+      yield* Effect.forEach(
+        Object.values(comparisons).flatMap((same) =>
+          Arr.chop(same, (rest) =>
+            Arr.splitAtNonEmpty(
+              rest,
+              groups
+                ? reviewFileGroupSize(
+                    rest.map(({ request: { input } }) => ({
+                      additions: input.file.additions ?? 0,
+                      deletions: input.file.deletions ?? 0,
+                    })),
+                  )
+                : 1,
+            ),
+          ),
+        ),
+        Effect.fnUntraced(function* (group) {
+          let rest: ReadonlyArray<(typeof group)[number]> = group;
+          while (rest.length > 1) {
+            const first = group[0].request.input;
+            const sources = yield* readPreview(first, first.cwd, {
+              files: rest.map(({ request: { input } }) => fileInput(input.source, input.file)),
+            }).pipe(
+              Effect.map((result) => result.sources),
+              Effect.orElseSucceed(() => []),
+            );
+            const left: Array<(typeof group)[number]> = [];
+            for (const entry of rest) {
+              const { source, file } = entry.request.input;
+              const answer = sources.find(
+                (candidate) =>
+                  candidate.kind === source &&
+                  candidate.files?.some(
+                    (stat) => stat.path === file.path && stat.previousPath === file.previousPath,
+                  ),
+              );
+              const patch =
+                answer &&
+                splitPatchByFile(answer.diff).find((candidate) => candidate.path === file.path);
+              if (answer && patch) {
+                entry.completeUnsafe(
+                  Exit.succeed({ diffStr: patch.diffStr, truncated: answer.truncated }),
+                );
+              } else left.push(entry);
+            }
+            if (left.length === rest.length) break;
+            rest = left;
+          }
+          yield* Effect.forEach(
+            rest,
+            (entry) =>
+              Effect.exit(readOne(entry.request.input)).pipe(
+                Effect.map((patch) => entry.completeUnsafe(patch)),
+              ),
+            { concurrency: "unbounded", discard: true },
+          );
+        }),
+        { concurrency: "unbounded", discard: true },
+      );
+    }),
+  });
+  const getGitDiffFilePatch: FilesApi["Service"]["getGitDiffFilePatch"] = Effect.fn(
+    "FilesApi.getGitDiffFilePatch",
+  )((input) => Effect.request(new FilePatchRead({ input }), patchResolver));
 
   const getTurnDiff: FilesApi["Service"]["getTurnDiff"] = Effect.fn("FilesApi.getTurnDiff")(
     function* ({ threadId, fromTurnCount, toTurnCount, ignoreWhitespace }) {

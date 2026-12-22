@@ -708,16 +708,15 @@ const make = Effect.gen(function* () {
 
   const deleteThread = (threadId: ThreadId) =>
     command("deleteThread", threadId)(Operations.deleteThread({ threadId }));
-  const renameThread = (input: { readonly threadId: ThreadId; readonly title: string }) =>
-    command(
+  const renameThread = (input: { readonly threadId: ThreadId; readonly title: string }) => {
+    const title = input.title.trim() || mSource(msg("Untitled thread"));
+    // apps/web: the new title shows until the server publishes it.
+    return command(
       "renameThread",
       input.threadId,
-    )(
-      Operations.updateThreadMetadata({
-        threadId: input.threadId,
-        title: input.title.trim() || mSource(msg("Untitled thread")),
-      }),
-    );
+      ThreadShellUpdates.rename({ title }),
+    )(Operations.updateThreadMetadata({ threadId: input.threadId, title }));
+  };
   const setThreadBranch = (input: { readonly threadId: ThreadId; readonly branch: string }) =>
     command(
       "setThreadBranch",

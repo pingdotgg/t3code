@@ -31,7 +31,7 @@ const props = {
   ],
   reference: null,
   stale: false,
-  variant: "summary" as const,
+  variant: "count" as const,
   label: null,
   align: "start" as const,
   triggerClass: null,
@@ -44,7 +44,7 @@ describe("PullRequestChecksPopover", () => {
       Effect.gen(function* () {
         const play = yield* HtmlPlay.make(underI18n(PullRequestChecksPopover), props);
         const trigger = HtmlLocator.role("button", { name: "Open checks: 1 of 4 failing" });
-        yield* play.expect(trigger).toHaveText("1 of 4 failing");
+        yield* play.expect(trigger).toHaveText("1 failed");
         yield* play.click(trigger);
         yield* play.expect(Locator.text("Some checks were not successful")).toExist();
         yield* play

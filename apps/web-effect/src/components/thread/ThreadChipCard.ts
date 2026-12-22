@@ -1,3 +1,4 @@
+import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { textDirection } from "@t3tools/shared/textDirection";
 import * as Option from "effect/Option";
@@ -188,7 +189,7 @@ export const ThreadChipCard = Html.component({
                     ),
                     config !== null &&
                       thread !== undefined &&
-                      (thread.pullRequests?.length ?? 0) > 0 &&
+                      visibleThreadPullRequests(thread.pullRequests ?? []).length > 0 &&
                       h.div
                         .class(
                           "border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground",

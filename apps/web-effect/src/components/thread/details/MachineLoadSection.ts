@@ -22,7 +22,11 @@ import * as EnvironmentServices from "../../../services/EnvironmentServices.ts";
 import * as T3Rpc from "../../../services/T3Rpc.ts";
 import { formatBytes } from "../../settings/DataFormat.ts";
 import { SECTION, SECTION_RULE } from "../detailsStyles.ts";
-import { type HostStorageSummary, percentOf, summarizeHostStorage } from "./hostStorage.ts";
+import {
+  type HostStorageSummary,
+  percentOf,
+  summarizeHostStorage,
+} from "@t3tools/client-runtime/host-storage";
 import { type Row, type StorageTooltip, type Tone, usageRow } from "./UsageSection.ts";
 
 // apps/web ThreadDetailsMachineLoad: CPU, memory and disk on the machine the thread runs on,
@@ -64,13 +68,14 @@ function storageTooltip(
       (onlyDisk.totalBytes === storage.primary.totalBytes &&
         onlyDisk.freeBytes === storage.primary.freeBytes));
   const showDiskBreakdown = diskCount > 1 || (diskCount === 1 && !singleDiskMatchesGauge);
-  const totalFree = formatBytes(storage.freeAllBytes);
-  const totalCapacity = formatBytes(storage.totalAllBytes);
+  const primaryFree = formatBytes(storage.primary.freeBytes);
+  const primaryTotal = formatBytes(storage.primary.totalBytes);
+  const combined = diskCount > 1 ? storage.combined : null;
   const summary =
-    diskCount > 1
+    combined !== null
       ? {
           headline: m(
-            msg`${{ free: totalFree }} free across ${plural(
+            msg`${{ free: formatBytes(combined.freeBytes) }} free across ${plural(
               { count: diskCount },
               {
                 one: part`${{ count: diskCount }} disk`,
@@ -79,20 +84,18 @@ function storageTooltip(
             )}`,
           ),
           detail: m(
-            msg`${{ used: formatBytes(storage.usedAllBytes) }} / ${{ total: totalCapacity }} used (${{ percent: storage.allUsedPercent }}%)`,
+            msg`${{ used: formatBytes(combined.usedBytes) }} / ${{ total: formatBytes(combined.totalBytes) }} used (${{ percent: combined.usedPercent }}%)`,
           ),
         }
       : singleDiskMatchesGauge && onlyDisk !== undefined
         ? {
-            headline: m(msg`${{ free: totalFree }} free of ${{ total: totalCapacity }}`),
+            headline: m(msg`${{ free: primaryFree }} free of ${{ total: primaryTotal }}`),
             detail: m(
-              msg`${{ percent: storage.allUsedPercent }}% used · 1 disk · ${{ name: onlyDisk.displayName }}`,
+              msg`${{ percent: storage.primary.usedPercent }}% used · 1 disk · ${{ name: onlyDisk.displayName }}`,
             ),
           }
         : {
-            headline: m(
-              msg`${{ free: formatBytes(storage.primary.freeBytes) }} free of ${{ total: formatBytes(storage.primary.totalBytes) }}`,
-            ),
+            headline: m(msg`${{ free: primaryFree }} free of ${{ total: primaryTotal }}`),
             detail: m(msg`${{ percent: storage.primary.usedPercent }}% used`),
           };
   const warning =

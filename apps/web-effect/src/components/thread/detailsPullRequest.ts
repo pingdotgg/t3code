@@ -35,8 +35,9 @@ import {
   SPLIT_DIVIDER,
   SPLIT_PRIMARY,
   SPLIT_SECONDARY,
-  HEADING_ROW,
+  TITLE_ROW,
   CHECKS_ROW,
+  CHECKS_ROW_FAILING,
   TONE_DESTRUCTIVE,
   TONE_PRIMARY,
 } from "./detailsStyles.ts";
@@ -388,48 +389,25 @@ export const DetailsPullRequest = Html.component({
               key: "card",
               props: { environmentId: props.environmentId, reference: ref, detail },
             });
-      const openRow = (text: string, className: string) => {
+      // The title row wraps to two lines; a conventional-commit prefix eats most of one line.
+      const openRow = (text: string, className: string, wrap = false) => {
         const render = (trigger: Tooltip.TriggerPart) =>
           PlainButton(h, { element: trigger(h.button) })
             .on("click", ({ meta, ctrl, shift, alt }) =>
               DetailsPullRequestMessage.PressedOpen({ external: meta || ctrl || shift || alt }),
             )
             .attr("aria-label", openLabel)
-            .class(className)
+            .class(wrap ? TITLE_ROW : className)
             .children(
               stateGlyph,
-              h.span.class("min-w-0 flex-1 truncate text-left", LABEL).children(text),
-            );
-        return card === null
-          ? Tooltip.Trigger(h, { key: "open", label: openLabel, render })
-          : Tooltip.CardTrigger(h, {
-              key: "open",
-              card,
-              variant: "glass",
-              align: "start",
-              sideOffset: 4,
-              popupClass: "max-w-80 text-left whitespace-normal",
-              render,
-            });
-      };
-
-      // apps/web's heading part: "#number title" on one line above the checks summary.
-      const openHeading = (text: string, tall: boolean) => {
-        const render = (trigger: Tooltip.TriggerPart) =>
-          PlainButton(h, { element: trigger(h.button) })
-            .on("click", ({ meta, ctrl, shift, alt }) =>
-              DetailsPullRequestMessage.PressedOpen({ external: meta || ctrl || shift || alt }),
-            )
-            .attr("aria-label", openLabel)
-            .class(HEADING_ROW, tall && "min-h-8")
-            .children(
-              stateGlyph,
-              h.span
-                .class("flex min-w-0 items-center gap-1")
-                .children(
-                  h.span.class("shrink-0 tabular-nums").children(`#${props.number}`),
-                  h.span.attr("dir", textDirection(text)).class("truncate").children(text),
-                ),
+              wrap
+                ? h.span
+                    .class(
+                      "min-w-0 flex-1 text-left line-clamp-2 wrap-anywhere whitespace-normal leading-4.5",
+                    )
+                    .attr("dir", textDirection(text))
+                    .children(text)
+                : h.span.class("min-w-0 flex-1 truncate text-left", LABEL).children(text),
             );
         return card === null
           ? Tooltip.Trigger(h, { key: "open", label: openLabel, render })
@@ -474,45 +452,52 @@ export const DetailsPullRequest = Html.component({
       const chip = action === null ? null : chipFor(m, action, term, props.inThisThread);
       const body =
         detail !== null && (showChecks || chip !== null || watching)
-          ? h.div
-              .class("flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-x-2 pe-1")
-              .children(
-                h.div.class("flex min-w-0 grow basis-36 flex-col").children(
-                  openHeading(detail.title, !showChecks),
+          ? h.div.class("pb-1.5").children(
+              openRow(detail.title, ROW, true),
+              h.div
+                .class(
+                  "flex h-5 min-w-0 items-center gap-0.5 ps-9 pe-2.5 text-xs text-muted-foreground pointer-coarse:h-8",
+                )
+                .children(
+                  h.span
+                    .attr("aria-hidden", "true")
+                    .class("me-1 shrink-0 tabular-nums")
+                    .children(`#${props.number}`),
                   showChecks && rollup !== null
                     ? ChecksPopover(h, {
                         key: "checks",
                         checksState: rollup,
                         checks: detail.checks,
-                        variant: "summary",
-                        triggerClass: CHECKS_ROW,
+                        variant: "count",
+                        triggerClass: rollup === "failing" ? CHECKS_ROW_FAILING : CHECKS_ROW,
                       })
                     : null,
+                  watching ? watchButton("icon") : null,
+                  h.span.class("flex-1"),
+                  chip === null
+                    ? null
+                    : Tooltip.Trigger(h, {
+                        key: "chip",
+                        label: chip.tooltip,
+                        render: (trigger) =>
+                          PlainButton(h, {
+                            element: trigger(h.button),
+                            props: { disabled: model.busy },
+                            onPress: DetailsPullRequestMessage.PressedChip(),
+                          })
+                            .class(chip.destructive ? TONE_DESTRUCTIVE : TONE_PRIMARY)
+                            .children(
+                              model.busy && action === "merge" ? m(msg("Merging...")) : chip.label,
+                              chip.external
+                                ? LucideIcon(h, ArrowUpRight, { size: 12 }).attr(
+                                    "class",
+                                    "size-3 shrink-0",
+                                  )
+                                : null,
+                            ),
+                      }),
                 ),
-                watching ? watchButton("icon") : null,
-                chip === null
-                  ? null
-                  : Tooltip.Trigger(h, {
-                      key: "chip",
-                      label: chip.tooltip,
-                      render: (trigger) =>
-                        PlainButton(h, {
-                          element: trigger(h.button),
-                          props: { disabled: model.busy },
-                          onPress: DetailsPullRequestMessage.PressedChip(),
-                        })
-                          .class(chip.destructive ? TONE_DESTRUCTIVE : TONE_PRIMARY)
-                          .children(
-                            model.busy && action === "merge" ? m(msg("Merging...")) : chip.label,
-                            chip.external
-                              ? LucideIcon(h, ArrowUpRight, { size: 12 }).attr(
-                                  "class",
-                                  "size-3 shrink-0",
-                                )
-                              : null,
-                          ),
-                    }),
-              )
+            )
           : watching
             ? h.div
                 .class(SPLIT)

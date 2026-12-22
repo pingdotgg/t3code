@@ -1643,8 +1643,8 @@ export function workEntryThreadRead(
 
 /** apps/web's live thought preview: the reasoning's first sentence or bold heading, as text. */
 export function liveThoughtPreview(entry: WorkEntry): string {
-  // apps/web THOUGHT_PREVIEW_SOURCE_MAX_LENGTH bounds what is read.
-  return liveThoughtLine(entry.output.slice(0, 8_192));
+  // apps/web THOUGHT_PREVIEW_SOURCE_MAX_LENGTH bounds what is read, after the latest heading is found.
+  return liveThoughtLine(entry.output, (text) => text.slice(0, 8_192));
 }
 
 /** A work group's summary ("Ran 2 commands, read a file") in `resolve`'s language. */
@@ -3582,7 +3582,7 @@ export function projectThreadSnapshot(
   const hidesTools = toolCallVisibility === "hideSuccessful" || toolCallVisibility === "hideAll";
   const hiddenAnchors = new Set<Entry>();
   const blankless = withoutSupersededBlankReplies(shown);
-  const kept = zen
+  const visibleEntries = zen
     ? zenEntries(
         blankless,
         activeRun !== undefined && !turnEnded ? activeRun.id : null,
@@ -3601,6 +3601,19 @@ export function projectThreadSnapshot(
         hiddenAnchors.add(entry);
         return true;
       });
+  // apps/web: a compaction replaces the one shown right before it in the same run, unless that
+  // one failed.
+  const isCompaction = (entry: Entry | undefined): entry is Entry =>
+    entry !== undefined && "row" in entry && entry.row._tag === "Compaction";
+  const kept = visibleEntries.filter((entry, index) => {
+    const next = visibleEntries[index + 1];
+    return !(
+      isCompaction(entry) &&
+      isCompaction(next) &&
+      next.runId === entry.runId &&
+      entry.item.status !== "failed"
+    );
+  });
   // apps/web: a steer the agent has not read yet starts no reply, so it waits below the running
   // turn's work and live row instead of splitting them, until the provider places it.
   const isPendingSteer = (entry: Entry): entry is Extract<Entry, { kind: "user" }> =>

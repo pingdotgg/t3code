@@ -73,6 +73,27 @@ it("a backtick in a triple-backtick line no longer hides the media below it (#50
   );
 });
 
+it("a body that is one HTML media table keeps its footnotes, as apps/web (#62315)", () => {
+  const tableOnly = [
+    "<table>",
+    "<tr><td>",
+    "",
+    "Before[^a]",
+    "",
+    "</td><td>",
+    "",
+    "https://example.com/after.mp4\n\nAfter[^b]\n\n[^a]: First\n\n[^b]: Second",
+    "",
+    "</td></tr>",
+    "</table>",
+  ].join("\n");
+  // Split into cells, a cell would cite notes the other defines; the body stays whole instead.
+  assert.deepStrictEqual(
+    pullRequestBodySegments(tableOnly).map((segment) => segment.kind),
+    ["markdown"],
+  );
+});
+
 const Body = Html.component({
   name: "PullRequestMarkdownHarness",
   props: Schema.Struct({ markdown: Schema.String }),

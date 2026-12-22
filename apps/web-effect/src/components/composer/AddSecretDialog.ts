@@ -144,7 +144,7 @@ export const AddSecretDialog = Html.component({
         const m = messagesFor($.reads.i18n.locale);
         const source = pickedSource(sourcesOf($.queries), $.model.provider, m);
         const value = Redacted.value($.model.value).trim();
-        const { name } = $.model;
+        const name = $.model.name.trim();
         if (!canAdd($.model, $.props.takenNames, source !== undefined)) return $.model;
         if (source === undefined) {
           // A pasted `NAME=value` line saves only the key.
@@ -164,8 +164,8 @@ export const AddSecretDialog = Html.component({
       const m = messagesFor(h.reads.i18n.locale);
       const sources = sourcesOf(h.queries);
       const source = pickedSource(sources, model.provider, m);
-      const problem =
-        model.name === "" ? null : pastedSecretNameProblem(model.name, h.props.takenNames);
+      const name = model.name.trim();
+      const problem = name === "" ? null : pastedSecretNameProblem(name, h.props.takenNames);
       const valueField =
         source === undefined
           ? Input(h, {
@@ -314,5 +314,5 @@ const canAdd = (
   fromSource: boolean,
 ) =>
   (fromSource ? model.reference.trim() !== "" : Redacted.value(model.value).trim() !== "") &&
-  model.name !== "" &&
-  pastedSecretNameProblem(model.name, takenNames) === null;
+  model.name.trim() !== "" &&
+  pastedSecretNameProblem(model.name.trim(), takenNames) === null;

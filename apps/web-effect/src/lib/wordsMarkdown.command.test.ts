@@ -176,6 +176,19 @@ it.each([
   },
 );
 
+it.each([
+  ["(auth)/[slug]/page.tsx", "(auth)/[slug]/page.tsx"],
+  ["[[...slug]].tsx", "[[...slug]].tsx"],
+  ["+page.svelte", "+page.svelte"],
+  ["$postId.tsx", "$postId.tsx"],
+  ["(Next.js 15) [Node.js 22] +1.5 $1.5M app/page.tsx", "app/page.tsx"],
+])(
+  "a fence's info %j titles its code block with a route file %j, as apps/web (#62666)",
+  (meta, title) => {
+    assert.strictEqual(extractFenceTitle(meta), title);
+  },
+);
+
 const previewTarget = {
   anchorId: "chip-1",
   path: "/repo/shot.png",

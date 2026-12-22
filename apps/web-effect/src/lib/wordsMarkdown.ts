@@ -64,7 +64,6 @@ import {
 } from "@t3tools/shared/markdownLinks";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { parseUrl } from "@t3tools/shared/url";
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import { textDirection } from "@t3tools/shared/textDirection";
@@ -136,7 +135,11 @@ import { LazyPullRequestLinkCard } from "../components/pullRequest/lazyPullReque
 import { LazyIssueLinkCard } from "../components/issue/lazyIssueLinkCard.ts";
 import { mayBeIssueLink } from "../components/issue/issueLinkShape.ts";
 import { LazyThreadChipCard } from "../components/thread/lazyThreadChipCard.ts";
-import { MarkdownHostPaths, MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
+import {
+  MarkdownHostPaths,
+  MarkdownServerOrigin,
+  threadLinkOrigins,
+} from "./markdown/serverOrigin.ts";
 import {
   drawMentionChips,
   MarkdownMentionCatalog,
@@ -635,14 +638,8 @@ const BLOCK_CHILDREN = new Set([
 
 // apps/web's parseChatThreadLinkHref: a thread route on this page's origin, the configured
 // hosted app, or the message's own server is a thread link too.
-const CONFIGURED_HOSTED_APP_URL =
-  import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
 const parseChatThreadLinkHref = (href: string, serverOrigin?: string | undefined) =>
-  parseThreadLinkHref(href, [
-    typeof window === "undefined" ? "" : window.location.origin,
-    CONFIGURED_HOSTED_APP_URL,
-    ...(serverOrigin === undefined ? [] : [serverOrigin]),
-  ]);
+  parseThreadLinkHref(href, threadLinkOrigins(serverOrigin));
 
 function isInlineImage(node: Node): boolean {
   if (!(node instanceof Element)) return false;
@@ -932,8 +929,15 @@ interface CodeFrameInput {
 
 const FENCE_TITLE_ATTR_REGEX =
   /(?:^|\s)(?:title|file(?:name)?)=(?:"(?!\s*")([^"]+)"|'(?!\s*')([^']+)'|([^\s"']\S*))/i;
-const FENCE_FILENAME_TOKEN_REGEX =
-  /^(?:\/|(?:\.{1,2}\/)*)[\p{L}\p{N}_@][\p{L}\p{M}\p{N}_@./-]*\.[A-Za-z0-9]+$/u;
+const FENCE_FILENAME_CHAR = String.raw`[\p{L}\p{M}\p{N}_@./+$\-]`;
+// Brackets must pair up, and a signed or priced number is not a name, so prose like
+// `(Next.js 15)` or `$1.5M` cannot hide the file name after it.
+const FENCE_FILENAME_TOKEN_REGEX = new RegExp(
+  String.raw`^(?:\/|(?:\.{1,2}\/)*)(?![.\/\-]|[+$]\$?\d+\.\d)` +
+    String.raw`(?:${FENCE_FILENAME_CHAR}|\[${FENCE_FILENAME_CHAR}+\]|\[\[${FENCE_FILENAME_CHAR}+\]\]|\(${FENCE_FILENAME_CHAR}+\))+` +
+    String.raw`\.[A-Za-z0-9]+$`,
+  "u",
+);
 // Only when no ordinary file name is present, so a word like `.NET` cannot hide `app.cs`.
 const FENCE_DOTFILE_TOKEN_REGEX = /^(?:\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\p{N}_.-]*$/u;
 

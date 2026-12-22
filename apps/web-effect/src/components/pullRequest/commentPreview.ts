@@ -1,4 +1,5 @@
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
 import { renderWordsHtml } from "../../lib/wordsMarkdown.ts";
 
@@ -56,7 +57,6 @@ export function pullRequestCommentPreview(body: string, provider: string): strin
   if (typeof document === "undefined") return body.replace(/\s+/gu, " ").trim();
   const template = document.createElement("template");
   template.innerHTML = renderWordsHtml(body, false, false, false);
-  return previewText(template.content, provider === "github", false)
-    .replace(/\s+/gu, " ")
-    .trim();
+  const githubEmoji = sourceControlClients.find(provider)?.githubEmoji ?? false;
+  return previewText(template.content, githubEmoji, false).replace(/\s+/gu, " ").trim();
 }

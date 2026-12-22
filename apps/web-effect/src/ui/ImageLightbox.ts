@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import type { MarkedText } from "@t3tools/client-runtime/errors";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlKeyboard, HtmlSubscription } from "effect/ui/html";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -16,7 +16,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { isMacPlatform, resolveEventKeys } from "@t3tools/shared/keybindings";
 import { msg } from "gt-i18n";
 import { ChevronLeft, ChevronRight, MessageSquarePlus, Pencil, X } from "lucide";
 
@@ -486,26 +486,43 @@ const relayed = Subscription.make(
 
 const MAC = isMacPlatform(typeof navigator === "undefined" ? "" : navigator.platform);
 
-// apps/web's drawing keys: a tool's letter, and Command/Ctrl+Z to undo, with no other modifier.
-// CapsLock types the capital letter without Shift.
-export const DRAWING_SHORTCUTS = [
-  ...Object.entries(TOOL_SHORTCUTS).flatMap(([key, tool]) =>
-    [key, key.toUpperCase()].map((typed) => ({
-      key: typed,
-      shift: false,
-      message: Msg.PickedTool({ tool }),
-      whileModal: true,
-    })),
-  ),
-  ...["z", "Z"].map((typed) => ({
+// apps/web's drawing keys: a tool's letter, with no modifier. CapsLock types the capital letter
+// without Shift.
+export const DRAWING_SHORTCUTS = Object.entries(TOOL_SHORTCUTS).flatMap(([key, tool]) =>
+  [key, key.toUpperCase()].map((typed) => ({
     key: typed,
     shift: false,
-    ...(MAC ? { meta: true } : { ctrl: true }),
-    message: Msg.PressedUndo(),
+    message: Msg.PickedTool({ tool }),
     whileModal: true,
   })),
-];
-const drawingKeys = HtmlSubscription.shortcuts(DRAWING_SHORTCUTS);
+);
+const drawingShortcut = HtmlKeyboard.shortcuts(DRAWING_SHORTCUTS);
+
+/**
+ * A drawing key's message: a tool's letter, or Command/Ctrl+Z to undo with no other modifier,
+ * whose physical key stands in on a non-Latin layout, as apps/web reads it.
+ */
+export const drawingKeyOf = (press: Parameters<typeof drawingShortcut>[0]) => {
+  const mod = MAC ? press.meta && !press.ctrl : press.ctrl && !press.meta;
+  if (
+    mod &&
+    !press.alt &&
+    !press.shift &&
+    !press.editable &&
+    resolveEventKeys({
+      key: press.key,
+      code: press.code,
+      metaKey: press.meta,
+      ctrlKey: press.ctrl,
+      shiftKey: press.shift,
+      altKey: press.alt,
+    }).has("z")
+  ) {
+    return Msg.PressedUndo();
+  }
+  return drawingShortcut(press);
+};
+const drawingKeys = HtmlSubscription.onDocument("keydown", drawingKeyOf, { preventDefault: true });
 
 const drawEventMessage = (event: DrawEvent) => {
   switch (event._tag) {

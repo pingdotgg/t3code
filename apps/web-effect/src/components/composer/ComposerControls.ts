@@ -97,17 +97,17 @@ type H = Html.H<ComposerMessage>;
 
 /** apps/web's ComposerControl: the footer's text and icon buttons. */
 export const COMPOSER_CONTROL =
-  "relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-(--control-radius) border border-transparent px-2 text-base font-medium text-foreground/80 sm:text-sm outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:text-muted-foreground [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4";
+  "relative inline-flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-(--control-radius) border border-transparent px-2 text-base font-medium text-foreground/80 sm:text-sm outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:text-muted-foreground [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4";
 
 /**
  * apps/web's ComposerControl at `size="xs"`: the resting phone composer's quieter controls.
  */
 export const COMPOSER_CONTROL_XS =
-  "relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-(--control-radius) border border-transparent px-1.75 text-sm font-normal text-foreground/70 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground disabled:pointer-events-none disabled:opacity-64 sm:h-6 sm:text-xs dark:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0";
+  "relative inline-flex h-7 cursor-pointer select-none items-center gap-1 rounded-(--control-radius) border border-transparent px-1.75 text-sm font-normal text-foreground/70 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground disabled:pointer-events-none disabled:opacity-64 sm:h-6 sm:text-xs dark:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0";
 
 /** apps/web's ghost icon button at the composer's `size-7`. */
 export const COMPOSER_ICON_BUTTON =
-  "relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) border border-transparent text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:size-7 [&_svg]:pointer-events-none [&_svg]:text-muted-foreground";
+  "relative inline-flex size-8 shrink-0 cursor-pointer select-none items-center justify-center rounded-(--control-radius) border border-transparent text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:size-7 [&_svg]:pointer-events-none [&_svg]:text-muted-foreground";
 
 /** apps/web's SharedTooltipTrigger on a composer control: `element` becomes the trigger. */
 export const WithTooltip = (

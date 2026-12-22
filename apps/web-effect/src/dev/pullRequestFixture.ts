@@ -57,12 +57,12 @@ const Gallery = Html.component({
       .class("grid shrink-0 grid-cols-2 gap-2 border-b border-border p-3 text-xs md:grid-cols-5")
       .children(
         cell(
-          "summary",
+          "failing",
           ChecksPopover(h, {
-            key: "summary",
+            key: "failing",
             checksState: "failing",
             checks: MIXED,
-            variant: "summary",
+            variant: "count",
           }),
         ),
         cell(

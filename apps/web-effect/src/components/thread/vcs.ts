@@ -143,23 +143,23 @@ export function resolveQuickAction(status: VcsStatusResult | null, m: M) {
     );
   }
   if (status.hasWorkingTreeChanges) {
-    if (isBehind || (!status.hasUpstream && !status.hasPrimaryRemote)) return run(commit, "commit");
+    if (isBehind || !status.hasPrimaryRemote) return run(commit, "commit");
     if (hasOpenPr || status.isDefaultRef) return run(m(msg("Commit & push")), "commit_push");
     return run(
       m(msg`Commit, push & ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`),
       "commit_push_pr",
     );
   }
+  // apps/web: an upstream alone cannot push or open a request without the primary remote.
+  const publish = {
+    label: m(msg("Publish repository")),
+    disabled: false,
+    icon: "push",
+    action: "publish",
+    hint: null,
+  } satisfies GitQuickAction;
   if (!status.hasUpstream) {
-    if (!status.hasPrimaryRemote) {
-      return {
-        label: m(msg("Publish repository")),
-        disabled: false,
-        icon: "push",
-        action: "publish",
-        hint: null,
-      } satisfies GitQuickAction;
-    }
+    if (!status.hasPrimaryRemote) return publish;
     if (!isAhead) {
       return hasOpenPr
         ? hint(commit, upToDate, "commit")
@@ -175,9 +175,13 @@ export function resolveQuickAction(status: VcsStatusResult | null, m: M) {
     );
   }
   if (isBehind) return run(m(msg("Pull")), "pull");
-  if (isAhead) return hasOpenPr || status.isDefaultRef ? run(push, "push") : pushAndPr();
+  if (isAhead) {
+    if (!status.hasPrimaryRemote) return publish;
+    return hasOpenPr || status.isDefaultRef ? run(push, "push") : pushAndPr();
+  }
   if (hasOpenPr) return hint(commit, upToDate, "commit");
   if (hasDefaultBranchDelta && !status.isDefaultRef) {
+    if (!status.hasPrimaryRemote) return publish;
     return run(
       m(msg`Create ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`),
       "create_pr",
@@ -200,7 +204,6 @@ export function gitMenuItems(status: VcsStatusResult | null, m: M): ReadonlyArra
   const hasBranch = status.refName !== null;
   const hasOpenPr = status.pr?.state === "open";
   const isBehind = status.behindCount > 0;
-  const reachesRemote = status.hasUpstream || status.hasPrimaryRemote;
   const item = (value: GitMenuItem["value"], label: string, disabled: boolean): GitMenuItem => ({
     value,
     label,
@@ -216,7 +219,7 @@ export function gitMenuItems(status: VcsStatusResult | null, m: M): ReadonlyArra
   const push = item(
     "push",
     m(msg({ context: "verb, git action" })`Push`),
-    !(hasBranch && !isBehind && status.aheadCount > 0 && reachesRemote),
+    !(hasBranch && !isBehind && status.aheadCount > 0 && status.hasPrimaryRemote),
   );
   if (hasOpenPr) return [commit, push];
   return [
@@ -231,7 +234,7 @@ export function gitMenuItems(status: VcsStatusResult | null, m: M): ReadonlyArra
         hasBranch &&
         (status.aheadOfDefaultCount ?? status.aheadCount) > 0 &&
         !isBehind &&
-        reachesRemote
+        status.hasPrimaryRemote
       ),
     ),
   ];
@@ -250,9 +253,7 @@ function menuDisabledReason(value: GitMenuItem["value"], status: VcsStatusResult
   if (value === "push") {
     if (!hasBranch) return m(msg("Detached HEAD: check out a branch before pushing."));
     if (isBehind) return m(msg("Branch is behind upstream. Pull/rebase before pushing."));
-    if (!status.hasUpstream && !status.hasPrimaryRemote) {
-      return m(msg('Add an "origin" remote before pushing.'));
-    }
+    if (!status.hasPrimaryRemote) return m(msg('Add an "origin" remote before pushing.'));
     if (status.aheadCount <= 0) return m(msg("No local commits to push."));
     return m(msg("Push is currently unavailable."));
   }
@@ -261,7 +262,7 @@ function menuDisabledReason(value: GitMenuItem["value"], status: VcsStatusResult
       msg`Detached HEAD: check out a branch before creating a ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
     );
   }
-  if (!status.hasUpstream && !status.hasPrimaryRemote) {
+  if (!status.hasPrimaryRemote) {
     return m(
       msg`Add an "origin" remote before creating a ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
     );

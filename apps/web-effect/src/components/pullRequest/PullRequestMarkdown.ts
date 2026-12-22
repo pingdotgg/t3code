@@ -54,7 +54,8 @@ export const findReferenceDefinitions = (body: string): ReadonlyArray<string> =>
   return definitions;
 };
 
-// Footnotes number across the whole body; split, a segment would cite notes another one defines.
+// Footnotes number across the whole body; split, a segment (or a media table's cell) would cite
+// notes another one defines.
 const FOOTNOTE_DEFINITION_PATTERN = /\[\^[^\]\s]+\]:/u;
 
 const SEGMENT_CACHE_MAX = 64;
@@ -66,7 +67,7 @@ export const pullRequestBodySegments = (body: string): ReadonlyArray<PullRequest
   if (cached !== undefined) return cached;
   const split = splitPullRequestBody(body, findReferenceDefinitions);
   const segments: ReadonlyArray<PullRequestBodySegment> =
-    split.length > 1 && FOOTNOTE_DEFINITION_PATTERN.test(body)
+    (split.length > 1 || split[0]?.kind === "table") && FOOTNOTE_DEFINITION_PATTERN.test(body)
       ? [{ id: "markdown:0", kind: "markdown", text: body.trim(), sourceOffset: 0 }]
       : split;
   if (segmentCache.size >= SEGMENT_CACHE_MAX) {

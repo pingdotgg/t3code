@@ -1,10 +1,10 @@
-import { HtmlCommand, HtmlKeyboard } from "effect/ui/html";
+import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import {
-  DRAWING_SHORTCUTS,
+  drawingKeyOf,
   ImageLightboxMessage as Msg,
   ImageLightboxRelay,
   SaveDrawing,
@@ -140,14 +140,14 @@ describe("ImageLightbox drawing", () => {
 });
 
 describe("ImageLightbox drawing keys", () => {
-  const keyOf = HtmlKeyboard.shortcuts(DRAWING_SHORTCUTS);
   const press = (
     key: string,
     mods: { shift?: boolean; ctrl?: boolean; alt?: boolean; meta?: boolean } = {},
+    code = "",
   ) =>
-    keyOf({
+    drawingKeyOf({
       key,
-      code: "",
+      code,
       shift: mods.shift ?? false,
       ctrl: mods.ctrl ?? false,
       alt: mods.alt ?? false,
@@ -169,5 +169,11 @@ describe("ImageLightbox drawing keys", () => {
     assert.isUndefined(press("z", { ctrl: true }));
     assert.isUndefined(press("z", { meta: true, alt: true }));
     assert.isUndefined(press("z", { meta: true, ctrl: true }));
+  });
+
+  it("undo works on a non-Latin layout by its physical key, as apps/web (#61949)", () => {
+    assert.deepStrictEqual(press("я", { meta: true }, "KeyZ"), Msg.PressedUndo());
+    assert.deepStrictEqual(press("ז", { meta: true }, "KeyZ"), Msg.PressedUndo());
+    assert.isUndefined(press("я", { meta: true, shift: true }, "KeyZ"));
   });
 });
