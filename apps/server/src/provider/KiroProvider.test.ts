@@ -1,10 +1,8 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { KiroSettings } from "@t3tools/provider-kiro/settings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
@@ -126,7 +124,7 @@ const check = (
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, cli.spawner),
     );
     return { snapshot, invoked: cli.invoked };
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+  }).pipe(Effect.provide(NodeServices.layer));
 
 describe("KiroProvider", () => {
   // `whoami` outputs recorded from Kiro CLI 2.27.0.
