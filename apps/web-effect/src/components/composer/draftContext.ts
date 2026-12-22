@@ -1,12 +1,9 @@
-import * as Option from "effect/Option";
+import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { Subscription } from "effect/ui";
 
-import { DraftContext } from "../../domain/composer/composerSchemas.ts";
-import { storedJson } from "../../lib/storage.ts";
-
-export const draftContextStorageKey = (key: string) => `t3code.effect.draftContext.${key}`;
-const store = (key: string) => storedJson(draftContextStorageKey(key), DraftContext);
+import type { DraftContext } from "../../domain/composer/composerSchemas.ts";
+import { readContext, writeContext } from "./composerDraftFile.ts";
 
 const EMPTY: DraftContext = { annotations: [], threadMentions: [], replyTo: null };
 
@@ -15,13 +12,12 @@ export const isEmptyDraftContext = (context: DraftContext) =>
   context.threadMentions.length === 0 &&
   context.replyTo === null;
 
-export const readDraftContext = (key: string): DraftContext =>
-  Option.getOrElse(store(key).read(), () => EMPTY);
+export const readDraftContext = (key: string): DraftContext => readContext(key);
 
 export const writeDraftContext = (key: string, context: DraftContext): void =>
-  store(key).write(context);
+  void writeContext(key, context);
 
-export const removeDraftContext = (key: string) => store(key).remove;
+export const removeDraftContext = (key: string) => Effect.sync(() => writeDraftContext(key, EMPTY));
 
 /**
  * Saves the draft's context whenever it changes, as apps/web's persisted draft does; an emptied
@@ -30,7 +26,5 @@ export const removeDraftContext = (key: string) => store(key).remove;
 export const persistDraftContext = (key: string | null, context: DraftContext) =>
   key !== null &&
   Subscription.make("draft-context", `${key}\u0000${JSON.stringify(context)}`, () =>
-    Stream.fromEffect(
-      isEmptyDraftContext(context) ? store(key).remove : store(key).set(context),
-    ).pipe(Stream.drain),
+    Stream.fromEffect(Effect.sync(() => writeDraftContext(key, context))).pipe(Stream.drain),
   );

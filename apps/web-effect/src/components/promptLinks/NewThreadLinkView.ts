@@ -31,7 +31,7 @@ import type { M as Messages } from "gt-i18n";
 
 import { ModelChoice, RuntimeModeValue } from "../../domain/composer/composerSchemas.ts";
 import { localeOf, messagesFor } from "../../i18n/messages.ts";
-import { storedJson } from "../../lib/storage.ts";
+import { writeSession } from "../composer/composerDraftFile.ts";
 import { ProjectItem, ThreadItem } from "../../model.ts";
 import { AppRoute, DraftId, threadRoute } from "../../routes.ts";
 import * as ComposerApi from "../../services/ComposerApi.ts";
@@ -43,8 +43,7 @@ import { makeInEnvironment } from "../palette/paletteEnvironment.ts";
 import { hasPendingKeys } from "../composer/pendingKeys.ts";
 import { linkPage } from "./linkPage.ts";
 
-// NewThreadView's draft session, which that lazy page owns; the link writes one for it to open,
-// as the sidebar's draftSessions.ts keeps its own copy of the key.
+// NewThreadView's draft session, which that lazy page owns; the link writes one for it to open.
 const DraftSession = Schema.Struct({
   environmentId: EnvironmentId,
   projectId: Schema.NullOr(ProjectId),
@@ -56,8 +55,10 @@ const DraftSession = Schema.Struct({
   envMode: Schema.Literals(["local", "worktree", "previous"]),
   selectedBranch: Schema.NullOr(Schema.String),
 });
-const draftSessionStore = (draftId: DraftId) =>
-  storedJson(`t3code.effect.draftSession.${draftId}`, DraftSession);
+const draftSessionStore = (draftId: DraftId) => ({
+  set: (session: typeof DraftSession.Type) =>
+    Effect.sync(() => void writeSession(draftId, session)),
+});
 const draftComposerKey = (draftId: DraftId) => `draft:${draftId}`;
 
 export const NewThreadLinkProps = Schema.Struct({

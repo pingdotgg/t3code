@@ -283,7 +283,7 @@ export const NewThreadProps = Schema.Struct({
 });
 export type NewThreadProps = typeof NewThreadProps.Type;
 
-export { DRAFT_SESSION_STORAGE_PREFIX, draftComposerKey } from "./newThread/draftSession.ts";
+export { draftComposerKey } from "./newThread/draftSession.ts";
 
 /**
  * A draft's terminal drawer, as apps/web's on a draft: the thread the draft starts as on its
@@ -1341,10 +1341,19 @@ const sessionOf = (model: NewThreadModel): DraftSession => ({
   extraModels: model.extraModels,
   interactionMode: model.interactionMode,
   runtimeMode: model.runtimeMode,
-  envMode: model.envMode,
-  selectedBranch: model.selectedBranch,
+  // apps/web keeps "the previous worktree" as that worktree, picked by its path.
+  ...(model.envMode === "previous" && model.previousWorktree !== null
+    ? {
+        envMode: "worktree" as const,
+        selectedBranch: model.selectedBranch ?? model.previousWorktree.branch,
+        worktreePath: model.worktreePath ?? model.previousWorktree.worktreePath,
+      }
+    : {
+        envMode: model.envMode === "previous" ? ("local" as const) : model.envMode,
+        selectedBranch: model.selectedBranch,
+        worktreePath: model.worktreePath,
+      }),
   startFromOrigin: model.startFromOrigin,
-  worktreePath: model.worktreePath,
   worktreeRepositories: model.worktreeRepositories,
   environmentSelection: model.environmentSelection,
   loadBalancedEnvironmentId: model.loadBalancedEnvironmentId,

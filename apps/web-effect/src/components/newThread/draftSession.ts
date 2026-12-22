@@ -5,7 +5,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { ModelChoice, RuntimeModeValue } from "../../domain/composer/composerSchemas.ts";
-import { storedJson, storedKeys } from "../../lib/storage.ts";
+import { Command, Component } from "effect/ui";
+
+import { listSessions, readSession, writeSession } from "../composer/composerDraftFile.ts";
 import { DraftId } from "../../routes.ts";
 
 /** "previous" reuses the project's most recently updated worktree, as apps/web's picker offers. */
@@ -62,12 +64,37 @@ export const DraftSession = Schema.Struct({
 });
 export type DraftSession = typeof DraftSession.Type;
 
-/** Storage key prefix of draft sessions; the sidebar lists and discards drafts by it. */
-export const DRAFT_SESSION_STORAGE_PREFIX = "t3code.effect.draftSession.";
 /** The composer draft (text, attachments) of a draft session, under ComposerApi's draft store. */
 export const draftComposerKey = (draftId: DraftId) => `draft:${draftId}`;
-export const draftSessionStore = (draftId: DraftId) =>
-  storedJson(`${DRAFT_SESSION_STORAGE_PREFIX}${draftId}`, DraftSession);
+
+const decodeSession = Schema.decodeUnknownOption(DraftSession);
+const ClearDraftSession = Command.make(
+  "t3/newThread/ClearDraftSession",
+  { args: { draftId: Schema.String } },
+  ({ draftId }) =>
+    Effect.sync(() => {
+      writeSession(draftId, null);
+      return Component.noop;
+    }),
+);
+
+/**
+ * A draft session, kept in apps/web's composer drafts as its draft thread, with the model and
+ * modes in the draft beside it, as apps/web keeps them.
+ */
+export const draftSessionStore = (draftId: DraftId) => {
+  const read = (): Option.Option<DraftSession> =>
+    Option.flatMap(Option.fromNullishOr(readSession(draftId)), decodeSession);
+  const write = (session: DraftSession) => void writeSession(draftId, session);
+  return {
+    read,
+    get: Effect.sync(read),
+    write,
+    set: (session: DraftSession) => Effect.sync(() => write(session)),
+    remove: Effect.sync(() => void writeSession(draftId, null)),
+    clear: () => ClearDraftSession.make({ draftId }),
+  };
+};
 
 /**
  * apps/web's checkout removal: every draft of the removed checkout, including one per thread
@@ -75,9 +102,9 @@ export const draftSessionStore = (draftId: DraftId) =>
  */
 export const moveProjectDraftSessions = (from: ScopedProjectRef, to: ScopedProjectRef) =>
   Effect.forEach(
-    storedKeys().filter((key) => key.startsWith(DRAFT_SESSION_STORAGE_PREFIX)),
-    (key) => {
-      const store = storedJson(key, DraftSession);
+    listSessions(),
+    ([draftId]) => {
+      const store = draftSessionStore(DraftId.make(draftId));
       return Effect.flatMap(store.get, (session) =>
         Option.isSome(session) &&
         session.value.environmentId === from.environmentId &&

@@ -974,59 +974,61 @@ it.effect("a stashed prompt keeps the context its chips cite, and brings it back
 );
 
 const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const fromJson = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.NullOr(
-      Schema.Struct({
-        text: Schema.String,
-        attachments: Schema.Array(Schema.Unknown),
-        previews: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-      }),
-    ),
-  ),
+const SavedFile = Schema.fromJsonString(
+  Schema.Struct({
+    state: Schema.Struct({
+      draftsByThreadKey: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+      entries: Schema.optional(Schema.Array(Schema.Unknown)),
+    }),
+  }),
 );
-const draftText = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ text: Schema.String })),
-);
-const STASH_KEY = "t3code.effect.prompt-stash.v1";
-const stashEntry = (id: string, text: string) => ({
+const decodeSavedFile = Schema.decodeUnknownSync(SavedFile);
+// apps/web's composer drafts and prompt stash, which both apps keep.
+const DRAFTS_KEY = "t3code:composer-drafts:v1";
+const THREAD_DRAFT = `${PRIMARY_ENVIRONMENT_ID}:thread-1`;
+const savedDrafts = (drafts: Readonly<Record<string, unknown>>) =>
+  toJson({
+    state: {
+      draftsByThreadKey: drafts,
+      draftThreadsByThreadKey: {},
+      logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+    },
+    version: 9,
+  });
+const stashOf = (entries: ReadonlyArray<unknown>) => toJson({ version: 2, state: { entries } });
+const stashEntry = (id: string, prompt: string) => ({
   id,
   createdAt: "2026-12-02T00:00:00.000Z",
-  text,
+  prompt,
   attachments: [],
+  droppedImageNames: [],
 });
 const restoreButtons = HtmlLocator.role("button", { name: /^Restore stashed prompt: / });
 
 it.effect(
-  "the stash lists apps/web's stashed prompts after this app's own, and one taken stays taken",
+  "the stash lists the prompts apps/web stashed, and one taken leaves the stash both apps keep",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-      yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 3. Open stash." }));
+      yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 2. Open stash." }));
       const restore = (text: RegExp) =>
         HtmlLocator.role("button", { name: new RegExp(`^Restore stashed prompt: ${text.source}`) });
-      yield* play.expect(restore(/mine/)).toExist();
-      yield* play.expect(restore(/Stashed/)).toExist();
       yield* play.expect(restore(/older/)).toExist();
       yield* play.click(restore(/Stashed/));
       yield* play
-        .expect(HtmlLocator.role("button", { name: "Stashed prompts: 2. Open stash." }))
+        .expect(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }))
         .toExist();
-      // apps/web's own copy is left for going back to apps/web.
-      assert.strictEqual(
-        (yield* storedLocally).local?.[APPS_WEB_STASH_KEY],
-        toJson(appsWebPromptStash),
+      // The entry this app can't read stays for apps/web.
+      const stash = decodeSavedFile((yield* storedLocally).local?.[APPS_WEB_STASH_KEY]);
+      assert.deepStrictEqual(
+        stash.state.entries?.map((entry) => (entry as { readonly id: unknown }).id),
+        ["stash-2", 3],
       );
     }).pipe(
       Effect.provide(
         composerApp({
           url: "/threads/thread-1",
-          storage: {
-            local: {
-              [APPS_WEB_STASH_KEY]: toJson(appsWebPromptStash),
-              [STASH_KEY]: toJson([stashEntry("own-1", "mine")]),
-            },
-          },
+          storage: { local: { [APPS_WEB_STASH_KEY]: toJson(appsWebPromptStash) } },
         }),
       ),
     ),
@@ -1040,10 +1042,10 @@ it.effect(
       const badge = (count: number) =>
         HtmlLocator.role("button", { name: `Stashed prompts: ${count}. Open stash.` });
       yield* play.expect(HtmlLocator.label("Message")).toExist();
-      yield* writeFromAnotherTab(STASH_KEY, toJson([stashEntry("other-1", "x")]));
+      yield* writeFromAnotherTab(APPS_WEB_STASH_KEY, stashOf([stashEntry("other-1", "x")]));
       yield* play.expect(badge(1)).toExist();
       yield* setStorageUnreadable(true);
-      yield* writeFromAnotherTab(STASH_KEY, "[]");
+      yield* writeFromAnotherTab(APPS_WEB_STASH_KEY, stashOf([]));
       yield* play.expect(badge(1)).toExist();
       yield* setStorageUnreadable(false);
       yield* writeFromAnotherTab("unrelated", "1");
@@ -1054,17 +1056,24 @@ it.effect(
     }).pipe(Effect.provide(playComposer())),
 );
 
-const DRAFT_KEY = `t3code.effect.draft.${threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") })}`;
+// An image another tab uploaded, as this app saves one: its bytes, kept by its upload.
 const OTHER_TAB_IMAGE = {
-  type: "image" as const,
   id: "first",
   name: "image.png",
   mimeType: "image/png",
   sizeBytes: 1,
+  dataUrl: "data:image/png;base64,AA==",
+  attachmentId: "first",
 };
-const savedDraft = Effect.map(storedLocally, (stored) =>
-  fromJson(stored.local?.[DRAFT_KEY] ?? "null"),
-);
+/** A composer's saved draft, by apps/web's key; null when there is none. */
+const savedEntry = (key: string) =>
+  Effect.map(storedLocally, (stored) => {
+    const raw = stored.local?.[DRAFTS_KEY];
+    return raw === undefined ? null : (decodeSavedFile(raw).state.draftsByThreadKey?.[key] ?? null);
+  });
+const savedDraft = savedEntry(THREAD_DRAFT);
+const promptOf = (entry: unknown) =>
+  entry === null ? null : (entry as { readonly prompt: string }).prompt;
 
 it.effect(
   "a draft open in two tabs keeps what each tab changed, and waits out unreadable storage, as apps/web [#56802] [#56835]",
@@ -1075,17 +1084,19 @@ it.effect(
       assert.strictEqual(yield* editorValue, "draft");
       // The other tab attached an image to the same draft.
       yield* writeFromAnotherTab(
-        DRAFT_KEY,
-        toJson({
-          text: "draft",
-          attachments: [OTHER_TAB_IMAGE],
-          previews: { first: "data:image/png;base64,AA==" },
+        DRAFTS_KEY,
+        savedDrafts({
+          [THREAD_DRAFT]: {
+            prompt: "draft",
+            attachments: [OTHER_TAB_IMAGE],
+            previews: { first: "data:image/png;base64,AA==" },
+          },
         }),
       );
       yield* play.mounted(MountPromptEditor, edited("edited draft"));
       yield* TestClock.adjust("300 millis");
       assert.deepStrictEqual(yield* savedDraft, {
-        text: "edited draft",
+        prompt: "edited draft",
         attachments: [OTHER_TAB_IMAGE],
         previews: { first: "data:image/png;base64,AA==" },
       });
@@ -1094,16 +1105,22 @@ it.effect(
       yield* play.mounted(MountPromptEditor, edited("edited again"));
       yield* TestClock.adjust("300 millis");
       yield* setStorageUnreadable(false);
-      assert.strictEqual((yield* savedDraft)?.text, "edited draft");
+      assert.strictEqual(promptOf(yield* savedDraft), "edited draft");
       yield* play.mounted(MountPromptEditor, edited("edited again!"));
       yield* TestClock.adjust("300 millis");
-      assert.strictEqual((yield* savedDraft)?.text, "edited again!");
-      assert.deepStrictEqual((yield* savedDraft)?.attachments, [OTHER_TAB_IMAGE]);
+      assert.deepInclude(yield* savedDraft, {
+        prompt: "edited again!",
+        attachments: [OTHER_TAB_IMAGE],
+      });
     }).pipe(
       Effect.provide(
         composerApp({
           url: "/threads/thread-1",
-          storage: { local: { [DRAFT_KEY]: toJson({ text: "draft", attachments: [] }) } },
+          storage: {
+            local: {
+              [DRAFTS_KEY]: savedDrafts({ [THREAD_DRAFT]: { prompt: "draft", attachments: [] } }),
+            },
+          },
         }),
       ),
     ),
@@ -1118,12 +1135,12 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
       // Another tab still holds the sent message with its image.
       yield* writeFromAnotherTab(
-        DRAFT_KEY,
-        toJson({ text: "Ship it", attachments: [OTHER_TAB_IMAGE] }),
+        DRAFTS_KEY,
+        savedDrafts({ [THREAD_DRAFT]: { prompt: "Ship it", attachments: [OTHER_TAB_IMAGE] } }),
       );
       yield* play.mounted(MountPromptEditor, edited("follow-up"));
       yield* TestClock.adjust("300 millis");
-      assert.deepStrictEqual(yield* savedDraft, { text: "follow-up", attachments: [] });
+      assert.deepStrictEqual(yield* savedDraft, { prompt: "follow-up", attachments: [] });
     }).pipe(Effect.provide(playComposer())),
 );
 
@@ -1139,7 +1156,7 @@ it.effect(
       yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
       assert.strictEqual(yield* savedDraft, null);
       yield* firePageEvent("pagehide");
-      assert.match((yield* savedDraft)?.text ?? "", /^Read my notes /);
+      assert.match(promptOf(yield* savedDraft) ?? "", /^Read my notes /);
       // A page kept for back navigation drops the copy once the send is over.
       yield* Deferred.succeed(uploaded, undefined);
       yield* play.expect(HtmlLocator.label("Message")).toExist();
@@ -1154,8 +1171,6 @@ it.effect(
 );
 
 // ThreadView moves the draft when a thread continues on another machine; here, the move itself.
-const storedDraftKey = (key: string) => `t3code.effect.draft.${key}`;
-const textOf = (raw: string | undefined) => (raw === undefined ? null : draftText(raw).text);
 it.effect(
   "an unsent draft follows its thread to another machine, unless one waits there, as apps/web [#59951]",
   () =>
@@ -1163,36 +1178,42 @@ it.effect(
       const api = yield* ComposerApi.ComposerApi;
       yield* api.moveDraft("here", "there");
       yield* api.moveDraft("busy", "taken");
-      const { local = {} } = yield* storedLocally;
-      assert.isUndefined(local[storedDraftKey("here")]);
-      assert.strictEqual(textOf(local[storedDraftKey("there")]), "unsent");
-      assert.strictEqual(textOf(local[storedDraftKey("busy")]), "mine");
-      assert.strictEqual(textOf(local[storedDraftKey("taken")]), "theirs");
+      assert.isNull(yield* savedEntry("here"));
+      assert.strictEqual(promptOf(yield* savedEntry("there")), "unsent");
+      assert.strictEqual(promptOf(yield* savedEntry("busy")), "mine");
+      assert.strictEqual(promptOf(yield* savedEntry("taken")), "theirs");
 
       // Its context and pasted keys go too, even with no text beside them.
       const registry = yield* AtomRegistry.AtomRegistry;
+      const from = threadKey({
+        environmentId: PRIMARY_ENVIRONMENT_ID,
+        threadId: ThreadId.make("a"),
+      });
+      const to = threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("b") });
       const mention = { threadId: ThreadId.make("thread-x"), title: "Other thread" };
-      writeDraftContext("keys", { annotations: [], threadMentions: [mention], replyTo: null });
+      writeDraftContext(from, { annotations: [], threadMentions: [mention], replyTo: null });
       const pasted = {
         id: 1,
         name: "OPENAI_API_KEY",
         value: Redacted.make("sk-fake-0123456789"),
         text: Redacted.make("OPENAI_API_KEY=sk-fake-0123456789"),
       };
-      registry.set(DraftPendingKeys.family("keys"), [pasted]);
-      yield* api.moveDraft("keys", "moved");
-      assert.deepStrictEqual(readDraftContext("moved").threadMentions, [mention]);
-      assert.deepStrictEqual(readDraftContext("keys").threadMentions, []);
-      assert.deepStrictEqual(registry.get(DraftPendingKeys.family("moved")), [pasted]);
-      assert.deepStrictEqual(registry.get(DraftPendingKeys.family("keys")), []);
+      registry.set(DraftPendingKeys.family(from), [pasted]);
+      yield* api.moveDraft(from, to);
+      assert.deepStrictEqual(readDraftContext(to).threadMentions, [mention]);
+      assert.deepStrictEqual(readDraftContext(from).threadMentions, []);
+      assert.deepStrictEqual(registry.get(DraftPendingKeys.family(to)), [pasted]);
+      assert.deepStrictEqual(registry.get(DraftPendingKeys.family(from)), []);
     }).pipe(
       Effect.provide(
         composerApp({
           storage: {
             local: {
-              [storedDraftKey("here")]: toJson({ text: "unsent", attachments: [] }),
-              [storedDraftKey("busy")]: toJson({ text: "mine", attachments: [] }),
-              [storedDraftKey("taken")]: toJson({ text: "theirs", attachments: [] }),
+              [DRAFTS_KEY]: savedDrafts({
+                here: { prompt: "unsent", attachments: [] },
+                busy: { prompt: "mine", attachments: [] },
+                taken: { prompt: "theirs", attachments: [] },
+              }),
             },
           },
         }),

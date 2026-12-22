@@ -1,16 +1,12 @@
-import {
-  draftStorageKey,
-  PROMPT_STASH_STORAGE_KEY,
-} from "../components/composer/appsWebDraftImport.ts";
+import { COMPOSER_DRAFTS_KEY, PROMPT_STASH_KEY } from "../components/composer/composerDraftFile.ts";
 
 // The server deletes pending uploads after a day, and an in-app recording has no original file
-// to attach again, so its bytes stay here (too large for the localStorage drafts) until
-// no draft or stashed prompt names it. apps/web keeps its own, under its own drafts.
-const DATABASE_NAME = "t3code.effect:voice-recordings";
+// to attach again, so its bytes stay here (too large for the localStorage drafts) until no draft
+// or stashed prompt names it: apps/web's database, beside the drafts both apps keep.
+const DATABASE_NAME = "t3code:voice-recordings";
 const STORE_NAME = "recordings";
 // Another tab may have saved a recording its draft has not persisted yet.
 const PRUNE_MIN_AGE_MS = 60 * 60 * 1000;
-const DRAFT_PREFIX = draftStorageKey("");
 
 interface StoredRecording {
   readonly file: File;
@@ -58,20 +54,14 @@ async function withStore<A>(
 
 /** The saved drafts and stash, as stored: a recording's unique name appears in what names it. */
 function savedDraftTexts(): ReadonlyArray<string> | null {
-  const texts: Array<string> = [];
   try {
-    for (let index = 0; index < window.localStorage.length; index++) {
-      const key = window.localStorage.key(index);
-      if (key === null || (key !== PROMPT_STASH_STORAGE_KEY && !key.startsWith(DRAFT_PREFIX))) {
-        continue;
-      }
+    return [COMPOSER_DRAFTS_KEY, PROMPT_STASH_KEY].flatMap((key) => {
       const value = window.localStorage.getItem(key);
-      if (value !== null) texts.push(value);
-    }
+      return value === null ? [] : [value];
+    });
   } catch {
     return null;
   }
-  return texts;
 }
 
 async function pruneRecordings(now: number): Promise<void> {

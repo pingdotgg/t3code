@@ -25,7 +25,7 @@ import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { T3ServerRequestError } from "../services/T3Server.ts";
 import { Toast } from "../ui/index.ts";
 import { ComposerAsk } from "./composer/composerState.ts";
-import { SaveDraftPick } from "./composer/draftPicks.ts";
+import { SaveDraftPick, writeDraftPick } from "./composer/draftPicks.ts";
 import { ThreadAsk } from "./thread/messages.ts";
 import { PanelAsk } from "./panel/panelRequest.ts";
 import { withProactiveOffer } from "./panel/proactivePanels.ts";
@@ -1650,10 +1650,9 @@ describe("ThreadView progressive find", () => {
           model: "gpt-5",
           options: [{ id: "reasoningEffort", value: "low" }],
         };
-        const { storage } = memoryStorage({
-          "t3code.effect.composer.draftPicks": JSON.stringify({ [key]: { model: pick } }),
-        });
+        const { storage } = memoryStorage();
         vi.stubGlobal("window", { localStorage: storage });
+        writeDraftPick(key, { model: pick });
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
         const s = yield* loaded();
         assert.deepStrictEqual(s.model.heldModel, pick);
@@ -1663,10 +1662,9 @@ describe("ThreadView progressive find", () => {
     it.effect("a seeded pick applies only while the thread has not started, as apps/web", () =>
       Effect.gen(function* () {
         const seeded = { provider: ProviderInstanceId.make("codex"), model: "gpt-5", seeded: true };
-        const { storage } = memoryStorage({
-          "t3code.effect.composer.draftPicks": JSON.stringify({ [key]: { model: seeded } }),
-        });
+        const { storage } = memoryStorage();
         vi.stubGlobal("window", { localStorage: storage });
+        writeDraftPick(key, { model: seeded });
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
         const sentTo = (rows: ReadonlyArray<readonly [string, string]>, runtimeStatus?: string) =>
           Effect.map(Story.make(ThreadView, props), (s) => {
