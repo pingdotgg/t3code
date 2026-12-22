@@ -91,7 +91,7 @@ export const acceptWebhookDedupe = Effect.fn("ScheduledTaskService.acceptWebhook
     bodyText: request.bodyText,
   });
   if (pending.length > 0) {
-    yield* sql`UPDATE scheduled_task_webhook_pending SET request_json = ${requestJson},
+    yield* sql`UPDATE scheduled_task_webhook_pending SET request_json = ${requestJson}, task_json = ${yield* encodePendingTask(task)},
       delivery_ids_json = json_insert(delivery_ids_json, '$[#]', ${deliveryId}) WHERE delivery_id = ${pending[0]!.delivery_id}`;
     yield* replaceDeliveryRequest(pending[0]!.delivery_id);
     return logCoalesced ? ("coalesced" as const) : ("coalesced_unlogged" as const);

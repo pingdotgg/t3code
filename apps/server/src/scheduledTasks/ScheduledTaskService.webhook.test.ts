@@ -802,6 +802,36 @@ it.effect(
   },
 );
 
+it.effect("a signed request that joins an older unsigned one still runs", () => {
+  const workers = new Map<string, Effect.Effect<void>>();
+  return withService(
+    ({ service, sql, launches }) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* webhookTaskInput({
+            schedule: {
+              type: "webhook",
+              dedupe: { coalesceKey: "{{headers.content-type}}", coalesceWindowSeconds: 10 },
+            },
+          }),
+        );
+        yield* service.triggerWebhook(requestFor(task));
+        yield* sql`UPDATE scheduled_task_webhook_pending
+          SET task_json = json_set(task_json, '$.schedule.signature', NULL)
+          WHERE task_id = ${task.id}`;
+        const signed = yield* service.triggerWebhook(requestFor(task, { body: nthBody(2) }));
+        assert.deepInclude(signed, { outcome: "coalesced" });
+        yield* TestClock.adjust("10 seconds");
+        yield* waitForSpan(
+          workers.get("webhook-coalescing")!,
+          "ScheduledTaskService.dispatchPendingWebhook",
+        );
+        assert.equal(yield* Queue.size(launches), 1);
+      }),
+    { workers },
+  );
+});
+
 it.effect("a relayed delivery refused for its signature runs once the secret is right", () =>
   withService(({ service, launches }) =>
     Effect.gen(function* () {

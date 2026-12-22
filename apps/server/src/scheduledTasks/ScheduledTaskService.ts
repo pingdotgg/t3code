@@ -1682,8 +1682,9 @@ export const layer = Layer.effect(
                 ? "The task's trigger changed before this delivery ran."
                 : webhookPolicyBlock !== undefined
                   ? webhookPolicyBlock
-                  : // The task as it was when the request arrived: older versions accepted unsigned ones.
-                    task.schedule.type === "webhook" && task.schedule.signature === null
+                  : // Older versions accepted unsigned requests, so check the task then and now.
+                    active.schedule.signature === null ||
+                      (task.schedule.type === "webhook" && task.schedule.signature === null)
                     ? "The request was accepted without a signature."
                     : !active.enabled
                       ? "The task was paused before this delivery ran."
