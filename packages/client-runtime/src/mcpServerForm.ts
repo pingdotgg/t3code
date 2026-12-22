@@ -1,12 +1,22 @@
 import {
   McpServerName,
+  type AgentMcpServer,
   type McpServerConfig,
   type McpServerTransport,
   type McpServerVariable,
 } from "@t3tools/contracts";
+import { isWebUrl } from "@t3tools/shared/url";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-i18n";
 
-import { isWebUrl } from "../../browser/webUrl";
+import type { AtomCommandResult } from "./state/runtime.ts";
+import type { McpServerCommands } from "./toolsSettings.ts";
+
+/** What the form was opened for: a new server, a saved one, or one from an agent's own config. */
+export type McpServerFormMode =
+  | { readonly kind: "add" }
+  | { readonly kind: "edit"; readonly name: string; readonly config: McpServerConfig }
+  | { readonly kind: "import"; readonly name: string; readonly server: AgentMcpServer };
 
 /** An environment variable or header being edited. */
 export interface McpVariableDraft {
@@ -52,6 +62,25 @@ export const newVariableDraft = (): McpVariableDraft => ({
   sensitive: true,
 });
 
+export function initialDraft(mode: McpServerFormMode): McpServerDraft {
+  switch (mode.kind) {
+    case "add":
+      return draftOf("");
+    case "edit":
+      return draftOf(mode.name, mode.config.transport);
+    case "import":
+      return draftOf(mode.name, mode.server.transport);
+  }
+}
+
+/** The names a draft can't take: every server's on the environment, except the one being edited. */
+export function takenServerNames(
+  mode: McpServerFormMode,
+  names: Iterable<string>,
+): ReadonlySet<string> {
+  return new Set([...names].filter((name) => mode.kind !== "edit" || name !== mode.name));
+}
+
 export function draftOf(name: string, transport?: McpServerTransport): McpServerDraft {
   const variables = (
     transport === undefined ? [] : transport.type === "stdio" ? transport.env : transport.headers
@@ -92,6 +121,10 @@ function oauthDraftOf(
 export const keepsSavedValue = (variable: McpVariableDraft) =>
   variable.savedAs !== undefined && variable.value.length === 0;
 
+/** A variable added and left without entering anything, which mobile's editor drops. */
+export const isBlankVariable = (variable: McpVariableDraft) =>
+  variable.savedAs === undefined && variable.name.trim() === "" && variable.value === "";
+
 export type McpServerDraftProblem =
   | { readonly field: "name"; readonly reason: "invalid" | "taken" }
   | { readonly field: "command" | "url"; readonly reason: "missing" | "invalid" }
@@ -104,6 +137,53 @@ export type McpServerDraftProblem =
       readonly id: number;
       readonly reason: "name" | "duplicate" | "value";
     };
+
+export function draftProblemCopy(problem: McpServerDraftProblem): string {
+  switch (problem.field) {
+    case "name":
+      return problem.reason === "taken"
+        ? msg("T3 Code already has a server with this name.")
+        : msg("Use lowercase letters, digits, - and _, starting with a letter.");
+    case "command":
+      return msg("Enter the command that starts the server.");
+    case "url":
+      return problem.reason === "missing"
+        ? msg("Enter the server's URL.")
+        : msg("Enter an http:// or https:// URL.");
+    case "clientId":
+      return msg("Enter the client ID you registered.");
+    case "issuer":
+    case "tokenEndpoint":
+      return msg("Enter an http:// or https:// URL.");
+    case "variable":
+      return problem.reason === "name"
+        ? msg("Give it a name without spaces.")
+        : problem.reason === "duplicate"
+          ? msg("This name is already used above.")
+          : msg("Enter a value, or remove it.");
+  }
+}
+
+/** Mobile's note under the variables; web sets the reference in code type. */
+export const VARIABLE_REFERENCE_HINT = msg`Write ${{ reference: "${NAME}" }} to read a value from the environment's variables instead of saving it here.`;
+
+/** The form's section that holds the field with the problem. */
+export function draftProblemSection(
+  problem: McpServerDraftProblem,
+): "server" | "variables" | "client" {
+  switch (problem.field) {
+    case "name":
+    case "command":
+    case "url":
+      return "server";
+    case "variable":
+      return "variables";
+    case "clientId":
+    case "issuer":
+    case "tokenEndpoint":
+      return "client";
+  }
+}
 
 const isServerName = Schema.is(McpServerName);
 const VARIABLE_NAME = /^[^\s=:]+$/;
@@ -198,7 +278,7 @@ function oauthOf(oauth: McpOAuthDraft): Extract<McpServerTransport, { type: "htt
 }
 
 /** The config to save. `previous` is the server being edited or imported: its switch carries over. */
-export function configOf(
+export function draftConfig(
   draft: McpServerDraft,
   previous?: Pick<McpServerConfig, "enabled">,
 ): McpServerConfig {
@@ -226,4 +306,48 @@ export function configOf(
           })(),
         };
   return { enabled: previous?.enabled ?? true, transport };
+}
+
+/**
+ * Saves a draft that `draftProblem` accepts. T3's sign-in belongs to the server's address: a new one
+ * would strand the old grant, out of reach of Sign out and Remove, and moving back would revive it.
+ * So it goes first. The result is null, with nothing saved, when the server is removed meanwhile:
+ * saving would add it back.
+ */
+export async function saveServerDraft(
+  mode: McpServerFormMode,
+  draft: McpServerDraft,
+  {
+    signOut,
+    save,
+    hasServer,
+  }: McpServerCommands & {
+    /** Whether the environment has the server now, not when the form last rendered. */
+    readonly hasServer: (name: string) => boolean;
+  },
+): Promise<{
+  readonly name: string;
+  readonly config: McpServerConfig;
+  readonly result: AtomCommandResult<unknown, unknown> | null;
+}> {
+  const name = draft.name.trim();
+  // An import is off only when every agent that names it has it switched off.
+  const config = draftConfig(
+    draft,
+    mode.kind === "edit"
+      ? mode.config
+      : mode.kind === "import"
+        ? { enabled: mode.server.sources.some((source) => source.disabled !== true) }
+        : undefined,
+  );
+  const previous = mode.kind === "edit" ? mode.config.transport : undefined;
+  if (
+    previous?.type === "http" &&
+    (config.transport.type !== "http" || config.transport.url !== previous.url)
+  ) {
+    const result = await signOut({ server: name });
+    if (result._tag === "Failure") return { name, config, result };
+    if (!hasServer(name)) return { name, config, result: null };
+  }
+  return { name, config, result: await save({ mcpServers: { [name]: config } }) };
 }
