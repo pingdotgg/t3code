@@ -1,6 +1,7 @@
 import {
   ManagedPolicyClient,
   ManagedPolicyDocument,
+  type ManagedPolicyRemote,
   SERVER_EXIT_CODE_MANAGED_POLICY,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -9,12 +10,18 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as Jwk from "effect/jose/Jwk";
+import * as Jwt from "effect/jose/Jwt";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import type * as Redacted from "effect/Redacted";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { writeFileStringAtomically } from "./atomicWrite.ts";
 import * as HostProcess from "./HostProcess.ts";
 
 export class ManagedPolicyFileError extends Schema.TaggedError<ManagedPolicyFileError>()(
@@ -92,6 +99,135 @@ export const readManagedPolicyFile = Effect.fn("readManagedPolicyFile")(function
       ),
     );
   return yield* decodeDocument(path, raw);
+});
+
+const REMOTE_POLICY_TYP = "t3-managed-policy+jwt";
+// Startup waits for this, so an unreachable host must give way to the cached copy quickly.
+const REMOTE_POLICY_TIMEOUT = Duration.seconds(5);
+const RemotePolicyClaims = Schema.Record(Schema.String, Schema.Json);
+const decodeClaims = Schema.decodeUnknownEffect(RemotePolicyClaims);
+const encodeDocument = Schema.encodeEffect(ManagedPolicyDocument);
+
+/** The file to publish at `url`: `document` signed with the PKCS#8 PEM Ed25519 `privateKey`. */
+export const signRemotePolicy = Effect.fn("signRemotePolicy")(function* (input: {
+  readonly document: ManagedPolicyDocument;
+  readonly url: string;
+  readonly privateKey: Redacted.Redacted<string>;
+}) {
+  const key = yield* Jwk.importPkcs8(input.privateKey, "EdDSA");
+  const document = yield* encodeDocument(input.document);
+  const claims = yield* decodeClaims({ ...document, aud: input.url });
+  return yield* Jwt.sign(RemotePolicyClaims, claims, key, { typ: REMOTE_POLICY_TYP });
+});
+
+/** Fails when the server could not enforce a remote policy. */
+type RemotePolicyCheck = (
+  document: ManagedPolicyDocument,
+) => Effect.Effect<unknown, ManagedPolicyFileError>;
+
+/**
+ * Download the policy `remote` points at, or use the last copy that verified. The user owns that
+ * copy, so the signature stops edits and `aud` stops another URL's policy being swapped in.
+ * Only a caller with a `check` saves: any other could replace a usable copy with one the server
+ * cannot enforce.
+ */
+const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
+  { url }: ManagedPolicyRemote,
+  keys: ReadonlyArray<Jwk.PublicKey>,
+  check: RemotePolicyCheck | undefined,
+) {
+  const unusable = (reason: string) => (cause: unknown) =>
+    new ManagedPolicyFileError({ path: url, reason, cause });
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const cachePath = path.join(yield* HostProcess.HomeDirectory, ".t3", "managed-policy.jwt");
+  const verify = Effect.fnUntraced(function* (token: string) {
+    const { claims } = yield* Effect.firstSuccessOf(
+      keys.map((key) =>
+        Jwt.verify(RemotePolicyClaims, token.trim(), key, {
+          typ: REMOTE_POLICY_TYP,
+          audience: url,
+        }),
+      ),
+    ).pipe(Effect.mapError(unusable("it is not signed for this URL by a pinned key")));
+    const { aud: _aud, ...policy } = claims;
+    const document = yield* decodeDocument(url, policy);
+    if (document.remote !== undefined) {
+      return yield* unusable("a remote policy cannot point at another one")(undefined);
+    }
+    if (check !== undefined) yield* check(document);
+    return document;
+  });
+
+  const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+  return yield* client.get(url).pipe(
+    Effect.flatMap((response) => response.text),
+    Effect.timeout(REMOTE_POLICY_TIMEOUT),
+    Effect.mapError(unusable("it cannot be downloaded")),
+    Effect.flatMap((token) =>
+      verify(token).pipe(
+        Effect.tap(() =>
+          check === undefined
+            ? Effect.void
+            : writeFileStringAtomically({ filePath: cachePath, contents: token }).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not save the managed policy.", cause),
+                ),
+              ),
+        ),
+      ),
+    ),
+    Effect.catchTags({
+      ManagedPolicyFileError: (error) =>
+        fs.readFileString(cachePath).pipe(
+          Effect.flatMap(verify),
+          Effect.tap(() =>
+            Effect.logWarning("Using the saved managed policy; the current one is unusable.", {
+              url,
+              reason: error.reason,
+            }),
+          ),
+          Effect.mapError(() =>
+            unusable(`${error.reason}, and no usable earlier copy is saved`)(error.cause),
+          ),
+        ),
+    }),
+  );
+});
+
+/**
+ * `found`, or the policy it points at. Without that policy the pointer itself applies, which
+ * restricts nothing, unless it is `required`: a server outage must not stop everyone's work.
+ */
+export const resolveRemotePolicy = Effect.fn("resolveRemotePolicy")(function* (
+  found: { readonly source: string; readonly document: ManagedPolicyDocument },
+  check?: RemotePolicyCheck,
+) {
+  const { remote } = found.document;
+  if (remote === undefined) return found;
+  const keys = yield* Effect.forEach(remote.publicKeys, (pem) => Jwk.importSpki(pem, "EdDSA")).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ManagedPolicyFileError({
+          path: found.source,
+          reason: "its publicKeys are not all Ed25519 public keys in PEM form",
+          cause,
+        }),
+    ),
+  );
+  const resolved = readRemotePolicy(remote, keys, check).pipe(
+    Effect.map((document) => ({ source: remote.url, document })),
+  );
+  if (remote.required === true) return yield* resolved;
+  return yield* resolved.pipe(
+    Effect.catchTags({
+      ManagedPolicyFileError: (error) =>
+        Effect.logWarning("No managed policy restrictions apply; the remote policy is unusable.", {
+          url: remote.url,
+          reason: error.reason,
+        }).pipe(Effect.as(found)),
+    }),
+  );
 });
 
 /** Where a configuration profile's managed preferences land on macOS. */
@@ -584,11 +720,13 @@ const readPlatformPolicy = Effect.fnUntraced(function* (
 /**
  * Read the machine's policy from wherever an administrator put it: a configuration profile on
  * macOS, the Policies registry key on Windows, or the policy file. Two sources are refused rather
- * than merged, so what applies is never a mix nobody wrote.
+ * than merged, so what applies is never a mix nobody wrote. A policy that only points at a remote
+ * one is replaced by it.
  */
 export const readManagedPolicy = Effect.fn("readManagedPolicy")(function* (
   platform: NodeJS.Platform,
   knownDrivers: ReadonlyArray<string> = [],
+  checkRemote?: RemotePolicyCheck,
 ) {
   const filePath = managedPolicyPath(platform);
   const [platformPolicy, file] = yield* Effect.all([
@@ -601,5 +739,7 @@ export const readManagedPolicy = Effect.fn("readManagedPolicy")(function* (
       reason: `a policy file at ${filePath} also exists; deploy the policy one way`,
     });
   }
-  return platformPolicy ?? (file === undefined ? undefined : { source: filePath, document: file });
+  const found =
+    platformPolicy ?? (file === undefined ? undefined : { source: filePath, document: file });
+  return found === undefined ? undefined : yield* resolveRemotePolicy(found, checkRemote);
 });
