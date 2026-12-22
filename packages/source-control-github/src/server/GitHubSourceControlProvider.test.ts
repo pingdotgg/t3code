@@ -165,6 +165,7 @@ function harness(input: {
   readonly resolved?: string;
   readonly gitFailure?: unknown;
   readonly originUrls?: string;
+  readonly ghAuthStatus?: unknown;
 }) {
   const git: Array<readonly [string, unknown]> = [];
   const graphqlCalls: Array<GraphQlCall> = [];
@@ -206,9 +207,11 @@ function harness(input: {
     process: {
       run: (args) =>
         Effect.succeed(
-          args.args[0] === "remote"
-            ? processOutput(input.remotes)
-            : processOutput(input.resolved ?? "", input.resolved ? 0 : 1),
+          args.command === "gh" && args.args[0] === "auth" && input.ghAuthStatus !== undefined
+            ? processOutput(encodeJson(input.ghAuthStatus))
+            : args.args[0] === "remote"
+              ? processOutput(input.remotes)
+              : processOutput(input.resolved ?? "", input.resolved ? 0 : 1),
         ),
     },
   });
@@ -648,6 +651,42 @@ describe("GitHubSourceControlProvider writes", () => {
       });
       assert.deepStrictEqual(requests, ["GET user", "POST orgs/acme/repos"]);
     }).pipe(Effect.provide(layer));
+  });
+
+  // regression: #63479 gh's default host is GH_HOST, then the only signed-in host, then github.com
+  it.effect("creates a repository on the only host gh is signed in to", () => {
+    const requests: Array<string> = [];
+    const { layer } = harness({
+      remotes: "",
+      ghAuthStatus: {
+        hosts: {
+          "github.acme.example": [
+            { state: "success", active: true, host: "github.acme.example", login: "me" },
+          ],
+        },
+      },
+      api: {
+        rest: (input) =>
+          Effect.sync(() => {
+            requests.push(`${input.host} ${input.method ?? "GET"} ${input.path}`);
+            return input.path === "user"
+              ? restResponse({ login: "me" })
+              : restResponse({
+                  full_name: "acme/api",
+                  html_url: `https://${input.host}/acme/api`,
+                  ssh_url: `git@${input.host}:acme/api.git`,
+                });
+          }),
+      },
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      yield* gh.createRepository({ cwd: "/repo", repository: "acme/api", visibility: "private" });
+      assert.deepStrictEqual(requests, [
+        "github.acme.example GET user",
+        "github.acme.example POST orgs/acme/repos",
+      ]);
+    }).pipe(Effect.provideService(HostProcess.Environment, {}), Effect.provide(layer));
   });
 
   it.effect("looks up a bare repository name under the signed-in account on that host", () => {
