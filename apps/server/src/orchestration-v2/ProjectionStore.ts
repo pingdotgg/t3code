@@ -432,11 +432,14 @@ export interface ProjectionInheritedBackgroundTurnItem {
   readonly runId: RunId;
 }
 
-export type ProviderSwitchHistoryItem =
+/** `unread` marks history that cannot fit in a handoff, so its payload was never read. */
+export type HandoffHistoryItem =
   | OrchestrationV2TurnItem
-  | { readonly id: TurnItemId; readonly skipped: true }
-  /** History that cannot fit in a handoff, so its payload was never read. */
   | { readonly id: TurnItemId; readonly runId: RunId | null; readonly unread: true };
+
+export type ProviderSwitchHistoryItem =
+  | HandoffHistoryItem
+  | { readonly id: TurnItemId; readonly skipped: true };
 
 const HANDOFF_HISTORY_ITEM_TYPES = [
   "user_message",
@@ -1115,6 +1118,11 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId | null>,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
+  /** `getHandoffItems` with tool rows too old to fit in a handoff left unread. */
+  readonly getBoundedHandoffItems: (
+    threadId: ThreadId,
+    runIds?: ReadonlyArray<RunId | null>,
+  ) => Effect.Effect<ReadonlyArray<HandoffHistoryItem>, ProjectionStoreV2Error>;
   /** Native occupancy counts full outputs, even when the next handoff only sends their tails. */
   readonly sumTurnStartHistory: (
     threadId: ThreadId,
@@ -8171,7 +8179,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         options:
           | { readonly mode: "turn-start" | "all" }
           | {
-              readonly mode: "switch";
+              readonly mode: "switch" | "bounded";
               readonly leaveOut: (
                 item: Exclude<ProviderSwitchHistoryItem, OrchestrationV2TurnItem>,
               ) => void;
@@ -8202,7 +8210,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${runIds === undefined ? sql`` : turnItemRunIdsMatch(threadId, runIds)}
           ORDER BY ${runIds === undefined ? sql`ordinal` : sql`+ordinal`} ASC, turn_item_id ASC
         `;
-        if (options.mode !== "switch") {
+        if (!("leaveOut" in options)) {
           return yield* visitPayloadPages(keys, (_key, payload) =>
             decodeTurnItemPayload(payload).pipe(Effect.map(visit)),
           );
@@ -8243,6 +8251,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const items: OrchestrationV2TurnItem[] = [];
       yield* visitHistory(threadId, runIds, { mode: "all" }, (item) =>
         items.push(compactHandoffItem(item)),
+      );
+      return items;
+    });
+
+    const getBoundedHandoffItems: ProjectionStoreV2Shape["getBoundedHandoffItems"] = Effect.fn(
+      "ProjectionStore.getBoundedHandoffItems",
+    )(function* (threadId, runIds) {
+      const items: HandoffHistoryItem[] = [];
+      yield* visitHistory(
+        threadId,
+        runIds,
+        {
+          mode: "bounded",
+          leaveOut: (item) => {
+            if ("unread" in item) items.push(item);
+          },
+        },
+        (item) => items.push(compactHandoffItem(item)),
       );
       return items;
     });
@@ -14397,6 +14423,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getHandoffItems: readOnReader(getHandoffItems),
+      getBoundedHandoffItems: readOnReader(getBoundedHandoffItems),
       getPullRequestThreadContext: readOnReader(getPullRequestThreadContext),
       sumTurnStartHistory: readOnReader(sumTurnStartHistory),
       getTurnStartHistory: readOnReader(getTurnStartHistory),
