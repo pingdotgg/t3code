@@ -1,5 +1,9 @@
 import type { OrchestrationV2MessageMediaSizes } from "@t3tools/contracts";
-import { classifyMarkdownImageSource, markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
+import {
+  classifyMarkdownImageSource,
+  markdownImageSizeKey,
+  viewedImageMarkdownSource,
+} from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -15,6 +19,29 @@ export function mayEmbedImages(markdown: string): boolean {
   return /!\[|<img\b/i.test(markdown);
 }
 
+/** The pixel size of a host image, or null when it is missing or its header gives none. */
+const readHostImageSize = Effect.fn("MessageMediaSizes.readHostImageSize")(function* (
+  filePath: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  // The reader refuses non-canonical paths (`./`, symlinks); asset URLs resolve them first too.
+  return yield* toHostDrivePath(filePath).pipe(
+    Effect.flatMap((hostPath) => fileSystem.realPath(hostPath)),
+    Effect.flatMap(readImageDimensionsFromHeader),
+    Effect.orElseSucceed(() => null),
+  );
+});
+
+/** The pixel size of the image a tool opened, from the path the tool reported. */
+export const readViewedImageSize = Effect.fn("MessageMediaSizes.readViewedImageSize")(function* (
+  viewedPath: string,
+  workspaceRoot: string,
+) {
+  // The clients' own rule. It refuses network paths, which Windows would sign in to.
+  const source = classifyMarkdownImageSource(viewedImageMarkdownSource(viewedPath), workspaceRoot);
+  return source._tag === "WorkspaceFile" ? yield* readHostImageSize(source.path) : null;
+});
+
 /**
  * Reads the pixel sizes of the local images a finished message embeds, resolving relative paths
  * the way clients do. Missing or unreadable files are left out.
@@ -24,7 +51,6 @@ export const readMessageMediaSizes = Effect.fn("MessageMediaSizes.read")(functio
   workspaceRoot: string,
 ) {
   const path = yield* Path.Path;
-  const fileSystem = yield* FileSystem.FileSystem;
   const { chatMarkdownImageSources } = yield* Effect.promise(
     () => import("@t3tools/shared/markdownPipeline"),
   );
@@ -42,12 +68,8 @@ export const readMessageMediaSizes = Effect.fn("MessageMediaSizes.read")(functio
   const read = yield* Effect.forEach(
     files,
     (file) =>
-      // The reader refuses non-canonical paths (`./`, symlinks); asset URLs resolve them first too.
-      toHostDrivePath(file.path).pipe(
-        Effect.flatMap((hostPath) => fileSystem.realPath(hostPath)),
-        Effect.flatMap(readImageDimensionsFromHeader),
+      readHostImageSize(file.path).pipe(
         Effect.map((size) => (size === null ? [] : [[file.key, size] as const])),
-        Effect.orElseSucceed(() => []),
       ),
     { concurrency: 4 },
   );

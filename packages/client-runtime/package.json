@@ -84,6 +84,10 @@
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"
     },
+    "./keybinding-when": {
+      "types": "./src/keybindingWhen.ts",
+      "default": "./src/keybindingWhen.ts"
+    },
     "./composer-shortcut-context": {
       "types": "./src/composerShortcutContext.ts",
       "default": "./src/composerShortcutContext.ts"
@@ -203,6 +207,10 @@
     "./side-thread": {
       "types": "./src/sideThread.ts",
       "default": "./src/sideThread.ts"
+    },
+    "./thread-origin": {
+      "types": "./src/threadOrigin.ts",
+      "default": "./src/threadOrigin.ts"
     },
     "./unconfirmed-side-chat-fork": {
       "types": "./src/unconfirmedSideChatFork.ts",
@@ -403,6 +411,10 @@
     "./state/models": {
       "types": "./src/state/models.ts",
       "default": "./src/state/models.ts"
+    },
+    "./state/new-thread-project": {
+      "types": "./src/state/newThreadProject.ts",
+      "default": "./src/state/newThreadProject.ts"
     },
     "./state/orchestration": {
       "types": "./src/state/orchestration.ts",
@@ -1014,7 +1026,7 @@
     "emoji-regex": "10.6.0",
     "emojibase-data": "18.0.0",
     "entities": "8.1.0",
-    "gt-i18n": "12.0.0-samsara.21",
+    "gt-i18n": "12.0.0",
     "jszip": "3.10.1",
     "lucide": "0.564.0",
     "three": "0.180.0",
