@@ -391,7 +391,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
 
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
-    void selectProject(readNewThreadProject(project));
+    void selectProject(lockedEnvironmentId !== null ? project : readNewThreadProject(project));
   }
 
   async function applyProjectSelection(

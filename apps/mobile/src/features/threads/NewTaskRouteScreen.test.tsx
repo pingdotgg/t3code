@@ -54,6 +54,7 @@ const harness = vi.hoisted(() => ({
   },
   multiRepositoryWorkspaces: false,
   canOperate: true,
+  readNewThreadProject: vi.fn((project: EnvironmentProject) => project),
   setProject: vi.fn(),
   openScratch: vi.fn(),
   createProject: vi.fn(),
@@ -136,7 +137,6 @@ vi.mock("../../components/ui/SearchField", () => ({
     />
   ),
 }));
-vi.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
 vi.mock("../../lib/uuid", () => ({
   uuidv4: vi.fn().mockReturnValueOnce("group-project").mockReturnValue("group-command"),
 }));
@@ -174,6 +174,9 @@ vi.mock("../../state/entities", () => ({
       ]),
     ),
   waitForProject: harness.waitForProject,
+}));
+vi.mock("../../state/new-thread-project", () => ({
+  readNewThreadProject: (project: EnvironmentProject) => harness.readNewThreadProject(project),
 }));
 vi.mock("../../state/session", () => ({
   useEnvironmentsWithScope: () =>
@@ -235,6 +238,7 @@ vi.mock("./new-task-flow-provider", () => ({
 
 beforeEach(() => {
   harness.draftKey = "new-task:live";
+  harness.readNewThreadProject.mockReset().mockImplementation((p: EnvironmentProject) => p);
 });
 
 import { NewTaskRouteScreen } from "./NewTaskRouteScreen";
@@ -545,12 +549,14 @@ it("locks project selection and scratch targets to the draft environment when sa
   harness.routeDraft = { text: "", attachments: [], project: undefined };
   harness.selectedEnvironmentId = environmentId;
   harness.hasSecuredKeys = true;
+  harness.readNewThreadProject.mockReturnValue(remoteOnly);
   act(() => root.render(<NewTaskRouteScreen route={{ params: undefined } as never} />));
   expect(container.textContent).toContain(
     "Machine is locked while this draft contains saved secrets. Remove them to switch machines.",
   );
   expect(container.querySelector('[aria-label="remote-only"]')).toBeNull();
   await act(async () => container.querySelector<HTMLElement>('[aria-label="app"]')!.click());
+  expect(harness.readNewThreadProject).not.toHaveBeenCalled();
   expect(harness.setProject).toHaveBeenCalledWith(regular);
 });
 

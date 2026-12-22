@@ -537,7 +537,7 @@ export function NewTaskDraftScreen(props: {
       return;
     }
     if (selection.kind === "select") {
-      setProject(readNewThreadProject(selection.project));
+      setProject(flow.hasSecuredKeys ? selection.project : readNewThreadProject(selection.project));
       return;
     }
     if (selection.kind === "dismiss") {
@@ -557,6 +557,7 @@ export function NewTaskDraftScreen(props: {
     projectScopes,
     projects,
     flow.draftKey,
+    flow.hasSecuredKeys,
     props.initialProjectRef,
     props.incomingShareId,
     props.draftId,
