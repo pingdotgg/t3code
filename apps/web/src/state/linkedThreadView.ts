@@ -149,8 +149,12 @@ export function useLinkedThreadView(
   const view = useAtomValue(peerLinkEnvironment.lastThreadView(targetOf(surface)));
   return {
     view,
-    /** Why the stream is not running: it ended, or it waits to ask again. */
-    error: live.failure ?? view?.error ?? null,
+    /**
+     * Why the stream is not running: it ended, or it waits to ask again. An interruption has no
+     * typed `failure`, only the query's text.
+     */
+    error:
+      live.failure ?? (live.error === null ? null : new Error(live.error)) ?? view?.error ?? null,
     /** Asks again now. */
     retry: live.refresh,
   };
