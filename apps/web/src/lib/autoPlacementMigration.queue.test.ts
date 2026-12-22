@@ -73,6 +73,7 @@ function harness(
     saveResult: true as boolean,
     targets: options.targets ?? [option(TARGET)],
     canRun: (_option: ThreadHandoffOption) => true,
+    clone: async (): Promise<void> => {},
     resourcesGate: null as Promise<void> | null,
     resourcesRead: deferred<void>(),
     startResults: [] as Array<StartResult>,
@@ -114,6 +115,8 @@ function harness(
     isConnected: (environmentId) => state.connected.has(environmentId),
     listTargets: async () => ({ ok: true, value: state.targets }),
     canRunThread: (_thread, candidate) => state.canRun(candidate),
+    canCloneProject: () => true,
+    cloneProject: () => state.clone(),
     readResources: async (environmentIds) => {
       state.resourcesRead.resolve();
       if (state.resourcesGate !== null) await state.resourcesGate;
@@ -438,5 +441,43 @@ describe("moves this client did not start", () => {
     expect(starts).toHaveLength(1);
     expect(stays).toEqual([]);
     expect(migration.pendingKeys()).toEqual([KEY]);
+  });
+});
+
+describe("a machine without the project", () => {
+  const missing = { ...option(TARGET), reason: "No project.", projectSelectionRequired: true };
+
+  it("gets it cloned, then the thread moves by what holds after the clone", async () => {
+    const { state, starts, summaries, migration, advance } = harness({ targets: [missing] });
+    const cloned = deferred<void>();
+    state.clone = () => cloned.promise;
+    const turnedOff = migration.setMachineWeight(SOURCE, 0);
+    await flush();
+    expect(starts).toEqual([]);
+    // Meanwhile the machine cloned to went away, and another one has the project.
+    state.connected.delete(TARGET);
+    state.targets = [option(TARGET), option(OTHER)];
+    cloned.resolve();
+    await turnedOff;
+    expect(summaries).toMatchObject([{ moving: 1, waiting: 0 }]);
+    advance(1_000);
+    await flush();
+    expect(starts.map((start) => start.target)).toEqual([OTHER]);
+  });
+
+  it("does not get the thread when the clone fails, and the user sees why", async () => {
+    const { state, starts, stays, migration, advance } = harness({ targets: [] });
+    await migration.setMachineWeight(SOURCE, 0);
+    advance(10_000);
+    await flush();
+    state.targets = [missing];
+    state.clone = () => Promise.reject(new Error("Permission denied"));
+    for (let retry = 0; retry < 3; retry += 1) {
+      advance(5 * 60_000);
+      await flush();
+    }
+    expect(starts).toEqual([]);
+    // The warning that no machine could take it came with the summary; the failure shows once.
+    expect(stays.map((stay) => stay.kind)).toEqual(["failed"]);
   });
 });

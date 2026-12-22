@@ -24057,6 +24057,15 @@
     ]
   ],
   "a1a771c26098257d": ["Déplacement des fils Auto hors de ", ["machine"]],
+  "5a6da10a20d290b7": "Le clonage prend trop de temps.",
+  "c23239ac7f077205": [
+    "Impossible de cloner ",
+    ["project"],
+    " sur ",
+    ["target"],
+    " : ",
+    ["reason"]
+  ],
   "d78f8a5899b5fa86": ["Déplacement de ", ["thread"], " vers ", ["target"]],
   "b7fd613d4c8484e4": [["thread"], " reste sur ", ["machine"]],
   "867c76cfbe1c4f99": "Aucune autre machine disponible pour Auto ne peut le reprendre.",
