@@ -8,7 +8,7 @@ const TEXT_VERSIONS = new Map([
   [".ipynb", 12],
   [".odp", 13],
   [".ods", 8],
-  [".odt", 24],
+  [".odt", 25],
   [".pptx", 27],
   [".rtf", 19],
   [".xlsx", 8],

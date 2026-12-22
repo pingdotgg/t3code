@@ -380,6 +380,60 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps task list checkboxes in ODT attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "tasks.odt");
+      const ns =
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
+      const bullets = (name: string, ...chars: string[]) =>
+        `<text:list-style style:name="${name}">` +
+        chars
+          .map(
+            (char, index) =>
+              `<text:list-level-style-bullet text:level="${index + 1}" text:bullet-char="${char}"/>`,
+          )
+          .join("") +
+        "</text:list-style>";
+      // LibreOffice saves a Pandoc Word task list with the ☐ or ☒ as the list style's bullet.
+      const { local, central, end } = buildZip({
+        "styles.xml":
+          `<office:document-styles ${ns}><office:styles>` +
+          bullets("WWNum1001", "☐", "☐") +
+          bullets("WWNum1002", "☒", "☒") +
+          bullets("WWNum1003", "•", "☒") +
+          bullets("WWNum1004", "☐", "☒") +
+          bullets("L1", "☐", "☒") +
+          "</office:styles><office:automatic-styles>" +
+          bullets("L2", "☒") +
+          bullets("WWNum1001", "☒") +
+          "</office:automatic-styles></office:document-styles>",
+        "content.xml":
+          `<office:document-content ${ns}><office:automatic-styles>` +
+          bullets("L1", "•") +
+          "</office:automatic-styles><office:body><office:text>" +
+          '<text:list text:style-name="WWNum1001"><text:list-item><text:p>todo item</text:p><text:p>more detail</text:p></text:list-item></text:list>' +
+          '<text:list text:style-name="WWNum1002"><text:list-item><text:p>done item</text:p></text:list-item></text:list>' +
+          '<text:list text:style-name="WWNum1003"><text:list-item><text:p>plain bullet</text:p><text:list><text:list-item><text:p>nested done</text:p></text:list-item></text:list></text:list-item></text:list>' +
+          '<text:list text:style-name="WWNum1001"><text:list-item text:style-override="WWNum1002"><text:p>overridden done</text:p></text:list-item></text:list>' +
+          // List levels restart inside a text box.
+          '<text:list text:style-name="WWNum1003"><text:list-item><text:p>box: <draw:frame><draw:text-box><text:list text:style-name="WWNum1004"><text:list-item><text:p>boxed todo</text:p></text:list-item></text:list></draw:text-box></draw:frame></text:p></text:list-item></text:list>' +
+          // The body's own L1 replaces every level of the L1 in styles.xml, whose automatic L2 never reaches the body.
+          '<text:list text:style-name="L1"><text:list-item><text:p>parent</text:p><text:list><text:list-item><text:p>child</text:p></text:list-item></text:list></text:list-item></text:list>' +
+          '<text:list text:style-name="L2"><text:list-item><text:p>unstyled</text:p></text:list-item></text:list>' +
+          "</office:text></office:body></office:document-content>",
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const expected =
+        "☐ todo item\nmore detail\n☒ done item\nplain bullet\n☒ nested done\n☒ overridden done\nbox: ☐ boxed todo\nparent\nchild\nunstyled";
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
+      const sidecar = yield* documents.ensure(path);
+      expect(sidecar).toBe(path + "-v25.txt");
+      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("preserves ODT Symbol font characters in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -406,7 +460,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v24.txt");
+      expect(sidecar).toBe(path + "-v25.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -1767,7 +1821,7 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v24.txt"
+              ? path + "-v25.txt"
               : item.ext === "odp"
                 ? path + "-v13.txt"
                 : item.ext === "ods"
@@ -2080,7 +2134,7 @@ describe("DocumentText", () => {
         const expectedOdt = "# Report\n## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v24.txt");
+        expect(odtSidecar).toBe(odtPath + "-v25.txt");
         expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
         expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
       }).pipe(Effect.provide(layer)),
