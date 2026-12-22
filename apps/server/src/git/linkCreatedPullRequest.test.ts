@@ -21,6 +21,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -180,4 +181,70 @@ describe("linkCreatedPullRequest", () => {
       url: "http://forge.example:3000/acme/web/pulls/7",
     });
   });
+
+  it.effect("resolves a repository identity only when the URL cannot key the pull request", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:thread:create"),
+        threadId: THREAD_ID,
+        projectId: PROJECT_ID,
+        title: "Thread",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+
+      const lookups = { thread: 0, identity: 0 };
+      const link = (pr: GitRunStackedActionResult["pr"], cwd: string) =>
+        linkCreatedPullRequest({
+          threadId: THREAD_ID,
+          result: prResult(pr),
+          cwd,
+          commandId: Effect.succeed(CommandId.make(`server:pr-created-link:${pr.number}`)),
+        }).pipe(
+          Effect.provideService(Orchestrator.OrchestratorV2, {
+            ...orchestrator,
+            getThreadShell: (threadId) => {
+              lookups.thread += 1;
+              return orchestrator.getThreadShell(threadId);
+            },
+          }),
+          Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+            ...identities,
+            resolve: (cwd) => {
+              lookups.identity += 1;
+              return identities.resolve(cwd);
+            },
+          }),
+        );
+
+      yield* link({ status: "skipped_not_requested" }, "/work/tracked");
+      expect(lookups).toEqual({ thread: 0, identity: 0 });
+
+      yield* link(
+        { status: "created", number: 42, url: "https://github.com/t3tools/t3code/pull/42" },
+        "/work/tracked",
+      );
+      expect(lookups).toEqual({ thread: 1, identity: 0 });
+
+      yield* link(
+        { status: "created", number: 7, url: "https://ghe.internal/x/7" },
+        "/work/tracked",
+      );
+      expect(lookups).toEqual({ thread: 2, identity: 1 });
+
+      const linked = (yield* orchestrator.getThreadShell(THREAD_ID))?.pullRequests ?? [];
+      expect(linked.map((pr) => [pr.repository, pr.number])).toEqual([
+        ["t3tools/t3code", 42],
+        ["platform/tracked", 7],
+      ]);
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
 });

@@ -19,6 +19,7 @@ import { VideoPlayerView } from "../../ui/VideoPlayerView.tsx";
 import {
   inferMediaMimeType,
   MediaMenu,
+  openElsewhereHint,
   saveMediaUrlToLibrary,
   shareMediaUrl,
   type UrlMediaInfo,
@@ -369,9 +370,7 @@ export function VideoFilePreview(props: {
                   onReady={(width, heightPx) => {
                     if (width > 0 && heightPx > 0) setAspect(width / heightPx);
                   }}
-                  onError={(message) =>
-                    setError(message || m(msg("Open it in Safari or share it to another app.")))
-                  }
+                  onError={(message) => setError(message || openElsewhereHint(m))}
                 />
               ) : (
                 <VideoPoster
@@ -423,9 +422,7 @@ export function VideoFilePreview(props: {
           onReady={(width, heightPx) => {
             if (width > 0 && heightPx > 0) setAspect(width / heightPx);
           }}
-          onError={(message) =>
-            setError(message || m(msg("Open it in Safari or share it to another app.")))
-          }
+          onError={(message) => setError(message || openElsewhereHint(m))}
         />
       )}
       {props.media ? (

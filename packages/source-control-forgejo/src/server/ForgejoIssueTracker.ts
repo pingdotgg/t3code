@@ -23,6 +23,7 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import * as ForgejoCli from "./ForgejoCli.ts";
+import { isForgejoWipTitle } from "./forgejoPullRequests.ts";
 import {
   ForgejoIssue,
   ForgejoIssueConfig,
@@ -465,7 +466,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                   : pull.state === "closed"
                     ? ("closed" as const)
                     : ("open" as const),
-                isDraft: pull.draft ?? false,
+                isDraft: pull.draft ?? isForgejoWipTitle(pull.title),
                 // Forgejo's timeline cites the pull request without saying whether it closes the issue.
                 closesIssue: false,
               },

@@ -108,6 +108,7 @@ import {
   type ProviderChangeRequestSummary,
   type ProviderChangeRequestWatchFingerprint,
   type PullRequestProviderApi,
+  type ProviderRepositoryRef,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
@@ -186,6 +187,7 @@ const routingCredential = Context.Reference<{
   readonly viewer: string;
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
+const checksAskedAt = Symbol("pullRequestChecksAskedAt");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
 export class PullRequestService extends Context.Service<
@@ -691,6 +693,9 @@ function withRateLimitBackoff(
       : {
           listChangeRequestsAcross: wrap("listChangeRequestsAcross", api.listChangeRequestsAcross),
         }),
+    ...(api.forgetListedChangeRequests === undefined
+      ? {}
+      : { forgetListedChangeRequests: api.forgetListedChangeRequests }),
     ...(api.listChangeRequestStats === undefined
       ? {}
       : {
@@ -745,6 +750,12 @@ function withRateLimitBackoff(
       : {
           getReviewThreadComments: wrap("getReviewThreadComments", api.getReviewThreadComments),
         }),
+    // Not through `wrap`: nothing is sent, so there is no success to record.
+    admitsRead: (input: ProviderRepositoryRef) =>
+      limits.check(key).pipe(
+        Effect.andThen(api.admitsRead?.(input) ?? Effect.succeed(true)),
+        Effect.orElseSucceed(() => false),
+      ),
     getViewerPermissions: interactive("getViewerPermissions", api.getViewerPermissions),
     getDiff: wrap("getDiff", api.getDiff),
     ...(api.getDiffFilePaths === undefined
@@ -2756,7 +2767,7 @@ const make = Effect.gen(function* () {
                     ),
                   )
                 : Effect.succeed(false);
-            return pinnedHead(project, input, "runAction").pipe(
+            return pinnedHead(project, input, "runAction", viewer.headSha).pipe(
               Effect.zipWith(mergeSettings, (expectedHeadSha, removeAgentCreditsOnMerge) => ({
                 expectedHeadSha,
                 removeAgentCreditsOnMerge,
@@ -2828,35 +2839,37 @@ const make = Effect.gen(function* () {
     );
 
   // Hosts that cannot pin a write to a commit still refuse a head that already moved.
-  const pinnedHead = (
+  // Shares the span of the write.
+  const pinnedHead = Effect.fnUntraced(function* (
     project: SupportedProject,
     input: { readonly number: number; readonly expectedHeadSha?: string | undefined },
     operation: string,
-  ): Effect.Effect<string | undefined, PullRequestError> => {
+    /** The head in the permission read just before this, from a host that answers with it. */
+    seenHead: string | null | undefined,
+  ) {
     const expected = input.expectedHeadSha;
-    return expected === undefined
-      ? Effect.undefined
-      : project.api
-          .getChangeRequest({
-            cwd: project.project.workspaceRoot,
-            repository: project.repository,
-            host: project.host,
-            number: input.number,
-          })
-          .pipe(
-            Effect.mapError(toPullRequestError(operation)),
-            Effect.flatMap((current) =>
-              typeof current.headSha === "string" && isHeadSha(current.headSha, expected)
-                ? Effect.succeed(current.headSha)
-                : Effect.fail(
-                    new PullRequestOperationError({
-                      operation,
-                      detail: `The head is now ${current.headSha ?? "unknown"}, not ${expected}. Review the new commits first.`,
-                    }),
-                  ),
-            ),
-          );
-  };
+    if (expected === undefined) return undefined;
+    const ref = {
+      cwd: project.project.workspaceRoot,
+      repository: project.repository,
+      host: project.host,
+    };
+    // A low quota or a pause refuses the full read and so stops the write. Keep it that way.
+    const seen =
+      typeof seenHead === "string" &&
+      project.api.admitsRead !== undefined &&
+      (yield* project.api.admitsRead(ref));
+    const head = seen
+      ? seenHead
+      : (yield* project.api
+          .getChangeRequest({ ...ref, number: input.number })
+          .pipe(Effect.mapError(toPullRequestError(operation)))).headSha;
+    if (typeof head === "string" && isHeadSha(head, expected)) return head;
+    return yield* new PullRequestOperationError({
+      operation,
+      detail: `The head is now ${head ?? "unknown"}, not ${expected}. Review the new commits first.`,
+    });
+  });
 
   const comment: PullRequestService["Service"]["comment"] = (input) =>
     (input.body.trim().length === 0
@@ -3017,7 +3030,7 @@ const make = Effect.gen(function* () {
                 "You need write access on this repository to comment on a line of a change request.",
               );
             }
-            return pinnedHead(project, input, "submitReview").pipe(
+            return pinnedHead(project, input, "submitReview", viewer.headSha).pipe(
               Effect.flatMap((expectedHeadSha) =>
                 project.api
                   .submitReview({
@@ -3934,7 +3947,36 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const checksUncached = (input: PullRequestRef) =>
+  /** `checksAskedAt` only sets when the entry expires. Clients compare `observedAt`. */
+  type HeldChecks = PullRequestChecks & {
+    readonly observedAt: number;
+    readonly [checksAskedAt]?: number;
+  };
+  type ChecksRead = Effect.Effect<HeldChecks, PullRequestError>;
+  // GitHub's detail includes the same checks, so a read of them waits for a detail read that runs
+  // and takes those. A refresh changes the key, so they never come from before it. A routed read
+  // first asks for free whether they changed; skipped, that would only be paid in a later read.
+  const orChecksOfRunningDetail: (kind: string, key: string, read: ChecksRead) => ChecksRead =
+    Effect.fn("PullRequestService.orChecksOfRunningDetail")(function* (kind, key, read) {
+      if (
+        kind !== "github" ||
+        (yield* routingCredential) !== null ||
+        Option.isSome(yield* Cache.getSuccess(detailCache, key))
+      )
+        return yield* read;
+      const askedAt = yield* Clock.currentTimeMillis;
+      const detail = yield* Effect.exit(Cache.getOption(detailCache, key));
+      if (Exit.isFailure(detail) || Option.isNone(detail.value)) return yield* read;
+      const { state, checks, observedAt = askedAt, workflowApprovalsRequired } = detail.value.value;
+      return {
+        state,
+        checks,
+        observedAt,
+        [checksAskedAt]: askedAt,
+        ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
+      };
+    });
+  const readChecks = (input: PullRequestRef, cacheKey?: string) =>
     requireProject(input).pipe(
       Effect.flatMap((project) =>
         project.api.getChangeRequestChecks === undefined
@@ -3949,18 +3991,20 @@ const make = Effect.gen(function* () {
               .pipe(
                 Effect.mapError(toPullRequestError("checks")),
                 observeRead,
-                Effect.map(
-                  ({ value, observedAt }): PullRequestChecks & { readonly observedAt: number } => ({
-                    ...value,
-                    checks: value.checks.map(({ nativeId: _, ...check }) => check),
-                    observedAt,
-                  }),
-                ),
+                Effect.map(({ value, observedAt }): HeldChecks => ({
+                  ...value,
+                  checks: value.checks.map(({ nativeId: _, ...check }) => check),
+                  observedAt,
+                })),
+                (read) =>
+                  cacheKey === undefined
+                    ? read
+                    : orChecksOfRunningDetail(project.api.kind, cacheKey, read),
               ),
       ),
     );
 
-  const checksCache = yield* Cache.makeWith((key: string) => checksUncached(refOfCacheKey(key)), {
+  const checksCache = yield* Cache.makeWith((key: string) => readChecks(refOfCacheKey(key), key), {
     capacity: DETAIL_CACHE_CAPACITY,
     // Expire from the read's start so checks seeded from a slow detail read keep their age.
     timeToLive: (exit) =>
@@ -3971,7 +4015,7 @@ const make = Effect.gen(function* () {
           : Duration.millis(
               Math.max(
                 0,
-                exit.value.observedAt +
+                (exit.value[checksAskedAt] ?? exit.value.observedAt) +
                   Duration.toMillis(CHECKS_CACHE_TTL) -
                   clock.currentTimeMillisUnsafe(),
               ),
@@ -4708,6 +4752,11 @@ const make = Effect.gen(function* () {
       );
       return;
     }
+    yield* Effect.forEach(
+      registry.loaded(),
+      (provider) => provider.forgetListedChangeRequests ?? Effect.void,
+      { discard: true },
+    );
     yield* forgetProviderReads();
     yield* readCache.invalidate(EVERY_READ_SCOPE);
     listingsEpoch = ++epochCounter;
@@ -5200,7 +5249,7 @@ const make = Effect.gen(function* () {
     detail: credentialCached(detail),
     checks: credentialCached((input, options?: { readonly bypassCache?: boolean }) =>
       options?.bypassCache === true
-        ? checksUncached(input)
+        ? readChecks(input)
         : Cache.get(checksCache, refCacheKey(input)),
     ),
     pollsChecks: (kind) =>
