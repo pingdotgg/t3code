@@ -102,8 +102,10 @@ let initialReconcileTimer: ReturnType<typeof setTimeout> | null = null;
 let liveActivityRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let widgetSnapshotReads = 0;
 let liveActivityTokenListenerInstalled = false;
+let startingLiveActivity: Promise<string | undefined> | null = null;
 const registeredActivityPushTokens = new Map<string, number>();
 const registeredActivityIds = new Set<string>();
+const unregisteredStartedActivityIds = new Set<string>();
 const endedUnregisteredActivityIds = new Set<string>();
 const inFlightActivityRegistrations = new Map<string, Promise<boolean>>();
 const pendingBackgroundCleanupIds = new Set<string>();
@@ -280,6 +282,7 @@ async function registerLiveActivityTokenWithRelay(activityPushToken: string): Pr
 
 function notifyActivityRegistered(activityId: string): void {
   registeredActivityIds.add(activityId);
+  unregisteredStartedActivityIds.delete(activityId);
   pendingBackgroundCleanupIds.delete(activityId);
   const waiters = liveActivityRegistrationWaiters.get(activityId);
   if (!waiters) return;
@@ -287,13 +290,33 @@ function notifyActivityRegistered(activityId: string): void {
   for (const wake of waiters) wake();
 }
 
-function hasRegisteredActiveLiveActivity(activeIds: ReadonlyArray<string>): boolean {
+async function startTrackedAgentLiveActivity(
+  propsJson: string,
+  staleDateMs: number,
+): Promise<string | undefined> {
+  if (startingLiveActivity !== null) return undefined;
   const platform = t3Platform();
-  return activeIds.some((activityId) => {
-    if (registeredActivityIds.has(activityId)) return true;
-    const token = platform.getAgentLiveActivityPushToken(activityId);
-    return token !== undefined && registeredActivityPushTokens.has(token);
-  });
+  try {
+    if (platform.getActiveAgentLiveActivityIds().length > 0) return undefined;
+  } catch {
+    return undefined;
+  }
+  const expected = generation;
+  const start = platform
+    .startAgentLiveActivity(propsJson, staleDateMs)
+    .then((activityId) => {
+      if (activityId && expected === generation && !registeredActivityIds.has(activityId)) {
+        unregisteredStartedActivityIds.add(activityId);
+      }
+      return activityId;
+    })
+    .catch(() => undefined);
+  startingLiveActivity = start;
+  try {
+    return await start;
+  } finally {
+    if (startingLiveActivity === start) startingLiveActivity = null;
+  }
 }
 
 async function endUnregisteredLiveActivitiesInBackground(expected: number): Promise<void> {
@@ -307,8 +330,13 @@ async function endUnregisteredLiveActivitiesInBackground(expected: number): Prom
   } catch {
     return;
   }
-  if (activeIds.length === 0 || hasRegisteredActiveLiveActivity(activeIds)) return;
-  const stillInFlight = activeIds.filter((activityId) =>
+  const unregistered = activeIds.filter((activityId) =>
+    unregisteredStartedActivityIds.has(activityId),
+  );
+  // Only end when every active card is an unregistered one started in this process, so pre-existing
+  // cards from before an app restart or accepted cards are never removed.
+  if (unregistered.length === 0 || unregistered.length !== activeIds.length) return;
+  const stillInFlight = unregistered.filter((activityId) =>
     inFlightActivityRegistrations.has(activityId),
   );
   if (stillInFlight.length > 0) {
@@ -316,7 +344,8 @@ async function endUnregisteredLiveActivitiesInBackground(expected: number): Prom
     for (const activityId of stillInFlight) pendingBackgroundCleanupIds.add(activityId);
     return;
   }
-  for (const activityId of activeIds) {
+  for (const activityId of unregistered) {
+    unregisteredStartedActivityIds.delete(activityId);
     pendingBackgroundCleanupIds.delete(activityId);
     endedUnregisteredActivityIds.add(activityId);
   }
@@ -364,9 +393,12 @@ async function cleanupUnregisteredLiveActivitiesInBackground(): Promise<void> {
   } catch {
     return;
   }
-  if (activeIds.length === 0 || hasRegisteredActiveLiveActivity(activeIds)) return;
+  const unregistered = activeIds.filter((activityId) =>
+    unregisteredStartedActivityIds.has(activityId),
+  );
+  if (unregistered.length === 0) return;
 
-  for (const activityId of activeIds) {
+  for (const activityId of unregistered) {
     if (inFlightActivityRegistrations.has(activityId)) continue;
     const token = platform.getAgentLiveActivityPushToken(activityId);
     if (token) {
@@ -375,7 +407,9 @@ async function cleanupUnregisteredLiveActivitiesInBackground(): Promise<void> {
   }
 
   await new Promise<void>((resolve) => {
-    if (expected !== generation || hasRegisteredActiveLiveActivity(activeIds)) {
+    const remaining = () =>
+      unregistered.filter((activityId) => unregisteredStartedActivityIds.has(activityId));
+    if (expected !== generation || remaining().length === 0) {
       resolve();
       return;
     }
@@ -383,16 +417,26 @@ async function cleanupUnregisteredLiveActivitiesInBackground(): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
       if (settled) return;
+      if (expected === generation && remaining().length > 0 && timer !== undefined) {
+        return;
+      }
       settled = true;
-      if (timer !== undefined) clearTimeout(timer);
-      for (const activityId of activeIds) {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      for (const activityId of unregistered) {
         const set = liveActivityRegistrationWaiters.get(activityId);
         set?.delete(finish);
         if (set?.size === 0) liveActivityRegistrationWaiters.delete(activityId);
       }
       resolve();
     };
-    for (const activityId of activeIds) {
+    const onTimeout = () => {
+      timer = undefined;
+      finish();
+    };
+    for (const activityId of unregistered) {
       let set = liveActivityRegistrationWaiters.get(activityId);
       if (!set) {
         set = new Set();
@@ -400,7 +444,7 @@ async function cleanupUnregisteredLiveActivitiesInBackground(): Promise<void> {
       }
       set.add(finish);
     }
-    timer = setTimeout(finish, BACKGROUND_ACTIVITY_REGISTRATION_TIMEOUT_MS);
+    timer = setTimeout(onTimeout, BACKGROUND_ACTIVITY_REGISTRATION_TIMEOUT_MS);
   });
 
   await endUnregisteredLiveActivitiesInBackground(expected);
@@ -500,12 +544,10 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
           updatedAt: aggregate.updatedAt,
           activities: aggregate.activities,
         };
-        const startedId = await platform
-          .startAgentLiveActivity(
-            JSON.stringify(props),
-            Date.now() + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
-          )
-          .catch(() => undefined);
+        const startedId = await startTrackedAgentLiveActivity(
+          JSON.stringify(props),
+          Date.now() + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
+        );
         if (startedId) activeIds = [startedId];
       }
     }
@@ -566,17 +608,16 @@ export function armLiveActivityForLocalWork(input: {
           },
         ],
       };
-      const activityId = await platform.startAgentLiveActivity(
+      const activityId = await startTrackedAgentLiveActivity(
         JSON.stringify(props),
         Date.now() + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
       );
       if (!activityId) return;
       const token = platform.getAgentLiveActivityPushToken(activityId);
-      if (token) {
-        await registerLiveActivityForActivity(activityId, token);
-      } else {
-        scheduleLiveActivityRetry();
-      }
+      const registered = token
+        ? await registerLiveActivityForActivity(activityId, token).catch(() => false)
+        : false;
+      if (!registered) scheduleLiveActivityRetry();
     } catch {
       // Non-fatal if Live Activities are disabled or unsupported.
     }
@@ -648,6 +689,7 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
   acceptedSignature = null;
   registeredActivityPushTokens.clear();
   registeredActivityIds.clear();
+  unregisteredStartedActivityIds.clear();
   endedUnregisteredActivityIds.clear();
   pendingBackgroundCleanupIds.clear();
   for (const waiters of liveActivityRegistrationWaiters.values()) {
