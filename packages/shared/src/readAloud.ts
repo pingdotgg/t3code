@@ -328,10 +328,13 @@ function spokenUrl(href: string): { readonly file?: string; readonly words: stri
   if (!match?.[1]) return { words: href };
   const host = match[1].toLowerCase().replace(/^www\./, "");
   const path = (match[2] ?? "").split("/").filter(Boolean);
-  const short = [host, ...path].join("/");
+  const segment = path[0];
   return (
     sourceControlPlace(host, path) ?? {
-      words: !match[3] && path.length <= 1 && short.length <= SHORT_URL ? short : host,
+      words:
+        !match[3] && path.length === 1 && segment && host.length + 1 + segment.length <= SHORT_URL
+          ? `${host}/${unescaped(segment)}`
+          : host,
     }
   );
 }
