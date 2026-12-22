@@ -117,7 +117,10 @@ lines.on("line", (line) => {
           available_output_styles: ["default"],
           account: signedOut
             ? { tokenSource: "none", apiProvider: "firstParty" }
-            : { email: "test@example.com", subscriptionType: "pro", tokenSource: "oauth" },
+            : process.env.CLAUDE_CODE_OAUTH_TOKEN
+              ? // Claude Code names no account for a token, even beside a saved login.
+                { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN", apiProvider: "firstParty" }
+              : { email: "test@example.com", subscriptionType: "pro", tokenSource: "oauth" },
         },
       },
     }) + "\n",

@@ -543,7 +543,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       // macOS keys logins by the literal config directory, even across symlinks.
       ...((yield* HostProcess.Platform) === "darwin" && { usageLimitKey: configDir }),
       // Claude Code prefers this token to the directory's login, so its limits belong to the token.
-      ...(tokenHash && { usageLimitKey: `token:${tokenHash}` }),
+      ...(tokenHash && {
+        usageLimitKey: `token:${tokenHash}`,
+        usageLimitKeyIsCredential: true,
+      }),
       displayName,
       accentColor,
       enabled,
