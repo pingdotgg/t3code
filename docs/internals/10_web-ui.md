@@ -34,7 +34,9 @@ call site is readable without a `dir`. Code and monospace text stay left to righ
   search over them too) or cut off on screen. Otherwise a right-to-left folder name moves the file
   name in front of it.
 - Set `dir="auto"` on cut-off text that people or agents write. The default is only a fallback
-  there: on right-to-left text Safari draws its ellipsis over the first letters. A wrapped tooltip has no ellipsis and needs nothing, nor do `Input` and `Textarea`.
+  there: on right-to-left text Safari draws its ellipsis over the first letters. A file name alone in
+  a narrow spot, such as a tab, also uses `auto`, or its first word is what gets cut. A wrapped
+  tooltip has no ellipsis and needs nothing, nor do `Input` and `Textarea`.
 
 Set `dir={textDirection(text)}` where the first letter is a poor guide or the default does not reach:
 

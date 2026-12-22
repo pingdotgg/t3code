@@ -412,7 +412,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             render={
               <span
                 ref={descriptionRef}
-                dir="auto"
+                dir={props.item.type === "path" ? "ltr" : "auto"}
                 className="min-w-0 flex-1 truncate text-left text-secondary-label text-xs"
               />
             }

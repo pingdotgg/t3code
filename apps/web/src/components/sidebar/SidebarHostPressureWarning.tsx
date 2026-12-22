@@ -31,6 +31,7 @@ import { formatBytes } from "../../lib/formatBytes";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { canMoveThreadsAtom, openThreadHandoffDialog } from "../../state/threadHandoff";
+import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
@@ -272,7 +273,7 @@ function HostPressureAgentRow(props: {
               })
             }
           >
-            <span dir="auto" className="truncate">
+            <span dir={textDirection(name)} className="truncate">
               {name}
             </span>
           </InlineButton>

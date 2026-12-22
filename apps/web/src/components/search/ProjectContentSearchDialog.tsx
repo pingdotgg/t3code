@@ -191,7 +191,6 @@ function OpenContentSearchDialog(props: {
       }
       inputProps={{
         className: "pe-30",
-        dir: "ltr",
         disabled: !search.canReadFiles,
         placeholder: gt`Search in ${{ project: target.projectName }}`,
         onKeyDown: (event) => {

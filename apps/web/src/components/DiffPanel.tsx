@@ -1559,7 +1559,7 @@ export default function DiffPanel({
               className="min-w-14 max-w-48 shrink"
               aria-label={gt`Repository: ${{ name: gitRepository?.name ?? threadFolderName }}`}
             >
-              <span dir="ltr" className="truncate">
+              <span dir={gitRepository ? "ltr" : "auto"} className="truncate">
                 {gitRepository?.name ?? threadFolderName}
               </span>
               <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
@@ -1571,7 +1571,7 @@ export default function DiffPanel({
               >
                 {threadFolderIsRepo ? (
                   <DropdownMenuRadioItem value={THREAD_FOLDER} closeOnClick>
-                    <span dir="ltr" className="min-w-0 truncate">
+                    <span dir="auto" className="min-w-0 truncate">
                       {threadFolderName}
                     </span>
                   </DropdownMenuRadioItem>
