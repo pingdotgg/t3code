@@ -117,6 +117,11 @@ function repositoryDiffRange(
   return from === undefined || to === undefined || from === to ? undefined : { from, to };
 }
 
+// A patch holding only the marker has no files, and web then shows the whole turn as raw text. It is
+// still sent after a complete patch, where nothing else says that changes are missing.
+const isBudgetSpent = (remainingBytes: number, lastPatch: string) =>
+  remainingBytes <= TRUNCATED_MARKER_BYTES && lastPatch.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER);
+
 /** @public */
 export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -197,10 +202,14 @@ export const make = Effect.gen(function* () {
     readonly toTurnCount: number;
     readonly ignoreWhitespace: boolean;
     readonly nested: ReadonlyMap<string, ReadonlyArray<string>>;
-    readonly maxBytes: number;
+    readonly threadPatch: string;
   }) {
-    // A patch holding only the marker has no files, and web then shows the whole turn as raw text.
-    if (input.maxBytes <= TRUNCATED_MARKER_BYTES) return [];
+    let lastPatch = input.threadPatch;
+    let remainingBytes = Math.max(
+      0,
+      CHECKPOINT_DIFF_MAX_OUTPUT_BYTES - Buffer.byteLength(lastPatch),
+    );
+    if (isBudgetSpent(remainingBytes, lastPatch)) return [];
     const changed = yield* Effect.forEach(
       input.projection.checkpointScopes.filter((scope) => typeof scope.repositoryPath === "string"),
       (scope) => {
@@ -231,9 +240,8 @@ export const make = Effect.gen(function* () {
       { concurrency: REPOSITORY_DIFF_CONCURRENCY },
     );
     const repositories: Array<ThreadTurnRepositoryDiff> = [];
-    let remainingBytes = input.maxBytes;
     for (const { scope, comparison } of changed.flat()) {
-      if (remainingBytes <= TRUNCATED_MARKER_BYTES) break;
+      if (isBudgetSpent(remainingBytes, lastPatch)) break;
       const diff = yield* patchBetween(comparison, remainingBytes).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("checkpoint repository diff unavailable", {
@@ -243,6 +251,7 @@ export const make = Effect.gen(function* () {
         ),
       );
       if (diff === "") continue;
+      lastPatch = diff;
       remainingBytes = Math.max(0, remainingBytes - Buffer.byteLength(diff));
       repositories.push({
         name: scope.label ?? path.basename(scope.cwd),
@@ -379,7 +388,7 @@ export const make = Effect.gen(function* () {
                 toTurnCount: input.toTurnCount,
                 ignoreWhitespace,
                 nested,
-                maxBytes: Math.max(0, CHECKPOINT_DIFF_MAX_OUTPUT_BYTES - Buffer.byteLength(diff)),
+                threadPatch: diff,
               });
         const turnDiff = buildTurnDiffResult(input, diff, repositories);
         if (!isTurnDiffResult(turnDiff)) {

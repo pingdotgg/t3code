@@ -436,14 +436,15 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
     [3, thirdRunId],
   ]);
   const calls: Array<CheckpointStore.DiffCheckpointsInput> = [];
-  let oversizedCwd: string | undefined;
+  let largeCwd: string | undefined;
+  let largeBytes = CHECKPOINT_DIFF_MAX_OUTPUT_BYTES + 1;
   const layer = queryLayer({
     diffCheckpoints: (input) =>
       Effect.sync(() => {
         calls.push(input);
         if (input.format === "numstat") return "1\t0\tfile.ts\0";
-        return input.cwd === oversizedCwd
-          ? "x".repeat(CHECKPOINT_DIFF_MAX_OUTPUT_BYTES + 1)
+        return input.cwd === largeCwd
+          ? "x".repeat(largeBytes)
           : `patch of ${input.cwd} (${input.fromCheckpointRef}..${input.toCheckpointRef})`;
       }),
   });
@@ -514,14 +515,14 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
     );
 
     // Once a patch is truncated, later repositories are left out instead of sent as a bare marker.
-    oversizedCwd = "/work/app";
+    largeCwd = "/work/app";
     calls.length = 0;
     const fullThread = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
     assert.isTrue(fullThread.diff.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER));
     assert.deepEqual(fullThread.repositories, []);
     assert.isTrue(calls.every((input) => input.cwd === "/work/app"));
 
-    oversizedCwd = "/work/earlier";
+    largeCwd = "/work/earlier";
     const fullRepository = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
     assert.deepEqual(
       fullRepository.repositories?.map((entry) => entry.name),
@@ -529,6 +530,17 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
     );
     assert.isTrue(
       fullRepository.repositories?.[0]?.diff.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER),
+    );
+
+    // A complete patch carries no marker, so the first repository left out still has to say so.
+    largeCwd = "/work/app";
+    largeBytes =
+      CHECKPOINT_DIFF_MAX_OUTPUT_BYTES - Buffer.byteLength(CHECKPOINT_DIFF_TRUNCATED_MARKER);
+    const fitting = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
+    assert.strictEqual(fitting.diff.length, largeBytes);
+    assert.deepEqual(
+      fitting.repositories?.map((entry) => entry.diff),
+      [CHECKPOINT_DIFF_TRUNCATED_MARKER],
     );
   }).pipe(Effect.provide(layer));
 });
