@@ -8,9 +8,13 @@ import * as Schema from "effect/Schema";
 
 import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
-import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
+import {
+  GUARD_LENGTH,
+  hashCacheDiscriminator,
+  type TranscriptParsePosition,
+} from "./usageTranscriptReader.ts";
 
-const USAGE_SCAN_CACHE_VERSION = 21 as const;
+const USAGE_SCAN_CACHE_VERSION = 22 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
 
 /**
@@ -18,9 +22,12 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * replace it, dropping saved usage for deleted transcripts. Separate files keep
  * the newer one; older files are removed once it is saved.
  */
-export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v21.json";
+export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v22.json";
 /** Older versions that saved a `.changes` file next to their snapshot. */
-export const LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES = ["usage-scan-cache-v20.json"] as const;
+export const LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES = [
+  "usage-scan-cache-v21.json",
+  "usage-scan-cache-v20.json",
+] as const;
 export const LEGACY_SCAN_CACHE_FILE_NAMES = [
   ...LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES,
   "usage-scan-cache-v19.json",
@@ -189,33 +196,63 @@ export function makeScanCacheWriter(): (
   return (cache, extra) => encode([...cache], extra);
 }
 
-/**
- * Entries changed since the base snapshot, or undefined when the base must be rewritten: file
- * order carries dedupe precedence, so only appended paths are allowed, and large deltas compact.
- */
+type PathRange = [start: number, count: number];
+const isPathOrder = Schema.is(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])));
+
+/** Ranges index the base keys followed by newly added keys. Gaps remove files. */
 export function scanCacheBase(id: string, files: ScanCache) {
-  const paths = [...files.keys()];
+  const indexes = new Map<string, number>();
+  for (const path of files.keys()) indexes.set(path, indexes.size);
   const entries = new WeakSet(files.values());
+  // A missing or reordered key would shift every subsequent ordinal, even in a valid range.
+  const baseHash = hashCacheDiscriminator(JSON.stringify([...indexes.keys()]));
+  const orderHash = (patch: ScanCache, order: readonly (readonly number[])[] | undefined) =>
+    hashCacheDiscriminator(JSON.stringify([baseHash, [...patch.keys()], order]));
   return {
     id,
-    changes(current: ScanCache): ScanCache | undefined {
+    changes(current: ScanCache) {
       const changes: ScanCache = new Map();
-      let index = 0;
+      const ranges: PathRange[] = [];
+      let next = indexes.size;
       let totalRows = 0;
       let changedRows = 0;
       for (const [path, entry] of current) {
-        if (index < paths.length && paths[index] !== path) return undefined;
-        index += 1;
+        const index = indexes.get(path) ?? next++;
+        const last = ranges.at(-1);
+        if (last !== undefined && last[0] + last[1] === index) last[1]++;
+        else ranges.push([index, 1]);
         const rows =
           1 + entry.records.length + entry.tailRecords.length + entry.malformedRecords.length;
         totalRows += rows;
-        if (!entries.has(entry)) {
+        if (index >= indexes.size || !entries.has(entry)) {
           changedRows += rows;
           changes.set(path, entry);
         }
       }
-      if (index < paths.length || changedRows * 4 >= totalRows) return undefined;
-      return changes;
+      if (changedRows * 4 >= totalRows) return undefined;
+      const order = ranges.length === 1 && current.size === next ? undefined : ranges;
+      return { files: changes, order, orderHash: orderHash(changes, order) };
+    },
+    restore(snapshot: ScanCache, patch: ScanCache, order: unknown, hash: unknown) {
+      if (order !== undefined && !isPathOrder(order)) return undefined;
+      if (hash !== orderHash(patch, order)) return undefined;
+      if (order === undefined) {
+        for (const [path, entry] of patch) snapshot.set(path, entry);
+        return snapshot;
+      }
+      const paths = [...indexes.keys()];
+      for (const path of patch.keys()) if (!indexes.has(path)) paths.push(path);
+      const restored: ScanCache = new Map();
+      for (const [start, count] of order) {
+        if (start < 0 || count <= 0 || start + count > paths.length) return undefined;
+        for (let i = start; i < start + count; i++) {
+          const path = paths[i]!;
+          if (restored.has(path)) return undefined;
+          restored.set(path, patch.get(path) ?? snapshot.get(path)!);
+        }
+      }
+      for (const path of patch.keys()) if (!restored.has(path)) return undefined;
+      return restored;
     },
   };
 }

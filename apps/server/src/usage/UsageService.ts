@@ -167,9 +167,16 @@ const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
 
 function decodeSnapshot(document: unknown) {
   const files = decodeScanCache(document, transcriptFormats);
-  const saved = document as { readonly baseId?: unknown; readonly files?: unknown } | null;
+  const saved = document as {
+    readonly baseId?: unknown;
+    readonly files?: unknown;
+    readonly order?: unknown;
+    readonly orderHash?: unknown;
+  } | null;
   return {
     files,
+    order: saved?.order,
+    orderHash: saved?.orderHash,
     id: typeof saved?.baseId === "string" ? saved.baseId : undefined,
     complete:
       typeof saved?.files === "object" &&
@@ -963,81 +970,77 @@ export const make = Effect.gen(function* () {
 
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
-  let unmergedLegacyPath: string | undefined;
+  const mergedLegacyPaths = new Set<string>();
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
   const ensureScanCacheLoaded = yield* Effect.cached(
     Effect.gen(function* () {
       const readDocument = (filePath: string) =>
         fileSystem.readFileString(filePath).pipe(
           Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchCause(() => Effect.succeed(null)),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+          Effect.catchCause(() => Effect.undefined),
         );
       let document = yield* readDocument(scanCachePath);
-      const current = document !== null;
-      let legacyPath: string | undefined;
-      for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
-        if (document !== null) break;
-        legacyPath = path.join(config.stateDir, fileName);
-        document = yield* readDocument(legacyPath);
-        cacheDirty = document !== null;
-      }
-      if (document === null) {
-        scanCacheLoaded = true;
-        return;
-      }
+      const current = document != null;
       const snapshot = decodeSnapshot(document);
-      const decoded = snapshot.files;
+      let decoded = snapshot.files;
       let complete = snapshot.complete;
-      if (current && snapshot.id !== undefined) {
+      if (snapshot.id !== undefined) {
         if (complete) base = scanCacheBase(snapshot.id, decoded);
         const changes = yield* readDocument(changesPath);
         if (changes !== null) {
           const patch = decodeSnapshot(changes);
-          if (patch.id === snapshot.id) {
-            complete = complete && patch.complete;
-            for (const [path, entry] of patch.files) decoded.set(path, entry);
+          const restored =
+            patch.id === snapshot.id && patch.complete
+              ? base?.restore(decoded, patch.files, patch.order, patch.orderHash)
+              : undefined;
+          complete = restored !== undefined;
+          if (restored !== undefined) {
+            decoded = restored;
             document = changes;
           }
         }
       }
-      // An older version's changes file holds usage its snapshot lacks, deleted transcripts
-      // included. One that could not be read stays on disk with its snapshot, and is merged on a
-      // later start, after this version's cache was saved without it.
-      let legacy = current ? undefined : snapshot;
-      for (const fileName of current ? LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES : []) {
-        legacyPath = path.join(config.stateDir, fileName);
+
+      // Multiple server versions can share a directory. Merge newest first, keeping unreadable
+      // snapshot/changes pairs for another attempt even after the new cache has been saved.
+      const names = yield* fileSystem.readDirectory(config.stateDir).pipe(Effect.option);
+      for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
+        if (Option.isSome(names) && !names.value.includes(fileName)) continue;
+        const legacyPath = path.join(config.stateDir, fileName);
         const saved = yield* readDocument(legacyPath);
-        if (saved === null) continue;
-        legacy = decodeSnapshot(saved);
-        // An older server sharing this directory may have saved usage this cache never held.
+        if (saved == null) continue;
+        const legacy = decodeSnapshot(saved);
         for (const [path, entry] of legacy.files) {
           if (decoded.has(path)) continue;
           decoded.set(path, entry);
           cacheDirty = true;
         }
-        break;
-      }
-      if (legacy?.id !== undefined && legacyPath !== undefined) {
-        const changes = yield* fileSystem.readFileString(`${legacyPath}.changes`).pipe(
-          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
-          Effect.catchCause(() => Effect.succeed("unreadable" as const)),
-        );
-        if (changes === "unreadable") {
-          unmergedLegacyPath = legacyPath;
-        } else if (changes !== null) {
-          const patch = decodeSnapshot(changes);
-          if (patch.id === legacy.id) {
-            for (const [path, entry] of patch.files) {
-              // An entry scanned again since the legacy snapshot is newer than the changes file.
-              const loaded = decoded.get(path);
-              if (loaded === undefined || loaded.mtimeMs === legacy.files.get(path)?.mtimeMs) {
-                decoded.set(path, entry);
-              }
+        const changes =
+          legacy.id !== undefined &&
+          LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES.some((name) => name === fileName)
+            ? yield* readDocument(`${legacyPath}.changes`)
+            : null;
+        const patch = changes == null ? undefined : decodeSnapshot(changes);
+        if (patch !== undefined && patch.id === legacy.id) {
+          for (const [path, entry] of patch.files) {
+            // A previously unreadable patch can replace its snapshot, but not a fresh scan.
+            const loaded = decoded.get(path);
+            const original = legacy.files.get(path);
+            if (
+              loaded === undefined ||
+              (loaded.mtimeMs === original?.mtimeMs && loaded.size === original.size)
+            ) {
+              decoded.set(path, entry);
+              cacheDirty = true;
             }
-            if (!current) document = changes;
-            cacheDirty = true;
           }
+          document ??= changes;
+        }
+        document ??= saved;
+        if (legacy.complete && (changes === null || (patch?.complete && patch.id !== undefined))) {
+          mergedLegacyPaths.add(legacyPath);
+          cacheDirty = true;
         }
       }
       for (const [path, entry] of decoded) setFileCache(path, entry);
@@ -1209,9 +1212,7 @@ export const make = Effect.gen(function* () {
   // removed once idle for an hour, so a write in progress from another server survives.
   let supersededFilesRemoved = false;
   const removeSupersededCacheFiles = Effect.gen(function* () {
-    for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
-      const legacyPath = path.join(config.stateDir, fileName);
-      if (legacyPath === unmergedLegacyPath) continue;
+    for (const legacyPath of mergedLegacyPaths) {
       yield* fileSystem.remove(legacyPath).pipe(Effect.ignore);
       yield* fileSystem.remove(`${legacyPath}.changes`).pipe(Effect.ignore);
     }
@@ -1222,7 +1223,8 @@ export const make = Effect.gen(function* () {
     ];
     const staleBeforeMs = (yield* Clock.currentTimeMillis) - STALE_TEMP_DIRECTORY_MS;
     for (const name of yield* fileSystem.readDirectory(config.stateDir)) {
-      if (!tempPrefixes.some((prefix) => name.startsWith(prefix))) continue;
+      if (name.endsWith(".changes") || !tempPrefixes.some((prefix) => name.startsWith(prefix)))
+        continue;
       const tempPath = path.join(config.stateDir, name);
       yield* fileSystem.stat(tempPath).pipe(
         Effect.flatMap((info) => {
@@ -1245,7 +1247,9 @@ export const make = Effect.gen(function* () {
         const changes = base?.changes(fileCache);
         const snapshot =
           changes === undefined ? scanCacheBase(NodeCrypto.randomUUID(), fileCache) : base!;
-        const contents = makeScanCacheWriter()(changes ?? fileCache, {
+        const contents = makeScanCacheWriter()(changes?.files ?? fileCache, {
+          order: changes?.order,
+          orderHash: changes?.orderHash,
           baseId: snapshot.id,
           sources: Object.fromEntries(sourceCache),
           coveredSince: Object.fromEntries(coveredSince),
