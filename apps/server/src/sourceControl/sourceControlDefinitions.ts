@@ -18,21 +18,21 @@ const CHANGE_REQUEST_WORD = /#\d+(?=[\s;&|()<>]|$)/uy;
 // Deeper `$(` than any real command nests is read as text, so a long run of them cannot
 // overflow the stack.
 const MAX_SUBSTITUTION_DEPTH = 32;
+// Scripts inside scripts are each read again, so malformed heredocs that all run to the end
+// would otherwise be rescanned once per heredoc.
+const MAX_SCRIPT_DEPTH = 8;
 
 /**
  * Gives `visit` each simple command's unquoted words, read the way a shell does, until it
- * returns true. Redirections are left out, and a heredoc body or here-string holding a close
- * command joins `scripts`, since `bash <<'EOF'` runs it. An unclosed quote runs to the end.
+ * returns true. Redirections are left out, and a heredoc body or here-string is given to
+ * `addScript`, since `bash <<'EOF'` runs it. An unclosed quote runs to the end.
  */
 function readShellCommands(
   script: string,
-  scripts: Array<string>,
+  addScript: (text: string) => void,
   visit: (words: ReadonlyArray<string>) => boolean,
 ) {
   let at = 0;
-  const addScript = (text: string) => {
-    if (isChangeRequestCloseCommand(text)) scripts.push(text);
-  };
   const readUntil = (pattern: RegExp) => {
     pattern.lastIndex = at;
     const text = pattern.exec(script)?.[0] ?? "";
@@ -87,9 +87,22 @@ function readShellCommands(
         endCommand();
         if (substitutions > 0 && depth === 0) return;
         depth--;
+      } else if (
+        (char === "<" || char === ">") &&
+        script.charAt(at) === "(" &&
+        substitutions < MAX_SUBSTITUTION_DEPTH
+      ) {
+        // `<(...)` is one argument, not a redirection.
+        at++;
+        read(substitutions + 1);
+        word = `${word ?? ""}${char}()`;
       } else if (char === "<" || char === ">") {
-        // The digits before it are a file descriptor, as in `2>log`.
-        if (word !== undefined && /^\d+$/u.test(word)) word = undefined;
+        // Unquoted digits right before it are a file descriptor, as in `2>log`; `"42">log` is
+        // an argument.
+        if (word !== undefined && /^\d+$/u.test(word) && script.endsWith(word, at - 1)) {
+          const before = script.charAt(at - 2 - word.length);
+          if (before === "" || /[\s;&|()]/u.test(before)) word = undefined;
+        }
         endWord();
         const operator = char + readUntil(/(?:<<|<-?|[>&|])?/uy);
         redirection =
@@ -158,18 +171,23 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
   let unnamed = false;
   // A quoted word holding a close command is a script of its own, as in Codex's
   // `<shell> -lc "gh pr merge 19"`, and is read after the script that holds it.
-  const scripts = [input];
-  for (const script of scripts) {
+  const scripts = [{ script: input, depth: 0 }];
+  for (const { script, depth } of scripts) {
     if (unnamed) break;
-    readShellCommands(script, scripts, (command) => {
-      const words = command.map((word) => {
-        if (!/\s/u.test(word) || !isChangeRequestCloseCommand(word)) return word;
-        scripts.push(word);
-        return "";
-      });
+    const addScript = (text: string) => {
+      if (depth === MAX_SCRIPT_DEPTH || !isChangeRequestCloseCommand(text)) return false;
+      scripts.push({ script: text, depth: depth + 1 });
+      return true;
+    };
+    // Only the hosts whose command the script holds, so each command is not tested against all.
+    const closes = sourceControlDefinitions.definitions.flatMap(
+      ({ changeRequestCloseCommand: close }) => (close?.test(script) === true ? [close] : []),
+    );
+    readShellCommands(script, addScript, (command) => {
+      const words = command.map((word) => (/\s/u.test(word) && addScript(word) ? "" : word));
       const text = words.join(" ");
-      for (const { changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
-        const match = close?.exec(text);
+      for (const close of closes) {
+        const match = close.exec(text);
         if (!match) continue;
         // From the match's start, since Azure's match runs through `--id` to `--status`.
         let next = 0;

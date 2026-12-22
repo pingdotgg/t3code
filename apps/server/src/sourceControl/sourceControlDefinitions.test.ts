@@ -41,6 +41,8 @@ it.each([
   ['bash <<< "gh pr merge 19"', [19]],
   ['out="$(gh pr merge --squash)" 2>merge.log && echo "Step 42 complete"', "any"],
   ["gh pr merge --squash > 42 2>&1", "any"],
+  ['gh pr merge --squash "42">merge.log', [42]],
+  ["gh pr merge --squash --body-file <(git log -1 --format=%b) 19", [19]],
   ['cd repo && /bin/zsh -lc "gh pr merge 19', [19]],
   ['/bin/zsh -lc "gh pr merge 19"', [19]],
   ["gh pr close https://github.com/o/r/pull/19 && gh pr merge 20", [19, 20]],
