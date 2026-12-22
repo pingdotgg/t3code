@@ -198,6 +198,7 @@ import {
   type ThreadRowData,
 } from "./ThreadListRow.tsx";
 import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
+import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type ShelfKind = "working" | "snoozed" | "settled";
@@ -1394,18 +1395,23 @@ function ChatsContent() {
   const renderers = spacing?.renderers ?? chatRenderers;
   const chatsList = useMemo(
     () => (
-      <List
-        dataSource={rows}
-        renderers={renderers}
-        estimatedItemSize={72}
-        contentPadding={{
-          left: horizontalInsets.left,
-          right: horizontalInsets.right,
-          top: 0,
-          bottom: listBottomPadding,
-        }}
-        layout={{ flex: 1 }}
-      />
+      // Search keeps the keyboard open over the results, whose last row must still scroll clear.
+      <KeyboardInset layout={{ flex: 1 }}>
+        <List
+          dataSource={rows}
+          renderers={renderers}
+          estimatedItemSize={72}
+          contentPadding={{
+            left: horizontalInsets.left,
+            right: horizontalInsets.right,
+            top: 0,
+            bottom: listBottomPadding,
+          }}
+          layout={{ flex: 1 }}
+        />
+        {/* KeyboardInset rides its last child on the keyboard; an empty one leaves only the inset. */}
+        <View layout={{ height: 0 }} />
+      </KeyboardInset>
     ),
     [rows, renderers, horizontalInsets.left, horizontalInsets.right, listBottomPadding],
   );
