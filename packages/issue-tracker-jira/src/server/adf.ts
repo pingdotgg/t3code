@@ -169,7 +169,12 @@ function block(node: AdfNode): string {
     }
     case "taskList":
       return children(node)
-        .map((item) => `- [${item.attrs?.["state"] === "DONE" ? "x" : " "}] ${inlines(item)}`)
+        .map((item) =>
+          // Jira nests a checklist beside the item it belongs to.
+          item.type === "taskList"
+            ? indent(block(item), "  ")
+            : `- [${item.attrs?.["state"] === "DONE" ? "x" : " "}] ${inlines(item)}`,
+        )
         .join("\n");
     case "codeBlock": {
       const code = children(node)
