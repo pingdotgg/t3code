@@ -324,6 +324,15 @@ export const htmlRenderEmbeddedImages = (page: string): ReadonlyArray<string> =>
   ...new Set(page.match(EMBEDDED_IMAGE)),
 ];
 
+/** Where to load the original of an image from a page's phone copy. Other images stay as they are. */
+export function htmlRenderOriginalImageUrl(pageUrl: string, src: string): string {
+  const number = /^data:[^,]*;t3-image=(\d+);/.exec(src)?.[1];
+  return number === undefined ? src : `${pageUrl}?${HTML_RENDER_IMAGE_PARAM}=${number}`;
+}
+
+/** A page's address for an inline frame on a phone. Full screen keeps the page itself. */
+export const htmlRenderPhoneUrl = (url: string) => `${url}?${HTML_RENDER_PHONE_PARAM}`;
+
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;
 

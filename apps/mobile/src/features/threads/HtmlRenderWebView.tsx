@@ -5,6 +5,8 @@ import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderOriginalImageUrl,
+  htmlRenderPhoneUrl,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderImageRequest,
@@ -80,12 +82,12 @@ function parseMessage(data: string): unknown {
   }
 }
 
-function imagePreviewSource(message: unknown): FilePreviewSource | null {
+function imagePreviewSource(message: unknown, pageUrl: string): FilePreviewSource | null {
   const request = readHtmlRenderImageRequest(message);
   if (request === undefined) return null;
   const gallery = request.images.map((image) => ({
     kind: "image" as const,
-    uri: image.src,
+    uri: htmlRenderOriginalImageUrl(pageUrl, image.src),
     name: image.name,
   }));
   const selected = gallery[request.index];
@@ -110,7 +112,8 @@ export function HtmlRenderWebView(props: {
   const webView = useRef<WebView<object>>(null);
   const crashes = useRef(0);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
-  const source = { uri: props.uri + htmlRenderThemeFragment(initialTheme) };
+  const pageUrl = props.nested ? htmlRenderPhoneUrl(props.uri) : props.uri;
+  const source = { uri: pageUrl + htmlRenderThemeFragment(initialTheme) };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts theme changes into the already loaded WebView
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
@@ -159,8 +162,7 @@ export function HtmlRenderWebView(props: {
         nestedScrollEnabled={props.nested && overflow.y}
         overScrollMode={props.nested ? "never" : "always"}
         onShouldStartLoadWithRequest={(request) =>
-          request.isTopFrame === false ||
-          withoutFragment(request.url) === withoutFragment(props.uri)
+          request.isTopFrame === false || withoutFragment(request.url) === withoutFragment(pageUrl)
         }
         onOpenWindow={(event) => {
           const url = event.nativeEvent.targetUrl;
@@ -182,7 +184,7 @@ export function HtmlRenderWebView(props: {
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
-          const image = imagePreviewSource(message);
+          const image = imagePreviewSource(message, props.uri);
           if (image !== null) {
             setPreview(image);
             return;

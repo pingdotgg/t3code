@@ -2,6 +2,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderPhoneUrl,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   type HtmlRenderReference,
@@ -228,7 +229,7 @@ export function TimelineHtmlRender(props: {
         {showing ? (
           <HtmlRenderFrame
             key={`${uri}:${attempt}`}
-            uri={uri}
+            uri={htmlRenderPhoneUrl(uri)}
             nested
             onLoadError={handleLoadError}
           />
