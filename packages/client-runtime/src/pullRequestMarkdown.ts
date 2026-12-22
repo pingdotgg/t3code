@@ -1,5 +1,8 @@
 import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import {
+  markdownLinkDestinationScanner,
+  withoutLinkAttributeLists,
+} from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import githubShortcodes from "emojibase-data/en/shortcodes/github.json" with { type: "json" };
@@ -729,4 +732,47 @@ export function expandGithubEmojiAliases(text: string): string {
     start = alias.index + alias.text.length;
   }
   return start === 0 ? text : expanded + text.slice(start);
+}
+
+function hidesLinkAttributeLists(provider: string | undefined): boolean {
+  return (
+    provider !== undefined && (sourceControlClients.find(provider)?.linkAttributeLists ?? false)
+  );
+}
+
+/**
+ * Change request text as its host shows it, for a surface that draws the text itself: Bitbucket
+ * hides the attribute list after a link or image. Pass text that is not split into segments.
+ */
+export function hostDisplayMarkdown(text: string, provider: string | undefined): string {
+  return hidesLinkAttributeLists(provider) ? withoutLinkAttributeLists(text) : text;
+}
+
+function displaySegments(
+  segments: ReadonlyArray<PullRequestBodySegment>,
+): ReadonlyArray<PullRequestBodySegment> {
+  return segments.map((segment) =>
+    segment.kind === "markdown"
+      ? { ...segment, text: withoutLinkAttributeLists(segment.text) }
+      : segment.kind === "table"
+        ? {
+            ...segment,
+            rows: segment.rows.map((row) =>
+              row.map((cell) => ({ ...cell, segments: displaySegments(cell.segments) })),
+            ),
+          }
+        : segment,
+  );
+}
+
+/**
+ * `hostDisplayMarkdown` for a split body. The split reads the text as written, so the list a host
+ * hides after a link on a line of its own still keeps that link from becoming an attachment.
+ * `sourceOffset` no longer maps into the body once a list is left out.
+ */
+export function hostDisplaySegments(
+  segments: ReadonlyArray<PullRequestBodySegment>,
+  provider: string | undefined,
+): ReadonlyArray<PullRequestBodySegment> {
+  return hidesLinkAttributeLists(provider) ? displaySegments(segments) : segments;
 }

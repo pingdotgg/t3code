@@ -7,6 +7,8 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import {
+  hostDisplayMarkdown,
+  hostDisplaySegments,
   makePullRequestMediaKindAtom,
   splitPullRequestBody,
   type PullRequestBodySegment,
@@ -356,6 +358,36 @@ describe("pull request body segmentation", () => {
     expect(split(body)).toEqual([
       { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
     ]);
+  });
+});
+
+describe("text as the host shows it", () => {
+  const body =
+    "See [https://a.co](https://a.co){: data-inline-card='' }\n\n[Full resolution](https://example.org/logo.png){: data-inline-card='' }\n\nhttps://example.org/demo.mp4";
+
+  it("hides Bitbucket's attribute lists and keeps a link they follow a link", () => {
+    expect(hostDisplaySegments(split(body), "bitbucket")).toEqual([
+      {
+        id: "markdown:0",
+        kind: "markdown",
+        text: "See [https://a.co](https://a.co)\n\n[Full resolution](https://example.org/logo.png)",
+        sourceOffset: 0,
+      },
+      {
+        id: "attachment:1",
+        kind: "attachment",
+        url: "https://example.org/demo.mp4",
+        media: "video",
+      },
+    ]);
+    expect(hostDisplayMarkdown("[a](b){: x }", "bitbucket")).toBe("[a](b)");
+  });
+
+  it("leaves other hosts' text as written", () => {
+    const segments = split(body);
+    expect(hostDisplaySegments(segments, "github")).toBe(segments);
+    expect(hostDisplayMarkdown("[a](b){: x }", "github")).toBe("[a](b){: x }");
+    expect(hostDisplayMarkdown("[a](b){: x }", undefined)).toBe("[a](b){: x }");
   });
 });
 
