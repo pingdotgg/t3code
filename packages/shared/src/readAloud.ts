@@ -19,6 +19,7 @@ import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuati
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { fileBasename } from "./path.ts";
 import { parseThreadLinkHref } from "./threadLinks.ts";
+import { shouldPreserveAssistantLineBreaks } from "./assistantInsights.ts";
 
 // Codex citations and follow-ups are read as the chip or label the reply shows, not as syntax.
 // Drive paths keep their backslashes as the reply's renderers do, so the same paths are files.
@@ -119,7 +120,7 @@ export interface ReadAloudSpeech {
 }
 
 type Run = { text: string; sources: number[] };
-type Positioned = Pick<Node, "position">;
+type Positioned = Pick<Node, "position" | "type">;
 
 const added = (text: string): Run => ({ text, sources: Array.from(text, () => ADDED) });
 
@@ -459,6 +460,7 @@ function speechOf(
   const named: Array<{ start: number; end: number }> = [];
   const escapes: Array<{ start: number; end: number; text: string }> = [];
   const addresses: typeof escapes = [];
+  const preserveAssistantBreaks = shouldPreserveAssistantLineBreaks(markdown);
   // The formula's words, noting where it is when they replace what the reply shows.
   const formula = (tex: string, node: Positioned) => {
     const spoken = speakMath?.(tex);
@@ -475,8 +477,19 @@ function speechOf(
   const speak = (run: Run, node: Positioned) => {
     let spokenStart: number | null = null;
     let lineStart = 0;
+    const preserveSoftBreaks =
+      preserveAssistantBreaks || node.type === "code" || node.type === "math";
     while (lineStart <= run.text.length) {
-      const newline = run.text.indexOf("\n", lineStart);
+      let newline = -1;
+      for (let index = lineStart; index < run.text.length; index++) {
+        if (
+          run.text.charAt(index) === "\n" &&
+          (preserveSoftBreaks || run.sources[index] === ADDED)
+        ) {
+          newline = index;
+          break;
+        }
+      }
       const lineEnd = newline === -1 ? run.text.length : newline;
       const line: Run = { text: "", sources: [] };
       for (let index = lineStart; index < lineEnd; index++) {

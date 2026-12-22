@@ -27,7 +27,22 @@ it("reads visible prose and identifiers without link targets or fenced code", ()
   expect(readAloudText("> [!NOTE]\n> Check the logs.\n\n> [!TIP] Keep this.", true)).toBe(
     "Check the logs.\n[!TIP] Keep this.",
   );
-  expect(readAloudText("> \\[!NOTE\\]\n> Check the logs.", true)).toBe("[!NOTE].\nCheck the logs.");
+  expect(readAloudText("> \\[!NOTE\\]\n> Check the logs.", true)).toBe("[!NOTE] Check the logs.");
+});
+
+it("keeps visual paragraph wraps as spaces while preserving intentional breaks", () => {
+  expect(readAloudText("A paragraph wraps\nwithout a sentence break.", true)).toBe(
+    "A paragraph wraps without a sentence break.",
+  );
+  expect(readAloudText("A hard break  \nstarts a new sentence.", true)).toBe(
+    "A hard break.\nstarts a new sentence.",
+  );
+  expect(readAloudText("A raw<br>break stays separate.", true)).toBe(
+    "A raw.\nbreak stays separate.",
+  );
+  expect(readAloudText("★ Insight ─────\nFirst line\nSecond line\n─────", true)).toBe(
+    "★ Insight ─────.\nFirst line.\nSecond line.\n─────.",
+  );
 });
 
 it("skips unreferenced footnotes without shifting the source of the following words", () => {
@@ -184,10 +199,7 @@ it("maps each spoken word back to its markdown, leaving added punctuation unmapp
     ]),
   ).toEqual([
     ["Findings.", "# Findings"],
-    [
-      "Use readAloud and message.id.\nNext line.",
-      "Use **readAloud** and `message.id`.\nNext  line",
-    ],
+    ["Use readAloud and message.id. Next line.", "Use **readAloud** and `message.id`.\nNext  line"],
     ["Tom & Jerry.", "Tom &amp; Jerry"],
     ["a, b.", "| a | b |"],
     ["c, d.", "| c | d |"],
