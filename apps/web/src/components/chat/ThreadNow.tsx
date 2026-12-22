@@ -86,7 +86,7 @@ function ThreadNowLine({
           >
             {item.icon}
           </span>
-          <span ref={textRef} className="min-w-0 truncate">
+          <span dir="auto" ref={textRef} className="min-w-0 truncate">
             {item.title}
             {item.description ? (
               <>

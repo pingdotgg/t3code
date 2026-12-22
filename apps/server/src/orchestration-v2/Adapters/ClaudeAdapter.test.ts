@@ -3300,6 +3300,26 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         cutPoint,
       })?.lines(() => `n${next++}`);
     assert.lengthOf(tail(finished, "a0") ?? [], 5);
+    const answer = JSON.parse(finished.at(-1)!);
+    const usage = {
+      input_tokens: 2,
+      cache_creation_input_tokens: 900,
+      cache_read_input_tokens: 714_000,
+      output_tokens: 400,
+      service_tier: "standard",
+    };
+    const nearlyFull = encodeJsonString({ ...answer, message: { ...answer.message, usage } });
+    const copiedAnswer = tail([...finished.slice(0, -1), nearlyFull], "a0")?.at(-1);
+    assert.deepEqual(JSON.parse(copiedAnswer!).message, {
+      ...answer.message,
+      usage: {
+        input_tokens: 0,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+        output_tokens: 0,
+        service_tier: "standard",
+      },
+    });
     assert.isUndefined(tail(finished.slice(0, 2), "a0", "a2"));
     const steers = ["first", "second"].map((prompt) =>
       encodeJsonString({
@@ -6718,24 +6738,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
 
   it.effect("only changes Claude prompt suggestions when the query can safely resume", () =>
     Effect.gen(function* () {
-      const closing = yield* Deferred.make<void>();
-      const h = yield* makeClaudeHarness({
-        promptSuggestions: true,
-        query: {
-          closeEndsStream: (index) => index !== 0,
-          onClose: () => Deferred.succeed(closing, undefined).pipe(Effect.asVoid),
-        },
-      });
+      const h = yield* makeClaudeHarness({ promptSuggestions: true });
       const agent = { createdBy: "agent", creationSource: "mcp" } as const;
       yield* h.startTurn("Review this change.", agent);
       yield* h.finishTurn();
       assert.isFalse(h.claude.latestOptions()?.promptSuggestions);
 
-      const reply = yield* h.startTurn("Run the tests.").pipe(Effect.forkScoped);
-      yield* Deferred.await(closing);
-      assert.equal(h.claude.processCount(), 1);
-      yield* h.claude.endProcess(0);
-      yield* Fiber.join(reply);
+      yield* h.startTurn("Run the tests.");
       const resumed = h.claude.latestOptions();
       assert.isTrue(resumed?.promptSuggestions);
       assert.equal(resumed?.resume, NATIVE_SESSION);

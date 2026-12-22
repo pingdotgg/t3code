@@ -2264,6 +2264,23 @@ export const make = Effect.gen(function* () {
           { concurrency: "unbounded" },
         );
 
+  // A short tracking ref that still starts with "refs/remotes/" does not show where the remote's
+  // name ends, so the branch's own configuration names the remote branch.
+  const readUpstreamBranchName = Effect.fn("readUpstreamBranchName")(function* (
+    cwd: string,
+    branch: string,
+    upstreamRef: string,
+    remoteName: string | null,
+  ) {
+    const mergeRef = upstreamRef.startsWith("refs/remotes/")
+      ? yield* readConfigValueNullable(cwd, `branch.${branch}.merge`)
+      : null;
+    return mergeRef?.startsWith("refs/heads/")
+      ? mergeRef.slice("refs/heads/".length)
+      : extractBranchNameFromRemoteRef(upstreamRef, { remoteName });
+  });
+
+  // An explicit `remoteName` comes with an `upstreamRef` built as `${remoteName}/${branchName}`.
   const resolveBranchHeadContext = Effect.fn("resolveBranchHeadContext")(function* (
     cwd: string,
     details: { branch: string; upstreamRef: string | null; remoteName?: string },
@@ -2274,7 +2291,9 @@ export const make = Effect.gen(function* () {
     const remoteName = publishedRemoteName(branchRemote);
     const headBranchFromUpstream =
       details.upstreamRef && branchRemote !== "."
-        ? extractBranchNameFromRemoteRef(details.upstreamRef, { remoteName })
+        ? details.remoteName
+          ? details.upstreamRef.slice(details.remoteName.length + 1)
+          : yield* readUpstreamBranchName(cwd, details.branch, details.upstreamRef, remoteName)
         : "";
     const headBranch = headBranchFromUpstream.length > 0 ? headBranchFromUpstream : details.branch;
     const shouldProbeLocalBranchSelector =
@@ -2855,9 +2874,12 @@ export const make = Effect.gen(function* () {
     }
 
     if (upstreamRef && !headContext.isCrossRepository) {
-      const upstreamBranch = extractBranchNameFromRemoteRef(upstreamRef, {
-        remoteName: headContext.remoteName,
-      });
+      const upstreamBranch = yield* readUpstreamBranchName(
+        cwd,
+        branch,
+        upstreamRef,
+        headContext.remoteName,
+      );
       if (upstreamBranch.length > 0 && upstreamBranch !== branch) {
         return { baseBranch: upstreamBranch, baseRef: upstreamBranch };
       }
@@ -3216,9 +3238,7 @@ export const make = Effect.gen(function* () {
           pushRemoteRef
             ? {
                 remoteName: pushRemoteRef.remoteName,
-                branchName: extractBranchNameFromRemoteRef(pushRemoteRef.upstreamRef, {
-                  remoteName: pushRemoteRef.remoteName,
-                }),
+                branchName: pushRemoteRef.upstreamRef.slice(pushRemoteRef.remoteName.length + 1),
               }
             : yield* gitCore.resolvePushTarget(cwd, { branch, hasUpstream: false }),
         );
