@@ -2,6 +2,7 @@ import {
   CommandId,
   type MessageId,
   type OrchestrationV2ThreadProjection,
+  type ProviderSessionId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import type * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 
@@ -57,6 +59,7 @@ export const layer = Layer.effectDiscard(
     const ids = yield* IdAllocator.IdAllocatorV2;
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const retryAttempts = yield* Ref.make(new Map<string, number>());
     const delayedRetryKeys = yield* Ref.make(new Set<string>());
     const continuations = yield* KeyedLock.makeRunner<ThreadId>();
@@ -140,6 +143,60 @@ export const layer = Layer.effectDiscard(
             },
       );
     });
+
+    /** The session a wake came from, when the thread has since moved to another provider instance. */
+    const readLeftSession = Effect.fn("ProviderContinuationService.readLeftSession")(function* (
+      request: ProviderContinuationRequests.ProviderContinuationRequest,
+    ) {
+      const { thread, providerThreads } = yield* threads.getThreadRecords(request.threadId, [
+        "providerThreads",
+      ]);
+      const source = providerThreads.find((row) => row.id === request.providerThreadId);
+      const active = providerThreads.find((row) => row.id === thread.activeProviderThreadId);
+      return source === undefined ||
+        active === undefined ||
+        source.providerInstanceId === active.providerInstanceId
+        ? undefined
+        : { providerSessionId: source.providerSessionId };
+    });
+
+    // The left session answers the wake on its own. Its answer has no run, so it is dropped, and
+    // the session ends unless it still runs other background work.
+    const settleLeftSession = Effect.fn("ProviderContinuationService.settleLeftSession")(
+      function* (
+        request: ProviderContinuationRequests.ProviderContinuationRequest,
+        { providerSessionId }: { readonly providerSessionId: ProviderSessionId | null },
+      ) {
+        if (providerSessionId === null) return;
+        const session = yield* sessions.get(providerSessionId);
+        if (Option.isNone(session)) return;
+        if (
+          session.value.providerSession.capabilities.sessions
+            .supportsMultipleProviderThreadsPerSession
+        )
+          return;
+        if (yield* session.value.hasPendingBackgroundWork ?? Effect.succeed(false)) return;
+        yield* threads.dispatch({
+          type: "provider-session.detach",
+          commandId: yield* ids.allocate.command({
+            fixtureName: "provider-continuation",
+            commandName: "detach-left-session",
+          }),
+          threadId: request.threadId,
+          providerSessionId,
+          reason: "The thread moved to another provider and the background work finished.",
+        });
+      },
+      (effect, request) =>
+        effect.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.provider-continuation.left-session-not-settled", {
+              threadId: request.threadId,
+              cause,
+            }),
+          ),
+        ),
+    );
 
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
@@ -264,6 +321,18 @@ export const layer = Layer.effectDiscard(
           yield* clearRetryAttempt(retryKey);
           return;
         }
+        const leftSession =
+          request.delivery === "message_text" ||
+          request.detail === null ||
+          projection.thread.activeProviderThreadId === request.providerThreadId
+            ? undefined
+            : yield* readLeftSession(request);
+        // The provider that runs the thread now has no such output to ingest, so it is prompted.
+        // Clear first: a result that arrives during the dispatch then asks for a wake of its own.
+        if (leftSession !== undefined && request.clearIfCurrent !== undefined) {
+          yield* request.clearIfCurrent();
+        }
+        const promptsText = request.delivery === "message_text" || leftSession !== undefined;
         const messageId =
           request.messageId ??
           (yield* ids.allocate.message({
@@ -277,7 +346,12 @@ export const layer = Layer.effectDiscard(
             commandId,
             threadId: request.threadId,
             messageId,
-            text: request.detail ?? CONTINUATION_MESSAGE_TEXT,
+            text:
+              leftSession === undefined
+                ? (request.detail ?? CONTINUATION_MESSAGE_TEXT)
+                : [request.notification?.summary ?? CONTINUATION_MESSAGE_TEXT, request.detail]
+                    .filter((part) => part !== null)
+                    .join("\n\n"),
             notification: request.notification ?? {
               source: { kind: "background_task" },
               outcome: "updated",
@@ -287,9 +361,15 @@ export const layer = Layer.effectDiscard(
             dispatchMode: { type: "queue_after_active" },
             createdBy: "agent",
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
-            creationSource: request.delivery === "message_text" ? "server" : "provider",
+            creationSource: promptsText ? "server" : "provider",
           })
-          .pipe(Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)));
+          .pipe(
+            Effect.tap((dispatched) =>
+              leftSession === undefined
+                ? releaseIfNeverStarted(request, messageId, dispatched)
+                : settleLeftSession(request, leftSession),
+            ),
+          );
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
         const logInstanceDisabled = (
           error: ThreadManagementService.ThreadManagementProviderInstanceDisabledError,

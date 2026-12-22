@@ -94,7 +94,6 @@ export interface ProviderTurnControlServiceV2Shape {
   readonly backgroundSubagents: (input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
-    readonly direct: boolean;
   }) => Effect.Effect<
     void,
     | ProjectionStore.ProjectionStoreV2Error
@@ -301,7 +300,6 @@ export const layer: Layer.Layer<
           yield* session.value.backgroundSubagents({
             providerThread,
             providerTurnId: providerTurn.id,
-            direct: input.direct,
           });
         },
       ),

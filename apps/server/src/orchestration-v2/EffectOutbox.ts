@@ -82,7 +82,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-turn.background-subagents"),
     runId: RunId,
-    direct: Schema.Boolean,
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.restart"),

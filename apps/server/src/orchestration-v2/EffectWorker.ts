@@ -282,7 +282,6 @@ export const layerExecutor: Layer.Layer<
               .backgroundSubagents({
                 threadId: effect.threadId,
                 runId: effect.request.runId,
-                direct: effect.request.direct,
               })
               .pipe(
                 Effect.mapError(

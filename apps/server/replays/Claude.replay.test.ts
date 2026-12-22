@@ -19,6 +19,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
@@ -34,6 +35,7 @@ import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapte
 import { ClaudeOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../src/orchestration-v2/UserFacingErrors.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
@@ -159,6 +161,12 @@ describe("Claude Agent SDK replay fixtures", () => {
       target: "another instance of the same Claude home",
       instanceId: "claude_b",
       home: "shared",
+      outcome: "explains the wait for",
+    },
+    {
+      target: "another Claude instance before the agent call",
+      instanceId: "claude_b",
+      home: "own",
       outcome: "leaves",
     },
   ])(
@@ -173,25 +181,57 @@ describe("Claude Agent SDK replay fixtures", () => {
         const random = yield* SecureRandom.SecureRandom;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
         const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped();
+        const continuationRequests = yield* Effect.service(
+          ProviderContinuationRequests.ProviderContinuationRequests,
+        ).pipe(Effect.provide(ProviderContinuationRequests.layer));
         const running = yield* makeFakeClaudeQueryRunner({
           onOffer: (_message, controller) =>
-            controller.emitAll([
-              F.assistantToolUse({
-                id: toolUseId,
-                name: "Agent",
-                input: { description: "Slow", prompt: "Work.", run_in_background: false },
-              }),
-              F.taskStarted({
-                taskId: "task-foreground-subagent",
-                toolUseId,
-                taskType: "local_agent",
-                subagentType: "general-purpose",
-                isBackgrounded: false,
-              }),
-            ]),
+            controller.emitAll(
+              outcome === "leaves"
+                ? [
+                    F.assistantToolUse({
+                      id: "toolu-shell",
+                      name: "Bash",
+                      input: { command: "ls" },
+                    }),
+                  ]
+                : [
+                    F.assistantToolUse({
+                      id: toolUseId,
+                      name: "Agent",
+                      input: { description: "Slow", prompt: "Work.", run_in_background: false },
+                    }),
+                    F.taskStarted({
+                      taskId: "task-foreground-subagent",
+                      toolUseId,
+                      taskType: "local_agent",
+                      subagentType: "general-purpose",
+                      isBackgrounded: false,
+                    }),
+                  ],
+            ),
           onBackgroundTasks: (id) => Deferred.succeed(moved, id),
         });
-        const other = yield* makeFakeClaudeQueryRunner();
+        const prompts = yield* Queue.unbounded<string>();
+        const other = yield* makeFakeClaudeQueryRunner({
+          sessionId: "22222222-2222-4222-8222-222222222222",
+          onOffer: (message, controller) =>
+            Queue.offer(prompts, JSON.stringify(message.message.content)).pipe(
+              Effect.andThen(
+                controller.emitAll([
+                  F.init({ session_id: controller.sessionId }),
+                  F.assistantText("Hello", {
+                    sessionId: controller.sessionId,
+                    userMessageUuids: [String(message.uuid)],
+                  }),
+                  F.result({
+                    sessionId: controller.sessionId,
+                    userMessageUuid: String(message.uuid),
+                  }),
+                ]),
+              ),
+            ),
+        });
         const claude = (id: string, queryRunner: typeof running.runner) =>
           ClaudeAdapter.makeClaudeAdapter({
             instanceId: ProviderInstanceId.make(id),
@@ -203,6 +243,7 @@ describe("Claude Agent SDK replay fixtures", () => {
             random,
             idAllocator,
             queryRunner,
+            continuationRequests,
           });
         const adapters = [
           yield* claude("claudeAgent", running.runner),
@@ -246,12 +287,18 @@ describe("Claude Agent SDK replay fixtures", () => {
           yield* orchestrator.streamStoredEventsFrom({ threadId }).pipe(
             Stream.takeUntil(
               ({ event }) =>
-                event.type === "subagent.updated" && event.payload.status === "running",
+                (event.type === "subagent.updated" && event.payload.status === "running") ||
+                (event.type === "turn-item.updated" && event.payload.type === "command_execution"),
             ),
             Stream.runDrain,
           );
           yield* send("follow-up", instanceId);
-          if (outcome === "leaves") {
+          if (outcome !== "moves") {
+            const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
+            assert.lengthOf(
+              turnItems.filter((item) => item.type === "system_notice"),
+              outcome === "leaves" ? 0 : 1,
+            );
             const outbox = yield* EffectOutbox.EffectOutboxV2;
             assert.deepEqual(
               yield* outbox.listByCommandId(CommandId.make("command:follow-up")),
@@ -265,6 +312,37 @@ describe("Claude Agent SDK replay fixtures", () => {
             TestClock.withLive,
           );
           assert.deepEqual(move, Option.some(toolUseId));
+          if (instanceId === "claudeAgent") return;
+
+          yield* running.controller.emitAll([
+            F.toolResult(
+              { toolUseId, content: "Moved to the background." },
+              { toolUseResult: { status: "async_launched", agentId: "task-foreground-subagent" } },
+            ),
+            F.assistantText("The subagent is still working.", {
+              userMessageUuids: [running.controller.promptUuid(0)],
+            }),
+            F.result({ userMessageUuid: running.controller.promptUuid(0) }),
+          ]);
+          assert.include(yield* Queue.take(prompts), "follow-up");
+          yield* running.controller.emitAll([
+            F.taskNotification({
+              taskId: "task-foreground-subagent",
+              toolUseId,
+              summary: "SUBAGENT_REPORT",
+            }),
+            F.init(),
+            F.assistantText("Reply in the session the thread left"),
+          ]);
+          assert.include(yield* Queue.take(prompts), "SUBAGENT_REPORT");
+          yield* orchestrator.streamStoredEventsFrom({ threadId }).pipe(
+            Stream.takeUntil(
+              ({ event }) =>
+                event.type === "provider-session.detached" &&
+                event.providerInstanceId === "claudeAgent",
+            ),
+            Stream.runDrain,
+          );
         }).pipe(
           Effect.provide(
             ProviderReplayHarness.layerWithRegistry(
@@ -274,6 +352,10 @@ describe("Claude Agent SDK replay fixtures", () => {
                   home === "shared" ? { claudeAgent: "claude:home", claude_b: "claude:home" } : {},
               }),
               {
+                continuationRequests: Layer.succeed(
+                  ProviderContinuationRequests.ProviderContinuationRequests,
+                  continuationRequests,
+                ),
                 settings: {
                   providerInstances: {
                     [ProviderInstanceId.make("claude_b")]: {

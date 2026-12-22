@@ -6154,8 +6154,10 @@ interface ActiveClaudeTurnContext {
   // Claude may settle a turn with a result that echoes only a steer's uuid.
   readonly steerUuids: Set<string>;
   readonly steerBackgroundMoves: Map<string, Deferred.Deferred<void>>;
-  // A message queued behind this turn, which Claude never sees, still wants its subagents moved.
-  queuedMessage: { readonly direct: boolean } | undefined;
+  // Top-level foreground Agent calls without a result yet.
+  readonly foregroundAgentCalls: Set<string>;
+  // The ones a message queued behind this turn, which Claude never sees, wants moved.
+  readonly queuedMessageMoves: Set<string>;
   // Top-level tool uses without a result yet, in arrival order, keyed to their assistant message id.
   readonly unresolvedToolUseBatches: Map<string, string>;
   // A completed result whose turn stays open while Claude still holds a steer; it settles the
@@ -11392,7 +11394,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           context: ActiveClaudeTurnContext,
           live: ClaudeLiveQueryContext,
         ) {
-          if (context.pendingSteers.size === 0 && context.queuedMessage === undefined) return;
+          if (context.pendingSteers.size === 0 && context.queuedMessageMoves.size === 0) return;
           const steerDirect = Array.from(context.pendingSteers.values()).some(
             (steer) => steer.direct,
           );
@@ -11500,8 +11502,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* schedule(
               toolUseId,
               subagent.task.startedAt,
-              steerDirect || context.queuedMessage?.direct === true,
-              () => context.pendingSteers.size > 0 || context.queuedMessage !== undefined,
+              steerDirect || context.queuedMessageMoves.has(toolUseId),
+              () => context.pendingSteers.size > 0 || context.queuedMessageMoves.has(toolUseId),
               () => {
                 const current = Ref.getUnsafe(sessionSubagentsByTaskId).get(taskId);
                 return (
@@ -14308,6 +14310,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             const nativeToolInput = claudeNativeToolInputFromUnknown(toolUse.input);
             if (toolUse.name === "Agent") {
+              if (
+                parentToolUseIdFromSdkMessage(message) === null &&
+                inputRecordValue(nativeToolInput, "run_in_background") !== true
+              ) {
+                context.foregroundAgentCalls.add(toolUse.id);
+              }
               rememberClaudeSubagentLaunch(
                 modelCatalog,
                 context,
@@ -14351,7 +14359,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           if (
-            (context.pendingSteers.size > 0 || context.queuedMessage !== undefined) &&
+            (context.pendingSteers.size > 0 || context.queuedMessageMoves.size > 0) &&
             (toolUses.length > 0 ||
               (message.type === "system" && message.subtype === "task_started"))
           ) {
@@ -14362,6 +14370,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // A foreground fork's stream opens with a placeholder result for its own launch call.
             if (parentToolUseIdFromSdkMessage(message) === toolResult.tool_use_id) continue;
             context.unresolvedToolUseBatches.delete(toolResult.tool_use_id);
+            context.foregroundAgentCalls.delete(toolResult.tool_use_id);
+            context.queuedMessageMoves.delete(toolResult.tool_use_id);
             const subagent = yield* resolveSubagentByToolUseId(context, toolResult.tool_use_id);
             const runHandles = parseClaudeWorkflowRunHandles(claudeNativeToolOutputValue(output));
             if (subagent !== undefined && runHandles !== undefined) {
@@ -16804,7 +16814,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               pendingSteers: new Map(),
               steerUuids: new Set(),
               steerBackgroundMoves: new Map(),
-              queuedMessage: undefined,
+              foregroundAgentCalls: new Set(),
+              queuedMessageMoves: new Set(),
               unresolvedToolUseBatches: new Map(),
               heldResult: undefined,
               executedModel: undefined,
@@ -18329,17 +18340,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (live === undefined) return;
             yield* applySessionTitle(live.query, live.nativeThreadId, title);
           }),
+          waitsOnSubagent: (providerTurnId) => {
+            const context = Ref.getUnsafe(activeTurn);
+            return (
+              context?.providerTurnId === providerTurnId && context.foregroundAgentCalls.size > 0
+            );
+          },
           backgroundSubagents: Effect.fn("ClaudeAdapter.backgroundSubagents")(function* ({
             providerThread,
             providerTurnId,
-            direct,
           }) {
             const live = Option.getOrUndefined(
               yield* liveQueryForThread(providerThread).pipe(Effect.option),
             );
             const context = yield* Ref.get(activeTurn);
             if (live === undefined || context?.providerTurnId !== providerTurnId) return;
-            context.queuedMessage = { direct: direct || context.queuedMessage?.direct === true };
+            for (const id of context.foregroundAgentCalls) context.queuedMessageMoves.add(id);
             yield* scheduleSteerBackgroundMoves(context, live);
           }),
           mcpSignIn: {
