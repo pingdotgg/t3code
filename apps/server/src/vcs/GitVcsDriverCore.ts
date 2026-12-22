@@ -194,7 +194,6 @@ const truncateReviewSubject = (subject: string) => {
 const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
 // Client patch parsers require a/ and b/ prefixes; override user diff prefix settings.
 export const PATCH_RENDER_PREFIX_ARGS = ["--src-prefix=a/", "--dst-prefix=b/"] as const;
-const CONTEXT_PATCH_ARGS = ["--no-ext-diff", "--no-textconv", ...PATCH_RENDER_PREFIX_ARGS];
 // Client patch parsers drop blank context lines under diff.suppressBlankEmpty and summaries under diff.submodule.
 const REVIEW_DIFF_ARGS = [
   ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
@@ -7068,15 +7067,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         runGitStdoutWithOptions(
           "GitVcsDriver.readRangeContext.diffStat",
           cwd,
-          [
-            "-c",
-            "diff.relative=false",
-            "diff",
-            "--stat",
-            "--no-color",
-            "--end-of-options",
-            diffRange,
-          ],
+          [...commitDiff, "--stat", "--no-color", "--end-of-options", diffRange],
           {
             maxOutputBytes: RANGE_DIFF_SUMMARY_MAX_OUTPUT_BYTES,
             appendTruncationMarker: true,
@@ -7086,11 +7077,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "GitVcsDriver.readRangeContext.diffPatch",
           cwd,
           [
-            "-c",
-            "diff.relative=false",
-            "diff",
+            ...commitDiff,
             "--no-color",
-            ...CONTEXT_PATCH_ARGS,
+            "--submodule=short",
+            ...PATCH_RENDER_PREFIX_ARGS,
             "--patch",
             "--minimal",
             "--end-of-options",
