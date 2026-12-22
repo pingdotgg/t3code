@@ -229,7 +229,8 @@ describe("buildMessageImageGallery", () => {
       buildMessageImageGallery(
         [{ alt: "Upload", url }],
         baseContext,
-        (key) => loaded !== undefined && key === directImageKey(url, loaded),
+        (key) =>
+          loaded !== undefined && key === directImageKey({ ...baseContext, uri: url }, loaded),
       ).items;
     expect(pages()).toEqual([]);
     expect(pages(free)).toEqual([{ title: "Upload", resource: free }]);

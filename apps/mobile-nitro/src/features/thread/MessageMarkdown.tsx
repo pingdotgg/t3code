@@ -1460,14 +1460,14 @@ function DirectMessageImage(props: {
   const m = useMessages();
   const thumbnail = useRef<NativeView | null>(null);
   // In full after a tap, and once that has loaded, also when it is drawn again.
-  const loadedInFull = cachedImageDimensions(directImageKey(props.uri, props.tapResource));
+  const loadedInFull = cachedImageDimensions(directImageKey(props, props.tapResource));
   const [tapped, setTapped] = useState(loadedInFull && props.uri);
   const waits = props.tapResource !== undefined && tapped !== props.uri;
   const forgeResource = waits ? props.forgeResource : (props.tapResource ?? props.forgeResource);
   const forgeAsset = useAssetUrlState(props.environmentId, forgeResource ?? null);
   const resolved = forgeMediaUri(props.uri, forgeResource !== undefined, forgeAsset);
   const effectiveUrl = resolved.uri;
-  const cacheKey = directImageKey(props.uri, forgeResource);
+  const cacheKey = directImageKey(props, forgeResource);
   if (forgeAsset._tag === "Success" && forgeAsset.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, forgeAsset.imageDimensions);
   }

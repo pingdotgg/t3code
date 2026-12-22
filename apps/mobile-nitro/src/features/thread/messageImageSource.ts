@@ -198,8 +198,10 @@ export function resolveMessageMedia(
 }
 
 /** Per form: an opened file can have shown the image that a chat still waits for. */
-export const directImageKey = (uri: string, resource: AssetResource | undefined) =>
-  JSON.stringify(resource ?? uri);
+export const directImageKey = (
+  image: { readonly environmentId: EnvironmentId; readonly uri: string },
+  resource: AssetResource | undefined,
+) => JSON.stringify([image.environmentId, resource ?? image.uri]);
 
 export interface MessageImageGallery {
   readonly items: ReadonlyArray<ImageGalleryItem>;
@@ -220,10 +222,10 @@ export function buildMessageImageGallery(
     const resolved = resolveMessageMedia(image.url, image.alt, context);
     if (resolved.kind === "direct-image") {
       const { title, uri, forgeResource, tapResource } = resolved;
-      const tapped = tapResource && hasLoaded(directImageKey(uri, tapResource));
+      const tapped = tapResource && hasLoaded(directImageKey({ ...context, uri }, tapResource));
       const resource = tapped ? tapResource : forgeResource;
       // What still waits for a tap is no page of the gallery: there it could not load.
-      if (tapResource && !hasLoaded(directImageKey(uri, resource))) continue;
+      if (tapResource && !hasLoaded(directImageKey({ ...context, uri }, resource))) continue;
       indexByUrl.set(image.url, items.length);
       items.push(resource ? { title, resource } : { title, url: uri });
     } else if (resolved.kind === "environment-image") {
