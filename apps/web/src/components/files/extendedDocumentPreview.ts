@@ -10,6 +10,7 @@ import {
   rtfStyleFlag,
   closeRtfParagraph,
   isRtfTableParagraph,
+  rtfSymbolField,
   symbolGlyph,
   symbolText,
   type RtfCharacterStyle,
@@ -1228,7 +1229,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           decodeBytes();
           state.skip = false;
           i += button[0].length;
-        } else if (field && !hidden(field)) shownEntry = dropDownChoice(i);
+        } else if (field && !hidden(field)) {
+          shownEntry = dropDownChoice(i);
+          const glyph = rtfSymbolField(source, i);
+          if (glyph) emit(glyph, false);
+        }
       } else if (word === "ffl" && i === shownEntry) {
         // A drop-down form field with no cached result shows the entry its instruction picks.
         decodeBytes();
