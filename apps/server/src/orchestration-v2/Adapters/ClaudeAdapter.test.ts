@@ -4213,6 +4213,12 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         },
       });
       const turn = yield* h.startTurn("Run the slow curl in the foreground.");
+      const messageId = "msg-curl";
+      if (readBy === "assistant") {
+        yield* h.claude.emitAndWait(
+          F.streamDelta({ type: "message_start", message: { id: messageId } }),
+        );
+      }
       yield* h.claude.emitAndWait(
         F.assistantToolUse(
           {
@@ -4220,7 +4226,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
             name: "Bash",
             input: { command: "curl http://127.0.0.1:9/hang" },
           },
-          { userMessageUuids: [h.claude.promptUuid(0)] },
+          { messageId, userMessageUuids: [h.claude.promptUuid(0)] },
         ),
       );
       yield* h.steerTurn(turn, "Codeword: PELICAN. Remember it, I will ask for it later.", {
@@ -4234,6 +4240,11 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         yield* TestClock.adjust("1 second");
         assert.deepEqual(moves, []);
         yield* h.steerTurn(turn, "Please answer now.", { creationSource: "mobile" });
+      }
+      if (readBy === "assistant") {
+        yield* TestClock.adjust(0);
+        assert.deepEqual(moves, []);
+        yield* h.claude.emitAndWait(F.streamDelta({ type: "message_stop" }));
       }
       yield* TestClock.adjust(requeued ? "3 seconds" : 0);
       assert.deepEqual(moves, [toolUseId]);
@@ -4300,20 +4311,30 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         query: { onBackgroundTasks: (id) => Effect.sync(() => (moves.push(id), true)) },
       });
       const turn = yield* h.startTurn("Write result.txt, then read it.");
+      const messageId = "msg-write-read";
+      yield* h.claude.emitAndWait(
+        F.streamDelta({ type: "message_start", message: { id: messageId } }),
+      );
       yield* h.claude.emitAndWait(
         F.assistantToolUse(
-          [
-            {
-              id: "toolu-batch-write",
-              name: "Bash",
-              input: { command: "sh slow-writer.sh result.txt 'NEW: blue bird'" },
-            },
-            { id: "toolu-batch-read", name: "Read", input: { file_path: "result.txt" } },
-          ],
-          { userMessageUuids: [h.claude.promptUuid(0)] },
+          {
+            id: "toolu-batch-write",
+            name: "Bash",
+            input: { command: "sh slow-writer.sh result.txt 'NEW: blue bird'" },
+          },
+          { messageId, userMessageUuids: [h.claude.promptUuid(0)] },
         ),
       );
       yield* h.steerTurn(turn, "hi");
+      yield* TestClock.adjust(0);
+      assert.deepEqual(moves, []);
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse(
+          { id: "toolu-batch-read", name: "Read", input: { file_path: "result.txt" } },
+          { messageId },
+        ),
+      );
+      yield* h.claude.emitAndWait(F.streamDelta({ type: "message_stop" }));
       yield* TestClock.adjust("10 seconds");
       assert.deepEqual(moves, []);
     }).pipe(Effect.provide(layerAdapterTest)),

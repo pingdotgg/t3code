@@ -11371,6 +11371,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onMoved: Effect.Effect<void>,
           ) {
             if (!isForeground()) return;
+            // A later tool in the same message can still be streaming. Recheck at message_stop.
+            const batch = context.unresolvedToolUseBatches.get(toolUseId);
+            const streaming = context.reasoning.messageId;
+            if (streaming !== null && (batch === undefined || batch === streaming)) return;
             const scheduled = context.steerBackgroundMoves.get(toolUseId);
             if (scheduled) {
               if (direct) yield* Deferred.succeed(scheduled, undefined);
@@ -13267,6 +13271,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             } else if (event.type === "message_stop") {
               if (reasoning.messageId !== null) {
                 context.assistant.abandonedMessageIds.add(reasoning.messageId);
+                reasoning.messageId = null;
+                yield* scheduleSteerBackgroundMoves(context, liveQuery);
               }
             } else if (event.type === "message_delta") {
               const usage: typeof event.usage | null | undefined = event.usage;
