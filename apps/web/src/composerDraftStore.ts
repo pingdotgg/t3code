@@ -432,7 +432,7 @@ export const PersistedUploadedComposerImage = Schema.Struct({
  * Fields another client (web-effect) keeps beside a draft that this app has no concept for. This
  * app never reads them; it keeps them as they were so a draft it edits loses nothing.
  */
-export const PersistedComposerDraftSlots = {
+const PersistedComposerDraftSlots = {
   uploadedImages: Schema.optionalKey(Schema.Array(PersistedUploadedComposerImage)),
   /** Thumbnails by attachment id, as data URLs. */
   previews: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
