@@ -8509,6 +8509,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     };
     const indexEntries = makePathLookup(readIndexEntries);
+    // A file read already knows its paths, so its fingerprints' config and attributes load beside
+    // the stat. Both finish before the patch starts, so the read after it still catches a change.
+    const withConversionInputs = <A, E, R>(stat: Effect.Effect<A, E, R>, env?: NodeJS.ProcessEnv) =>
+      input.file === undefined || !input.includeFileFingerprints
+        ? stat
+        : Effect.all(
+            [
+              stat,
+              readConversionConfig(),
+              pathAttributes.read(
+                group
+                  .flatMap((file) => [file.path, ...(file.previousPath ? [file.previousPath] : [])])
+                  .toSorted(),
+                env,
+              ),
+            ],
+            { concurrency: "unbounded" },
+          ).pipe(Effect.map(([result]) => result));
     // Per-file helper covered by the enclosing GitVcsDriver.getReviewDiffPreview.fingerprints span.
     const readBoundedFile = Effect.fnUntraced(function* (
       fullPath: string,
@@ -9123,21 +9141,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--ignore-submodules=none",
         ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
       ];
-      const commitStat = yield* executeGit(
-        "GitVcsDriver.getReviewDiffPreview.commitStat",
-        cwd,
-        [
-          ...diffArgs,
-          "--raw",
-          "--no-abbrev",
-          "--numstat",
-          "-z",
-          commit.parent,
-          commit.sha,
-          "--",
-          ...pathArgs,
-        ],
-        { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+      const commitStat = yield* withConversionInputs(
+        executeGit(
+          "GitVcsDriver.getReviewDiffPreview.commitStat",
+          cwd,
+          [
+            ...diffArgs,
+            "--raw",
+            "--no-abbrev",
+            "--numstat",
+            "-z",
+            commit.parent,
+            commit.sha,
+            "--",
+            ...pathArgs,
+          ],
+          { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+        ),
       );
       const readCommitStats = attachFileFingerprints(
         parseReviewNumstatWithMeta(commitStat.stdout),
@@ -9208,11 +9228,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           restat: attachFileFingerprints(parsed, options),
         };
       });
-      const result = yield* executeGit(
-        "GitVcsDriver.getReviewDiffPreview.stat",
-        cwd,
-        [...args, ref, "--", ...pathArgs],
-        { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
+      const result = yield* withConversionInputs(
+        executeGit(
+          "GitVcsDriver.getReviewDiffPreview.stat",
+          cwd,
+          [...args, ref, "--", ...pathArgs],
+          { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
+        ),
+        env,
       );
       if (result.exitCode === 0) return yield* attach(ref, result.stdout);
       if (ref === "HEAD" && isUnbornHeadStderr(result.stderr)) {
