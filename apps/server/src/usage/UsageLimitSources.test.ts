@@ -583,7 +583,7 @@ it.effect(
       Effect.provide([
         passthroughSecrets,
         Layer.succeed(MeituanOidcService, {
-          readStatus: Effect.succeed({ authenticated: true, modifiedAt: null }),
+          readStatus: Effect.succeed({ authenticated: true, modifiedAt: null, mis: null }),
           refreshRootSession: Effect.succeed(true),
           tokenExchange: () => Effect.succeed("exchanged-token"),
           invalidateAudience: () => Effect.void,

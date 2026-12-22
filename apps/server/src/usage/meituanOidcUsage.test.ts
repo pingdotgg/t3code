@@ -20,7 +20,7 @@ it.effect("reads CatPaw and FRIDAY accounts concurrently when both fall back to 
     let maxInFlight = 0;
 
     const oidc: MeituanOidcServiceShape = {
-      readStatus: Effect.succeed({ authenticated: true, modifiedAt: null }),
+      readStatus: Effect.succeed({ authenticated: true, modifiedAt: null, mis: null }),
       refreshRootSession: Effect.succeed(false),
       tokenExchange: (audience) =>
         Effect.sync(() => {
@@ -91,7 +91,7 @@ it.effect("caches FRIDAY tenantId across refreshes and refreshes once on invalid
     let personalInfoCalls = 0;
     let currentTenant = "t-1";
     const oidc: MeituanOidcServiceShape = {
-      readStatus: Effect.succeed({ authenticated: true, modifiedAt: null }),
+      readStatus: Effect.succeed({ authenticated: true, modifiedAt: null, mis: null }),
       refreshRootSession: Effect.succeed(false),
       tokenExchange: () => Effect.succeed(null),
       invalidateAudience: () => Effect.void,

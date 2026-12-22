@@ -19,7 +19,7 @@ import {
   requirementTrackerLabel,
   type TrackerCreateTarget,
 } from "@t3tools/client-runtime/work-item";
-import { readMeituanCodeMis } from "@t3tools/client-runtime/source-control-clients";
+import { resolveMeituanCodeMis } from "@t3tools/client-runtime/source-control-clients";
 import { IssueRoute } from "../issues/IssueRouteScreen";
 import { issueEnvironment } from "../../state/issues";
 import {
@@ -1594,7 +1594,15 @@ function IssueCreateFormBody({
     allowProjectChange ? null : initialProvider,
   );
   const config = useEnvironmentServerConfig(environmentId);
-  const savedMis = readMeituanCodeMis(config?.settings.sourceControlHosts.meituan);
+  const oidcQuery = useEnvironmentQuery(
+    config?.environment?.capabilities?.meituanOidcAuth === true
+      ? serverEnvironment.meituanOidc({ environmentId, input: {} })
+      : null,
+  );
+  const savedMis = resolveMeituanCodeMis(
+    config?.settings.sourceControlHosts.meituan,
+    oidcQuery.data?.mis,
+  );
   const defaultDevEndDate = defaultMeituanDevEndDate();
   const canGenerateDraft = useAtomValue(
     serverEnvironment.generateWorkItemDraft.permissionAtom(environmentId),

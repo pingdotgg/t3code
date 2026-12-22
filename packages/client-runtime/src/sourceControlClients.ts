@@ -37,7 +37,10 @@ export {
   type SourceControlIcon,
 } from "@t3tools/source-control-core/shared/definition";
 
-export { readMeituanCodeMis } from "@t3tools/source-control-definitions/registry";
+export {
+  readMeituanCodeMis,
+  resolveMeituanCodeMis,
+} from "@t3tools/source-control-definitions/registry";
 
 export const sourceControlClients = builtInSourceControlDefinitions;
 

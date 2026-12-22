@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- OIDC loopback callback server uses Node HTTP APIs.
 import * as NodeHttp from "node:http";
 import { isMeituanServiceEnabled } from "@t3tools/contracts";
+import { readMis } from "@t3tools/source-control-meituan/shared/definition";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
@@ -27,6 +28,7 @@ import {
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as Settings from "../serverSettings.ts";
+import { extractMisFromToken } from "./meituanSsoRedaction.ts";
 import { makeSkillInstallerNode } from "../skills/skillInstallerNode.ts";
 import { findModernNpm } from "../sourceControl/meituanNpm.ts";
 
@@ -162,6 +164,7 @@ function renderCallbackHtml(ok: boolean, message: string): string {
 export interface MeituanOidcSessionSnapshot {
   readonly authenticated: boolean;
   readonly modifiedAt: number | null;
+  readonly mis: string | null;
 }
 
 export interface MeituanOidcServiceShape {
@@ -184,7 +187,7 @@ export class MeituanOidcService extends Context.Reference<MeituanOidcServiceShap
   "t3/meituan/MeituanOidcService",
   {
     defaultValue: () => ({
-      readStatus: Effect.succeed({ authenticated: false, modifiedAt: null }),
+      readStatus: Effect.succeed({ authenticated: false, modifiedAt: null, mis: null }),
       refreshRootSession: Effect.succeed(false),
       tokenExchange: () => Effect.succeed(null),
       invalidateAudience: () => Effect.void,
@@ -870,10 +873,16 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
   const readStatus = readStored().pipe(
     Effect.map((stored): MeituanOidcSessionSnapshot => {
       const authenticated = Boolean(stored?.access_token?.trim() || stored?.refresh_token?.trim());
+      const rawMis = authenticated
+        ? ((stored?.access_token ? extractMisFromToken(stored.access_token) : null) ??
+          (stored?.id_token ? extractMisFromToken(stored.id_token) : null))
+        : null;
+      const mis = rawMis ? readMis({ mis: rawMis }) || null : null;
       return {
         authenticated,
         modifiedAt:
           authenticated && typeof stored?.modified_at === "number" ? stored.modified_at : null,
+        mis,
       };
     }),
     Effect.provideService(FileSystem.FileSystem, fs),

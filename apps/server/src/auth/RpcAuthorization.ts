@@ -221,6 +221,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsReviewerCandidates]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsLabelCandidates]: AuthOrchestrationReadScope,
+  [WS_METHODS.sourceControlRepositoryReviewersList]: AuthOrchestrationReadScope,
   [WS_METHODS.sourceControlLookupRepository]: AuthOrchestrationReadScope,
   [WS_METHODS.branchIssuesList]: AuthOrchestrationReadScope,
   [WS_METHODS.branchIssuesRead]: AuthOrchestrationReadScope,

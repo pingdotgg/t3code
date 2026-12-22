@@ -416,6 +416,13 @@ import {
   PullRequestReviewerCandidateList,
   PullRequestReviewerCandidatesInput,
   PullRequestReviewerRequestInput,
+  PullRequestAssignDefaultReviewersResult,
+  RepositoryReviewersDeleteInput,
+  RepositoryReviewersListInput,
+  RepositoryReviewersListResult,
+  RepositoryReviewersSyncInput,
+  RepositoryReviewersSyncResult,
+  RepositoryReviewersUpdateInput,
   PullRequestLabelCandidateList,
   PullRequestLabelChangeInput,
   PullRequestSetFilesViewedInput,
@@ -1005,7 +1012,12 @@ export const WS_METHODS = {
   pullRequestsSubscribeLinkedThreadRefreshes: "pullRequests.subscribeLinkedThreadRefreshes",
   pullRequestsReviewerCandidates: "pullRequests.reviewerCandidates",
   pullRequestsRequestReviewers: "pullRequests.requestReviewers",
+  pullRequestsAssignDefaultReviewers: "pullRequests.assignDefaultReviewers",
   pullRequestsSendReviewLink: "pullRequests.sendReviewLink",
+  sourceControlRepositoryReviewersList: "sourceControl.repositoryReviewersList",
+  sourceControlRepositoryReviewersSync: "sourceControl.repositoryReviewersSync",
+  sourceControlRepositoryReviewersUpdate: "sourceControl.repositoryReviewersUpdate",
+  sourceControlRepositoryReviewersDelete: "sourceControl.repositoryReviewersDelete",
   wechatSubscribe: "wechat.subscribe",
   wechatMutate: "wechat.mutate",
   wechatSend: "wechat.send",
@@ -2113,6 +2125,51 @@ const WsPullRequestsRequestReviewersRpc = Rpc.make(WS_METHODS.pullRequestsReques
   success: Schema.Void,
   error: PullRequestRpcError,
 });
+
+const WsPullRequestsAssignDefaultReviewersRpc = Rpc.make(
+  WS_METHODS.pullRequestsAssignDefaultReviewers,
+  {
+    payload: PullRequestRef,
+    success: PullRequestAssignDefaultReviewersResult,
+    error: PullRequestRpcError,
+  },
+);
+
+const WsSourceControlRepositoryReviewersListRpc = Rpc.make(
+  WS_METHODS.sourceControlRepositoryReviewersList,
+  {
+    payload: RepositoryReviewersListInput,
+    success: RepositoryReviewersListResult,
+    error: PullRequestRpcError,
+  },
+);
+
+const WsSourceControlRepositoryReviewersSyncRpc = Rpc.make(
+  WS_METHODS.sourceControlRepositoryReviewersSync,
+  {
+    payload: RepositoryReviewersSyncInput,
+    success: RepositoryReviewersSyncResult,
+    error: PullRequestRpcError,
+  },
+);
+
+const WsSourceControlRepositoryReviewersUpdateRpc = Rpc.make(
+  WS_METHODS.sourceControlRepositoryReviewersUpdate,
+  {
+    payload: RepositoryReviewersUpdateInput,
+    success: Schema.Void,
+    error: PullRequestRpcError,
+  },
+);
+
+const WsSourceControlRepositoryReviewersDeleteRpc = Rpc.make(
+  WS_METHODS.sourceControlRepositoryReviewersDelete,
+  {
+    payload: RepositoryReviewersDeleteInput,
+    success: Schema.Void,
+    error: PullRequestRpcError,
+  },
+);
 
 const WsWechatSubscribeRpc = Rpc.make(WS_METHODS.wechatSubscribe, {
   payload: Schema.Struct({}),
@@ -3746,7 +3803,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsSubscribeLinkedThreadRefreshesRpc,
   WsPullRequestsReviewerCandidatesRpc,
   WsPullRequestsRequestReviewersRpc,
+  WsPullRequestsAssignDefaultReviewersRpc,
   WsPullRequestsSendReviewLinkRpc,
+  WsSourceControlRepositoryReviewersListRpc,
+  WsSourceControlRepositoryReviewersSyncRpc,
+  WsSourceControlRepositoryReviewersUpdateRpc,
+  WsSourceControlRepositoryReviewersDeleteRpc,
   WsWechatSubscribeRpc,
   WsWechatMutateRpc,
   WsWechatSendRpc,

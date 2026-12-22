@@ -2446,6 +2446,23 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           );
         }),
     }),
+    assignDefaultReviewers: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pull-requests:assign-default-reviewers",
+      tag: WS_METHODS.pullRequestsAssignDefaultReviewers,
+      execute: (input) => routedRequest(WS_METHODS.pullRequestsAssignDefaultReviewers, input),
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => {
+          for (const atom of [
+            ...loadedDetails(registry, target),
+            reviewerCandidates(target),
+            activity(target),
+          ]) {
+            if (registry.getNodes().has(atom)) registry.refresh<unknown>(atom);
+          }
+        }),
+    }),
     reviewGuide,
     generateReviewGuide: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:generate-review-guide",

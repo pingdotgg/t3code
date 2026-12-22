@@ -16794,6 +16794,7 @@
   "4bfcc5874edbfbc4": "Load balancing",
   "71d313d6073a3f20": "automatic machine environment resources cpu memory capacity preference weight shared projects",
   "27c0cd860622936f": "Pull request sharing",
+  "dc81d89567a76bc5": "Default reviewers",
   "de26f27bc3a7d7d0": "Meituan integration",
   "f820aa6f07a35735": "Secret providers",
   "59dec694d3e79544": "1password vault credentials api key",

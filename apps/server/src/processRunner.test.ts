@@ -750,4 +750,21 @@ describe("ProcessRunner.layer", () => {
         expect(second).toBe(first);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.live("ignores stdin by default so children watching stdin exit promptly", () =>
+    Effect.gen(function* () {
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const result = yield* runner.run({
+        command: process.execPath,
+        args: [
+          "-e",
+          'const rl = require("readline").createInterface({ input: process.stdin }); console.log("ok");',
+        ],
+        timeout: "5 seconds",
+      });
+
+      expect(result.code).toBe(0);
+      expect(result.stdout.trim()).toBe("ok");
+    }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer)))),
+  );
 });

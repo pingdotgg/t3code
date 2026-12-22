@@ -87,6 +87,7 @@ describe("V2 preview upgrade", () => {
           [178, "DeletedThreadWorktreeIndex"],
           [179, "PullRequestWatchCandidateIndex"],
           [180, "RemoteResultIndex"],
+          [181, "SourceControlRepositoryReviewers"],
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id >= 127 ORDER BY migration_id`,
@@ -145,6 +146,7 @@ describe("V2 preview upgrade", () => {
             { name: "DeletedThreadWorktreeIndex" },
             { name: "PullRequestWatchCandidateIndex" },
             { name: "RemoteResultIndex" },
+            { name: "SourceControlRepositoryReviewers" },
           ],
         );
         assert.deepStrictEqual(
@@ -219,6 +221,7 @@ describe("V2 preview upgrade", () => {
                 [178, "DeletedThreadWorktreeIndex"],
                 [179, "PullRequestWatchCandidateIndex"],
                 [180, "RemoteResultIndex"],
+                [181, "SourceControlRepositoryReviewers"],
               ]
             : [
                 [141, "WorkflowOpenedRunReceipts"],
@@ -261,6 +264,7 @@ describe("V2 preview upgrade", () => {
                 [178, "DeletedThreadWorktreeIndex"],
                 [179, "PullRequestWatchCandidateIndex"],
                 [180, "RemoteResultIndex"],
+                [181, "SourceControlRepositoryReviewers"],
               ],
         );
         assert.deepStrictEqual(
@@ -307,6 +311,7 @@ describe("V2 preview upgrade", () => {
             { name: "DeletedThreadWorktreeIndex" },
             { name: "PullRequestWatchCandidateIndex" },
             { name: "RemoteResultIndex" },
+            { name: "SourceControlRepositoryReviewers" },
           ],
         );
         assert.deepStrictEqual(
@@ -454,6 +459,7 @@ describe("V2 preview upgrade", () => {
         [178, "DeletedThreadWorktreeIndex"],
         [179, "PullRequestWatchCandidateIndex"],
         [180, "RemoteResultIndex"],
+        [181, "SourceControlRepositoryReviewers"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(
@@ -662,6 +668,7 @@ describe("V2 preview upgrade", () => {
         [178, "DeletedThreadWorktreeIndex"],
         [179, "PullRequestWatchCandidateIndex"],
         [180, "RemoteResultIndex"],
+        [181, "SourceControlRepositoryReviewers"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

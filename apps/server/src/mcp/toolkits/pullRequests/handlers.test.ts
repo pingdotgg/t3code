@@ -2378,5 +2378,26 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(unknown.message).toContain("No reviewer named nobody");
       }),
     );
+
+    it.effect("assigns repository default reviewers via pull_request_update", () =>
+      Effect.gen(function* () {
+        const assignedRefs: Array<number> = [];
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          pullRequests: {
+            assignDefaultReviewers: (ref) =>
+              Effect.sync(() => {
+                assignedRefs.push(ref.number);
+                return { assigned: ["bob", "carol"] };
+              }),
+          },
+        });
+        const result = yield* harness.call("pull_request_update", {
+          assignDefaultReviewers: true,
+        });
+        expect(assignedRefs).toEqual([42]);
+        expect(result.assignedDefaultReviewers).toEqual(["bob", "carol"]);
+      }),
+    );
   });
 });

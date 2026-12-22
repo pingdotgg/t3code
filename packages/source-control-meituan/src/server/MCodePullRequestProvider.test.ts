@@ -662,4 +662,180 @@ describe("Meituan pull requests", () => {
       expect(withHead.headSha).toBe(pullRequest.fromRef.commitId);
     }),
   );
+
+  it.effect(
+    "lists repository default reviewers and falls back to viewer's recent PRs when repo defaults are empty",
+    () =>
+      Effect.gen(function* () {
+        const providerWithDefaults = yield* Provider.make.pipe(
+          Effect.provide(
+            layerFor((input) =>
+              Effect.succeed(
+                TestHost.processOutput(
+                  input.args[0] === "repo" && input.args.includes("reviewers")
+                    ? JSON.stringify([
+                        { mis: "alice", name: "Alice" },
+                        { mis: "bob", name: "Bob" },
+                        { mis: "alice", name: "Alice" },
+                      ])
+                    : "[]",
+                ),
+              ),
+            ),
+          ),
+        );
+        const repoDefaults = yield* providerWithDefaults.listRepositoryDefaultReviewers!({
+          cwd: repositoryRef.cwd,
+          host: repositoryRef.host,
+          repository: repositoryRef.repository,
+        });
+        expect(repoDefaults).toEqual({
+          reviewers: ["alice", "bob"],
+          sourceKind: "repo_default",
+        });
+
+        const calls: ReadonlyArray<string>[] = [];
+        const providerFallback = yield* Provider.make.pipe(
+          Effect.provide(
+            layerFor((input) => {
+              calls.push(input.args);
+              if (input.args[0] === "repo" && input.args.includes("reviewers")) {
+                return Effect.succeed(TestHost.processOutput("[]"));
+              }
+              if (input.args[0] === "auth") {
+                return Effect.succeed(
+                  TestHost.processOutput(
+                    "Logged in to http://git.sankuai.com as meituan_dev (via CLI)",
+                  ),
+                );
+              }
+              return Effect.succeed(
+                TestHost.processOutput(
+                  JSON.stringify([
+                    {
+                      ...pullRequest,
+                      author: { mis: "meituan_dev", name: "Dev" },
+                      reviewers: [
+                        { mis: "meituan_dev", name: "Dev", approved: false, action: "NULL" },
+                        { mis: "carol", name: "Carol", approved: false, action: "NULL" },
+                        { mis: "dave", name: "Dave", approved: false, action: "NULL" },
+                      ],
+                    },
+                  ]),
+                ),
+              );
+            }),
+          ),
+        );
+        const recentFallback = yield* providerFallback.listRepositoryDefaultReviewers!({
+          cwd: repositoryRef.cwd,
+          host: repositoryRef.host,
+          repository: repositoryRef.repository,
+        });
+        expect(recentFallback).toEqual({
+          reviewers: ["carol", "dave"],
+          sourceKind: "recent_pr",
+        });
+        expect(
+          calls.some(
+            (args) =>
+              args[0] === "pr" &&
+              args.includes("list") &&
+              args.includes("--author") &&
+              args.includes("meituan_dev"),
+          ),
+        ).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "falls back to recent PRs when code-cli repo reviewers returns non-JSON, but surfaces unauthenticated errors",
+    () =>
+      Effect.gen(function* () {
+        const providerNonJson = yield* Provider.make.pipe(
+          Effect.provide(
+            layerFor((input) => {
+              if (input.args[0] === "repo" && input.args.includes("reviewers")) {
+                return Effect.succeed(TestHost.processOutput("not json"));
+              }
+              if (input.args[0] === "auth") {
+                return Effect.succeed(
+                  TestHost.processOutput(
+                    "Logged in to http://git.sankuai.com as meituan_dev (via CLI)",
+                  ),
+                );
+              }
+              return Effect.succeed(
+                TestHost.processOutput(
+                  JSON.stringify([
+                    {
+                      ...pullRequest,
+                      author: { mis: "meituan_dev", name: "Dev" },
+                      reviewers: [{ mis: "erin", name: "Erin", approved: false, action: "NULL" }],
+                    },
+                  ]),
+                ),
+              );
+            }),
+          ),
+        );
+        expect(
+          yield* providerNonJson.listRepositoryDefaultReviewers!({
+            cwd: repositoryRef.cwd,
+            host: repositoryRef.host,
+            repository: repositoryRef.repository,
+          }),
+        ).toEqual({
+          reviewers: ["erin"],
+          sourceKind: "recent_pr",
+        });
+
+        const providerUnauth = yield* Provider.make.pipe(
+          Effect.provide(
+            layerFor((input) =>
+              Effect.fail(
+                new VcsProcessExitError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  exitCode: 1,
+                  detail: "Authentication failed.",
+                  failureKind:
+                    input.classifyFailure?.("error: HTTP 401 Unauthorized") ?? "command-failed",
+                }),
+              ),
+            ),
+          ),
+        );
+        const failure = yield* Effect.flip(
+          providerUnauth.listRepositoryDefaultReviewers!({
+            cwd: repositoryRef.cwd,
+            host: repositoryRef.host,
+            repository: repositoryRef.repository,
+          }),
+        );
+        expect(failure.reason).toBe("unauthenticated");
+      }),
+  );
+
+  it.effect("reports hasReviewers on getChangeRequestSummary", () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.make.pipe(
+        Effect.provide(
+          layerFor(() =>
+            Effect.succeed(
+              TestHost.processOutput(
+                JSON.stringify({
+                  ...pullRequest,
+                  reviewers: [{ mis: "carol", name: "Carol", approved: false, action: "NULL" }],
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const summary = yield* provider.getChangeRequestSummary!(repositoryRef);
+      expect(summary.hasReviewers).toBe(true);
+    }),
+  );
 });

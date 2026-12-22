@@ -828,6 +828,11 @@ export const make = Effect.gen(function* () {
       } else {
         unchangedReads.set(key, Math.min((unchangedReads.get(key) ?? 0) + 1, 64));
       }
+      if (summary.state === "open") {
+        yield* pullRequests
+          .maybeAutoAssignDefaultReviewers({ reference: ref, summary })
+          .pipe(Effect.ignoreCause({ log: true }));
+      }
     }, Effect.withSpan("PullRequestSyncReactor.syncGroup"));
 
     const skips = new Map<string, { count: number; readonly key: string }>();

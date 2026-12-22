@@ -68,6 +68,13 @@ import {
   type PullRequestReviewerCandidateList,
   type PullRequestReviewerCandidatesInput,
   type PullRequestReviewerRequestInput,
+  type PullRequestAssignDefaultReviewersResult,
+  type RepositoryReviewersDeleteInput,
+  type RepositoryReviewersListInput,
+  type RepositoryReviewersListResult,
+  type RepositoryReviewersSyncInput,
+  type RepositoryReviewersSyncResult,
+  type RepositoryReviewersUpdateInput,
   type PullRequestLabelCandidateList,
   type PullRequestLabelChangeInput,
   type PullRequestSetFilesViewedInput,
@@ -95,6 +102,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
+import * as SourceControlRepositoryReviewers from "../persistence/SourceControlRepositoryReviewers.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -119,6 +127,7 @@ import {
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
+import * as RepositoryReviewers from "./pullRequestRepositoryReviewers.ts";
 import { toChangeBreakdown } from "./pullRequestChangeBreakdown.ts";
 import { projectForPullRequestListing } from "./pullRequestTarget.ts";
 
@@ -363,6 +372,26 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<PullRequestReviewerCandidateList, PullRequestError>;
     readonly requestReviewers: (
       input: PullRequestReviewerRequestInput,
+    ) => Effect.Effect<void, PullRequestError>;
+    readonly assignDefaultReviewers: (
+      input: PullRequestRef,
+    ) => Effect.Effect<PullRequestAssignDefaultReviewersResult, PullRequestError>;
+    readonly maybeAutoAssignDefaultReviewers: (input: {
+      readonly reference: PullRequestRef;
+      readonly detail?: PullRequestDetail;
+      readonly summary?: PullRequestSummary;
+    }) => Effect.Effect<boolean>;
+    readonly listRepositoryReviewers: (
+      input: RepositoryReviewersListInput,
+    ) => Effect.Effect<RepositoryReviewersListResult, PullRequestError>;
+    readonly syncRepositoryReviewers: (
+      input: RepositoryReviewersSyncInput,
+    ) => Effect.Effect<RepositoryReviewersSyncResult, PullRequestError>;
+    readonly updateRepositoryReviewers: (
+      input: RepositoryReviewersUpdateInput,
+    ) => Effect.Effect<void, PullRequestError>;
+    readonly deleteRepositoryReviewers: (
+      input: RepositoryReviewersDeleteInput,
     ) => Effect.Effect<void, PullRequestError>;
     readonly labelCandidates: (
       input: PullRequestRef,
@@ -852,6 +881,14 @@ function withRateLimitBackoff(
       : { updateComment: mutate("updateComment", api.updateComment) }),
     submitReview: mutate("submitReview", api.submitReview),
     listReviewerCandidates: interactive("listReviewerCandidates", api.listReviewerCandidates),
+    ...(api.listRepositoryDefaultReviewers === undefined
+      ? {}
+      : {
+          listRepositoryDefaultReviewers: wrap(
+            "listRepositoryDefaultReviewers",
+            api.listRepositoryDefaultReviewers,
+          ),
+        }),
     setReviewerRequest: mutate("setReviewerRequest", api.setReviewerRequest),
     ...(api.listLabelCandidates === undefined
       ? {}
@@ -1063,6 +1100,9 @@ const make = Effect.gen(function* () {
   const sourceControlProviders = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const rateLimits = yield* SourceControlRateLimit.SourceControlRateLimit;
   const filesViewedStore = yield* PullRequestFilesViewed.PullRequestFilesViewedRepository;
+  const repositoryReviewersStore = yield* Effect.serviceOption(
+    SourceControlRepositoryReviewers.SourceControlRepositoryReviewersRepository,
+  );
   const readCache = yield* PullRequestReadCache.PullRequestReadCache;
   const meituanCache = yield* Effect.serviceOption(
     MeituanExternalStatusCache.MeituanExternalStatusCache,
@@ -1310,6 +1350,7 @@ const make = Effect.gen(function* () {
       project.id,
       project.workspaceRoot,
       (project.trackedFolders ?? []).map((folder) => folder.path).toSorted(),
+      (project.workspaceConfig?.roots ?? []).map((root) => root.sourcePath).toSorted(),
     ]);
 
   const indexedRepoSignature = (repo: IndexedProjectRepo) =>
@@ -1411,24 +1452,34 @@ const make = Effect.gen(function* () {
       { concurrency: REPOSITORY_CONCURRENCY },
     );
     // A multi-repository project's folder is usually not a repository itself: each tracked
-    // repository stands in as the project, checked out at its own folder.
+    // repository (trackedFolders and workspaceConfig.roots) stands in as the project at its folder.
     const expanded = (yield* Effect.forEach(
       withIdentities,
-      (project) =>
-        Effect.forEach(
-          workspaceRoot === undefined ? (project.trackedFolders ?? []) : [],
-          (folder) =>
+      (project) => {
+        const extraPaths =
+          workspaceRoot === undefined
+            ? [
+                ...new Set([
+                  ...(project.trackedFolders ?? []).map((folder) => folder.path),
+                  ...(project.workspaceConfig?.roots ?? []).map((root) => root.sourcePath),
+                ]),
+              ].filter((folderPath) => folderPath !== project.workspaceRoot)
+            : [];
+        return Effect.forEach(
+          extraPaths,
+          (folderPath) =>
             repositoryIdentities
-              .resolve(folder.path)
+              .resolve(folderPath)
               .pipe(
                 Effect.map((repositoryIdentity) =>
                   repositoryIdentity === null
                     ? []
-                    : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
+                    : [{ ...project, workspaceRoot: folderPath, repositoryIdentity }],
                 ),
               ),
           { concurrency: REPOSITORY_CONCURRENCY },
-        ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
+        ).pipe(Effect.map((folders) => [project, ...folders.flat()]));
+      },
       { concurrency: REPOSITORY_CONCURRENCY },
     )).flat();
     const listingProjects = expanded.map(projectForPullRequestListing);
@@ -2897,6 +2948,23 @@ const make = Effect.gen(function* () {
     ...(changeRequest.mergeQueue === undefined ? {} : { mergeQueue: changeRequest.mergeQueue }),
   });
 
+  const knownSummaryHasReviewers = new Map<string, boolean>();
+  const summaryReviewerKey = (project: SupportedProject, number: number, headSha?: string | null) =>
+    `${project.kind}\0${project.host.toLowerCase()}\0${project.repository.toLowerCase()}\0${number}\0${headSha ?? ""}`;
+  const rememberSummaryHasReviewers = (
+    project: SupportedProject,
+    number: number,
+    headSha: string | null | undefined,
+    hasReviewers: boolean,
+  ) => {
+    const key = summaryReviewerKey(project, number, headSha);
+    knownSummaryHasReviewers.set(key, hasReviewers);
+    if (knownSummaryHasReviewers.size > 512) {
+      const oldest = knownSummaryHasReviewers.keys().next().value;
+      if (oldest !== undefined) knownSummaryHasReviewers.delete(oldest);
+    }
+  };
+
   const summaryUncached: PullRequestService["Service"]["summary"] = (input) =>
     requireProject(input).pipe(
       Effect.flatMap((project) => {
@@ -2916,6 +2984,19 @@ const make = Effect.gen(function* () {
         return read.pipe(
           Effect.mapError(toPullRequestError("summary")),
           observeRead,
+          Effect.tap(({ value }) =>
+            Effect.sync(() => {
+              const hasReviewers =
+                "reviewers" in value
+                  ? value.reviewers.length > 0
+                  : "hasReviewers" in value
+                    ? value.hasReviewers
+                    : undefined;
+              if (hasReviewers !== undefined) {
+                rememberSummaryHasReviewers(project, input.number, value.headSha, hasReviewers);
+              }
+            }),
+          ),
           Effect.map(({ value, observedAt }) => toSummary(project, value, observedAt)),
         );
       }),
@@ -2958,6 +3039,13 @@ const make = Effect.gen(function* () {
     return stack;
   });
 
+  let defaultReviewersHintForDetail:
+    | ((
+        project: SupportedProject,
+        detail: PullRequestDetail,
+      ) => Effect.Effect<PullRequestDetail["defaultReviewers"], never>)
+    | undefined;
+
   const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
       // This read's answer is held for the detail TTL, so it has to be the host's: a provider's
@@ -2984,77 +3072,93 @@ const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         ).pipe(
-          Effect.map(([{ value: changeRequest, observedAt }, viewer]): PullRequestDetail => ({
-            provider: project.api.kind,
-            capabilities: project.api.capabilities,
-            projectId: project.project.id,
-            projectTitle: project.project.title,
-            workspaceRoot: project.project.workspaceRoot,
-            repository: project.repository,
-            number: changeRequest.number,
-            title: changeRequest.title,
-            body: changeRequest.body,
-            url: changeRequest.url,
-            author: changeRequest.author,
-            state: changeRequest.state,
-            isDraft: changeRequest.isDraft,
-            mergeability: changeRequest.mergeability,
-            ...(changeRequest.rebaseRequired === undefined
-              ? {}
-              : { rebaseRequired: changeRequest.rebaseRequired }),
-            additions: changeRequest.additions,
-            deletions: changeRequest.deletions,
-            changedFiles: changeRequest.changedFiles,
-            headBranch: changeRequest.headBranch,
-            ...(changeRequest.headRepositoryNameWithOwner === undefined
-              ? {}
-              : { headRepositoryNameWithOwner: changeRequest.headRepositoryNameWithOwner }),
-            ...(changeRequest.headSha ? { headSha: changeRequest.headSha } : {}),
-            baseBranch: changeRequest.baseBranch,
-            createdAt: changeRequest.createdAt,
-            updatedAt: changeRequest.updatedAt,
-            observedAt,
-            mergedAt: changeRequest.mergedAt,
-            ...(changeRequest.mergeCommitSha
-              ? { mergeCommitSha: changeRequest.mergeCommitSha }
-              : {}),
-            ...(changeRequest.mergedBy ? { mergedBy: changeRequest.mergedBy } : {}),
-            closedAt: changeRequest.closedAt,
-            reviewers: changeRequest.reviewers,
-            labels: changeRequest.labels,
-            checks: changeRequest.checks.map(({ nativeId: _, ...check }) => check),
-            mergeCapabilities: changeRequest.mergeCapabilities,
-            viewerPermissions: changeRequest.viewerPermissions,
-            ...(viewer === null || viewer.trim().length === 0 ? {} : { viewer }),
-            ...(changeRequest.baseComparison === undefined
-              ? {}
-              : { baseComparison: changeRequest.baseComparison }),
-            ...(changeRequest.behindBy === undefined ? {} : { behindBy: changeRequest.behindBy }),
-            ...(changeRequest.autoMergeEnabled === undefined
-              ? {}
-              : { autoMergeEnabled: changeRequest.autoMergeEnabled }),
-            ...(changeRequest.autoMergeMethod === undefined
-              ? {}
-              : { autoMergeMethod: changeRequest.autoMergeMethod }),
-            ...(changeRequest.mergeQueue === undefined
-              ? {}
-              : { mergeQueue: changeRequest.mergeQueue }),
-            ...(changeRequest.maintainerCanModify === undefined
-              ? {}
-              : { maintainerCanModify: changeRequest.maintainerCanModify }),
-            ...(changeRequest.workflowApprovalsRequired === undefined
-              ? {}
-              : { workflowApprovalsRequired: changeRequest.workflowApprovalsRequired }),
-            ...(changeRequest.mergeQueueRemoval === undefined
-              ? {}
-              : { mergeQueueRemoval: changeRequest.mergeQueueRemoval }),
-            ...(changeRequest.reviewDecision === undefined
-              ? {}
-              : { reviewDecision: changeRequest.reviewDecision }),
-            ...(changeRequest.visibility === undefined
-              ? {}
-              : { visibility: changeRequest.visibility }),
-          })),
+          Effect.flatMap(([{ value: changeRequest, observedAt }, viewer]) => {
+            const baseDetail: PullRequestDetail = {
+              provider: project.api.kind,
+              capabilities: project.api.capabilities,
+              projectId: project.project.id,
+              projectTitle: project.project.title,
+              workspaceRoot: project.project.workspaceRoot,
+              repository: project.repository,
+              number: changeRequest.number,
+              title: changeRequest.title,
+              body: changeRequest.body,
+              url: changeRequest.url,
+              author: changeRequest.author,
+              state: changeRequest.state,
+              isDraft: changeRequest.isDraft,
+              mergeability: changeRequest.mergeability,
+              ...(changeRequest.rebaseRequired === undefined
+                ? {}
+                : { rebaseRequired: changeRequest.rebaseRequired }),
+              additions: changeRequest.additions,
+              deletions: changeRequest.deletions,
+              changedFiles: changeRequest.changedFiles,
+              headBranch: changeRequest.headBranch,
+              ...(changeRequest.headRepositoryNameWithOwner === undefined
+                ? {}
+                : { headRepositoryNameWithOwner: changeRequest.headRepositoryNameWithOwner }),
+              ...(changeRequest.headSha ? { headSha: changeRequest.headSha } : {}),
+              baseBranch: changeRequest.baseBranch,
+              createdAt: changeRequest.createdAt,
+              updatedAt: changeRequest.updatedAt,
+              observedAt,
+              mergedAt: changeRequest.mergedAt,
+              ...(changeRequest.mergeCommitSha
+                ? { mergeCommitSha: changeRequest.mergeCommitSha }
+                : {}),
+              ...(changeRequest.mergedBy ? { mergedBy: changeRequest.mergedBy } : {}),
+              closedAt: changeRequest.closedAt,
+              reviewers: changeRequest.reviewers,
+              labels: changeRequest.labels,
+              checks: changeRequest.checks.map(({ nativeId: _, ...check }) => check),
+              mergeCapabilities: changeRequest.mergeCapabilities,
+              viewerPermissions: changeRequest.viewerPermissions,
+              ...(viewer === null || viewer.trim().length === 0 ? {} : { viewer }),
+              ...(changeRequest.baseComparison === undefined
+                ? {}
+                : { baseComparison: changeRequest.baseComparison }),
+              ...(changeRequest.behindBy === undefined ? {} : { behindBy: changeRequest.behindBy }),
+              ...(changeRequest.autoMergeEnabled === undefined
+                ? {}
+                : { autoMergeEnabled: changeRequest.autoMergeEnabled }),
+              ...(changeRequest.autoMergeMethod === undefined
+                ? {}
+                : { autoMergeMethod: changeRequest.autoMergeMethod }),
+              ...(changeRequest.mergeQueue === undefined
+                ? {}
+                : { mergeQueue: changeRequest.mergeQueue }),
+              ...(changeRequest.maintainerCanModify === undefined
+                ? {}
+                : { maintainerCanModify: changeRequest.maintainerCanModify }),
+              ...(changeRequest.workflowApprovalsRequired === undefined
+                ? {}
+                : { workflowApprovalsRequired: changeRequest.workflowApprovalsRequired }),
+              ...(changeRequest.mergeQueueRemoval === undefined
+                ? {}
+                : { mergeQueueRemoval: changeRequest.mergeQueueRemoval }),
+              ...(changeRequest.reviewDecision === undefined
+                ? {}
+                : { reviewDecision: changeRequest.reviewDecision }),
+              ...(changeRequest.visibility === undefined
+                ? {}
+                : { visibility: changeRequest.visibility }),
+            };
+            rememberSummaryHasReviewers(
+              project,
+              input.number,
+              changeRequest.headSha,
+              changeRequest.reviewers.length > 0,
+            );
+            if (defaultReviewersHintForDetail === undefined) {
+              return Effect.succeed(baseDetail);
+            }
+            return defaultReviewersHintForDetail(project, baseDetail).pipe(
+              Effect.map((defaultReviewers): PullRequestDetail =>
+                defaultReviewers === undefined ? baseDetail : { ...baseDetail, defaultReviewers },
+              ),
+            );
+          }),
         ),
       ),
     );
@@ -5840,6 +5944,135 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const requestReviewersAndInvalidate = Effect.fn(
+    "PullRequestService.requestReviewersAndInvalidate",
+  )((input: PullRequestReviewerRequestInput) =>
+    invalidatedByMutation(requestReviewers)(input).pipe(
+      Effect.tapError(() => invalidate({ reference: input }, { notifyReaders: true })),
+    ),
+  );
+
+  const repositoryReviewers = yield* RepositoryReviewers.make({
+    store: repositoryReviewersStore,
+    serverSettings,
+    listImportedProjects: () =>
+      listWorkspaceProjects({}).pipe(Effect.map(({ supported }) => supported)),
+    requireProject,
+    readDetail: credentialCached(detail),
+    viewerOf,
+    requestReviewers: Effect.fn("PullRequestService.requestRepositoryReviewers")(function* ({
+      project,
+      reference,
+      reviewers,
+    }) {
+      const targets =
+        project.api.kind === "gitlab"
+          ? yield* Effect.forEach(reviewers, (login) =>
+              reviewerCandidates({ ...reference, query: login }).pipe(
+                Effect.flatMap(({ candidates }) => {
+                  const wanted = login.toLowerCase();
+                  const match = candidates.find(
+                    (candidate) =>
+                      candidate.login.toLowerCase() === wanted ||
+                      candidate.id.toLowerCase() === wanted,
+                  );
+                  return match === undefined
+                    ? Effect.fail(
+                        new PullRequestOperationError({
+                          operation: "assignDefaultReviewers",
+                          detail: `No reviewer named ${login} can be requested on this pull request.`,
+                        }),
+                      )
+                    : Effect.succeed({ id: match.id, kind: match.kind });
+                }),
+              ),
+            )
+          : reviewers.map((id) => ({ id, kind: "user" as const }));
+      yield* requestReviewersAndInvalidate({
+        ...reference,
+        reviewers: targets,
+        requested: true,
+      });
+    }),
+    notifyReaders: (scope) =>
+      emitRefresh(
+        scope === undefined
+          ? undefined
+          : {
+              repositories: [{ host: scope.host, repository: scope.repository }],
+            },
+        "invalidate",
+      ),
+    runFork,
+  });
+  defaultReviewersHintForDetail = repositoryReviewers.defaultReviewersHintForDetail;
+
+  const reviewerCandidatesWithCache: PullRequestService["Service"]["reviewerCandidates"] = (
+    input,
+  ) =>
+    requireProject(input).pipe(
+      Effect.flatMap((project) => {
+        if (
+          project.api.kind !== "meituan" ||
+          Option.isNone(repositoryReviewersStore) ||
+          (input.query !== undefined && input.query.trim().length > 0)
+        ) {
+          return reviewerCandidates(input);
+        }
+        return Effect.gen(function* () {
+          const viewer = yield* viewerPermissionsOf(project, input, "reviewerCandidates");
+          if (!viewer.requestReviewers) {
+            return yield* new PullRequestOperationError({
+              operation: "reviewerCandidates",
+              detail: REVIEWER_REQUEST_REFUSAL,
+            });
+          }
+          const detailValue = yield* credentialCached(detail)(input).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          const resolved = yield* repositoryReviewers.resolveDefaultReviewers(project, {
+            excludeLogins: [detailValue?.author?.login],
+            allowRemoteFallback: false,
+          });
+          if (resolved.reviewers.length === 0) {
+            return yield* reviewerCandidates(input);
+          }
+          const requestedLogins = new Set(
+            (detailValue?.reviewers ?? []).map((reviewer) => reviewer.login.toLowerCase()),
+          );
+          return {
+            candidates: resolved.reviewers.map((login) => ({
+              id: login,
+              kind: "user" as const,
+              login,
+              name: null,
+              avatarUrl: null,
+              isRequested: requestedLogins.has(login.toLowerCase()),
+            })),
+            truncated: false,
+          };
+        });
+      }),
+    );
+
+  const maybeAutoAssignDefaultReviewers: PullRequestService["Service"]["maybeAutoAssignDefaultReviewers"] =
+    Effect.fn("PullRequestService.maybeAutoAssignDefaultReviewers")(function* (input) {
+      if (input.detail === undefined && input.summary !== undefined) {
+        const project = yield* requireProject(input.reference).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (
+          project !== null &&
+          knownSummaryHasReviewers.get(
+            summaryReviewerKey(project, input.reference.number, input.summary.headSha),
+          ) === true
+        ) {
+          return false;
+        }
+      }
+      return yield* repositoryReviewers.maybeAutoAssignDefaultReviewers(input);
+    });
+
   return PullRequestService.of({
     withSharedProjectReads,
     routing,
@@ -5901,13 +6134,14 @@ const make = Effect.gen(function* () {
     replyToThread: invalidatedByMutation(replyToThread),
     setThreadResolution: invalidatedByMutation(setThreadResolution),
     setReaction: invalidatedByMutation(setReaction),
-    reviewerCandidates,
-    requestReviewers: Effect.fn("PullRequestService.requestReviewersAndInvalidate")(
-      (input: PullRequestReviewerRequestInput) =>
-        invalidatedByMutation(requestReviewers)(input).pipe(
-          Effect.tapError(() => invalidate({ reference: input }, { notifyReaders: true })),
-        ),
-    ),
+    reviewerCandidates: reviewerCandidatesWithCache,
+    requestReviewers: requestReviewersAndInvalidate,
+    assignDefaultReviewers: repositoryReviewers.assignDefaultReviewers,
+    maybeAutoAssignDefaultReviewers,
+    listRepositoryReviewers: repositoryReviewers.listRepositoryReviewers,
+    syncRepositoryReviewers: repositoryReviewers.syncRepositoryReviewers,
+    updateRepositoryReviewers: repositoryReviewers.updateRepositoryReviewers,
+    deleteRepositoryReviewers: repositoryReviewers.deleteRepositoryReviewers,
     labelCandidates,
     setLabels: invalidatedByMutation(setLabels),
     invalidate,

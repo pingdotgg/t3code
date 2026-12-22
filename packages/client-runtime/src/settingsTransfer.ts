@@ -166,6 +166,7 @@ const applicationServerSettingsTransferPolicy = {
   reviewGuideModelSelection: "portable",
   reviewGuideInstructions: "portable",
   pullRequestMergeMethod: "portable",
+  pullRequestReviewers: "portable",
   observability: "local",
   enablePreviewTunnel: "local",
   sourceControlHosts: "local",

@@ -81,6 +81,10 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
         ...actual.pullRequestEnvironment.requestReviewers,
         permissionAtom: () => (state.canUpdate ? allowed : denied),
       },
+      assignDefaultReviewers: {
+        ...actual.pullRequestEnvironment.assignDefaultReviewers,
+        permissionAtom: () => (state.canUpdate ? allowed : denied),
+      },
     },
   };
 });
@@ -160,7 +164,7 @@ const detail: PullRequestDetailView = {
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
 
-const tab = (value = detail, revealUrl?: string) => (
+const tab = (value = detail, revealUrl?: string, onRefresh: () => void = () => {}) => (
   <PullRequestSummaryTab
     scrollerRef={() => {}}
     revealUrl={revealUrl}
@@ -171,12 +175,12 @@ const tab = (value = detail, revealUrl?: string) => (
     observedAt={value.observedAt}
     activityPending={false}
     activityError={null}
-    onRefresh={() => {}}
+    onRefresh={onRefresh}
   />
 );
 
-async function render(value = detail) {
-  const screen = await renderUi(tab(value));
+async function render(value = detail, onRefresh?: () => void) {
+  const screen = await renderUi(tab(value, undefined, onRefresh));
   const { container } = screen;
   const heading = (title: string) => {
     const section = container.querySelector(`section[aria-label="${title}"]`);
@@ -793,4 +797,44 @@ it("opens a thread's remaining replies through the link-target setting, not a po
       event: expect.anything(),
     },
   );
+});
+
+it("shows the pending auto-assign reviewer hint and triggers one-click assignment", async () => {
+  using _settings = setup();
+  state.update.mockResolvedValue({ _tag: "Success", value: { assigned: ["bob", "carol"] } });
+  const onRefresh = vi.fn();
+  await using screen = await render(
+    {
+      ...detail,
+      provider: SourceControlProviderKind.make("meituan"),
+      reviewers: [],
+      capabilities: {
+        ...detail.capabilities,
+        reviewers: { request: true, listCandidates: true, remove: false },
+      },
+      viewerPermissions: {
+        ...detail.viewerPermissions,
+        requestReviewers: true,
+      },
+      defaultReviewers: {
+        reviewers: ["bob", "carol"],
+        ignoredChecks: [],
+        checksPassing: false,
+        autoAssignPending: true,
+      },
+    },
+    onRefresh,
+  );
+
+  expect(screen.container.textContent).toContain("Auto-assign after checks pass (2)");
+  const quickButton = [...screen.container.querySelectorAll("button")].find(
+    (button) => button.textContent?.trim() === "Add default reviewers now",
+  );
+  expect(quickButton).toBeDefined();
+  await userEvent.click(quickButton!);
+
+  await vi.waitFor(() => {
+    expect(state.update).toHaveBeenCalledOnce();
+    expect(onRefresh).toHaveBeenCalledOnce();
+  });
 });

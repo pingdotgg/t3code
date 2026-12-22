@@ -1505,10 +1505,12 @@ const make = Effect.gen(function* () {
           input.state === undefined &&
           input.addLabels === undefined &&
           input.removeLabels === undefined &&
-          input.requestReviewers === undefined
+          input.requestReviewers === undefined &&
+          input.assignDefaultReviewers !== true
         ) {
           return yield* new PullRequestNothingToDoError({
-            detail: "Pass title, body, ready, state, addLabels, removeLabels, or requestReviewers.",
+            detail:
+              "Pass title, body, ready, state, addLabels, removeLabels, requestReviewers, or assignDefaultReviewers.",
           });
         }
         const { target, ref } = yield* locate(input);
@@ -1539,6 +1541,13 @@ const make = Effect.gen(function* () {
             .requestReviewers({ ...ref, reviewers, requested: true })
             .pipe(Effect.mapError(forgeFailure));
         }
+        let assignedDefaultReviewers: ReadonlyArray<string> | undefined;
+        if (input.assignDefaultReviewers === true) {
+          const assigned = yield* pullRequests
+            .assignDefaultReviewers(ref)
+            .pipe(Effect.mapError(forgeFailure));
+          assignedDefaultReviewers = assigned.assigned;
+        }
         if (input.ready !== undefined) {
           yield* pullRequests
             .runAction({ ...ref, action: input.ready ? "ready" : "draft" })
@@ -1549,7 +1558,10 @@ const make = Effect.gen(function* () {
             .runAction({ ...ref, action: input.state === "closed" ? "close" : "reopen" })
             .pipe(Effect.mapError(forgeFailure));
         }
-        return identityOf(target);
+        return {
+          ...identityOf(target),
+          ...(assignedDefaultReviewers === undefined ? {} : { assignedDefaultReviewers }),
+        };
       }),
     ),
     pull_request_respond: McpToolAccess.writesWithCapability((input) =>
