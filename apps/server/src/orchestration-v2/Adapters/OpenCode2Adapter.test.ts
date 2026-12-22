@@ -763,8 +763,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("denies edits outside the plan directory in plan mode and lifts it after", () =>
+  it.effect.each([
+    { picked: undefined, after: "build" },
+    { picked: "reviewer", after: "reviewer" },
+  ])("denies edits outside the plan directory in plan mode and lifts it after ($after)", (row) =>
     Effect.gen(function* () {
+      const modelSelection = {
+        ...bigPickle,
+        ...(row.picked === undefined ? {} : { options: [{ id: "agent", value: row.picked }] }),
+      };
       const planPaths = [
         ...buildPaths,
         rule("edit", "/home/.opencode/plan/*", "allow"),
@@ -780,6 +787,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...agentList,
         data: [
           ...agentList.data,
+          { ...agentList.data[0], id: "reviewer", name: "Reviewer" },
           {
             id: "plan",
             name: "Plan",
@@ -802,8 +810,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...req("agent.list", "<any>", planAgents),
         ...reqData(
           "session.create",
-          { location: { directory: WORK }, model: "<any>", permissions: planRules },
-          sessionInfo({ permissions: planRules }),
+          {
+            location: { directory: WORK },
+            ...(row.picked === undefined ? {} : { agent: row.picked }),
+            model: "<any>",
+            permissions: planRules,
+          },
+          sessionInfo({ permissions: planRules, agent: row.picked }),
         ),
         ...req("session.switchAgent", { sessionID: SESSION, agent: "plan" }),
         ...withInstructions([
@@ -815,7 +828,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             sessionInfo({ permissions: planRules }),
           ),
           ...req("session.update", { sessionID: SESSION, permissions: t3Rules }),
-          ...req("session.switchAgent", { sessionID: SESSION, agent: "build" }),
+          ...req("session.switchAgent", { sessionID: SESSION, agent: row.after }),
           ...promptSeq(),
           execOk(),
         ]),
@@ -828,22 +841,64 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const thread = yield* harness.ensureThread({
         threadId,
         title: TITLE,
-        modelSelection: bigPickle,
+        modelSelection,
         runtimePolicy: planPolicy,
       });
       assert.equal(
-        (yield* thread.turn("plan", { runtimePolicy: planPolicy })).terminal.status,
+        (yield* thread.turn("plan", { modelSelection, runtimePolicy: planPolicy })).terminal.status,
         "completed",
       );
       yield* harness.session.resumeThread({
         providerThread: thread.currentProviderThread(),
-        modelSelection: bigPickle,
+        modelSelection,
         runtimePolicy: policy(),
       });
       assert.equal(
-        (yield* thread.turn("build", { runtimePolicy: policy() })).terminal.status,
+        (yield* thread.turn("build", { modelSelection, runtimePolicy: policy() })).terminal.status,
         "completed",
       );
+    }),
+  );
+
+  // The replay has no agent.list: a full-access thread reads none to run or change its agent.
+  it.effect("starts a session on the picked agent and switches when the pick changes", () =>
+    Effect.gen(function* () {
+      const picking = (agent: string) => ({
+        ...bigPickle,
+        options: [{ id: "agent", value: agent }],
+      });
+      const harness = yield* openHarness([
+        ...opening,
+        ...reqData(
+          "session.create",
+          {
+            location: { directory: WORK },
+            agent: "reviewer",
+            model: "<any>",
+            permissions: t3Rules,
+          },
+          sessionInfo({ agent: "reviewer" }),
+        ),
+        ...withInstructions([
+          ...promptSeq(),
+          execOk(),
+          ...req("session.switchAgent", { sessionID: SESSION, agent: "build" }),
+          ...promptSeq(),
+          execOk(),
+        ]),
+      ]);
+      const thread = yield* harness.ensureThread({
+        threadId,
+        title: TITLE,
+        modelSelection: picking("reviewer"),
+        runtimePolicy: policy(),
+      });
+      for (const agent of ["reviewer", "build"]) {
+        assert.equal(
+          (yield* thread.turn("hi", { modelSelection: picking(agent) })).terminal.status,
+          "completed",
+        );
+      }
     }),
   );
 

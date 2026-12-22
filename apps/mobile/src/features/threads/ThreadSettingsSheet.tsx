@@ -1,3 +1,4 @@
+import { serverConfigForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -67,7 +68,6 @@ import { useReduceMotionEnabled } from "../../lib/appState";
 import {
   buildModelOptions,
   groupByProvider,
-  serverConfigForCwd,
   type ModelOption,
   type ProviderGroup,
   withStoredThreadModelOptions,

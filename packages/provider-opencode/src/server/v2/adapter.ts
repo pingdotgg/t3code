@@ -291,7 +291,8 @@ interface ThreadState {
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
   directory: string;
-  agent: string;
+  /** Undefined while the session runs the agent OpenCode defaults to. */
+  agent: string | undefined;
   title: string | undefined;
   rules: ReadonlyArray<Rule> | undefined;
   policy: RulesPolicy;
@@ -765,8 +766,11 @@ const sameModel = (left: ModelRef, right: ModelRef | undefined) =>
   left.id === right?.id &&
   (left.variant ?? "default") === (right?.variant ?? "default");
 
+/** Plan mode runs the plan agent whatever is picked; undefined leaves the choice to OpenCode. */
 const agentFor = (input: ProviderAdapter.ProviderAdapterTurnInput) =>
-  input.runtimePolicy.interactionMode === "plan" ? "plan" : "build";
+  input.runtimePolicy.interactionMode === "plan"
+    ? "plan"
+    : OpenCodeRuntime.openCode2Agent(input.modelSelection);
 
 const commandOf = (text: string) => {
   const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
@@ -1027,7 +1031,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       unsettledStarted: false,
       starts: 0,
       directory,
-      agent: "build",
+      agent: subagent === undefined ? undefined : "build",
       title: undefined,
       rules: undefined,
       policy: input.runtimePolicy,
@@ -4429,37 +4433,49 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     yield* readModels(session.cwd);
 
-    const agentRules = new Map<string, ReadonlyMap<string, ReadonlyArray<Rule>>>();
+    const agentRules = new Map<
+      string,
+      { readonly initial: string; readonly paths: ReadonlyMap<string, ReadonlyArray<Rule>> }
+    >();
+    const agentsIn = Effect.fnUntraced(function* (directory: string) {
+      const known = agentRules.get(directory);
+      if (known !== undefined) return known;
+      // A fresh server lists no agents for its first moments, like its models.
+      const listed = yield* client.agent.list({ location: { directory } }).pipe(
+        Effect.repeat({
+          until: (list) => list.data.length > 0,
+          schedule: Schedule.spaced("250 millis"),
+        }),
+        Effect.timeout("5 seconds"),
+        Effect.tapCause((cause) =>
+          Effect.logWarning(
+            "Could not list OpenCode agents; their path rules are skipped.",
+            cause,
+          ).pipe(Effect.annotateLogs({ errorTag: causeErrorTag(cause) })),
+        ),
+        Effect.option,
+      );
+      if (listed._tag === "None") return undefined;
+      const agents = {
+        // OpenCode lists the agent it defaults to first; plan is only ever T3's plan mode.
+        initial:
+          listed.value.data.find(
+            (agent) => !agent.hidden && agent.mode !== "subagent" && agent.id !== "plan",
+          )?.id ?? "build",
+        paths: new Map(listed.value.data.map((agent) => [agent.id, agentPaths(agent.permissions)])),
+      };
+      agentRules.set(directory, agents);
+      return agents;
+    });
     const pathsFor = Effect.fnUntraced(function* (
       directory: string,
-      agents: ReadonlyArray<string>,
+      agents: ReadonlyArray<string | undefined>,
     ) {
-      let known = agentRules.get(directory);
-      if (known === undefined) {
-        // A fresh server lists no agents for its first moments, like its models.
-        const listed = yield* client.agent.list({ location: { directory } }).pipe(
-          Effect.repeat({
-            until: (list) => list.data.length > 0,
-            schedule: Schedule.spaced("250 millis"),
-          }),
-          Effect.timeout("5 seconds"),
-          Effect.tapCause((cause) =>
-            Effect.logWarning(
-              "Could not list OpenCode agents; their path rules are skipped.",
-              cause,
-            ).pipe(Effect.annotateLogs({ errorTag: causeErrorTag(cause) })),
-          ),
-          Effect.option,
-        );
-        if (listed._tag === "None") return [];
-        known = new Map(
-          listed.value.data.map((agent) => [agent.id, agentPaths(agent.permissions)]),
-        );
-        agentRules.set(directory, known);
-      }
+      const known = yield* agentsIn(directory);
+      if (known === undefined) return [];
       const paths = new Map<string, Rule>();
       for (const agent of agents) {
-        for (const entry of known.get(agent) ?? []) {
+        for (const entry of known.paths.get(agent ?? known.initial) ?? []) {
           paths.set(`${entry.action}\u0000${entry.resource}`, entry);
         }
       }
@@ -5486,14 +5502,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           const directory = threadInput.runtimePolicy.cwd ?? host.paths.cwd;
           const policy = threadInput.runtimePolicy;
+          // OpenCode takes any name here and fails the prompt of one it does not have.
+          const agent = OpenCodeRuntime.openCode2Agent(threadInput.modelSelection);
           const permissions = yield* rulesFor(
-            { directory, agent: "build", grants: [] },
+            { directory, agent, grants: [] },
             policy,
             threadInput.threadId,
           );
           // A session created with a title is never titled by OpenCode's own model, so leave it unset.
           const created = yield* client.session.create({
             location: Location.PublicRef.make({ directory: AbsolutePath.make(directory) }),
+            ...(agent === undefined ? {} : { agent: Agent.ID.make(agent) }),
             model,
             permissions,
           });
@@ -5669,9 +5688,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }),
                 });
               }
-              // Switch to the plan agent before writing rules to retain its own path allows.
-              const agent = agentFor(turnInput);
-              if (agent !== state.agent) {
+              // Switch agents before writing rules to retain the new one's own path allows.
+              // OpenCode cannot unset a session's agent, so dropping a pick names its default.
+              const agent =
+                agentFor(turnInput) ??
+                (state.agent === undefined
+                  ? undefined
+                  : ((yield* agentsIn(state.directory))?.initial ?? "build"));
+              if (agent !== undefined && agent !== state.agent) {
                 yield* client.session.switchAgent({
                   sessionID: Session.ID.make(sessionId),
                   agent: Agent.ID.make(agent),

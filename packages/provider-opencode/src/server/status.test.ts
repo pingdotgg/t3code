@@ -24,8 +24,9 @@ import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import {
   checkOpenCodeProviderStatus,
   makeOpenCode2CatalogWatch,
-  makeOpenCode2ModelLoader,
+  makeOpenCode2CatalogLoader,
   openCode2ProviderModels,
+  type OpenCode2Catalog,
   type OpenCode2Model,
 } from "./status.ts";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
@@ -380,9 +381,9 @@ const checkProvider = Effect.fn("checkProvider")(function* (
   environment?: NodeJS.ProcessEnv,
   server = replayOpenCodeServer(OPENCODE_1_RESPONSES, settings.serverPassword),
   openCode2Models: Effect.Effect<
-    ReadonlyArray<OpenCode2Model>,
+    OpenCode2Catalog,
     OpenCodeRuntime.OpenCodeRuntimeError
-  > = Effect.succeed([]),
+  > = Effect.succeed({ models: [], agents: [] }),
   compatibility?: ProviderCompatibilityLookup,
 ) {
   return yield* Effect.scoped(
@@ -571,21 +572,24 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
         process.cwd(),
         undefined,
         undefined,
-        Effect.succeed([
-          { providerID: "opencode", id: "big-pickle", name: "Big Pickle", variants: [] },
-          {
-            providerID: "opencode",
-            id: "space-bunny-free",
-            name: "Space Bunny Free",
-            variants: [{ id: "low" }, { id: "medium" }, { id: "high" }, { id: "xhigh" }],
-          },
-          {
-            providerID: "opencode-go",
-            id: "deepseek-v4.1-flash",
-            name: "DeepSeek V4.1 Flash",
-            variants: [{ id: "low" }, { id: "high" }, { id: "max" }],
-          },
-        ]),
+        Effect.succeed({
+          agents: [],
+          models: [
+            { providerID: "opencode", id: "big-pickle", name: "Big Pickle", variants: [] },
+            {
+              providerID: "opencode",
+              id: "space-bunny-free",
+              name: "Space Bunny Free",
+              variants: [{ id: "low" }, { id: "medium" }, { id: "high" }, { id: "xhigh" }],
+            },
+            {
+              providerID: "opencode-go",
+              id: "deepseek-v4.1-flash",
+              name: "DeepSeek V4.1 Flash",
+              variants: [{ id: "low" }, { id: "high" }, { id: "max" }],
+            },
+          ],
+        }),
       );
 
       NodeAssert.equal(snapshot.status, "ready");
@@ -702,8 +706,9 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
         process.cwd(),
         undefined,
         undefined,
-        Effect.succeed(
-          releases.map(([providerID, id, family, releaseDate, status, cost]) => ({
+        Effect.succeed({
+          agents: [],
+          models: releases.map(([providerID, id, family, releaseDate, status, cost]) => ({
             providerID,
             id,
             name: id,
@@ -713,7 +718,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
             deprecated: status === "deprecated",
             ...(cost ? { price: `${cost[0]}/${cost[1]}` } : {}),
           })),
-        ),
+        }),
       );
       NodeAssert.deepEqual(legacySlugs(openCode2.models), expected);
     }),
@@ -798,17 +803,17 @@ const model = (id: string): OpenCode2Model => ({
 
 it.effect("publishes the catalog OpenCode lists after its startup snapshot had settled", () =>
   Effect.gen(function* () {
-    const startup = [model("startup-only")];
-    const live = [model("live-only")];
+    const startup: OpenCode2Catalog = { models: [model("startup-only")], agents: [] };
+    const live: OpenCode2Catalog = { models: [model("live-only")], agents: [] };
     let listed = startup;
     const read = Effect.sync(() => listed);
     const events = yield* Queue.unbounded<{ readonly type: string }>();
     const watch = yield* makeOpenCode2CatalogWatch();
-    const seen: Array<ReadonlyArray<OpenCode2Model> | undefined> = [];
+    const seen: Array<OpenCode2Catalog | undefined> = [];
     yield* Stream.runForEach(watch.changes, (catalog) =>
       Effect.sync(() => seen.push(catalog)),
     ).pipe(Effect.forkScoped);
-    const load = yield* makeOpenCode2ModelLoader(
+    const load = yield* makeOpenCode2CatalogLoader(
       watch
         .follow("server", Effect.succeed(Stream.fromQueue(events)), read)
         .pipe(Effect.andThen(read)),
@@ -831,7 +836,7 @@ it.effect("publishes the catalog OpenCode lists after its startup snapshot had s
 
 it.effect("keeps the last listed catalog once its server has stopped", () =>
   Effect.gen(function* () {
-    const live = [model("live-only")];
+    const live: OpenCode2Catalog = { models: [model("live-only")], agents: [] };
     let running = true;
     const read = Effect.suspend(() =>
       running
@@ -845,7 +850,7 @@ it.effect("keeps the last listed catalog once its server has stopped", () =>
     );
     const events = yield* Queue.unbounded<{ readonly type: string }, "closed">();
     const watch = yield* makeOpenCode2CatalogWatch();
-    const seen: Array<ReadonlyArray<OpenCode2Model> | undefined> = [];
+    const seen: Array<OpenCode2Catalog | undefined> = [];
     yield* Stream.runForEach(watch.changes, (catalog) =>
       Effect.sync(() => seen.push(catalog)),
     ).pipe(Effect.forkScoped);
@@ -863,7 +868,7 @@ it.effect("keeps the last listed catalog once its server has stopped", () =>
     // The next check's read follows the restarted server instead of the ended stream.
     running = true;
     const restarted = yield* Queue.unbounded<{ readonly type: string }>();
-    const next = [model("after-restart")];
+    const next: OpenCode2Catalog = { models: [model("after-restart")], agents: [] };
     yield* watch.follow(
       "server",
       Effect.succeed(Stream.fromQueue(restarted)),
@@ -888,11 +893,45 @@ it("marks a default OpenCode 2 model so clients do not take the alphabetically f
       price: "0/0",
     },
   ];
-  const models = openCode2ProviderModels({ customModels: [] }, catalog);
+  const models = openCode2ProviderModels({ customModels: [] }, { models: catalog, agents: [] });
   const resolved =
     models.find((model) => model.isDefault && !model.isCustom) ??
     models.find((model) => !model.isCustom);
 
   NodeAssert.notEqual(resolved?.slug, "opencode-go/beam-contributor");
   NodeAssert.ok(models.some((model) => model.isDefault));
+});
+
+it("offers OpenCode 2 agents beside plan mode, defaulting to the first listed", () => {
+  const agentOptions = (agents: OpenCode2Catalog["agents"]) =>
+    openCode2ProviderModels(
+      { customModels: [] },
+      { models: [model("any")], agents },
+    )[0]?.capabilities?.optionDescriptors?.find((descriptor) => descriptor.id === "agent");
+  NodeAssert.deepEqual(
+    agentOptions([
+      { id: "orchestrator", name: "Orchestrator" },
+      { id: "build", name: "Build" },
+      { id: "plan", name: "Plan" },
+      { id: "security-researcher", name: "security-researcher" },
+    ]),
+    {
+      id: "agent",
+      label: "Agent",
+      type: "select",
+      options: [
+        { id: "orchestrator", label: "Orchestrator", isDefault: true },
+        { id: "build", label: "Build" },
+        { id: "security-researcher", label: "Security Researcher" },
+      ],
+    },
+  );
+  // Stock OpenCode: plan mode already switches between its only two agents.
+  NodeAssert.equal(
+    agentOptions([
+      { id: "build", name: "Build" },
+      { id: "plan", name: "Plan" },
+    ]),
+    undefined,
+  );
 });

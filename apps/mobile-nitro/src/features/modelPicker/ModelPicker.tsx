@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
+import { serverConfigForCwd } from "@t3tools/client-runtime/providerSkills";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import {
@@ -120,7 +121,7 @@ const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
 export function useThreadPicks(ref: ThreadRef | null) {
   const shell = useAtomValue(ref ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
   const settings = useAtomValue(ref ? composerSettingsAtom(ref) : NO_SETTINGS);
-  const config = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
+  const machineConfig = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
   // A new-thread draft has no shell yet: its project and defaults stand in.
   const draft = useAtomValue(newChatDraftAtom);
   const draftProjectId =
@@ -130,6 +131,11 @@ export function useThreadPicks(ref: ThreadRef | null) {
     ref && projectId
       ? environmentProjects.projectAtom({ environmentId: ref.environmentId, projectId })
       : NO_PROJECT,
+  );
+  // The composer scans this folder, whose provider config can add models and options of its own.
+  const config = serverConfigForCwd(
+    machineConfig,
+    shell?.worktreePath ?? (project?.workspaceRoot || null),
   );
   const selection: ModelSelection | null =
     settings.modelSelection ??
