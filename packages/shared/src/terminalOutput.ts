@@ -1013,6 +1013,12 @@ class Terminal {
     this.col = Math.max(0, Math.min(MAX_COLUMN, col));
   }
 
+  /** DECRC/SCORC without a save restore the terminal's initial home cursor and default pen. */
+  restoreInitialCursor(): void {
+    this.moveTo(0, 0);
+    this.pen = "";
+  }
+
   csi(params: string, final: string): void {
     if (!/^[\d;:]*$/u.test(params) || (final !== "m" && params.includes(":"))) return;
     if (final === "m") {
@@ -1132,6 +1138,7 @@ class Terminal {
         return;
       case "u":
         if (this.saved !== null) this.moveTo(this.saved.row, this.saved.col);
+        else this.restoreInitialCursor();
         return;
       default:
     }
@@ -1152,7 +1159,7 @@ class Terminal {
       if (this.saved !== null) {
         this.moveTo(this.saved.row, this.saved.col);
         if (this.saved.pen !== undefined) this.pen = this.saved.pen;
-      }
+      } else this.restoreInitialCursor();
     } else if (sequence === `${ESC}M`) {
       if (this.row > 0) {
         this.moveTo(this.row - 1, this.col);
