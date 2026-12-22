@@ -330,3 +330,53 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..a3de736059583743fda9e9a04e473278
      async getLatestTagName(cancellationToken) {
          const options = this.options;
          // do not use API for GitHub to avoid limit, only for custom host or GitHub Enterprise
+diff --git a/out/differentialDownloader/DifferentialDownloader.js b/out/differentialDownloader/DifferentialDownloader.js
+--- a/out/differentialDownloader/DifferentialDownloader.js
++++ b/out/differentialDownloader/DifferentialDownloader.js
+@@ -9,6 +9,34 @@ const url_1 = require("url");
+ const downloadPlanBuilder_1 = require("./downloadPlanBuilder");
+ const multipleRangeDownloader_1 = require("./multipleRangeDownloader");
+ const ProgressDifferentialDownloadCallbackTransform_1 = require("./ProgressDifferentialDownloadCallbackTransform");
++// GitHub serves one range per request. Skip tiny islands of reusable data
++// between downloads, spending at most 2% more than the original delta.
++function mergeNearbyDownloads(operations) {
++    const download = downloadPlanBuilder_1.OperationKind.DOWNLOAD;
++    let bytes = 0;
++    for (const op of operations) {
++        if (op.kind === download) bytes += op.end - op.start;
++    }
++    let remaining = Math.floor(bytes / 50);
++    const merged = [];
++    let lastDownload = -1;
++    for (const op of operations) {
++        if (op.kind === download) {
++            const previous = merged[lastDownload];
++            // COPY offsets refer to the old file. Measure gaps in the new file.
++            const gap = previous == null ? Infinity : op.start - previous.end;
++            if (gap >= 0 && gap <= Math.min(32 * 1024, remaining)) {
++                remaining -= gap;
++                previous.end = op.end;
++                merged.length = lastDownload + 1;
++                continue;
++            }
++            lastDownload = merged.length;
++        }
++        merged.push(op);
++    }
++    return merged;
++}
+ class DifferentialDownloader {
+     // noinspection TypeScriptAbstractClassConstructorCanBeMadeProtected
+     constructor(blockAwareFileInfo, httpExecutor, options) {
+@@ -36,7 +64,10 @@ class DifferentialDownloader {
+             throw new Error(`version is different (${oldBlockMap.version} - ${newBlockMap.version}), full download is required`);
+         }
+         const logger = this.logger;
+-        const operations = (0, downloadPlanBuilder_1.computeOperations)(oldBlockMap, newBlockMap, logger);
++        let operations = (0, downloadPlanBuilder_1.computeOperations)(oldBlockMap, newBlockMap, logger);
++        if (!this.options.isUseMultipleRangeRequest && this.options.newUrl.pathname.endsWith(".exe")) {
++            operations = mergeNearbyDownloads(operations);
++        }
+         if (logger.debug != null) {
+             logger.debug(JSON.stringify(operations, null, 2));
+         }
