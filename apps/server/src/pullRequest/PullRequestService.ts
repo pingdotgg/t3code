@@ -14,6 +14,7 @@ import * as PubSub from "effect/PubSub";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
@@ -1665,7 +1666,7 @@ const make = Effect.gen(function* () {
   const resolveViewers = (
     projects: ReadonlyArray<SupportedProject>,
     viewerRoots: WorkspaceProjects["viewerRoots"],
-    options?: { readonly allowPaused: boolean },
+    options?: { readonly allowPaused?: boolean; readonly requests?: Semaphore.Semaphore },
   ) =>
     Effect.forEach(
       [...new Set(projects.map((project) => credentialKey(project.host, project.credentialScope)))],
@@ -1694,10 +1695,12 @@ const make = Effect.gen(function* () {
             [...new Set(roots)].sort(),
             allowPaused,
           ]);
-          if (allowPaused) return Cache.get(viewerFlights, key);
+          const lookup = Cache.get(viewerFlights, key);
+          const read = options?.requests ? options.requests.withPermit(lookup) : lookup;
+          if (allowPaused) return read;
           // Check pauses outside the shared lookup so background reads cannot spawn repeated failing CLIs and extend the pause.
           return rateLimits.check({ provider: api.kind, host }).pipe(
-            Effect.flatMap(() => Cache.get(viewerFlights, key)),
+            Effect.andThen(read),
             Effect.catch((error) =>
               Effect.succeed<ResolvedViewer>({
                 host,
@@ -1814,12 +1817,14 @@ const make = Effect.gen(function* () {
         : projects.filter(({ cursorKey }) => continuation.has(cursorKey));
     const accountOf = (project: SupportedProject) =>
       credentialKey(project.host, project.credentialScope);
+    // A batch must release its permit before its fallback repositories can acquire theirs.
+    const requests = yield* Semaphore.make(REPOSITORY_CONCURRENCY);
     const accounts = new Map<string, Effect.Effect<ResolvedViewer>>();
     for (const [key, group] of Map.groupBy(projects, accountOf)) {
       accounts.set(
         key,
         yield* Effect.cached(
-          resolveViewers(group, viewerRoots).pipe(Effect.map(([viewer]) => viewer!)),
+          resolveViewers(group, viewerRoots, { requests }).pipe(Effect.map(([viewer]) => viewer!)),
         ),
       );
     }
@@ -1858,6 +1863,7 @@ const make = Effect.gen(function* () {
           })
           .pipe(
             observeRead,
+            requests.withPermit,
             Effect.map(({ value: page, observedAt }): RepositoryBatch => {
               // The boundary instant was asked for inclusively, so the rows already sent at it
               // come back with the slice. Dropping them here rather than asking for strictly
@@ -1981,6 +1987,7 @@ const make = Effect.gen(function* () {
             }),
       }).pipe(
         observeRead,
+        requests.withPermit,
         Effect.flatMap(({ value: page, observedAt }) => {
           const rows = new Map<string, Array<ProviderChangeRequest>>();
           for (const item of page.items) {
