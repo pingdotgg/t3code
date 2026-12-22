@@ -687,6 +687,17 @@ const make = Effect.gen(function* () {
     return false;
   });
 
+  // The interval pull leaves a checkout alone while it is on another branch, so a folder just
+  // switched back to its default branch can be far behind when its next thread starts.
+  const pullProjectFolder = Effect.fn("ThreadLaunchService.pullProjectFolder")(
+    function* (projectId: ProjectId, workspaceRoot: string) {
+      const { settings } = resolveProjectSettings(yield* serverSettings.getSettings, projectId);
+      if (settings.defaultAutoPull) yield* git.autoPullCheckout(workspaceRoot);
+    },
+    // Offline or refused, the thread still starts, on the code the folder has.
+    Effect.catch((cause) => Effect.logWarning("Project pull before a thread failed", { cause })),
+  );
+
   const prepareInBackground = Effect.fn("ThreadLaunchService.prepareInBackground")(function* (
     input: PreparationInput,
     threadId: ThreadId,
@@ -1211,6 +1222,9 @@ const make = Effect.gen(function* () {
         yield* stopBranchName;
       }
 
+      if (runId !== null && input.workspaceStrategy.type === "root") {
+        yield* pullProjectFolder(input.projectId, project.workspaceRoot);
+      }
       if (runId !== null && worktreePath !== null) {
         yield* threads
           .dispatch({

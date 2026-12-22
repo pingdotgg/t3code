@@ -98,6 +98,7 @@ function makeTestWorkflowService(
     headPath: () => Effect.succeed(null),
     pullCurrentBranch: () => unimplemented("pullCurrentBranch"),
     autoPullDefaultBranch: () => unimplemented("autoPullDefaultBranch"),
+    autoPullCheckout: () => unimplemented("autoPullCheckout"),
     runStackedAction: () => unimplemented("runStackedAction"),
     resolvePullRequest: () => unimplemented("resolvePullRequest"),
     preparePullRequestThread: () => unimplemented("preparePullRequestThread"),

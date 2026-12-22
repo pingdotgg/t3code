@@ -89,6 +89,20 @@ export class GitWorkflowService extends Context.Service<
       VcsPullResult | "checkout-changed" | "not-on-default-branch" | "working-tree-changes",
       GitCommandError
     >;
+    /** Fetches, then pulls a clean default-branch checkout that is behind; else says why not. */
+    readonly autoPullCheckout: (
+      cwd: string,
+    ) => Effect.Effect<
+      | VcsPullResult
+      | "checkout-changed"
+      | "local-commits"
+      | "no-upstream"
+      | "not-a-repository"
+      | "not-on-default-branch"
+      | "up-to-date"
+      | "working-tree-changes",
+      GitCommandError
+    >;
     readonly runStackedAction: (
       input: GitRunStackedActionInput,
       options?: GitManager.GitRunStackedActionOptions,
@@ -340,6 +354,45 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     (input: Input) =>
       ensureGit(operation, input.cwd).pipe(Effect.andThen(run(input)));
 
+  const autoPullDefaultBranch: GitWorkflowService["Service"]["autoPullDefaultBranch"] = Effect.fn(
+    "GitWorkflowService.autoPullDefaultBranch",
+  )(function (cwd, expectedBranch) {
+    return withPullCheckoutLease(
+      "GitWorkflowService.autoPullDefaultBranch",
+      cwd,
+      Effect.gen(function* () {
+        const local = yield* git.statusDetailsLocal(cwd, {
+          includeNumstat: false,
+          fullStatCheck: true,
+        });
+        if (
+          !local.isRepo ||
+          local.branch !== expectedBranch ||
+          !local.hasUpstream ||
+          local.aheadCount > 0 ||
+          local.behindCount <= 0
+        )
+          return "checkout-changed" as const;
+        if (!local.isDefaultBranch) return "not-on-default-branch" as const;
+        if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
+        return yield* git.pullCurrentBranch(cwd);
+      }),
+    );
+  });
+
+  const autoPullCheckout: GitWorkflowService["Service"]["autoPullCheckout"] = Effect.fn(
+    "GitWorkflowService.autoPullCheckout",
+  )(function* (cwd) {
+    // The remote status is cheap; the working-tree scan runs only for a checkout that is behind.
+    const remote = yield* git.statusDetailsRemote(cwd, { includeAheadOfDefault: false });
+    if (!remote.isRepo) return "not-a-repository";
+    if (!remote.isDefaultBranch || remote.branch === null) return "not-on-default-branch";
+    if (!remote.hasUpstream) return "no-upstream";
+    if (remote.aheadCount > 0) return "local-commits";
+    if (remote.behindCount <= 0) return "up-to-date";
+    return yield* autoPullDefaultBranch(cwd, remote.branch);
+  });
+
   return GitWorkflowService.of({
     repositoryRoot: Effect.fn("GitWorkflowService.repositoryRoot")(function (cwd) {
       return registry.detect({ cwd }).pipe(
@@ -476,31 +529,8 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         git.pullCurrentBranch(cwd),
       );
     }),
-    autoPullDefaultBranch: Effect.fn("GitWorkflowService.autoPullDefaultBranch")(
-      function (cwd, expectedBranch) {
-        return withPullCheckoutLease(
-          "GitWorkflowService.autoPullDefaultBranch",
-          cwd,
-          Effect.gen(function* () {
-            const local = yield* git.statusDetailsLocal(cwd, {
-              includeNumstat: false,
-              fullStatCheck: true,
-            });
-            if (
-              !local.isRepo ||
-              local.branch !== expectedBranch ||
-              !local.hasUpstream ||
-              local.aheadCount > 0 ||
-              local.behindCount <= 0
-            )
-              return "checkout-changed" as const;
-            if (!local.isDefaultBranch) return "not-on-default-branch" as const;
-            if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
-            return yield* git.pullCurrentBranch(cwd);
-          }),
-        );
-      },
-    ),
+    autoPullDefaultBranch,
+    autoPullCheckout,
     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
       return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(
         Effect.flatMap((handle) => checkoutRoot(handle.repository.rootPath)),
