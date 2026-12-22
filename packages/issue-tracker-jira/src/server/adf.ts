@@ -104,7 +104,15 @@ function inline(node: AdfNode): string {
   }
 }
 
-const inlines = (node: AdfNode) => children(node).map(inline).join("");
+/** Markdown has no line break at the end of a block: its backslash would show as text. */
+const inlines = (node: AdfNode) => {
+  const nodes = children(node);
+  const last = nodes.findLastIndex((child) => child.type !== "hardBreak");
+  return nodes
+    .slice(0, last + 1)
+    .map(inline)
+    .join("");
+};
 
 const indent = (text: string, prefix: string) =>
   text
@@ -159,7 +167,8 @@ function block(node: AdfNode): string {
     case "heading": {
       const level = Math.min(6, Math.max(1, Number(node.attrs?.["level"]) || 1));
       // A trailing `#` would read as the heading's closing sequence.
-      return `${"#".repeat(level)} ${inlines(node).replace(/#+$/, "\\$&")}`;
+      const title = inlines(node).replaceAll("\\\n", " ");
+      return `${"#".repeat(level)} ${title.replace(/#+$/, "\\$&")}`;
     }
     case "bulletList":
       return list(node, () => "- ");
@@ -259,6 +268,8 @@ export function hasUnwritableContent(document: unknown): boolean {
         children(document).some((child) =>
           children(child).some((leaf) => leaf.type === "hardBreak"),
         ))) ||
+    // A line break in a heading is written back as a space.
+    (document.type === "heading" && children(document).some((leaf) => leaf.type === "hardBreak")) ||
     // A checklist is written back flat, so one nested in another would be lost.
     (document.type === "taskList" &&
       children(document).some((child) => child.type === "taskList")) ||
