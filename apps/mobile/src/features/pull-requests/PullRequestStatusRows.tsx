@@ -325,9 +325,9 @@ export function PullRequestReviewersRow(props: RowProps) {
     <Animated.View layout={PR_ROW_LAYOUT}>
       <PullRequestCardRow
         title={status?.title ?? summary.title}
-        icon={summary.icon}
-        tint={summary.tint}
-        value={status ? "" : summary.count}
+        icon={status?.changesRequested ? "xmark.circle.fill" : summary.icon}
+        tint={status?.changesRequested ? "accent-danger-foreground" : summary.tint}
+        value={status?.title ? "" : summary.count}
         compact
         expanded={expanded}
         onPress={() => setExpanded(!expanded)}
@@ -361,7 +361,7 @@ export function PullRequestReviewersRow(props: RowProps) {
                     ? "checkmark"
                     : review.reviewState === "CHANGES_REQUESTED"
                       ? "plusminus"
-                      : "label" in review
+                      : review.reviewState === "pending" || review.reviewState === "in-progress"
                         ? "clock"
                         : "bubble.left"
                 }

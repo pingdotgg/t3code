@@ -68,9 +68,8 @@ import {
   decodeMergeRequestStatsJson,
   decodeMutationErrorsJson,
   decodeNotesJson,
-  decodeReviewStatus,
-  decodeReviewersJson,
-  type RawReviewer,
+  decodeReviewStatusJson,
+  REVIEW_STATUS_GRAPHQL_QUERY,
   decodeOwnAwardIdJson,
   decodePipelineStageChecksJson,
   decodeMergeTrainEntryJson,
@@ -505,7 +504,7 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly host?: string | undefined;
       readonly repository: string;
       readonly number: number;
-    }) => Effect.Effect<PullRequestReviewStatus | undefined>;
+    }) => Effect.Effect<PullRequestReviewStatus | undefined, GitLabPullRequestCliError>;
 
     readonly listNotes: (input: {
       readonly cwd: string;
@@ -2545,32 +2544,16 @@ export const make = Effect.gen(function* () {
       }),
     ),
 
-    getReviewStatus: Effect.fn("GitLabPullRequestCli.getReviewStatus")(function* (input) {
-      const read = (suffix: string) =>
-        api({
-          cwd: input.cwd,
-          host: input.host,
-          path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}/${suffix}`,
-        }).pipe(
-          Effect.map((result) => result.stdout),
-          Effect.orElseSucceed(() => undefined),
-        );
-      const readReviewers = Effect.gen(function* () {
-        const collected: RawReviewer[] = [];
-        for (let page = 1; ; page++) {
-          const raw = yield* read(`reviewers?per_page=${MAX_PAGE_SIZE}&page=${page}`);
-          const rows =
-            raw === undefined ? undefined : Result.getOrUndefined(decodeReviewersJson(raw));
-          if (!rows) return collected.length ? collected : undefined;
-          collected.push(...rows);
-          if (rows.length < MAX_PAGE_SIZE) return collected;
-        }
-      });
-      const [approvals, reviewers] = yield* Effect.all([read("approvals"), readReviewers], {
-        concurrency: 2,
-      });
-      return decodeReviewStatus(approvals, reviewers);
-    }),
+    getReviewStatus: Effect.fn("GitLabPullRequestCli.getReviewStatus")((input) =>
+      graphqlRead({
+        cwd: input.cwd,
+        host: input.host,
+        operation: "getReviewStatus",
+        query: REVIEW_STATUS_GRAPHQL_QUERY,
+        variables: { fullPath: input.repository, iid: String(input.number) },
+        decode: decodeReviewStatusJson,
+      }),
+    ),
 
     listNotes: Effect.fn("GitLabPullRequestCli.listNotes")(function (input) {
       return notesPage({ ...input, page: 1, collected: [] });

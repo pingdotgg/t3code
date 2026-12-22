@@ -281,60 +281,107 @@ function toActor(raw: typeof RawUserSchema.Type | null | undefined) {
     : { login, name: trimmed(raw?.name), avatarUrl: trimmed(raw?.avatar_url) };
 }
 
-const decodeApprovals = decodeJsonResult(
+export const REVIEW_STATUS_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!) {
+  project(fullPath: $fullPath) {
+    mergeRequest(iid: $iid) {
+      webUrl
+      approvedBy(first: 100) { nodes { username name avatarUrl } }
+      reviewers(first: 100) { nodes { username name avatarUrl mergeRequestInteraction { reviewState } } }
+    }
+  }
+}`;
+
+const ReviewUserSchema = Schema.Struct({
+  username: Schema.String,
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  avatarUrl: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+const decodeReviewStatus = decodeJsonResult(
   Schema.Struct({
-    approved_by: Schema.Array(Schema.Struct({ user: RawUserSchema })),
+    data: Schema.Struct({
+      project: Schema.NullOr(
+        Schema.Struct({
+          mergeRequest: Schema.NullOr(
+            Schema.Struct({
+              webUrl: Schema.String,
+              approvedBy: Schema.NullOr(
+                Schema.Struct({
+                  nodes: Schema.Array(Schema.NullOr(ReviewUserSchema)),
+                }),
+              ),
+              reviewers: Schema.NullOr(
+                Schema.Struct({
+                  nodes: Schema.Array(
+                    Schema.NullOr(
+                      Schema.Struct({
+                        ...ReviewUserSchema.fields,
+                        mergeRequestInteraction: Schema.NullOr(
+                          Schema.Struct({ reviewState: Schema.NullOr(Schema.String) }),
+                        ),
+                      }),
+                    ),
+                  ),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
   }),
 );
-const RawReviewerSchema = Schema.Struct({
-  user: RawUserSchema,
-  state: Schema.String,
-});
-export type RawReviewer = typeof RawReviewerSchema.Type;
-export const decodeReviewersJson = decodeJsonResult(Schema.Array(RawReviewerSchema));
 
-function reviewerState(state: string, hasApprovals: boolean) {
+function toReviewerState(state: string | null | undefined, approvalsKnown: boolean) {
   switch (state) {
-    case "requested_changes":
+    case "REQUESTED_CHANGES":
       return "changes-requested";
-    case "reviewed":
+    case "REVIEWED":
       return "reviewed";
-    case "review_started":
+    case "REVIEW_STARTED":
       return "in-progress";
-    case "review_failed":
+    case "REVIEW_FAILED":
       return "failed";
-    case "unapproved":
+    case "UNAPPROVED":
       return "withdrawn";
     // A push may have reset approvals while the reviewer still says approved.
-    case "approved":
-      return hasApprovals ? "pending" : "approved";
+    case "APPROVED":
+      return approvalsKnown ? "pending" : "approved";
     default:
       return "pending";
   }
 }
 
-export function decodeReviewStatus(
-  approvalsJson: string | undefined,
-  reviewers: readonly RawReviewer[] | undefined,
-): PullRequestReviewStatus | undefined {
-  const approvals =
-    approvalsJson === undefined ? undefined : Result.getOrUndefined(decodeApprovals(approvalsJson));
-  if (!approvals && !reviewers) return undefined;
-  const entries = new Map<string, PullRequestReviewStatus["reviewers"][number]>();
-  for (const { user, state } of reviewers ?? []) {
-    const actor = toActor(user);
-    if (!actor) continue;
-    entries.set(actor.login.toLowerCase(), {
-      actor,
-      state: reviewerState(state, approvals !== undefined),
-    });
-  }
-  // An approval can come from someone outside the requested reviewers.
-  for (const { user } of approvals?.approved_by ?? []) {
-    const actor = toActor(user);
-    if (actor) entries.set(actor.login.toLowerCase(), { actor, state: "approved" });
-  }
-  return { reviewers: [...entries.values()] };
+/** Undefined when GitLab returned no merge request or withheld both lists. */
+export function decodeReviewStatusJson(
+  raw: string,
+): Result.Result<PullRequestReviewStatus | undefined, DecodeFailure> {
+  return Result.map(decodeReviewStatus(raw), ({ data }) => {
+    const mergeRequest = data.project?.mergeRequest;
+    if (!mergeRequest || (!mergeRequest.approvedBy && !mergeRequest.reviewers)) return undefined;
+    const { approvedBy, reviewers, webUrl } = mergeRequest;
+    const entries = new Map<string, PullRequestReviewStatus["reviewers"][number]>();
+    const add = (
+      user: typeof ReviewUserSchema.Type,
+      state: PullRequestReviewStatus["reviewers"][number]["state"],
+    ) => {
+      const avatarUrl = trimmed(user.avatarUrl);
+      const actor = toActor({
+        username: user.username,
+        name: user.name,
+        // GraphQL returns uploaded avatars as host-relative paths.
+        avatar_url: avatarUrl && URL.parse(avatarUrl, webUrl)?.toString(),
+      });
+      if (actor) entries.set(actor.login.toLowerCase(), { actor, state });
+    };
+    for (const user of reviewers?.nodes ?? []) {
+      if (user)
+        add(user, toReviewerState(user.mergeRequestInteraction?.reviewState, approvedBy !== null));
+    }
+    // An approval can come from someone outside the requested reviewers.
+    for (const user of approvedBy?.nodes ?? []) if (user) add(user, "approved");
+    return { reviewers: [...entries.values()] };
+  });
 }
 
 function toState(

@@ -1079,55 +1079,51 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
-  it.effect("keeps current approvals separate from reviewer assignments", () =>
+  it.effect("takes who approved from the current approvals, not the reviewer's last state", () =>
     Effect.gen(function* () {
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
-      const ref = { cwd: "/w", repository: "acme/web", number: 7 };
-      const reviewers = [
-        { user: { username: "Ada" }, state: "approved" },
-        { user: { username: "sam" }, state: "requested_changes" },
-      ];
-      const firstPage = [
-        reviewers[0],
-        ...Array.from({ length: 99 }, (_, i) => ({
-          user: { username: `user-${i}` },
-          state: "unreviewed",
-        })),
-      ];
-      mockedExecute
-        .mockReturnValueOnce(
-          Effect.succeed(
-            output(
-              JSON.stringify({
-                approved_by: [{ user: { username: "ada" } }, { user: { username: "bot" } }],
-              }),
-            ),
+      const reviewer = (username: string, reviewState: string) => ({
+        username,
+        mergeRequestInteraction: { reviewState },
+      });
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            JSON.stringify({
+              data: {
+                project: {
+                  mergeRequest: {
+                    webUrl: "https://gitlab.example.com/acme/web/-/merge_requests/7",
+                    approvedBy: {
+                      nodes: [
+                        { username: "ada" },
+                        { username: "bot", avatarUrl: "/uploads/bot.png" },
+                      ],
+                    },
+                    reviewers: {
+                      nodes: [
+                        reviewer("Ada", "APPROVED"),
+                        reviewer("reset", "APPROVED"),
+                        reviewer("sam", "REQUESTED_CHANGES"),
+                      ],
+                    },
+                  },
+                },
+              },
+            }),
           ),
-        )
-        .mockReturnValueOnce(Effect.succeed(output(JSON.stringify(firstPage))))
-        .mockReturnValueOnce(Effect.succeed(output(JSON.stringify(reviewers.slice(1)))));
-      const status = yield* cli.getReviewStatus(ref);
-      expect(status?.reviewers).toHaveLength(102);
-      expect(status?.reviewers.filter((review) => review.state !== "pending")).toMatchObject([
+        ),
+      );
+      const status = yield* cli.getReviewStatus({ cwd: "/w", repository: "acme/web", number: 7 });
+      expect(status?.reviewers).toMatchObject([
         { actor: { login: "ada" }, state: "approved" },
+        { actor: { login: "reset" }, state: "pending" },
         { actor: { login: "sam" }, state: "changes-requested" },
-        { actor: { login: "bot" }, state: "approved" },
+        {
+          actor: { login: "bot", avatarUrl: "https://gitlab.example.com/uploads/bot.png" },
+          state: "approved",
+        },
       ]);
-      expect(argsOfCall(0).join(" ")).toContain("/merge_requests/7/approvals");
-      expect(argsOfCall(1).join(" ")).toContain("/merge_requests/7/reviewers?per_page=100&page=1");
-      expect(argsOfCall(2).join(" ")).toContain("/merge_requests/7/reviewers?per_page=100&page=2");
-
-      mockedExecute
-        .mockReturnValueOnce(Effect.succeed(output('{"approved_by":[]}')))
-        .mockReturnValueOnce(Effect.succeed(output(JSON.stringify(reviewers))));
-      const reset = yield* cli.getReviewStatus(ref);
-      expect(reset?.reviewers[0]?.state).toBe("pending");
-
-      mockedExecute
-        .mockReturnValueOnce(Effect.succeed(output('{"message":"403 Forbidden"}')))
-        .mockReturnValueOnce(Effect.succeed(output(JSON.stringify(reviewers))));
-      const partial = yield* cli.getReviewStatus(ref);
-      expect(partial?.reviewers[0]?.state).toBe("approved");
     }),
   );
 

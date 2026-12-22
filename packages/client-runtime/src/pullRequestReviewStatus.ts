@@ -17,19 +17,26 @@ export function presentPullRequestReviewStatus(
   resolve: M,
 ) {
   if (!status) return undefined;
+  // `requested` updates as soon as a reviewer is removed, so it decides who is still pending.
   const reviewers = new Map(
-    status.reviewers.map((review) => [review.actor.login.toLowerCase(), review]),
+    status.reviewers
+      .filter((review) => review.state !== "pending")
+      .map((review) => [review.actor.login.toLowerCase(), review]),
   );
+  const changesRequested = status.reviewers.some((review) => review.state === "changes-requested");
+  const title = changesRequested
+    ? resolve(msg("Changes requested"))
+    : reviewers.size > 0
+      ? resolve(msg("Reviews"))
+      : null;
   for (const actor of requested) {
     const key = actor.login.toLowerCase();
     if (!reviewers.has(key)) reviewers.set(key, { actor, state: "pending" });
   }
   return {
-    title: resolve(
-      status.reviewers.some((r) => r.state === "changes-requested")
-        ? msg("Changes requested")
-        : msg("Reviews"),
-    ),
+    /** Null while nobody has reviewed: the client's own title for that applies. */
+    title,
+    changesRequested,
     reviews: [...reviewers.values()].map(({ actor, state }) => ({
       id: actor.login,
       author: actor,
