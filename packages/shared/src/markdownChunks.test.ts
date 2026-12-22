@@ -145,6 +145,8 @@ describe("splitMarkdown", () => {
       "$$x$$\n[inline]: /e",
       "> prose\n> $$\n[lazy]: /f",
       "$$\nx\n\ny\n$$ tail\n[paragraph]: /g",
+      "> $$\n> x $$\n> $$\n[reopened]: /h",
+      "$$\nx \\$$\n[escaped]: /i",
     ].join("\n\n");
     const definitions = (mathHtmlBlocks: boolean) =>
       splitMarkdown(text, 1, { mathHtmlBlocks }).definitions;

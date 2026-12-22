@@ -29,6 +29,8 @@ const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
 const BRACKET_MATH_OPEN = /^ {0,3}\\\[[ \t]*\r?$/;
 // A bare quoted `$$` that closes display math leaves no paragraph for the next line to continue.
 const QUOTED_MATH_FENCE = /^ {0,3}\$\$[ \t]*\r?$/;
+// An unescaped `$$` ending the line closes display math; an escaped `\$$` does not.
+const DISPLAY_MATH_CLOSE = /(?:^|[^\\$]|\\\$)(?:\\\\)*\$\$[ \t]*\r?$/;
 // `$$x$$ text` is a paragraph that starts with inline math, not a display math block.
 const INLINE_MATH_LINE = /^ {0,3}(\${2,})[^$\r\n].*?(?<!\$)\1(?!\$)(?=[ \t]*[^ \t\r\n])/;
 // Text after the closing `$$` makes the preview render the lines since `$$` as a paragraph, not display math.
@@ -1383,7 +1385,12 @@ function splitMarkdownBlocks(
       if (blank) displayMathStart = -1;
       if (closes(continued)) {
         // Text after the closing `$$` turns the whole block into a paragraph, even past blank lines.
-        if (openedDollarMath && INLINE_MATH_CLOSE.test(continued)) openedStandaloneBlock = false;
+        if (
+          openedDollarMath &&
+          (INLINE_MATH_CLOSE.test(continued) || !DISPLAY_MATH_CLOSE.test(continued))
+        ) {
+          openedStandaloneBlock = false;
+        }
         if (displayMathStart >= 0 && isBodyLine !== null && INLINE_MATH_CLOSE.test(continued)) {
           for (let i = displayMathStart; i <= lineIndex; i++) {
             const candidate = sourceLines[i]!;
@@ -1855,6 +1862,8 @@ function splitMarkdownBlocks(
             if (math && QUOTED_MATH_FENCE.test(quotedContent)) {
               closesQuotedMath = quotedMathOpen;
               quotedMathOpen = !quotedMathOpen;
+            } else if (quotedMathOpen && DISPLAY_MATH_CLOSE.test(quotedContent)) {
+              quotedMathOpen = false;
             }
           }
           const quotedProse =
