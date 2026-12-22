@@ -1748,13 +1748,10 @@ function appendContextHandoffId(
   return handoffId === null ? handoffIds : Array.from(new Set([...handoffIds, handoffId]));
 }
 
-/** The provider thread a message continues: the active one, unless a fresh-session schedule run started it or it predates the latest fresh start. */
-function conversationProviderThread(
-  projection: Pick<
-    OrchestrationV2ThreadProjection,
-    "thread" | "providerThreads" | "runs" | "turnItems"
-  >,
-): OrchestrationV2ProviderThread | undefined {
+/** Provider threads started by a fresh-session schedule run stay out of conversation routing. */
+function startedByScheduledFreshRunPredicate(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+): (providerThread: OrchestrationV2ProviderThread) => boolean {
   const freshScheduleIds = new Set(
     projection.runs
       .filter(
@@ -1767,7 +1764,7 @@ function conversationProviderThread(
   );
   // A fresh-session schedule that launched the thread sent its first run without freshContext;
   // once another run continued that session, it is the thread's conversation.
-  const startedByScheduledFreshRun = (providerThread: OrchestrationV2ProviderThread) =>
+  return (providerThread) =>
     projection.runs.some(
       (run) =>
         run.ordinal === providerThread.firstRunOrdinal &&
@@ -1776,6 +1773,16 @@ function conversationProviderThread(
             providerThread.lastRunOrdinal === run.ordinal &&
             freshScheduleIds.has(scheduledRunTaskId(run, projection.turnItems)))),
     );
+}
+
+/** The provider thread a message continues: the active one, unless a fresh-session schedule run started it or it predates the latest fresh start. */
+function conversationProviderThread(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  >,
+): OrchestrationV2ProviderThread | undefined {
+  const startedByScheduledFreshRun = startedByScheduledFreshRunPredicate(projection);
   const active = projection.providerThreads.find(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,
   );
@@ -1874,6 +1881,7 @@ function rootProviderThreadsForProvider(
   retiredByCompaction: ReadonlySet<ProviderThreadId>,
 ): ReadonlyArray<OrchestrationV2ProviderThread> {
   const boundary = contextBoundaryOrdinal(projection);
+  const startedByScheduledFreshRun = startedByScheduledFreshRunPredicate(projection);
   return projection.providerThreads
     .filter(
       (providerThread) =>
@@ -1881,7 +1889,8 @@ function rootProviderThreadsForProvider(
         providerThread.appThreadId === projection.thread.id &&
         providerThread.ownerNodeId === null &&
         !providerThreadPredatesBoundary(providerThread, boundary) &&
-        !retiredByCompaction.has(providerThread.id),
+        !retiredByCompaction.has(providerThread.id) &&
+        !startedByScheduledFreshRun(providerThread),
     )
     .toSorted(
       (left, right) =>
@@ -3177,7 +3186,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (followsCurrent ||
           storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
           providerThreadPredatesBoundary(storedProviderThread, contextBoundary) ||
-          retiredByCompaction.has(storedProviderThread.id));
+          retiredByCompaction.has(storedProviderThread.id) ||
+          startedByScheduledFreshRunPredicate(projection)(storedProviderThread));
       const targetProviderThread = followsLatestContext
         ? activeProviderThread?.providerInstanceId === queuedRun.providerInstanceId &&
           !providerThreadPredatesBoundary(activeProviderThread, contextBoundary)
@@ -3378,7 +3388,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         freshContext ||
         canResumeAcrossInstances ||
         latestHandoffRun === undefined ||
-        latestHandoffRun.providerInstanceId === queuedRun.providerInstanceId
+        (!activeProviderDiffers &&
+          latestHandoffRun.providerInstanceId === queuedRun.providerInstanceId)
           ? []
           : projection.runs.filter(
               (run) =>
@@ -3399,9 +3410,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : [];
       const hasHandoffHistory = coveredRuns.length > 0 || inheritedItems.length > 0;
       const fromProviderInstanceId =
-        coveredRuns.length > 0
-          ? latestHandoffRun?.providerInstanceId
-          : activeProviderThread?.providerInstanceId;
+        coveredRuns.length > 0 &&
+        latestHandoffRun !== undefined &&
+        latestHandoffRun.providerInstanceId !== queuedRun.providerInstanceId
+          ? latestHandoffRun.providerInstanceId
+          : (activeProviderThread?.providerInstanceId ?? latestHandoffRun?.providerInstanceId);
       const legacyImportItems =
         projection.thread.historyOrigin === "v1_import" && contextBoundary === 0
           ? yield* readHandoffItems(threadId, [null])
@@ -10804,9 +10817,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const hasProviderSwitchHistory =
       providerSwitchCoveredRuns.length > 0 || providerSwitchInheritedItems.length > 0;
     const providerSwitchFromProviderInstanceId =
-      providerSwitchCoveredRuns.length > 0
-        ? latestHandoffRun?.providerInstanceId
-        : activeProviderThread?.providerInstanceId;
+      providerSwitchCoveredRuns.length > 0 &&
+      latestHandoffRun !== undefined &&
+      latestHandoffRun.providerInstanceId !== modelSelection.instanceId
+        ? latestHandoffRun.providerInstanceId
+        : (activeProviderThread?.providerInstanceId ?? latestHandoffRun?.providerInstanceId);
     const providerSwitchItems = !hasProviderSwitchHistory
       ? []
       : [
