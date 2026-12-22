@@ -105,14 +105,12 @@ function inline(node: AdfNode): string {
 }
 
 /** Markdown has no line break at the end of a block: its backslash would show as text. */
-const inlines = (node: AdfNode) => {
+const withoutTrailingBreaks = (node: AdfNode) => {
   const nodes = children(node);
-  const last = nodes.findLastIndex((child) => child.type !== "hardBreak");
-  return nodes
-    .slice(0, last + 1)
-    .map(inline)
-    .join("");
+  return nodes.slice(0, nodes.findLastIndex((child) => child.type !== "hardBreak") + 1);
 };
+
+const inlines = (node: AdfNode) => withoutTrailingBreaks(node).map(inline).join("");
 
 const indent = (text: string, prefix: string) =>
   text
@@ -269,7 +267,8 @@ export function hasUnwritableContent(document: unknown): boolean {
           children(child).some((leaf) => leaf.type === "hardBreak"),
         ))) ||
     // A line break in a heading is written back as a space.
-    (document.type === "heading" && children(document).some((leaf) => leaf.type === "hardBreak")) ||
+    (document.type === "heading" &&
+      withoutTrailingBreaks(document).some((leaf) => leaf.type === "hardBreak")) ||
     // A checklist is written back flat, so one nested in another would be lost.
     (document.type === "taskList" &&
       children(document).some((child) => child.type === "taskList")) ||
