@@ -705,6 +705,7 @@ const unreadableSettings = (
   ...managed.defaults,
   continueThreadsAfterServerUpdate: false,
   usageHistoryRetentionDays: "unlimited",
+  storageCleanup: { ...managed.defaults.storageCleanup, deleteOldSteps: false },
   requireConnectDeviceApproval: true,
   enablePreviewTunnel: false,
   enableAgentBrowserAccess: false,
