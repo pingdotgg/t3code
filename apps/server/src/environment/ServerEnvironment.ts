@@ -330,6 +330,7 @@ export const make = Effect.gen(function* () {
       mcpHostedApproval: true,
       shellThreadFamilies: true,
       shellOlderSettled: true,
+      threadFirstLooks: true,
       htmlPreviewTheme: true,
       agentFeedback: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,

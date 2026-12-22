@@ -65,6 +65,7 @@ import {
   DpopFailureReason,
   AuthSessionId,
   ForwardCompatibleOptional,
+  IsoDateTime,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -799,6 +800,11 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
   historyGap: Schema.optionalKey(Schema.String),
 });
 
+export const EnvironmentOrchestrationThreadFirstLooksQuery = Schema.Struct({
+  /** The newest `updatedAt` among the client's rows, by the server's clock. */
+  updatedAfter: IsoDateTime,
+});
+
 export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
   cursor: TrimmedNonEmptyString,
   throughEntryId: Schema.optional(TrimmedNonEmptyString),
@@ -857,6 +863,19 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
       params: EnvironmentOrchestrationThreadSnapshotParams,
       query: EnvironmentOrchestrationThreadBoundedSnapshotQuery,
       success: OrchestrationV2ThreadBoundedSnapshot,
+      error: EnvironmentOrchestrationThreadSnapshotErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    /**
+     * The end of each thread that finished while a client was away, newest first, so a waking
+     * client can draw them before it loads full pages. They draw only: they lack the records
+     * that events need. Ask only servers whose descriptor has `threadFirstLooks`.
+     */
+    HttpApiEndpoint.get("threadFirstLooks", "/api/orchestration/first-looks", {
+      headers: OrchestrationProtocolHeaders,
+      query: EnvironmentOrchestrationThreadFirstLooksQuery,
+      success: Schema.Struct({ looks: Schema.Array(OrchestrationV2ThreadBoundedSnapshot) }),
       error: EnvironmentOrchestrationThreadSnapshotErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
