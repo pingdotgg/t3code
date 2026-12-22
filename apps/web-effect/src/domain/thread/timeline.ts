@@ -1643,8 +1643,8 @@ export function workEntryThreadRead(
 
 /** apps/web's live thought preview: the reasoning's first sentence or bold heading, as text. */
 export function liveThoughtPreview(entry: WorkEntry): string {
-  // apps/web THOUGHT_PREVIEW_SOURCE_MAX_LENGTH bounds what is read.
-  return liveThoughtLine(entry.output.slice(0, 8_192));
+  // apps/web THOUGHT_PREVIEW_SOURCE_MAX_LENGTH bounds what is read, after the latest heading is found.
+  return liveThoughtLine(entry.output, (text) => text.slice(0, 8_192));
 }
 
 /** A work group's summary ("Ran 2 commands, read a file") in `resolve`'s language. */
