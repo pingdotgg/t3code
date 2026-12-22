@@ -1,6 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   type AtomCommandResult,
+  isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -44,7 +45,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirmAlert } from "../../ui/uikit.ts";
+import { alert, confirmAlert } from "../../ui/uikit.ts";
 import { openMcpSignInSheet } from "../thread/McpSignInSheet.tsx";
 import { Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
@@ -66,11 +67,13 @@ function useQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
   };
 }
 
-const failureMessage = (result: AtomCommandResult<unknown, unknown>) => {
-  if (result._tag !== "Failure") return null;
-  return (
+/** The commands here only log a failure, so the user hears about it this way. */
+const alertFailure = (result: AtomCommandResult<unknown, unknown>) => {
+  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+  alert(
+    mNow(msg("The settings could not be saved.")),
     errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
-    mNow(msg("The environment request failed."))
+      mNow(msg("The environment request failed.")),
   );
 };
 
@@ -150,11 +153,9 @@ function EnvironmentTools(props: {
     : undefined;
   const titled = (title: string) =>
     props.labelled ? m(msg`${{ title }} · ${{ label: props.target.label }}`) : title;
-  const [error, setError] = useState<string | null>(null);
   const run = async (command: Promise<AtomCommandResult<unknown, unknown>>) => {
-    setError(null);
     const result = await command;
-    setError(failureMessage(result));
+    alertFailure(result);
     return result;
   };
 
@@ -182,7 +183,6 @@ function EnvironmentTools(props: {
   // SettingsPage spaces only its own blocks, and this component is one block.
   return (
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
-      {error === null ? null : <Note tone="danger">{error}</Note>}
       <McpServerSections
         environmentId={environmentId}
         title={titled(m(msg("MCP servers")))}
