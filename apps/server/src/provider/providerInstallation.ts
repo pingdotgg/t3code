@@ -125,7 +125,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
 
   const managedCodexRoute: InstallRoute = {
     ...managedRoute(codexInstallation),
-    changes: Stream.unwrap(codexInstallation.prepare.pipe(Effect.as(codexInstallation.changes))),
+    changes: Stream.unwrap(codexInstallation.state.pipe(Effect.as(codexInstallation.changes))),
   };
 
   const vendorRoute = (driver: VendorCliInstallDriver, env: NodeJS.ProcessEnv): InstallRoute => ({
