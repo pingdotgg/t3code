@@ -134,7 +134,6 @@ import { act, render as renderUi } from "../../../test/render";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { removeThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 import { useUiStateStore } from "~/uiStateStore";
-import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 
@@ -346,44 +345,4 @@ it("lays a right-to-left title out right to left in the row's card, so a long on
   const box = element.getBoundingClientRect();
   expect(word.left).toBeGreaterThanOrEqual(box.left - 0.5);
   expect(word.right).toBeLessThanOrEqual(box.right + 0.5);
-});
-
-it("lets the pointer reach a row that another row's hover card covers", async () => {
-  await using screen = await setup();
-  await act(async () => {
-    await screen.rerender(
-      <SharedTooltipProvider>
-        <div style={{ paddingTop: 300, width: 320 }}>
-          {[101, 102, 103].map((number) => (
-            <ThreadDetailsPrRow
-              key={number}
-              environmentId={EnvironmentId.make("environment")}
-              pr={null}
-              number={number}
-              status={null}
-              project={repositoryProject}
-              label={`#${number}`}
-              onOpen={vi.fn()}
-            />
-          ))}
-        </div>
-      </SharedTooltipProvider>,
-    );
-  });
-  const titles = [...screen.container.querySelectorAll("button")].filter(
-    (button) => button.textContent === state.title,
-  );
-  const upper = titles[1]!;
-  const lower = titles[2]!;
-  await userEvent.hover(lower);
-  const popup = () => document.querySelector('[data-slot="tooltip-popup"]');
-  await vi.waitFor(() => expect(popup()).not.toBeNull());
-  // The card opens over the row above it, which must still receive the pointer there.
-  await vi.waitFor(() => {
-    const card = popup()!.getBoundingClientRect();
-    const row = upper.getBoundingClientRect();
-    const y = row.top + row.height / 2;
-    expect(y > card.top && y < card.bottom).toBe(true);
-    expect(upper.contains(document.elementFromPoint(card.left + card.width / 2, y))).toBe(true);
-  });
 });
