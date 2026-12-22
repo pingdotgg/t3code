@@ -8,6 +8,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand as OrchestrationCommand,
+  type PullRequestCheck,
   type PullRequestSummary,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -128,6 +129,7 @@ interface HarnessOptions {
   readonly thread?: OrchestrationV2AppThread;
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
+  readonly checks?: ReadonlyArray<PullRequestCheck>;
   readonly readChecksState?: PullRequestSummary["checksState"];
   readonly snoozedUntil?: string;
 }
@@ -177,6 +179,8 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
     projects: [makeProject()],
     providers: [
       fakePullRequestProvider("github", {
+        getChangeRequestChecks: () =>
+          Effect.succeed({ state: "open", checks: options.checks ?? [] }),
         getChangeRequestSummary: ({ number, repository }) =>
           options.readFailure !== undefined
             ? Effect.fail(options.readFailure)
@@ -217,12 +221,21 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
 });
 
 describe("PullRequestWatchService", () => {
-  it.effect("links an unlinked watch even while the host has a transient read failure", () =>
+  it.effect("seeds a new watch with pending checks and tolerates a failed read", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        const pending: PullRequestCheck = {
+          name: "CI",
+          status: "pending",
+          description: null,
+          url: null,
+        };
         const cases: ReadonlyArray<readonly [HarnessOptions, boolean | undefined]> = [
           [{ readChecksState: "pending" }, true],
           [{ readChecksState: "failing" }, false],
+          [{ readChecksState: null }, false],
+          [{ readChecksState: null, checks: [{ ...pending, placeholder: true }] }, false],
+          [{ readChecksState: null, checks: [pending] }, true],
           [{}, false],
           [
             {
@@ -242,6 +255,9 @@ describe("PullRequestWatchService", () => {
             url: "https://github.com/t3tools/t3code/pull/9",
           });
           expect(result).toMatchObject({ number: 9, wasWatching: false });
+          expect(result.checksState).toBe(
+            checksPending ? "pending" : (options.readChecksState ?? undefined),
+          );
           const commands = yield* Ref.get(harness.commands);
           expect(commands).toMatchObject([
             {

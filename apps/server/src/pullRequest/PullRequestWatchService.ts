@@ -6,6 +6,7 @@ import {
   type PullRequestWatchUntil,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -172,17 +173,15 @@ const make = Effect.gen(function* () {
     let checksPendingAtStart: boolean | undefined;
     let checksStateAtStart: PullRequestChecksState | undefined;
     if (watching && !wasWatching) {
+      const reference = {
+        projectId: thread.projectId,
+        host: target.host,
+        repository: target.repository,
+        number: target.number,
+        allowStale: false,
+      };
       const read = yield* pullRequests
-        .summary(
-          {
-            projectId: thread.projectId,
-            host: target.host,
-            repository: target.repository,
-            number: target.number,
-            allowStale: false,
-          },
-          { recoverTransientFailure: false, bypassCache: true },
-        )
+        .summary(reference, { recoverTransientFailure: false, bypassCache: true })
         .pipe(
           Effect.catchTags({
             // Host and transport errors can recover while the watch is active.
@@ -191,8 +190,24 @@ const make = Effect.gen(function* () {
           }),
         );
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
-      checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
+      // GitHub can omit a running workflow from the rollup. If it finishes before the first
+      // sweep, the watch needs the pending state now to distinguish it from an earlier pass.
+      if (read?.provider === "github" && read.checksState === null) {
+        yield* pullRequests.invalidate({ reference });
+        const current = yield* pullRequests
+          .checks(reference)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (current !== null) {
+          if (current.state !== "open") return alreadyEnded(current.state);
+          const real = current.checks.filter((check) => !check.placeholder);
+          const state = rollupCheckStatuses(real.map((check) => check.status));
+          if (state !== "passing" || real.length === current.checks.length) {
+            checksStateAtStart = state ?? undefined;
+          }
+        }
+      }
+      checksPendingAtStart = read === undefined ? undefined : checksStateAtStart === "pending";
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     const update = Effect.gen(function* () {
