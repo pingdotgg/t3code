@@ -2,11 +2,18 @@
 
 import type { WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import { T } from "gt-react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import type {
+  ComponentProps,
+  CSSProperties,
+  PointerEvent as ReactPointerEvent,
+  ReactNode,
+} from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
+import { cn } from "~/lib/utils";
 
+import { Button } from "../ui/button";
 import { GRAPHIC_INSET } from "./graphicCard";
 import type { ModelShare, Paint, Scene } from "./horizonCard";
 import type { WrappedCopy } from "./wrappedCopy";
@@ -24,14 +31,13 @@ import {
 const EASE = "cubic-bezier(.22,1,.36,1)";
 export const T3_VIEWBOX = `${T3_BOX.x} ${T3_BOX.y} ${T3_BOX.w} ${T3_BOX.h}`;
 export const SPECTROGRAM_ROWS = [0, 1, 2, 3, 4, 5] as const;
-const PORTRAIT_TARGET = 45;
-const PORTRAIT_ROW = PORTRAIT_TARGET + 2 * 3;
-const THEME_PAIR_WIDTH = 2 * PORTRAIT_TARGET + 2 * 3 + 2;
-const MIN_GRID_WIDTH = 2 * PORTRAIT_TARGET + THEME_PAIR_WIDTH + 2 * 8;
+/* The height of Button's `touch` size, and the least width of a control in the finale's grid. */
+const TOUCH = 44;
+const THEME_PAIR_WIDTH = 2 * TOUCH + 2;
+const MIN_GRID_WIDTH = 2 * TOUCH + THEME_PAIR_WIDTH + 2 * 8;
 
 export const HZ_CSS = `
 .hz-root{position:fixed;inset:0;z-index:50;overflow:hidden;background:#07080B;color:#F5F6F8;font-family:${SANS};font-optical-sizing:auto;font-feature-settings:"cv09" 1,"cv11" 1;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
-.hz-root button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
 .hz-root svg{display:block}
 
 .hz-canvas{position:absolute;inset:0;width:100vw;height:100vh;height:100dvh;container:hz / size;overflow:hidden;touch-action:pan-y;--hz-m:clamp(24px,4.4cqw,88px);background:radial-gradient(120% 80% at 50% 0%,#0D0F14 0%,#07080B 62%)}
@@ -43,14 +49,12 @@ export const HZ_CSS = `
 
 .hz-mono{font-family:${MONO};font-feature-settings:normal;font-weight:500;text-transform:uppercase;letter-spacing:.1em;font-size:clamp(14px,1.2cqw,18px);line-height:1;color:rgba(245,246,248,.56);white-space:nowrap}
 .hz-mono b{font-weight:500;color:rgba(245,246,248,.92)}
-.hz-copy{position:absolute;left:var(--hz-m);right:var(--hz-m);top:clamp(74px,12.5cqh,138px)}
 .hz-hero{font-weight:600;letter-spacing:-.05em;line-height:1;font-size:clamp(84px,min(21cqw,33cqh),400px);margin-left:-.03em;white-space:nowrap}
 .hz-headline{font-weight:600;letter-spacing:-.045em;line-height:1;font-size:clamp(52px,min(12.2cqw,25cqh),300px);margin-left:-.03em;white-space:nowrap}
 .hz-statement{font-weight:500;letter-spacing:-.022em;line-height:1.18;font-size:clamp(20px,min(2.7cqw,4.6cqh),50px);color:rgba(245,246,248,.62);margin:0}
 .hz-statement b{font-weight:500;color:#F5F6F8}
 .hz-gap{margin-top:clamp(12px,2cqh,22px)}
 @container hz (aspect-ratio < 1){
-  .hz-copy{top:clamp(64px,12cqh,130px)}
   .hz-mono{font-size:clamp(10.5px,2.7cqw,13px)}
   .hz-hero{font-size:clamp(76px,min(25cqw,15cqh),170px)}
   .hz-headline{font-size:clamp(52px,min(19.5cqw,11cqh),130px)}
@@ -83,7 +87,6 @@ export const HZ_CSS = `
 @keyframes hzDraw{to{stroke-dashoffset:0}}
 @keyframes hzLit{to{opacity:1}}
 @keyframes hzScan{from{opacity:0}30%{opacity:1}to{opacity:1;transform:translate3d(0,0,0)}}
-@keyframes hzRing{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
 @keyframes hzCard{from{opacity:0;transform:translate3d(0,26px,0) scale3d(.965,.965,1)}to{opacity:1;transform:translate3d(0,0,0) scale3d(1,1,1)}}
 
 .hz-head{position:absolute;left:var(--hz-m);right:var(--hz-m);top:clamp(16px,3.2cqh,34px);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:clamp(19px,1.85cqw,26px);font-weight:600;letter-spacing:-.02em;line-height:1;white-space:nowrap;z-index:25;pointer-events:none}
@@ -92,41 +95,21 @@ export const HZ_CSS = `
 .hz-brand svg{height:.84em;width:auto;overflow:visible;flex:none}
 .hz-head-right{display:flex;align-items:center;gap:12px;pointer-events:auto}
 .hz-head.static .hz-head-right{pointer-events:none}
-.hz-ver{display:inline-flex;align-items:center;height:28px;padding:3px;gap:2px;border-radius:999px;background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.11);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%)}
-.hz-root .hz-ver button{height:20px;padding:0 9px;border-radius:999px;display:inline-flex;align-items:center;font-size:11.5px;font-weight:500;letter-spacing:-.005em;line-height:1;color:rgba(245,246,248,.62);transition:background-color 140ms ease,color 140ms ease}
-.hz-root .hz-ver button:hover{color:#fff}
-.hz-root .hz-ver button[aria-pressed="true"]{background:rgba(255,255,255,.16);color:#fff}
-.hz-root .hz-close{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:rgba(245,246,248,.84);background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.11);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);transition:background-color 140ms ease,color 140ms ease,transform 140ms ease}
-.hz-root .hz-close:hover{background:rgba(38,40,48,.78);color:#fff}
-.hz-root .hz-close:active{transform:scale(.94)}
 .hz-head-year-short{display:none}
 @container hz (max-width: 520px){
   .hz-head{font-size:clamp(15px,4cqw,19px)}
   .hz-head-right{gap:8px}
   .hz-head-year-full{display:none}
   .hz-head-year-short{display:inline}
-  .hz-root .hz-ver button{padding:0 8px;font-size:11px}
 }
 
 .hz-transport{position:absolute;left:50%;bottom:clamp(14px,3cqh,28px);transform:translateX(-50%);display:flex;align-items:center;gap:10px;z-index:20}
-.hz-root .hz-tbtn{position:relative;overflow:hidden;height:44px;padding:0 20px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:14px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;color:#F5F6F8;background:rgba(19,20,24,.78);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -10px rgba(0,0,0,.7);transition:background-color 160ms ease,transform 160ms ease,opacity 160ms ease}
-@container hz (max-width: 360px){.hz-transport{gap:6px}.hz-root .hz-tbtn{height:40px;padding:0 13px;font-size:13px;gap:5px}}
+@container hz (max-width: 360px){.hz-transport{gap:6px}}
 @keyframes hzPillProg{from{transform:scale3d(0,1,1)}to{transform:scale3d(1,1,1)}}
 .hz-pill-prog{position:absolute;inset:0;transform-origin:left center;transform:scale3d(0,1,1);opacity:.16;pointer-events:none;will-change:transform}
 .hz-pill-prog.run{animation:hzPillProg var(--dur,7000ms) linear forwards}
 .hz-pill-prog.hold{animation-play-state:paused}
-.hz-root .hz-tbtn:hover{background:rgba(38,40,48,.72)}
-.hz-root .hz-tbtn:active{transform:scale(.95)}
-.hz-root .hz-tbtn:disabled{opacity:.36;cursor:default}
-.hz-root .hz-tbtn:focus-visible,.hz-root .hz-ctl:focus-visible,.hz-root .hz-ver button:focus-visible,.hz-root .hz-close:focus-visible{outline:2px solid rgba(255,255,255,.7);outline-offset:2px}
-.hz-ring-svg{position:absolute;inset:-1px;width:48px;height:48px;transform:rotate(-90deg);pointer-events:none}
-.hz-ring{stroke-dasharray:100 100;stroke-dashoffset:100}
-.hz-ring.run{animation:hzRing var(--dur,7000ms) linear forwards}
-.hz-ring.done{stroke-dashoffset:0}
-.hz-ring.hold{animation-play-state:paused}
 
-.hz-pill{display:inline-flex;align-items:center;height:26px;padding:0 11px;border-radius:999px;background:rgba(19,20,24,.7);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
-.hz-pill .hz-mono{color:rgba(245,246,248,.86)}
 
 .hz-vessel-glass{position:absolute;inset:0;border-radius:12px 12px 0 0;border:1px solid rgba(255,255,255,.13);border-bottom:0;background:linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.02));box-shadow:inset 0 1px 0 rgba(255,255,255,.14);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
 .hz-vessel-hatch{position:absolute;top:1px;bottom:0;right:1px;border-radius:0 11px 0 0;background:rgba(255,255,255,.025)}
@@ -141,23 +124,14 @@ export const HZ_CSS = `
 .hz-ctl-row{position:absolute;display:flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box}
 .hz-ctl-grid{position:absolute;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;box-sizing:border-box;container:controls / inline-size}
 .hz-ctl-actions{grid-column:1/-1;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
-.hz-ctl-grid .hz-ctl,.hz-ctl-grid .hz-themes{width:100%;height:40px;padding:0 10px;border-radius:12px}
-.hz-ctl-grid .hz-themes{padding:3px}
-.hz-root .hz-ctl{height:38px;padding:0 13px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:12.5px;font-weight:500;letter-spacing:-.005em;white-space:nowrap;color:rgba(245,246,248,.9);background:rgba(19,20,24,.78);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -12px rgba(0,0,0,.7);transition:background-color 160ms ease,transform 160ms ease}
-.hz-root .hz-ctl:hover{background:rgba(38,40,48,.86)}
-.hz-root .hz-ctl:active{transform:scale(.97)}
-.hz-root .hz-ctl[aria-pressed="true"]{background:rgba(245,246,248,.92);color:#0B0C10;border-color:transparent}
-.hz-themes{display:flex;height:38px;padding:3px;gap:2px;border-radius:12px;background:rgba(19,20,24,.78);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -12px rgba(0,0,0,.7)}
-.hz-root .hz-themes button{flex:1;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 8px;border-radius:9px;font-size:11.5px;font-weight:500;color:rgba(245,246,248,.6);transition:background-color 160ms ease,color 160ms ease}
+.hz-ctl-grid .hz-themes{height:${TOUCH}px}
+.hz-themes{display:flex;height:36px;padding:3px;gap:2px;border-radius:12px;background:rgba(19,20,24,.78);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -12px rgba(0,0,0,.7)}
+.hz-root .hz-themes button{flex:1;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 8px;border-radius:9px;font-size:11.5px;font-weight:500;color:rgba(245,246,248,.6);transition:background-color 160ms ease,color 160ms ease}
 .hz-root .hz-themes button[aria-pressed="true"]{background:rgba(255,255,255,.14);color:#fff}
 .hz-swatch{width:11px;height:11px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
 @container hz (aspect-ratio < 1){
   .hz-ctl-grid{grid-template-columns:minmax(0,1fr) minmax(${THEME_PAIR_WIDTH}px,1fr) minmax(0,1fr)}
-  .hz-ctl-grid .hz-ctl,.hz-ctl-grid .hz-themes{height:${PORTRAIT_ROW}px}
-  .hz-ctl-grid .hz-themes{border:0}
-  @container controls (max-width: 270px){
-    .hz-ctl-grid>.hz-ctl span{display:none}
-  }
+  .hz-ctl-grid .hz-themes{padding:0;border:0}
 }
 
 .hz-sm{display:none}
@@ -167,15 +141,10 @@ export const HZ_CSS = `
 }
 @container hz (max-width: 420px){
   .hz-ctl-row{gap:6px;padding:0 12px}
-  .hz-root .hz-ctl{padding:0 10px;gap:6px;font-size:12px}
   .hz-root .hz-themes button{padding:0 7px}
 }
 @container controls (max-width: 280px){
-  .hz-root .hz-ctl{padding:0 4px;gap:4px}
   .hz-root .hz-themes button{padding:0 3px}
-}
-@container controls (max-width: 240px){
-  .hz-ctl-grid>.hz-ctl span{display:none}
 }
 @media (prefers-reduced-motion:reduce){
   .hz-light,.hz-horizon,.hz-card{transition-duration:1ms}
@@ -240,7 +209,7 @@ export function metrics(w: number, h: number): Omit<Vp, "hy"> {
   };
 }
 
-const CTL_H = 38;
+const CTL_H = 36;
 const TBTN = 48;
 
 function transportBottom(h: number) {
@@ -263,8 +232,7 @@ export function finaleLayout(v: Omit<Vp, "hy">) {
   const headH = portrait ? 30 : Math.max(clamp(14, w * 0.0125, 19), 28);
   const top = Math.round(headTop + headH + gap);
   const ctlGap = 10;
-  const rowH = portrait ? PORTRAIT_ROW : 40;
-  const bottom = Math.round(controlsBottom + ctlGap + (bar ? 44 : rowH * 2 + 8 + 4));
+  const bottom = Math.round(controlsBottom + ctlGap + (bar ? TOUCH : TOUCH * 2 + 8 + 4));
   const side = portrait ? 16 : m;
   const card = portrait ? GRAPHIC_INSET.port : GRAPHIC_INSET.land;
   const aspect = card.width / card.height;
@@ -321,6 +289,61 @@ export function Mask({
   return (
     <span className="hz-mask">
       <span className={`hz-up ${className ?? ""}`} style={d(ms)}>
+        {children}
+      </span>
+    </span>
+  );
+}
+
+/** The copy block at the top of a slide. A phone app sets `--hz-copy-top` to clear its status bar. */
+export function SlideCopy({
+  portrait,
+  ...props
+}: Omit<ComponentProps<"div">, "className"> & { readonly portrait: boolean }) {
+  return (
+    <div
+      {...props}
+      className={cn(
+        "absolute inset-x-(--hz-m)",
+        portrait
+          ? "top-[var(--hz-copy-top,clamp(64px,12cqh,130px))]"
+          : "top-[var(--hz-copy-top,clamp(74px,12.5cqh,138px))]",
+      )}
+    />
+  );
+}
+
+/** A solid label in the slide's own ink. */
+export function SlidePill({
+  portrait,
+  large = false,
+  delay,
+  fontSize,
+  children,
+}: {
+  readonly portrait: boolean;
+  readonly large?: boolean;
+  /** Fades in after this many milliseconds. */
+  readonly delay?: number;
+  readonly fontSize?: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-xl bg-(--hg-ink)",
+        large
+          ? portrait
+            ? "h-8 px-3"
+            : "h-10 px-4.5"
+          : portrait
+            ? "h-7 rounded-lg px-2.5"
+            : "h-9 px-3.75",
+        delay !== undefined && "hz-fade",
+      )}
+      style={delay === undefined ? undefined : d(delay)}
+    >
+      <span className="hz-mono text-(--hg-bg)!" style={{ fontSize }}>
         {children}
       </span>
     </span>
@@ -693,7 +716,7 @@ export function FinaleStage<T extends string>({
 
   const wide = bar ? undefined : "hz-lg";
   const gridEdge = portrait ? Math.min(edge, (w - MIN_GRID_WIDTH) / 2) : cx;
-  const labelWidth = (label: string) => measure(label, 12, 500, false, -0.005);
+  const labelWidth = (label: string) => measure(label, 13, 500, false, 0);
   const rowRoom = w - 2 * gridEdge;
   const saveLabel = shareImage ? copy.share : copy.savePng;
   const saveShortLabel = shareImage ? copy.share : copy.saveShort;
@@ -701,18 +724,17 @@ export function FinaleStage<T extends string>({
     const labels = onClose
       ? [first, copy.copyShort, saveShortLabel]
       : [copy.copyShort, saveShortLabel];
-    const widths = labels.map((label) => 43 + labelWidth(label));
+    const widths = labels.map((label) => 42 + labelWidth(label));
     return onBack && onReplay
       ? Math.max(...widths) * widths.length + 8 * (widths.length - 1) <= rowRoom
       : widths.reduce((sum, width) => sum + width + 6, 60) <= rowRoom;
   };
+  const size = bar ? "lg" : "touch";
   const compact = bar || fits("Close") ? 0 : 2;
   const closeBtn = onClose ? (
-    <button type="button" className="hz-ctl" onClick={onClose}>
-      <span>
-        <T>Close</T>
-      </span>
-    </button>
+    <Button variant="secondary" size={size} onClick={onClose}>
+      <T>Close</T>
+    </Button>
   ) : null;
   const finishBtn = (
     <div className="hz-themes" role="group" aria-label={finishLabel}>
@@ -731,13 +753,13 @@ export function FinaleStage<T extends string>({
     </div>
   );
   const copyBtn = (
-    <button
-      type="button"
-      className="hz-ctl"
+    <Button
+      variant="secondary"
+      size={size}
       aria-label={copy.copyImage}
       onClick={() => void copyCard()}
     >
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <rect x="8" y="8" width="12" height="12" rx="2.5" stroke="currentColor" strokeWidth="2" />
         <path
           d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"
@@ -759,11 +781,11 @@ export function FinaleStage<T extends string>({
           <span className="hz-lg">{copy.copyImage}</span>
         </span>
       )}
-    </button>
+    </Button>
   );
   const saveBtn = (
-    <button type="button" className="hz-ctl" aria-label={saveLabel} onClick={() => void save()}>
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <Button variant="secondary" size={size} aria-label={saveLabel} onClick={() => void save()}>
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path
           d={
             shareImage
@@ -790,7 +812,7 @@ export function FinaleStage<T extends string>({
           <span className="hz-lg">{saveLabel}</span>
         </span>
       )}
-    </button>
+    </Button>
   );
 
   return (
@@ -838,8 +860,8 @@ export function FinaleStage<T extends string>({
             {copyBtn}
             {saveBtn}
           </div>
-          <button type="button" className="hz-ctl" aria-label={copy.previous} onClick={onBack}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <Button variant="secondary" size={size} aria-label={copy.previous} onClick={onBack}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path
                 d="m14.5 5-7 7 7 7"
                 stroke="currentColor"
@@ -848,14 +870,14 @@ export function FinaleStage<T extends string>({
                 strokeLinejoin="round"
               />
             </svg>
-            <span>
+            <span className="@max-[270px]/controls:hidden">
               <T>Back</T>
             </span>
-          </button>
+          </Button>
           {finishBtn}
-          <button type="button" className="hz-ctl" aria-label={copy.replay} onClick={onReplay}>
-            <span>{copy.replay}</span>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <Button variant="secondary" size={size} aria-label={copy.replay} onClick={onReplay}>
+            <span className="@max-[270px]/controls:hidden">{copy.replay}</span>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path
                 d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 4.5v4.6h-4.6"
                 stroke="currentColor"
@@ -864,7 +886,7 @@ export function FinaleStage<T extends string>({
                 strokeLinejoin="round"
               />
             </svg>
-          </button>
+          </Button>
         </div>
       ) : (
         <div

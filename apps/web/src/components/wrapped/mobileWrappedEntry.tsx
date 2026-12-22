@@ -80,7 +80,7 @@ async function mount() {
   style.textContent = `
     *, *::before, *::after { box-sizing: border-box; }
     .hz-head { top: calc(${insets.top}px + 10px) !important; }
-    .hz-copy { top: calc(${insets.top}px + 54px) !important; }
+    :root { --hz-copy-top: calc(${insets.top}px + 54px); }
     .hz-transport { bottom: calc(${insets.bottom}px + 14px) !important; }
   `;
   document.head.appendChild(style);

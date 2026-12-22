@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -6,7 +7,9 @@ import {
   usagePromptKey,
 } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentId, UsageProviderKind } from "@t3tools/contracts";
+import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import {
+  connectableWrappedEnvironments,
   deduplicateWrappedEnvironments,
   wrappedUsageIntro,
   type WrappedPlayback,
@@ -23,10 +26,16 @@ import {
 } from "@t3tools/shared/wrappedStoryModel";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
+import {
+  cloudAccountAtom,
+  connectRelayEnvironment,
+  relayEnvironmentDiscovery,
+} from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -40,6 +49,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
 import { WrappedShareCard } from "./WrappedShareCard.tsx";
 
 const WRAPPED_YEAR = 2026;
@@ -1064,6 +1074,37 @@ function WrappedLoadedRunner({ live }: { readonly live: ReturnType<typeof useWra
   );
 }
 
+/** The account's other T3 Connect machines, and adding them without leaving Wrapped. */
+function useConnectableMachines(live: ReturnType<typeof useWrapped>) {
+  const m = useMessages();
+  const signedIn = useAtomValue(cloudAccountAtom) !== null;
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+  const [connectingIds, setConnectingIds] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
+
+  useEffect(() => {
+    if (!signedIn) return;
+    if (appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom).refreshing) return;
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined);
+  }, [signedIn]);
+
+  const connect = async ({ environmentId, label }: RelayClientEnvironmentRecord) => {
+    setConnectingIds((ids) => new Set([...ids, environmentId]));
+    try {
+      await connectRelayEnvironment(environmentId, label);
+    } catch (error) {
+      alert(m(msg("Could not connect")), error instanceof Error ? error.message : String(error));
+    }
+    setConnectingIds((ids) => new Set([...ids].filter((id) => id !== environmentId)));
+  };
+  return {
+    machines: signedIn
+      ? connectableWrappedEnvironments(live.environments, discovery.environments.values())
+      : [],
+    connectingIds,
+    connect: (machine: RelayClientEnvironmentRecord) => void connect(machine),
+  };
+}
+
 export function WrappedScreen() {
   const theme = useTheme();
   const shell = wrappedBookendPalette(theme.appearance);
@@ -1072,6 +1113,7 @@ export function WrappedScreen() {
   const bottomInset = useBottomInset();
   const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
   const machines = deduplicateWrappedEnvironments(live.environments);
+  const connectable = useConnectableMachines(live);
   const [started, setStarted] = useState(false);
 
   const connected = machines.filter((machine) => machine.isConnected);
@@ -1124,6 +1166,41 @@ export function WrappedScreen() {
                   </Text>
                 </View>
               ))}
+              {connectable.machines.map((machine) => {
+                const connecting = connectable.connectingIds.has(machine.environmentId);
+                return (
+                  <Pressable
+                    key={machine.environmentId}
+                    disabled={connecting}
+                    onPress={() => connectable.connect(machine)}
+                    layout={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
+                  >
+                    <View
+                      layout={{ width: 8, height: 8 }}
+                      style={{ background: shell.dotOffline, cornerRadius: 4 }}
+                    />
+                    <Text
+                      fontSize={15}
+                      color={shell.muted}
+                      numberOfLines={1}
+                      layout={{ flexShrink: 1 }}
+                    >
+                      {machine.label}
+                    </Text>
+                    <Text fontSize={15} fontWeight="semibold" color={shell.accent}>
+                      {connecting ? m(msg("Connecting…")) : m(msg("Connect"))}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+              <Pressable
+                onPress={() => openAppLink({ kind: "settings", screen: { name: "Environments" } })}
+                layout={{ justifyContent: "center", minHeight: 44 }}
+              >
+                <Text fontSize={15} fontWeight="semibold" color={shell.accent}>
+                  {m(msg("Connect devices"))}
+                </Text>
+              </Pressable>
             </View>
           </View>
 
@@ -1143,12 +1220,21 @@ export function WrappedScreen() {
                 }}
               />
             ) : null}
-            <Button
-              label={m(msg("Get my year"))}
-              tone="primary"
-              disabled={connected.length === 0}
-              onPress={() => setStarted(true)}
-            />
+            {machines.length === 0 && connectable.machines.length > 0 ? (
+              <Button
+                label={m(msg("Connect all"))}
+                tone="primary"
+                disabled={connectable.connectingIds.size > 0}
+                onPress={() => connectable.machines.forEach(connectable.connect)}
+              />
+            ) : (
+              <Button
+                label={m(msg("Get my year"))}
+                tone="primary"
+                disabled={connected.length === 0}
+                onPress={() => setStarted(true)}
+              />
+            )}
           </View>
         </View>
       )}

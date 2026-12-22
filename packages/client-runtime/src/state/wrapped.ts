@@ -6,6 +6,7 @@ import {
   type WrappedSummary,
   type WrappedSummaryInput,
 } from "@t3tools/contracts";
+import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import {
   mergeWrappedSummaries,
   type EnvironmentWrapped,
@@ -31,6 +32,9 @@ export interface EnvironmentWrappedStatus {
   readonly summary: WrappedSummary | null;
 }
 
+const byShortLabel = (a: { readonly label: string }, b: { readonly label: string }) =>
+  a.label.trim().length - b.label.trim().length || a.label.localeCompare(b.label);
+
 /** Deduplicate environments by normalized label, preferring ready > connected > offline. */
 export function deduplicateWrappedEnvironments<
   T extends Pick<EnvironmentWrappedStatus, "label" | "isConnected" | "summary">,
@@ -44,9 +48,24 @@ export function deduplicateWrappedEnvironments<
       byLabel.set(key, env);
     }
   }
-  return Array.from(byLabel.values()).sort(
-    (a, b) => a.label.trim().length - b.label.trim().length || a.label.localeCompare(b.label),
-  );
+  return Array.from(byLabel.values()).sort(byShortLabel);
+}
+
+/** The account's T3 Connect machines this device can still add: one per name, none already listed. */
+export function connectableWrappedEnvironments(
+  saved: readonly Pick<EnvironmentWrappedStatus, "environmentId" | "label">[],
+  discovered: Iterable<{ readonly environment: RelayClientEnvironmentRecord }>,
+): readonly RelayClientEnvironmentRecord[] {
+  const savedIds = new Set(saved.map((env) => env.environmentId));
+  const labels = new Set(saved.map((env) => env.label.trim().toLowerCase()));
+  const connectable: RelayClientEnvironmentRecord[] = [];
+  for (const { environment } of discovered) {
+    const label = environment.label.trim().toLowerCase();
+    if (savedIds.has(environment.environmentId) || labels.has(label)) continue;
+    labels.add(label);
+    connectable.push(environment);
+  }
+  return connectable.sort(byShortLabel);
 }
 
 export const wrappedUsageIntro = msg(
@@ -61,6 +80,7 @@ function escapeInlineScript(value: string): string {
 export function wrappedWebDocument(input: {
   readonly bundle: {
     readonly js: string;
+    readonly css: string;
     readonly translations: Readonly<Record<string, string>>;
   };
   readonly model: WrappedStoryModel;
@@ -88,6 +108,7 @@ export function wrappedWebDocument(input: {
   <style>
     html,body,#root{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${input.background};-webkit-user-select:none;user-select:none}
   </style>
+  <style>${input.bundle.css}</style>
 </head>
 <body>
   <div id="root"></div>

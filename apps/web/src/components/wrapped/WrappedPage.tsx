@@ -6,6 +6,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import {
+  connectableWrappedEnvironments,
   deduplicateWrappedEnvironments,
   wrappedUsageIntro,
   type WrappedPlayback,
@@ -182,31 +183,6 @@ function GraphicWrappedShell({
   );
 }
 
-function deduplicateDevices(
-  environments: readonly EnvironmentWrappedStatus[],
-  discoveredRelayEnvironments: readonly RelayClientEnvironmentRecord[],
-): {
-  readonly environments: readonly EnvironmentWrappedStatus[];
-  readonly discovered: readonly RelayClientEnvironmentRecord[];
-} {
-  const uniqueEnvironments = deduplicateWrappedEnvironments(environments);
-  const seenLabels = new Set(uniqueEnvironments.map((env) => env.label.trim().toLowerCase()));
-  const discovered: RelayClientEnvironmentRecord[] = [];
-  for (const env of discoveredRelayEnvironments) {
-    const key = env.label.trim().toLowerCase();
-    if (seenLabels.has(key)) continue;
-    seenLabels.add(key);
-    discovered.push(env);
-  }
-  discovered.sort(
-    (a, b) => a.label.trim().length - b.label.trim().length || a.label.localeCompare(b.label),
-  );
-  return {
-    environments: uniqueEnvironments,
-    discovered,
-  };
-}
-
 /* The three states differ only in opacity, so a screen reader gets the state in words. */
 function DeviceName({
   env,
@@ -306,10 +282,7 @@ function WrappedLaunchScreen({
   readonly onClose: () => void;
 }) {
   const isLight = appearance === "light";
-  const { environments: uniqueEnvironments, discovered: uniqueDiscovered } = deduplicateDevices(
-    environments,
-    discoveredRelayEnvironments,
-  );
+  const uniqueEnvironments = deduplicateWrappedEnvironments(environments);
   const totalCount = uniqueEnvironments.length;
   const connectedCount = uniqueEnvironments.filter((env) => env.isConnected).length;
   const offlineCount = Math.max(0, totalCount - connectedCount);
@@ -375,7 +348,7 @@ function WrappedLaunchScreen({
         </div>
 
         {/* Desktop device list anchored cleanly above the horizon on the right */}
-        {uniqueEnvironments.length > 0 || uniqueDiscovered.length > 0 ? (
+        {uniqueEnvironments.length > 0 || discoveredRelayEnvironments.length > 0 ? (
           <div className="hidden max-w-md flex-col items-end gap-2 pb-4 sm:flex">
             {uniqueEnvironments.map((env) => (
               <DeviceName
@@ -385,7 +358,7 @@ function WrappedLaunchScreen({
                 className="text-[clamp(14px,1.2vw,18px)]"
               />
             ))}
-            {uniqueDiscovered.map((env) => (
+            {discoveredRelayEnvironments.map((env) => (
               <DiscoveredRelayDevice
                 key={env.environmentId}
                 env={env}
@@ -431,7 +404,7 @@ function WrappedLaunchScreen({
         </div>
 
         {/* Mobile device list */}
-        {uniqueEnvironments.length > 0 || uniqueDiscovered.length > 0 ? (
+        {uniqueEnvironments.length > 0 || discoveredRelayEnvironments.length > 0 ? (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 sm:hidden">
             {uniqueEnvironments.map((env) => (
               <DeviceName
@@ -441,7 +414,7 @@ function WrappedLaunchScreen({
                 className="text-sm"
               />
             ))}
-            {uniqueDiscovered.map((env) => (
+            {discoveredRelayEnvironments.map((env) => (
               <DiscoveredRelayDevice
                 key={env.environmentId}
                 env={env}
@@ -572,10 +545,10 @@ export function WrappedPage() {
     return () => window.clearTimeout(timer);
   }, [exitingTo]);
 
-  const savedEnvironmentIds = new Set(live.environments.map((env) => env.environmentId));
-  const discoveredRelayEnvironments = Array.from(relayDiscovery.environments.values())
-    .map((item) => item.environment)
-    .filter((env) => !savedEnvironmentIds.has(env.environmentId));
+  const discoveredRelayEnvironments = connectableWrappedEnvironments(
+    live.environments,
+    relayDiscovery.environments.values(),
+  );
 
   const handleConnectRelay = (env: RelayClientEnvironmentRecord) => {
     setConnectingRelayIds((prev) => new Set([...prev, env.environmentId]));

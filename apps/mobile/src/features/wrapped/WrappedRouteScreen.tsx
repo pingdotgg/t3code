@@ -1,15 +1,20 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import {
+  connectableWrappedEnvironments,
   deduplicateWrappedEnvironments,
   wrappedUsageIntro,
   wrappedWebDocument,
   type WrappedPlayback,
 } from "@t3tools/client-runtime/state/wrapped";
+import type { EnvironmentId } from "@t3tools/contracts";
+import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import { buildWrappedStoryModel, type WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Pressable, StatusBar, useWindowDimensions, View } from "react-native";
 import Animated, { Easing, FadeIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -20,6 +25,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useControlTheme } from "../../components/ui/useControlTheme";
+import { useConnectionController } from "../connection/useConnectionController";
 import { UsageAccessCard } from "../usage/UsageAccessCard";
 import { environmentCatalog } from "../../connection/catalog";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -430,6 +436,33 @@ function WrappedWebViewStage({
   );
 }
 
+/** The account's other T3 Connect machines, and adding them without leaving Wrapped. */
+function useConnectableMachines(live: ReturnType<typeof useWrapped>) {
+  const { relayEnvironments, relayDiscovery, connectRelayEnvironment, refreshRelayEnvironments } =
+    useConnectionController();
+  const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
+  const [connectingIds, setConnectingIds] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
+
+  const refreshOnOpen = useEffectEvent(() => {
+    if (!relayDiscovery.isRefreshing) void refreshRelayEnvironments();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- look for the account's machines once Wrapped opens signed in
+  useEffect(() => {
+    if (signedIn) refreshOnOpen();
+  }, [signedIn]);
+
+  const connect = async (machine: RelayClientEnvironmentRecord) => {
+    setConnectingIds((ids) => new Set([...ids, machine.environmentId]));
+    await connectRelayEnvironment(machine);
+    setConnectingIds((ids) => new Set([...ids].filter((id) => id !== machine.environmentId)));
+  };
+  return {
+    machines: signedIn ? connectableWrappedEnvironments(live.environments, relayEnvironments) : [],
+    connectingIds,
+    connect: (machine: RelayClientEnvironmentRecord) => void connect(machine),
+  };
+}
+
 export function WrappedRouteScreen() {
   const gt = useGT();
   const { colorScheme } = useControlTheme();
@@ -440,6 +473,7 @@ export function WrappedRouteScreen() {
   const { width } = useWindowDimensions();
   const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
   const machines = deduplicateWrappedEnvironments(live.environments);
+  const connectable = useConnectableMachines(live);
   const retryNow = useAtomCommand(environmentCatalog.retryNow, "environment retry");
   const [started, setStarted] = useState(false);
   const [statusBarDark, setStatusBarDark] = useState(appearance === "dark");
@@ -500,6 +534,42 @@ export function WrappedRouteScreen() {
               {machine.label}
             </Text>
           ))}
+          {connectable.machines.map((machine) => {
+            const connecting = connectable.connectingIds.has(machine.environmentId);
+            return (
+              <Pressable
+                key={machine.environmentId}
+                accessibilityRole="button"
+                accessibilityLabel={gt`Connect ${{ machine: machine.label }}`}
+                accessibilityState={{ busy: connecting, disabled: connecting }}
+                disabled={connecting}
+                hitSlop={{ left: 24, right: 24 }}
+                className="min-h-11 flex-row items-center gap-2 active:opacity-65"
+                onPress={() => connectable.connect(machine)}
+              >
+                <Text
+                  numberOfLines={1}
+                  className="flex-shrink"
+                  style={{ color: shell.muted, fontSize: 14, fontWeight: "500" }}
+                >
+                  {machine.label}
+                </Text>
+                <Text style={{ color: shell.accent, fontSize: 14, fontWeight: "600" }}>
+                  {connecting ? <T>Connecting…</T> : <T>Connect</T>}
+                </Text>
+              </Pressable>
+            );
+          })}
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={{ left: 24, right: 24 }}
+            className="min-h-11 justify-center active:opacity-65"
+            onPress={() => navigation.navigate("SettingsEnvironments")}
+          >
+            <Text style={{ color: shell.accent, fontSize: 14, fontWeight: "600" }}>
+              <T>Connect devices</T>
+            </Text>
+          </Pressable>
         </View>
       </Animated.View>
 
@@ -529,12 +599,21 @@ export function WrappedRouteScreen() {
         </View>
 
         <View style={{ marginLeft: "auto" }}>
-          <Button
-            label={gt`Get my year`}
-            tone="primary"
-            disabled={connected.length === 0}
-            onPress={() => setStarted(true)}
-          />
+          {machines.length === 0 && connectable.machines.length > 0 ? (
+            <Button
+              label={gt`Connect all`}
+              tone="primary"
+              disabled={connectable.connectingIds.size > 0}
+              onPress={() => connectable.machines.forEach(connectable.connect)}
+            />
+          ) : (
+            <Button
+              label={gt`Get my year`}
+              tone="primary"
+              disabled={connected.length === 0}
+              onPress={() => setStarted(true)}
+            />
+          )}
         </View>
       </View>
     </View>

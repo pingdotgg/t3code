@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 
+import { Button } from "../ui/button";
 import type { GraphicFrame } from "./graphicCard";
 import {
   GRAPHIC_INSET,
@@ -46,6 +47,8 @@ import {
   HZ_CSS,
   Mask,
   SPECTROGRAM_ROWS,
+  SlideCopy,
+  SlidePill,
   T3_VIEWBOX,
   WrappedHead,
   buildModelSegments,
@@ -240,6 +243,12 @@ const slideVars = (s: Slide, vp: Vp): CSSProperties =>
     "--hg-dim": s.dim,
     "--hg-accent": s.accent,
     "--hg-chrome": s.dark ? "#F5F6F8" : "#111318",
+    /* The theme tokens the shared Button reads, so its controls take each slide's colours. */
+    "--background": "var(--hg-bg)",
+    "--secondary": "color-mix(in srgb,var(--hg-bg) 84%,var(--hg-chrome))",
+    "--contrast-secondary-foreground": "var(--hg-chrome)",
+    "--contrast-ring": "var(--hg-chrome)",
+    "--control-radius": "10px",
   });
 
 const CURTAIN = "480ms cubic-bezier(0.22,1,0.36,1)";
@@ -260,23 +269,9 @@ const HG_CSS = `
 @keyframes hgT3In{to{opacity:1;transform:translate3d(0,0,0)}}
 
 .hg-rule{position:absolute;left:0;width:100%;background:var(--hg-ink)}
-.hg-pill{display:inline-flex;align-items:center;height:36px;padding:0 15px;border-radius:10px;background:var(--hg-ink)}
-@container hz (aspect-ratio < 1){.hg-pill{height:28px;padding:0 10px;border-radius:8px}}
-.hg-root .hg-pill .hz-mono{color:var(--hg-bg)}
 
 .hg-chrome{position:absolute;inset:0;z-index:20;pointer-events:none;color:var(--hg-chrome)}
 .hg-root .hg-chrome .hz-transport{pointer-events:auto}
-.hg-root .hg-chrome .hz-tbtn{color:var(--hg-chrome);background:color-mix(in srgb,var(--hg-bg) 86%,var(--hg-chrome));border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
-.hg-root .hg-chrome .hz-tbtn:hover{background:color-mix(in srgb,var(--hg-bg) 76%,var(--hg-chrome))}
-.hg-root .hg-chrome .hz-tbtn:focus-visible{outline:2px solid var(--hg-chrome);outline-offset:2px}
-.hg-root .hg-chrome .hz-ring-svg{inset:0}
-.hg-root .hg-chrome .hz-ver{background:color-mix(in srgb,var(--hg-bg) 84%,var(--hg-chrome));border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
-.hg-root .hg-chrome .hz-ver button{color:var(--hg-dim);font-weight:600}
-.hg-root .hg-chrome .hz-ver button:hover{color:var(--hg-chrome)}
-.hg-root .hg-chrome .hz-ver button[aria-pressed="true"]{background:var(--hg-chrome);color:var(--hg-bg)}
-.hg-root .hg-chrome .hz-close{color:var(--hg-chrome);background:color-mix(in srgb,var(--hg-bg) 84%,var(--hg-chrome));border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
-.hg-root .hg-chrome .hz-close:hover{background:color-mix(in srgb,var(--hg-bg) 72%,var(--hg-chrome))}
-.hg-root .hg-chrome .hz-ver button:focus-visible,.hg-root .hg-chrome .hz-close:focus-visible{outline-color:var(--hg-chrome)}
 
 .hg-vessel{position:absolute;inset:0;border-radius:12px 12px 0 0;overflow:hidden}
 .hg-vessel-wall{position:absolute;inset:0;border-radius:12px 12px 0 0;border:2px solid ${CREAM};border-bottom:0}
@@ -289,11 +284,8 @@ const HG_CSS = `
 
 .hg-root .hz-card{box-shadow:0 0 0 1px rgba(255,255,255,.1)}
 .hg-root .hz-canvas[data-tone="light"] .hz-card{box-shadow:0 0 0 1px rgba(14,16,21,.1),0 18px 40px -24px rgba(14,16,21,.22)}
-.hg-root .hz-ctl,.hg-root .hz-themes{background:color-mix(in srgb,var(--hg-bg) 84%,var(--hg-chrome));border:0;border-radius:10px;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
-.hg-root .hz-ctl{font-weight:600;color:var(--hg-chrome)}
-.hg-root .hz-ctl:hover{background:color-mix(in srgb,var(--hg-bg) 72%,var(--hg-chrome))}
-.hg-root .hz-ctl[aria-pressed="true"]{background:var(--hg-chrome);color:var(--hg-bg)}
-.hg-root .hz-ctl:focus-visible,.hg-root .hz-themes button:focus-visible{outline:2px solid var(--hg-chrome);outline-offset:2px}
+.hg-root .hz-themes{background:color-mix(in srgb,var(--hg-bg) 84%,var(--hg-chrome));border:0;border-radius:10px;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.hg-root .hz-themes button:focus-visible{outline:2px solid var(--hg-chrome);outline-offset:2px}
 .hg-root .hz-themes button{border-radius:7px;font-weight:600;color:var(--hg-dim)}
 .hg-root .hz-themes button:hover{color:var(--hg-chrome)}
 .hg-root .hz-themes button[aria-pressed="true"]{background:var(--hg-chrome);color:var(--hg-bg)}
@@ -591,8 +583,8 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
 
   return (
     <>
-      <div
-        className="hz-copy"
+      <SlideCopy
+        portrait={portrait}
         style={
           portrait
             ? undefined
@@ -672,7 +664,7 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
             </Mask>
           </div>
         ) : null}
-      </div>
+      </SlideCopy>
 
       <div
         className="hz-abs"
@@ -885,7 +877,7 @@ function ValueBeat({ model, vp, hideMoney, copy }: BeatProps) {
 
   return (
     <>
-      <div className="hz-copy">
+      <SlideCopy portrait={portrait}>
         <div
           className="hz-hero"
           style={{
@@ -978,7 +970,7 @@ function ValueBeat({ model, vp, hideMoney, copy }: BeatProps) {
             </T>
           )}
         </p>
-      </div>
+      </SlideCopy>
 
       <div
         className="hz-abs"
@@ -1270,8 +1262,8 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
 
   return (
     <>
-      <div
-        className="hz-copy"
+      <SlideCopy
+        portrait={portrait}
         style={{ bottom: h - hy, display: "grid", gridTemplateRows: "auto auto minmax(0, 1fr)" }}
       >
         <div
@@ -1382,7 +1374,7 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
             </g>
           </svg>
         </div>
-      </div>
+      </SlideCopy>
 
       {!portrait && (showFanOutTop || showWorktreesTop) ? (
         <div
@@ -1594,7 +1586,7 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
 
   return (
     <>
-      <div className="hz-copy">
+      <SlideCopy portrait={portrait}>
         <div
           className="hz-hero"
           style={{
@@ -1645,7 +1637,7 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
             copy.workedAutonomously
           )}
         </p>
-      </div>
+      </SlideCopy>
 
       {model.activeAgentSeconds >= 3600 ? (
         <div
@@ -1927,8 +1919,8 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
 
   return (
     <>
-      <div
-        className="hz-copy"
+      <SlideCopy
+        portrait={portrait}
         style={
           portrait
             ? undefined
@@ -2009,7 +2001,7 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
             <T>Median prompt time</T>
           </span>
         </div>
-      </div>
+      </SlideCopy>
 
       <div
         className="hz-abs hz-growy"
@@ -2097,9 +2089,7 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
           ...d(1080),
         }}
       >
-        <span className="hg-pill">
-          <span className="hz-mono">{copy.peakAt(HOUR_LABEL(peakHour, copy.locale))}</span>
-        </span>
+        <SlidePill portrait={portrait}>{copy.peakAt(HOUR_LABEL(peakHour, copy.locale))}</SlidePill>
       </div>
 
       {scrub !== null ? (
@@ -2126,11 +2116,9 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
               pointerEvents: "none",
             }}
           >
-            <span className="hg-pill">
-              <span className="hz-mono">
-                {HOUR_LABEL(scrub, copy.locale)} · {copy.prompts(hourly[scrub] ?? 0)}
-              </span>
-            </span>
+            <SlidePill portrait={portrait}>
+              {HOUR_LABEL(scrub, copy.locale)} · {copy.prompts(hourly[scrub] ?? 0)}
+            </SlidePill>
           </div>
         </>
       ) : null}
@@ -2442,8 +2430,8 @@ function ModelTimeline({ model, vp, onHold, copy }: BeatProps) {
 
   return (
     <>
-      <div
-        className="hz-copy"
+      <SlideCopy
+        portrait={portrait}
         style={
           portrait
             ? undefined
@@ -2581,7 +2569,7 @@ function ModelTimeline({ model, vp, onHold, copy }: BeatProps) {
             <Count to={topModel.pct} ms={260} dur={900} />%
           </Mask>
         </div>
-      </div>
+      </SlideCopy>
 
       <div
         className="hz-abs hz-growy"
@@ -2773,11 +2761,9 @@ function ModelTimeline({ model, vp, onHold, copy }: BeatProps) {
             pointerEvents: "none",
           }}
         >
-          <span className="hg-pill hz-fade" style={d(820)}>
-            <span className="hz-mono" style={{ whiteSpace: "nowrap" }}>
-              {restingPillText}
-            </span>
-          </span>
+          <SlidePill portrait={portrait} delay={820}>
+            {restingPillText}
+          </SlidePill>
         </div>
       ) : null}
 
@@ -2958,7 +2944,7 @@ function ModelsBeat(props: BeatProps) {
 
   return (
     <>
-      <div className="hz-copy">
+      <SlideCopy portrait={portrait}>
         {topModel ? (
           <>
             <div
@@ -3019,7 +3005,7 @@ function ModelsBeat(props: BeatProps) {
             </p>
           </>
         ) : null}
-      </div>
+      </SlideCopy>
 
       {conduit ? (
         <>
@@ -3273,7 +3259,10 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
 
   return (
     <>
-      <div className="hz-copy" style={portrait ? undefined : { maxWidth: Math.round(iw * 0.52) }}>
+      <SlideCopy
+        portrait={portrait}
+        style={portrait ? undefined : { maxWidth: Math.round(iw * 0.52) }}
+      >
         <div
           className="hz-hero"
           style={{
@@ -3400,7 +3389,7 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
             </T>
           )}
         </p>
-      </div>
+      </SlideCopy>
 
       <div
         className="hz-abs hz-growy"
@@ -3446,23 +3435,13 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
             ...d(1200),
           }}
         >
-          <span
-            className="hg-pill"
-            style={
-              portrait
-                ? { height: 32, padding: "0 12px" }
-                : { height: 40, padding: "0 18px", borderRadius: 12 }
-            }
+          <SlidePill
+            portrait={portrait}
+            large
+            fontSize={portrait ? "clamp(10.5px, 2.7cqw, 13px)" : "clamp(13px, 1.15cqw, 17px)"}
           >
-            <span
-              className="hz-mono"
-              style={{
-                fontSize: portrait ? "clamp(10.5px, 2.7cqw, 13px)" : "clamp(13px, 1.15cqw, 17px)",
-              }}
-            >
-              {peakMonthPill}
-            </span>
-          </span>
+            {peakMonthPill}
+          </SlidePill>
         </div>
       ) : null}
 
@@ -3619,17 +3598,20 @@ function Chrome({
       {index > 0 ? <WrappedHead year={year} live={live} /> : null}
 
       {hideTransport ? null : (
-        <div className="hz-transport" data-testid={live ? "hz-transport" : undefined}>
-          <button
-            type="button"
-            className="hz-tbtn"
-            style={isLast ? { minWidth: 118 } : undefined}
+        <div
+          className="hz-transport [--control-radius:999px]"
+          data-testid={live ? "hz-transport" : undefined}
+        >
+          <Button
+            variant="secondary"
+            size="touch"
+            className={isLast ? "min-w-29.5" : undefined}
             aria-label={copy.previous}
             tabIndex={tab}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => (isFirst ? onClose?.() : onStep?.(-1))}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path
                 d="m14.5 5-7 7 7 7"
                 stroke="currentColor"
@@ -3641,66 +3623,56 @@ function Chrome({
             <span>
               <T>Back</T>
             </span>
-          </button>
+          </Button>
 
           {!isLast ? (
-            <button
-              type="button"
-              className="hz-tbtn"
+            <Button
+              variant="secondary"
+              size="touch"
               aria-label={paused ? copy.play : copy.pause}
               aria-pressed={paused}
               tabIndex={tab}
               onMouseDown={(e) => e.preventDefault()}
               onClick={onToggle}
             >
-              <span
-                key={`${index}-${run}`}
-                data-testid={live ? "hz-ring" : undefined}
-                className={`hz-pill-prog${live ? " run" : ""}${paused || hold ? " hold" : ""}`}
-                style={{
-                  background: slide.accent,
-                  ...cssVars({ "--dur": `${slide.dur}ms` }),
-                }}
-                onAnimationEnd={live ? onAutoAdvance : undefined}
-              />
+              <span className="absolute inset-0 overflow-hidden rounded-[inherit]">
+                <span
+                  key={`${index}-${run}`}
+                  data-testid={live ? "hz-ring" : undefined}
+                  className={`hz-pill-prog${live ? " run" : ""}${paused || hold ? " hold" : ""}`}
+                  style={{
+                    background: slide.accent,
+                    ...cssVars({ "--dur": `${slide.dur}ms` }),
+                  }}
+                  onAnimationEnd={live ? onAutoAdvance : undefined}
+                />
+              </span>
               {paused ? (
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                  aria-hidden="true"
-                >
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <path d="M8 5.2v13.6a.9.9 0 0 0 1.36.78l11.1-6.8a.9.9 0 0 0 0-1.56L9.36 4.42A.9.9 0 0 0 8 5.2Z" />
                 </svg>
               ) : (
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                  aria-hidden="true"
-                >
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <rect x="6.5" y="5" width="3.8" height="14" rx="1.1" />
                   <rect x="13.7" y="5" width="3.8" height="14" rx="1.1" />
                 </svg>
               )}
               <span>{paused ? copy.play : copy.pause}</span>
-            </button>
+            </Button>
           ) : null}
 
           {isLast ? (
-            <button
-              type="button"
-              className="hz-tbtn"
-              style={{ minWidth: 118 }}
+            <Button
+              variant="secondary"
+              size="touch"
+              className="min-w-29.5"
               aria-label={copy.replay}
               tabIndex={tab}
               onMouseDown={(e) => e.preventDefault()}
               onClick={onToggle}
             >
               <span>{copy.replay}</span>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path
                   d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 4.5v4.6h-4.6"
                   stroke="currentColor"
@@ -3709,18 +3681,18 @@ function Chrome({
                   strokeLinejoin="round"
                 />
               </svg>
-            </button>
+            </Button>
           ) : (
-            <button
-              type="button"
-              className="hz-tbtn"
+            <Button
+              variant="secondary"
+              size="touch"
               aria-label={copy.next}
               tabIndex={tab}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onStep?.(1)}
             >
               <span>{copy.next}</span>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path
                   d="m9.5 5 7 7-7 7"
                   stroke="currentColor"
@@ -3729,7 +3701,7 @@ function Chrome({
                   strokeLinejoin="round"
                 />
               </svg>
-            </button>
+            </Button>
           )}
         </div>
       )}

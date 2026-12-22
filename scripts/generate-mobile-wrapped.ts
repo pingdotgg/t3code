@@ -8,7 +8,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
+import { compile } from "tailwindcss";
 
 import gtConfig from "../apps/web/gt.config.json" with { type: "json" };
 
@@ -55,6 +56,59 @@ const storyCatalogKeys = Effect.fn("storyCatalogKeys")(function* (webDir: string
   );
 });
 
+/* The web app's order of layers and its names for the theme tokens the story's controls read. The
+   story sets those tokens itself, from the colours of the slide it is on. */
+const STYLES = `
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
+@custom-variant dark (&:is(.dark, .dark *));
+@theme inline {
+  --color-background: var(--background);
+  --color-ring: var(--contrast-ring);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--contrast-secondary-foreground);
+}
+`;
+
+/** The Tailwind classes the bundle names. The page has no other stylesheet to take them from. */
+const compileStyles = Effect.fn("compileStyles")(function* (js: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const context = yield* Effect.context<never>();
+  const root = path.dirname(
+    yield* path.fromFileUrl(new URL(import.meta.resolve("tailwindcss/package.json"))),
+  );
+  const css = yield* Effect.tryPromise({
+    try: async () => {
+      const { build: buildCss } = await compile(STYLES, {
+        loadStylesheet: async (id, base) => {
+          const file = path.join(root, id.replace(/^tailwindcss\//u, ""));
+          return {
+            path: file,
+            base,
+            content: await Effect.runPromiseWith(context)(fs.readFileString(file)),
+          };
+        },
+      });
+      /* Class names hold single quotes, so esbuild always writes them in the other two kinds. */
+      return buildCss(js.split(/[\s"`]+/u));
+    },
+    catch: (cause) =>
+      new MobileWrappedBuildError({
+        message: "Failed to compile the story's Tailwind classes",
+        cause,
+      }),
+  });
+  const minified = yield* Effect.tryPromise({
+    try: () => transform(css, { loader: "css", minify: true, target: "es2022" }),
+    catch: (cause) =>
+      new MobileWrappedBuildError({ message: "Failed to minify the story's styles", cause }),
+  });
+  return minified.code;
+});
+
 const generateMobileWrapped = Effect.fn("generateMobileWrapped")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -79,6 +133,10 @@ const generateMobileWrapped = Effect.fn("generateMobileWrapped")(function* () {
           "process.env.NODE_ENV": '"production"',
         },
         alias: {
+          "~/lib/utils": path.join(
+            rootDir,
+            "apps/web/src/components/wrapped/mobileWrappedUtilsShim.ts",
+          ),
           "~": path.join(rootDir, "apps/web/src"),
           "@t3tools/shared/wrappedStoryModel": path.join(
             rootDir,
@@ -101,6 +159,7 @@ const generateMobileWrapped = Effect.fn("generateMobileWrapped")(function* () {
     });
   }
 
+  const css = yield* compileStyles(js);
   const keys = yield* storyCatalogKeys(path.join(rootDir, "apps/web"));
   const catalogs = path.join(rootDir, "apps/web/src/i18n/translations");
   const translations: string[] = [];
@@ -119,10 +178,10 @@ const generateMobileWrapped = Effect.fn("generateMobileWrapped")(function* () {
   // Each catalog stays JSON text: the app writes the active one straight into the page.
   yield* fs.writeFileString(
     outputFile,
-    `{\n  "js": ${yield* encodeString(js)},\n  "translations": {\n${translations.join(",\n")}\n  }\n}\n`,
+    `{\n  "js": ${yield* encodeString(js)},\n  "css": ${yield* encodeString(css)},\n  "translations": {\n${translations.join(",\n")}\n  }\n}\n`,
   );
   yield* Effect.log(
-    `Wrote ${path.relative(rootDir, outputFile)} (${(Buffer.byteLength(js) / 1024).toFixed(1)} KB minified)`,
+    `Wrote ${path.relative(rootDir, outputFile)} (${(Buffer.byteLength(js) / 1024).toFixed(1)} KB of script, ${(Buffer.byteLength(css) / 1024).toFixed(1)} KB of styles)`,
   );
 });
 
