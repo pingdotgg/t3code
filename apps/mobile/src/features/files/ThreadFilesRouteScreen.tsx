@@ -43,6 +43,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { attachmentTextAtom, noAttachmentText } from "../../lib/attachmentDocument";
+import { useShownValue } from "../../lib/useShownValue";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -802,7 +803,15 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         })
       : noAttachmentText,
   );
-  const decodedText = AsyncResult.isSuccess(decodedTextResult) ? decodedTextResult.value : null;
+  // Offline, `fileQuery` fails for the connection and no longer says that the file needs decoding.
+  const shownDecodedText = useShownValue(
+    JSON.stringify([environmentId, threadId, cwd, targetPath, fileRefreshCount]),
+    AsyncResult.isSuccess(decodedTextResult) ? decodedTextResult.value : null,
+  );
+  const decodedText =
+    fileData === null && (needsDecodedText || !isProjectReadFileError(fileQuery.failure))
+      ? shownDecodedText
+      : null;
   const decodedTextPending =
     needsDecodedText &&
     decodedText === null &&

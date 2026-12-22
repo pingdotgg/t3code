@@ -156,8 +156,16 @@ function HtmlRenderFrame(props: {
   );
 }
 
-/** A page's URL while it can be shown. A failed load is tried again, also after reconnecting. */
-function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource) {
+/**
+ * A page's URL while it can be shown. A failed load is tried again, also after reconnecting.
+ * Full screen, that includes a load that has not finished: Android sets no time limit, so one over
+ * a connection that went silent never fails. A thread's pages do not follow the connection for it.
+ */
+function useHtmlRenderPage(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  fullScreen: boolean,
+) {
   const asset = useAssetUrlState(environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
@@ -187,8 +195,7 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
       void refreshAssetUrl(environmentId, resource).then((next) => next !== null && setUri(next));
     }
   };
-  useNewSession(environmentId, () => {
-    // Android sets no time limit, so a load over a connection that went silent never fails.
+  useNewSession(failed || fullScreen ? environmentId : null, () => {
     if (uri === null || (loaded.current && !failed)) return;
     retried.current = false;
     handleLoadError();
@@ -232,7 +239,7 @@ export function TimelineHtmlRender(props: {
   const { attachmentId, title } = props.render;
   const height = htmlRenderFrameHeight(props.render, width);
   const resource = htmlRenderResource(attachmentId, title);
-  const page = useHtmlRenderPage(props.environmentId, resource);
+  const page = useHtmlRenderPage(props.environmentId, resource, false);
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, marginBottom: ROW_BOTTOM_MARGIN }}>
       <View
@@ -296,7 +303,7 @@ export function HtmlRenderScreen() {
   const theme = useTheme();
   const params = useRoute().params as DetailRoutes["HtmlRender"];
   const resource = htmlRenderResource(params.attachmentId, params.title);
-  const page = useHtmlRenderPage(params.environmentId, resource);
+  const page = useHtmlRenderPage(params.environmentId, resource, true);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {page.uri !== null ? (

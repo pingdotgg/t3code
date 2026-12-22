@@ -35,6 +35,7 @@ import {
   useNewSession,
   useRefreshAssetUrl,
 } from "../state/assets";
+import { useShownValue } from "./useShownValue";
 import { attachmentDocumentPresentation } from "./attachmentDocumentPresentation";
 
 const isLocalUri = (uri: string) => /^(file|content):/.test(uri);
@@ -156,14 +157,15 @@ export function useAttachmentDocument(input: {
   const remote = useFreshAssetUrl(environmentId, attachment ? null : resource, revision);
   const needsText = kind === "text" || kind === "markdown" || (kind === "html" && !rendered);
   // The first URL stays until Retry: a dropped connection clears `remote`, but not the file's own
-  // download. A text of unknown size follows `remote`, as nothing shows that a read of it was cut.
+  // download. A text of unknown size is read again from the URL minted after a reconnect, as
+  // nothing shows that a read of it was cut.
   const urlKey = JSON.stringify([environmentId, resource, revision]);
   const [kept, setKept] = useState<{ key: string; url: AuthorizedAssetUrl } | null>(null);
   const freshUrl = AsyncResult.isSuccess(remote) && !remote.waiting ? remote.value : null;
   const keepsUrl = !needsText || input.sizeBytes > 0;
-  if (keepsUrl && freshUrl !== null && kept?.key !== urlKey)
+  if (freshUrl !== null && (kept?.key !== urlKey || (!keepsUrl && kept.url !== freshUrl)))
     setKept({ key: urlKey, url: freshUrl });
-  const remoteUrl = keepsUrl && kept?.key === urlKey ? kept.url : freshUrl;
+  const remoteUrl = kept?.key === urlKey ? kept.url : freshUrl;
   const uri = attachment ? localPreview.uri : (remoteUrl?.url ?? null);
   const text = useAtomValue(
     uri && needsText
@@ -177,8 +179,11 @@ export function useAttachmentDocument(input: {
         })
       : noAttachmentText,
   );
-  const content = AsyncResult.isSuccess(text) ? text.value : null;
-  const readError = Option.getOrNull(AsyncResult.error(text));
+  const content = useShownValue(
+    urlKey,
+    needsText && AsyncResult.isSuccess(text) ? text.value : null,
+  );
+  const readError = content === null ? Option.getOrNull(AsyncResult.error(text)) : null;
   const openNative = needsText && isFilePreviewDecodeError(readError?.cause);
   const contentError =
     readError && !openNative

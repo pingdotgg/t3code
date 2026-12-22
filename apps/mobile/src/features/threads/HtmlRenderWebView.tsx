@@ -235,7 +235,6 @@ export function ThreadHtmlRender(props: {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
-  const loaded = useRef(false);
   const handleLoadError = () => {
     if (retried.current) {
       setFailed(true);
@@ -243,7 +242,6 @@ export function ThreadHtmlRender(props: {
     }
     retried.current = true;
     void refresh().then((next) => {
-      loaded.current = false;
       setFailed(next === null);
       if (next === null) return;
       if (next !== uri) setUri(next);
@@ -255,9 +253,8 @@ export function ThreadHtmlRender(props: {
     setFailed(false);
     if (uri === null) void refresh().then((next) => next !== null && setUri(next));
   };
-  useNewSession(props.environmentId, () => {
-    // Android sets no time limit, so a load over a connection that went silent never fails.
-    if (uri === null || (loaded.current && !failed)) return;
+  // Only a page that failed follows the connection: a thread can show many of them.
+  useNewSession(failed ? props.environmentId : null, () => {
     retried.current = false;
     handleLoadError();
   });
@@ -299,9 +296,6 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
-            onLoad={() => {
-              loaded.current = true;
-            }}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

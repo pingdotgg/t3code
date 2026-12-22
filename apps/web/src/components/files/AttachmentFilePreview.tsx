@@ -331,14 +331,15 @@ export function AttachmentFilePreview(props: {
       failure === null &&
       (needsText && !streamsText
         ? content !== null || unsupported !== null
-        : loadedViewerUrl.current === url || ["html", "image", "audio", "video"].includes(kind)),
+        : loadedViewerUrl.current === url || ["image", "audio", "video"].includes(kind)),
   );
   const request = JSON.stringify([props.asset?.environmentId, resource, revision]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
   useEffect(() => {
     if (props.file) return;
     // Losing or regaining the connection changes `refresh`, not the file: what is open stays, and
-    // reconnecting loads again only what has not finished.
+    // reconnecting loads again only what has not finished. That includes every HTML page, as a
+    // frame does not tell a page that was cut or failed from a complete one.
     const isOpen = openRequest.current === request;
     if (isOpen && isLoaded()) return;
     let cancelled = false;
@@ -360,7 +361,7 @@ export function AttachmentFilePreview(props: {
         setRemoteUrl(next);
       })
       .catch((cause: unknown) => {
-        if (!cancelled)
+        if (!cancelled && !isOpen)
           setError(
             thrownErrorMessage(cause, readMessages()) ??
               readMessages()(msg("The attachment is unavailable.")),
@@ -518,6 +519,8 @@ export function AttachmentFilePreview(props: {
       isLocalFile={isLocalFile}
       htmlRender={props.htmlRender === true}
       threadRef={props.threadRef}
+      // The page that loads after a reconnect replaces the open one once it is ready.
+      documentId={kind === "html" ? props.name : undefined}
       // Each mount signs or creates a new URL, so the URL cannot identify the file across visits.
       // A draft keeps its Blob key after upload, so finishing the upload does not reload the PDF.
       documentKey={

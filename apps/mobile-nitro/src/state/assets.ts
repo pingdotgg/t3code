@@ -24,6 +24,7 @@ export type { AssetUrlState };
 
 const IDLE_RESULT_ATOM = Atom.make(AsyncResult.initial());
 const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(undefined);
+const NO_SESSION_GENERATION_ATOM = Atom.make(0);
 const NONE_CONNECTION_ATOM = Atom.make(Option.none<{ readonly httpBaseUrl: string }>());
 
 /** Signed URLs for a host's files and message attachments, as apps/mobile mints them. */
@@ -73,7 +74,7 @@ export function useShownAssetUrl(
 ): { readonly state: AssetUrlState; readonly refused: boolean } {
   const { state, waiting } = useAssetUrlQuery(environmentId, resource);
   const connectionPhase = useAtomValue(
-    environmentId !== null
+    environmentId !== null && state._tag === "Failure"
       ? environmentPresentations.connectionPhaseAtom(environmentId)
       : NO_CONNECTION_PHASE_ATOM,
   );
@@ -121,12 +122,12 @@ export function watchAssetUrlState(
   };
 }
 
-/** A signed URL for `resource` on the environment, or null while it is minted or refused. */
+/** {@link useShownAssetUrl}'s URL, or null while it is first minted or once it is refused. */
 export function useAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): string | null {
-  const state = useAssetUrlState(environmentId, resource);
+  const { state } = useShownAssetUrl(environmentId, resource);
   return state._tag === "Success" ? state.url : null;
 }
 
@@ -146,8 +147,11 @@ export function useUnloadedAssetUrl(url: string | null) {
 }
 
 /** Runs `onSession` each time the environment has connected again. */
-export function useNewSession(environmentId: EnvironmentId, onSession: () => void) {
-  const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
+export function useNewSession(environmentId: EnvironmentId | null, onSession: () => void) {
+  const sessionGeneration =
+    environmentId === null
+      ? NO_SESSION_GENERATION_ATOM
+      : environmentCatalog.sessionGenerationAtom(environmentId);
   // A listener alone does not compute the atom, so nothing would follow the connection.
   useAtomMount(sessionGeneration);
   useAtomSubscribe(sessionGeneration, onSession);
