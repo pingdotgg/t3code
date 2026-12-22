@@ -8,16 +8,9 @@ import {
 import { insertRankedSearchResult, normalizeSearchQuery } from "@t3tools/shared/searchRanking";
 
 export function scoreProviderSkill(skill: ServerProviderSkill, query: string): number | null {
-  return scoreProviderSkillText(
-    {
-      name: skill.name,
-      label: formatProviderSkillDisplayName(skill),
-      shortDescription: skill.shortDescription,
-      description: skill.description,
-      scope: skill.scope,
-    },
-    query,
-  );
+  return scoreProviderSkillText(skill, formatProviderSkillDisplayName(skill), query, {
+    matchScope: true,
+  });
 }
 
 export function searchProviderSkills(

@@ -20,7 +20,6 @@ import {
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
   providerSkillHasFile,
-  providerSkillSearchText,
   scoreProviderSkillText,
   scoreSlashSkillQuery,
   type ProviderSkillSourceKind,
@@ -329,23 +328,15 @@ function skillItems(
   }
   const ranked: Array<{ item: ServerProviderSkill; score: number; tieBreaker: string }> = [];
   for (const skill of skills) {
-    const displayLabel = providerSkillSearchText(skill.displayName ?? skill.name);
-    const score = scoreProviderSkillText(
-      {
-        name: skill.name,
-        label: skill.displayName ?? skill.name,
-        shortDescription: skill.shortDescription,
-        description: skill.description,
-      },
-      query,
-    );
+    const label = skill.displayName ?? skill.name;
+    const score = scoreProviderSkillText(skill, label, query);
     if (score !== null) {
       insertRankedSearchResult(
         ranked,
         {
           item: skill,
           score,
-          tieBreaker: `${displayLabel}\u0000${skill.name}`,
+          tieBreaker: `${label.toLowerCase()}\u0000${skill.name}`,
         },
         20,
       );

@@ -43,8 +43,9 @@ describe("searchProviderSkills", () => {
     const plain = makeSkill({ name: "resume" });
     const accented = makeSkill({ name: "résumé" });
     const longer = makeSkill({ name: "résumé-notes" });
+    const fuzzy = makeSkill({ name: "résume-été" });
 
     expect(searchProviderSkills([plain, accented], "resume")).toEqual([plain, accented]);
-    expect(searchProviderSkills([plain, longer], "résumé")).toEqual([longer, plain]);
+    expect(searchProviderSkills([plain, fuzzy, longer], "résumé")).toEqual([longer, fuzzy, plain]);
   });
 });

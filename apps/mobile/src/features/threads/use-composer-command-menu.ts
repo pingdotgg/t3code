@@ -58,7 +58,6 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
-  providerSkillSearchText,
   scoreProviderSkillText,
   scoreSlashSkillQuery,
   resolveProviderSkillsForCwd,
@@ -522,24 +521,15 @@ export function useComposerCommandMenu({
         tieBreaker: string;
       }> = [];
       for (const skill of enabledSkills) {
-        const displayLabel = providerSkillSearchText(skill.displayName ?? skill.name);
-        const score = scoreProviderSkillText(
-          {
-            name: skill.name,
-            label: skill.displayName ?? skill.name,
-            shortDescription: skill.shortDescription,
-            description: skill.description,
-          },
-          normalizedQuery,
-        );
-
+        const label = skill.displayName ?? skill.name;
+        const score = scoreProviderSkillText(skill, label, normalizedQuery);
         if (score !== null) {
           insertRankedSearchResult(
             ranked,
             {
               item: skill,
               score,
-              tieBreaker: `${displayLabel}\u0000${skill.name}`,
+              tieBreaker: `${label.toLowerCase()}\u0000${skill.name}`,
             },
             20,
           );

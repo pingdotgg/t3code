@@ -37,11 +37,6 @@ function normalizePathSeparators(pathValue: string): string {
   return pathValue.replaceAll("\\", "/");
 }
 
-/** Folds accents for matching only: `cafe` and `café` are separate skills, see `skillNameKey`. */
-export function providerSkillSearchText(value: string | undefined): string {
-  return foldSearchText(value ?? "");
-}
-
 /** Lowercase before NFC: lowercasing can leave decomposed text, so composing comes last. */
 function lowercaseNfc(text: string): string {
   return text.toLowerCase().normalize("NFC");
@@ -51,37 +46,61 @@ function skillNameKey({ name }: { readonly name: string }) {
   return lowercaseNfc(name.trim());
 }
 
+interface SkillSearchText {
+  readonly typed: string;
+  /** For matching only: `cafe` and `café` are separate skills, see `skillNameKey`. */
+  readonly folded: string;
+}
+
+function skillSearchText(text: string): SkillSearchText {
+  return { typed: lowercaseNfc(text), folded: foldSearchText(text) };
+}
+
+// Every keystroke scores every skill, so each skill's texts are normalized once and go with it.
+const searchTextsBySkill = new WeakMap<ServerProviderSkill, Map<string, SkillSearchText>>();
+let lastQuery = { raw: "", text: skillSearchText("") };
+
+function cachedSkillSearchText(skill: ServerProviderSkill, text: string): SkillSearchText {
+  let texts = searchTextsBySkill.get(skill);
+  if (!texts) searchTextsBySkill.set(skill, (texts = new Map()));
+  let searchText = texts.get(text);
+  if (!searchText) texts.set(text, (searchText = skillSearchText(text)));
+  return searchText;
+}
+
 function scoreSkillText(
-  text: string | undefined,
-  query: string,
+  value: SkillSearchText,
+  query: SkillSearchText,
   bases: Omit<Parameters<typeof scoreQueryMatch>[0], "value" | "query">,
 ): number | null {
-  if (!text) return null;
-  const value = providerSkillSearchText(text);
-  const foldedQuery = providerSkillSearchText(query);
-  const score = scoreQueryMatch({ ...bases, value, query: foldedQuery });
-  if (score === null) return null;
-  const typedValue = lowercaseNfc(text);
-  const typedQuery = lowercaseNfc(query);
-  if (typedValue === value && typedQuery === foldedQuery) return score;
-  if (scoreQueryMatch({ ...bases, value: typedValue, query: typedQuery }) !== null) return score;
-  // Typed accents are deliberate, so those matches come first. Without any, half a point only breaks ties.
-  return score + (typedQuery === foldedQuery ? 0.5 : 1000);
+  const scoreTyped = () => scoreQueryMatch({ ...bases, value: value.typed, query: query.typed });
+  const scoreFolded = () => scoreQueryMatch({ ...bases, value: value.folded, query: query.folded });
+  if (query.typed !== query.folded) {
+    // Typed accents are deliberate: those matches keep their own score and all come first.
+    const typed = scoreTyped();
+    if (typed !== null) return typed;
+    const folded = scoreFolded();
+    return folded === null ? null : folded + 1000;
+  }
+  const folded = scoreFolded();
+  if (folded === null || value.typed === value.folded) return folded;
+  // Scores are whole numbers, so half a point only breaks ties.
+  return Math.min(scoreTyped() ?? Infinity, folded + 0.5);
 }
 
 /** Lower is better; `null` when the skill does not match. Pass `query` with its accents as typed. */
 export function scoreProviderSkillText(
-  skill: {
-    readonly name: string;
-    readonly label: string | undefined;
-    readonly shortDescription: string | undefined;
-    readonly description: string | undefined;
-    readonly scope?: string | undefined;
-  },
-  query: string,
+  skill: ServerProviderSkill,
+  label: string | undefined,
+  rawQuery: string,
+  options?: { readonly matchScope?: boolean },
 ): number | null {
+  if (lastQuery.raw !== rawQuery) lastQuery = { raw: rawQuery, text: skillSearchText(rawQuery) };
+  const query = lastQuery.text;
+  const score = (text: string | undefined, bases: Parameters<typeof scoreSkillText>[2]) =>
+    text ? scoreSkillText(cachedSkillSearchText(skill, text), query, bases) : null;
   const scores = [
-    scoreSkillText(skill.name, query, {
+    score(skill.name, {
       exactBase: 0,
       prefixBase: 2,
       boundaryBase: 4,
@@ -89,27 +108,31 @@ export function scoreProviderSkillText(
       fuzzyBase: 100,
       boundaryMarkers: ["-", "_", "/"],
     }),
-    scoreSkillText(skill.label, query, {
+    score(label, {
       exactBase: 1,
       prefixBase: 3,
       boundaryBase: 5,
       includesBase: 7,
       fuzzyBase: 110,
     }),
-    scoreSkillText(skill.shortDescription, query, {
+    score(skill.shortDescription, {
       exactBase: 20,
       prefixBase: 22,
       boundaryBase: 24,
       includesBase: 26,
     }),
-    scoreSkillText(skill.description, query, {
+    score(skill.description, {
       exactBase: 30,
       prefixBase: 32,
       boundaryBase: 34,
       includesBase: 36,
     }),
-    scoreSkillText(skill.scope, query, { exactBase: 40, prefixBase: 42, includesBase: 44 }),
-  ].filter((score): score is number => score !== null);
+    score(options?.matchScope ? skill.scope : undefined, {
+      exactBase: 40,
+      prefixBase: 42,
+      includesBase: 44,
+    }),
+  ].filter((value): value is number => value !== null);
   return scores.length > 0 ? Math.min(...scores) : null;
 }
 
@@ -120,15 +143,7 @@ export function scoreSlashSkillQuery(skill: ServerProviderSkill, rawQuery: strin
   const skillQuery =
     query === "skill" ? "" : query.startsWith("skill:") ? query.slice("skill:".length) : query;
   if (!skillQuery) return 0;
-  return scoreProviderSkillText(
-    {
-      name: skill.name,
-      label: skill.displayName,
-      shortDescription: skill.shortDescription,
-      description: skill.description,
-    },
-    skillQuery,
-  );
+  return scoreProviderSkillText(skill, skill.displayName, skillQuery);
 }
 
 export function dedupeProviderSkillsByName(
