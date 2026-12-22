@@ -662,6 +662,15 @@ describe("wordsHast", () => {
     ).not.toContain("/etc/passwd");
   });
 
+  it("renders a Codex question block without its delimiters", () => {
+    const html = wordsHtml(
+      ":::question_for_user{recommend=1}\n\n### How often?\n\n1. **Weekly**\n   _Every Friday._\n\n2. **Monthly**\n   _At the end of each month._\n\n:::",
+    );
+    expect(html).toContain("How often?</h3>");
+    expect(html).toContain("<strong>Weekly</strong>");
+    expect(html).not.toContain(":::");
+  });
+
   it("loosens a list for the wide items after a directive becomes a paragraph", () => {
     expect(wordsHtml("-      one\n-      two\n- ::artifact-template{}\n-      three")).toBe(
       '<ul dir="ltr">\n<li>one</li>\n<li>two</li>\n<li>\n<p>::artifact-template{}</p>\n</li>\n<li>\n<p>three</p>\n</li>\n</ul>',
