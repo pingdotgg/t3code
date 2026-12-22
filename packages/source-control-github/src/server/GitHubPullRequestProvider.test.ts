@@ -430,6 +430,13 @@ const sameRepositoryChecks = [
     description: null,
     url: "https://github.com/acme/web/actions/runs/201/job/1",
   },
+  // A commit status links the run that posted it, which says nothing about that run's jobs.
+  {
+    name: "terragrunt-apply",
+    status: "pending" as const,
+    description: "Stacks changed — run @terragrunt-bot apply-and-merge to unblock merge",
+    url: "https://github.com/acme/web/actions/runs/202",
+  },
 ];
 
 it.effect("adds unstarted same-repository workflow runs as pending, not as approvals", () =>

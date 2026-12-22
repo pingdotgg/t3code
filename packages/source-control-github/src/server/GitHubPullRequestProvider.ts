@@ -18,6 +18,7 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import {
+  gitHubActionsJobId,
   PullRequestProviderError,
   type PullRequestProviderFailure,
   type ProviderChangeRequestActivity,
@@ -214,6 +215,9 @@ function withUnfinishedWorkflowRuns(
   const runningRunIds = new Set<number>();
   for (const check of checks) {
     if (check.status !== "pending" && check.status !== "action-required") continue;
+    // A pending job links itself. A commit status links the run that posted it, which can still
+    // have jobs to start.
+    if (check.status === "pending" && gitHubActionsJobId(check.url) === null) continue;
     const id = workflowRunIdOf(check.url);
     if (id !== null) runningRunIds.add(Number(id));
   }

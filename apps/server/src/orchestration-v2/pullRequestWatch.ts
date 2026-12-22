@@ -45,6 +45,13 @@ const isFailedCheck = (check: PullRequestCheck) =>
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
 
+// A status a bot holds until someone comments a command reads as pending, like a running build.
+// Only its description tells them apart: it names the command, or counts what Atlantis applied.
+// Some hosts put a check run's whole summary there, and its later lines can hold usage tips.
+const HELD_STATUS = /\b(?:comments?|run)[\s:"'`]+[@/][\w-]+(?![\w/-])|^\d+\/\d+ projects applied/i;
+const isHeldStatus = (check: PullRequestCheck) =>
+  check.status === "pending" && HELD_STATUS.test(check.description?.split("\n", 1)[0] ?? "");
+
 const runningReview = Schema.Struct({
   status: Schema.Literal("running"),
   has_any_findings: Schema.NullOr(Schema.Literal(false)),
@@ -123,7 +130,15 @@ export function evaluatePullRequestWatch(
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
-  const checks = detail.checks.filter((check) => check.placeholder !== true);
+  // A held status is not running CI. An optional one beside required checks is left alone: those
+  // passing already wakes the agent, and the status finishing later is owed a second wake.
+  const anyRequired = detail.checks.some((check) => check.required === true);
+  const held = detail.checks.filter(
+    (check) => isHeldStatus(check) && (check.required === true || !anyRequired),
+  );
+  const checks = detail.checks.filter(
+    (check) => check.placeholder !== true && !held.includes(check),
+  );
   const failed = checks.filter(isFailedCheck);
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
@@ -178,7 +193,8 @@ export function evaluatePullRequestWatch(
       ),
     ];
   }
-  const required = checks.filter((check) => check.required === true);
+  // A held status is news only when nothing else runs, so beside one every check counts.
+  const required = held.length > 0 ? [] : checks.filter((check) => check.required === true);
   const gate = required.length > 0 ? required : checks;
   const passedNow =
     awaitingApproval.length === 0 &&
@@ -247,6 +263,14 @@ export function evaluatePullRequestWatch(
         : required.length > 0
           ? gateNames
           : [...new Set([...told, ...gateNames])];
+    if (passedNow && held.length > 0) {
+      // Told under names of their own, so a held status passing later is still news.
+      const heldNames = held.map((check) => `${check.name} (held)`);
+      if (heldNames.some((name) => !told.includes(name))) {
+        changes.push({ kind: "checks-awaiting-approval", checks: held });
+      }
+      passedChecks = [...new Set([...passedChecks, ...heldNames])];
+    }
   }
 
   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
@@ -259,7 +283,9 @@ export function evaluatePullRequestWatch(
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
   if (!unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
-    if (detail.capabilities.checksAlwaysReport === true) {
+    if (held.length > 0) {
+      changes.push({ kind: "checks-awaiting-approval", checks: held });
+    } else if (detail.capabilities.checksAlwaysReport === true) {
       changes.push({ kind: "no-checks", minutes: Math.round(awaitedMs / 60_000) });
     }
     checksAwaitedSince = null;
@@ -462,7 +488,10 @@ function changeLines(
     case "checks-awaiting-approval":
       return [
         `- Checks are waiting for approval or action from a maintainer${context.commit}:`,
-        ...listed(change.checks, (check) => `  - ${check.name}${check.url ? ` ${check.url}` : ""}`),
+        ...listed(change.checks, (check) => {
+          const waitsFor = isHeldStatus(check) ? `: "${snippet(check.description ?? "")}"` : "";
+          return `  - ${check.name}${waitsFor}${check.url ? ` ${check.url}` : ""}`;
+        }),
       ];
     case "checks-passed":
       return [
