@@ -262,13 +262,14 @@ export function parseForgejoRemote(value: string) {
     }
   }
   // SCP remotes may omit the username; URL treats these as a custom scheme.
-  const ssh = /^(?:[^@/]+@)?([^:/]+):([^/].*)$/.exec(value);
+  if (/^[a-z]:[/\\]/i.test(value)) return null;
+  const ssh = /^(?:[^@/]+@)?([^:/]+):\/?([^/].*)$/.exec(value);
   return ssh?.[1] && ssh[2]
     ? {
         host: ssh[1].toLowerCase(),
         hostname: ssh[1].toLowerCase(),
         ssh: true,
-        path: ssh[2].replace(/\.git$/, ""),
+        path: ssh[2].replace(/(?<!\/)\/+$/, "").replace(/\.git$/, ""),
       }
     : null;
 }
