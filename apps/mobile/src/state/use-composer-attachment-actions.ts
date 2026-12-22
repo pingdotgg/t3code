@@ -8,8 +8,10 @@ import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/at
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
 import {
+  convertPastedFilesToAttachments,
   convertPastedImagesToAttachments,
   createPastedTextComposerAttachment,
+  isPastedFileUri,
   pickComposerFiles,
   pickComposerMedia,
   removePersistedComposerAttachmentFile,
@@ -153,25 +155,33 @@ export function useComposerAttachmentActions(props: {
     const key = props.draftKey;
     if (!key || props.locked || !uris.length) return false;
     const insertion = captureComposerDraftInsertion(key);
+    const fileUris = uris.filter(isPastedFileUri);
+    const failureTitle = fileUris.length
+      ? m(msg("Could not attach file"))
+      : m(msg("Could not paste images"));
+    const maxFileBytes = capabilities?.fileAttachments?.maxUploadBytes;
     return withDraftOperation(key, async (operation) => {
       const { signal } = operation;
       operation.startAttachmentImport();
       try {
-        const result = await convertPastedImagesToAttachments({
-          uris,
+        const images = await convertPastedImagesToAttachments({
+          uris: uris.filter((uri) => !isPastedFileUri(uri)),
           resizeImages: await loadResizeImageAttachments(),
         });
-        const rejected = await append(key, operation, result.attachments, insertion);
-        report(m(msg("Could not paste images")), result.error, rejected);
+        const files = await convertPastedFilesToAttachments({
+          uris: fileUris,
+          maxBytes: maxFileBytes,
+        });
+        const attachments = [...images.attachments, ...files.attachments];
+        const problems = [images.error, files.error].filter((problem) => problem !== null);
+        const rejected = await append(key, operation, attachments, insertion);
+        report(failureTitle, problems.join("\n\n"), rejected);
         if (signal.aborted) return false;
-        if (result.error) return false;
+        if (problems.length > 0) return false;
         if (rejected > 0) return false;
-        return result.attachments.length > 0;
+        return attachments.length > 0;
       } catch (error) {
-        Dialog.alert(
-          m(msg("Could not paste images")),
-          errorDisplayMessage(error, m) ?? m(msg("Try again.")),
-        );
+        Dialog.alert(failureTitle, errorDisplayMessage(error, m) ?? m(msg("Try again.")));
         return false;
       }
     });
