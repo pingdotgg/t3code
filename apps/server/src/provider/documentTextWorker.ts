@@ -2292,8 +2292,8 @@ function xml(
     // Keep raised and lowered numbers distinct from adjacent digits without interpreting them as powers.
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
     const script = node.odfScript || node.epubScript;
-    if (script) value = scriptText(value, script);
     if (node.odfSymbol) value = symbolText(value);
+    if (script) value = scriptText(value, script);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
@@ -3373,7 +3373,12 @@ const RTF_SCRIPT_TOKEN = /\\([a-z]+)(-?\d+)? ?|\\'([\da-fA-F]{2})|[^\\{}]/y;
 const RTF_SCRIPT_END = /^(?:nosupersub|plain|up0|dn0)$/;
 const RTF_TEXT_CONTROL = /^(?:par|line|sect|page|column|tab|row|cell|nestcell)$/;
 
-function isRtfScriptNumber(run: string, uc: number) {
+function isRtfScriptNumber(
+  run: string,
+  uc: number,
+  font: number,
+  symbolFonts: ReadonlySet<number>,
+) {
   let text = "";
   let fallback = 0;
   let i = 0;
@@ -3387,9 +3392,11 @@ function isRtfScriptNumber(run: string, uc: number) {
     }
     if (control === "u") {
       const code = Number(value);
-      text += String.fromCharCode(code < 0 ? code + 65536 : code);
+      const char = String.fromCharCode(code < 0 ? code + 65536 : code);
+      text += symbolFonts.has(font) ? symbolText(char) : char;
       fallback = uc;
     } else if (control === "uc") uc = Number(value);
+    else if (control === "f") font = Number(value);
     else if (control && RTF_SCRIPT_END.test(control + (value ?? "")))
       return scriptNumber("sup", text) !== null;
     else if (control) {
@@ -3657,7 +3664,8 @@ function* rtfParts(
         // Like Word and ODF runs, a raised or lowered run keeps its position only when it is a number.
         if (["super", "sub", "up", "dn"].includes(control))
           state.script =
-            value !== 0 && isRtfScriptNumber(source.slice(i + 1, i + 200), state.uc)
+            value !== 0 &&
+            isRtfScriptNumber(source.slice(i + 1, i + 200), state.uc, state.font, symbolFonts)
               ? control === "sub" || control === "dn"
                 ? "subscript"
                 : "superscript"
@@ -3690,10 +3698,9 @@ function* rtfParts(
           state.uc = value;
         } else if (control === "u") {
           const code = value < 0 ? value + 65536 : value;
-          const glyph =
-            (state.listText && RTF_LIST_BULLETS.get(code)) ||
-            (symbolFonts.has(state.font) && symbolGlyph(code));
-          if (!hidden()) yield glyph || textCharacter(code);
+          const bullet = state.listText && RTF_LIST_BULLETS.get(code);
+          const glyph = symbolFonts.has(state.font) ? symbolGlyph(code) : undefined;
+          if (!hidden()) yield bullet || textCharacter(glyph?.charCodeAt(0) ?? code);
           fallback = state.uc;
         } else if (!hidden() && ["par", "line", "sect", "page", "column"].includes(control))
           // A cell's paragraphs share its column, as in DOCX and ODT tables.
