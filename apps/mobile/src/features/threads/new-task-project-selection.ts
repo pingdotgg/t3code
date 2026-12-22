@@ -248,6 +248,8 @@ export function newTaskDestination(options: {
   readonly currentProject: ProjectRef | undefined;
   readonly filteredProject: ProjectRef | undefined;
   readonly lastProject: ProjectRef | undefined;
+  /** Moves the pick off a machine that cannot run a thread. */
+  readonly onReadyMachine: (project: EnvironmentProject) => EnvironmentProject;
 }) {
   const find = (ref: ProjectRef | undefined) =>
     ref &&
@@ -255,12 +257,13 @@ export function newTaskDestination(options: {
       (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,
     );
   const last = find(options.lastProject);
-  const project =
+  const picked =
     options.useLastProject === false
       ? undefined
       : ((last?.archivedAt == null ? last : undefined) ??
         find(options.currentProject) ??
         find(options.filteredProject));
+  const project = picked && options.onReadyMachine(picked);
   return project
     ? {
         draft: {

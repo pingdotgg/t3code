@@ -234,6 +234,9 @@ vi.mock("../components/ui/toast", () => ({
   },
 }));
 vi.mock("./useHandleNewThread", () => ({ useNewThreadHandler: () => state.newThread }));
+vi.mock("../lib/newThreadProject", () => ({
+  readNewThreadProjectRef: <T>(projectRef: T) => projectRef,
+}));
 vi.mock("./useSettings", () => ({
   useClientSettings: (select: (settings: unknown) => unknown) =>
     select({
