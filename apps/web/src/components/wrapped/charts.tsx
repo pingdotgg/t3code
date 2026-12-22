@@ -15,6 +15,7 @@ const HIGHLIGHT = "var(--wrapped-highlight)";
 const ON_COLOR = "#1c2024";
 
 const MIN_CHART_WIDTH = 340;
+const MIN_CHART_HEIGHT = 200;
 
 interface Size {
   readonly width: number;
@@ -35,8 +36,8 @@ export function Chart({
     return observeResize(element, ([entry]) => {
       if (!entry) return;
       const { width, height } = entry.contentRect;
-      // Labels need this much room. A narrower chart is drawn wider and shrinks to fit.
-      const scale = Math.max(1, MIN_CHART_WIDTH / width);
+      // Labels need this much room. A smaller chart is drawn larger and shrinks to fit.
+      const scale = Math.max(1, MIN_CHART_WIDTH / width, MIN_CHART_HEIGHT / height);
       setSize({ width: width * scale, height: height * scale });
     });
   };
