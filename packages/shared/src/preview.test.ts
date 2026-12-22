@@ -157,6 +157,9 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("npm:react@latest")).toBe(
       "https://duckduckgo.com/?q=npm%3Areact%40latest",
     );
+    expect(resolveAddressBarInput("npm:react@18.2.0-beta.release")).toBe(
+      "https://duckduckgo.com/?q=npm%3Areact%4018.2.0-beta.release",
+    );
     expect(() => resolveAddressBarInput("mailto:alice@example.com")).toThrow(
       expect.objectContaining({ reason: "unsupported-protocol", protocol: "mailto:" }),
     );
