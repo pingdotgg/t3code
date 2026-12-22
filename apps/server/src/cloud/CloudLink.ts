@@ -853,6 +853,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       // Written together, so mint key requests never send one relay the other's credential.
       yield* mintKeys.replaceLink(
         Effect.gen(function* () {
+          // The old link goes first, so a failed or interrupted relink leaves the machine unlinked
+          // rather than linked with the new URL and the old credential.
+          yield* secrets.remove(CLOUD_LINKED_USER_ID);
+          yield* secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
           yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
           yield* secrets.set(
             RELAY_ISSUER_SECRET,
