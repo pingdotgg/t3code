@@ -9413,10 +9413,12 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
 
         if (emptyLevel === "before" || emptyLevel === "sibling") {
           yield* h.claude.emitAndWait(F.bgTasksChanged([]));
+          assert.isFalse(yield* h.runtime.releaseOnNetworkChange!);
         }
         yield* h.claude.emitAndWait(wakeNotification);
         if (emptyLevel === "after") yield* h.claude.emitAndWait(F.bgTasksChanged([]));
         assert.isFalse(yield* h.hasPendingBackgroundWork);
+        assert.isFalse(yield* h.runtime.releaseOnNetworkChange!);
 
         yield* h.claude.emitAndWait(wakeTurnInit);
         yield* h.startWakeTurn("Background task completed.", {
@@ -9458,6 +9460,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           rosters.at(-1)?.taskIds,
           emptyLevel === "sibling" ? [[secondTaskId, true]] : [],
         );
+        assert.equal(yield* h.runtime.releaseOnNetworkChange!, emptyLevel !== "sibling");
 
         if (emptyLevel === "sibling") {
           assert.isTrue(rosters.at(-1)?.pendingWork);
