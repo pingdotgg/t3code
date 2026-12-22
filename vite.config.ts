@@ -829,7 +829,7 @@ export default defineConfig({
         rules: { "t3code/no-outset-state-indicators": "error" },
       },
       {
-        files: ["apps/web/src/**"],
+        files: ["apps/web/src/**", "packages/client-runtime/src/**"],
         rules: { "t3code/max-settings-description-length": "error" },
       },
       {
