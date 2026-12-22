@@ -243,11 +243,11 @@ function useZipArchive(input: {
     if (!uri) return;
     const abort = new AbortController();
     controller.current = abort;
-    const startedAt = Date.now();
     let downloadUrl = uri;
     // oxlint-disable-next-line react/set-state-in-effect -- A new archive load resets its progress.
     setState({ status: "loading", receivedBytes: 0, timeLeft: null });
     const load = async (newUrl: string | null, isRetry: boolean) => {
+      const startedAt = Date.now();
       const m = await getMessages();
       if (sizeBytes > limit) throw new ZipFailureError({ failure: { ...TOO_LARGE, sizeBytes } });
       if (isLocal) {

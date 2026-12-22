@@ -202,6 +202,7 @@ export function useAttachmentDocument(input: {
         resolve(msg("The attachment is unavailable.")))
       : null;
   const [loadFailed, setLoadFailed] = useState(false);
+  const loadError = loadFailed && !needsText ? resolve(msg("Could not read this file.")) : null;
   const retriedLoad = useRef(false);
   const loadedRevision = useRef(-1);
   const reload = () => {
@@ -218,10 +219,11 @@ export function useAttachmentDocument(input: {
   useNewSession(environmentId, () => {
     retriedLoad.current = false;
     // Android sets no time limit, so a load over a connection that went silent never fails.
-    const loading = needsText
-      ? content === null && !openNative
-      : (kind === "html" || kind === "epub") && loadedRevision.current !== revision;
-    if (loadFailed || loading) reload();
+    const loaded = needsText
+      ? content !== null || openNative
+      : loadError === null &&
+        (loadedRevision.current === revision || !["html", "epub"].includes(kind));
+    if (!loaded) reload();
   });
   const share = async () => {
     if (!uri || sharing) return;
@@ -255,7 +257,7 @@ export function useAttachmentDocument(input: {
     resource,
     content,
     table,
-    error: error ?? contentError ?? (loadFailed ? resolve(msg("Could not read this file.")) : null),
+    error: error ?? contentError ?? loadError,
     needsText: needsText && !openNative,
     rendered,
     setRendered,

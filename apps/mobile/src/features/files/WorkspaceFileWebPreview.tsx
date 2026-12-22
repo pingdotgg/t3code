@@ -49,7 +49,7 @@ function DocumentWebPreview(props: LoadHandlers & { readonly uri: string }) {
     setLoadProgress(0);
     setLoadError(description || gt`The file could not be rendered.`);
     // A page linked from the file can fail too, and must not reload the file.
-    if (url.split("#", 1)[0] === props.uri.split("#", 1)[0]) props.onLoadError?.();
+    if (!url || url.split("#", 1)[0] === props.uri.split("#", 1)[0]) props.onLoadError?.();
   };
   const cutLoad = useCutWebViewLoad(handleLoadError);
 

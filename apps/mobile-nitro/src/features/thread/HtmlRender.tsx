@@ -154,10 +154,7 @@ function HtmlRenderFrame(props: {
   );
 }
 
-/**
- * A page's URL while it can be shown. A load that fails is tried once more at once, and again when
- * the environment has connected again.
- */
+/** A page's URL while it can be shown. A failed load is tried again, also after reconnecting. */
 function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource) {
   const asset = useAssetUrlState(environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.

@@ -63,10 +63,7 @@ export async function downloadWithRetry<T>(
   return download(await Effect.runPromise(newUrl, { signal }), true);
 }
 
-/**
- * Consume only a bounded prefix, even when a host ignores the requested HTTP range. React Native
- * ends the body of a dropped connection without an error, so pass `sizeBytes` where it is known.
- */
+/** Consume only a bounded prefix, even when a host ignores the requested HTTP range. */
 export async function readFilePreviewResponse(
   response: Pick<Response, "ok" | "body">,
   signal: AbortSignal,
@@ -102,6 +99,7 @@ export async function readFilePreviewResponse(
     await reader.cancel();
   }
   if (signal.aborted) throw translatableError(msg("Preview cancelled."));
+  // React Native ends the body of a dropped connection without an error.
   if (length < Math.min(sizeBytes, limit))
     throw translatableError(msg("The file could not be loaded. Reconnect and try again."));
   const bytes = new Uint8Array(length);

@@ -182,8 +182,8 @@ function ZipArchiveSession(props: {
     if (!url) return;
     const abort = new AbortController();
     controllerRef.current = abort;
-    const startedAt = Date.now();
     const load = async () => {
+      const startedAt = Date.now();
       const tooLarge = (sizeBytes?: number) => ({
         status: "failed" as const,
         title: mNow(msg("This file is too large to preview.")),
@@ -241,6 +241,7 @@ function ZipArchiveSession(props: {
         if (buffer.byteLength > props.limit) return tooLarge(buffer.byteLength);
       }
       abort.signal.throwIfAborted();
+      if (buffer.byteLength < (knownSize ?? 0)) throw new Error("The ZIP download was cut.");
       return openArchive(buffer, abort.signal);
     };
     void downloadWithRetry(load, { signal: abort.signal })

@@ -64,7 +64,7 @@ async function readText(url: string, ranged: boolean, fresh: boolean, signal: Ab
   });
   const bytes = new Uint8Array(await response.arrayBuffer());
   // Android keeps the start of a cut download, and can return only that part the next time.
-  const size = Math.min(filePreviewResponseSize(response) ?? 0, FILE_TEXT_PREVIEW_MAX_BYTES);
+  const size = Math.min(filePreviewResponseSize(response) ?? 0, FILE_TEXT_PREVIEW_MAX_BYTES + 1);
   if (!response.ok || bytes.byteLength < size)
     throw new Error(mNow(msg("The file could not be loaded. Reconnect and try again.")));
   return decodeFilePreviewText(bytes);
