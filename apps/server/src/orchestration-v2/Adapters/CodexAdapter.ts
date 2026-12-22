@@ -3847,17 +3847,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             const artifacts = yield* buildDynamicToolArtifacts(context, tracked);
             yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: {
-                ...artifacts.node,
-                status,
-                completedAt,
-              },
-            });
-            yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: CODEX_PROVIDER,
+              toolNode: { ...artifacts.node, status, completedAt },
               turnItem: {
                 ...artifacts.turnItem,
                 status,
