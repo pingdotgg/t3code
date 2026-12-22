@@ -113,6 +113,7 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
+  cancelledBeforeStart,
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
   stoppedRunIdsOnProviderThread,
@@ -1189,6 +1190,12 @@ export const layer: Layer.Layer<
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
       const providerMessage = unsentResumeMessage ?? message;
+      // This Resume's prompt tells the unsent update, so its history must not. A user message stays
+      // in the handoff, which is what records that it was delivered.
+      const resumedUpdateItemIds =
+        unsentResumeMessage?.notification === undefined
+          ? []
+          : [idAllocator.derive.userTurnItem({ messageId: unsentResumeMessage.id })];
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -2068,9 +2075,10 @@ export const layer: Layer.Layer<
             handoff.delivery?.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId &&
             handoff.delivery?.status !== "pending",
         );
-        const deliveredItemIds = new Set(
+        const handedOffItemIds = new Set(
           settledHandoffs.flatMap((handoff) => handoff.delivery?.itemIds ?? []),
         );
+        const deliveredItemIds = new Set([...handedOffItemIds, ...resumedUpdateItemIds]);
         const coveredItemIds = new Set([
           ...deliveredItemIds,
           ...settledHandoffs.flatMap((handoff) => [
@@ -2146,7 +2154,7 @@ export const layer: Layer.Layer<
                   !isCovered(item) &&
                   !legacyRecoveredRunIds.has(item.runId) &&
                   !rolledBackRunIds.has(item.runId)));
-            if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
+            if (item.runId === run.id || (!acceptedNatively && !handedOffItemIds.has(item.id)))
               return 0;
             const historical = historicalMessage(item);
             const nativeAttachments =
@@ -2283,7 +2291,10 @@ export const layer: Layer.Layer<
           const isIncludedRun = (source: OrchestrationV2Run) =>
             source.ordinal >= boundary &&
             source.ordinal < run.ordinal &&
-            source.status !== "rolled_back";
+            source.status !== "rolled_back" &&
+            // A restart can return a run to the queue, and its prompt is told only if it starts.
+            source.status !== "queued" &&
+            !cancelledBeforeStart(source);
           const includedRunIds = new Set<OrchestrationV2Run["id"]>();
           let to = from;
           for (const source of runs) {

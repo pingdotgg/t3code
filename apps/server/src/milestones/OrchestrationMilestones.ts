@@ -19,6 +19,7 @@ import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { monitorPullRequestStamps } from "../orchestration-v2/pullRequestWatch.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 
@@ -197,10 +198,9 @@ const make = Effect.gen(function* () {
           break;
         case "message.updated": {
           const message = event.payload;
-          const source = message.notification?.source;
-          if (source?.kind !== "monitor" || source.pullRequest === undefined) return;
+          const stamps = monitorPullRequestStamps(message);
+          if (stamps.length === 0) return;
           if (!isNew(message.createdAt)) return;
-          const stamps = [source.pullRequest, ...(source.otherPullRequests ?? [])];
           const thread = yield* projections.getThread(event.threadId);
           out.push({
             ...envelope(`pr.watch_wake:${message.id}`, thread, message.createdAt, {

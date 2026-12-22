@@ -1315,15 +1315,14 @@ const make = Effect.gen(function* () {
       readonly afterSequence: number;
     }>(1);
     let watchedSteerRunId: RunId | undefined;
+    const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
+    // Work counts from the run that answers, so sends queued after it are left out.
+    let anchorRun = selectedRun;
     // A restart cuts a run and continues it as a new run. Follow that chain,
     // so a cut run is not the answer while its continuation is pending.
     // Runs per matching event and is already covered by the waitForThread span.
-    let targetRunId = selectedRun.id;
-    // Work counts from the run that answers, so sends queued after it are left out.
-    let anchorRun = selectedRun;
-    const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     const outcome = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
-      const requestedId = input.runId ?? targetRunId;
+      const requestedId = input.runId ?? anchorRun.id;
       const found = runs.find((candidate) => candidate.id === requestedId);
       if (found === undefined) {
         return yield* new ThreadManagementRunNotFoundError({
@@ -1333,19 +1332,19 @@ const make = Effect.gen(function* () {
       }
       let current = found;
       let chain = runs;
-      if (input.runId === undefined && found.status === "cancelled") {
-        current = latestUnheldRun(runs.filter((run) => run.ordinal <= found.ordinal)) ?? found;
-      } else if (found.status === "cancelled") {
-        // Send now cancels the queued run. Its message can move again if the turn
-        // declines it or ends without reading it, so follow the message on each read.
+      if (found.status === "cancelled") {
+        // Send now and a combined wake cancel the queued run. Its message can move again if the
+        // turn declines it or ends without reading it, so follow the message on each read.
         const movedTo = yield* messageRunId(found.userMessageId);
         if (movedTo != null && movedTo !== found.id) {
           chain = yield* readRunsWith([movedTo]);
           current = chain.find((run) => run.id === movedTo) ?? found;
+        } else if (input.runId === undefined) {
+          current = latestUnheldRun(runs.filter((run) => run.ordinal <= found.ordinal)) ?? found;
         }
-        anchorRun = current;
       }
-      targetRunId = current.id;
+      // Read again each time, as a queued run can move behind others when they start.
+      anchorRun = current;
       const run = latestRestartContinuation(chain, current);
       const terminal = isTerminalRunStatus(run.status);
       const pending = terminal && (yield* orchestrator.restartContinuationPending(run));
@@ -1597,7 +1596,7 @@ const make = Effect.gen(function* () {
           (stored) =>
             untilDelegatedWorkSettled ||
             stored.event.type !== "run.updated" ||
-            stored.event.payload.id === targetRunId ||
+            stored.event.payload.id === anchorRun.id ||
             (input.runId !== undefined &&
               stored.event.payload.userMessageId === selectedRun.userMessageId) ||
             (input.runId === undefined && stored.event.payload.ordinal < selectedRun.ordinal) ||

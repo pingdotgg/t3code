@@ -1,11 +1,16 @@
+import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-import type {
-  OrchestrationV2Notification,
-  PullRequestCheck,
-  PullRequestComment,
-  PullRequestDetail,
-  ThreadPullRequestWatch,
+import {
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Notification,
+  type OrchestrationV2Run,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type PullRequestCheck,
+  type PullRequestComment,
+  type PullRequestDetail,
+  type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -510,36 +515,135 @@ const WATCHING_CLOSING =
 const WATCHING_CLOSING_PLURAL =
   "Look into each item and act on it as your task requires. Each PR T3 Code still watches stays linked and watched, so do not link, watch, or list them again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request for each first so the thread returns to their inbox.";
 
-export interface PullRequestWatchWake {
-  readonly text: string;
-  readonly notification: OrchestrationV2Notification;
+export type MonitorPullRequestStamp = NonNullable<
+  Extract<OrchestrationV2Notification["source"], { readonly kind: "monitor" }>["pullRequest"]
+>;
+type PullRequestWakeSection = NonNullable<MonitorPullRequestStamp["section"]>;
+type PullRequestWatchUpdate = MonitorPullRequestStamp & {
+  readonly section: PullRequestWakeSection;
+};
+
+export function monitorPullRequestStamps(
+  message: Pick<OrchestrationV2ConversationMessage, "notification"> | undefined,
+): ReadonlyArray<MonitorPullRequestStamp> {
+  const source = message?.notification?.source;
+  if (source?.kind !== "monitor" || source.pullRequest === undefined) return [];
+  return [source.pullRequest, ...(source.otherPullRequests ?? [])];
 }
 
-/** One wake for news on several pull requests, with the closing instructions said once. */
-export function combinePullRequestWatchWakes(
-  wakes: readonly [PullRequestWatchWake, ...ReadonlyArray<PullRequestWatchWake>],
-): PullRequestWatchWake {
-  if (wakes.length === 1) return wakes[0];
+// Checks can pass, fail and pass again, so a repeat moves to where it was last told.
+function keepLast<T>(
+  items: Arr.NonEmptyReadonlyArray<T>,
+  same: (a: T, b: T) => boolean,
+): Arr.NonEmptyReadonlyArray<T> {
+  return Arr.reverse(Arr.dedupeWith(Arr.reverse(items), same));
+}
+
+/** One wake for several updates, with the closing instructions said once. */
+export function combinePullRequestWakeSections(
+  sections: Arr.NonEmptyReadonlyArray<PullRequestWakeSection>,
+): PullRequestWakeSection {
+  if (sections.length === 1) return sections[0];
   const closing = `\n\n${WATCHING_CLOSING}`;
-  const watching = wakes.some((wake) => wake.text.endsWith(closing));
-  const outcomes = wakes.map((wake) => wake.notification.outcome);
+  const watching = sections.some(({ text }) => text.endsWith(closing));
+  const outcomes = sections.map(({ outcome }) => outcome);
   return {
     text: [
-      ...wakes.map((wake) =>
-        wake.text.endsWith(closing) ? wake.text.slice(0, -closing.length) : wake.text,
+      ...sections.map(({ text }) =>
+        text.endsWith(closing) ? text.slice(0, -closing.length) : text,
       ),
       ...(watching ? [WATCHING_CLOSING_PLURAL] : []),
     ].join("\n\n"),
+    // An "updated" run never counts as a task's result, so one completed part must make it completed.
+    outcome: outcomes.includes("failed")
+      ? "failed"
+      : outcomes.includes("completed")
+        ? "completed"
+        : "updated",
+    summary: keepLast(
+      Arr.map(sections, ({ summary }) => summary),
+      (a, b) => a === b,
+    ).join("; "),
+  };
+}
+
+function pullRequestWatchUpdates(
+  message: OrchestrationV2ConversationMessage,
+): ReadonlyArray<PullRequestWatchUpdate> {
+  const { text, notification } = message;
+  const stamps = monitorPullRequestStamps(message);
+  const whole =
+    notification !== undefined && stamps.length === 1
+      ? { text, outcome: notification.outcome, summary: notification.summary }
+      : undefined;
+  const updates = stamps.flatMap(({ section = whole, ...stamp }) =>
+    section === undefined ? [] : [{ ...stamp, section }],
+  );
+  // Text that covers several updates cannot be told in part without a section for each.
+  return updates.length === stamps.length ? updates : [];
+}
+
+interface QueuedWake {
+  readonly run: OrchestrationV2Run;
+  readonly message: OrchestrationV2ConversationMessage;
+}
+
+/**
+ * The next wake and the ones waiting behind it that fit in the same turn, told by the last of them
+ * so a backlog costs one turn. Undefined when the next one can start as it is.
+ */
+export function foldPullRequestWatchWakes(
+  next: QueuedWake,
+  waiting: ReadonlyArray<QueuedWake>,
+  isStale: (stamp: MonitorPullRequestStamp) => boolean,
+) {
+  const currentUpdates = ({ message }: QueuedWake) =>
+    pullRequestWatchUpdates(message).filter((update) => !isStale(update));
+  const tell = (updates: Arr.NonEmptyReadonlyArray<PullRequestWatchUpdate>) =>
+    combinePullRequestWakeSections(Arr.map(updates, ({ section }) => section));
+  const current = currentUpdates(next);
+  if (!Arr.isReadonlyArrayNonEmpty(current)) return undefined;
+  let updates: Arr.NonEmptyReadonlyArray<PullRequestWatchUpdate> = current;
+  let teller = next;
+  const folded: Array<OrchestrationV2Run> = [];
+  for (const wake of waiting) {
+    const more = currentUpdates(wake);
+    if (more.length === 0) continue;
+    const together = keepLast(
+      Arr.appendAll(updates, more),
+      (a, b) => a.section.text === b.section.text,
+    );
+    const { text } = tell(together);
+    if (expandAssistantCitationsForProvider(text).length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
+      break;
+    }
+    updates = together;
+    folded.push(teller.run);
+    teller = wake;
+  }
+  const nextStamps = monitorPullRequestStamps(next.message);
+  if (folded.length === 0 && updates.length === nextStamps.length) return undefined;
+  const { text, outcome, summary } = tell(updates);
+  // A restart can return this wake to the queue, where each update can become outdated on its own.
+  const [pullRequest, ...otherPullRequests] = Arr.map(
+    updates,
+    ({ section, ...stamp }): MonitorPullRequestStamp =>
+      updates.length === 1 ? stamp : { ...stamp, section },
+  );
+  const message: OrchestrationV2ConversationMessage = {
+    ...teller.message,
+    text,
     notification: {
-      source: { kind: "monitor" },
-      outcome: outcomes.includes("failed")
-        ? "failed"
-        : outcomes.every((outcome) => outcome === "completed")
-          ? "completed"
-          : "updated",
-      summary: wakes.map((wake) => wake.notification.summary).join("; "),
+      source: {
+        kind: "monitor",
+        pullRequest,
+        ...(otherPullRequests.length === 0 ? {} : { otherPullRequests }),
+      },
+      outcome,
+      summary,
     },
   };
+  return { run: teller.run, message, folded };
 }
 
 export function pullRequestWatchEndMessage(input: {

@@ -214,9 +214,14 @@ it("waits for nested work and retains the report across monitor acknowledgements
   assert.equal(held.state, "result_available");
   assert.equal(held.resultRun?.id, cancelled.id);
   const report = { ...pending, status: "completed" as const, startedAt: parentCreatedAt };
-  const monitor = { ...report, id: RunId.make("monitor"), ordinal: 3 };
+  const monitor = {
+    ...report,
+    id: RunId.make("monitor"),
+    ordinal: 3,
+    userMessageId: MessageId.make("monitor-message"),
+  };
   const artifacts = makeSubagentConversationArtifacts({
-    messageId: MessageId.make("monitor-message"),
+    messageId: monitor.userMessageId,
     turnItemId: TurnItemId.make("monitor-item"),
     threadId: parentThreadId,
     rootNodeId: NodeId.make("root"),
@@ -281,7 +286,12 @@ it("waits for nested work and retains the report across monitor acknowledgements
     }).state,
     "result_available",
   );
-  const ended = { ...report, id: RunId.make("monitor-ended"), ordinal: 4 };
+  const ended = {
+    ...report,
+    id: RunId.make("monitor-ended"),
+    ordinal: 4,
+    userMessageId: MessageId.make("monitor-ended-message"),
+  };
   const afterMonitorEnded = delegatedTaskProgress({
     ...projection,
     runs: [run, report, monitor, ended],
@@ -289,6 +299,7 @@ it("waits for nested work and retains the report across monitor acknowledgements
       update,
       {
         ...artifacts.message,
+        id: ended.userMessageId,
         runId: ended.id,
         notification: {
           source: { kind: "monitor" },

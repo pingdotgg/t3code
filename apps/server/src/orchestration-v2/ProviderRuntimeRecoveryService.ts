@@ -32,6 +32,8 @@ import {
   restartStopRequested,
 } from "./RestartContinuation.ts";
 import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
+import { monitorPullRequestStamps } from "./pullRequestWatch.ts";
+import { notificationPromptItem } from "@t3tools/provider-core/server/notification";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,
@@ -438,10 +440,11 @@ export const make = Effect.gen(function* () {
         queuedMessages
           .filter(
             (message) =>
-              message.createdBy === "user" &&
-              message.scheduledTaskId === undefined &&
-              message.notification === undefined &&
-              message.delegatedCompletion === undefined,
+              monitorPullRequestStamps(message).length > 0 ||
+              (message.createdBy === "user" &&
+                message.scheduledTaskId === undefined &&
+                message.notification === undefined &&
+                message.delegatedCompletion === undefined),
           )
           .map((message) => message.id),
       );
@@ -575,7 +578,7 @@ export const make = Effect.gen(function* () {
           ? []
           : (yield* projections
               .getThreadRecords(projection.thread.id, ["turnItems"], {
-                turnItemTypes: ["user_message"],
+                turnItemTypes: ["user_message", "notification"],
                 turnItemRunIds: retryableRuns.map((run) => run.id),
               })
               .pipe(
@@ -588,7 +591,15 @@ export const make = Effect.gen(function* () {
                     }),
                 ),
               )).turnItems;
-      for (const item of retryableItems) {
+      for (const promptItem of retryableItems) {
+        const message = queuedMessages.find(
+          (candidate) => ids.derive.userTurnItem({ messageId: candidate.id }) === promptItem.id,
+        );
+        // The queue shows a waiting update, so the timeline must not until it starts again.
+        const item =
+          promptItem.type === "notification" && message !== undefined
+            ? notificationPromptItem(promptItem, message)
+            : promptItem;
         if (item.type !== "user_message" || !retryableMessageIds.has(item.messageId)) continue;
         events.push({
           id: yield* allocateEventId(),
