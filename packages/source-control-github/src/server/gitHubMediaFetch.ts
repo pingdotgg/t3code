@@ -68,7 +68,8 @@ export const make = Effect.gen(function* () {
   const credentials = yield* GitHubCredentials.GitHubCredentials;
   const rest = yield* GitHubRest.GitHubRest;
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
-  const signedUrls = new Map<string, { readonly at: number; readonly url: string }>();
+  // `url` is null where GitHub rendered the upload and gave no signed URL for it.
+  const signedUrls = new Map<string, { readonly at: number; readonly url: string | null }>();
 
   // Both media hosts are served by github.com's account, which is the host `gh` stores it under,
   // as the login Settings choose for the repository. Read on every fetch, so media loads as soon
@@ -135,7 +136,7 @@ export const make = Effect.gen(function* () {
         }),
       )
       .pipe(Effect.orElseSucceed(() => null));
-    if (rendered === null || rendered.status !== 200 || rendered.truncated) return null;
+    if (rendered === null || rendered.status !== 200 || rendered.truncated) return undefined;
     for (const match of rendered.body.matchAll(/<img\b[^>]*\ssrc\s*=\s*(["'])(.*?)\1/giu)) {
       const signed = URL.parse(match[2]?.replaceAll("&amp;", "&") ?? "");
       if (
@@ -162,15 +163,16 @@ export const make = Effect.gen(function* () {
         ? null
         : [signedIn.fingerprint, repository, request.url].map(encodeURIComponent).join("|");
     const now = yield* Clock.currentTimeMillis;
-    const cached = cacheKey === null ? undefined : signedUrls.get(cacheKey);
+    const stored = cacheKey === null ? undefined : signedUrls.get(cacheKey);
+    const cached = stored && now - stored.at < SIGNED_URL_CACHE_TTL_MS ? stored : undefined;
     let response: HttpClientResponse.HttpClientResponse | null;
-    if (cacheKey !== null && cached !== undefined && now - cached.at < SIGNED_URL_CACHE_TTL_MS) {
+    if (cacheKey !== null && cached?.url) {
       response = yield* fetchFollowingRedirects(cached.url, request.headers, null);
       if (response === null || response.status >= 400) signedUrls.delete(cacheKey);
       // A signed URL can expire before its TTL; only then is a fresh one worth rendering.
       if (response?.status !== 403) return response;
     } else {
-      if (cacheKey !== null) signedUrls.delete(cacheKey);
+      if (cacheKey !== null && !cached) signedUrls.delete(cacheKey);
       response = yield* fetchFollowingRedirects(
         request.url,
         request.headers,
@@ -194,12 +196,14 @@ export const make = Effect.gen(function* () {
       if (response === null || contentTypeOf(response) !== "text/html") return response;
     }
     if (cacheKey === null || repository === undefined || signedIn === null) return response;
+    if (cached?.url === null) return response;
     const signed = yield* renderSignedUrl(request.url, repository);
-    if (signed === null) return response;
-    const media = yield* fetchFollowingRedirects(signed, request.headers, null);
+    if (signed === undefined) return response;
+    const media = signed ? yield* fetchFollowingRedirects(signed, request.headers, null) : response;
     if (
-      (media?.status === 200 || media?.status === 206) &&
-      MEDIA_CONTENT_TYPE_PATTERN.test(contentTypeOf(media))
+      signed === null ||
+      ((media?.status === 200 || media?.status === 206) &&
+        MEDIA_CONTENT_TYPE_PATTERN.test(contentTypeOf(media)))
     ) {
       // The render can run under another account if the user switched mid-request.
       const current = yield* credential(account);
