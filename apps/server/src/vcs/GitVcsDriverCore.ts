@@ -8417,6 +8417,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     worktreeRoot: string,
     gitDir: string,
+    needsCurrentBranch: boolean,
   ) {
     return yield* Effect.gen(function* () {
       const physicalCwd = yield* fileSystem.realPath(cwd);
@@ -8432,11 +8433,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       if (commit.exitCode !== 0 && (commit.exitCode !== 1 || commit.stderr !== "")) return null;
       // Reftable keeps a placeholder in HEAD, even when switching branches at the same commit.
-      const branch = yield* readCurrentBranch(
-        "GitVcsDriver.review.checkout.branch",
-        worktreeRoot,
-        true,
-      );
+      const branch = needsCurrentBranch
+        ? yield* readCurrentBranch("GitVcsDriver.review.checkout.branch", worktreeRoot, true)
+        : null;
       const [worktreeId, dotGitId, adminId] = [worktree, dotGit, admin].map(gitDirectoryIdentity);
       if (worktreeId == null || dotGitId == null || adminId == null) return null;
       return {
@@ -8457,6 +8456,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const takeTrackedReviewPreview = Effect.fn("takeTrackedReviewPreview")(function* (
     input: ReviewDiffPreviewInput,
+    needsCurrentBranch: boolean,
   ) {
     if (input.completionToken === undefined || input.trackedOnly) return undefined;
     const entry = trackedReviewPreviews.get(input.completionToken);
@@ -8468,6 +8468,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       input.cwd,
       entry.repository.worktreeRoot,
       entry.gitDir,
+      needsCurrentBranch,
     );
     return identity?.key === entry.checkoutIdentity ? entry : undefined;
   });
@@ -8530,7 +8531,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       input.trackedOnly && reusesTracked
         ? yield* fileSystem.realPath(input.cwd).pipe(Effect.orElseSucceed(() => null))
         : null;
-    const tracked = reusesTracked ? yield* takeTrackedReviewPreview(input) : undefined;
+    const tracked = reusesTracked
+      ? yield* takeTrackedReviewPreview(input, needsCurrentBranch)
+      : undefined;
     let repository =
       tracked?.repository ??
       (yield* resolveReviewRepository(
@@ -8552,7 +8555,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "rev-parse",
               "--absolute-git-dir",
             ])).replace(/\n$/, "");
-            const identity = yield* readReviewCheckoutIdentity(physicalCwd, cwd, gitDir);
+            const identity = yield* readReviewCheckoutIdentity(
+              physicalCwd,
+              cwd,
+              gitDir,
+              needsCurrentBranch,
+            );
             return identity === null
               ? null
               : { gitDir, checkoutIdentity: identity.key, branch: identity.branch };
@@ -9579,7 +9587,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const trackedCheckoutChanged =
       tracked === undefined
         ? Effect.succeed(false)
-        : readReviewCheckoutIdentity(input.cwd, cwd, tracked.gitDir).pipe(
+        : readReviewCheckoutIdentity(input.cwd, cwd, tracked.gitDir, needsCurrentBranch).pipe(
             Effect.map((identity) => identity?.key !== tracked.checkoutIdentity),
           );
     const retryChangedCheckout = Effect.fnUntraced(function* (error: GitCommandError) {
