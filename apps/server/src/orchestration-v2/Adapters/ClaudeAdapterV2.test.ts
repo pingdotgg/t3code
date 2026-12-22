@@ -23396,12 +23396,31 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         [routing.childThreadId],
       );
 
+      for (const frame of [
+        {
+          ...makeSubagentNotificationFrame({
+            taskId: TASK_ID,
+            toolUseId: LAUNCH,
+            summary: "LATE",
+            uuid: "00000000-0000-4000-8000-000000016111",
+          }),
+          run_id: "run-1",
+        },
+        roster([agentEntry("run-2")]),
+      ]) {
+        yield* harness.offerAndWait(frame);
+      }
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
       yield* harness.offerAndWait(
-        makeSubagentNotificationFrame({
-          taskId: TASK_ID,
-          toolUseId: LAUNCH,
-          summary: "DONE",
-          uuid: "00000000-0000-4000-8000-000000016109",
+        claudeSdkFrame({
+          ...makeSubagentNotificationFrame({
+            taskId: TASK_ID,
+            toolUseId: LAUNCH,
+            summary: "DONE",
+            uuid: "00000000-0000-4000-8000-000000016109",
+          }),
+          run_id: "run-2",
         }),
       );
       yield* harness.until(() => subagentUpdates().at(-1)?.result === "DONE");
@@ -23418,7 +23437,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         }
       }
       assert.deepEqual(
-        [...childMessageTexts.values()].filter((text) => text === "WAITING" || text === "DONE"),
+        [...childMessageTexts.values()].filter((text) =>
+          ["WAITING", "LATE", "DONE"].includes(text),
+        ),
         ["WAITING", "DONE"],
       );
     }).pipe(
