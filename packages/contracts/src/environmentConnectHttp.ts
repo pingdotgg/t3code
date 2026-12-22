@@ -1,9 +1,7 @@
 // The part of an environment's HTTP API the relay calls. It stays apart from environmentHttp.ts
 // because the relay Worker evaluates everything it imports at startup, under a CPU limit.
 import * as Schema from "effect/Schema";
-import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
-import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
@@ -123,10 +121,3 @@ export const EnvironmentConnectMintCredentialEndpoint = HttpApiEndpoint.post(
     error: EnvironmentHttpCloudErrors,
   },
 );
-
-/** The client view of those endpoints; servers implement them through `EnvironmentHttpApi`. */
-export class EnvironmentConnectHttpClientApi extends HttpApi.make("environment").add(
-  HttpApiGroup.make("connect")
-    .add(EnvironmentConnectHealthEndpoint)
-    .add(EnvironmentConnectMintCredentialEndpoint),
-) {}

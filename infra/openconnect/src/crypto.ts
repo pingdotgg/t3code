@@ -372,8 +372,8 @@ export async function verifyJwksJwt<T extends Record<string, unknown>>(input: {
           signingInput,
         );
       } else if (alg === "ES256" && jwk.kty === "EC" && jwk.crv === "P-256") {
-        const p1363 = derEcdsaToP1363(sigDecoded.success);
-        if (!p1363) continue;
+        // RFC 7518 §3.4 fixes ES256 at 64 raw bytes. The first byte can be a DER tag by chance.
+        if (sigDecoded.success.byteLength !== 64) return null;
         const key = await globalThis.crypto.subtle.importKey(
           "jwk",
           jwk,
@@ -384,7 +384,7 @@ export async function verifyJwksJwt<T extends Record<string, unknown>>(input: {
         verified = await globalThis.crypto.subtle.verify(
           { name: "ECDSA", hash: "SHA-256" },
           key,
-          toArrayBuffer(p1363),
+          toArrayBuffer(sigDecoded.success),
           signingInput,
         );
       }

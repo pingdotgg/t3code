@@ -2,16 +2,23 @@
 
 All notable changes to **mncode** are documented in this file.
 
-## [0.1.17-pr.16076.84] - 2026-12-22
+## [0.1.17-pr.16076.85] - 2026-12-22
 
 - **Webhook redaction in search:** webhook URLs with uppercase `/HOOKS/` paths and secrets inside Markdown link labels now withhold their token consistently across messages, snippets, commands, and in-thread Find.
 - **Broader URL and link matching:** search now matches `localhost:PORT/path`, bare URLs with trailing slashes, multi-word title queries containing URLs, space-padded Markdown links (`[label]( https://...)`), multi-token queries combining decoded link labels with URLs, and accented URLs across separate messages while keeping `words-apart` lookups scoped to reachable messages.
 - **Command search fairness:** newer threads filled with rolled-back commands no longer exhaust the read limit before older threads with matching commands are checked.
 - **In-thread Find and scope switching:** clicking a link search result passes `findQuery` with preceding snippet context (`near.before`), strips paired inline Markdown marks without altering literals like `2**10`, `foo_bar_baz`, or `__space__`, and caps `findQuery` at 240 characters. Switching project, environment, or archive filters clears stale search results immediately across web, mobile, and mobile-nitro.
 
+## [0.1.17-pr.16076.84] - 2026-12-22
+
+- **OpenConnect:** Apple sign-in accepts valid ES256 identity tokens whose signature begins with 0x30. The relay now checks the JWT signature format separately from passkey assertions.
+- **Worktree switches** now check pending automatic resumes in one database query instead of querying every past turn. A switch still stops pending resumes and waits for you to stop a turn that is starting.
+- **Restart guidance** now explains which turns can bypass the queue and how to check whether a resumed turn finished after a provider usage limit.
+- **CI** runs mobile tests in their dedicated job, isolates the local network fixture from cloud runner metadata, and removes an unused client API wrapper from the private contracts package.
+
 ## [0.1.17-pr.16076.83] - 2026-12-22
 
-- **Restarts no longer overload the computer:** after a restart, at most 12 resumed threads work at once. The rest wait for one to finish or to need your answer, and at most four start together. A new message still starts right away, and subagents never wait for a place.
+- **Restarts:** ordinary automatic resumes wait once 12 resumed turns are working. The rest wait for one to finish or to need your answer, and at most four start together. A new message still starts right away, and subagents never wait for a place.
 - **Switching a waiting thread to another worktree cancels its automatic resume.** Send a message to continue there. While a resumed turn is starting, the switch is refused until you stop the turn.
 - **Models:** Claude Opus 5.6 and Sonnet 5.6 are available, and usage totals price the Claude 5 models without a live rate table.
 - Merged T3 Code upstream through `029e485b9a`.

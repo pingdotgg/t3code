@@ -181,7 +181,9 @@ export const probeCloudMetadata = (host = CLOUD_METADATA_ADDRESS, port = 80) =>
   });
 
 /** @public */
-export const make = Effect.gen(function* () {
+export const make = Effect.fnUntraced(function* (
+  metadataProbe: Effect.Effect<boolean> = probeCloudMetadata(),
+) {
   const config = yield* ServerConfig.ServerConfig;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
@@ -194,7 +196,7 @@ export const make = Effect.gen(function* () {
   // Only a listener nobody asked for checks once whether it runs in a cloud.
   const onCloudVm =
     config.privateNetworkOnly || config.loopbackByDefault
-      ? yield* Effect.cached(probeCloudMetadata())
+      ? yield* Effect.cached(metadataProbe)
       : Effect.succeed(false);
   // Starts now so the first client does not wait for its timeout.
   if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);
@@ -296,7 +298,7 @@ export const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(DirectEndpoints, make);
+export const layer = Layer.effect(DirectEndpoints, make());
 
 /**
  * Starts one full discovery in the caller's scope for a config subscription.

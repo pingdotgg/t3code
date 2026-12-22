@@ -4202,7 +4202,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     "Orchestrator.awaitUnsettledCheckpointCaptures",
   )(
     function* (threadId: ThreadId) {
-      const effectIds = yield* effectOutbox.listUnsettledCheckpointCaptureEffectIds(threadId);
+      const effectIds = yield* effectOutbox.listUnsettledEffectIds(threadId, "checkpoint.capture");
       yield* Effect.forEach(effectIds, effectOutbox.awaitSettled, { discard: true });
     },
     (effect, threadId) =>
@@ -5763,6 +5763,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     let workspaceChanged = false;
+    let oldWorktreeRuns: ReadonlyArray<OrchestrationV2Run> | undefined;
     if (command.type === "thread.workspace.move") {
       yield* refuseMovedThread(command, thread.handoff);
       const reject = (cause: string) =>
@@ -5821,18 +5822,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } else if (command.type === "thread.metadata.update") {
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
-      // A resumed run reads its folder when its provider starts, before any session is live.
-      if (
-        workspaceChanged &&
-        (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
-          (run) => run.status === "starting" && run.restartContinuationOfRunId !== undefined,
-        )
-      ) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.threadId} has an active turn. Stop the current turn to switch worktrees.`,
-        });
+      if (workspaceChanged) {
+        oldWorktreeRuns = (yield* loadProjectionForCommand(command, ["runs"], {
+          turnItemTypes: [],
+        })).runs;
+        // A resumed run reads its folder when its provider starts, before any session is live.
+        if (
+          oldWorktreeRuns.some(
+            (run) => run.status === "starting" && run.restartContinuationOfRunId !== undefined,
+          )
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} has an active turn. Stop the current turn to switch worktrees.`,
+          });
+        }
       }
     }
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
@@ -7128,6 +7133,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           request: { type: "terminal.cleanup" },
         } satisfies PendingOrchestrationEffectV2,
       ]);
+    }
+    if (command.type === "thread.metadata.update" && oldWorktreeRuns !== undefined) {
+      yield* stopResumesInOldWorktree(command, events, thread, oldWorktreeRuns);
     }
   });
 
@@ -15935,16 +15943,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const stopResumesInOldWorktree = Effect.fn("Orchestrator.stopResumesInOldWorktree")(function* (
     command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.metadata.update" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    thread: OrchestrationV2AppThread,
+    runs: ReadonlyArray<OrchestrationV2Run>,
   ) {
-    if (command.worktreePath === undefined) return;
-    const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
-      turnItemTypes: [],
-    });
-    if (command.worktreePath === thread.worktreePath) return;
+    const pending = new Set(
+      yield* effectOutbox
+        .listUnsettledEffectIds(thread.id, "provider-runtime.continue")
+        .pipe(mapDispatchError(command)),
+    );
     const now = yield* DateTime.now;
     for (const run of runs) {
-      // Also covers a failed start whose retry is not queued yet.
-      if (!(yield* restartBlocksAutoSettlement(run).pipe(mapDispatchError(command)))) continue;
+      // Only a recent failed start can still acquire a retry after the outbox read.
+      if (
+        !pending.has(restartContinuationId(run)) &&
+        !(
+          isRecentFailedContinuation(run, now) &&
+          (yield* restartBlocksAutoSettlement(run).pipe(mapDispatchError(command)))
+        )
+      )
+        continue;
       yield* markStoppedRun({
         command: {
           type: "thread.stop",
@@ -17656,8 +17673,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const restartContinuationId = (run: OrchestrationV2Run) =>
+    `effect:restart-continuation:${run.id}`;
+
   const getRestartContinuation = (run: OrchestrationV2Run) =>
-    effectOutbox.get(`effect:restart-continuation:${run.id}`);
+    effectOutbox.get(restartContinuationId(run));
 
   const isPendingRestartContinuation = (effect: EffectOutbox.OrchestrationEffectV2) =>
     effect.status === "pending" || effect.status === "running";
@@ -17665,18 +17685,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const awaitsRestartContinuation = (run: OrchestrationV2Run) =>
     getRestartContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
 
+  const isRecentFailedContinuation = (run: OrchestrationV2Run, now: DateTime.Utc) =>
+    run.status === "failed" &&
+    run.restartContinuationOfRunId !== undefined &&
+    run.completedAt !== null &&
+    Math.abs(DateTime.toEpochMillis(now) - DateTime.toEpochMillis(run.completedAt)) <
+      QUEUED_TURN_START_GRACE_MS;
+
   const restartBlocksAutoSettlement = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
     const continuation = yield* getRestartContinuation(run);
     if (Option.isSome(continuation)) return isPendingRestartContinuation(continuation.value);
     // A failed start and its retry are committed separately. Give the failure reaction
     // the same grace as queued work, without keeping an abandoned failure open forever.
     return (
-      run.status === "failed" &&
-      run.restartContinuationOfRunId !== undefined &&
-      run.completedAt !== null &&
-      Math.abs(
-        DateTime.toEpochMillis(yield* DateTime.now) - DateTime.toEpochMillis(run.completedAt),
-      ) < QUEUED_TURN_START_GRACE_MS &&
+      isRecentFailedContinuation(run, yield* DateTime.now) &&
       !(yield* projectionStore.hasRunInterruptRequest(run.threadId, run.id)) &&
       (yield* readContinuationStartRetry(run.threadId, run.id)) !== undefined
     );
@@ -19323,7 +19345,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           yield* refuseMovedThread(command, thread.handoff);
         }
         yield* dispatchThreadMutation(command, events, effects);
-        yield* stopResumesInOldWorktree(command, events);
         if (continuation !== undefined) {
           cancelUnsettledEffects = yield* dispatchMessage(continuation, events, effects);
           yield* recordSubagentFollowup(continuation, events).pipe(mapDispatchError(command));
@@ -21004,7 +21025,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ),
     awaitRestartContinuation: Effect.fn("OrchestratorV2.awaitRestartContinuation")(function (run) {
-      return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
+      return effectOutbox.awaitSettled(restartContinuationId(run)).pipe(Effect.ignore);
     }),
     dispatch: dispatchWithReceipt,
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {

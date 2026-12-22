@@ -25,7 +25,7 @@ const TEST_NOW_ISO = "2026-11-29T12:00:00.000Z";
 const TEST_NOW_MS = Date.parse(TEST_NOW_ISO);
 const TEST_NOW_SEC = Math.floor(TEST_NOW_MS / 1_000);
 
-import { sha256Base64Url, signEd25519Jwt } from "./crypto.ts";
+import { sha256Base64Url, signEd25519Jwt, verifyJwksJwt } from "./crypto.ts";
 import {
   EnvironmentEdgeCore,
   EnvironmentEdgeDO,
@@ -523,6 +523,35 @@ async function makeDpopHeader(
   );
   return `${header}.${payload}.${Base64Url.encode(sig)}`;
 }
+
+it("verifies a raw ES256 JWT starting with 0x30 and rejects the same signature in DER", async () => {
+  // A WebCrypto fixture with a first byte that also denotes a DER sequence.
+  const input = {
+    jwks: {
+      keys: [
+        {
+          kty: "EC",
+          crv: "P-256",
+          x: "7ss2M-MV5SS8GW_pAezBjrfE8s-LmUvO9wRuiGGKHZs",
+          y: "KReR0pbYUfDzbaq9rKl5zXC5PRvO4rSsR8elRcJO-rE",
+        },
+      ],
+    },
+    expectedIssuer: "issuer",
+    expectedAudience: "client",
+    nowEpochSeconds: 1000,
+  };
+  const signed = "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJpc3N1ZXIiLCJhdWQiOiJjbGllbnQiLCJleHAiOjIwMDB9";
+  const signature =
+    "MInYETLbrNb0IjLXJ31ByVCcc9o96m8uD7AbmvGO57Mk9GjeXOlOlvXrJzUl8T2hC5e6U0zRjOSmuRYAtEMIeg";
+  const raw = Base64Url.decode(signature);
+  if (raw._tag === "Failure") throw raw.failure;
+  const der = Base64Url.encode(p1363ToDer(raw.success));
+  expect(await verifyJwksJwt({ ...input, token: `${signed}.${signature}` })).toMatchObject({
+    iss: "issuer",
+  });
+  expect(await verifyJwksJwt({ ...input, token: `${signed}.${der}` })).toBeNull();
+});
 
 describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
   beforeEach(() => {
