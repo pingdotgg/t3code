@@ -1799,15 +1799,15 @@ describe("MuseAdapter", () => {
     "replays Muse task/stopAll on a live background command: ack, item terminal, muted wake, cleared roster",
     () =>
       Effect.gen(function* () {
-        const replayOrder: Array<string> = [];
         const replay: { turnId: string } = { turnId: "" };
         const fake = yield* makeFakeMuse({
           idPrefix: "native",
           defaultModelId: MODEL,
           onTaskStopAll: ({ fake }) => {
-            // Recorded Muse order: stopAll ack, the command's item terminal, then a wake
-            // turn started to report the stop.
-            replayOrder.push("task/stopAll");
+            // Recorded Muse order after the stopAll ack: the command's item
+            // terminal, then a wake turn started to report the stop. The
+            // assertions below read this order back from adapter-visible
+            // signals (host calls and harness events), not from this handler.
             fake.emitSync("item/completed", {
               turnId: replay.turnId,
               item: {
@@ -1821,9 +1821,7 @@ describe("MuseAdapter", () => {
                 background: true,
               },
             });
-            replayOrder.push("item/completed:cmd-replay");
             fake.emitSync("turn/started", { turnId: "stop-report-wake" });
-            replayOrder.push("turn/started:stop-report-wake");
           },
         });
         const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
@@ -1864,14 +1862,44 @@ describe("MuseAdapter", () => {
         yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
         yield* Fiber.join(interrupt);
         assert.strictEqual((yield* turn.awaitTerminal()).status, "interrupted");
-        assert.deepStrictEqual(replayOrder, [
-          "task/stopAll",
-          "item/completed:cmd-replay",
-          "turn/started:stop-report-wake",
-        ]);
+        // Adapter-observed replay order, from signals outside the fake handler:
+        // the stopAll host call precedes the wake interrupt host call, the
+        // adapter processed Muse's item terminal (a failed turn_item.updated
+        // for cmd-replay), and the roster clear followed the listing.
+        const stopAllIndex = fake.calls.findIndex((call) => call.method === "task/stopAll");
+        assert.isAbove(stopAllIndex, -1);
+        const events = harness.events();
+        const listedIndex = events.findIndex(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            (event.providerThread.pendingBackgroundTasks ?? []).some(
+              (task) => task.taskId === "cmd-replay",
+            ),
+        );
+        assert.isAbove(listedIndex, -1);
+        const terminalIndex = events.findIndex(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "cmd-replay" &&
+            event.turnItem.status === "failed",
+        );
+        assert.isAbove(terminalIndex, listedIndex);
+        const clearedIndex = events.findIndex(
+          (event, index) =>
+            index > listedIndex &&
+            event.type === "provider_thread.updated" &&
+            !(event.providerThread.pendingBackgroundTasks ?? []).some(
+              (task) => task.taskId === "cmd-replay",
+            ),
+        );
+        assert.isAbove(clearedIndex, listedIndex);
         // The stop-report wake is muted: Muse's wake turn is interrupted, never offered onward.
         const wakeInterrupt = yield* fake.takeCall("turn/interrupt");
         assert.strictEqual(wakeInterrupt.params.turnId, "stop-report-wake");
+        const wakeInterruptIndex = fake.calls.findIndex(
+          (call) => call.method === "turn/interrupt" && call.params.turnId === "stop-report-wake",
+        );
+        assert.isAbove(wakeInterruptIndex, stopAllIndex);
         assert.lengthOf(offers, 0);
         assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
         assert.deepStrictEqual(
