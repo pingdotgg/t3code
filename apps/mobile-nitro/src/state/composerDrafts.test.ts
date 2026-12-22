@@ -63,6 +63,10 @@ const {
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
+// threadRun.ts pulls in most of the app; load it here so a cold transform is not billed to a test's timeout.
+const { appAtomRegistry } = await import("./registry.ts");
+const { beginQueuedRunEdit, composerDraftKey, installMovedThreadDrafts } =
+  await import("./threadRun.ts");
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
   const before = threadContextRecord(ref, "Old title");
@@ -196,8 +200,6 @@ const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }]
 );
 
 it("keeps a queued message's existing mention when the run starts during the edit", async () => {
-  const { appAtomRegistry } = await import("./registry.ts");
-  const { beginQueuedRunEdit, composerDraftKey } = await import("./threadRun.ts");
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
   const text = `Read ${formatComposerContextReference(record)}`;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };
@@ -225,8 +227,6 @@ const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }
 });
 
 it("moves the unsent review note with the draft to the other machine", async () => {
-  const { appAtomRegistry } = await import("./registry.ts");
-  const { installMovedThreadDrafts } = await import("./threadRun.ts");
   const {
     addReviewComment,
     pendingReviewCommentsAtom,
