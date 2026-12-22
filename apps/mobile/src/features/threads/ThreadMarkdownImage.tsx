@@ -68,33 +68,53 @@ async function readSvgXml(uri: string, signal: AbortSignal): Promise<string> {
   return response.text();
 }
 
-type SvgDocument = { readonly ast: JsxAST; readonly size: ImageSize | null };
-type SvgSource = { readonly uri: string; readonly scheme: FaviconColorScheme };
+type SvgDocument = {
+  readonly ast: Readonly<Record<FaviconColorScheme, JsxAST>>;
+  readonly size: ImageSize | null;
+};
 
 const applySvgStylesheet = withSvgStylesheet(inlineStyles, (value) => processColor(value) != null);
+
+function parseSvgDocument(xml: string): SvgDocument {
+  const unstyled = () => {
+    const ast = parse(xml);
+    if (!ast) throw new Error("SVG has no root element");
+    return ast;
+  };
+  // A stylesheet the CSS library cannot apply leaves the image as it is drawn without one.
+  const styled = (scheme: FaviconColorScheme) => {
+    try {
+      return parse(resolveSvgColorScheme(xml, scheme), applySvgStylesheet) ?? unstyled();
+    } catch {
+      return unstyled();
+    }
+  };
+  const hasStylesheet = xml.includes("<style");
+  const light = hasStylesheet ? styled("light") : unstyled();
+  const dark = hasStylesheet && xml.includes("prefers-color-scheme") ? styled("dark") : light;
+  return { ast: { light, dark }, size: resolveSvgImageSize(light.props) };
+}
 
 // Feed rows unmount as they scroll away. Only parsed documents outlive their
 // readers (for the row that scrolls back); a failed load is dropped with its last
 // reader so the next mount fetches again.
-const parsedSvgDocumentAtom = Atom.family((_source: SvgSource) =>
+const parsedSvgDocumentAtom = Atom.family((_uri: string) =>
   Atom.make<SvgDocument | null>(null).pipe(
     Atom.setIdleTTL(60_000),
     Atom.withLabel("mobile:thread-markdown-svg-parsed"),
   ),
 );
 
-const svgDocumentAtom = Atom.family((source: SvgSource) =>
+const svgDocumentAtom = Atom.family((uri: string) =>
   Atom.make((get) => {
-    const parsed = parsedSvgDocumentAtom(source);
+    const parsed = parsedSvgDocumentAtom(uri);
     const cached = get(parsed);
     if (cached !== null) return Effect.succeed(cached);
     return Effect.tryPromise({
       try: async (signal): Promise<SvgDocument> => {
-        const xml = await readSvgXml(source.uri, signal);
+        const xml = await readSvgXml(uri, signal);
         signal.throwIfAborted();
-        const ast = parse(resolveSvgColorScheme(xml, source.scheme), applySvgStylesheet);
-        if (!ast) throw new Error("SVG has no root element");
-        return { ast, size: resolveSvgImageSize(ast.props) };
+        return parseSvgDocument(xml);
       },
       catch: (cause) => new SvgLoadError({ cause }),
     }).pipe(Effect.tap((document) => Effect.sync(() => get.set(parsed, document))));
@@ -127,11 +147,8 @@ export function ThreadMarkdownImageView(props: {
     measuredWidth > 0 && contextWidth > 0
       ? Math.min(contextWidth, measuredWidth)
       : contextWidth || measuredWidth;
-  const { themeAppearance } = useAppearancePreferences();
   const svg = useAtomValue(
-    props.format === "svg" && props.uri !== null
-      ? svgDocumentAtom({ uri: props.uri, scheme: themeAppearance })
-      : noSvgDocumentAtom,
+    props.format === "svg" && props.uri !== null ? svgDocumentAtom(props.uri) : noSvgDocumentAtom,
   );
   const svgDocument = AsyncResult.isSuccess(svg) ? svg.value : null;
   // Keyed by source so a new source drops the previous image's decoded dimensions.
@@ -299,11 +316,15 @@ function ThreadMarkdownImageLoading() {
   );
 }
 
-function ThreadMarkdownSvg(props: { readonly ast: JsxAST | null }) {
+function ThreadMarkdownSvg(props: { readonly ast: SvgDocument["ast"] | null }) {
+  const { themeAppearance } = useAppearancePreferences();
   return props.ast === null ? (
     <ThreadMarkdownImageLoading />
   ) : (
-    <SvgAst ast={props.ast} override={{ width: "100%", height: "100%", accessible: false }} />
+    <SvgAst
+      ast={props.ast[themeAppearance]}
+      override={{ width: "100%", height: "100%", accessible: false }}
+    />
   );
 }
 

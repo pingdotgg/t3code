@@ -79,7 +79,7 @@ export function svgImageLoaderFor(
 ): ImageLoader {
   const { pixelSize = SVG_PIXEL_SIZE, scheme } = options;
   const forScheme = (svg: string) =>
-    scheme === undefined ? svg : resolveSvgColorScheme(svg, scheme);
+    scheme === undefined || !svg.includes("<style") ? svg : resolveSvgColorScheme(svg, scheme);
   const key = `${pixelSize}:${scheme ?? ""}:${url}`;
   const cached = svgLoaders.get(key);
   if (cached !== undefined) return cached;
