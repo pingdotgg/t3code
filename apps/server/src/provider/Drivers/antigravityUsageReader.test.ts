@@ -730,6 +730,7 @@ const scanUsage = Effect.fn("test.scanUsage")(function* (
   dir: string,
   retentionCutoffMs = 0,
   fromMemory = false,
+  expectedStatus: "ok" | "partial" = "ok",
 ) {
   const service = yield* AntigravityUsage.AntigravityUsage;
   const scans = yield* service.scan({
@@ -746,6 +747,7 @@ const scanUsage = Effect.fn("test.scanUsage")(function* (
     retentionCutoffMs,
     fromMemory,
   });
+  for (const scan of scans) assert.strictEqual(scan.status, expectedStatus);
   yield* service.awaitPersisted;
   return scans[0]!.files?.flatMap((file) => file.records) ?? [];
 });
@@ -765,7 +767,7 @@ const persistenceFixture = Effect.gen(function* () {
       return [
         file(name),
         {
-          f: "deleted",
+          f: "10:20:20/-",
           m: [],
           c: [[1000 + i, 0, i + 1, 10, 0, 0, 0, 0, key, 246, 0, 2, [key]]],
         },
@@ -838,9 +840,55 @@ it.effect("migrates v3 history, persists cumulative updates and expirations, the
   }).pipe(Effect.provide(hostLayer)),
 );
 
+it.effect("merges history saved during a downgrade without undoing newer changes or removals", () =>
+  Effect.gen(function* () {
+    const { fs, dir, base, changes, legacy, file, addStep, restart } = yield* persistenceFixture;
+    const original = decodeAntigravityUsageCache(JSON.parse(yield* fs.readFileString(base)));
+    yield* addStep("live", "second", 1);
+    yield* fs.utimes(file("live"), 100, 100);
+    yield* restart(1001);
+    assert.isTrue(yield* fs.exists(changes));
+    yield* fs.remove(file("live"));
+
+    yield* addStep("downgraded", "unique");
+    yield* addStep("saved-1", "newer-wal");
+    const olderServer = makeAntigravityUsageCache();
+    yield* readAntigravityUsage(dir, 0, olderServer);
+    const entries = olderServer.databases;
+    entries.set(file("live"), { ...original.get(file("live"))!, fingerprint: "10:30:30/-" });
+    entries.set(file("saved-0"), original.get(file("saved-0"))!);
+    entries.set(file("saved-1"), {
+      ...entries.get(file("saved-1"))!,
+      fingerprint: "10:10:10/5:40:40",
+    });
+    const { version, strings, databases } = JSON.parse(
+      [...encodeAntigravityUsageCache(entries, "legacy")].join(""),
+    );
+    const downgraded = JSON.stringify({ version, strings, databases });
+    yield* fs.writeFileString(legacy, downgraded);
+    yield* fs.remove(file("downgraded"));
+    yield* fs.remove(file("saved-1"));
+
+    const merged = yield* restart();
+    const keys = merged.map((record) => record.dedupeKey);
+    assert.include(keys, "antigravity:11:unique");
+    assert.include(keys, "antigravity:11:second");
+    assert.include(keys, "antigravity:11:newer-wal");
+    assert.notInclude(keys, "antigravity:11:saved-1");
+    assert.notInclude(keys, "antigravity:11:saved-0");
+    assert.isFalse(yield* fs.exists(legacy));
+    assert.deepStrictEqual(yield* restart(), merged);
+
+    // A crash after publishing the merge can leave the same v1 file behind.
+    yield* fs.writeFileString(legacy, downgraded);
+    assert.deepStrictEqual(yield* restart(), merged);
+    assert.isFalse(yield* fs.exists(legacy));
+  }).pipe(Effect.provide(hostLayer)),
+);
+
 it.effect("keeps recoverable cache-only changes and removals beside damaged records", () =>
   Effect.gen(function* () {
-    const { fs, base, changes, file, addStep, restart, initial } = yield* persistenceFixture;
+    const { fs, dir, base, changes, file, addStep, restart, initial } = yield* persistenceFixture;
     yield* addStep("added", "new");
     const saved = yield* restart(1001);
     yield* fs.remove(file("added"));
@@ -853,26 +901,31 @@ it.effect("keeps recoverable cache-only changes and removals beside damaged reco
       databases: { [file("bad")]: { f: "bad", c: [null], m: [] } },
     });
     yield* fs.writeFileString(changes, `${broken}\n{\n${delta}`);
-    assert.deepStrictEqual(yield* restart(0, true), saved);
+    const partial = yield* scanUsage(dir, 0, true, "partial").pipe(
+      Effect.provide(AntigravityUsage.layer),
+    );
+    assert.deepStrictEqual(partial, saved);
+    assert.isFalse(yield* fs.exists(changes));
     const recovered = yield* restart(1002);
     assert.deepStrictEqual(
       recovered,
       saved.filter((record) => record.sessionId !== "saved-1"),
     );
     assert.deepStrictEqual(yield* restart(0, true), recovered);
-    assert.isFalse(yield* fs.exists(changes));
 
     yield* fs.writeFileString(changes, "null");
-    const after = yield* restart(1003);
+    const after = yield* scanUsage(dir, 1003, false, "partial").pipe(
+      Effect.provide(AntigravityUsage.layer),
+    );
     assert.strictEqual(after.length, initial.length - 2);
     assert.isFalse(yield* fs.exists(changes));
     assert.deepStrictEqual(yield* restart(0, true), after);
   }).pipe(Effect.provide(hostLayer)),
 );
 
-it.effect("retries an unreadable sidecar before allowing writes", () =>
+it.effect("retries unreadable sidecar and legacy files before allowing writes", () =>
   Effect.gen(function* () {
-    const { fs, dir, base, changes, file, addStep, restart } = yield* persistenceFixture;
+    const { fs, dir, base, changes, legacy, file, addStep, restart } = yield* persistenceFixture;
     yield* addStep("added", "new");
     const saved = yield* restart();
     yield* fs.remove(file("added"));
@@ -880,10 +933,14 @@ it.effect("retries an unreadable sidecar before allowing writes", () =>
     yield* fs.rename(changes, `${changes}.saved`);
     yield* fs.makeDirectory(changes);
     yield* Effect.gen(function* () {
-      yield* scanUsage(dir, 1002);
+      yield* scanUsage(dir, 1002, false, "partial");
       assert.strictEqual(yield* fs.readFileString(base), snapshot);
       yield* fs.remove(changes, { recursive: true });
       yield* fs.rename(`${changes}.saved`, changes);
+      yield* fs.makeDirectory(legacy);
+      yield* scanUsage(dir, 1002, false, "partial");
+      assert.isTrue(yield* fs.exists(legacy));
+      yield* fs.remove(legacy, { recursive: true });
       assert.deepStrictEqual(yield* scanUsage(dir), saved);
     }).pipe(Effect.provide(AntigravityUsage.layer));
   }).pipe(Effect.provide(hostLayer)),

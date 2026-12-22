@@ -30,6 +30,7 @@ import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   LEGACY_ANTIGRAVITY_CACHE_FILE_NAME,
   antigravityCacheBase,
+  antigravityDatabaseMtime,
   antigravityRateModel,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
@@ -72,6 +73,7 @@ const make = Effect.gen(function* () {
   const legacyPath = path.join(host.paths.stateDir, LEGACY_ANTIGRAVITY_CACHE_FILE_NAME);
   let base: ReturnType<typeof antigravityCacheBase> | undefined;
   let migrating = false;
+  let damaged = false;
   const readFile = (filePath: string) =>
     fileSystem
       .readFileString(filePath)
@@ -79,40 +81,59 @@ const make = Effect.gen(function* () {
   const ensureLoaded = yield* Effect.cachedWithTTL(
     Effect.gen(function* () {
       const current = yield* readFile(cachePath);
-      const raw = current ?? (yield* readFile(legacyPath));
-      if (raw === undefined) return;
+      const legacy = yield* readFile(legacyPath);
       const changes = current === undefined ? undefined : yield* readFile(changesPath);
-      const document = Option.getOrUndefined(decodeCacheFile(raw));
-      const decoded = decodeAntigravityUsageCache(document);
-      for (const [canonical, entry] of decoded) cache.databases.set(canonical, entry);
-      if (current === undefined) {
-        migrating = decoded.size > 0;
-        cache.dirty = migrating;
-        return;
-      }
-      if (!Predicate.isObject(document) || typeof document.baseId !== "string") return;
-      base = antigravityCacheBase(document.baseId, decoded);
-      if (changes === undefined) return;
-      let damaged = false;
-      for (const line of changes.trimEnd().split("\n")) {
-        const patch = Option.getOrUndefined(decodeCacheFile(line));
-        if (!Predicate.isObject(patch) || typeof patch.baseId !== "string") {
-          damaged = true;
-          continue;
+      if (current !== undefined) {
+        const document = Option.getOrUndefined(decodeCacheFile(current));
+        const decoded = decodeAntigravityUsageCache(document);
+        for (const [canonical, entry] of decoded) cache.databases.set(canonical, entry);
+        if (Predicate.isObject(document) && typeof document.baseId === "string") {
+          base = antigravityCacheBase(document.baseId, decoded);
         }
-        if (patch.baseId !== document.baseId) continue;
-        if (Array.isArray(patch.removed)) {
-          for (const canonical of patch.removed) {
-            if (typeof canonical === "string") cache.databases.delete(canonical);
-            else damaged = true;
+      }
+      const removedBySidecar = legacy === undefined ? undefined : new Set<string>();
+      if (base !== undefined && changes !== undefined) {
+        for (const line of changes.trimEnd().split("\n")) {
+          const patch = Option.getOrUndefined(decodeCacheFile(line));
+          if (!Predicate.isObject(patch) || typeof patch.baseId !== "string") {
+            damaged = true;
+            continue;
+          }
+          if (patch.baseId !== base.id) continue;
+          if (Array.isArray(patch.removed)) {
+            for (const canonical of patch.removed) {
+              if (typeof canonical === "string") {
+                cache.databases.delete(canonical);
+                removedBySidecar?.add(canonical);
+              } else damaged = true;
+            }
+          }
+          const entries = decodeAntigravityUsageCache(patch);
+          if (entries.size === 0 && !Array.isArray(patch.removed)) damaged = true;
+          for (const [canonical, entry] of entries) {
+            cache.databases.set(canonical, entry);
+            removedBySidecar?.delete(canonical);
           }
         }
-        const entries = decodeAntigravityUsageCache(patch);
-        if (entries.size === 0 && !Array.isArray(patch.removed)) damaged = true;
-        for (const [canonical, entry] of entries) cache.databases.set(canonical, entry);
+      }
+      if (legacy !== undefined) {
+        const entries = decodeAntigravityUsageCache(Option.getOrUndefined(decodeCacheFile(legacy)));
+        for (const [canonical, entry] of entries) {
+          if (removedBySidecar?.has(canonical)) continue;
+          const existing = cache.databases.get(canonical);
+          if (
+            existing === undefined ||
+            antigravityDatabaseMtime(entry) > antigravityDatabaseMtime(existing)
+          ) {
+            cache.databases.set(canonical, entry);
+          }
+        }
+        migrating = true;
+        cache.dirty = true;
       }
       if (damaged) {
-        base = undefined;
+        cache.dirty = true;
+        if (!migrating) base = undefined;
         yield* Effect.logWarning("Some Antigravity usage cache changes could not be decoded.");
       }
     }),
@@ -123,22 +144,24 @@ const make = Effect.gen(function* () {
     if (!cache.dirty) return;
     cache.dirty = false;
     yield* Effect.gen(function* () {
-      const changes = base?.changes(cache.databases);
+      const changes = base?.changes(cache.databases, migrating);
       if (changes !== undefined) {
-        return yield* writeFileStringAtomically({ filePath: changesPath, contents: changes });
+        yield* writeFileStringAtomically({ filePath: changesPath, contents: changes });
+      } else {
+        const id = yield* random.uuidV4();
+        // Scans can replace entries while the writer yields between batches.
+        const snapshot = new Map(cache.databases);
+        yield* writeFileStringAtomically({
+          filePath: cachePath,
+          contents: encodeAntigravityUsageCache(snapshot, id),
+        });
+        base = antigravityCacheBase(id, snapshot);
+        yield* fileSystem.remove(changesPath, { force: true }).pipe(Effect.ignore({ log: true }));
       }
-      const id = yield* random.uuidV4();
-      // Scans can replace entries while the writer yields between batches.
-      const snapshot = new Map(cache.databases);
-      yield* writeFileStringAtomically({
-        filePath: cachePath,
-        contents: encodeAntigravityUsageCache(snapshot, id),
-      });
-      base = antigravityCacheBase(id, snapshot);
-      yield* fileSystem.remove(changesPath, { force: true }).pipe(Effect.ignore({ log: true }));
+      damaged = false;
       if (migrating) {
+        yield* fileSystem.remove(legacyPath, { force: true });
         migrating = false;
-        yield* fileSystem.remove(legacyPath, { force: true }).pipe(Effect.ignore({ log: true }));
       }
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -248,13 +271,14 @@ const make = Effect.gen(function* () {
       readonly existingDirs: ReadonlySet<string>;
     },
     markRefreshing: boolean,
+    cacheIncomplete: boolean,
   ): ProviderUsageScan[] => {
     const scanned: ProviderUsageScan[] = [];
     for (const dir of dirs) {
       const exists = result.existingDirs.has(dir);
-      const failed = result.errors.some(
-        (error) => error === dir || error.startsWith(`${dir}${path.sep}`),
-      );
+      const failed =
+        cacheIncomplete ||
+        result.errors.some((error) => error === dir || error.startsWith(`${dir}${path.sep}`));
       const filesForDir =
         !exists && !failed ? null : result.files.filter((file) => file.root === dir);
       const hasRecords =
@@ -287,6 +311,7 @@ const make = Effect.gen(function* () {
         Effect.logWarning("Could not read the Antigravity usage cache.").pipe(Effect.as(false)),
       ),
     );
+    const cacheIncomplete = !loaded || damaged;
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
     for (const { instanceId } of instances) {
@@ -324,7 +349,7 @@ const make = Effect.gen(function* () {
         Effect.provideService(Path.Path, path),
       );
       if (cachedResult.files.some((file) => file.records.length > 0)) {
-        return buildScanned(dirs, cachedResult, true);
+        return buildScanned(dirs, cachedResult, true, cacheIncomplete);
       }
     }
 
@@ -339,7 +364,7 @@ const make = Effect.gen(function* () {
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
         Effect.provideService(Path.Path, path),
       );
-      return buildScanned(dirs, cachedResult, false);
+      return buildScanned(dirs, cachedResult, false, cacheIncomplete);
     }
 
     return yield* scanLock.withPermit(
@@ -357,7 +382,7 @@ const make = Effect.gen(function* () {
             windowStartMs,
             cache,
           ).pipe(Effect.provideService(Path.Path, path));
-          return buildScanned(dirs, cachedResult, false);
+          return buildScanned(dirs, cachedResult, false, cacheIncomplete);
         }
         const result = yield* readAntigravityUsage(
           dirs,
@@ -370,9 +395,9 @@ const make = Effect.gen(function* () {
         );
         // Never mark a partial scan fresh; a transient DB lock must retry on the next read.
         cache.lastScannedAtMs =
-          loaded && result.errors.length === 0 ? yield* Clock.currentTimeMillis : 0;
+          !cacheIncomplete && result.errors.length === 0 ? yield* Clock.currentTimeMillis : 0;
         if (cache.dirty) yield* schedulePersist;
-        return buildScanned(dirs, result, false);
+        return buildScanned(dirs, result, false, cacheIncomplete);
       }),
     );
   });

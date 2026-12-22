@@ -52,6 +52,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
+import { ANTIGRAVITY_CACHE_FILE_NAME } from "../provider/Drivers/antigravityUsageReader.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
@@ -1625,6 +1626,52 @@ describe("UsageService", () => {
           layerService({ prefix, home, settings: withDefaultInstances(settings, "antigravity") }),
         ),
       );
+    }),
+  );
+
+  it.effect("retries unreadable Antigravity history even within the summary freshness window", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const prefix = "usage-antigravity-retry";
+      const layers = layerService({
+        prefix,
+        home,
+        settings: withDefaultInstances(settings, "antigravity"),
+      });
+      const dir = NodePath.join(home, "antigravity");
+      yield* Effect.promise(() => writeAntigravityStep(dir));
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 7);
+        yield* service.awaitPersisted;
+      }).pipe(Effect.provide(layers));
+
+      yield* Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const base = NodePath.join(
+          (yield* ServerConfig.ServerConfig).stateDir,
+          ANTIGRAVITY_CACHE_FILE_NAME,
+        );
+        const changes = `${base}.changes`;
+        const saved = yield* fs.readFileString(base);
+        yield* fs.writeFileString(base, JSON.stringify({ ...JSON.parse(saved), databases: {} }));
+        yield* fs.remove(dir, { recursive: true });
+        yield* fs.makeDirectory(changes);
+        const service = yield* UsageService.make;
+        const input = { ...WINDOW, maxStaleMs: 60_000 };
+        const first = yield* service.readSummary(input);
+        const sources = first.sources.filter(
+          (source) => source.fingerprint.provider === "antigravity",
+        );
+        assert.isNotEmpty(sources);
+        for (const source of sources) {
+          assert.strictEqual(source.status, "partial");
+          assert.strictEqual(source.message, "Some Antigravity history could not be read.");
+        }
+        yield* fs.remove(changes, { recursive: true });
+        yield* fs.writeFileString(changes, saved);
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(input)), 7);
+      }).pipe(Effect.provide(layers));
     }),
   );
 

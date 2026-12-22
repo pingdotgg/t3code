@@ -611,7 +611,7 @@ export function antigravityCacheBase(id: string, databases: Databases) {
   }
   return {
     id,
-    changes(current: Databases) {
+    changes(current: Databases, migrating: boolean) {
       const changed = new Map<string, CachedDatabase>();
       const removed: string[] = [];
       let rows = 0;
@@ -625,7 +625,11 @@ export function antigravityCacheBase(id: string, databases: Databases) {
         removed.push(canonical);
         rows += weight;
       }
-      if (rows * 4 >= total || (changed.size + removed.length) * 4 >= weights.size)
+      // Keep removals replayable across a crash between publishing the merge and deleting v1.
+      if (
+        !(migrating && removed.length > 0) &&
+        (rows * 4 >= total || (changed.size + removed.length) * 4 >= weights.size)
+      )
         return undefined;
       return encodeChanges(id, changed, removed);
     },
@@ -963,6 +967,14 @@ interface DiscoveredDb {
 interface StattedDb extends DiscoveredDb {
   readonly fingerprint: string | null;
   readonly mtimeMs: number;
+}
+
+export function antigravityDatabaseMtime({ fingerprint }: CachedDatabase): number {
+  const [main, wal] = fingerprint.split("/");
+  return Math.max(
+    Number(main?.split(":")[1]),
+    wal === "-" ? -Infinity : Number(wal?.split(":")[1]),
+  );
 }
 
 async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<readonly StattedDb[]> {
