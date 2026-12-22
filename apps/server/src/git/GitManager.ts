@@ -1630,12 +1630,16 @@ export const make = Effect.gen(function* () {
     includeBranchChanges: boolean,
   ) {
     const details = yield* gitCore
-      .statusDetailsLocal(cwd, { includeDivergence: false, includeBranchChanges })
+      .statusDetailsLocal(cwd, {
+        includeDivergence: false,
+        includeBranchChanges,
+        includeHostingConfig: true,
+      })
       .pipe(
         Effect.catchIf(isNotGitRepositoryError, () => Effect.succeed(nonRepositoryStatusDetails)),
       );
     const hostingProvider = details.hasOriginRemote
-      ? yield* resolveHostingProviderForLocalStatus(cwd, details.branch)
+      ? yield* resolveHostingProviderForLocalStatus(cwd, details.branch, details.hostingConfig)
       : null;
 
     return {
@@ -2156,7 +2160,11 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     return handle?.context?.provider ?? provider;
   });
-  const resolveHostingProviderForLocalStatus = (cwd: string, branch: string | null) =>
+  const resolveHostingProviderForLocalStatus = (
+    cwd: string,
+    branch: string | null,
+    statusRead: GitVcsDriver.GitHostingConfigRead | undefined,
+  ) =>
     Effect.suspend(() => {
       const reads: SharedPrLookupGitReads = {
         open: true,
@@ -2167,29 +2175,44 @@ export const make = Effect.gen(function* () {
         configValues: new Map(),
         remoteUrls: new Map(),
       };
-      // One config read answers both the branch's remote and that remote's URL.
-      const preload = Effect.gen(function* () {
-        if (branch === null) return;
+      const readHostingConfig = Effect.gen(function* () {
+        if (statusRead !== undefined) return statusRead;
+        if (branch === null) return null;
         const readAtMs = yield* Clock.currentTimeMillis;
         const result = yield* gitCore
           .execute({
             operation: "GitManager.readHostingConfig",
             cwd,
-            args: ["config", "-z", "--get-regexp", "^(branch\\..*\\.remote|remote\\..*\\.url)$"],
+            args: ["config", "-z", "--get-regexp", `^(${GitVcsDriver.HOSTING_CONFIG_KEYS})$`],
             allowNonZeroExit: true,
           })
           .pipe(Effect.orElseSucceed(() => null));
         // Exit 1 means no key matched; anything else falls back to the individual reads.
-        if (result === null || result.exitCode > 1 || result.stdoutTruncated) return;
-        const entries = result.stdout.split("\0").map((entry) => entry.split(/\n([^]*)/, 2));
-        const branchKey = `branch.${branch}.remote`;
-        const remote = trimAsciiWhitespace(
-          entries.findLast(([key]) => key === branchKey)?.[1] ?? "",
-        );
-        reads.configValues.set(branchKey, { readAtMs, value: remote || null });
+        if (result === null || result.exitCode > 1 || result.stdoutTruncated) return null;
+        return { readAtMs, entries: GitVcsDriver.parseConfigEntries(result.stdout) };
+      });
+      // One config read answers both the branch's remote and that remote's URL.
+      const preload = Effect.gen(function* () {
+        const read = yield* readHostingConfig;
+        if (read === null) return;
+        const { readAtMs } = read;
+        const branchKey = branch === null ? null : `branch.${branch}.remote`;
+        let remote = "";
+        const urlsByKey = new Map<string, string[]>();
+        for (const [key, value] of read.entries) {
+          if (key === branchKey) {
+            remote = trimAsciiWhitespace(value ?? "");
+          } else if (key.startsWith("remote.")) {
+            const urls = urlsByKey.get(key);
+            if (urls === undefined) urlsByKey.set(key, [value ?? ""]);
+            else urls.push(value ?? "");
+          }
+        }
+        if (branchKey !== null) {
+          reads.configValues.set(branchKey, { readAtMs, value: remote || null });
+        }
         for (const name of new Set([remote || "origin", "origin"])) {
-          const urlKey = `remote.${name}.url`;
-          const urls = entries.filter(([key]) => key === urlKey).map(([, value]) => value ?? "");
+          const urls = urlsByKey.get(`remote.${name}.url`) ?? [];
           reads.remoteUrls.set(name, { readAtMs, value: yield* fetchUrlFrom(cwd, urls) });
         }
       });
