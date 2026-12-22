@@ -3844,7 +3844,7 @@ export const layerWithOptions = (
                 (workspaceChanged ||
                   (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
               ) {
-                // Pins such as a listening dev server must not keep a new turn on a stale catalog.
+                // Pins such as a listening dev server must not keep a new turn on a stale catalog or directory.
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
                   reason: "manual_shutdown",
