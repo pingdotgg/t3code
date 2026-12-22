@@ -219,6 +219,7 @@ export function ConfirmRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const [armed, setArmed] = useState(false);
+  if (props.disabled === true && armed) setArmed(false);
   const iconTint =
     props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.icon;
   const textTint =
