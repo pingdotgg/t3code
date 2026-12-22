@@ -8,6 +8,7 @@ import {
   type SpeechModelUnloadTimeout,
   type SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
+import { makeVoiceDecoder } from "@t3tools/shared/m4a";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import * as Cause from "effect/Cause";
@@ -19,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -183,9 +185,9 @@ export class SpeechService extends Context.Service<
     readonly prepareModel: Effect.Effect<void, SpeechError>;
     readonly unloadModel: () => Effect.Effect<void, SpeechError>;
     readonly transcribe: (
-      pcmBytes: Uint8Array,
+      audioBytes: Uint8Array,
       options: SpeechTranscriptionOptions,
-      encoding?: SpeechAudioEncoding,
+      encoding?: SpeechAudioEncoding | "m4a",
     ) => Effect.Effect<string, SpeechError>;
     readonly startStream: (
       options: SpeechTranscriptionOptions,
@@ -223,6 +225,7 @@ const make = Effect.gen(function* () {
   const store = yield* SpeechModelStore.SpeechModelStore;
   const cleanupTagger = yield* SpeechCleanupTagger.SpeechCleanupTagger;
   const nativeRuntime = yield* NativeSpeechRuntime;
+  const decodeVoice = yield* makeVoiceDecoder;
   const scope = yield* Effect.scope;
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
@@ -719,29 +722,39 @@ const make = Effect.gen(function* () {
   });
 
   const transcribe: SpeechService["Service"]["transcribe"] = Effect.fn("SpeechService.transcribe")(
-    function* (pcmBytes, options, encoding = "float32") {
+    function* (audioBytes, options, encoding = "float32") {
       const settings = yield* readSettings("transcription");
       return yield* exclusive(
         "transcription",
         Effect.gen(function* () {
           yield* requireSupported;
+          const definition = selectedModel(settings);
+          const [modelPath, installedVadPath] = yield* Effect.all(
+            [installedModelPath(definition), store.installedPath(SILERO_VAD)],
+            { concurrency: "unbounded" },
+          );
+          // Bound decoded PCM16 to the same duration as a 1 GiB Float32 upload.
+          const samples =
+            encoding === "m4a"
+              ? yield* decodeVoice(audioBytes, 512 * 1024 * 1024)
+              : Option.some(audioBytes);
+          if (Option.isNone(samples))
+            return yield* new SpeechInvalidAudioError({
+              byteLength: audioBytes.byteLength,
+              message: "Invalid M4A audio.",
+            });
           const pcm = yield* Effect.try({
-            try: () => decodeSpeechPcm(pcmBytes, encoding),
+            try: () => decodeSpeechPcm(samples.value, encoding === "m4a" ? "pcm16" : encoding),
             catch: (cause) => speechError("transcription", cause),
           });
           if (pcm.length === 0) return "";
           activeTranscriptions += 1;
           return yield* Effect.gen(function* () {
-            const definition = selectedModel(settings);
             const language = effectiveSpeechLanguage(definition, options.speechLanguage);
             const translateToEnglish =
               options.speechTranslateToEnglish &&
               definition.supportsTranslation &&
               language !== "en";
-            const [modelPath, installedVadPath] = yield* Effect.all(
-              [installedModelPath(definition), store.installedPath(SILERO_VAD)],
-              { concurrency: "unbounded" },
-            );
             const loaded = yield* Effect.tryPromise({
               try: (signal) =>
                 loadModel(
@@ -904,6 +917,15 @@ const make = Effect.gen(function* () {
     loaded = streamModel;
     const vadPath = yield* silenceModelPath(streamModel, options, streamModel.supportsStreaming);
     let translateToEnglish = false;
+    // Native streaming decoders ignore vocabulary, so a stream with dictionary terms decodes
+    // the finished recording once more the way a batch transcription would. Hints alone
+    // (sent with nearly every recording) are not worth a second decode.
+    const finalPass = () =>
+      streamModel.supportsStreaming && streamModel.supportsVocabulary && customWords.length > 0;
+    const finalVadPath = finalPass()
+      ? yield* silenceModelPath(streamModel, options, false)
+      : undefined;
+    let nativeOptions: Parameters<LoadedModel["begin"]>[0] = { timestamps: "none" };
     const beginStream = async () => {
       translateToEnglish =
         options.speechTranslateToEnglish &&
@@ -915,20 +937,17 @@ const make = Effect.gen(function* () {
           ? recognitionWords
           : undefined;
       const hint = nativeSpeechLanguage(streamModel.languages, language);
-      await streamModel.begin(
-        {
-          timestamps: "none",
-          ...(hint ? { language: hint } : {}),
-          ...(translateToEnglish ? { task: "translate", targetLanguage: "en" } : {}),
-          ...(vocabulary ? { vocabulary } : {}),
-        },
-        options.speechSilenceFiltering,
-        vadPath,
-      );
+      nativeOptions = {
+        timestamps: "none",
+        ...(hint ? { language: hint } : {}),
+        ...(translateToEnglish ? { task: "translate", targetLanguage: "en" } : {}),
+        ...(vocabulary ? { vocabulary } : {}),
+      };
+      await streamModel.begin(nativeOptions, options.speechSilenceFiltering, vadPath);
       correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, dictionary);
       started = true;
     };
-    // Audio already fed is kept only when a CPU restart is still possible.
+    // Audio already fed is kept only for the final pass or while a CPU restart is still possible.
     const received: Float32Array[] = [];
     let retriedOnCpu = false;
     const shouldRetainForRetry = () =>
@@ -946,7 +965,7 @@ const make = Effect.gen(function* () {
       loaded = streamModel;
       await beginStream();
       let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
-      const replay = received.splice(0, received.length);
+      const replay = finalPass() ? [...received] : received.splice(0, received.length);
       for (const chunk of replay) {
         if (closed || signal.aborted) throw new Error("Speech stream is closed.");
         update = await streamModel.feed(chunk);
@@ -986,7 +1005,7 @@ const make = Effect.gen(function* () {
               message: "Speech stream audio limit exceeded.",
             });
           const pcm = decodeSpeechPcm(bytes, wire.audioEncoding);
-          if (shouldRetainForRetry()) received.push(pcm);
+          if (finalPass() || shouldRetainForRetry()) received.push(pcm);
           let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
           try {
             update = await streamModel.feed(pcm);
@@ -1026,6 +1045,27 @@ const make = Effect.gen(function* () {
         } catch (cause) {
           started = false;
           throw cause;
+        }
+        if (text && finalPass()) {
+          const recording = new Float32Array(
+            received.reduce((sum, chunk) => sum + chunk.length, 0),
+          );
+          let offset = 0;
+          for (const chunk of received.splice(0, received.length)) {
+            recording.set(chunk, offset);
+            offset += chunk.length;
+          }
+          const inference = streamModel;
+          text = await inference
+            .transcribe(recording, nativeOptions, options.speechSilenceFiltering, finalVadPath)
+            .then(
+              (result) => result.text || text,
+              () => {
+                // The streamed text stands; a model that failed a run is not reused.
+                dropModel(inference);
+                return text;
+              },
+            );
         }
         finished = true;
         return correct(text);
