@@ -1,8 +1,9 @@
 import {
-  OrchestrationV2ShellStreamItem,
+  OrchestrationV2ShellStreamItemBase,
   OrchestrationV2ThreadShell,
   ORCHESTRATION_V2_WS_METHODS,
   RpcScopeAuthorization,
+  withCompactShellStreamItemWire,
   WsOrchestrationV2SubscribeShellRpc,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -37,7 +38,11 @@ const ThreadShellReusingUnchanged = Schema.declareConstructor<
   () => (wire, _ast, options) => {
     const id = Predicate.hasProperty(wire, "id") ? wire.id : undefined;
     const last = lastDecodedThreadShells.get(id);
-    if (last !== undefined && sameData(last.wire, wire)) return Effect.succeed(last.thread);
+    if (last !== undefined && sameData(last.wire, wire)) {
+      lastDecodedThreadShells.delete(id);
+      lastDecodedThreadShells.set(id, last);
+      return Effect.succeed(last.thread);
+    }
     return Effect.map(decodeThreadShell(wire, options), (thread) => {
       lastDecodedThreadShells.delete(id);
       lastDecodedThreadShells.set(id, { wire, thread });
@@ -51,11 +56,13 @@ const ThreadShellReusingUnchanged = Schema.declareConstructor<
   { toCodecJson: () => undefined },
 );
 
-const ShellStreamItem = OrchestrationV2ShellStreamItem.mapMembers((members) =>
-  members.map((member) =>
-    "thread" in member.fields && member.fields.thread === OrchestrationV2ThreadShell
-      ? Schema.Struct({ ...member.fields, thread: ThreadShellReusingUnchanged })
-      : member,
+const ShellStreamItem = withCompactShellStreamItemWire(
+  OrchestrationV2ShellStreamItemBase.mapMembers((members) =>
+    members.map((member) =>
+      "thread" in member.fields && member.fields.thread === OrchestrationV2ThreadShell
+        ? Schema.Struct({ ...member.fields, thread: ThreadShellReusingUnchanged })
+        : member,
+    ),
   ),
 );
 

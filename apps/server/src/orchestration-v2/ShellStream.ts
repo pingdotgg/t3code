@@ -5,6 +5,7 @@ import type {
   OrchestrationV2OlderSettledThreads,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadShellPatch,
   OrchestrationV2ThreadShellSnapshot,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2StoredEvent,
@@ -14,13 +15,13 @@ import type {
 import {
   isListedThreadLineage,
   isLiveSubagentShell,
+  isMovedThreadId,
   isOlderSettledThreadShell,
   OrchestrationProjectShell as ProjectShellSchema,
-  OrchestrationV2ThreadShell as ThreadShellSchema,
 } from "@t3tools/contracts";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - a synchronous digest of a few project rows.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous digest of a few project rows.
 import * as NodeCrypto from "node:crypto";
 import type * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
@@ -41,10 +42,9 @@ import type { ShellChanges } from "./ShellChangeLog.ts";
 
 type ShellDelta = Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>;
 
-// Replaying each intervening event costs a shell refetch; past this gap a
-// single O(active-threads) snapshot is cheaper and bounded.
+export const SHELL_EVENT_BATCH_SIZE = 512;
+// Bound the fallback replay by both event count and bytes. A single tool payload can be large.
 const SHELL_RESUME_MAX_GAP = 1_000;
-// Row counts do not bound large tool payloads; sum stored JSON bytes in SQL and snapshot above budget.
 const SHELL_REPLAY_PAYLOAD_BUDGET_BYTES = 8 * 1024 * 1024;
 
 /**
@@ -74,6 +74,14 @@ export const planShellResume = Effect.fnUntraced(function* (
   }
   const replayGap = headSequence - afterSequence;
   if (replayGap < 0) return { kind: "snapshot" } satisfies ShellResumePlan;
+  // The log already coalesced one batch. Across batches a parent may appear both before and
+  // after a waking child. Keeping only its last update would force a snapshot in guardShellChains.
+  if (replayGap <= SHELL_EVENT_BATCH_SIZE) {
+    const changes = yield* events.shellChangesAfter(afterSequence);
+    if (changes?.throughSequence === headSequence) {
+      return { kind: "changes", ...changes } satisfies ShellResumePlan;
+    }
+  }
   if (replayGap <= SHELL_RESUME_MAX_GAP && afterSequence >= (yield* events.prunedThroughSequence)) {
     const stats = yield* events.getReplayStats({ afterSequence, throughSequence: headSequence });
     if (stats.rawPayloadBytes <= SHELL_REPLAY_PAYLOAD_BUDGET_BYTES) {
@@ -168,12 +176,16 @@ export const bufferShellLiveStream = <E, R>(
     source,
     (item) => {
       switch (item.kind) {
+        case "cursor":
+          return "cursor";
         case "project.updated":
           return `project:${item.project.id}`;
         case "project.removed":
           return `project:${item.projectId}`;
         case "thread.updated":
           return `thread:${item.location}:${item.thread.id}`;
+        case "thread.patched":
+          return `thread:${item.location}:${item.threadId}`;
         case "thread.removed":
           return `thread:${item.location}:${item.threadId}`;
       }
@@ -272,10 +284,11 @@ function subagentChainIds<Row extends Pick<OrchestrationV2ThreadShell, "id" | "l
   rows: ReadonlyArray<Row>,
   keep: (row: Row) => boolean,
 ): ReadonlySet<string> {
-  const byId = new Map<string, Row>(rows.map((row) => [row.id, row]));
+  let byId: Map<string, Row> | undefined;
   const kept = new Set<string>();
   for (const row of rows) {
     if (row.lineage.relationshipToParent !== "subagent" || !keep(row)) continue;
+    byId ??= new Map(rows.map((row) => [row.id, row]));
     let current: Row | undefined = row;
     while (current?.lineage.relationshipToParent === "subagent" && !kept.has(current.id)) {
       kept.add(current.id);
@@ -335,6 +348,8 @@ function omitOlderSettledShellsWith(
     (thread) =>
       !isOlderSettledThreadShell(thread, beforeMs) ||
       thread.pinnedAt != null ||
+      // Clients hide the copy a move left in the linked environment only while they hold this row.
+      isMovedThreadId(thread.id) ||
       (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
       isLiveSubagentShell(thread) ||
       ancestorIds.has(thread.id) ||
@@ -401,13 +416,13 @@ function trimShellSnapshot(
 }
 
 /**
- * The threads whose shells a trimmed snapshot can contain: a superset of what the trims keep, so
- * trimming the shells read for these ids gives the snapshot trimming every shell would.
+ * Select a superset of the rows the trims keep. Counts and socket filtering still need facts
+ * about every active thread, including the ones we skip.
  */
-function shellSubscriberThreadIds(
+function selectSubscriberThreads(
   index: ReadonlyArray<ActiveShellIndexEntry>,
   options: ShellSubscriberOptions,
-): ReadonlyArray<ThreadId> {
+) {
   const facts = shellTrimFacts(index);
   const keptSubagentIds = subagentChainIds(
     index,
@@ -417,7 +432,7 @@ function shellSubscriberThreadIds(
     index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),
   );
   const beforeMs = facts.olderSettledBeforeMs;
-  return index.flatMap((entry) =>
+  const ids = index.flatMap((entry) =>
     entry.lineage.relationshipToParent === "subagent"
       ? keptSubagentIds.has(entry.id)
         ? [entry.id]
@@ -426,6 +441,7 @@ function shellSubscriberThreadIds(
           beforeMs === undefined ||
           !isOlderSettledThreadShell(entry, beforeMs) ||
           entry.pinnedAt != null ||
+          isMovedThreadId(entry.id) ||
           entry.snoozedUntil != null ||
           entry.mayBeLive ||
           entry.hasRemoteTasks ||
@@ -434,6 +450,7 @@ function shellSubscriberThreadIds(
         ? [entry.id]
         : [],
   );
+  return { facts, ids };
 }
 
 /**
@@ -455,12 +472,12 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
     const read = yield* input.sql
       .withTransaction(
         Effect.gen(function* () {
-          const index = trims ? yield* input.listShellIndex : null;
+          const selection = trims
+            ? selectSubscriberThreads(yield* input.listShellIndex, input.options)
+            : undefined;
           return {
-            index,
-            decodeThreads: yield* input.readThreads(
-              index === null ? undefined : shellSubscriberThreadIds(index, input.options),
-            ),
+            facts: selection?.facts,
+            decodeThreads: yield* input.readThreads(selection?.ids),
             projects: yield* input.listProjects,
             snapshotSequence: yield* input.latestSequence,
           };
@@ -472,7 +489,7 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
       threads: yield* read.decodeThreads,
       snapshotSequence: read.snapshotSequence,
     });
-    const facts = shellTrimFacts(read.index ?? base.threads);
+    const facts = read.facts ?? shellTrimFacts(base.threads);
     return {
       snapshot: trimShellSnapshot(base, facts, { ...input.options, now: yield* DateTime.now }),
       subagentThreadIds: facts.subagentThreadIds,
@@ -587,7 +604,9 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
   switch (event.type) {
     case "turn-item.updated":
       return !turnItemCanChangeUserWait(event.payload);
+    // A provider-native subagent's runless root turn is its shell activity.
     case "node.updated":
+      return event.payload.kind !== "root_turn" || event.payload.runId !== null;
     case "provider-turn.updated":
     case "message.updated":
       return true;
@@ -719,17 +738,13 @@ export function dedupeShellEnrichment<E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   return Stream.suspend(() => {
-    let previous:
-      | {
-          readonly projects: ReadonlyArray<OrchestrationProjectShell>;
-          readonly roots: ReadonlySet<string>;
-        }
-      | undefined;
+    // Refresh rounds split into frames by size and timing, so compare each root with what this
+    // subscriber was last sent for it rather than with the previous frame.
+    const sent = new Map<string, ReadonlyArray<OrchestrationProjectShell>>();
     return stream.pipe(
       Stream.filter((item) => {
         if (item.kind !== "snapshot") {
-          if (item.kind === "project.updated" || item.kind === "project.removed")
-            previous = undefined;
+          if (item.kind === "project.updated" || item.kind === "project.removed") sent.clear();
           return true;
         }
         if (
@@ -737,19 +752,21 @@ export function dedupeShellEnrichment<E, R>(
           item.snapshot.threads.length > 0 ||
           item.snapshot.archivedThreads.length > 0
         ) {
-          previous = undefined;
+          sent.clear();
           return true;
         }
-        const roots = new Set(item.resolvedRepositoryIdentityRoots);
-        const prior = previous;
-        if (
-          prior !== undefined &&
-          roots.size === prior.roots.size &&
-          [...roots].every((root) => prior.roots.has(root)) &&
-          sameProjects(prior.projects, item.snapshot.projects)
-        )
-          return false;
-        previous = { projects: item.snapshot.projects, roots };
+        const byRoot = new Map(
+          item.resolvedRepositoryIdentityRoots.map((root) => [
+            root,
+            item.snapshot.projects.filter((project) => project.workspaceRoot === root),
+          ]),
+        );
+        const unchanged = [...byRoot].every(([root, projects]) => {
+          const prior = sent.get(root);
+          return prior !== undefined && sameProjects(prior, projects);
+        });
+        if (unchanged) return false;
+        for (const [root, projects] of byRoot) sent.set(root, projects);
         return true;
       }),
     );
@@ -777,6 +794,23 @@ export function shellStreamItemFromEnrichmentRefresh(input: {
   };
 }
 
+function enrichmentSnapshotItem(
+  snapshot: OrchestrationV2ShellSnapshot,
+  roots: ReadonlyArray<string>,
+): Extract<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" }> {
+  const uniqueRoots = [...new Set(roots)];
+  return {
+    kind: "snapshot",
+    snapshot: {
+      ...snapshot,
+      projects: snapshot.projects.filter((project) => uniqueRoots.includes(project.workspaceRoot)),
+      threads: [],
+      archivedThreads: [],
+    },
+    resolvedRepositoryIdentityRoots: uniqueRoots,
+  };
+}
+
 export function shellStreamItemsFromInitialSnapshot(input: {
   readonly snapshot: OrchestrationV2ShellSnapshot;
   readonly resolvedRepositoryIdentityRoots: ReadonlyArray<string>;
@@ -788,40 +822,258 @@ export function shellStreamItemsFromInitialSnapshot(input: {
   if (input.resolvedRepositoryIdentityRoots.length === 0) {
     return [authoritative];
   }
-  return [
-    authoritative,
-    {
-      kind: "snapshot" as const,
-      snapshot: {
-        ...input.snapshot,
-        projects: input.snapshot.projects.filter((project) =>
-          input.resolvedRepositoryIdentityRoots.includes(project.workspaceRoot),
-        ),
-        threads: [],
-        archivedThreads: [],
-      },
-      resolvedRepositoryIdentityRoots: [...new Set(input.resolvedRepositoryIdentityRoots)],
-    },
-  ];
+  // Authoritative snapshots already apply non-null repository identities; a marked follow-up
+  // is only needed so clients clear a stale cached identity on roots resolved to null.
+  const hasResolvedIdentity = (root: string) => {
+    let matched = false;
+    for (const project of input.snapshot.projects) {
+      if (project.workspaceRoot !== root) continue;
+      matched = true;
+      if (project.repositoryIdentity == null) return false;
+    }
+    return matched;
+  };
+  const rootsToConfirmNull = [...new Set(input.resolvedRepositoryIdentityRoots)].filter(
+    (root) => !hasResolvedIdentity(root),
+  );
+  if (rootsToConfirmNull.length === 0) {
+    return [authoritative];
+  }
+  return [authoritative, enrichmentSnapshotItem(input.snapshot, rootsToConfirmNull)];
 }
 
 export function shellStreamItemsFromResumeSnapshot(input: {
   readonly snapshot: OrchestrationV2ShellSnapshot;
   readonly resolvedRepositoryIdentityRoots: ReadonlyArray<string>;
 }): ReadonlyArray<Extract<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" }>> {
-  return shellStreamItemsFromInitialSnapshot(input).filter(
-    (item) => item.resolvedRepositoryIdentityRoots !== undefined,
+  if (input.resolvedRepositoryIdentityRoots.length === 0) {
+    return [];
+  }
+  return [enrichmentSnapshotItem(input.snapshot, input.resolvedRepositoryIdentityRoots)];
+}
+
+const UNCHANGED_THREAD_SHELL_RESEND_MS = 5_000;
+const MAX_SHELL_PATCH_FIELDS = 12;
+const MAX_TRACKED_SHELL_THREADS = 2_048;
+
+function shellValuesEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") {
+    return false;
+  }
+  if (DateTime.isDateTime(left) && DateTime.isDateTime(right)) {
+    return DateTime.toEpochMillis(left) === DateTime.toEpochMillis(right);
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    for (let index = 0; index < left.length; index++) {
+      if (!shellValuesEqual(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  const leftObj = left as Readonly<Record<string, unknown>>;
+  const rightObj = right as Readonly<Record<string, unknown>>;
+  let leftCount = 0;
+  for (const key in leftObj) {
+    if (!Object.hasOwn(leftObj, key) || leftObj[key] === undefined) continue;
+    leftCount++;
+    if (!shellValuesEqual(leftObj[key], rightObj[key])) return false;
+  }
+  let rightCount = 0;
+  for (const key in rightObj) {
+    if (Object.hasOwn(rightObj, key) && rightObj[key] !== undefined) rightCount++;
+  }
+  return leftCount === rightCount;
+}
+
+/**
+ * Computes a sparse field patch between two versions of the same thread shell, or `null` when
+ * a key became undefined or too many fields changed (calling for a full `thread.updated` row).
+ */
+export function diffThreadShell(
+  previous: OrchestrationV2ThreadShell,
+  next: OrchestrationV2ThreadShell,
+): OrchestrationV2ThreadShellPatch | null {
+  if (previous.id !== next.id) return null;
+  const prevRecord = previous as Readonly<Record<string, unknown>>;
+  const nextRecord = next as Readonly<Record<string, unknown>>;
+  for (const key in prevRecord) {
+    if (key === "id" || !Object.hasOwn(prevRecord, key)) continue;
+    if (prevRecord[key] !== undefined && nextRecord[key] === undefined) return null;
+  }
+  const patch: Record<string, unknown> = {};
+  let changed = 0;
+  for (const key in nextRecord) {
+    if (key === "id" || !Object.hasOwn(nextRecord, key)) continue;
+    const nextValue = nextRecord[key];
+    if (nextValue === undefined) continue;
+    if (shellValuesEqual(prevRecord[key], nextValue)) continue;
+    changed++;
+    if (changed > MAX_SHELL_PATCH_FIELDS) return null;
+    patch[key] = nextValue;
+  }
+  return patch as OrchestrationV2ThreadShellPatch;
+}
+
+interface TrackedShellEntry {
+  readonly thread: OrchestrationV2ThreadShell;
+  readonly sentAt: number;
+}
+
+function rememberSentThread(
+  lastSent: Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>,
+  thread: OrchestrationV2ThreadShell,
+  sentAt: number,
+): void {
+  lastSent.delete(thread.id);
+  lastSent.set(thread.id, { thread, sentAt });
+  if (lastSent.size > MAX_TRACKED_SHELL_THREADS) {
+    const oldest = lastSent.keys().next().value;
+    if (oldest !== undefined) lastSent.delete(oldest);
+  }
+}
+
+interface ShellStreamWireOptions {
+  readonly compactShell?: boolean;
+  readonly compactIds?: boolean;
+  readonly acceptShellDeltas?: boolean;
+}
+
+/**
+ * Applies opt-in wire compaction (`compactShell`, `compactIds`) and sparse delta delivery
+ * (`cursor` heartbeats and `thread.patched` diffs) after slow-client coalescing so buffered
+ * full rows never drop earlier patch fields.
+ */
+export function applyShellStreamWireOptions<E, R>(
+  stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
+  options: ShellStreamWireOptions,
+): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
+  const compactShell = options.compactShell === true;
+  const compactIds = options.compactIds === true;
+  const acceptShellDeltas = options.acceptShellDeltas === true;
+  if (!compactShell && !compactIds && !acceptShellDeltas) return stream;
+  // Transform per chunk so rechunked replay+synchronized batches stay in one RPC frame.
+  return stream.pipe(
+    Stream.mapAccumArrayEffect(
+      () => new Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>(),
+      (lastSent, items) =>
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          const sent: Array<OrchestrationV2ShellStreamItem> = [];
+          for (const item of items) {
+            switch (item.kind) {
+              case "snapshot": {
+                if (acceptShellDeltas && item.resolvedRepositoryIdentityRoots === undefined) {
+                  lastSent.clear();
+                  for (const thread of item.snapshot.threads) {
+                    rememberSentThread(lastSent, thread, now);
+                  }
+                }
+                sent.push({
+                  ...item,
+                  ...(compactShell ? { compactShell: true as const } : {}),
+                  ...(compactIds ? { idTable: true as const } : {}),
+                });
+                break;
+              }
+              case "project.updated":
+                sent.push(compactShell ? { ...item, compactShell: true as const } : item);
+                break;
+              case "thread.removed":
+                lastSent.delete(item.threadId);
+                sent.push(item);
+                break;
+              case "thread.updated": {
+                const acknowledgesCommand =
+                  "acknowledgesCommand" in item &&
+                  (item as { readonly acknowledgesCommand?: true }).acknowledgesCommand === true;
+                const fullItem = {
+                  kind: "thread.updated" as const,
+                  sequence: item.sequence,
+                  location: item.location,
+                  thread: item.thread,
+                  ...(compactShell ? { compactShell: true as const } : {}),
+                };
+                if (item.location !== "active") {
+                  lastSent.delete(item.thread.id);
+                  sent.push(fullItem);
+                  break;
+                }
+                if (!acceptShellDeltas) {
+                  sent.push(fullItem);
+                  break;
+                }
+                const previous = lastSent.get(item.thread.id);
+                if (previous !== undefined) {
+                  const patch = diffThreadShell(previous.thread, item.thread);
+                  if (patch !== null) {
+                    const patchKeys = Object.keys(patch);
+                    if (
+                      !acknowledgesCommand &&
+                      now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
+                      (patchKeys.length === 0 ||
+                        (patchKeys.length === 1 && patchKeys[0] === "updatedAt"))
+                    ) {
+                      break;
+                    }
+                    rememberSentThread(lastSent, item.thread, now);
+                    sent.push(
+                      patchKeys.length === 0
+                        ? { kind: "cursor" as const, sequence: item.sequence }
+                        : {
+                            kind: "thread.patched" as const,
+                            sequence: item.sequence,
+                            location: item.location,
+                            threadId: item.thread.id,
+                            patch,
+                          },
+                    );
+                    break;
+                  }
+                }
+                rememberSentThread(lastSent, item.thread, now);
+                sent.push(fullItem);
+                break;
+              }
+              default:
+                sent.push(item);
+                break;
+            }
+          }
+          return [lastSent, sent] as const;
+        }),
+    ),
   );
 }
 
-const sameThreadShell = Schema.toEquivalence(ThreadShellSchema);
-
-const UNCHANGED_THREAD_SHELL_RESEND_MS = 5_000;
+function sameThreadShellIgnoringUpdatedAt(
+  left: OrchestrationV2ThreadShell,
+  right: OrchestrationV2ThreadShell,
+): boolean {
+  const leftObj = left as Readonly<Record<string, unknown>>;
+  const rightObj = right as Readonly<Record<string, unknown>>;
+  let leftCount = 0;
+  for (const key in leftObj) {
+    if (!Object.hasOwn(leftObj, key) || key === "updatedAt" || leftObj[key] === undefined) {
+      continue;
+    }
+    leftCount++;
+    if (!shellValuesEqual(leftObj[key], rightObj[key])) return false;
+  }
+  let rightCount = 0;
+  for (const key in rightObj) {
+    if (Object.hasOwn(rightObj, key) && key !== "updatedAt" && rightObj[key] !== undefined) {
+      rightCount++;
+    }
+  }
+  return leftCount === rightCount;
+}
 
 /** Resend unchanged shells after UNCHANGED_THREAD_SHELL_RESEND_MS so skipped deltas cannot leave resume cursors behind. */
-export function skipUnchangedThreadShells<A extends OrchestrationV2ShellStreamItem, E, R>(
-  stream: Stream.Stream<A, E, R>,
-): Stream.Stream<A, E, R> {
+export function skipUnchangedThreadShells<E, R>(
+  stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
+): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   return Stream.suspend(() => {
     const lastSent = new Map<
       OrchestrationV2ThreadShell["id"],
@@ -845,10 +1097,7 @@ export function skipUnchangedThreadShells<A extends OrchestrationV2ShellStreamIt
             previous !== undefined &&
             !("acknowledgesCommand" in item) &&
             now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
-            sameThreadShell(
-              { ...item.thread, updatedAt: previous.thread.updatedAt },
-              previous.thread,
-            )
+            sameThreadShellIgnoringUpdatedAt(item.thread, previous.thread)
           ) {
             return false;
           }
