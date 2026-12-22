@@ -755,14 +755,30 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  // One at a time per file: two saves made from the same text must not both replace it.
+  const readWriteFileIdentity = (realTargetPath: string) =>
+    Effect.promise(() =>
+      NodeFSP.lstat(realTargetPath, { bigint: true }).then(
+        (stat) => (stat.isFile() && stat.ino > 0n ? `file:${stat.dev}:${stat.ino}` : undefined),
+        () => undefined,
+      ),
+    );
+
+  // One at a time per file: hard links share an inode key, always acquired before the path key.
   const writeLocks = yield* KeyedLock.make<string>();
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
   )(function* (input) {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
-    const save = writeLocks.withLock(target.realTargetPath, writeTarget(input, target));
+    const save = Effect.flatMap(readWriteFileIdentity(target.realTargetPath), (fileIdentity) => {
+      const pathLocked = writeLocks.withLock(
+        `path:${target.realTargetPath}`,
+        writeTarget(input, target),
+      );
+      return fileIdentity === undefined
+        ? pathLocked
+        : writeLocks.withLock(fileIdentity, pathLocked);
+    });
     // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the
     // write starts, its interrupt still stops the save.
     return yield* Effect.uninterruptibleMask((restore) =>
