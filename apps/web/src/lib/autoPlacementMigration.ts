@@ -11,7 +11,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
-  type ProjectId,
   repositoryGroupingKeyOf,
   resolveProjectProviderInstanceEnabled,
   ScopedThreadRef,
@@ -19,6 +18,7 @@ import {
   type ThreadHandoffOption,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { Schema } from "effect";
 import { getMessages, mSource, msg, part, plural } from "gt-react";
 
@@ -190,6 +190,7 @@ async function listMoveTargets(ref: ScopedThreadRef) {
 
 /** The moved thread keeps its model selection, so the target needs that provider instance. */
 function machineCanTakeThread(thread: EnvironmentThreadShell, option: ThreadHandoffOption) {
+  if (cloneFailedLately(thread, option.environmentId)) return false;
   const instanceId = thread.modelSelection.instanceId;
   const driver =
     readEnvironmentProviders(thread.environmentId)?.find(
@@ -212,8 +213,10 @@ function machineCanTakeThread(thread: EnvironmentThreadShell, option: ThreadHand
 
 /** A clone that failed once would likely fail again, so Auto leaves that machine out for a while. */
 const CLONE_RETRY_AFTER_MS = 60 * 60_000;
+/** The server never gives up on a clone, but a stuck one must not hold up every later move. */
+const CLONE_WAIT_MS = 15 * 60_000;
 const failedClones = new Map<string, number>();
-const runningClones = new Map<string, Promise<ProjectId>>();
+const runningClones = new Map<string, Promise<void>>();
 
 /** The thread's project with the key its clones share, or null when it has no remote to clone. */
 function cloneableProject(thread: EnvironmentThreadShell) {
@@ -224,34 +227,52 @@ function cloneableProject(thread: EnvironmentThreadShell) {
     : null;
 }
 
-function machineCanCloneProject(thread: EnvironmentThreadShell, option: ThreadHandoffOption) {
+const cloneKey = (environmentId: EnvironmentId, projectKey: string) =>
+  `${environmentId}\n${projectKey}`;
+
+/** Also when the project is there by now: a failed clone can leave one without its env files. */
+function cloneFailedLately(thread: EnvironmentThreadShell, environmentId: EnvironmentId) {
   const source = cloneableProject(thread);
-  if (source === null) return false;
-  const failedAt = failedClones.get(`${option.environmentId}\n${source.key}`);
-  return failedAt === undefined || Date.now() - failedAt >= CLONE_RETRY_AFTER_MS;
+  const failedAt =
+    source === null ? undefined : failedClones.get(cloneKey(environmentId, source.key));
+  return failedAt !== undefined && Date.now() - failedAt < CLONE_RETRY_AFTER_MS;
+}
+
+async function cloneWithinWait(project: EnvironmentProject, option: ThreadHandoffOption) {
+  const m = await getMessages().catch(() => mSource);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      cloneProjectOverSsh(project, option, { waitUntilReady: true }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(m(msg("The clone is taking too long.")))),
+          CLONE_WAIT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Clones the thread's repository into the folder that machine keeps projects in. */
 async function cloneThreadProject(
   thread: EnvironmentThreadShell,
   option: ThreadHandoffOption,
-): Promise<ThreadHandoffOption> {
+): Promise<void> {
   const source = cloneableProject(thread);
   if (source === null) throw new Error("The thread's project has no repository to clone.");
-  const key = `${option.environmentId}\n${source.key}`;
+  const key = cloneKey(option.environmentId, source.key);
   // Threads of one project that leave together share its clone.
   let clone = runningClones.get(key);
   if (clone === undefined) {
-    clone = cloneProjectOverSsh(source.project, option, { waitUntilReady: true }).finally(() =>
-      runningClones.delete(key),
-    );
+    clone = cloneWithinWait(source.project, option).finally(() => runningClones.delete(key));
     runningClones.set(key, clone);
   }
   try {
-    const projectId = await clone;
+    await clone;
     failedClones.delete(key);
-    const { projectSelectionRequired: _missing, ...ready } = option;
-    return { ...ready, projectId, reason: null };
   } catch (error) {
     failedClones.set(key, Date.now());
     const m = await getMessages().catch(() => mSource);
@@ -309,7 +330,7 @@ const migration = createAutoPlacementMigration({
   isConnected,
   listTargets: listMoveTargets,
   canRunThread: machineCanTakeThread,
-  canCloneProject: machineCanCloneProject,
+  canCloneProject: (thread) => cloneableProject(thread) !== null,
   cloneProject: cloneThreadProject,
   readResources: readHostResources,
   startMove: async (ref, target) => {
@@ -322,7 +343,6 @@ const migration = createAutoPlacementMigration({
         input: {
           threadId: ref.threadId,
           environmentId: target.environmentId,
-          ...(target.projectId === null ? {} : { projectId: target.projectId }),
           autoPlaced: true,
         },
       },
@@ -446,7 +466,7 @@ export function startAutoPlacementRebalance(): () => void {
         weights: getClientSettings().loadBalancingWeights,
         isConnected,
         canRunThread: (option) => machineCanTakeThread(thread, option),
-        canCloneProject: (option) => machineCanCloneProject(thread, option),
+        canCloneProject: () => cloneableProject(thread) !== null,
       });
       const target = move.targets
         .map((environmentId) => eligible.find((option) => option.environmentId === environmentId))
