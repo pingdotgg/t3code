@@ -492,6 +492,8 @@ export function collapsedWorkLogHeight(
 export type ViewedImageRenderer = (
   path: string,
   storedSize: AssetImageDimensions | undefined,
+  /** Defaults to the feed's content width, which an expanded row spans. */
+  availableWidth?: number,
 ) => ReactNode;
 
 export type RenderReasoning = (
