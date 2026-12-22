@@ -234,11 +234,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
 
     // Claude Code lets a token in its settings replace the process one.
-    const settingsEnv = effectiveConfig.enabled
-      ? yield* readClaudeSettingsEnv(effectiveConfig, undefined, processEnv)
+    const settingsToken = effectiveConfig.enabled
+      ? (yield* readClaudeSettingsEnv(effectiveConfig, undefined, processEnv))
+          .CLAUDE_CODE_OAUTH_TOKEN
       : undefined;
     const oauthToken = (
-      settingsEnv?.CLAUDE_CODE_OAUTH_TOKEN ?? processEnv.CLAUDE_CODE_OAUTH_TOKEN
+      typeof settingsToken === "string" ? settingsToken : processEnv.CLAUDE_CODE_OAUTH_TOKEN
     )?.trim();
     // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
     // A token overrides that sign-in, so the file's organization is not the token's.
