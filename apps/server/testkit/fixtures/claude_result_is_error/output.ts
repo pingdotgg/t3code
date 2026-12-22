@@ -9,6 +9,7 @@ import {
   CLAUDE_RESULT_IS_ERROR_FOLLOW_UP,
   CLAUDE_RESULT_IS_ERROR_PROMPT,
   projectionFor,
+  runTexts,
 } from "../shared.ts";
 
 const AUTH_ERROR_TEXT = "Failed to authenticate. API Error: 401 Invalid authentication credentials";
@@ -52,16 +53,12 @@ export function assertClaudeResultIsErrorOutput(
   assert.equal(errorItem.failure.code, "api_error_401");
   assert.equal(errorItem.failure.class, "provider_error");
 
-  const run1AssistantTexts = projection.turnItems.flatMap((item) =>
-    item.runId === failedRun?.id && item.type === "assistant_message" ? [item.text] : [],
-  );
-  assert.deepEqual(run1AssistantTexts, [AUTH_ERROR_TEXT]);
+  assert.deepEqual(runTexts(projection, failedRun?.id), [AUTH_ERROR_TEXT]);
 
   const recoveredRun = projection.runs.find((run) => run.ordinal === 2);
   assert.isDefined(recoveredRun);
   assert.equal(recoveredRun?.status, "completed");
-  const recoveredTexts = projection.turnItems.flatMap((item) =>
-    item.runId === recoveredRun?.id && item.type === "assistant_message" ? [item.text] : [],
-  );
-  assert.deepEqual(recoveredTexts, ["claude result is_error fixture recovered"]);
+  assert.deepEqual(runTexts(projection, recoveredRun?.id), [
+    "claude result is_error fixture recovered",
+  ]);
 }
