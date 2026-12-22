@@ -50,4 +50,28 @@ describe("observeSelectionActions", () => {
     expect(reached).toEqual([]);
     expect(onDismiss).toHaveBeenCalledTimes(3);
   });
+
+  it("shows the actions after a touch long press that ends without a mouseup", async () => {
+    using stack = new DisposableStack();
+    const element = stack.adopt(document.body.appendChild(document.createElement("div")), (e) =>
+      e.remove(),
+    );
+    const shown = Promise.withResolvers<void>();
+    const onSelection = vi.fn(() => shown.resolve());
+    const actions = observeSelectionActions({ element, onSelection, onDismiss: () => {} });
+    stack.defer(() => actions.dispose());
+    const pointer = (type: string) =>
+      element.dispatchEvent(
+        new PointerEvent(type, { pointerType: "touch", isPrimary: true, bubbles: true }),
+      );
+
+    // iOS Safari selects the word while the finger is down and sends no compatibility mouse events.
+    pointer("pointerdown");
+    actions.selectionChanged();
+    pointer("pointerup");
+
+    expect(actions.pending).toBe(true);
+    await shown.promise;
+    expect(onSelection).toHaveBeenCalledWith(null);
+  });
 });
