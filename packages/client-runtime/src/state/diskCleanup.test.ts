@@ -151,9 +151,19 @@ describe("createDiskCleanupCommand", () => {
     }),
   );
 
-  it.effect("opens a cleanup that is still running", () =>
+  it.effect.each([
+    ["is still running", running],
+    [
+      "ended its turn but still deletes in the background",
+      {
+        latestRunId: RunId.make("run"),
+        status: "completed",
+        pendingBackgroundTasks: [{ taskId: "delete", kind: "command" }],
+      },
+    ],
+  ] as const)("opens a cleanup that %s", ([, state]) =>
     Effect.gen(function* () {
-      const threads = [cleanup(running)];
+      const threads = [cleanup(state)];
       const { launches, start } = yield* setup({ threads });
       expect((yield* start).threadId).toBe(threads[0]!.id);
       expect(launches).toEqual([]);

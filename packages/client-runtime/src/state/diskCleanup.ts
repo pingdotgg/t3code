@@ -28,7 +28,7 @@ import type { StartThreadTurnInput } from "../operations/commands.ts";
 import { scheduledTaskDefaultModel } from "../scheduledTaskModel.ts";
 import { DISK_CLEANUP_PROMPT } from "./diskCleanupPrompt.ts";
 import type { EnvironmentShellState } from "./environmentShells.ts";
-import { type EnvironmentProject, shellRuntime, threadFollowsConnection } from "./models.ts";
+import type { EnvironmentProject } from "./models.ts";
 import {
   type AtomCommand,
   type AtomCommandResult,
@@ -51,27 +51,17 @@ export const diskCleanupLabelFor = (name: string) => msg`Fix with an agent on ${
 export const DISK_CLEANUP_FAILED_TITLE = msg("Could not start the cleanup agent");
 const noAnswer = () => new DiskCleanupError(translatableMessage(NO_ANSWER));
 
+/** At work, waiting for an answer, or with background work left, even after its turn ended. */
+const isBusy = (thread: OrchestrationV2ThreadShell) =>
+  thread.archivedAt === null && thread.deletedAt === null && isLiveSubagentShell(thread);
 const isRunningCleanup = (thread: OrchestrationV2ThreadShell) =>
-  thread.id.startsWith(THREAD_ID_PREFIX) &&
-  thread.archivedAt === null &&
-  thread.deletedAt === null &&
-  (thread.pendingRuntimeRequest !== null ||
-    threadFollowsConnection({
-      runtime: shellRuntime(thread),
-      pendingBackgroundTasks: thread.pendingBackgroundTasks,
-    }));
+  thread.id.startsWith(THREAD_ID_PREFIX) && isBusy(thread);
 
 /** The agent's thread list leaves out side chats, so the prompt names the folders busy ones use. */
 function cleanupPrompt(shell: OrchestrationV2ShellSnapshot | undefined): string {
   const folders = new Set(
     shell?.threads
-      .filter(
-        (thread) =>
-          thread.lineage.sideChat === true &&
-          thread.archivedAt === null &&
-          thread.deletedAt === null &&
-          isLiveSubagentShell(thread),
-      )
+      .filter((thread) => thread.lineage.sideChat === true && isBusy(thread))
       .map(
         (thread) =>
           thread.worktreePath ??
