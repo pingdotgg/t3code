@@ -16,7 +16,9 @@ export function ThemeCssEditor({
   const [tabIndents, setTabIndents] = useState(true);
 
   function updatePosition(editor: HTMLTextAreaElement) {
-    const preceding = editor.value.slice(0, editor.selectionStart).split("\n");
+    const caret =
+      editor.selectionDirection === "backward" ? editor.selectionStart : editor.selectionEnd;
+    const preceding = editor.value.slice(0, caret).split("\n");
     setPosition({ line: preceding.length, column: (preceding.at(-1)?.length ?? 0) + 1 });
   }
 
@@ -80,7 +82,7 @@ export function ThemeCssEditor({
     <div className="space-y-2">
       <div className="overflow-hidden rounded-lg border border-input bg-code text-foreground focus-within:border-ring focus-within:ring-3 focus-within:ring-inset focus-within:ring-ring/24">
         <textarea
-          aria-label={gt("Custom CSS")}
+          aria-label={gt`Custom CSS`}
           aria-describedby={hintId}
           autoCapitalize="off"
           autoComplete="off"
@@ -109,8 +111,8 @@ export function ThemeCssEditor({
       <div className="flex items-start justify-between gap-2">
         <p id={hintId} className="text-xs text-muted-foreground">
           {tabIndents
-            ? gt("Tab indents. Shift+Tab unindents. Press Escape, then Tab to leave.")
-            : gt("Tab moves to the next control.")}
+            ? gt`Tab indents. Shift+Tab unindents. Press Escape, then Tab to leave.`
+            : gt`Tab moves to the next control.`}
         </p>
         <Button
           size="xs"

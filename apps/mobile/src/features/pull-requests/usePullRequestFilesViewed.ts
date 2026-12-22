@@ -3,7 +3,7 @@ import { usePullRequestConnected } from "./usePullRequestConnected";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { useMessages, msg } from "gt-react-native";
 import { use, useState } from "react";
 import {
   composerPullRequests,
@@ -13,11 +13,11 @@ import {
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
-import { pullRequestReviewKey } from "./pullRequestReviewDrafts";
+import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { viewedOverlay, type ViewedState } from "./pullRequestFilesViewed";
-import { m } from "../../i18n/messages";
 
 export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullRequestDetail | null) {
+  const m = useMessages();
   const registry = use(RegistryContext);
   const target = pullRequestTarget(params);
   const scopeKey = pullRequestReviewKey(params);
@@ -33,6 +33,9 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const reads = useAtomValue(readsAtom);
   const write = useAtomCommand(composerPullRequests.setFilesViewed, { reportFailure: false });
   const [state, setState] = useState<ViewedState>({ key: scopeKey, presses: {}, error: null });
+  // Kept apart from `presses`, which a failed write clears, so a file marked here stays listed.
+  const [marked, setMarked] = useState({ key: scopeKey, paths: new Set<string>() });
+  const markedPaths = marked.key === scopeKey ? marked.paths : null;
   const presses = state.key === scopeKey ? state.presses : {};
   const error = state.key === scopeKey ? state.error : null;
   const overlay = viewedOverlay(presses, reads);
@@ -47,6 +50,10 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
     if (!supported || !allowed || !query.data) return;
     const viewed = !isViewed(path);
     const version = (presses[path]?.version ?? 0) + 1;
+    setMarked((current) => ({
+      key: scopeKey,
+      paths: new Set(current.key === scopeKey ? current.paths : []).add(path),
+    }));
     update((current) => ({
       ...current,
       error: null,
@@ -86,6 +93,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
     supported,
     canToggle: supported && allowed && Boolean(query.data),
     isViewed,
+    toggledHere: (path: string) => markedPaths?.has(path) === true,
     toggle,
     error: error ?? query.error,
     truncated: query.data?.truncated,

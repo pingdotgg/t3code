@@ -1,7 +1,8 @@
 import type { DevicePlatform, EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { T, useGT } from "gt-react";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -17,14 +18,15 @@ import { DevicePhoneViewport } from "./DevicePhoneViewport";
 import { DeviceLoadingView } from "./DeviceLoadingView";
 import type { DeviceAxElement } from "./deviceHubApi";
 import { androidFoldViewAtom, deviceAxElementsAtom } from "./deviceHubAtoms";
+import { deviceScreenKey } from "./deviceStreamScreen";
 import {
-  deviceScreenKey,
   deviceStreamSessionAtom,
   type DeviceStreamSession,
   IDLE_DEVICE_STREAM_STATE,
 } from "./deviceStreamSession";
 import type { DeviceHardwareButton, DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 import { observeResize } from "~/lib/observeResize";
+import { isPressMove } from "~/lib/pressPointer";
 
 const NO_SESSION_ATOM = Atom.make<DeviceStreamSession | null>(null).pipe(
   Atom.withLabel("device-stream:none"),
@@ -100,7 +102,8 @@ export function DeviceStreamView(props: {
   const model = deviceModel(props.platform, props.deviceName ?? "");
   const isDuo = model?.id === "iphone-duo";
   const gt = useGT();
-  const [presentation, setPresentation] = useState<"phone" | "flat">("phone");
+  // The Duo's fold and stand controls exist only in 3D view, so it still opens there.
+  const [presentation, setPresentation] = useState<"phone" | "flat">(isDuo ? "phone" : "flat");
   const [keyboardAttached, setKeyboardAttached] = useState(false);
   const cancelPhoneInputRef = useRef<(() => void) | null>(null);
   const cancelPhoneInput = () => cancelPhoneInputRef.current?.();
@@ -112,11 +115,13 @@ export function DeviceStreamView(props: {
     cancelPhoneInputRef.current = cancel;
   };
   const access = useDeviceHubAccess(props.environmentId, props.hostId);
+  const resolve = useStableCallback(useMessages());
   const ownViewId = useId();
   const viewId = props.viewId ?? ownViewId;
   const session = useAtomValue(
     access && props.visible
       ? deviceStreamSessionAtom({
+          resolve,
           environmentId: props.environmentId,
           hostId: props.hostId,
           platform: props.platform,
@@ -151,6 +156,8 @@ export function DeviceStreamView(props: {
 
   const retainingFrame =
     status === "connecting" && hasFrame && inputState.connected && screen !== null;
+  // MJPEG draws into an <img> that goes blank while it reconnects, so only a canvas is kept.
+  const retainingCanvasFrame = retainingFrame && !mjpegUrl;
   const showPhone =
     props.allowPhoneView &&
     (status === "streaming" || retainingFrame) &&
@@ -203,7 +210,12 @@ export function DeviceStreamView(props: {
   );
   const axElements = AsyncResult.getOrElse(axResult, () => NO_AX_ELEMENTS);
 
-  const activePointer = useRef<{ id: number; x: number; y: number } | null>(null);
+  const activePointer = useRef<{
+    pointerId: number;
+    pointerType: string;
+    x: number;
+    y: number;
+  } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pointer ownership when its device input connection disconnects or is replaced
   useEffect(() => {
     if (!client || !inputState.connected) return;
@@ -220,7 +232,7 @@ export function DeviceStreamView(props: {
 
   const endPointer = (event: React.PointerEvent<HTMLElement>) => {
     const pointer = activePointer.current;
-    if (pointer?.id !== event.pointerId) return;
+    if (pointer?.pointerId !== event.pointerId) return;
     activePointer.current = null;
     const { x, y } = event.type === "lostpointercapture" ? pointer : normalizedPoint(event);
     client?.sendTouch("end", x, y);
@@ -228,13 +240,13 @@ export function DeviceStreamView(props: {
 
   const phoneUnavailableReason =
     isDuo && !screen?.supportsHingeAngle
-      ? gt("iPhone Duo 3D requires Device Hub {version} or newer", { version: "0.11.0" })
+      ? gt`iPhone Duo 3D requires Device Hub ${{ version: "0.11.0" }} or newer`
       : phoneUnavailable
-        ? gt("3D is unavailable on this browser")
+        ? gt`3D is unavailable on this browser`
         : mjpegUrl
-          ? gt("3D requires the H.264 stream")
+          ? gt`3D requires the H.264 stream`
           : props.axOverlay
-            ? gt("Turn off accessibility frames to use 3D")
+            ? gt`Turn off accessibility frames to use 3D`
             : null;
 
   const keyboardSource = deviceKeyboard(props.platform, props.deviceName ?? "");
@@ -325,10 +337,10 @@ export function DeviceStreamView(props: {
         tabIndex={0}
         role="application"
         aria-label={
-          props.platform === "ios" ? gt("iOS Simulator screen") : gt("Android Emulator screen")
+          props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`
         }
         onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return;
+          if (event.target !== event.currentTarget || !client || !inputState.connected) return;
           if (event.metaKey && !["r", "R"].includes(event.key)) return;
           // Let browser paste chords fire the paste event.
           if (
@@ -338,7 +350,7 @@ export function DeviceStreamView(props: {
             return;
           }
           event.preventDefault();
-          client?.sendKey(event.nativeEvent, "down");
+          client.sendKey(event.nativeEvent, "down");
         }}
         onPaste={(event) => {
           if (event.target !== event.currentTarget) return;
@@ -359,13 +371,19 @@ export function DeviceStreamView(props: {
             event.currentTarget.setPointerCapture(event.pointerId);
             (event.currentTarget.parentElement as HTMLElement | null)?.focus();
             const { x, y } = normalizedPoint(event);
-            activePointer.current = { id: event.pointerId, x, y };
+            activePointer.current = {
+              pointerId: event.pointerId,
+              pointerType: event.pointerType,
+              x,
+              y,
+            };
             client?.sendTouch("begin", x, y);
           }}
           onPointerMove={(event) => {
-            if (activePointer.current?.id !== event.pointerId) return;
+            const pointer = activePointer.current;
+            if (!pointer || !isPressMove(pointer, event)) return;
             const { x, y } = normalizedPoint(event);
-            activePointer.current = { id: event.pointerId, x, y };
+            activePointer.current = { ...pointer, x, y };
             client?.sendTouch("move", x, y);
           }}
           onPointerUp={endPointer}
@@ -447,7 +465,7 @@ export function DeviceStreamView(props: {
               size="xs"
               aria-pressed={!!showPhone}
               disabled={!!phoneUnavailableReason}
-              title={phoneUnavailableReason ?? gt("Show 3D phone")}
+              title={phoneUnavailableReason ?? gt`Show 3D phone`}
               onClick={() => setPresentation("phone")}
             >
               3D
@@ -466,12 +484,12 @@ export function DeviceStreamView(props: {
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-2">
             <span className="rounded-md bg-background/85 px-2 py-1 text-xs text-muted-foreground">
               {inputState.detail
-                ? gt("Input disconnected ({detail}), reconnecting…", { detail: inputState.detail })
-                : gt("Input disconnected, reconnecting…")}
+                ? gt`Input disconnected (${{ detail: inputState.detail }}), reconnecting…`
+                : gt`Input disconnected, reconnecting…`}
             </span>
           </div>
         ) : null}
-        {retainingFrame && showPhone ? (
+        {retainingCanvasFrame ? (
           // Shown only once the device has been silent for two seconds.
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-2 transition-opacity delay-2000 duration-0 starting:opacity-0">
             <span className="rounded-md bg-background/85 px-2 py-1 text-xs text-muted-foreground">
@@ -479,15 +497,13 @@ export function DeviceStreamView(props: {
             </span>
           </div>
         ) : null}
-        {status !== "streaming" && !(retainingFrame && showPhone) ? (
+        {status !== "streaming" && !retainingCanvasFrame ? (
           <div className="absolute inset-0">
             <DeviceLoadingView
-              name={props.deviceName ?? gt("Device")}
+              name={props.deviceName ?? gt`Device`}
               description={props.deviceDescription ?? ""}
               stage="stream"
-              message={
-                status === "error" ? (detail ?? gt("Stream failed.")) : gt("Connecting video…")
-              }
+              message={status === "error" ? (detail ?? gt`Stream failed.`) : gt`Connecting video…`}
               error={status === "error"}
             >
               {status === "error" ? (

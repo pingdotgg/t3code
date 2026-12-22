@@ -2,19 +2,20 @@ import { type CheckpointRef } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 
 import type { CheckpointStoreError } from "./Errors.ts";
-import type { VcsCheckpointOps, VcsCheckpointRange } from "../vcs/VcsDriver.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import type {
+  VcsCaptureCheckpointInput,
+  VcsCheckpointOps,
+  VcsCheckpointRange,
+} from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 
-export interface CaptureCheckpointInput {
-  readonly cwd: string;
-  readonly checkpointRef: CheckpointRef;
-  /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
-  readonly previousCheckpointRef?: CheckpointRef;
-  /** Folders below `cwd` (relative, `/`-separated) that have their own checkpoints. */
-  readonly excludePaths?: ReadonlyArray<string>;
-}
+export type CaptureCheckpointInput = VcsCaptureCheckpointInput;
 
 export type CheckpointRange = VcsCheckpointRange;
 
@@ -73,6 +74,10 @@ export class CheckpointStore extends Context.Service<
   {
     readonly isGitRepository: (cwd: string) => Effect.Effect<boolean, CheckpointStoreError>;
 
+    readonly prepareProjectCheckpoint: (
+      cwd: string,
+    ) => Effect.Effect<void, never, ProjectStore.ProjectStoreV2>;
+
     /** The range from `previousCheckpointRef`, or null when there is none to compare with. */
     readonly captureCheckpoint: (
       input: CaptureCheckpointInput,
@@ -92,6 +97,10 @@ export class CheckpointStore extends Context.Service<
     readonly hasCheckpointRef: (
       input: Omit<RestoreCheckpointInput, "fallbackToHead">,
     ) => Effect.Effect<boolean, CheckpointStoreError>;
+
+    readonly copyCheckpointRef: VcsCheckpointOps["copyCheckpointRef"];
+
+    readonly copyCheckpointRefIfUnchanged: VcsCheckpointOps["copyCheckpointRefIfUnchanged"];
 
     readonly restoreCheckpoint: (
       input: RestoreCheckpointInput,
@@ -115,6 +124,26 @@ export class CheckpointStore extends Context.Service<
 /** @public */
 export const make = Effect.gen(function* () {
   const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
+  const preparationPermit = yield* Semaphore.make(1);
+
+  const prepareProjectCheckpoint = Effect.fn("CheckpointStore.prepareProjectCheckpoint")(
+    function* (cwd: string) {
+      // Hydrating a project can discover folders and persist changes for an unsent draft.
+      const projects = yield* ProjectStore.ProjectStoreV2;
+      const project = yield* projects.findActiveByWorkspaceRoot(cwd);
+      if (Option.isNone(project)) return;
+      const root = project.value.workspaceRoot;
+      const handle = yield* vcsRegistry.detect({ cwd: root });
+      yield* handle?.driver.checkpoints.prepareCheckpoint?.(root) ?? Effect.void;
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(VcsProcess.CheckpointPreparation, true),
+        Effect.timeout("3 seconds"),
+        preparationPermit.withPermitsIfAvailable(1),
+        Effect.ignore,
+      ),
+  );
 
   const resolveCheckpoints = Effect.fn("CheckpointStore.resolveCheckpoints")(function* (
     cwd: string,
@@ -160,6 +189,19 @@ export const make = Effect.gen(function* () {
     return yield* checkpoints.hasCheckpointRef(input);
   });
 
+  const copyCheckpointRef: CheckpointStore["Service"]["copyCheckpointRef"] = Effect.fn(
+    "CheckpointStore.copyCheckpointRef",
+  )(function* (input) {
+    const checkpoints = yield* resolveCheckpoints(input.cwd);
+    return yield* checkpoints.copyCheckpointRef(input);
+  });
+
+  const copyCheckpointRefIfUnchanged: CheckpointStore["Service"]["copyCheckpointRefIfUnchanged"] =
+    Effect.fn("CheckpointStore.copyCheckpointRefIfUnchanged")(function* (input) {
+      const checkpoints = yield* resolveCheckpoints(input.cwd);
+      return yield* checkpoints.copyCheckpointRefIfUnchanged(input);
+    });
+
   const restoreCheckpoint: CheckpointStore["Service"]["restoreCheckpoint"] = Effect.fn(
     "restoreCheckpoint",
   )(function* (input) {
@@ -190,10 +232,13 @@ export const make = Effect.gen(function* () {
 
   return CheckpointStore.of({
     isGitRepository,
+    prepareProjectCheckpoint,
     captureCheckpoint,
     resolveCleanHead,
     captureHeadCheckpoint,
     hasCheckpointRef,
+    copyCheckpointRef,
+    copyCheckpointRefIfUnchanged,
     restoreCheckpoint,
     diffCheckpoints,
     listAuthoredPaths,

@@ -24,7 +24,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
-import { AgentElapsed } from "./AgentElapsed";
+import { WorkflowMemberElapsed } from "./AgentElapsed";
 import { findRevealRef } from "./markdownFindContext";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
@@ -63,7 +63,7 @@ export function WorkflowOpeningBlock(props: {
     );
   return (
     <section
-      aria-label={gt("Workflow started: {title}", { title: headline.title })}
+      aria-label={gt`Workflow started: ${{ title: headline.title }}`}
       className="flex min-w-0 flex-col gap-3 px-1 py-0.5"
       data-workflow-opening
     >
@@ -73,7 +73,11 @@ export function WorkflowOpeningBlock(props: {
           <p className="text-2xs font-medium text-muted-foreground">
             <T>Workflow started</T>
           </p>
-          <h3 className="truncate text-sm font-medium text-foreground" data-thread-find-text="true">
+          <h3
+            dir="auto"
+            className="truncate text-sm font-medium text-foreground"
+            data-thread-find-text="true"
+          >
             {headline.title}
           </h3>
           {headline.description ? (
@@ -89,9 +93,9 @@ export function WorkflowOpeningBlock(props: {
         ) : null}
       </header>
       {phases.map((phase) => (
-        <section key={phase.index} aria-label={gt("{title} phase", { title: phase.title })}>
+        <section key={phase.index} aria-label={gt`${{ title: phase.title }} phase`}>
           <h4 className="flex items-baseline gap-2 px-2 pb-0.5 text-2xs font-medium text-muted-foreground">
-            <span className="min-w-0 truncate" data-thread-find-text="true">
+            <span dir="auto" className="min-w-0 truncate" data-thread-find-text="true">
               {phase.title}
             </span>
             <span className="shrink-0 font-normal tabular-nums">
@@ -143,7 +147,7 @@ function WorkflowMemberRow(props: {
             ) : (
               <button
                 type="button"
-                aria-label={gt("Open {title}", { title: member.title })}
+                aria-label={gt`Open ${{ title: member.title }}`}
                 aria-description={member.status}
                 {...trigger((intent) => props.onOpenThread(threadId, intent))}
                 className={cn(
@@ -161,11 +165,12 @@ function WorkflowMemberRow(props: {
             status={member.status}
           />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-xs font-medium text-foreground">
+            <span dir="auto" className="block truncate text-xs font-medium text-foreground">
               {member.title}
             </span>
             {detail ? (
               <span
+                dir="auto"
                 className={cn(
                   "block truncate text-2xs leading-relaxed",
                   failed ? "text-destructive" : "text-muted-foreground",
@@ -175,9 +180,9 @@ function WorkflowMemberRow(props: {
               </span>
             ) : null}
           </span>
-          {member.startedAt ? (
+          {member.cached || member.startedAt ? (
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-              <AgentElapsed agent={member} />
+              <WorkflowMemberElapsed member={member} />
             </span>
           ) : null}
           {threadId !== null ? (
@@ -199,7 +204,7 @@ function WorkflowMemberRow(props: {
             )}
             providers={props.providers}
             driver={props.driver}
-            elapsed={<AgentElapsed agent={member} />}
+            elapsed={<WorkflowMemberElapsed member={member} />}
             status={member.status}
             result={member.result ?? member.error}
             progress={member.progress}
@@ -243,7 +248,7 @@ function WorkflowScript(props: { readonly script: string }) {
             data-scroll-anchor-ignore
             onClick={() => setExpanded((value) => !value)}
           >
-            {expanded ? gt("Show less") : gt("Show full script")}
+            {expanded ? gt`Show less` : gt`Show full script`}
           </Button>
         </div>
       ) : null}

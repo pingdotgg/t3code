@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - writes result files.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- writes result files.
 /**
  * Drives the T3 Code iOS dev client on one simulator against an isolated server with scripted
  * replies, and grades app behavior from the dev-only probe and server state. See README.md.
@@ -110,9 +110,15 @@ const command = Command.make(
       out,
       host,
       agentDevice: flags.agentDevice,
-      deviceConfig: flags.deviceConfig,
-      deviceSession: flags.deviceSession,
-      device: flags.device,
+      targetArgs: [
+        "--platform",
+        "ios",
+        ...(flags.device ? ["--udid", flags.device] : []),
+        "--config",
+        flags.deviceConfig,
+        "--session",
+        flags.deviceSession,
+      ],
       deviceName: flags.deviceName,
       ...(flags.pose === "duo-closed" ? { fold: "closed" as const } : {}),
       ...(flags.pose === "duo-open" ? { fold: "open" as const } : {}),

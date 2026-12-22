@@ -45,6 +45,22 @@ describe("findReusableProjectScriptTerminal", () => {
       closingTerminalIds: ["term-1"],
       expected: null,
     },
+    {
+      name: "leaves a finished worktree setup shell alone: reopening it restarts the shell and clears its output",
+      drawerTerminalIds: ["setup-prepare-demo"],
+      activeTerminalId: "setup-prepare-demo",
+      panelTerminalIds: [],
+      runningTerminalIds: [],
+      expected: null,
+    },
+    {
+      name: "leaves a settle script's shell alone",
+      drawerTerminalIds: ["settle-cleanup-1a2b3c4d", "term-2"],
+      activeTerminalId: "settle-cleanup-1a2b3c4d",
+      panelTerminalIds: [],
+      runningTerminalIds: [],
+      expected: "term-2",
+    },
   ])("$name", ({ panelTerminalIds, closingTerminalIds = [], expected, ...input }) => {
     expect(
       findReusableProjectScriptTerminal({

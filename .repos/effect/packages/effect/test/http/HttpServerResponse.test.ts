@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { assertNone } from "@effect/vitest/utils"
+import { assertNone, assertSome } from "@effect/vitest/utils"
 import { Context, Effect, Stream } from "effect"
 import { Cookies, HttpBody, HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http"
 
@@ -208,6 +208,18 @@ describe("HttpServerResponse", () => {
     assert.strictEqual(response.headers["content-length"], "1")
   })
 
+  it("appendHeader keeps an existing Link header", () => {
+    const response = HttpServerResponse.empty().pipe(
+      HttpServerResponse.appendHeader("Link", "<https://example.com/en>; rel=\"canonical\""),
+      HttpServerResponse.appendHeader("Link", "<https://example.com/de>; rel=\"alternate\"; hreflang=\"de\"")
+    )
+
+    assert.strictEqual(
+      response.headers.link,
+      "<https://example.com/en>; rel=\"canonical\", <https://example.com/de>; rel=\"alternate\"; hreflang=\"de\""
+    )
+  })
+
   it("keeps explicit content headers when the status, cookies or other headers change", () => {
     const response = HttpServerResponse.text("body").pipe(
       HttpServerResponse.setHeaders({ "content-type": "text/custom", "content-length": "1", "x-test": "ok" })
@@ -286,7 +298,7 @@ describe("HttpServerResponse", () => {
       assert.strictEqual(response.headers["content-type"], "application/json")
       assert.strictEqual(response.headers["x-test"], "ok")
       assert.strictEqual(response.headers["set-cookie"], undefined)
-      assert.strictEqual(response.cookies.cookies.session?.value, "123")
+      assertSome(Cookies.getValue(response.cookies, "session"), "123")
       assert.deepStrictEqual(yield* roundTrip.json, { foo: "bar" })
     }))
 
