@@ -271,12 +271,7 @@ const make = Effect.gen(function* () {
           ? [ThreadShellUpdates.settle, settleThread({ threadId, commandId })]
           : [
               ThreadShellUpdates.snooze(action),
-              snoozeThread({
-                threadId,
-                commandId,
-                snoozedUntil: action.snoozedUntil,
-                wakeIfPassed: true,
-              }),
+              snoozeThread({ threadId, commandId, snoozedUntil: action.snoozedUntil }),
             ];
       return optimistic(
         thread,

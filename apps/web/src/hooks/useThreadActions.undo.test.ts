@@ -1,4 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useThreadActions } from "./useThreadActions";
@@ -164,7 +166,7 @@ describe("unpin Undo", () => {
       input: {
         threadId: target.threadId,
         snoozedUntil: threadShell.snoozedUntil,
-        wakeIfPassed: true,
+        wakeIfPassed: false,
       },
     });
     expect(commands.pin.mock.invocationCallOrder[0]).toBeLessThan(
@@ -264,11 +266,16 @@ describe("delete navigation", () => {
 
 describe("settle and snooze Undo", () => {
   it("re-pins and re-snoozes a thread that settling had cleared", async () => {
+    const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
     const snoozedUntil = "2030-01-01T09:00:00.000Z";
     threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
     threadShell.snoozedUntil = snoozedUntil;
     const actions = useThreadActions();
     await actions.settleThread(target);
+    // The time passes on the way to the server. A wake here could clear another device's snooze.
+    commands.snooze.mockResolvedValueOnce(
+      AsyncResult.failure(Cause.fail(new Error("The wake time is not in the future."))),
+    );
     await currentUndo()();
     expect(commands.unsettle).toHaveBeenCalledOnce();
     expect(commands.pin).toHaveBeenCalledExactlyOnceWith({
@@ -277,8 +284,10 @@ describe("settle and snooze Undo", () => {
     });
     expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil, wakeIfPassed: true },
+      input: { threadId: target.threadId, snoozedUntil, wakeIfPassed: false },
     });
+    expect(commands.unsnooze).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
   });
 
   // regression: #12972 the sidebar undo notice must reverse a snooze

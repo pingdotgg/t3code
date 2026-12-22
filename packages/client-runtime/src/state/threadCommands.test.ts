@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
@@ -692,41 +692,6 @@ describe("settle and snooze while the environment is offline", () => {
       expect(yield* queued(h)).toEqual([]);
       expect(h.registry.get(h.visibleAtom)).toBe(SNAPSHOT);
       yield* h.reconnect();
-      yield* expectNothingSent(h);
-    }),
-  );
-
-  // The server refuses a wake time that has passed, and would keep the thread asleep for longer.
-  it.effect("wakes the thread when a queued wake time has passed", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness({ connected: false });
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
-        ...SNAPSHOT,
-        threads: [{ ...SNAPSHOT.threads[0]!, snoozedUntil: FUTURE, snoozedAt: NOW }],
-      });
-      const snoozedUntil = "2098-01-01T00:00:00.000Z";
-      yield* h.commands.snooze.run(h.registry, {
-        environmentId: ENVIRONMENT_ID,
-        input: { threadId: THREAD_ID, snoozedUntil },
-      });
-      yield* Effect.acquireRelease(
-        Effect.sync(() => vi.setSystemTime("2098-06-01T00:00:00.000Z")),
-        () => Effect.sync(() => vi.useRealTimers()),
-      );
-      yield* h.reconnect();
-      const refused = yield* Queue.take(h.requests);
-      expect(refused.command).toMatchObject({ type: "thread.snooze", snoozedUntil });
-      yield* Deferred.fail(refused.reply, wakeTimePassed(snoozedUntil));
-      const wake = yield* Queue.take(h.requests);
-      expect(wake.command).toMatchObject({ type: "thread.unsnooze", threadId: THREAD_ID });
-      // The server answers each command id only once, and it has refused this one.
-      expect(wake.command.commandId).not.toBe(refused.command.commandId);
-      yield* Deferred.succeed(wake.reply, { sequence: 2 });
-      yield* nothingPending(h);
-      // Until the shell reports the wake, the row must not go back to the later time.
-      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject({
-        snoozedUntil: DateTime.makeUnsafe(snoozedUntil),
-      });
       yield* expectNothingSent(h);
     }),
   );

@@ -403,7 +403,7 @@ describe("thread action undo", () => {
     expect(state.requests[3]?.input).toEqual({
       threadId: thread.id,
       snoozedUntil: thread.snoozedUntil,
-      wakeIfPassed: true,
+      wakeIfPassed: false,
     });
     expect(readThreadUndoNotice()).toBeNull();
   });

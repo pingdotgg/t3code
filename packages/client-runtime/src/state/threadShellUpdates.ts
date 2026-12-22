@@ -54,11 +54,11 @@ export const unsettle =
 export const snooze =
   (input: Pick<SnoozeThreadInput, "snoozedUntil">): ThreadShellUpdate =>
   (thread, now, accepted) =>
-    !accepted &&
-    ((thread.pendingRuntimeRequest !== null &&
-      thread.pendingRuntimeRequest.kind !== "user_input") ||
-      ["preparing", "queued", "starting"].includes(thread.status) ||
-      !(Date.parse(input.snoozedUntil) > DateTime.toEpochMillis(now)))
+    (!accepted &&
+      ((thread.pendingRuntimeRequest !== null &&
+        thread.pendingRuntimeRequest.kind !== "user_input") ||
+        ["preparing", "queued", "starting"].includes(thread.status))) ||
+    !(Date.parse(input.snoozedUntil) > DateTime.toEpochMillis(now))
       ? thread
       : {
           ...thread,

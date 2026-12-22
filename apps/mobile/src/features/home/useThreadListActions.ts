@@ -388,11 +388,17 @@ export function useThreadListActions(): {
               input: {
                 threadId: thread.id,
                 snoozedUntil: step.snoozedUntil,
-                wakeIfPassed: true,
+                wakeIfPassed: action === "Snoozed",
               },
             });
             if (result._tag === "Failure") {
               const error = Cause.squash(result.cause);
+              if (
+                action !== "Snoozed" &&
+                ThreadUndo.isExpiredSnoozeRestoreFailure(error, step.snoozedUntil)
+              ) {
+                return true;
+              }
               Dialog.alert(
                 m(msg("Could not restore snooze")),
                 error instanceof Error

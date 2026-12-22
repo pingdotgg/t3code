@@ -247,12 +247,21 @@ async function runUndoPlan(
               input: {
                 threadId: thread.id,
                 snoozedUntil: step.snoozedUntil,
-                wakeIfPassed: true,
+                wakeIfPassed: action === "Snoozed",
               },
             },
             { reportFailure: false },
           );
           if (result._tag === "Failure") {
+            if (
+              action !== "Snoozed" &&
+              ThreadUndo.isExpiredSnoozeRestoreFailure(
+                Cause.squash(result.cause),
+                step.snoozedUntil,
+              )
+            ) {
+              return true;
+            }
             alert(
               m(msg("Could not restore snooze")),
               failureText(result.cause, m(msg("The thread could not be snoozed."))),
