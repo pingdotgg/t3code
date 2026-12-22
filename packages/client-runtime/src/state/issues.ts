@@ -341,37 +341,69 @@ export function createIssueEnvironmentAtoms<R, E>(
       const groups = Arr.groupBy(entries, ({ request: { ref } }) =>
         JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
       );
-      yield* Effect.forEach(
-        Object.values(groups).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT)),
-        Effect.fnUntraced(function* (batch) {
-          const { key: _key, ...scope } = batch[0].request.ref;
-          const result = yield* requestInSession(session, WS_METHODS.issuesSummaries, {
-            ...scope,
-            keys: [...new Set(batch.map(({ request }) => request.ref.key))],
-          }).pipe(
-            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-            Effect.map((items) => new Map(items.map((item) => [item.key, item]))),
-            Effect.exit,
-          );
-          for (const entry of batch) {
-            entry.completeUnsafe(
-              Exit.map(result, (items) => items.get(entry.request.ref.key) ?? null),
-            );
+      let rateLimited = false;
+      const read = Effect.fnUntraced(function* (batch: typeof entries) {
+        const { key: _key, ...scope } = batch[0].request.ref;
+        const keys = [...new Set(batch.map(({ request }) => request.ref.key))];
+        const result = yield* requestInSession(session, WS_METHODS.issuesSummaries, {
+          ...scope,
+          keys,
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.map((items) => new Map(items.map((item) => [item.key, item]))),
+          Effect.tapError((error) =>
+            Effect.sync(() => {
+              rateLimited ||=
+                error._tag === "IssueOperationError" && error.reason === "rate-limited";
+            }),
+          ),
+          Effect.exit,
+        );
+        const missing: Array<(typeof entries)[number]> = [];
+        for (const entry of batch) {
+          const { ref } = entry.request;
+          if (
+            ref.tracker === "linear" &&
+            keys.length > 1 &&
+            Exit.isSuccess(result) &&
+            !result.value.has(ref.key)
+          ) {
+            missing.push(entry);
+          } else {
+            entry.completeUnsafe(Exit.map(result, (items) => items.get(ref.key) ?? null));
           }
-        }),
-        { concurrency: 2, discard: true },
+        }
+        return missing;
+      });
+      const missing = yield* Effect.forEach(
+        Object.values(groups).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT)),
+        read,
+        { concurrency: 2 },
+      );
+      // A Linear issue that moved to another team is found only when its saved key is asked for
+      // alone. The found links have answered by now. One lookup at a time, so that a rate limit
+      // ends them.
+      yield* Effect.forEach(
+        Object.values(Arr.groupBy(missing.flat(), ({ request: { ref } }) => JSON.stringify(ref))),
+        (alone) => {
+          if (!rateLimited) return read(alone);
+          for (const entry of alone) entry.completeUnsafe(Exit.succeed(null));
+          return Effect.void;
+        },
+        { discard: true },
       );
     }),
   });
+  // Summaries that already made a panel read again. An unchanged answer keeps its identity, so
+  // two reads that disagree for good cannot refresh each other forever.
+  const reconciled = new WeakSet<IssueSummary>();
   const summary = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:summary",
     staleTimeMs: LINKED_STALE_TIME_MS,
-    onAnswer: (target: IssueTarget, _issue: IssueSummary | null, registry) =>
+    onAnswer: (target: IssueTarget, issue: IssueSummary | null, registry) =>
       Effect.sync(() => {
         if (target.input.tracker !== "linear") return;
-        // A new comment moves neither Linear's `updatedAt` nor a count that stops at one page,
-        // so a summary cannot tell an open panel it is behind. Reread a stale detail instead,
-        // as a linked row's own read did when both shared it. Unread, it only goes stale.
+        // The held value, without building: a badge alone must not start a detail read.
         const panel = detail(target);
         const held = registry
           .getNodes()
@@ -379,10 +411,23 @@ export function createIssueEnvironmentAtoms<R, E>(
           ?.valueOption() as
           | Option.Option<AsyncResult.AsyncResult<IssueDetail, unknown>>
           | undefined;
+        const result = held === undefined ? undefined : Option.getOrUndefined(held);
+        if (result === undefined || result.waiting) return;
+        const current = AsyncResult.getOrElse(result, () => null);
         if (
-          held !== undefined &&
-          Option.exists(held, (result) => isStale(result, LINKED_STALE_TIME_MS))
+          issue !== null &&
+          current !== null &&
+          !reconciled.has(issue) &&
+          (issue.updatedAt > current.updatedAt ||
+            (issue.updatedAt === current.updatedAt && issue.commentCount !== current.commentCount))
         ) {
+          // The panel is behind what a row just read; its next read skips the server's copy.
+          reconciled.add(issue);
+          owe(registry, panel);
+          registry.refresh(panel);
+        } else if (isStale(result, LINKED_STALE_TIME_MS)) {
+          // A new comment moves neither Linear's `updatedAt` nor a count that stops at one page,
+          // so reread a stale detail as a linked row's own read did when both shared it.
           registry.refresh(panel);
         }
       }),
@@ -392,14 +437,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       // Mounted badges can reconnect before the sidebar sees the replacement server's config.
       const { capabilities } = (yield* session.initialConfig).environment;
       if (!summaryTrackers(capabilities).includes(ref.tracker)) return null;
-      const found = yield* Effect.request(
-        new IssueSummaryRequest({ ref, session, supervisor }),
-        resolver,
-      );
-      if (found !== null || ref.tracker !== "linear") return found;
-      // An issue that moved to another Linear team answers only to the identifier it was saved
-      // under. Read apart from the batch, so the links that were found do not wait for it.
-      return yield* request(WS_METHODS.issuesDetail, ref);
+      return yield* Effect.request(new IssueSummaryRequest({ ref, session, supervisor }), resolver);
     }),
   });
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;

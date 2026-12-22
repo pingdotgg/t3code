@@ -137,6 +137,18 @@ query T3LinkedIssues($first: Int!, $filter: IssueFilter!, $comments: Int!) {
   }
 }
 
+# By identifier, which also finds an issue under the key it had before it moved to another team.
+query T3LinkedIssue($id: String!, $comments: Int!) {
+  issue(id: $id) {
+    ...LinkedIssue
+    comments(first: $comments) {
+      nodes {
+        id
+      }
+    }
+  }
+}
+
 query T3Issue($id: String!, $comments: Int!) {
   issue(id: $id) {
     ...LinearIssue

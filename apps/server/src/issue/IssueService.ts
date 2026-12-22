@@ -257,8 +257,8 @@ const make = Effect.gen(function* () {
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
   });
-  // Filled by batched reads and never looked up alone: clients share a linked issue for as long
-  // as they share its detail.
+  // Linear's linked issues, which clients shared through `details` before they were read in
+  // batches. Filled by those reads and never looked up alone. GitLab answers each read itself.
   const linked = yield* Cache.make({
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: DETAIL_CACHE_TTL,
@@ -669,10 +669,13 @@ const make = Effect.gen(function* () {
     const read = project.api.getIssueSummaries;
     if (!read) return yield* unsupported("summaries", "reading linked issues together");
     const { tracker, host, scope } = project;
+    const shared = tracker === "linear";
     const held: TrackerIssueSummary[] = [];
     const keys: string[] = [];
     for (const key of input.keys) {
-      const item = yield* Cache.getSuccess(linked, detailCacheKey(project, key));
+      const item = shared
+        ? yield* Cache.getSuccess(linked, detailCacheKey(project, key))
+        : Option.none();
       if (Option.isSome(item)) held.push({ ...item.value, key });
       else keys.push(key);
     }
@@ -682,11 +685,13 @@ const make = Effect.gen(function* () {
         : yield* read({ cwd: project.project.workspaceRoot, host, scope, keys }).pipe(
             Effect.mapError(toIssueError("summaries")),
           );
-    yield* Effect.forEach(
-      items,
-      (item) => Cache.set(linked, detailCacheKey(project, item.key), item),
-      { discard: true },
-    );
+    if (shared) {
+      yield* Effect.forEach(
+        items,
+        (item) => Cache.set(linked, detailCacheKey(project, item.key), item),
+        { discard: true },
+      );
+    }
     return [...held, ...items].map((item) => ({ ...item, tracker, host, scope }));
   });
 

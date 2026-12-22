@@ -124,6 +124,11 @@ export class LinearApi extends Context.Service<
       readonly first: number;
       readonly comments: number;
     }) => Effect.Effect<T3LinkedIssues.Result["issues"]["nodes"], IssueTrackerError>;
+    /** One linked issue by the identifier it was saved under. Null as `getIssue` is. */
+    readonly linkedIssue: (
+      identifier: string,
+      comments: number,
+    ) => Effect.Effect<T3LinkedIssues.Result["issues"]["nodes"][number] | null, IssueTrackerError>;
     /** Null when Linear has no issue by that identifier, or the credential cannot see it. */
     readonly getIssue: (
       identifier: string,
@@ -331,15 +336,26 @@ export const make = Effect.gen(function* () {
       Effect.map((data) => data.issues.nodes),
     );
 
-  const getIssue: LinearApi["Service"]["getIssue"] = (identifier, comments) =>
-    call("getIssue", (linear) => linear.T3Issue({ id: identifier, comments })).pipe(
-      // Label edits replace the whole set, so the detail carries every label, not the first 50.
-      Effect.map(({ issue: { allLabels, ...issue } }) => ({ ...issue, labels: allLabels })),
-      // Linear answers an unknown identifier with an error and no data, not with null.
+  // Linear answers an unknown identifier with an error and no data, not with null.
+  const nullIfUnknown = <A>(read: Effect.Effect<A, IssueTrackerError>) =>
+    read.pipe(
       Effect.catchIf(
         (error) => error.reason === "failed" && /not found/i.test(error.detail),
         () => Effect.succeed(null),
       ),
+    );
+
+  const linkedIssue: LinearApi["Service"]["linkedIssue"] = (identifier, comments) =>
+    call("linkedIssue", (linear) => linear.T3LinkedIssue({ id: identifier, comments })).pipe(
+      Effect.map((data) => data.issue),
+      nullIfUnknown,
+    );
+
+  const getIssue: LinearApi["Service"]["getIssue"] = (identifier, comments) =>
+    call("getIssue", (linear) => linear.T3Issue({ id: identifier, comments })).pipe(
+      // Label edits replace the whole set, so the detail carries every label, not the first 50.
+      Effect.map(({ issue: { allLabels, ...issue } }) => ({ ...issue, labels: allLabels })),
+      nullIfUnknown,
     );
 
   const getComments: LinearApi["Service"]["getComments"] = (input) =>
@@ -441,6 +457,7 @@ export const make = Effect.gen(function* () {
     viewer,
     listIssues,
     linkedIssues,
+    linkedIssue,
     getIssue,
     getComments,
     getTeam,

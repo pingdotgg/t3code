@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   IssueDetail,
+  IssueOperationError,
   IssueSummariesInput,
   IssueSummary,
   IssueTrackerKind,
@@ -13,6 +14,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -61,17 +63,29 @@ describe("linked Linear issues", () => {
     });
     const decodeSummaries = Schema.decodeUnknownSync(IssueSummariesInput);
     const decodeKey = Schema.decodeUnknownSync(Schema.Struct({ key: Schema.String }));
-    const batches: number[] = [];
-    const details: string[] = [];
+    const encodeSummaries = Schema.encodeSync(Schema.Array(IssueSummary));
+    const encodeError = Schema.encodeSync(IssueOperationError);
+    const batches: string[][] = [];
+    const details: unknown[] = [];
     let newestComment = "comment-50";
+    let updatedAt = "2026-10-01T00:00:00.000Z";
     const row = (key: string) =>
-      entry({ key, tracker: linear, host: "linear.app", scope: "ENG", commentCount: 50 });
+      entry({
+        key,
+        tracker: linear,
+        host: "linear.app",
+        scope: "ENG",
+        commentCount: 50,
+        updatedAt,
+      });
+    // These moved to another team: only a read of the saved identifier alone finds them.
+    const moved = ["ENG-5", "ENG-6", "ENG-7", "ENG-8"];
     const permissions = { edit: true, comment: true, labels: true, assignees: true };
     let now = 0;
     return Story.make({ name: "linked-linear-issues", hosts: [host] })(
       Story.Server.replyRpc(host, WS_METHODS.issuesDetail, IssueDetail, ({ input }) => {
         const { key } = decodeKey(input);
-        details.push(key);
+        details.push(input);
         return {
           ...row(key),
           writable: true,
@@ -96,16 +110,34 @@ describe("linked Linear issues", () => {
           },
         };
       }),
-      Story.Server.replyRpc(
-        host,
-        WS_METHODS.issuesSummaries,
-        Schema.Array(IssueSummary),
-        ({ input }) => {
-          const { keys } = decodeSummaries(input);
-          batches.push(keys.length);
-          // ENG-5 moved to another team: only a read by its saved identifier finds it.
-          return keys.filter((key) => key !== "ENG-5").map(row);
-        },
+      Story.do("stub issues.summaries", (state) =>
+        Effect.sync(() =>
+          state.host(host).setRpcHandler(WS_METHODS.issuesSummaries, ({ socket, request }) =>
+            Effect.sync(() => {
+              const { keys } = decodeSummaries(request.payload);
+              batches.push([...keys]);
+              if (keys[0] === "ENG-6") {
+                socket.sendExitFail(
+                  request.id,
+                  encodeError(
+                    new IssueOperationError({
+                      operation: "summaries",
+                      detail: "Linear's rate limit was reached.",
+                      reason: "rate-limited",
+                    }),
+                  ),
+                );
+                return;
+              }
+              socket.sendExitSuccess(
+                request.id,
+                encodeSummaries(
+                  keys.filter((key) => keys.length === 1 || !moved.includes(key)).map(row),
+                ),
+              );
+            }),
+          ),
+        ),
       ),
       Story.Client.registerBearer(host),
       Story.Client.awaitConnected(host),
@@ -127,9 +159,21 @@ describe("linked Linear issues", () => {
             issues.linked(host.environmentId, link(`ENG-${index + 1}`), capabilities, "sidebar"),
           );
           for (const badge of badges) yield* AtomRegistry.mount(registry, badge);
-          for (const badge of badges) expect((yield* read(badge))?.state.category).toBe("open");
-          expect(batches.toSorted((a, b) => a - b)).toEqual([6, 64]);
-          expect(details).toEqual(["ENG-5"]);
+          const states = yield* Effect.forEach(badges, (badge) =>
+            Effect.exit(read(badge)).pipe(
+              Effect.map((exit) => (Exit.isSuccess(exit) ? exit.value?.state.category : "failed")),
+            ),
+          );
+          // Moved links are looked up alone, one at a time, until Linear refuses one.
+          expect(states.slice(3, 8)).toEqual(["open", "open", "failed", undefined, undefined]);
+          expect(states.filter((state) => state === "open")).toHaveLength(67);
+          expect(batches.map((keys) => (keys.length === 1 ? keys[0] : keys.length))).toEqual([
+            64,
+            6,
+            "ENG-5",
+            "ENG-6",
+          ]);
+          expect(details).toEqual([]);
 
           // A row of the same issue shows the badge's read, comment count included.
           const linkedRow = issues.linked(
@@ -140,7 +184,7 @@ describe("linked Linear issues", () => {
           );
           yield* AtomRegistry.mount(registry, linkedRow);
           expect((yield* read(linkedRow))?.commentCount).toBe(50);
-          expect(batches).toHaveLength(2);
+          expect(batches).toHaveLength(4);
 
           // A new comment changes nothing a summary carries, and the panel still gets it.
           const panel = issues.detail({
@@ -157,7 +201,18 @@ describe("linked Linear issues", () => {
           registry.refresh(linkedRow);
           yield* read(linkedRow);
           expect((yield* read(panel))?.comments[0]?.id).toBe("comment-51");
-          expect(details).toEqual(["ENG-5", "ENG-1", "ENG-1"]);
+
+          // A row that reads a change tells a panel that is not stale yet.
+          updatedAt = "2026-10-02T00:00:00.000Z";
+          newestComment = "comment-52";
+          registry.refresh(linkedRow);
+          yield* read(linkedRow);
+          expect((yield* read(panel))?.comments[0]?.id).toBe("comment-52");
+          expect(details).toEqual([
+            link("ENG-1"),
+            link("ENG-1"),
+            { ...link("ENG-1"), refresh: true },
+          ]);
         }),
       ),
     );

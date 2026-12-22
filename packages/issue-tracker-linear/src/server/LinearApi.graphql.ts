@@ -344,6 +344,37 @@ export declare namespace T3LinkedIssues {
   export type Result = typeof T3LinkedIssues.result.Type
 }
 
+/** `query T3LinkedIssue` */
+export const T3LinkedIssue = GraphQL.query("T3LinkedIssue", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "comments", body: "Int!" }
+    ],
+    selections: [
+      { name: "issue", body: ["(id:$", "id", "){...LinkedIssue comments(first:$", "comments", "){nodes{id}}}"] }
+    ],
+    fragments: [
+      { name: "LinkedIssue", body: ["on Issue{identifier title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}}"] },
+      { name: "LinearWorkflowState", body: ["on WorkflowState{id name type position}"] },
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
+      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String,
+    comments: Shared.Int
+  },
+  result: Schema.Struct({
+    /** One specific issue, looked up by its unique identifier. */
+    issue: NodesIssue
+  })
+})
+export declare namespace T3LinkedIssue {
+  export type Variables = typeof T3LinkedIssue.variables.Type
+  export type Result = typeof T3LinkedIssue.result.Type
+}
+
 export const TeamStatesWorkflowStateConnection = Schema.Struct({
   nodes: Schema.Array(LinearWorkflowState)
 })
@@ -864,4 +895,4 @@ export declare namespace T3CommentReactions {
 }
 
 /** Every operation in LinearApi.graphql. */
-export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3LinkedIssues, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)
+export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3LinkedIssues, T3LinkedIssue, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)

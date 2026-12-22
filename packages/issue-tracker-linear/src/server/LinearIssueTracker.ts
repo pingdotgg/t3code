@@ -510,12 +510,20 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           team: { key: { eq: team } },
           number: { in: inTeam },
         }));
+        // The filter matches current identifiers only, so an issue that moved to another team
+        // stays out of a batch. Asked for alone, its saved identifier still finds it.
+        const [[identifier, key] = []] = requested;
+        if (requested.size === 1 && identifier !== undefined && key !== undefined) {
+          const issue = yield* linear.linkedIssue(identifier, COMMENTS_PAGE);
+          return issue === null
+            ? []
+            : [{ ...toLinkedSummary(issue, issue.comments.nodes.length), key }];
+        }
         const issues = yield* linear.linkedIssues({
           filter: teams.length === 1 ? teams[0]! : { or: teams },
           first: requested.size,
           comments: COMMENTS_PAGE,
         });
-        // An issue that moved to another team has a new identifier and stays out, as unknown.
         return issues.flatMap((issue) => {
           const key = requested.get(issue.identifier.toUpperCase());
           return key === undefined

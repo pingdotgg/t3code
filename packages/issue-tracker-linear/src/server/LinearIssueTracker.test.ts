@@ -283,6 +283,13 @@ describe("LinearIssueTracker", () => {
           // ENG-9 moved to another team and answers to a new identifier.
           return { issues: { nodes: [linked("ENG-7", 2), linked("OPS-3", 50)] } };
         },
+        T3LinkedIssue: ({ id }) =>
+          id === "ENG-9"
+            ? { issue: linked("OPS-12", 1) }
+            : new Response(JSON.stringify({ errors: [{ message: "Entity not found: Issue" }] }), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              }),
       });
       const api = yield* tracker;
       const summaries = yield* api.getIssueSummaries({
@@ -305,8 +312,19 @@ describe("LinearIssueTracker", () => {
           },
         },
       ]);
-      expect(requests.map((request) => request.operation)).toEqual(["T3LinkedIssues"]);
-      expect(requests[0]?.query).not.toMatch(/body|labels|history|reactions|viewer/);
+      // Asked for alone, the saved identifier finds the moved issue, or nothing at all.
+      expect(yield* api.getIssueSummaries({ ...target, keys: ["eng-9"] })).toMatchObject([
+        { key: "eng-9", displayKey: "OPS-12", commentCount: 1 },
+      ]);
+      expect(yield* api.getIssueSummaries({ ...target, keys: ["ENG-404"] })).toEqual([]);
+      expect(requests.map((request) => request.operation)).toEqual([
+        "T3LinkedIssues",
+        "T3LinkedIssue",
+        "T3LinkedIssue",
+      ]);
+      for (const request of requests) {
+        expect(request.query).not.toMatch(/body|labels|history|reactions|viewer/);
+      }
     }),
   );
 
