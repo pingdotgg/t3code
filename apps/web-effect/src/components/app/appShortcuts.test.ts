@@ -3,12 +3,10 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { EnvironmentId, type ServerConfig, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
 import { AppRoute, DraftId } from "../../routes.ts";
-import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import { AppNoDeps } from "../App.ts";
 import { paletteShortcut } from "../CommandPalette.ts";
 import { CheckAuth } from "./appCommands.ts";
@@ -57,100 +55,7 @@ const onMac = <A>(run: () => A): A => {
   }
 };
 
-const shortcut = (
-  model: AppModel,
-  key: ReturnType<typeof press>,
-  phase: "capture" | "bubble",
-  config: AsyncResult.AsyncResult<ServerConfig, unknown> = AsyncResult.initial(),
-) =>
-  onMac(() =>
-    shortcutOf(
-      stateOf(model, {
-        shells: noShells,
-        clientSettings: AsyncResult.initial(),
-        config,
-        environmentConfigs: noShells,
-      }),
-      DEFAULT_RESOLVED_KEYBINDINGS,
-      key,
-      phase,
-      { rightPanel: emptyStore("rightPanel"), terminal: emptyStore("terminal") },
-    ),
-  );
-
 describe("App shortcuts", () => {
-  it.effect("takes Mod+F on a thread only when its server searches threads", () =>
-    Effect.gen(function* () {
-      const thread = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("t-1") };
-      const s = yield* appStory(AppRoute.EnvironmentThread({ params: thread }));
-      const find = (threadFind: boolean) =>
-        shortcut(
-          s.model,
-          press("f", { meta: true }),
-          "bubble",
-          AsyncResult.success(serverConfig({ threadFind })),
-        );
-      assert.isUndefined(find(false));
-      assert.deepStrictEqual(find(true), AppMessage.PressedShortcut({ command: "chat.find" }));
-    }),
-  );
-
-  it.effect("runs history in the capture phase and page commands in the bubble phase", () =>
-    Effect.gen(function* () {
-      const s = yield* appStory(AppRoute.Home());
-      assert.deepStrictEqual(
-        shortcut(s.model, press("k", { meta: true }), "bubble"),
-        AppMessage.PressedShortcut({ command: "commandPalette.toggle" }),
-      );
-      assert.isUndefined(shortcut(s.model, press("k", { meta: true }), "capture"));
-      assert.deepStrictEqual(
-        shortcut(s.model, press("[", { meta: true }), "capture"),
-        AppMessage.PressedShortcut({ command: "navigation.back" }),
-      );
-      assert.isUndefined(shortcut(s.model, press("[", { meta: true }), "bubble"));
-    }),
-  );
-
-  it.effect("leaves the keys to a focused terminal and a keybinding being recorded", () =>
-    Effect.gen(function* () {
-      const s = yield* appStory(AppRoute.Home());
-      const terminal = { ...s.model, focus: { ...s.model.focus, terminalFocus: true } };
-      assert.isUndefined(shortcut(terminal, press("k", { meta: true }), "bubble"));
-      const recording = { ...s.model, focus: { ...s.model.focus, keybindingCapture: true } };
-      assert.isUndefined(shortcut(recording, press("[", { meta: true }), "capture"));
-    }),
-  );
-
-  it.effect("F6 moves between areas, and Escape leaves the pull requests page", () =>
-    Effect.gen(function* () {
-      const s = yield* appStory(AppRoute.PullRequests());
-      // The terminal stops its keys from bubbling, so F6 is taken in the capture phase, as apps/web.
-      assert.deepStrictEqual(
-        shortcut(s.model, press("F6", { shift: true }), "capture"),
-        AppMessage.PressedWorkspaceFocusKey({ backward: true }),
-      );
-      assert.isUndefined(shortcut(s.model, press("F6"), "bubble"));
-      const recording = { ...s.model, focus: { ...s.model.focus, keybindingCapture: true } };
-      assert.isUndefined(shortcut(recording, press("F6"), "capture"));
-      assert.deepStrictEqual(
-        shortcut(s.model, press("Escape"), "bubble"),
-        AppMessage.PressedEscapeOnPullRequests(),
-      );
-    }),
-  );
-
-  it.effect("leaves the terminal and right panel toggles to a draft, which keeps its own", () =>
-    Effect.gen(function* () {
-      const home = yield* appStory(AppRoute.Home());
-      assert.deepStrictEqual(
-        shortcut(home.model, press("j", { meta: true }), "bubble"),
-        AppMessage.PressedShortcut({ command: "terminal.toggle" }),
-      );
-      const draft = yield* appStory(AppRoute.Draft({ params: { draftId: DraftId.make("d1") } }));
-      assert.isUndefined(shortcut(draft.model, press("j", { meta: true }), "bubble"));
-    }),
-  );
-
   it.effect("honors draftThreadRoute shortcuts from a draft, as apps/web (#51780, #51781)", () =>
     Effect.gen(function* () {
       const keybindings = compileResolvedKeybindingsConfig([

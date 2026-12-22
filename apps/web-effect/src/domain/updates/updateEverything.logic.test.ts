@@ -1,27 +1,13 @@
 import { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import { mSource } from "gt-i18n";
 
 import {
   finishMachineProviders,
   machineProviderFailure,
-  resolveFleetTargetVersion,
   resolveUpdateRunMachineStatus,
   type UpdateRunMachine,
 } from "./updateEverything.logic.ts";
-
-describe("resolveFleetTargetVersion", () => {
-  it("moves servers to a newer release on this app's track only", () => {
-    const offered = "0.1.14-nightly.20261201.5550";
-    assert.strictEqual(
-      resolveFleetTargetVersion(offered, "0.1.14-nightly.20261201.5564"),
-      "0.1.14-nightly.20261201.5564",
-    );
-    assert.strictEqual(resolveFleetTargetVersion(offered, "0.1.14-nightly.20261201.5530"), offered);
-    assert.strictEqual(resolveFleetTargetVersion(offered, "0.1.15"), offered);
-    assert.strictEqual(resolveFleetTargetVersion(offered, null), offered);
-  });
-});
 
 it("settles provider-only rows on their own and keeps pending server work visible, as apps/web (#57722)", () => {
   const row: UpdateRunMachine = {

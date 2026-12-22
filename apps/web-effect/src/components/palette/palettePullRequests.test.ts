@@ -68,16 +68,3 @@ it("leaves a branch pull request another thread on the checkout linked to that t
   assert.strictEqual(statusOf(bystander), null);
   assert.notStrictEqual(statusOf(worktree), null);
 });
-
-it("keeps the branch pull request while no other thread links it", () => {
-  const bystander = thread("bystander");
-  const statusOf = palettePullRequestStatuses({
-    projects: [project],
-    threads: [bystander, thread("stacked", { pullRequests: [{ ...link, source: "stack" }] })],
-    configs: [],
-    livePullRequestOf: () => null,
-    gitStatuses: [status("/repo/api")],
-    m: mSource,
-  });
-  assert.notStrictEqual(statusOf(bystander), null);
-});

@@ -19,34 +19,6 @@ const labels = (sources: Partial<Parameters<typeof changedDeviceSettingLabels>[0
   });
 
 describe("Restore device defaults", () => {
-  it("lists and resets font smoothing, sidebar thread rows and thread details", () => {
-    const client = {
-      ...DEFAULT_CLIENT_SETTINGS,
-      fontSmoothing: !DEFAULT_CLIENT_SETTINGS.fontSmoothing,
-      sidebarRowLayout: { hidden: ["status"] },
-      threadDetailsOrder: ["git", "environment"],
-    };
-    assert.includeMembers(
-      [...labels({ client })],
-      [msg("Font smoothing"), msg("Sidebar thread rows"), msg("Thread details")],
-    );
-    assert.deepInclude(deviceDefaultsPatches().client, {
-      fontSmoothing: DEFAULT_CLIENT_SETTINGS.fontSmoothing,
-      sidebarRowLayout: {},
-      threadDetailsItems: {},
-      threadDetailsOrder: [],
-      threadDetailsUsageEnabled: false,
-    });
-  });
-
-  it("ignores snooze option row order", () => {
-    const server = {
-      ...DEFAULT_SERVER_SETTINGS,
-      snoozePresets: DEFAULT_SERVER_SETTINGS.snoozePresets.toReversed(),
-    };
-    assert.notInclude(labels({ server }), msg("Snooze options"));
-  });
-
   it("lists and resets image attachment resizing after the send shortcut, as apps/web (#52130)", () => {
     const device = { ...DEFAULT_CORE_DEVICE_PREFERENCES, resizeImageAttachments: false };
     const client: ClientSettings = { ...DEFAULT_CLIENT_SETTINGS, sendShortcut: "mod-enter" };

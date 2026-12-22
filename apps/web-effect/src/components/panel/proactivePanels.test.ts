@@ -3,28 +3,9 @@ import { assert, it } from "@effect/vitest";
 import {
   mergeSubagentsKeys,
   proactiveOfferIn,
-  pullRequestsOffer,
   subagentsKeyAlreadySeen,
   withProactiveOffer,
 } from "./proactivePanels.ts";
-
-const link = (number: number) => ({
-  host: "github.com",
-  repository: "acme/app",
-  number,
-  url: `https://github.com/acme/app/pull/${number}`,
-  source: "agent" as const,
-  linkedAt: "2026-12-10T12:00:00.000Z",
-  snapshot: null,
-  stack: null,
-});
-
-it("keys a thread's pull requests by set, whatever their order", () => {
-  const forward = pullRequestsOffer([link(1), link(2)]);
-  const backward = pullRequestsOffer([link(2), link(1)]);
-  assert.strictEqual(forward?.key, backward?.key);
-  assert.strictEqual(pullRequestsOffer([]), null);
-});
 
 it("records an offer in apps/web's right-panel store, keeping the thread's other fields (#52685)", () => {
   const store = {

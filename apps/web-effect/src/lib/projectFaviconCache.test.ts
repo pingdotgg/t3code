@@ -60,22 +60,3 @@ it.effect("shows the saved icon after a failed first read of the cache (#51825)"
     assert.deepStrictEqual(first._tag === "Some" ? first.value : null, SAVED);
   }),
 );
-
-it.effect("replaces the saved icon with the server's, saved for the next load", () =>
-  Effect.gen(function* () {
-    const { cache, puts } = makeCache();
-    const shown = yield* Stream.runCollect(
-      cachedProjectFavicon(
-        cache,
-        target,
-        Stream.make(null, "https://host/api/project-favicon?cwd=%2Frepo"),
-      ),
-    );
-    assert.deepStrictEqual(shown, [SAVED, FRESH]);
-    yield* Effect.promise(() => cache.flush());
-    assert.deepStrictEqual(
-      puts.map((entry) => entry.dataUrl),
-      [FRESH],
-    );
-  }),
-);

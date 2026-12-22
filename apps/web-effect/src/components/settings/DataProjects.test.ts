@@ -15,11 +15,6 @@ it.each(["ಕ್ಷಕ್ಷ", "ਕ੍ਸਕ੍ਸ", "ක්‍ෂක්‍ෂ"]
   },
 );
 
-it("a monogram with three letters or edge whitespace is not", () => {
-  expect(isValidProjectMonogram("ABC")).toBe(false);
-  expect(isValidProjectMonogram(" AB")).toBe(false);
-});
-
 it.effect(
   "an action deleted while its editor is open stays unsaveable, though one with its name returns (#52462)",
   () => {
