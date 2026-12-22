@@ -1693,13 +1693,21 @@ it.layer(layerTest)("ThreadSearch words apart", (it) => {
           message(id("elsewhere"), "elsewhere-2", "assistant", "The lighthouse."),
           message(id("archived"), "archived-1", "assistant", "A sandpiper."),
           message(id("archived"), "archived-2", "assistant", "The lighthouse."),
+          thread(id("titled"), project, { title: "Curlew survey" }),
+          message(id("titled"), "titled-1", "assistant", "The harbour is quiet."),
+          thread(id("named"), project, { title: "Curlew harbour" }),
+          message(id("named"), "named-1", "assistant", "Nothing yet."),
+          thread(id("lead"), project),
+          message(id("lead"), "lead-1", "assistant", "Asked for a curlew count."),
+          thread(id("lead-child"), project, { subagentOf: id("lead") }),
+          message(id("lead-child"), "lead-child-1", "assistant", "The harbour has three."),
         ],
         projections.apply,
         { discard: true },
       );
-      const found = (query: string, archived = false) =>
+      const found = (query: string, archived = false, includeSubagents = false) =>
         search
-          .search({ query, archived, projectIds: [project] })
+          .search({ query, archived, includeSubagents, projectIds: [project] })
           .pipe(
             Effect.map(({ matches }) =>
               matches.map((match): ReadonlyArray<string | undefined> => [
@@ -1722,6 +1730,13 @@ it.layer(layerTest)("ThreadSearch words apart", (it) => {
       assert.deepEqual(yield* found("sandpiper 检查"), [[id("apart"), "apart-3"]]);
       assert.deepEqual(yield* found('"sandpiper lighthouse"'), []);
       assert.deepEqual(yield* found("sandpiper turnstone"), []);
+      // The title or a subagent can hold a word too. A title with every word lists its thread
+      // without a message.
+      assert.deepEqual(yield* found("harbour curlew"), [[id("titled"), "titled-1"]]);
+      assert.deepEqual(yield* found("harbour curlew", false, true), [
+        [id("titled"), "titled-1"],
+        [id("lead"), "lead-child-1"],
+      ]);
     }),
   );
 });
