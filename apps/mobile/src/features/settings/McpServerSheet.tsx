@@ -31,7 +31,7 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
-import { useSheetContentBottomInset } from "../../components/ui/useBarInset";
+import { SHEET_BAR_OVERLAP, useSheetContentBottomInset } from "../../components/ui/useBarInset";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -71,7 +71,7 @@ export function McpServerSheet(props: {
   const scroll = useRef<ScrollViewInstance | null>(null);
   const sectionTops = useRef(new Map<FormSection, number>());
   const showSection = (section: FormSection) =>
-    scroll.current?.scrollTo({ y: (sectionTops.current.get(section) ?? 0) - SHEET_BAR_HEIGHT });
+    scroll.current?.scrollTo({ y: (sectionTops.current.get(section) ?? 0) - SHEET_BAR_OVERLAP });
 
   const update = (patch: Partial<McpServerDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
@@ -376,9 +376,6 @@ export function McpServerSheet(props: {
     </Sheet>
   );
 }
-
-/** How far the iOS sheet's glass bar and its blur cover the content; Android draws the bar above. */
-const SHEET_BAR_HEIGHT = Platform.OS === "ios" ? 100 : 0;
 
 function FormScrollView({
   ref,
