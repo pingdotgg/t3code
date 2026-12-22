@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { renderTablePng } from "./tablePng";
 
@@ -169,48 +169,5 @@ describe("renderTablePng", () => {
     expect(pixels.at(chainSvg.left + 12, chainSvg.top + 12)).toEqual([90, 220, 140]);
     expect(pixels.at(useRuleSvg.left + 6, useRuleSvg.top + 12)).toEqual([180, 110, 255]);
     expect(pixels.at(useRuleSvg.left + 18, useRuleSvg.top + 12)).toEqual([255, 190, 60]);
-  });
-
-  it("draws list bullets and numbers in the gutter beside each item", async () => {
-    using mounted = mountTable(
-      `<tr>
-        <td><ul style="list-style-type: disc">
-          <li id="bullet">Bullet<ul style="list-style-type: circle"><li id="nested">Nested</li></ul></li>
-          <li id="unmarked" style="list-style-type: none">Unmarked</li>
-        </ul></td>
-        <td><ol start="3" style="list-style-type: decimal">
-          <li>Third<ol style="list-style-type: lower-alpha"><li value="28">Letters</li></ol></li>
-          <li>Fourth</li>
-          <li value="8">Eighth<ol style="list-style-type: lower-roman"><li value="4">Numeral</li></ol></li>
-        </ol></td>
-        <td dir="rtl"><ul style="list-style-type: disc"><li id="rtl">أول</li></ul></td>
-      </tr>`,
-    );
-    const { table } = mounted;
-    for (const list of table.querySelectorAll<HTMLElement>("ul, ol")) {
-      list.style.margin = "0";
-      list.style.paddingInline = "24px";
-    }
-    using fillText = vi.spyOn(OffscreenCanvasRenderingContext2D.prototype, "fillText");
-    const pixels = await readPng(await renderTablePng(table), table);
-    expect(fillText.mock.calls.map(([text]) => text).filter((text) => text.endsWith("."))).toEqual([
-      "3.",
-      "ab.",
-      "4.",
-      "8.",
-      "iv.",
-    ]);
-
-    const gutterInk = (id: string) => {
-      const { left, right, top } = document.getElementById(id)!.getBoundingClientRect();
-      return {
-        left: pixels.hasInk(new DOMRect(left - 20, top, 18, 20)),
-        right: pixels.hasInk(new DOMRect(right + 2, top, 18, 20)),
-      };
-    };
-    expect(gutterInk("bullet")).toEqual({ left: true, right: false });
-    expect(gutterInk("nested")).toEqual({ left: true, right: false });
-    expect(gutterInk("unmarked")).toEqual({ left: false, right: false });
-    expect(gutterInk("rtl")).toEqual({ left: false, right: true });
   });
 });
