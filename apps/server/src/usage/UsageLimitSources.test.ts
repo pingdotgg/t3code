@@ -504,6 +504,7 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
               UsageLimitSources.UsageLimitSources.of({
                 current: Effect.sync(() => current),
                 refresh: Effect.suspend(() => refresh),
+                refreshExcept: () => Effect.suspend(() => refresh),
                 streamChanges: Stream.empty,
                 consumeResetCredit: () => Effect.die("unused"),
               }),
@@ -690,6 +691,16 @@ it.effect(
         yield* sources.refresh;
         const updated = yield* Queue.take(emissions);
         expect(updated[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(52);
+
+        // A lane the Usage filter hides keeps its last reading instead of asking the vendor.
+        usedPercent = 70;
+        yield* TestClock.adjust("1 minute");
+        yield* sources.refreshExcept([ProviderDriverKind.make("codex")]);
+        expect((yield* sources.current)[0]?.accounts).toEqual(updated[0]?.accounts);
+        yield* sources.refreshExcept([]);
+        expect((yield* sources.current)[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(
+          70,
+        );
       }).pipe(Effect.provide(layerUsageTestEnv({ usageLimitSources }, client)));
     });
   },

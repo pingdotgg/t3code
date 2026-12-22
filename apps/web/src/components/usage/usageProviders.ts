@@ -55,6 +55,9 @@ export const PROVIDER_PRESENTATION = {
 
 export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];
 
+export const usageDrivers = (providers: Iterable<UsageProviderKind>) =>
+  [...providers].map((provider) => PROVIDER_PRESENTATION[provider].driverKind);
+
 export function providersWithUsage(
   totals: readonly {
     readonly provider: UsageProviderKind;

@@ -2241,6 +2241,10 @@ it.layer(
           yield* registry.refreshUsageLimits(second.instance.instanceId, { fresh: true });
           assert.deepStrictEqual(yield* first.takeUsageReads, [true]);
           assert.deepStrictEqual(yield* second.takeUsageReads, [false, true, true]);
+          yield* registry.refreshUsageLimits(undefined, {
+            skipDrivers: [first.instance.driverKind],
+          });
+          assert.deepStrictEqual(yield* first.takeUsageReads, []);
 
           yield* first.takeMaintenanceReads;
           yield* Ref.set(updateEvents, []);

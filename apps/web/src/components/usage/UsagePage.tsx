@@ -111,6 +111,7 @@ import {
 } from "./usageShortcuts";
 import {
   PROVIDER_ORDER,
+  usageDrivers,
   PROVIDER_PRESENTATION,
   providersWithUsage,
   rankProvidersByMetric,
@@ -274,22 +275,28 @@ export function UsagePage() {
     if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
   };
-  const refreshLimits = (automatic = false) =>
+  const refreshLimits = (automatic = false, shown?: readonly UsageProviderKind[]) =>
     // Settled so the timestamp still advances when a refresh throws.
     settlePromise(() =>
       Promise.all(
         Array.from(presentations, ([environmentId, presentation]) => {
           if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(environmentId)) return;
           if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
-            return refreshUsageLimits(
-              environmentId,
-              () =>
-                refreshProviders({
-                  environmentId,
-                  input: { limitsOnly: true, fresh: !automatic },
-                }),
-              automatic,
-            );
+            const read = () =>
+              refreshProviders({
+                environmentId,
+                input: {
+                  limitsOnly: true,
+                  fresh: !automatic,
+                  skipDrivers: usageDrivers(
+                    shown
+                      ? PROVIDER_ORDER.filter((entry) => !shown.includes(entry))
+                      : hiddenProviders,
+                  ),
+                },
+              });
+            // A refresh already running may skip the providers just shown, so they do not join it.
+            return shown ? read() : refreshUsageLimits(environmentId, read, automatic);
           }
         }),
       ),
@@ -422,7 +429,11 @@ export function UsagePage() {
         <WorkspaceBreadcrumbItem current className="min-w-10">
           <UsageProviderFilter
             hiddenProviders={hiddenProviders}
-            onChange={(next) => updatePreferences({ hiddenProviders: next })}
+            onChange={(next) => {
+              updatePreferences({ hiddenProviders: next });
+              const shown = [...hiddenProviders].filter((entry) => !next.includes(entry));
+              if (showingLimits && shown.length > 0) void refreshLimits(false, shown);
+            }}
           />
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>

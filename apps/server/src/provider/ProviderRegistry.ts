@@ -152,7 +152,10 @@ export class ProviderRegistry extends Context.Service<
      */
     readonly refreshUsageLimits: (
       instanceId?: ProviderInstanceId,
-      options?: { readonly fresh?: boolean },
+      options?: {
+        readonly fresh?: boolean;
+        readonly skipDrivers?: ReadonlyArray<ProviderDriverKind> | undefined;
+      },
     ) => Effect.Effect<void>;
 
     readonly getProviderMaintenanceCapabilitiesForInstance: (
@@ -1723,21 +1726,26 @@ export const layer = Layer.effect(
 
     const refreshUsageLimits = Effect.fn("ProviderRegistry.refreshUsageLimits")(function* (
       instanceId?: ProviderInstanceId,
-      options?: { readonly fresh?: boolean },
+      options?: {
+        readonly fresh?: boolean;
+        readonly skipDrivers?: ReadonlyArray<ProviderDriverKind> | undefined;
+      },
     ) {
       const fresh = options?.fresh === true;
+      const skipDrivers = options?.skipDrivers ?? [];
       // A user's refresh does not join an automatic one, which may skip a recent read.
-      if (instanceId === undefined && !fresh) {
+      if (instanceId === undefined && !fresh && skipDrivers.length === 0) {
         yield* refreshAllUsageLimits();
         return;
       }
       yield* syncLiveSourcesAndContinue;
       const live = yield* Ref.get(liveSubsRef);
       if (instanceId === undefined) {
-        yield* Effect.forEach(live.values(), (instance) => refreshOneUsage(instance, true), {
-          concurrency: "unbounded",
-          discard: true,
-        });
+        yield* Effect.forEach(
+          [...live.values()].filter((instance) => !skipDrivers.includes(instance.driverKind)),
+          (instance) => refreshOneUsage(instance, fresh),
+          { concurrency: "unbounded", discard: true },
+        );
         return;
       }
       const instance = live.get(instanceId);
