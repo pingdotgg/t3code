@@ -34,7 +34,7 @@ const storageLayer = (file: boolean) =>
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provideMerge(file ? Sqlite.layerConfig : Sqlite.layerMemory),
     Layer.provideMerge(testConfig),
-    Layer.provide(NodeServices.layer),
+    Layer.provideMerge(NodeServices.layer),
   );
 
 it.effect.each([false, true])("returns freed pages online without losing data (file=%s)", (file) =>
@@ -44,9 +44,12 @@ it.effect.each([false, true])("returns freed pages online without losing data (f
     assert.deepEqual(yield* sql`PRAGMA auto_vacuum`, [{ auto_vacuum: 2 }]);
     yield* sql`CREATE TABLE retained (value TEXT)`;
     yield* sql`INSERT INTO retained VALUES ('keep')`;
-    yield* sql`CREATE TABLE discarded (value BLOB)`;
-    yield* sql`INSERT INTO discarded VALUES (zeroblob(6291456))`;
-    yield* sql`DROP TABLE discarded`;
+    yield* sql`CREATE TABLE fragmented (value BLOB)`;
+    yield* sql`
+      WITH RECURSIVE rows(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM rows WHERE i < 3200)
+      INSERT INTO fragmented SELECT zeroblob(3500) FROM rows
+    `;
+    yield* sql`DELETE FROM fragmented WHERE rowid % 2 = 0`;
     const initial = yield* freePages;
     assert.lengthOf(yield* sql`PRAGMA incremental_vacuum(8)`, 8);
     const before = yield* freePages;
@@ -65,8 +68,25 @@ it.effect.each([false, true])("returns freed pages online without losing data (f
       Effect.withTracer(tracer),
       Effect.withTracerEnabled(true),
     );
+    if (file) yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
     yield* reclaim;
     assert.equal(before - (yield* freePages), 1024);
+    if (file) {
+      const { dbPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const bytes = yield* fs.readFile(`${dbPath}-wal`);
+      const wal = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const header = 32;
+      const frameSize = 24 + wal.getUint32(8);
+      let commits = 0;
+      // Only a commit frame carries a nonzero database size.
+      for (let offset = header; offset < wal.byteLength; offset += frameSize) {
+        if (wal.getUint32(offset + 4) !== 0) commits++;
+      }
+      assert.equal(commits, 16);
+      const frameBudget = 700;
+      assert.isBelow((wal.byteLength - header) / frameSize, frameBudget);
+    }
     assert.deepEqual(
       spans.map((span) => span.name),
       ["DatabaseStorage.reclaim"],
@@ -75,8 +95,71 @@ it.effect.each([false, true])("returns freed pages online without losing data (f
     yield* reclaim;
     assert.equal(yield* freePages, 0);
     assert.equal(spans[1]?.attributes.get("db.reclaimed_pages"), before - 1024);
+    assert.deepEqual(yield* sql`SELECT COUNT(*) AS n FROM fragmented`, [{ n: 1600 }]);
     assert.deepEqual(yield* sql`SELECT value FROM retained`, [{ value: "keep" }]);
   }).pipe(Effect.provide(storageLayer(file))),
+);
+
+it.effect("publishes reusable WAL pages while the writer is reserved", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const storage = yield* DatabaseStorage.DatabaseStorage;
+    const status = storage.status.pipe(Stream.filter((value) => value !== null));
+    const initial = Option.getOrThrow(yield* Stream.runHead(status));
+    yield* sql`CREATE TABLE churn (body BLOB)`;
+    yield* sql`INSERT INTO churn VALUES (zeroblob(524288))`;
+    const pageSize = (yield* sql<{ page_size: number }>`PRAGMA page_size`)[0]!.page_size;
+    const size = yield* sql`PRAGMA page_count`;
+    yield* sql`DELETE FROM churn`;
+    const free = yield* freePages;
+    assert.isAbove(free, 0);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* sql.reserve;
+        yield* TestClock.adjust("1 minute");
+        const next = Option.getOrThrow(
+          yield* status.pipe(
+            Stream.filter((value) => value.databaseBytes !== initial.databaseBytes),
+            Stream.runHead,
+          ),
+        );
+        assert.equal(next.reclaimableBytes, free * pageSize);
+        assert.isTrue(next.incrementalVacuumEnabled);
+      }),
+    );
+    yield* sql`INSERT INTO churn VALUES (zeroblob(524288))`;
+    assert.deepEqual(yield* sql`PRAGMA page_count`, size);
+    assert.isBelow(yield* freePages, free);
+  }).pipe(Effect.provide(storageLayer(true))),
+);
+
+it.effect("drains large backlogs every minute, then backs off and keeps a pass for reuse", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const storage = yield* DatabaseStorage.DatabaseStorage;
+    yield* storage.status.pipe(
+      Stream.filter((value) => value !== null),
+      Stream.runHead,
+    );
+    yield* sql`CREATE TABLE churn (body BLOB)`;
+    yield* sql`INSERT INTO churn VALUES (zeroblob(10485760))`;
+    yield* sql`DELETE FROM churn`;
+    const free = yield* freePages;
+    assert.isAbove(free, 2048);
+    yield* TestClock.adjust("61 seconds");
+    assert.equal(yield* freePages, free - 1024);
+    yield* TestClock.adjust("1 minute");
+    assert.equal(yield* freePages, 1024);
+    yield* TestClock.adjust("1 minute");
+    yield* sql`INSERT INTO churn VALUES (zeroblob(6291456))`;
+    yield* sql`DELETE FROM churn`;
+    const next = yield* freePages;
+    assert.isAbove(next, 1024);
+    yield* TestClock.adjust("4 minutes");
+    assert.equal(yield* freePages, next);
+    yield* TestClock.adjust("1 minute");
+    assert.equal(yield* freePages, 1024);
+  }).pipe(Effect.provide(storageLayer(false))),
 );
 
 // NONE is a database from before automatic shrinking, which the repair converts.
