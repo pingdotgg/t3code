@@ -508,7 +508,8 @@ export const withdraw = (options: {
 /**
  * Find runs by workflow, status, `keyPrefix`, `tag`, `subject` or open question `kind`. Newest
  * first, `limit` (1 to 500, default 500) at most; pass the last run's `id` as `before` for the
- * next page, and a shorter page is the last. Inside `step` or `onEnd` only: the answer changes.
+ * next page, and a shorter page is the last. Top-level skipped runs are returned only with
+ * `status: "skipped"`. Inside `step` or `onEnd` only: the answer changes.
  */
 export const runs = (filter?: {
   readonly workflow?: WorkflowName;
