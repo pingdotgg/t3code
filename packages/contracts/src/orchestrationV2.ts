@@ -4367,6 +4367,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     expected: Schema.NullOr(Schema.Literals(["pending", "departing", "departed", "failed"])),
     handoff: Schema.NullOr(OrchestrationV2ThreadHandoff),
+    /** With `handoff: null`, the one move this may clear. */
+    clears: Schema.optional(TrimmedNonEmptyString),
     acceptRequestId: Schema.optional(TurnItemId),
   }),
   /**

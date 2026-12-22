@@ -1169,11 +1169,10 @@ it.live("a Stop or a pin beats a move Auto has waiting", () =>
       const pending = yield* Fiber.join(asking);
       if (pending.state !== "pending") return yield* Effect.die("The move did not wait.");
       // Auto's stop is in; the user's own comes right after it.
-      yield* a.threads.interruptThread({
-        projectId: ProjectId.make("project:laptop"),
+      yield* a.orchestrator.dispatch({
+        type: "thread.stop",
         commandId: CommandId.make("command:laptop-login:user-stop"),
         threadId,
-        runId: run.id,
       });
       yield* Fiber.join(ended);
 

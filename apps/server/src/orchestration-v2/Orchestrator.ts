@@ -12309,6 +12309,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* reject("Auto machine selection no longer manages this thread.");
       }
+      if (command.clears !== undefined && thread.handoff?.handoffId !== command.clears) {
+        return yield* reject("Another move of this thread took its place.");
+      }
       const next = command.handoff?.state ?? null;
       // The user's own move takes the queue along; nothing queued starts while a move is on.
       if (
@@ -19949,6 +19952,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(plan.updateDelegatedCompletionOnlyRunId === undefined
           ? {}
           : { updateDelegatedCompletionOnlyRunId: plan.updateDelegatedCompletionOnlyRunId }),
+        ...(command.type === "run.interrupt" && command.forMove !== undefined
+          ? { onlyWhileRunning: command.runId }
+          : {}),
       })
       .pipe(
         Effect.mapError(
