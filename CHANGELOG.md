@@ -2,6 +2,12 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.78] - 2026-12-22
+
+- Restarting mncode no longer resumes every interrupted thread at once: they resume four at a time every 30 seconds, and a new message on a waiting thread starts right away.
+- The app keeps its connection to the local server through 60 seconds of silence (remote machines keep the 15-second limit), so a busy Mac no longer shows "Reconnect … to change its settings".
+- A Bun AOT server left behind by a desktop crash is recorded and stopped on the next start.
+
 ## [0.1.17-pr.16076.76] - 2026-12-21
 
 - Synced `upstream/main` (`b720a66cc7`, 1,118 commits since `29c2c3181f`), including upstream SQLite migrations `165`–`173` (`173_RemoteResultIndex`) with zero collisions against `mncode_migrations` IDs `1`–`12`.
