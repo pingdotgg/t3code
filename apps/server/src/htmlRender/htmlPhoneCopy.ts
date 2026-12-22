@@ -9,8 +9,6 @@ import { htmlRenderEmbeddedImages, replaceHtmlRenderImages } from "@t3tools/shar
 import { HTML_PHONE_COPY_SUFFIX, htmlPhoneCopyPath } from "../attachmentPaths.ts";
 
 const MIN_PAGE_BYTES = 200_000;
-// Published pages stay below it. Somebody can upload a far larger HTML file as an attachment.
-const MAX_PAGE_BYTES = 64 * 1024 * 1024;
 /** A copy has to save at least this share of the page to be worth its disk space. */
 const MAX_COPY_RATIO = 0.8;
 const MAX_COPIES_BYTES = 256 * 1024 * 1024;
@@ -24,28 +22,14 @@ const isAnimatedPng = (bytes: Buffer) => {
   return false;
 };
 
-// A canvas would keep only the first frame. A WebP announces an animation in its header flags.
+// A canvas would keep only the first frame. Browsers go by an image's bytes, not its declared type.
 const isAnimated = (image: string) => {
   const bytes = Buffer.from(image.slice(image.indexOf(",") + 1), "base64");
-  if (image.startsWith("data:image/png")) return isAnimatedPng(bytes);
-  return bytes.toString("latin1", 8, 16) === "WEBPVP8X" && (bytes[20]! & 2) !== 0;
+  const head = bytes.toString("latin1", 0, 16);
+  if (head.startsWith("\x89PNG")) return isAnimatedPng(bytes);
+  // A WebP announces an animation in its header flags.
+  return head.startsWith("GIF8") || (head.endsWith("WEBPVP8X") && (bytes[20]! & 2) !== 0);
 };
-
-/** One large image of a stored page, by the number its phone copy gave it. */
-export const readHtmlPageImage = Effect.fn("HtmlPhoneCopy.readPageImage")(function* (
-  pagePath: string,
-  number: number,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  if (Number((yield* fileSystem.stat(pagePath)).size) > MAX_PAGE_BYTES) return null;
-  const image = htmlRenderEmbeddedImages(yield* fileSystem.readFileString(pagePath))[number];
-  if (image === undefined) return null;
-  const start = image.indexOf(",") + 1;
-  return {
-    mimeType: image.slice("data:".length, image.indexOf(";")),
-    bytes: new Uint8Array(Buffer.from(image.slice(start), "base64")),
-  };
-});
 
 /** Deletes the oldest copies until `bytes` more fit. Their pages stay, and phones then load those. */
 const makeRoom = Effect.fn("HtmlPhoneCopy.makeRoom")(function* (directory: string, bytes: number) {

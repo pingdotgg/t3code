@@ -21,7 +21,6 @@ import { htmlPhoneCopyPath } from "../attachmentPaths.ts";
 import { removeAttachmentFiles, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "./HtmlRender.ts";
-import { readHtmlPageImage } from "./htmlPhoneCopy.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 
@@ -56,7 +55,7 @@ const layerTest = layerHtmlRender();
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** A PNG of random pixels, which PNG cannot compress. */
-function noisyPng(width: number, height: number) {
+function noisyPng(width: number, height: number, animated = false) {
   const chunk = (type: string, data: Uint8Array) => {
     const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
     const framed = Buffer.alloc(body.length + 8);
@@ -76,6 +75,7 @@ function noisyPng(width: number, height: number) {
   return Buffer.concat([
     PNG_BYTES,
     chunk("IHDR", header),
+    ...(animated ? [chunk("acTL", Buffer.from([0, 0, 0, 1, 0, 0, 0, 0]))] : []),
     chunk("IDAT", NodeZlib.deflateSync(rows)),
     chunk("IEND", new Uint8Array()),
   ]);
@@ -584,20 +584,20 @@ describe("HtmlRender", () => {
         const path = yield* Path.Path;
         const { attachmentsDir } = yield* ServerConfig.ServerConfig;
         const image = `data:image/png;base64,${Buffer.from(noisyPng(1600, 100)).toString("base64")}`;
+        // Browsers accept any case here, and an animation must keep its frames.
+        const animation = `data:image/PNG;base64,${noisyPng(100, 100, true).toString("base64")}`;
         const { attachmentId } = yield* htmlRender.publish({
           threadId: ThreadId.make("thread-phone"),
           title: "Report",
           height: 300,
           localImages: false,
-          html: `<!doctype html><html><body><img src="${image}"><p>Text</p></body></html>`,
+          html: `<!doctype html><html><body><img src="${image}"><img src="${animation}"><p>Text</p></body></html>`,
         });
         yield* htmlRender.phoneCopiesMade;
         const page = path.join(attachmentsDir, `${attachmentId}.html`);
         const copy = yield* fileSystem.readFileString(htmlPhoneCopyPath(page)!);
-        expect(copy).toContain('<img src="data:image/webp;t3-image=0;base64,');
-        const original = yield* readHtmlPageImage(page, 0);
-        expect(original?.mimeType).toBe("image/png");
-        expect(Buffer.from(original!.bytes).toString("base64")).toBe(image.split(",")[1]);
+        expect(copy).toContain('<img src="data:image/webp;base64,');
+        expect(copy).toContain(`<img src="${animation}">`);
         expect(copy).toContain("<p>Text</p>");
         const html = yield* fileSystem.readFileString(page);
         expect(copy.length).toBeLessThan(html.length / 2);

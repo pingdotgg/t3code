@@ -5,10 +5,9 @@ import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
-  htmlRenderOriginalImageUrl,
-  htmlRenderPhoneUrl,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  isHtmlRenderPhoneWidth,
   readHtmlRenderImageRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
@@ -82,12 +81,12 @@ function parseMessage(data: string): unknown {
   }
 }
 
-function imagePreviewSource(message: unknown, pageUrl: string): FilePreviewSource | null {
+function imagePreviewSource(message: unknown): FilePreviewSource | null {
   const request = readHtmlRenderImageRequest(message);
   if (request === undefined) return null;
   const gallery = request.images.map((image) => ({
     kind: "image" as const,
-    uri: htmlRenderOriginalImageUrl(pageUrl, image.src),
+    uri: image.src,
     name: image.name,
   }));
   const selected = gallery[request.index];
@@ -100,10 +99,6 @@ export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
   readonly nested: boolean;
-  /** Set for an inline frame, which loads smaller images when it is as narrow as a phone. */
-  readonly frameWidth?: number;
-  /** The page's newest signed address. `uri` stays the one it loaded from, which can expire. */
-  readonly currentUri?: string;
   readonly onLoadError?: () => void;
 }) {
   const theme = useHtmlRenderTheme();
@@ -116,11 +111,7 @@ export function HtmlRenderWebView(props: {
   const webView = useRef<WebView<object>>(null);
   const crashes = useRef(0);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
-  // Kept from the first render, so a rotation does not reload the page.
-  const [pageUrl] = useState(() =>
-    props.frameWidth === undefined ? props.uri : htmlRenderPhoneUrl(props.uri, props.frameWidth),
-  );
-  const source = { uri: pageUrl + htmlRenderThemeFragment(initialTheme) };
+  const source = { uri: props.uri + htmlRenderThemeFragment(initialTheme) };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts theme changes into the already loaded WebView
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
@@ -169,7 +160,8 @@ export function HtmlRenderWebView(props: {
         nestedScrollEnabled={props.nested && overflow.y}
         overScrollMode={props.nested ? "never" : "always"}
         onShouldStartLoadWithRequest={(request) =>
-          request.isTopFrame === false || withoutFragment(request.url) === withoutFragment(pageUrl)
+          request.isTopFrame === false ||
+          withoutFragment(request.url) === withoutFragment(props.uri)
         }
         onOpenWindow={(event) => {
           const url = event.nativeEvent.targetUrl;
@@ -191,7 +183,7 @@ export function HtmlRenderWebView(props: {
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
-          const image = imagePreviewSource(message, props.currentUri ?? props.uri);
+          const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);
             return;
@@ -228,6 +220,7 @@ export function ThreadHtmlRender(props: {
     fileName,
     mimeType: "text/html",
     disposition: "inline" as const,
+    ...(isHtmlRenderPhoneWidth(props.frameWidth) ? { phoneCopy: true as const } : {}),
   };
   const asset = useAssetUrlState(props.environmentId, resource);
   const refresh = useRefreshAssetUrl(props.environmentId, resource);
@@ -287,8 +280,6 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
-            frameWidth={props.frameWidth}
-            {...(asset._tag === "Success" ? { currentUri: asset.url } : {})}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

@@ -294,10 +294,8 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
 ].join(" ");
 
 export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
-/** Asks for a page's copy with smaller images. The server sends the page itself when it has none. */
+/** On a guest link, asks for a page's phone copy. A page without one is sent itself. */
 export const HTML_RENDER_PHONE_PARAM = "t3-phone";
-/** Asks for one large image of a page, by its number, instead of the page. */
-export const HTML_RENDER_IMAGE_PARAM = "t3-image";
 
 // A smaller image saves less than a round trip on a slow line.
 const MIN_EMBEDDED_IMAGE_LENGTH = 20_000;
@@ -335,42 +333,28 @@ export const htmlRenderEmbeddedImages = (page: string): ReadonlyArray<string> =>
   ...new Set(embeddedImageSpans(page).map(({ start, end }) => page.slice(start, end))),
 ];
 
-/** A page with other versions of its large images. Each one carries the number of its original. */
+/** A page with other versions of its large images. */
 export function replaceHtmlRenderImages(
   page: string,
   replacements: ReadonlyMap<string, string>,
 ): string {
-  const images = htmlRenderEmbeddedImages(page);
   const parts: string[] = [];
   let cursor = 0;
   for (const { start, end } of embeddedImageSpans(page)) {
-    const image = page.slice(start, end);
-    const replacement = replacements.get(image);
+    const replacement = replacements.get(page.slice(start, end));
     if (replacement === undefined) continue;
-    const number = images.indexOf(image);
-    parts.push(
-      page.slice(cursor, start),
-      replacement.replace(";base64,", `;${HTML_RENDER_IMAGE_PARAM}=${number};base64,`),
-    );
+    parts.push(page.slice(cursor, start), replacement);
     cursor = end;
   }
   return parts.join("") + page.slice(cursor);
 }
 
-/** Where to load the original of an image from a page's phone copy. Other images stay as they are. */
-export function htmlRenderOriginalImageUrl(pageUrl: string, src: string): string {
-  const number = new RegExp(`^data:[^,]*;${HTML_RENDER_IMAGE_PARAM}=(\\d+);`).exec(src)?.[1];
-  return number === undefined ? src : `${pageUrl}?${HTML_RENDER_IMAGE_PARAM}=${number}`;
-}
-
 // Wider frames show enough detail for the copy's compression to be visible.
 const MAX_PHONE_FRAME_WIDTH = 480;
 
-/** A page's address for an inline frame. Full screen keeps the page itself. */
-export const htmlRenderPhoneUrl = (url: string, frameWidth: number) =>
-  frameWidth <= MAX_PHONE_FRAME_WIDTH
-    ? `${url}${url.includes("?") ? "&" : "?"}${HTML_RENDER_PHONE_PARAM}`
-    : url;
+/** Whether an inline frame loads a page's phone copy. A frame not laid out yet has no width. */
+export const isHtmlRenderPhoneWidth = (frameWidth: number) =>
+  frameWidth > 0 && frameWidth <= MAX_PHONE_FRAME_WIDTH;
 
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;

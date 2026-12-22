@@ -160,6 +160,7 @@ const AssetClaimsSchema = Schema.Union([
     version: Schema.Literal(1),
     kind: Schema.Literal("attachment"),
     attachmentId: Schema.String,
+    phoneCopy: Schema.optionalKey(Schema.Literal(true)),
     download: Schema.optionalKey(Schema.Boolean),
     fileName: Schema.optionalKey(Schema.String),
     mimeType: Schema.optionalKey(Schema.String),
@@ -220,7 +221,7 @@ export type ResolvedAsset =
   | {
       readonly kind: "file";
       readonly path: string;
-      /** Where a published HTML page keeps its copy for phones, if it has one. */
+      /** Set when the URL was signed for the phone copy of a page, which may not exist. */
       readonly phoneCopyPath?: string;
       readonly download?: boolean;
       readonly fileName?: string;
@@ -776,6 +777,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         version: 1,
         kind: "attachment",
         attachmentId: input.resource.attachmentId,
+        ...(input.resource.phoneCopy && inlinePreviewMimeType === "text/html"
+          ? { phoneCopy: true as const }
+          : {}),
         ...(download ? { download: true } : {}),
         ...(input.resource.fileName !== undefined ? { fileName: input.resource.fileName } : {}),
         ...(mimeType !== undefined ? { mimeType } : {}),
@@ -1052,13 +1056,12 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       claims.mcpAppDocumentId !== undefined
         ? yield* signer.sign(`mcp-app-document:${encodedPayload}`).pipe(Effect.option)
         : Option.none();
-    const phoneCopyPath = htmlPhoneCopyPath(attachmentPath);
+    const phoneCopyPath = claims.phoneCopy ? htmlPhoneCopyPath(attachmentPath) : null;
     return {
       kind: "file",
       path: attachmentPath,
       ...(claims.download ? { download: true } : {}),
-      // Only a published page has one. A workspace file with a matching name must not get here.
-      ...(claims.download || phoneCopyPath === null ? {} : { phoneCopyPath }),
+      ...(phoneCopyPath === null ? {} : { phoneCopyPath }),
       ...(claims.fileName !== undefined ? { fileName: claims.fileName } : {}),
       ...(claims.mimeType !== undefined ? { mimeType: claims.mimeType } : {}),
       ...(claims.renderIntent === "mcp-app" ? { renderIntent: "mcp-app" as const } : {}),

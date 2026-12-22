@@ -4,11 +4,12 @@ import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
   htmlRenderFrameHeight,
+  HTML_RENDER_PHONE_PARAM,
   htmlRenderHeightFollower,
-  htmlRenderPhoneUrl,
   htmlRenderResult,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  isHtmlRenderPhoneWidth,
   readHtmlRenderContentHeight,
   readHtmlRenderLinkRequest,
 } from "@t3tools/shared/htmlRender";
@@ -43,7 +44,7 @@ export function GuestHtmlRender({
   if (src === null && width !== null) {
     const url = `${GUEST_RENDER_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&item=${encodeURIComponent(itemId)}`;
     setSrc(
-      `${htmlRenderPhoneUrl(url, width)}${htmlRenderThemeFragment(theme)}${HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`,
+      `${url}${isHtmlRenderPhoneWidth(width) ? `&${HTML_RENDER_PHONE_PARAM}` : ""}${htmlRenderThemeFragment(theme)}${HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`,
     );
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the frame box and follows its width with a ResizeObserver before paint

@@ -29,7 +29,7 @@ describe("replaceHtmlRenderImages", () => {
           [small, "data:image/webp;base64,y"],
         ]),
       ),
-    ).toBe(page("data:image/webp;t3-image=0;base64,x", "data:image/webp;t3-image=1;base64,y"));
+    ).toBe(page("data:image/webp;base64,x", "data:image/webp;base64,y"));
   });
 });
 

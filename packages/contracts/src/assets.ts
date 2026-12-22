@@ -50,6 +50,8 @@ export const AssetResource = Schema.Union([
     mimeType: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(100))),
     /** Defaults to download; viewers may request inline after checking the type is safe. */
     disposition: Schema.optionalKey(Schema.Literals(["inline", "attachment"])),
+    /** Signs the URL for a published page's phone copy; it serves the page while there is none. */
+    phoneCopy: Schema.optionalKey(Schema.Literal(true)),
     renderIntent: Schema.optionalKey(Schema.Literal("mcp-app")),
     mcpAppDocumentId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
   }),

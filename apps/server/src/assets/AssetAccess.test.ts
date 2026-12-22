@@ -2032,7 +2032,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     ),
   );
 
-  it.effect("serves phone copies and original images only for stored pages", () =>
+  it.effect("serves a page's phone copy only from a URL signed for it", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -2047,47 +2047,28 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           { disableLogger: true },
         );
         yield* Effect.addFinalizer(() => Effect.promise(dispose));
-        const get = (url: string) => Effect.promise(() => handler(new Request(url)));
-        const text = (url: string) =>
-          get(url).pipe(Effect.flatMap((response) => Effect.promise(() => response.text())));
+        const load = (relativeUrl: string) =>
+          Effect.promise(async () =>
+            (await handler(new Request(`http://localhost${relativeUrl}`))).text(),
+          );
 
         const attachmentId = "thread-1-00000000-0000-4000-8000-000000000093-html";
-        const image = Buffer.alloc(30_000, 7);
-        const page = `<img src="data:image/png;base64,${image.toString("base64")}">`;
         const copyPath = path.join(attachmentsDir, `${attachmentId}.phone.html`);
         yield* fs.makeDirectory(attachmentsDir, { recursive: true });
-        yield* fs.writeFileString(path.join(attachmentsDir, `${attachmentId}.html`), page);
+        yield* fs.writeFileString(path.join(attachmentsDir, `${attachmentId}.html`), "page");
         yield* fs.writeFileString(copyPath, "copy");
-        const stored = yield* issueAssetUrl({
-          resource: { _tag: "attachment", attachmentId, disposition: "inline" },
-        }).pipe(Effect.provide(shared));
-        const storedUrl = `http://localhost${stored.relativeUrl}`;
-
-        expect(yield* text(storedUrl)).toBe(page);
-        expect(yield* text(`${storedUrl}?t3-phone`)).toBe("copy");
-        yield* fs.remove(copyPath);
-        expect(yield* text(`${storedUrl}?t3-phone`)).toBe(page);
-        const original = yield* get(`${storedUrl}?t3-image=0`);
-        expect(original.headers.get("content-type")).toBe("image/png");
-        expect(Buffer.from(yield* Effect.promise(() => original.arrayBuffer()))).toEqual(image);
-        expect((yield* get(`${storedUrl}?t3-image=1`)).status).toBe(404);
-
-        const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-phone-copy-" });
-        const outside = yield* fs.makeTempFileScoped();
-        yield* fs.writeFileString(outside, "outside the workspace");
-        yield* fs.writeFileString(path.join(workspaceRoot, "x-html.html"), "<p>workspace</p>");
-        yield* fs.symlink(outside, path.join(workspaceRoot, "x-html.phone.html"));
-        const workspace = yield* issueAssetUrl({
-          resource: {
-            _tag: "workspace-file",
-            threadId: ThreadId.make("thread-phone-copy"),
-            path: "x-html.html",
-          },
-          workspaceRoot,
-        }).pipe(Effect.provide(shared));
-        expect(yield* text(`http://localhost${workspace.relativeUrl}?t3-phone`)).toContain(
-          "<p>workspace</p>",
+        const resource = { _tag: "attachment", attachmentId, disposition: "inline" } as const;
+        const page = yield* issueAssetUrl({ resource }).pipe(Effect.provide(shared));
+        const phone = yield* issueAssetUrl({ resource: { ...resource, phoneCopy: true } }).pipe(
+          Effect.provide(shared),
         );
+
+        expect(yield* load(page.relativeUrl)).toBe("page");
+        expect(yield* load(`${page.relativeUrl}?t3-phone`)).toBe("page");
+        expect(yield* load(phone.relativeUrl)).toBe("copy");
+        expect(yield* load(`${phone.relativeUrl}?t3-fullscreen`)).toMatch(/^page/);
+        yield* fs.remove(copyPath);
+        expect(yield* load(phone.relativeUrl)).toBe("page");
       }).pipe(Effect.provide(layerTest)),
     ),
   );

@@ -2,9 +2,9 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   htmlRenderFileName,
   htmlRenderFrameHeight,
-  htmlRenderPhoneUrl,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  isHtmlRenderPhoneWidth,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
@@ -75,16 +75,10 @@ function htmlRenderResource(attachmentId: string, title: string) {
 function HtmlRenderFrame(props: {
   readonly uri: string;
   readonly nested: boolean;
-  /** Set for an inline frame, which loads smaller images when it is as narrow as a phone. */
-  readonly frameWidth?: number;
   readonly onLoadError?: () => void;
 }) {
   const theme = useHtmlRenderTheme();
   const [initialTheme] = useState(theme);
-  // Kept from the first render, so a rotation does not reload the page.
-  const [pageUrl] = useState(() =>
-    props.frameWidth === undefined ? props.uri : htmlRenderPhoneUrl(props.uri, props.frameWidth),
-  );
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
@@ -118,7 +112,7 @@ function HtmlRenderFrame(props: {
     >
       <WebView
         key={generation}
-        source={{ url: pageUrl + htmlRenderThemeFragment(initialTheme) }}
+        source={{ url: props.uri + htmlRenderThemeFragment(initialTheme) }}
         layout={{ flex: 1 }}
         opensLinksExternally
         nested={props.nested}
@@ -173,7 +167,10 @@ export function TimelineHtmlRender(props: {
   const width = useTimelineEmbedWidth();
   const { attachmentId, title } = props.render;
   const height = htmlRenderFrameHeight(props.render, width);
-  const resource = htmlRenderResource(attachmentId, title);
+  const resource = {
+    ...htmlRenderResource(attachmentId, title),
+    ...(isHtmlRenderPhoneWidth(width) ? { phoneCopy: true as const } : {}),
+  };
   const asset = useAssetUrlState(props.environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
@@ -237,7 +234,6 @@ export function TimelineHtmlRender(props: {
             key={`${uri}:${attempt}`}
             uri={uri}
             nested
-            frameWidth={width}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (
