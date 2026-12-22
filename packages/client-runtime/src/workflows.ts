@@ -19,7 +19,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatDuration, formatDurationNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
 
@@ -1044,8 +1044,8 @@ export function workflowStepTime(
     return resolve(msg`${{ seconds }}s`);
   }
   const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return resolve(msg`${{ seconds }}s`);
-  return formatDuration(ms, resolve);
+  if (seconds < 60) return resolve(msg`${{ seconds: formatDurationNumber(seconds, locale) }}s`);
+  return formatDuration(ms, resolve, locale);
 }
 
 function stripMarkdownLinks(text: string): string {

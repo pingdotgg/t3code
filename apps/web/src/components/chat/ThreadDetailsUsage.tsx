@@ -472,6 +472,7 @@ function LimitRow({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const { window, pool, left, displayed, pace, timeLeft, next, ahead, tone } = reading;
   const accounts = pool?.members.length ?? 1;
@@ -488,7 +489,7 @@ function LimitRow({
   const reset =
     resetsAt && resetAt > now
       ? {
-          duration: formatDuration(resetAt - now, m),
+          duration: formatDuration(resetAt - now, m, locale),
           time: formatUpcomingTimestamp(resetsAt, timestampFormat, now, undefined, m),
         }
       : null;

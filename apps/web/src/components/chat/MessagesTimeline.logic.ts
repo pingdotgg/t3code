@@ -1420,6 +1420,7 @@ function deriveTurnFolds(input: {
   liveSubagentEntryIds: ReadonlySet<string>;
   retainedAssistantReplyEntryIds: ReadonlySet<string>;
   resolve: MessageResolver;
+  formattingLocale?: string;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
   // Interrupt events stay out of turn groups, but a stopped turn ran until its stop landed.
@@ -1565,8 +1566,9 @@ function deriveTurnFolds(input: {
             );
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
-    const { resolve } = input;
-    const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
+    const { resolve, formattingLocale } = input;
+    const duration =
+      elapsedMs !== null ? formatDuration(elapsedMs, resolve, formattingLocale) : null;
     const label = isStoppedTurn
       ? duration
         ? resolve(msg`You stopped after ${{ duration }}`)
@@ -1611,7 +1613,9 @@ function deriveTurnFolds(input: {
         entryIds: new Set(entries.map((entry) => entry.id)),
         label:
           segmentMs !== null
-            ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
+            ? resolve(
+                msg`Continued for ${{ duration: formatDuration(segmentMs, resolve, formattingLocale) }}`,
+              )
             : resolve(msg("Continued")),
       });
     }
@@ -1915,6 +1919,7 @@ function deriveTimelineTurnFolds(
     | "runningRunId"
     | "toolCallVisibility"
     | "revealedMessageId"
+    | "formattingLocale"
   >,
   m: M,
 ) {
@@ -1941,12 +1946,14 @@ function deriveTimelineTurnFolds(
       ),
     ]),
     resolve: m,
+    ...(input.formattingLocale !== undefined ? { formattingLocale: input.formattingLocale } : {}),
   });
 }
 
 export function deriveMessagesTimelineRows(
   input: {
     locale?: string;
+    formattingLocale?: string;
     timelineEntries: ReadonlyArray<TimelineEntry>;
     pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId>;
     latestRun?: TimelineLatestRun | null;
@@ -2055,6 +2062,9 @@ export function deriveMessagesTimelineRows(
             ...deriveFoldRetainedAssistantEntryIds(input.timelineEntries, separateWakeRunIds),
           ]),
           resolve,
+          ...(input.formattingLocale !== undefined
+            ? { formattingLocale: input.formattingLocale }
+            : {}),
         });
   const standaloneTrailingWorkEntryIds =
     turnGroups === null

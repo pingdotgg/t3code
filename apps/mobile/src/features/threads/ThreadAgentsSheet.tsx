@@ -731,6 +731,7 @@ function SettledAgentElapsed(props: {
   readonly row: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">;
 }) {
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const elapsedMs = deriveSubagentElapsedMs(
     {
       status: props.row.status,
@@ -745,7 +746,7 @@ function SettledAgentElapsed(props: {
     <>
       <MetaSeparator />
       <Text textRole="label" className="shrink-0 tabular-nums text-foreground-muted">
-        {formatDuration(elapsedMs, messages)}
+        {formatDuration(elapsedMs, messages, locale)}
       </Text>
     </>
   );
@@ -787,5 +788,5 @@ export function useSubagentElapsed(
   if (elapsedMs === null || (!running && elapsedMs === 0)) return null;
   return running
     ? formatLiveDuration(elapsedMs, messages, locale)
-    : formatDuration(elapsedMs, messages);
+    : formatDuration(elapsedMs, messages, locale);
 }

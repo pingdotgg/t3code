@@ -44,7 +44,9 @@ function Elapsed({
   if (!Number.isFinite(duration)) return null;
   return (
     <Text className="text-2xs text-foreground-secondary" style={{ fontVariant: ["tabular-nums"] }}>
-      {running ? formatLiveDuration(duration, m, locale) : formatDuration(Math.max(0, duration), m)}
+      {running
+        ? formatLiveDuration(duration, m, locale)
+        : formatDuration(Math.max(0, duration), m, locale)}
     </Text>
   );
 }
