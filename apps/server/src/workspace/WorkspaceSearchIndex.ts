@@ -354,7 +354,7 @@ const SIGNIFICANT_REGEX_WHITESPACE = /^ | $|  |\t/;
 // mode, escapes or braced syntax like a{1, 2}.
 function preserveRegexWhitespace(query: string): string {
   if (!SIGNIFICANT_REGEX_WHITESPACE.test(query) || !query.trim()) return query;
-  if (/\(\?[A-Za-z-]*x|\\[ \t]|\{[^{}]*[ \t]/.test(query)) return query;
+  if (/\(\?[A-Za-z]*x|\\[ \t]|\{[^{}]*[ \t]/.test(query)) return query;
 
   let result = "";
   let index = 0;
