@@ -36,6 +36,8 @@ interface ProviderSnapshotState {
   // null preserves an explicitly cleared plan across probes and enrichment.
   readonly usageAuthLabel: string | null | undefined;
   readonly checked: boolean;
+  // True while the limits shown were kept through a failed check instead of read by the last one.
+  readonly keptUsage: boolean;
   // False while an explicit refresh holds publication for its one-shot enrichment.
   readonly published: boolean;
 }
@@ -152,6 +154,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     enrichmentGeneration: 0,
     usageAuthLabel: undefined,
     checked: false,
+    keptUsage: false,
     published: true,
   });
   const settingsRef = yield* Ref.make(initialSettings);
@@ -363,17 +366,20 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           // A check that never reached the provider learned nothing about the limits or the login.
           const keepsReading =
             failedCheck && !switchedAccount && state.snapshot.usageLimits !== undefined;
-          const usageLimits = switchedAccount
-            ? probedSnapshot.usageLimits
-            : keepsReading ||
-                (probedSnapshot.usageLimits === undefined &&
-                  state.snapshot.usageLimits !== usageBeforeProbe)
-              ? state.snapshot.usageLimits
-              : resolveUsageLimitsAfterProbe({
-                  published: state.snapshot.usageLimits,
-                  probed: probedSnapshot.usageLimits,
-                  retainedWorkspace: probedSnapshot.auth.workspaceId ? undefined : state.snapshot,
-                });
+          // The login behind a kept reading was never confirmed, so a sign-out ends it.
+          const signedOut = state.keptUsage && probedSnapshot.auth.status === "unauthenticated";
+          const usageLimits =
+            switchedAccount || signedOut
+              ? probedSnapshot.usageLimits
+              : keepsReading ||
+                  (probedSnapshot.usageLimits === undefined &&
+                    state.snapshot.usageLimits !== usageBeforeProbe)
+                ? state.snapshot.usageLimits
+                : resolveUsageLimitsAfterProbe({
+                    published: state.snapshot.usageLimits,
+                    probed: probedSnapshot.usageLimits,
+                    retainedWorkspace: probedSnapshot.auth.workspaceId ? undefined : state.snapshot,
+                  });
           const workspaceId =
             switchedAccount ||
             !usageLimits ||
@@ -412,6 +418,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               enrichmentGeneration: nextGeneration,
               usageAuthLabel,
               checked: true,
+              keptUsage: keepsReading,
               published: !deferPublish,
             },
           ] as const;

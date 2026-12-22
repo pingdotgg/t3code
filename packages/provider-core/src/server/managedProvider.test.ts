@@ -388,7 +388,7 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
   );
 
-  it.effect("keeps limits under their login through a failed check, until the login changes", () =>
+  it.effect("keeps limits through failed checks until a sign-out or another login", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const limits = {
@@ -401,14 +401,27 @@ describe("makeManagedServerProvider", () => {
           auth,
           usageLimits: failedCheckUsageLimits("2026-04-10T00:05:00.000Z"),
         });
+        const answered: ServerProvider = {
+          ...refreshedSnapshot,
+          auth: { status: "authenticated", email: "a@example.com", workspaceId: "org-a" },
+          usageLimits: limits,
+        };
+        const signInNotice = {
+          checkedAt: "2026-04-10T00:06:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed", message: "Codex CLI is not signed in." },
+        } as const;
         const checks = yield* Ref.make<ReadonlyArray<ServerProvider>>([
+          answered,
+          failed({ status: "unknown" }),
+          failed({ status: "unknown" }),
           {
             ...refreshedSnapshot,
-            auth: { status: "authenticated", email: "a@example.com", workspaceId: "org-a" },
-            usageLimits: limits,
+            status: "error",
+            auth: { status: "unauthenticated" },
+            usageLimits: signInNotice,
           },
-          failed({ status: "unknown" }),
-          failed({ status: "unknown" }),
+          answered,
           failed({ status: "unknown", email: "b@example.com" }),
         ]);
         const provider = yield* makeManagedServerProvider<TestSettings>({
@@ -434,6 +447,11 @@ describe("makeManagedServerProvider", () => {
           });
         }
 
+        const signedOut = yield* provider.refresh;
+        assert.deepStrictEqual(signedOut.usageLimits, signInNotice);
+        assert.deepStrictEqual(signedOut.auth, { status: "unauthenticated" });
+
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits, limits);
         const switched = yield* provider.refresh;
         assert.strictEqual(switched.usageLimits, undefined);
         assert.deepStrictEqual(switched.auth, { status: "unknown", email: "b@example.com" });
