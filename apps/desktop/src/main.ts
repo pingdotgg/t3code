@@ -68,6 +68,7 @@ import * as DesktopSshEnvironment from "./ssh/DesktopSshEnvironment.ts";
 import * as DesktopSshPasswordPrompts from "./ssh/DesktopSshPasswordPrompts.ts";
 import * as DesktopState from "./app/DesktopState.ts";
 import * as DesktopLegacyLocalStorage from "./app/DesktopLegacyLocalStorage.ts";
+import * as DesktopLowPowerMode from "./telemetry/DesktopLowPowerMode.ts";
 import * as DesktopTelemetryPublisher from "./telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRendererHistory from "./telemetry/DesktopRendererHistory.ts";
 import * as DesktopUpdatePolicy from "./updates/DesktopUpdatePolicy.ts";
@@ -205,12 +206,23 @@ const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
   ),
 );
 
+const layerDesktopWslEnvironment = DesktopWslEnvironment.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      DesktopWslEnvironment.WslServiceRegistry,
+      DesktopWslEnvironment.makeWslServiceRegistryReader(() => import("koffi")),
+    ),
+  ),
+);
+
 const layerDesktopBackend = DesktopBackendPool.layer.pipe(
   Layer.provideMerge(DesktopAppIdentity.layer),
   Layer.provideMerge(DesktopBackendConfiguration.layer),
-  Layer.provideMerge(DesktopWslEnvironment.layer),
+  Layer.provideMerge(layerDesktopWslEnvironment),
   Layer.provideMerge(DesktopWslServerTree.layer),
-  Layer.provideMerge(DesktopTelemetryPublisher.layer),
+  Layer.provideMerge(
+    DesktopTelemetryPublisher.layer.pipe(Layer.provide(DesktopLowPowerMode.layer)),
+  ),
   Layer.provideMerge(layerDesktopShellEnvironment),
   Layer.provideMerge(layerDesktopWindow),
 );
@@ -229,7 +241,14 @@ const layerDesktopApplication = Layer.mergeAll(
   DesktopWebLinks.layer,
   DesktopApplicationMenu.layer,
   DesktopLinuxUrlHandler.layer,
-  DesktopCliCommand.layer,
+  DesktopCliCommand.layer.pipe(
+    Layer.provide(
+      Layer.succeed(
+        DesktopCliCommand.WindowsUserPathStore,
+        DesktopCliCommand.makeWindowsUserPathStore(() => import("koffi")),
+      ),
+    ),
+  ),
 ).pipe(
   Layer.provideMerge(DesktopCustomFrontend.layer),
   Layer.provideMerge(layerDesktopSnapShot),

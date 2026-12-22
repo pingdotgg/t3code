@@ -2,7 +2,7 @@ import { pipe } from "effect/Function";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
-  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   type ModelSelection,
   type ProjectId,
   type ProviderDriverKind,
@@ -151,7 +151,7 @@ export function applyProviderInstanceSettings(
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
   return entries.map((entry) => {
-    const enabled = resolveProjectProviderInstanceEnabled(settings, projectId, entry.instanceId);
+    const enabled = resolveReportedProviderEnabled(settings, projectId, entry.snapshot);
     return applyProviderInstanceBranding(
       enabled === entry.enabled ? entry : { ...entry, enabled },
       settings,
@@ -187,7 +187,6 @@ function applyProviderInstanceBranding(
   };
 }
 
-/** Picker order: each driver's default instance first, then its custom instances. */
 export function providerInstanceEntriesFor(
   providers: ReadonlyArray<ServerProvider>,
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
@@ -200,7 +199,8 @@ export function providerInstanceEntriesFor(
   );
 }
 
-function sortProviderInstanceEntries(
+/** Picker order: each driver's default instance first, then its custom instances. */
+export function sortProviderInstanceEntries(
   entries: ReadonlyArray<ProviderInstanceEntry>,
 ): ReadonlyArray<ProviderInstanceEntry> {
   const byKind = new Map<ProviderDriverKind, ProviderInstanceEntry[]>();

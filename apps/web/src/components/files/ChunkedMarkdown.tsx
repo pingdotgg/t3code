@@ -7,12 +7,11 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 
 
 import {
   decodeMarkdownFragmentId,
-  githubHeadingSlug,
   legacyMarkdownFragmentId,
+  markdownHeadingSlug,
   renderedMarkdownFragmentId,
   SANITIZED_FRAGMENT_PREFIX,
 } from "~/components/chat/markdownFragments";
-import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
 import { serverEnvironment } from "~/state/server";
@@ -222,9 +221,7 @@ export function collectChunkFragments(
   if (typeof rawId === "string") {
     const id = renderedMarkdownFragmentId(rawId);
     const slug =
-      node.type === "element" && HEADING_TAG.test(node.tagName)
-        ? githubHeadingSlug(hastPlainTextDeep(node))
-        : "";
+      node.type === "element" && HEADING_TAG.test(node.tagName) ? markdownHeadingSlug(node) : "";
     const derived =
       slug !== "" &&
       (id === slug || (id.startsWith(`${slug}-`) && /^\d+$/.test(id.slice(slug.length + 1))));
@@ -477,7 +474,12 @@ export function ChunkedMarkdown(props: {
   const selectedRows = useSelectedRowIndices(container);
   const listRef = useRef<LegendListRef | null>(null);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
+  const configAtom = serverEnvironment.configValueAtom(props.threadRef.environmentId);
+  const homeDirectory = useAtomValue(configAtom, (config) => config?.homeDirectory);
+  const windowsDrivePaths = useAtomValue(
+    configAtom,
+    (config) => config?.environment.capabilities.windowsDrivePaths,
+  );
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
     props.threadRef.threadId,
@@ -498,8 +500,8 @@ export function ChunkedMarkdown(props: {
   const linkBase: LinkBase = {
     cwd: props.cwd,
     dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
-    homeDirectory: config?.homeDirectory,
-    windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
+    homeDirectory,
+    windowsDrivePaths,
   };
   const findText = (row: number) => {
     const item = items[row];
